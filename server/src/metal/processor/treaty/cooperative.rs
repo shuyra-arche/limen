@@ -278,7 +278,9 @@ impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
     pub(crate) fn allow_stop_in(&self, span: Range<usize>) -> bool {
         if span.is_empty()
             || !matches!(self.record.stop.get(), Stop::Closed)
-            || local::ordinary_local().and_then(|executor| executor.runtime()).is_none()
+            || local::ordinary_local()
+                .and_then(|executor| executor.runtime())
+                .is_none()
         {
             return false;
         }
