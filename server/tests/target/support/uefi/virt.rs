@@ -5,7 +5,7 @@ use kernel::metal::interrupt::aarch64::gic::GicV3;
 use kernel::metal::platform::boot::treaty as boot_diagnostic;
 use kernel::metal::processor::treaty::Startup;
 use kernel::metal::{
-    chrono::aarch64::description::GenericCounter,
+    chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
     interrupt::aarch64::{
         gic::{Trigger, cpu_interface, redistributor::input::description::PrivateInterrupts},
         timer::GenericTimer,
@@ -200,7 +200,7 @@ fn inspect_firmware(tree: &DeviceTree<'_>, major: usize) -> Psci {
     let psci = unsafe { psci.verify() }.expect("live PSCI version and calls");
     unsafe { psci.verify_affinity(target, false) }.expect("minor affinity before startup");
 
-    let counter = GenericCounter::read(tree)
+    let counter = GenericCounter::describe(tree)
         .unwrap()
         .expect("generic counter declaration");
     assert_eq!(tree.node(counter.source()).unwrap().name(), b"timer");
@@ -223,7 +223,8 @@ fn inspect_firmware(tree: &DeviceTree<'_>, major: usize) -> Psci {
             .covers(extent(0x080a_0000, 0x080c_0000))
     );
     assert!(unsafe { cpu_interface::available() });
-    let _frequency = unsafe { counter.counter_frequency() }.expect("live generic timer frequency");
+    let _counter = unsafe { VirtualCounter::admit(counter, major) }
+        .expect("live generic timer frequency");
     psci
 }
 

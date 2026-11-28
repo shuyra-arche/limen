@@ -503,7 +503,9 @@ fn check_virtual_timer(
     major: usize,
     mut frame: Frame<'static>,
 ) -> Frame<'static> {
-    let counter = GenericCounter::describe(tree).unwrap().expect("virt counter");
+    let counter = GenericCounter::describe(tree)
+        .unwrap()
+        .expect("virt counter");
     let bindings = PrivateInterrupts::read(tree, counter.source(), domain).unwrap();
     let timer = GenericTimer::describe(tree, &bindings).unwrap();
     let role = timer.virtual_interrupt();

@@ -34,10 +34,11 @@ impl<'tree> VirtualCounter<'tree> {
         processor: usize,
     ) -> Result<Self, Error> {
         let processor = ProcessorId::new(processor);
-        let clock = unsafe { Clock::bind(processor, &description) }.map_err(|error| match error {
-            BindError::Context => Error::Conflict,
-            BindError::Source(error) => error,
-        })?;
+        let clock =
+            unsafe { Clock::bind(processor, &description) }.map_err(|error| match error {
+                BindError::Context => Error::Conflict,
+                BindError::Source(error) => error,
+            })?;
         Ok(Self {
             source: description.source,
             clock,
