@@ -7,9 +7,9 @@ use core::{
 };
 use kernel::entry::hook::Binding;
 use kernel::metal::{
-    interrupt::riscv64::internal::{
-        supervisor::Cause,
-        timer::{Timer, TimerReceipt},
+    interrupt::{
+        riscv64::internal::{supervisor::Cause, timer::Timer},
+        treaty::TimerReceipt,
     },
     processor::treaty::{Interrupt, RuntimeTrap, Sources},
 };

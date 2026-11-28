@@ -49,12 +49,14 @@ reject clock-bind-scope E0624
 reject sample-forge E0624
 reject deadline-issue-scope E0624
 reject deadline-count-scope E0624
-if [[ $target == riscv64gc-unknown-none-elf ]]; then
+if [[ $target == riscv64gc-unknown-none-elf || $target == aarch64-unknown-uefi ]]; then
     reject timer-receipt-send E0277
     reject timer-receipt-sync E0277
     reject timer-receipt-copy E0277
     reject timer-receipt-forge E0451
     reject timer-receipt-escape E0521
+    reject timer-receipt-issue-scope E0624
+    reject timer-receipt-extract-scope E0624
     reject stop-without-receipt E0308
 fi
 printf 'Sync compiler contracts passed on %s\n' "$target"

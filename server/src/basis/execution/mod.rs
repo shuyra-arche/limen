@@ -1,8 +1,8 @@
 //! Coordinates the existing cooperative Unit, Room and machine handoff.
 
-#[cfg(target_arch = "riscv64")]
-use crate::metal::interrupt::riscv64::internal::timer::TimerReceipt;
-#[cfg(target_arch = "riscv64")]
+#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
+use crate::metal::interrupt::treaty::TimerReceipt;
+#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 use core::ops::Range;
 use core::{marker::PhantomData, num::NonZeroUsize};
 
@@ -631,7 +631,7 @@ impl Execution {
     /// occupancy, unaccepted interrupt or instruction outside the allowed span
     /// leaves the original Unit frame unchanged. Only the resumed dispatcher
     /// can publish the corresponding Leave receipt.
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub fn request_stop(
         &self,
         receipt: TimerReceipt<'_>,
@@ -650,7 +650,7 @@ impl Execution {
 
     pub fn vacate(&self, occupancy: Occupancy) -> Result<(), Error> {
         let (_, local) = self.local()?;
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
         if let Some(receipt) = local
             .stopped()
             .filter(|receipt| receipt.occupancy() == occupancy && receipt.discarded())
@@ -804,12 +804,15 @@ impl Current {
     /// # Safety
     /// Every execution at these resident instruction addresses during the
     /// original occupancy must allow abandoning its whole Unit stack without
-    /// leaving guards, live external borrows or owed cleanup. The native
+    /// leaving guards, live external borrows or owed cleanup. The original
+    /// installed handler, native execution profile and processor-local
+    /// controls must remain valid while the permission is live. The native
     /// unmask must order this publication before an IRQ can be delivered, for
     /// example by using an assembly unmask with a compiler memory clobber.
     /// A switch or terminal return closes this permission.
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub unsafe fn allow_stop_in(&mut self, span: Range<usize>) -> Result<Occupancy, Error> {
+        #[cfg(target_arch = "riscv64")]
         if self.fund.is_some() {
             return Err(Error::Unsupported);
         }

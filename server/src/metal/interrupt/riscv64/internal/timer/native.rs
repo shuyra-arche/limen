@@ -5,14 +5,14 @@ use crate::metal::{
     chrono::{riscv64::counter::Counter, treaty::Deadline},
     interrupt::{
         riscv64::internal::supervisor::{Cause, Reception},
-        treaty::{AbsoluteTimer, TimerEffect, absolute::Sealed},
+        treaty::{AbsoluteTimer, TimerEffect, TimerReceipt, absolute::Sealed},
     },
     processor::{
         description::riscv64::{
             cpu::RiscvCpu,
             isa::{RiscvExtension, RiscvIsa},
         },
-        treaty::{Interrupt, ProcessorId},
+        treaty::Interrupt,
     },
 };
 use core::arch::asm;
@@ -53,23 +53,6 @@ fn compare() -> u64 {
     let count;
     unsafe { asm!("csrr {}, 0x14d", out(reg) count, options(nostack)) };
     count
-}
-
-/// The original due timer capture after its delivery was confirmed masked.
-/// The comparator's remaining clearing responsibility stays with Timer.
-/// Consuming or dropping this receipt does not settle that responsibility.
-pub struct TimerReceipt<'frame> {
-    capture: Interrupt<'frame>,
-}
-
-impl<'frame> TimerReceipt<'frame> {
-    pub(in crate::metal) fn processor(&self) -> ProcessorId {
-        self.capture.processor()
-    }
-
-    pub(in crate::metal) fn into_interrupt(self) -> Interrupt<'frame> {
-        self.capture
-    }
 }
 
 /// One actual Hart's exclusive timer programming responsibility.
@@ -218,7 +201,7 @@ impl<'a> Timer<'a> {
         self.state.advance(Event::Shut)?;
         self.local.set(false);
         self.state.advance(Event::Masked(!self.local.enabled()))?;
-        Ok(Some(TimerReceipt { capture: interrupt }))
+        Ok(Some(unsafe { TimerReceipt::accepted(interrupt) }))
     }
 
     fn drive(&mut self) -> Result<(), Failure> {

@@ -29,6 +29,8 @@ use kernel::{
 };
 use limen_treaty::model::{InternalAddress, PhysicalRange};
 
+#[path = "aarch64_stop.rs"]
+mod native_stop;
 #[path = "../../metal/interrupt/aarch64/gic/native/timer.rs"]
 mod reception;
 
@@ -212,6 +214,9 @@ fn schedule(initial: &'static Initial) -> ! {
     assert_eq!(receiver.state(), Reception::Empty);
     finish(execution, late, LATE_END);
     assert_eq!(execution.enter(), Ok(None));
+
+    drop(timer);
+    native_stop::check(execution, counter, description, &mut receiver, &mut ppi);
 
     let mut frame = receiver
         .release()

@@ -53,6 +53,29 @@ impl Saved {
         saved.preserved[0] = (entry as *const ()).addr();
         saved
     }
+
+    /// Restore the dispatcher across its ordinary ABI switch, not the
+    /// abandoned Unit's register state. X18 is the original platform register.
+    pub(in crate::metal::processor) fn return_address(
+        &self,
+        registers: &mut [usize; 31],
+        simd: &mut [u128; 32],
+        stack: &mut usize,
+        fpcr: &mut u64,
+        fpsr: &mut u64,
+    ) -> usize {
+        let platform = registers[18];
+        *registers = [0; 31];
+        registers[18] = platform;
+        registers[19..30].copy_from_slice(&self.preserved);
+        registers[30] = self.resume;
+        *simd = [0; 32];
+        simd[8..16].copy_from_slice(&self.vectors);
+        *stack = self.stack;
+        *fpcr = self.fpcr;
+        *fpsr = self.fpsr;
+        self.resume
+    }
 }
 
 #[unsafe(naked)]

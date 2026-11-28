@@ -112,6 +112,21 @@ Room settles the original admission and the Unit's cancellation in one
 Turn after receiving that receipt. The Unit's stack becomes reusable
 through the ordinary end and reap path.
 
+## Native terminal stop
+
+The original accepted timer receipt retains the actual IRQ capture. RV64
+and AArch64 both qualify the same Occupancy and authorized half-open
+instruction span before requesting a terminal native return. The Arm timer
+first claims the actual GIC PPI, verifies the enabled pending comparison,
+stops its producer, and completes that exact claim. AArch64 restores the
+dispatcher ABI integers, SP_EL1, base FP/SIMD state and masked EL1h return;
+SP_EL0 remains the independent permanent IRQ stack. A stale Occupancy or
+out-of-span instruction leaves the original frame unchanged. Only the
+restored dispatcher publishes the departure, and Room closes the original
+Unit on Vacate. This Arm profile does not yet authorize a retained
+asynchronous continuation or funded execution. x86_64's ordinary reminder
+profile does not by itself establish a stop qualification.
+
 ## RV64 funded execution
 
 A trusted platform can attach a resident Fund to an isolated dispatcher.

@@ -8,9 +8,9 @@ use core::{
 };
 
 use crate::metal::{
-    interrupt::riscv64::internal::{
-        supervisor::{self, Cause},
-        timer::TimerReceipt,
+    interrupt::{
+        riscv64::internal::supervisor::{self, Cause},
+        treaty::TimerReceipt,
     },
     processor::{
         description::riscv64::status::{SIE, Status},

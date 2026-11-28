@@ -82,8 +82,8 @@ pub fn raw_local<L: kernel::metal::processor::treaty::local::LocalAddress>() {}
 #[path = "../processor/capture.rs"]
 mod capture;
 
-#[cfg(target_arch = "riscv64")]
-#[path = "../interrupt/riscv64/internal/timer/contracts.rs"]
+#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
+#[path = "../interrupt/treaty/timer.rs"]
 mod timer_receipt;
 
 #[path = "../chrono/contracts.rs"]

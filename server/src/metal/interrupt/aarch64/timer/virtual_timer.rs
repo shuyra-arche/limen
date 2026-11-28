@@ -10,10 +10,11 @@ use crate::metal::{
     },
     interrupt::{
         aarch64::gic::{
-            cpu_interface::Claim,
+            cpu_interface::CpuInterface,
+            reception::Failure as GicFailure,
             redistributor::input::{Ppi, StoppedPpi},
         },
-        treaty::{AbsoluteTimer, TimerEffect, absolute::Sealed},
+        treaty::{AbsoluteTimer, TimerEffect, TimerReceipt, absolute::Sealed},
     },
     processor::treaty::Interrupt,
 };
@@ -21,6 +22,14 @@ use crate::metal::{
 const ENABLE: u64 = 1;
 const MASK: u64 = 2;
 const PENDING: u64 = 4;
+
+/// The native owners retain their respective unfinished effects on failure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReceptionFailure {
+    Comparator(Failure),
+    Receiver(GicFailure),
+    Empty,
+}
 
 /// Exclusive programming of one actual virtual comparator.
 #[must_use]
@@ -122,22 +131,54 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
         self.stop_at(self.now()?)
     }
 
-    /// Stop the exact comparator in its trusted IRQ context. The caller still
-    /// owns the GIC claim and must complete it with the resulting stopped PPI.
-    pub fn stop_in_interrupt(
+    /// Acquire this live IRQ's original GIC claim, verify the due comparator,
+    /// disable it and complete that exact PPI. Only then issue a receipt.
+    ///
+    /// # Safety
+    /// The caller owns the non-nested receiver and every affected wake/stop
+    /// obligation. On rejection any acquired claim or native effect remains
+    /// with its owner; do not return an execution whose only coverage was lost.
+    pub unsafe fn accept_interrupt<'frame>(
         &mut self,
-        interrupt: &Interrupt<'_>,
-        claim: &Claim<'_, '_>,
-    ) -> Result<(), Failure> {
-        if !claim.matches_ppi(self.ppi) || !self.ppi.local_to(interrupt.processor().get()) {
-            return Err(Failure::Scope);
+        receiver: &mut CpuInterface<'map>,
+        interrupt: Interrupt<'frame>,
+    ) -> Result<TimerReceipt<'frame>, ReceptionFailure> {
+        if !self.ppi.local_to(interrupt.processor().get()) {
+            return Err(ReceptionFailure::Comparator(Failure::Scope));
+        }
+        // receive reserves a fresh IAR operation only from the Empty state;
+        // an older pending claim cannot qualify this capture.
+        let mut claim = receiver
+            .receive()
+            .map_err(ReceptionFailure::Receiver)?
+            .ok_or(ReceptionFailure::Empty)?;
+        if !claim.matches_ppi(self.ppi) {
+            return Err(ReceptionFailure::Comparator(Failure::Scope));
         }
         let now = self
             .clock
-            .sample_on_interrupt(interrupt)
+            .sample_on_interrupt(&interrupt)
             .map(|sample| sample.count())
-            .ok_or(Failure::Scope)?;
-        self.stop_at(now)
+            .ok_or(ReceptionFailure::Comparator(Failure::Scope))?;
+        let State::Armed(target) = self.state else {
+            return Err(ReceptionFailure::Comparator(Failure::Busy));
+        };
+        let compare: u64;
+        unsafe { asm!("mrs {}, cntv_cval_el0", out(reg) compare, options(nostack, nomem)) };
+        if now < target
+            || compare != target
+            || control() & (ENABLE | MASK | PENDING) != (ENABLE | PENDING)
+        {
+            return Err(ReceptionFailure::Comparator(Failure::Unconfirmed));
+        }
+        self.stop_at(now).map_err(ReceptionFailure::Comparator)?;
+        let stopped = self
+            .stopped_ppi()
+            .ok_or(ReceptionFailure::Comparator(Failure::Unconfirmed))?;
+        claim
+            .complete_ppi(stopped)
+            .map_err(ReceptionFailure::Receiver)?;
+        Ok(unsafe { TimerReceipt::accepted(interrupt) })
     }
 
     fn stop_at(&mut self, now: u64) -> Result<(), Failure> {

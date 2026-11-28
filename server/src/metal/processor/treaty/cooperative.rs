@@ -1,6 +1,6 @@
 //! Cooperative construction, original continuations and departure receipts.
 
-#[cfg(target_arch = "riscv64")]
+#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 use core::ops::Range;
 use core::sync::atomic::Ordering::Relaxed;
 
@@ -14,9 +14,9 @@ pub(crate) use crate::metal::processor::execution::cooperative::{
 };
 
 use super::{ProcessorId, can_switch};
-#[cfg(target_arch = "riscv64")]
-use crate::metal::interrupt::riscv64::internal::timer::TimerReceipt;
-#[cfg(target_arch = "riscv64")]
+#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
+use crate::metal::interrupt::treaty::TimerReceipt;
+#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 use crate::metal::processor::execution::{
     cooperative::{Departure, Stop},
     runtime::request_return,
@@ -43,7 +43,7 @@ pub(crate) fn current<Occupancy: 'static>(
     Some((id, unsafe { records.get(slot)?.local() }))
 }
 
-#[cfg(target_arch = "riscv64")]
+#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 pub(crate) fn current_in_interrupt<Occupancy: 'static>(
     records: &'static [Dispatcher<Occupancy>],
     receipt: &TimerReceipt<'_>,
@@ -127,7 +127,7 @@ impl<Occupancy> LeaveReceipt<Occupancy> {
         self.occupancy
     }
 
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub(crate) fn discarded(self) -> bool {
         self.departure == Departure::Discarded
     }
@@ -182,7 +182,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         // does it publish a Leave receipt for the original occupancy.
         self.record.state.set(State::Stopped(LeaveReceipt {
             occupancy,
-            #[cfg(target_arch = "riscv64")]
+            #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
             departure: match self.record.stop.replace(Stop::Closed) {
                 Stop::Returning(departure) => departure,
                 _ => Departure::Cooperative,
@@ -207,7 +207,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     pub(crate) fn settle(&self, receipt: LeaveReceipt<Occupancy>) {
         let stopped = self.stopped().expect("pending Leave receipt");
         assert!(stopped.occupancy() == receipt.occupancy());
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
         assert_eq!(stopped.departure, receipt.departure);
         self.record.state.set(State::Idle);
     }
@@ -273,10 +273,13 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     }
 }
 
-#[cfg(target_arch = "riscv64")]
+#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
     pub(crate) fn allow_stop_in(&self, span: Range<usize>) -> bool {
-        if span.is_empty() || !matches!(self.record.stop.get(), Stop::Closed) {
+        if span.is_empty()
+            || !matches!(self.record.stop.get(), Stop::Closed)
+            || local::ordinary_local().and_then(|executor| executor.runtime()).is_none()
+        {
             return false;
         }
         self.record.stop.set(Stop::Allowed {

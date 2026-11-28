@@ -8,7 +8,10 @@ use core::{
 use kernel::{
     entry::hook::Binding,
     metal::{
-        interrupt::aarch64::{gic::cpu_interface::CpuInterface, timer::VirtualTimer},
+        interrupt::{
+            aarch64::{gic::cpu_interface::CpuInterface, timer::VirtualTimer},
+            treaty::TimerReceipt,
+        },
         processor::treaty::{Interrupt, RuntimeTrap},
         sync::treaty::{TurnAcquireError, TurnLock},
     },
@@ -16,9 +19,12 @@ use kernel::{
 
 static IRQ_TURN: TurnLock<()> = TurnLock::new(());
 
+type AfterReceipt = for<'frame> fn(TimerReceipt<'frame>);
+
 struct TimerRoute<'local, 'clock, 'tree> {
     receiver: &'local mut CpuInterface<'static>,
     timer: &'local mut VirtualTimer<'clock, 'tree, 'static>,
+    after: Option<AfterReceipt>,
 }
 
 struct LocalTimerRoute {
@@ -48,20 +54,24 @@ fn handle_timer(owner: &LocalTimerRoute, interrupt: Interrupt<'_>) {
     // Only the major processor enters here, while receive_timer exclusively
     // transfers the fixture's two original owners to this handler.
     let route = unsafe { pointer.as_mut() }.expect("live timer route");
-    let mut claim = route.receiver.receive().unwrap().expect("real timer PPI");
-    route.timer.stop_in_interrupt(&interrupt, &claim).unwrap();
-    claim
-        .complete_ppi(route.timer.stopped_ppi().unwrap())
-        .unwrap();
+    let receipt = unsafe { route.timer.accept_interrupt(route.receiver, interrupt) }.unwrap();
+    if let Some(after) = route.after {
+        after(receipt);
+    }
     owner.returned.store(true, Ordering::Release);
 }
 
-pub fn receive(
+pub fn capture<R>(
     receiver: &mut CpuInterface<'static>,
     timer: &mut VirtualTimer<'_, '_, 'static>,
-    until: u64,
-) {
-    let mut route = TimerRoute { receiver, timer };
+    after: Option<AfterReceipt>,
+    run: impl FnOnce(&AtomicBool) -> R,
+) -> R {
+    let mut route = TimerRoute {
+        receiver,
+        timer,
+        after,
+    };
     let owner = TIMER_ROUTE.owner();
     assert!(
         owner
@@ -69,27 +79,38 @@ pub fn receive(
             .swap(ptr::from_mut(&mut route).cast(), Ordering::Release)
             .is_null()
     );
-    let restored: usize;
-    unsafe {
-        asm!(
-            "msr daifclr, #2",
-            "isb",
-            "2: ldarb w8, [{observed}]",
-            "cbnz w8, 3f",
-            "mrs x8, CNTVCT_EL0",
-            "cmp x8, {until}",
-            "b.lo 2b",
-            "3: mrs {restored}, DAIF",
-            "msr daifset, #2",
-            "isb",
-            observed = in(reg) owner.returned.as_ptr(),
-            until = in(reg) until,
-            restored = out(reg) restored,
-            out("x8") _,
-            options(nostack),
-        );
-    }
+    let result = run(&owner.returned);
     owner.active.store(ptr::null_mut(), Ordering::Relaxed);
-    assert_eq!(restored & 0x80, 0);
     assert!(owner.returned.swap(false, Ordering::Acquire));
+    result
+}
+
+pub fn receive(
+    receiver: &mut CpuInterface<'static>,
+    timer: &mut VirtualTimer<'_, '_, 'static>,
+    until: u64,
+) {
+    capture(receiver, timer, None, |returned| {
+        let restored: usize;
+        unsafe {
+            asm!(
+                "msr daifclr, #2",
+                "isb",
+                "2: ldarb w8, [{observed}]",
+                "cbnz w8, 3f",
+                "mrs x8, CNTVCT_EL0",
+                "cmp x8, {until}",
+                "b.lo 2b",
+                "3: mrs {restored}, DAIF",
+                "msr daifset, #2",
+                "isb",
+                observed = in(reg) returned.as_ptr(),
+                until = in(reg) until,
+                restored = out(reg) restored,
+                out("x8") _,
+                options(nostack),
+            );
+        }
+        assert_eq!(restored & 0x80, 0);
+    });
 }

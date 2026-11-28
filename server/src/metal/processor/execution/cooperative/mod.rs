@@ -50,16 +50,17 @@ impl Context {
 #[derive(Clone, Copy)]
 pub(crate) struct LeaveReceipt<Occupancy> {
     pub(in crate::metal::processor) occupancy: Occupancy,
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub(in crate::metal::processor) departure: Departure,
 }
 
-#[cfg(target_arch = "riscv64")]
+#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::metal::processor) enum Departure {
     Cooperative,
     Discarded,
     Suspended,
+    #[cfg(target_arch = "riscv64")]
     Unused,
 }
 
@@ -72,7 +73,7 @@ pub(in crate::metal::processor) enum State<Occupancy> {
 
 pub(in crate::metal::processor) const DISPATCH_BYTES: usize = 32 * 1024;
 
-#[cfg(target_arch = "riscv64")]
+#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 #[derive(Clone, Copy)]
 pub(in crate::metal::processor) enum Stop {
     Closed,
@@ -89,7 +90,7 @@ pub(crate) struct Dispatcher<Occupancy> {
     pub(in crate::metal::processor) stack: Stack<DISPATCH_BYTES>,
     pub(in crate::metal::processor) dispatcher: Context,
     pub(in crate::metal::processor) state: Cell<State<Occupancy>>,
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub(in crate::metal::processor) stop: Cell<Stop>,
 }
 
@@ -109,7 +110,7 @@ impl<Occupancy> Dispatcher<Occupancy> {
             stack: Stack::new(),
             dispatcher: Context::new(),
             state: Cell::new(State::Idle),
-            #[cfg(target_arch = "riscv64")]
+            #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
             stop: Cell::new(Stop::Closed),
         }
     }

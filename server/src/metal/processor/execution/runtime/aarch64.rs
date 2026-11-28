@@ -7,9 +7,13 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use crate::metal::processor::{
-    executor::{aarch64::entry as machine, local},
-    treaty::{Stack, entry::EntryControl},
+use crate::metal::{
+    interrupt::treaty::TimerReceipt,
+    processor::{
+        execution::cooperative::Context,
+        executor::{aarch64::entry as machine, local},
+        treaty::{Stack, entry::EntryControl},
+    },
 };
 
 use super::{
@@ -24,6 +28,7 @@ const STACK_BYTES: usize = 16 * 1024;
 const IRQ_SLOT: usize = 5;
 const EL1H: usize = 0b0101;
 const PSTATE_MODE: usize = 0b1_1111;
+const MASKED: usize = 0b1111 << 6;
 // When FEAT_NMI is absent, these SCTLR_EL1 fields are RES0.
 const NMI_CONTROLS: u64 = (1 << 61) | (1 << 62);
 
@@ -144,7 +149,27 @@ fn profile_ready() -> bool {
 
 /// The live original EL1 frame.
 pub(super) struct Native<'frame> {
-    _frame: &'frame mut Frame,
+    frame: &'frame mut Frame,
+    returning: &'frame mut Option<&'static Context>,
+}
+
+/// The base EL1h profile currently supports discarding a qualified Unit
+/// span. Retained asynchronous continuations require independent admission.
+pub(in crate::metal::processor) fn request_return(
+    receipt: TimerReceipt<'_>,
+    span: &Range<usize>,
+    dispatcher: &'static Context,
+    retain: Option<&'static Context>,
+) -> bool {
+    let interrupt = receipt.into_interrupt();
+    if retain.is_some()
+        || !span.contains(&interrupt._native.frame.pc)
+        || interrupt._native.returning.is_some()
+    {
+        return false;
+    }
+    *interrupt._native.returning = Some(dispatcher);
+    true
 }
 
 #[repr(C, align(16))]
@@ -165,10 +190,28 @@ extern "C" fn dispatch(frame: &mut Frame) -> bool {
     let Some((processor, runtime)) = local::interrupt_local() else {
         return false;
     };
-    runtime.entry.handle(Capture::Interrupt(Interrupt::new(
-        processor,
-        Native { _frame: frame },
-    )));
+    let mut returning = None;
+    let native = Native {
+        frame,
+        returning: &mut returning,
+    };
+    runtime
+        .entry
+        .handle(Capture::Interrupt(Interrupt::new(processor, native)));
+    if let Some(dispatcher) = returning {
+        // The original cooperative switch saved this dispatcher's complete
+        // ABI state. The IRQ epilogue restores its ordinary SP_EL1 and the
+        // original permanent SP_EL0 relation before ERET.
+        let saved = unsafe { &*dispatcher.saved.get() };
+        frame.pc = saved.return_address(
+            &mut frame.registers,
+            &mut frame.simd,
+            &mut frame.stack,
+            &mut frame.fpcr,
+            &mut frame.fpsr,
+        );
+        frame.state |= MASKED;
+    }
     true
 }
 
@@ -268,6 +311,12 @@ unsafe extern "C" fn capture() -> ! {
         "ldp x0, x1, [sp, #{pc}]",
         "msr ELR_EL1, x0",
         "msr SPSR_EL1, x1",
+        // SP_EL0 still names the live capture. The selected ordinary stack
+        // is the original interrupted stack or the qualified dispatcher.
+        "ldr x0, [sp, #{stack}]",
+        "msr SPSel, #1",
+        "mov sp, x0",
+        "msr SPSel, #0",
         "ldp x0, x1, [sp, #0]",
         "ldp x2, x3, [sp, #16]",
         "ldp x4, x5, [sp, #32]",

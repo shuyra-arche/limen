@@ -23,7 +23,9 @@ pub(crate) use cooperative::{
     start_runtime,
 };
 #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
-pub(crate) use cooperative::{budget_ready, current_in_interrupt};
+pub(crate) use cooperative::budget_ready;
+#[cfg(all(limen_cooperative, any(target_arch = "riscv64", target_arch = "aarch64")))]
+pub(crate) use cooperative::current_in_interrupt;
 
 /// Hardware identity of a logical processor in its original scope.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

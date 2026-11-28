@@ -15,8 +15,8 @@ use kernel::{
     },
     metal::{
         interrupt::{
-            riscv64::internal::timer::{Timer, TimerReceipt},
-            treaty::AbsoluteTimer,
+            riscv64::internal::timer::Timer,
+            treaty::{AbsoluteTimer, TimerReceipt},
         },
         platform::boot::treaty::write,
     },
