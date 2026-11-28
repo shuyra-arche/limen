@@ -58,9 +58,20 @@ impl LocalRoot<'_, '_> {
         address: InternalAddress,
         mode: TurnMode,
     ) -> Result<Path, TableError> {
-        if self.installed().is_none() || self.has_pending_supply() {
+        self.walk(address, mode).map(|(path, _)| path)
+    }
+
+    /// The previous owned position is retained for empty-page pruning.
+    /// This is the same checked hardware walk used by normal translation.
+    pub(super) fn walk(
+        &self,
+        address: InternalAddress,
+        mode: TurnMode,
+    ) -> Result<(Path, Option<Position>), TableError> {
+        if self.installed().is_none() || self.has_pending_edit() {
             return Err(TableError::State);
         }
+        let mut previous = None;
         let mut position = Position {
             store: self.table,
             id: self.id,
@@ -70,7 +81,7 @@ impl LocalRoot<'_, '_> {
             let table = position.store;
             let index = coordinate(table.format, address, table.level).ok_or(TableError::Layout)?;
             if table.level == 0 {
-                return Ok(Path::Leaf(position));
+                return Ok((Path::Leaf(position), previous));
             }
             let branch = table.state.acquire(|state| {
                 table.check(state, position.id)?;
@@ -83,10 +94,13 @@ impl LocalRoot<'_, '_> {
                     if unsafe { word.as_ptr().read_volatile() } != 0 {
                         return Err(TableError::Scope);
                     }
-                    Ok(Path::Missing {
-                        parent: position,
-                        index,
-                    })
+                    Ok((
+                        Path::Missing {
+                            parent: position,
+                            index,
+                        },
+                        previous,
+                    ))
                 });
             };
             if branch.detached
@@ -105,6 +119,7 @@ impl LocalRoot<'_, '_> {
                 }
                 Ok(())
             })?;
+            previous = Some(position);
             position = Position {
                 store: branch.child,
                 id: branch.id,
@@ -132,8 +147,10 @@ impl LocalRoot<'_, '_> {
             return Ok(false);
         }
         let boundary = last.get() & !((1 << 21) - 1);
-        Ok(self.vacant_interval(first, InternalAddress::new(boundary - 1), mode)?
-            && self.vacant_interval(InternalAddress::new(boundary), last, mode)?)
+        Ok(
+            self.vacant_interval(first, InternalAddress::new(boundary - 1), mode)?
+                && self.vacant_interval(InternalAddress::new(boundary), last, mode)?,
+        )
     }
 
     fn vacant_interval(

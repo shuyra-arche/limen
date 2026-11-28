@@ -226,7 +226,10 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         }
     });
     let expanded = tree.allowance.balance().unwrap();
-    assert_eq!(expanded.occupied().get(), charged.occupied().get() + 3 * PAGE);
+    assert_eq!(
+        expanded.occupied().get(),
+        charged.occupied().get() + 3 * PAGE
+    );
     let dynamic_address = UPPER + (1 << 30) + (1 << 21) - PAGE;
     let head = (middle.store, middle.id);
     unsafe {
@@ -263,6 +266,25 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_ne!(translation(dynamic_address) & 1, 0);
     assert_ne!(translation(dynamic_address + PAGE) & 1, 0);
     assert_eq!(tree.allowance.balance(), Ok(expanded));
+    unsafe {
+        mapping::check_pruning(
+            &mut owner,
+            tree.allowance,
+            dynamic_address,
+            &[head],
+            &[
+                (head, 0, (left.store, left.id)),
+                (head, 1, (right.store, right.id)),
+            ],
+        )
+    };
+    for node in tree.spares.iter().flatten() {
+        assert_eq!(node.store.locate(node.allocation), Ok(None));
+    }
+    assert_eq!(tree.allowance.balance(), Ok(charged));
+    assert_ne!(translation(dynamic_address) & 1, 0);
+    assert_ne!(translation(dynamic_address + PAGE) & 1, 0);
+    assert_eq!(translation(UPPER) & 1, 0);
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
@@ -278,6 +300,6 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(control.current().unwrap().root(), None);
     tree.settle();
     kernel::metal::platform::boot::treaty::write(
-        "PASS owned upper tables=7 active=1 access=1 original=1 retire=1 refund=7\n",
+        "PASS owned upper tables=7 active=1 access=1 original=1 retire=1 refund=4 prune=3\n",
     );
 }

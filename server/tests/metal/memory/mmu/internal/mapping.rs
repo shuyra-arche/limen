@@ -15,7 +15,7 @@ use kernel::{
                 AllocationConstruction, Allowance, LookupObservation, MappedStorage, RamPurpose,
                 Request, Search,
             },
-            mmu::treaty::{TableError, TableId, TableStore},
+            mmu::treaty::{TableError, TableId, TableProgress, TableStore},
         },
         sync::treaty::TurnMode::Fast,
     },
@@ -125,8 +125,18 @@ pub(super) unsafe fn check(
     assert!(!roots.is_empty() && !links.is_empty());
     let extent = range(address, address + LENGTH);
     let last_address = InternalAddress::new(address + PAGE);
-    assert!(owner.missing_table(span, virtual_address, Fast).unwrap().is_some());
-    assert!(owner.missing_table(span, last_address, Fast).unwrap().is_some());
+    assert!(
+        owner
+            .missing_table(span, virtual_address, Fast)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        owner
+            .missing_table(span, last_address, Fast)
+            .unwrap()
+            .is_some()
+    );
     assert_eq!(
         unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) },
         Err(nest::Error::Table(TableError::Scope))
@@ -151,7 +161,9 @@ pub(super) unsafe fn check(
     // the first root is fully prepared, no live prefix may be accepted.
     let (last, prefix) = links.split_last().expect("real supplied branches");
     for &((parent, parent_id), index, (child, child_id)) in prefix {
-        parent.link_child(parent_id, index, child, child_id, Fast).unwrap();
+        parent
+            .link_child(parent_id, index, child, child_id, Fast)
+            .unwrap();
     }
     assert_eq!(
         unsafe { owner.supply_paths(span, extent, roots, Fast) },
@@ -160,19 +172,33 @@ pub(super) unsafe fn check(
     for &(root, id) in roots {
         assert!(root.descriptor(id, 0, Fast).is_ok());
     }
-    assert!(owner.missing_table(span, virtual_address, Fast).unwrap().is_some());
-    assert!(owner.missing_table(span, last_address, Fast).unwrap().is_some());
+    assert!(
+        owner
+            .missing_table(span, virtual_address, Fast)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        owner
+            .missing_table(span, last_address, Fast)
+            .unwrap()
+            .is_some()
+    );
     let &((parent, parent_id), index, (child, child_id)) = last;
     // The alternate entry is distinct from either required index in this
     // bounded two-leaf scenario.
     let wrong = index ^ 2;
-    parent.link_child(parent_id, wrong, child, child_id, Fast).unwrap();
+    parent
+        .link_child(parent_id, wrong, child, child_id, Fast)
+        .unwrap();
     assert_eq!(
         unsafe { owner.supply_paths(span, extent, roots, Fast) },
         Err(nest::Error::Table(TableError::Layout))
     );
     assert_eq!(parent.unlink_child(parent_id, wrong, Fast), Ok(child_id));
-    parent.link_child(parent_id, index, child, child_id, Fast).unwrap();
+    parent
+        .link_child(parent_id, index, child, child_id, Fast)
+        .unwrap();
     assert_eq!(
         unsafe {
             owner.supply_paths(
@@ -238,6 +264,10 @@ pub(super) unsafe fn check(
         MappingPhase::Installing
     );
     assert_eq!(load(address), 0);
+    assert_eq!(
+        unsafe { owner.begin_prune(virtual_address, Fast) },
+        Err(nest::Error::Busy)
+    );
     owner.begin_unmap(mapping).unwrap();
     assert_eq!(
         unsafe { owner.advance_mapping(mapping, Fast) },
@@ -278,6 +308,11 @@ pub(super) unsafe fn check(
     let adjacent = 0xe84b_9913_1020_321fu64;
     store(address, written);
     store(address + PAGE, adjacent);
+    assert_eq!(unsafe { owner.begin_prune(virtual_address, Fast) }, Ok(None));
+    assert_eq!(
+        unsafe { owner.begin_prune(last_address, Fast) },
+        Ok(None)
+    );
     owner.begin_unmap(mapping).unwrap();
     assert_eq!(
         owner.observe_mapping(mapping).unwrap().phase,
@@ -375,5 +410,111 @@ pub(super) unsafe fn check(
     assert_eq!(allowance.balance(), Ok(balance));
     kernel::metal::platform::boot::treaty::write(
         "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1\n",
+    );
+}
+
+/// Retire the supplied empty forest while keeping its original root installed.
+/// The same actual page-return pipeline must settle every leaf and ancestor,
+/// without consuming a new allocation or the live parent's material.
+#[inline(never)]
+pub(super) unsafe fn check_pruning(
+    owner: &mut LocalNest<'_, '_>,
+    allowance: &Allowance,
+    address: u64,
+    roots: &[Table],
+    links: &[(Table, usize, Table)],
+) {
+    const PAGE: u64 = 4096;
+    let original = allowance.balance().unwrap();
+    let extent = range(address, address + 2 * PAGE);
+    let span = owner.reserve_span(extent).unwrap();
+    let mut pruned = 0;
+    for address in [address, address + PAGE] {
+        let address = InternalAddress::new(address);
+        // The actual native geometry bounds the number of ancestors.
+        for _ in 0..5 {
+            let balance = allowance.balance().unwrap();
+            let Some(id) = (unsafe { owner.begin_prune(address, Fast) }).unwrap() else {
+                break;
+            };
+            let (store, _) = roots
+                .iter()
+                .copied()
+                .chain(links.iter().map(|&(_, _, child)| child))
+                .find(|&(_, candidate)| candidate == id)
+                .expect("only the original supplied forest is empty");
+            assert_eq!(allowance.balance(), Ok(balance));
+            assert!(store.cell(id).is_ok());
+            assert_eq!(store.descriptor(id, 0, Fast), Err(TableError::State));
+            assert_eq!(
+                owner.missing_table(span, address, Fast),
+                Err(nest::Error::Table(TableError::State))
+            );
+            assert_eq!(
+                unsafe { owner.begin_prune(address, Fast) },
+                Err(nest::Error::Table(TableError::State))
+            );
+            let mut retired = None;
+            assert_eq!(
+                unsafe { store.retire_private(id, &mut retired, Fast) },
+                Err(TableError::State)
+            );
+            assert!(retired.is_none());
+
+            // Break completion does not refund, and the page still cannot
+            // become a private table or be retired by another consumer.
+            assert_eq!(
+                unsafe { owner.advance_prune(Fast) },
+                Ok(TableProgress::Pending)
+            );
+            assert_eq!(allowance.balance(), Ok(balance));
+            assert_eq!(store.descriptor(id, 0, Fast), Err(TableError::State));
+            let mut refunded = false;
+            let mut complete = false;
+            for _ in 0..5 {
+                let progress = unsafe { owner.advance_prune(Fast) }.unwrap();
+                let occupied = allowance.balance().unwrap().occupied().get();
+                if occupied < balance.occupied().get() {
+                    assert_eq!(occupied + PAGE, balance.occupied().get());
+                    if !refunded {
+                        assert_eq!(progress, TableProgress::Pending);
+                        refunded = true;
+                    }
+                }
+                if progress == TableProgress::Complete {
+                    complete = true;
+                    break;
+                }
+                assert_eq!(store.descriptor(id, 0, Fast), Err(TableError::State));
+                assert_eq!(
+                    unsafe { store.retire_private(id, &mut retired, Fast) },
+                    Err(TableError::State)
+                );
+                assert!(retired.is_none());
+            }
+            assert!(refunded && complete);
+            assert!(store.cell(id).is_err());
+            assert_eq!(
+                unsafe { owner.advance_prune(Fast) },
+                Ok(TableProgress::Complete)
+            );
+            pruned += 1;
+        }
+    }
+    assert_eq!(pruned, roots.len() + links.len());
+    for address in [address, address + PAGE] {
+        let address = InternalAddress::new(address);
+        assert!(owner.missing_table(span, address, Fast).unwrap().is_some());
+        assert_eq!(unsafe { owner.begin_prune(address, Fast) }, Ok(None));
+    }
+    owner.begin_release_span(span).unwrap();
+    owner.finish_release_span(span).unwrap();
+    let balance = allowance.balance().unwrap();
+    assert_eq!(
+        original.occupied().get() - balance.occupied().get(),
+        pruned as u64 * PAGE
+    );
+    kernel::metal::platform::boot::treaty::write(
+        "PASS online-pruning break=1 sync=1 original-return=1 cascade=1 live-root=1\n",
     );
 }

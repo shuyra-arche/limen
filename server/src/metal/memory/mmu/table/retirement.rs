@@ -25,6 +25,7 @@ struct Position {
 struct Parent {
     position: Position,
     branch: Branch,
+    exposure: Exposure,
 }
 
 #[derive(Clone, Copy)]
@@ -58,55 +59,97 @@ impl Retirement {
         }
     }
 
+    /// Transfer a page already proven unreachable by the original live
+    /// non-leaf retirement. Reuse the same prepaid return position that
+    /// whole-tree retirement uses; never maintain two return pipelines.
+    pub(super) fn begin_pruned(
+        &mut self,
+        parent: &'static TableStore,
+        parent_id: TableId,
+        exposure: Exposure,
+        branch: Branch,
+        mode: TurnMode,
+    ) -> Result<(), TableError> {
+        let position = Position {
+            store: branch.child,
+            id: branch.id,
+        };
+        position.return_page(
+            self.root.id,
+            Some(Parent {
+                position: Position {
+                    store: parent,
+                    id: parent_id,
+                },
+                branch,
+                exposure,
+            }),
+            &mut self.pending,
+            mode,
+        )
+    }
+
+    /// Advance exactly one previously received page return. The original
+    /// branch position remains occupied through physical refund and receipt
+    /// acknowledgement, regardless of whether its parent is still live.
+    pub(super) fn advance_return(&mut self, mode: TurnMode) -> Result<TableProgress, TableError> {
+        let root = self.root.id;
+        let pending = self.pending.as_mut().ok_or(TableError::State)?;
+        match pending.phase {
+            Phase::Material => {
+                let material = pending.material.take().expect("original retired material");
+                if let Err((material, error)) =
+                    unsafe { material.begin_return(&mut pending.receipt) }
+                {
+                    pending.material = Some(material);
+                    return Err(TableError::Return(error));
+                }
+                pending.phase = Phase::Returning;
+            }
+            Phase::Returning => {
+                let returned = pending
+                    .receipt
+                    .as_ref()
+                    .expect("original receipt")
+                    .finish(mode)
+                    .map_err(TableError::Return)?;
+                if returned.allocation != pending.allocation
+                    || returned.physical != pending.physical
+                {
+                    return Err(TableError::Scope);
+                }
+                pending.phase = Phase::Refunded;
+            }
+            Phase::Refunded => {
+                pending
+                    .receipt
+                    .as_ref()
+                    .expect("completed receipt")
+                    .acknowledge()
+                    .map_err(TableError::Return)?;
+                pending.receipt = None;
+                pending.phase = Phase::Acknowledged;
+            }
+            Phase::Acknowledged => {
+                pending.release(root, mode)?;
+                self.pending = None;
+                return Ok(TableProgress::Complete);
+            }
+        }
+
+        Ok(TableProgress::Pending)
+    }
+
     /// One bounded step, with no Turn held across an Allocator call.
     /// The original local owner has already restored the native context
     /// and closed the root to editing and native reinstallation.
     pub(super) fn advance(&mut self, mode: TurnMode) -> Result<TableProgress, TableError> {
         let root = self.root.id;
-        if let Some(pending) = self.pending.as_mut() {
-            match pending.phase {
-                Phase::Material => {
-                    let material = pending.material.take().expect("original retired material");
-                    if let Err((material, error)) =
-                        unsafe { material.begin_return(&mut pending.receipt) }
-                    {
-                        pending.material = Some(material);
-                        return Err(TableError::Return(error));
-                    }
-                    pending.phase = Phase::Returning;
-                }
-                Phase::Returning => {
-                    let returned = pending
-                        .receipt
-                        .as_ref()
-                        .expect("original receipt")
-                        .finish(mode)
-                        .map_err(TableError::Return)?;
-                    if returned.allocation != pending.allocation
-                        || returned.physical != pending.physical
-                    {
-                        return Err(TableError::Scope);
-                    }
-                    pending.phase = Phase::Refunded;
-                }
-                Phase::Refunded => {
-                    pending
-                        .receipt
-                        .as_ref()
-                        .expect("completed receipt")
-                        .acknowledge()
-                        .map_err(TableError::Return)?;
-                    pending.receipt = None;
-                    pending.phase = Phase::Acknowledged;
-                }
-                Phase::Acknowledged => {
-                    pending.release(root, mode)?;
-                    let complete = pending.position.id == root;
-                    self.pending = None;
-                    if complete {
-                        return Ok(TableProgress::Complete);
-                    }
-                }
+        if let Some(pending) = self.pending.as_ref() {
+            let root_return = pending.position.id == root;
+            let progress = self.advance_return(mode)?;
+            if root_return && progress == TableProgress::Complete {
+                return Ok(TableProgress::Complete);
             }
             return Ok(TableProgress::Pending);
         }
@@ -129,7 +172,11 @@ impl Retirement {
             if position.store.level != branch.child.level + 1 {
                 return Err(TableError::State);
             }
-            parent = Some(Parent { position, branch });
+            parent = Some(Parent {
+                position,
+                branch,
+                exposure: Exposure::Retiring(root),
+            });
             position = Position {
                 store: branch.child,
                 id: branch.id,
@@ -271,6 +318,7 @@ impl Pending {
         let Some(Parent {
             position: parent,
             branch,
+            exposure,
         }) = self.parent
         else {
             if self.position.id != root {
@@ -299,7 +347,12 @@ impl Pending {
             {
                 return Err(TableError::Scope);
             }
-            let page = retiring(&mut parent_state.node, root)?;
+            let Node::Admitted(page) = &mut parent_state.node else {
+                return Err(TableError::State);
+            };
+            if page.exposure != exposure {
+                return Err(TableError::State);
+            }
             page.children = page.children.checked_sub(1).ok_or(TableError::State)?;
             parent_state.set_branch(index, None);
             child_state.node = Node::Vacant;

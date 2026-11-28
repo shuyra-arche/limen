@@ -493,6 +493,23 @@ pub fn check(boot: &Boot<'_>) {
         )
     };
     assert_eq!(allowance.balance(), Ok(expanded));
+    unsafe {
+        mapping::check_pruning(
+            &mut owner,
+            allowance,
+            dynamic_address,
+            &[left, right],
+            &[
+                (left, 511, (left_leaf.store, left_leaf.id)),
+                (right, 0, (right_leaf.store, right_leaf.id)),
+            ],
+        )
+    };
+    assert_eq!(allowance.balance(), Ok(charged));
+    assert_eq!(Context::current(), Context::paged(FORMAT, physical));
+    let witness: u64;
+    unsafe { asm!("ld {}, 0({})", out(reg) witness, in(reg) ALIAS, options(nostack, readonly)) };
+    assert_eq!(witness, WITNESS.0[0]);
     kernel::metal::platform::boot::treaty::write("BEGIN owned root retirement\n");
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();

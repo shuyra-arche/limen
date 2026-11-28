@@ -138,7 +138,11 @@ fn inspect_private(
             let level = store.level;
             let index = coordinate(store.format, address, level).ok_or(TableError::Layout)?;
             let shift = 12 + 9 * (level + 1);
-            let other = if address == anchor.first { anchor.last } else { anchor.first };
+            let other = if address == anchor.first {
+                anchor.last
+            } else {
+                anchor.first
+            };
             let second = if level != 0 && address.get() >> shift == other.get() >> shift {
                 coordinate(store.format, other, level).filter(|&other| other != index)
             } else {
@@ -174,7 +178,11 @@ fn inspect_private(
             }
             store.with_node(position.id, mode, |node, held| {
                 let private = position.parent.is_none();
-                let page = if private { node.private()? } else { position.page(node)? };
+                let page = if private {
+                    node.private()?
+                } else {
+                    position.page(node)?
+                };
                 check_page(page, held, expected, private)
             })?;
             store.state.acquire(|state| {
@@ -240,7 +248,9 @@ impl Candidate {
             })
             .ok_or(TableError::Exhausted)?;
         let page = parent.page(&mut state.node)?;
-        let children = page.children.checked_add(1 + usize::from(prior.is_some()))
+        let children = page
+            .children
+            .checked_add(1 + usize::from(prior.is_some()))
             .ok_or(TableError::Exhausted)?;
         let word = page.cell.retained_word(&mut locked, &page.access, index)?;
         if unsafe { word.as_ptr().read_volatile() } != 0 {
@@ -257,9 +267,17 @@ impl Candidate {
         // change it before the commit while this plan remains held.
         check_page(page, &mut locked, self.expected, true)?;
         let physical = page.cell.physical().start();
-        let descriptor = parent.store.format.branch(physical).ok_or(TableError::Layout)?;
+        let descriptor = parent
+            .store
+            .format
+            .branch(physical)
+            .ok_or(TableError::Layout)?;
         Ok(Commit {
-            publication: Publication { parent, branch: self.branch, physical },
+            publication: Publication {
+                parent,
+                branch: self.branch,
+                physical,
+            },
             slot,
             children,
             word,
@@ -272,11 +290,18 @@ impl Candidate {
         let child = self.branch.child;
         let (state, mut locked) = self.child_cell.together(held, &child.state);
         let page = state.node.private().expect("preflighted private page");
-        page.cell.freeze(&mut locked, &page.access).expect("preflighted exclusive access");
-        page.exposure = Exposure::Child { parent: parent.id, index: self.branch.index };
+        page.cell
+            .freeze(&mut locked, &page.access)
+            .expect("preflighted exclusive access");
+        page.exposure = Exposure::Child {
+            parent: parent.id,
+            index: self.branch.index,
+        };
 
         let (state, _) = self.parent_cell.together(held, &parent.store.state);
-        let page = parent.page(&mut state.node).expect("preflighted retained parent");
+        let page = parent
+            .page(&mut state.node)
+            .expect("preflighted retained parent");
         page.children = change.children;
         state.set_branch(change.slot, Some(self.branch));
     }
@@ -332,22 +357,34 @@ impl LocalRoot<'_, '_> {
             let address = InternalAddress::new(range.start().get() + page * 4096);
             match self.path(address, mode)? {
                 Path::Leaf(position) => {
-                    let index = coordinate(position.store.format, address, 0).ok_or(TableError::Layout)?;
+                    let index =
+                        coordinate(position.store.format, address, 0).ok_or(TableError::Layout)?;
                     position.store.with_node(position.id, mode, |node, held| {
                         let page = position.page(node)?;
                         let word = page.cell.retained_word(held, &page.access, index)?;
-                        if super::translation::claim(page, index) || unsafe { word.as_ptr().read_volatile() } != 0 {
+                        if super::translation::claim(page, index)
+                            || unsafe { word.as_ptr().read_volatile() } != 0
+                        {
                             return Err(TableError::Occupied);
                         }
                         Ok(())
                     })?;
                 }
                 Path::Missing { parent, index } => {
-                    if let Some(anchor) = anchors.iter_mut().flatten().find(|anchor| anchor.same(parent, index)) {
+                    if let Some(anchor) = anchors
+                        .iter_mut()
+                        .flatten()
+                        .find(|anchor| anchor.same(parent, index))
+                    {
                         anchor.last = address;
                     } else {
                         let slot = anchors.get_mut(count).ok_or(TableError::Exhausted)?;
-                        *slot = Some(Anchor { parent, index, first: address, last: address });
+                        *slot = Some(Anchor {
+                            parent,
+                            index,
+                            first: address,
+                            last: address,
+                        });
                         count += 1;
                     }
                 }
@@ -370,7 +407,12 @@ impl LocalRoot<'_, '_> {
             }
             candidates[slot] = Some(Candidate {
                 anchor,
-                branch: Branch { index: anchor.index, child, id, detached: false },
+                branch: Branch {
+                    index: anchor.index,
+                    child,
+                    id,
+                    detached: false,
+                },
                 expected: inspect_private(child, id, anchor, mode)?,
                 parent_cell: parent.store.cell_slot(parent.id)?,
                 child_cell: child.cell_slot(id)?,
@@ -382,9 +424,11 @@ impl LocalRoot<'_, '_> {
         let mut workspace = TurnWorkspace::<8>::new();
         let mut plan = workspace.plan();
         for candidate in candidates.iter().flatten() {
-            plan.insert(&candidate.anchor.parent.store.state).expect("bounded parent");
+            plan.insert(&candidate.anchor.parent.store.state)
+                .expect("bounded parent");
             candidate.parent_cell.plan(&mut plan);
-            plan.insert(&candidate.branch.child.state).expect("bounded child");
+            plan.insert(&candidate.branch.child.state)
+                .expect("bounded child");
             candidate.child_cell.plan(&mut plan);
         }
         plan.acquire(mode, |held| {
@@ -402,7 +446,12 @@ impl LocalRoot<'_, '_> {
             });
             unsafe { self.control.order_table() };
             for change in changes.iter().flatten() {
-                unsafe { change.word.as_ptr().write_volatile(change.descriptor.to_le()) };
+                unsafe {
+                    change
+                        .word
+                        .as_ptr()
+                        .write_volatile(change.descriptor.to_le())
+                };
             }
             Ok(())
         })?
@@ -423,34 +472,45 @@ impl LocalRoot<'_, '_> {
         }
         unsafe { self.control.synchronize_tree(self.next) }.map_err(TableError::Switch)?;
         for publication in pending.publications.iter().flatten() {
-            let Publication { parent, branch, physical } = *publication;
-            parent.store.with_branch(parent.id, branch, mode, |held, parent_slot, child_slot| {
-                let (state, mut locked) = parent_slot.together(held, &parent.store.state);
-                let retained = state.branch(branch.index).ok_or(TableError::State)?.1;
-                if retained.id != branch.id
-                    || !core::ptr::eq(retained.child, branch.child)
-                    || retained.detached
-                {
-                    return Err(TableError::Scope);
-                }
-                let page = parent.page(&mut state.node)?;
-                let word = page.cell.retained_word(&mut locked, &page.access, branch.index)?;
-                let observed = u64::from_le(unsafe { word.as_ptr().read_volatile() });
-                if !parent.store.format.matches_branch(physical, observed) {
-                    return Err(TableError::State);
-                }
+            let Publication {
+                parent,
+                branch,
+                physical,
+            } = *publication;
+            parent.store.with_branch(
+                parent.id,
+                branch,
+                mode,
+                |held, parent_slot, child_slot| {
+                    let (state, mut locked) = parent_slot.together(held, &parent.store.state);
+                    let retained = state.branch(branch.index).ok_or(TableError::State)?.1;
+                    if retained.id != branch.id
+                        || !core::ptr::eq(retained.child, branch.child)
+                        || retained.detached
+                    {
+                        return Err(TableError::Scope);
+                    }
+                    let page = parent.page(&mut state.node)?;
+                    let word = page
+                        .cell
+                        .retained_word(&mut locked, &page.access, branch.index)?;
+                    let observed = u64::from_le(unsafe { word.as_ptr().read_volatile() });
+                    if !parent.store.format.matches_branch(physical, observed) {
+                        return Err(TableError::State);
+                    }
 
-                let (state, _) = child_slot.together(held, &branch.child.state);
-                let child = Position {
-                    store: branch.child,
-                    id: branch.id,
-                    parent: Some((parent.id, branch.index)),
-                };
-                if child.page(&mut state.node)?.cell.physical().start() != physical {
-                    return Err(TableError::Scope);
-                }
-                Ok(())
-            })?;
+                    let (state, _) = child_slot.together(held, &branch.child.state);
+                    let child = Position {
+                        store: branch.child,
+                        id: branch.id,
+                        parent: Some((parent.id, branch.index)),
+                    };
+                    if child.page(&mut state.node)?.cell.physical().start() != physical {
+                        return Err(TableError::Scope);
+                    }
+                    Ok(())
+                },
+            )?;
         }
         self.supply = None;
         Ok(())

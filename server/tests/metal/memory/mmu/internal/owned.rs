@@ -35,8 +35,7 @@ static CELLS: [CellSlot; LEVELS + SPARES] = [const { CellSlot::new() }; LEVELS +
 static mut BRANCHES: [[TableBranch; 2]; LEVELS] = [const { [TableBranch::EMPTY; 2] }; LEVELS];
 static mut SPARE_TABLES: [MaybeUninit<TableStore>; SPARES] =
     [const { MaybeUninit::uninit() }; SPARES];
-static mut SPARE_BRANCHES: [[TableBranch; 2]; SPARES] =
-    [const { [TableBranch::EMPTY; 2] }; SPARES];
+static mut SPARE_BRANCHES: [[TableBranch; 2]; SPARES] = [const { [TableBranch::EMPTY; 2] }; SPARES];
 static mut TABLES: [MaybeUninit<TableStore>; LEVELS] = [const { MaybeUninit::uninit() }; LEVELS];
 static mut ALLOWANCE: Option<Allowance> = None;
 static mut HANDLE: Option<pend::Handle> = None;
@@ -218,14 +217,22 @@ impl Tree {
         level: usize,
         range: PhysicalRange,
     ) -> Node {
-        let index = self.spares.iter().position(Option::is_none).expect("prepaid node");
+        let index = self
+            .spares
+            .iter()
+            .position(Option::is_none)
+            .expect("prepaid node");
         // Do not reborrow the enclosing arrays after earlier elements
         // have been published at their stable addresses.
         let table = unsafe {
-            &mut *(&raw mut SPARE_TABLES).cast::<MaybeUninit<TableStore>>().add(index)
+            &mut *(&raw mut SPARE_TABLES)
+                .cast::<MaybeUninit<TableStore>>()
+                .add(index)
         };
         let branches = unsafe {
-            &mut *(&raw mut SPARE_BRANCHES).cast::<[TableBranch; 2]>().add(index)
+            &mut *(&raw mut SPARE_BRANCHES)
+                .cast::<[TableBranch; 2]>()
+                .add(index)
         };
         let store = table.write(
             TableStore::for_level(format, level, &mut branches[..2 * usize::from(level != 0)])
@@ -233,7 +240,11 @@ impl Tree {
         );
         let (id, allocation) =
             unsafe { make_table(store, self.allowance, self.handle, LEVELS + index, range) };
-        let node = Node { store, id, allocation };
+        let node = Node {
+            store,
+            id,
+            allocation,
+        };
         self.spares[index] = Some(node);
         node
     }
@@ -256,7 +267,11 @@ impl Tree {
 
     /// The actual root owner has settled every original node and refund.
     pub(super) fn settle(self) {
-        for node in self.nodes.into_iter().chain(self.spares.into_iter().flatten()) {
+        for node in self
+            .nodes
+            .into_iter()
+            .chain(self.spares.into_iter().flatten())
+        {
             assert_eq!(node.store.locate(node.allocation), Ok(None));
         }
         assert_eq!(self.allowance.balance(), Ok(self.balance));

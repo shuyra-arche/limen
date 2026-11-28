@@ -198,7 +198,7 @@ impl LocalRoot<'_, '_> {
     }
 
     fn check_translation(&self, translation: &LocalTranslation) -> Result<(), TableError> {
-        if self.has_pending_supply() {
+        if self.has_pending_edit() {
             return Err(TableError::State);
         }
         if translation.root != self.id || self.installed().is_none() {

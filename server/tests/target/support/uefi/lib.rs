@@ -18,7 +18,9 @@ use uefi::{
 };
 
 const MAJOR_NODES: usize = 5;
-const MAJOR_BYTES: usize = 40 * 1024;
+// Full native Debug memory paths and their joint Turns need a larger
+// image-owned test stack. The production stack policy is independent.
+const MAJOR_BYTES: usize = 64 * 1024;
 const GUARD_WORD: u64 = 0x7bd3_0ca9_e164_58f2;
 
 // Test-only diagnostic storage immediately below the actual downward

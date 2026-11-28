@@ -192,7 +192,7 @@ impl Nest {
         &'static self,
         root: LocalRoot<'control, 'scope>,
     ) -> Result<LocalNest<'control, 'scope>, (LocalRoot<'control, 'scope>, Error)> {
-        if root.has_translations() || root.has_pending_supply() {
+        if root.has_translations() || root.has_pending_edit() {
             return Err((root, Error::Busy));
         }
         let Some((table, context)) = root.installed() else {
@@ -352,6 +352,39 @@ impl LocalNest<'_, '_> {
         unsafe { self.root.advance_supply(mode) }.map_err(Error::Table)
     }
 
+    /// Start removing the deepest empty owned table on this path.
+    /// No Span or ordinary Mapping authority is manufactured here.
+    ///
+    /// # Safety
+    /// Keep the original local native context and its actual table RAM
+    /// resident until the detached table's original return is settled.
+    /// No independent table editor or walker may reach this tree.
+    pub unsafe fn begin_prune(
+        &mut self,
+        address: InternalAddress,
+        mode: TurnMode,
+    ) -> Result<Option<TableId>, Error> {
+        if self.work.prepared.is_some() || self.work.active.is_some() {
+            return Err(Error::Busy);
+        }
+        self.binding.state().acquire(|state| {
+            if state.record(self.id())?.phase == Phase::Draining {
+                return Err(Error::Shut);
+            }
+            Ok(())
+        })??;
+        unsafe { self.root.begin_prune(address, mode) }.map_err(Error::Table)
+    }
+
+    /// Complete a previously accepted non-leaf retirement, regardless of
+    /// the ordinary admission phase. No new table supply is needed.
+    ///
+    /// # Safety
+    /// Retain the original control and table storage through settlement.
+    pub unsafe fn advance_prune(&mut self, mode: TurnMode) -> Result<TableProgress, Error> {
+        unsafe { self.root.advance_prune(mode) }.map_err(Error::Table)
+    }
+
     pub fn observe_span(&self, id: SpanId) -> Result<SpanObservation, Error> {
         self.binding.state().acquire(|state| {
             state.record(self.id())?;
@@ -372,7 +405,7 @@ impl LocalNest<'_, '_> {
             let range = state.spans.observe(id)?.range;
             if state.mappings.overlaps(range)
                 || self.work.prepared.is_some()
-                || self.root.has_pending_supply()
+                || self.root.has_pending_edit()
             {
                 return Err(Error::Busy);
             }
@@ -434,6 +467,10 @@ impl LocalNest<'_, '_> {
         })??;
         if self.root.has_pending_supply() {
             unsafe { self.advance_supply(TurnMode::Slow) }?;
+            return Ok(Progress::Pending);
+        }
+        if self.root.has_pending_prune() {
+            unsafe { self.advance_prune(TurnMode::Slow) }?;
             return Ok(Progress::Pending);
         }
         if self.work.prepared.is_some() {

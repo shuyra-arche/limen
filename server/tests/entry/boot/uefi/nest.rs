@@ -257,6 +257,22 @@ fn construct(boot: &Boot<'_>) -> Prepared {
             },
         )
     };
+    unsafe {
+        mapping::check_pruning(
+            &mut owner,
+            tree.allowance,
+            alias + (1 << 30) + (1 << 21) - 4096,
+            &[head],
+            &[
+                (head, 0, (left.store, left.id)),
+                (head, 1, (right.store, right.id)),
+            ],
+        )
+    };
+    for node in tree.spares.iter().flatten() {
+        assert_eq!(node.store.locate(node.allocation), Ok(None));
+    }
+    assert_eq!(tree.allowance.balance().unwrap().occupied().get(), 4 * 4096);
     // The original Nest retirement must close and settle this reservation
     // before it can withdraw its native root.
     let remaining = owner.reserve_span(range(base, base + 4096)).unwrap();
@@ -407,15 +423,7 @@ fn schedule(initial: &'static Initial) -> ! {
     let mut previous = tree.allowance.balance().unwrap().occupied().get();
     let mut refunded = 0;
     let mut complete = false;
-    let retirement_order = [
-        tree.nodes[0],
-        tree.nodes[1],
-        tree.spares[1].expect("first supplied leaf"),
-        tree.spares[2].expect("second supplied leaf"),
-        tree.spares[0].expect("supplied middle"),
-        tree.nodes[2],
-        tree.nodes[3],
-    ];
+    let retirement_order = tree.nodes;
     for _ in 0..48 {
         let progress = unsafe { owner.advance_retirement() }.unwrap();
         let occupied = tree.allowance.balance().unwrap().occupied().get();
@@ -457,7 +465,7 @@ fn schedule(initial: &'static Initial) -> ! {
     tree.settle();
     uefi_fixture::check_major_guard();
     kernel::metal::platform::boot::treaty::write(
-        "PASS local-nest installed=1 rollback=1 shut=1 dormant=1 yield=1 ending=1 leave=1 refs=0 withdrawn=1 refund=7 retired=1 stale=1 span=1\n",
+        "PASS local-nest installed=1 rollback=1 shut=1 dormant=1 yield=1 ending=1 leave=1 refs=0 withdrawn=1 refund=4 prune=3 retired=1 stale=1 span=1\n",
     );
     (initial.complete)()
 }
