@@ -235,7 +235,7 @@ fn prepare(index: usize) {
     let cpus = RiscvCpus::new(tree).unwrap().unwrap();
     let cpu = cpus.cpu(hart).unwrap().unwrap();
     let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
-    let timebase = RiscvTimebase::describe(&cpus).unwrap().unwrap();
+    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     let counter = unsafe { Counter::admit(timebase, hart) }.unwrap();
     let counter = unsafe { (&mut *local.counter.get()).write(counter) };
     let line = unsafe { (&mut *local.line.get()).assume_init_mut() };

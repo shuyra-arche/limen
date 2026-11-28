@@ -118,7 +118,8 @@ fn preserves_sparse_hart_ids_and_allocates_no_identity_from_description() {
     assert!(isa.has(RiscvExtension::SupervisorTimer));
     assert!(!isa.has(RiscvExtension::Float));
     assert_eq!(isa.source(), cpu.node().id());
-    let timebase = RiscvTimebase::describe(&scope).unwrap().unwrap();
+    let tree = DeviceTree::new(&bytes).unwrap();
+    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     assert_eq!(timebase.hertz(), 10_000_000);
     assert_eq!(timebase.source(), scope.node().id());
 }
@@ -181,7 +182,8 @@ fn distinguishes_absent_hart_capabilities_from_invalid_and_conflicting_values() 
     let only_hart = scope.cpu(0).unwrap().unwrap();
     assert!(RiscvMmu::describe(&only_hart).unwrap().is_none());
     assert!(RiscvIsa::describe(&only_hart).unwrap().is_none());
-    assert!(matches!(RiscvTimebase::describe(&scope), Err(Error::Range)));
+    let tree = DeviceTree::new(&bytes).unwrap();
+    assert!(matches!(RiscvTimebase::describe(&tree), Err(Error::Range)));
     let conflicting = scope.cpu(1).unwrap().unwrap();
     assert!(matches!(
         RiscvMmu::describe(&conflicting),
@@ -224,4 +226,67 @@ fn distinguishes_absent_hart_capabilities_from_invalid_and_conflicting_values() 
         .unwrap();
     assert!(legacy.has(RiscvExtension::Compressed));
     assert!(legacy.has(RiscvExtension::SupervisorTimer));
+}
+
+#[test]
+fn timebase_describes_only_the_original_cpu_scope_frequency() {
+    let bytes = Fixture::root().finish();
+    let tree = DeviceTree::new(&bytes).unwrap();
+    assert!(RiscvTimebase::describe(&tree).unwrap().is_none());
+
+    // CPU enumeration rejects this unrelated register geometry. Chrono
+    // still describes the actual timebase property, not a ready processor.
+    let mut fixture = Fixture::root();
+    fixture.node(b"cpus");
+    fixture.cells(b"#address-cells", &[3]);
+    fixture.cells(b"#size-cells", &[0]);
+    fixture.cells(b"timebase-frequency", &[10_000_000]);
+    fixture.end();
+    let bytes = fixture.finish();
+    let other_bytes = bytes.clone();
+    let tree = DeviceTree::new(&bytes).unwrap();
+    let other = DeviceTree::new(&other_bytes).unwrap();
+    assert!(matches!(RiscvCpus::new(tree), Err(Error::Unsupported)));
+    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
+    assert_eq!(timebase.hertz(), 10_000_000);
+    assert_eq!(
+        timebase.source(),
+        tree.find_path(b"/cpus").unwrap().unwrap().id()
+    );
+    assert!(other.node(timebase.source()).is_none());
+
+    let mut fixture = cpu_scope();
+    start_cpu(&mut fixture, b"cpu@0", &[0, 0]);
+    fixture.cells(b"timebase-frequency", &[10_000_000]);
+    fixture.end();
+    fixture.end();
+    let bytes = fixture.finish();
+    assert!(
+        RiscvTimebase::describe(&DeviceTree::new(&bytes).unwrap())
+            .unwrap()
+            .is_none()
+    );
+
+    for (value, error) in [
+        ([0, 0, 0, 0].as_slice(), Error::Range),
+        ([0, 1, 2].as_slice(), Error::Format),
+        ([0, 0, 0, 1, 0, 0, 0, 2].as_slice(), Error::Format),
+    ] {
+        let mut fixture = cpu_scope();
+        fixture.property(b"timebase-frequency", value);
+        fixture.end();
+        let bytes = fixture.finish();
+        let tree = DeviceTree::new(&bytes).unwrap();
+        assert!(matches!(RiscvTimebase::describe(&tree), Err(reason) if reason == error));
+    }
+
+    let mut fixture = Fixture::root();
+    for _ in 0..2 {
+        fixture.node(b"cpus");
+        fixture.cells(b"timebase-frequency", &[10_000_000]);
+        fixture.end();
+    }
+    let bytes = fixture.finish();
+    let tree = DeviceTree::new(&bytes).unwrap();
+    assert!(matches!(RiscvTimebase::describe(&tree), Err(Error::Conflict)));
 }

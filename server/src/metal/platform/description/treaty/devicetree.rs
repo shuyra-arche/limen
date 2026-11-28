@@ -2,6 +2,7 @@
 
 use super::super::devicetree::MAX_DEPTH;
 
+pub(crate) use super::super::devicetree::cell;
 pub use super::super::devicetree::{DeviceTree, Error, Node, NodeId, Nodes, Property, memory};
 
 impl<'a> DeviceTree<'a> {

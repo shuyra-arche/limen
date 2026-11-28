@@ -132,6 +132,15 @@ Description does not implement the hardware operation. RISC-V/Arm retain the
 original DT scope; x86 records the real local CPUID facts in TscDescription
 and checks the same processor and fresh facts on admission. Clock binds the
 operation only after checking the current processor and the native rate.
+Both device-tree Chrono descriptions consume the original DeviceTree through
+Platform's description Treaty. The RISC-V timebase locates the unique
+`/cpus` scope and decodes `timebase-frequency`; Arm locates the enabled
+architected timer and decodes its optional `clock-frequency`. Both use the
+same checked one-cell decoder. Processor enumeration and interrupt routing
+are separate descriptions; the timer admission still checks the actual CPU
+and counter source association. HPET already consumes the ACPI Treaty; x86
+TSC describes actual local CPUID facts, not a fabricated firmware node.
+
 The common Counter retains the admitted operation and rate, not an arbitrary
 caller-supplied safe read function. All native counter owners expose their
 original Clock and only the additional real source relationship needed by

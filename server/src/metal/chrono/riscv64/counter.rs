@@ -2,7 +2,9 @@
 
 use core::{convert::Infallible, num::NonZeroU64};
 
-use crate::metal::{platform::description::devicetree::NodeId, processor::treaty::ProcessorId};
+use crate::metal::{
+    platform::description::treaty::devicetree::NodeId, processor::treaty::ProcessorId,
+};
 
 use super::{
     super::treaty::{Clock, counter::Register},

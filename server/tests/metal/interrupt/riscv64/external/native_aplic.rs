@@ -40,7 +40,7 @@ mod timer_reception;
 fn timer_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) {
     let tree = boot.device_tree_description().expect("trusted RV64 DTB");
     let cpus = boot.riscv_cpus();
-    let timebase = RiscvTimebase::describe(cpus).unwrap().unwrap();
+    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     let description = aclint::Description::read(&tree, cpus, boot.processor() as u64)
         .unwrap()
         .expect("ACLINT machine timer");
@@ -158,7 +158,7 @@ fn uart_write(window: &mut DeviceWindow<'_>, register: usize, value: u8) {
 fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) {
     let tree = boot.device_tree_description().unwrap();
     let cpus = boot.riscv_cpus();
-    let timebase = RiscvTimebase::describe(cpus).unwrap().unwrap();
+    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     let description = aplic::Description::read(&tree, cpus, boot.processor() as u64)
         .unwrap()
         .expect("supervisor direct APLIC");

@@ -2,11 +2,9 @@
 
 use core::num::NonZeroU32;
 
-use crate::metal::{
-    platform::description::devicetree::{Error, NodeId},
-    processor::description::riscv64::cpu::RiscvCpus,
-};
+use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, NodeId, cell};
 
+/// Counter facts from the original CPU-scope node, independent of CPU enumeration.
 #[derive(Clone, Copy)]
 pub struct RiscvTimebase<'a> {
     source: NodeId<'a>,
@@ -14,13 +12,14 @@ pub struct RiscvTimebase<'a> {
 }
 
 impl<'a> RiscvTimebase<'a> {
-    pub fn describe(cpus: &RiscvCpus<'a>) -> Result<Option<Self>, Error> {
-        let cpus = cpus.node();
-        let Some(property) = cpus.property(b"timebase-frequency")? else {
+    pub fn describe(tree: &DeviceTree<'a>) -> Result<Option<Self>, Error> {
+        let Some(cpus) = tree.find_path(b"/cpus")? else {
             return Ok(None);
         };
-        let encoded = property.try_into().map_err(|_| Error::Format)?;
-        let hertz = NonZeroU32::new(u32::from_be_bytes(encoded)).ok_or(Error::Range)?;
+        let Some(frequency) = cell(cpus.property(b"timebase-frequency")?)? else {
+            return Ok(None);
+        };
+        let hertz = NonZeroU32::new(frequency).ok_or(Error::Range)?;
         Ok(Some(Self {
             source: cpus.id(),
             hertz,

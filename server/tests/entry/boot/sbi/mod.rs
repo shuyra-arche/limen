@@ -80,7 +80,8 @@ fn check_discovery(boot: &Boot<'_>) {
         assert!(isa.has(extension));
     }
 
-    let timebase = RiscvTimebase::describe(cpus)
+    let tree = boot.device_tree_description().unwrap();
+    let timebase = RiscvTimebase::describe(&tree)
         .unwrap()
         .expect("QEMU timebase");
     assert_eq!(timebase.source(), cpus.node().id());

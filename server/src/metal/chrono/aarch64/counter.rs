@@ -11,7 +11,7 @@ use crate::metal::{
         Clock,
         counter::{BindError, Register},
     },
-    platform::description::devicetree::{Error, NodeId},
+    platform::description::treaty::devicetree::{Error, NodeId},
     processor::treaty::ProcessorId,
 };
 

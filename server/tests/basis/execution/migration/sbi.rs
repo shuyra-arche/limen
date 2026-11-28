@@ -182,7 +182,8 @@ fn observe(minor: &Minor, _: usize) {
 }
 
 pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
-    let timebase = RiscvTimebase::describe(boot.riscv_cpus()).unwrap().unwrap();
+    let tree = boot.device_tree_description().unwrap();
+    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     HERTZ.store(timebase.hertz(), Relaxed);
     let target = (0..4)
         .filter(|hart| *hart != boot.processor())

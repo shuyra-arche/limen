@@ -92,11 +92,10 @@ pub fn check(boot: Boot<'_>) {
     }
     let range = range.expect("a platform IOMMU");
     // The VM has two quiesced EDU functions, no PCI ATS, and Bare SATP.
-    let hertz =
-        kernel::metal::chrono::riscv64::description::RiscvTimebase::describe(boot.riscv_cpus())
-            .unwrap()
-            .unwrap()
-            .hertz();
+    let hertz = kernel::metal::chrono::riscv64::description::RiscvTimebase::describe(&tree)
+        .unwrap()
+        .unwrap()
+        .hertz();
     let mut endpoints = [
         pci::Edu::open(
             &tree,

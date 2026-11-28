@@ -7,7 +7,8 @@ const ITERATIONS: usize = 16_384;
 const SAMPLES: usize = 9;
 
 pub fn check(boot: Boot<'_>) {
-    let timebase = RiscvTimebase::describe(boot.riscv_cpus()).unwrap().unwrap();
+    let tree = boot.device_tree_description().unwrap();
+    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     let counter = unsafe { Counter::admit(timebase, boot.processor() as u64) }.unwrap();
     let clock = counter.clock();
     assert_eq!(clock.processor(), boot.processor());

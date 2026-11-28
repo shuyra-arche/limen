@@ -193,7 +193,8 @@ pub fn check(boot: Boot<'_>) {
     assert!(cpus.cpu(2).unwrap().is_none());
     let source = boot.processor();
     let peer = (0..2).find(|hart| *hart != source).unwrap();
-    let timebase = RiscvTimebase::describe(cpus).unwrap().unwrap();
+    let tree = boot.device_tree_description().unwrap();
+    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     let counter = unsafe { Counter::admit(timebase, source as u64) }.unwrap();
     let hertz = counter.clock().frequency().get() as usize;
     let sbi = boot.sbi_services();
