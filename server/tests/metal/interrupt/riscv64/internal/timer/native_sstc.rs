@@ -5,7 +5,7 @@ use kernel::metal::platform::boot::treaty as boot_diagnostic;
 use kernel::{
     entry::boot::Boot,
     metal::{
-        chrono::riscv64::{description::RiscvTimebase, time::Counter},
+        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
         interrupt::riscv64::internal::{
             supervisor::Reception,
             timer::{Failure, State, Timer},

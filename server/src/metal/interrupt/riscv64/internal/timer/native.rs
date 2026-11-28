@@ -2,7 +2,7 @@ use super::{ClearStep, Clearing, Effect, Event, Failure, Prior, ProgramStep, Sta
 #[cfg(limen_firmware = "sbi")]
 use crate::metal::platform::firmware::treaty::sbi::TimerService;
 use crate::metal::{
-    chrono::{riscv64::time::Counter, treaty::Deadline},
+    chrono::{riscv64::counter::Counter, treaty::Deadline},
     interrupt::{
         riscv64::internal::supervisor::{Cause, Reception},
         treaty::{AbsoluteTimer, TimerEffect, absolute::Sealed},

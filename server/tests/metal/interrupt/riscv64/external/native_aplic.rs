@@ -9,7 +9,7 @@ mod consumer;
 use kernel::{
     entry::boot::Boot,
     metal::{
-        chrono::riscv64::{description::RiscvTimebase, time::Counter},
+        chrono::riscv64::{counter::Counter, description::RiscvTimebase},
         interrupt::riscv64::{
             external::{
                 Barrier,

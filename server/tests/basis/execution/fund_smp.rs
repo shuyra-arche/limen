@@ -26,7 +26,7 @@ use kernel::{
     entry::{boot::Boot, hook::Binding},
     metal::{
         chrono::{
-            riscv64::{description::RiscvTimebase, time::Counter},
+            riscv64::{counter::Counter, description::RiscvTimebase},
             treaty::{LocalTiming, StopBounds, TimingBounds},
         },
         interrupt::{

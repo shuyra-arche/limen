@@ -1,6 +1,6 @@
 use core::hint::black_box;
 use guest::{Boot, bench};
-use kernel::metal::chrono::riscv64::{description::RiscvTimebase, time::Counter};
+use kernel::metal::chrono::riscv64::{counter::Counter, description::RiscvTimebase};
 
 const WARMUP: usize = 1024;
 const ITERATIONS: usize = 16_384;

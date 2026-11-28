@@ -75,11 +75,6 @@ impl Clock {
 
     /// Sample the original counter after the native entry has verified its
     /// current processor. This does not grant ordinary protection or a Turn.
-    #[cfg(any(
-        target_arch = "riscv64",
-        target_arch = "aarch64",
-        target_arch = "x86_64"
-    ))]
     pub(in crate::metal) fn read_on_interrupt(&self, interrupt: &Interrupt<'_>) -> Option<u64> {
         self.counter.observe(interrupt.processor())
     }

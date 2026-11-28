@@ -108,7 +108,7 @@ mod native {
     use crate::metal::{
         chrono::{
             treaty::{Clock, Deadline},
-            x86_64::tsc::Tsc,
+            x86_64::counter::Tsc,
         },
         interrupt::treaty::{AbsoluteTimer, absolute::Sealed},
         processor::treaty::Irq,

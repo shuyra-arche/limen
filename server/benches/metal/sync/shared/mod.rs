@@ -8,7 +8,7 @@ use core::{
 use guest::{Boot, bench};
 use kernel::metal::{
     chrono::{
-        riscv64::{description::RiscvTimebase, time::Counter},
+        riscv64::{counter::Counter, description::RiscvTimebase},
         treaty::Clock,
     },
     processor::treaty::{LocalStorage, Minor, Stack, Startup},

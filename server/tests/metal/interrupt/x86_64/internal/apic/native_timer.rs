@@ -8,7 +8,7 @@ use kernel::metal::platform::boot::treaty as boot_diagnostic;
 use kernel::{
     entry::{boot, hook::Binding},
     metal::{
-        chrono::x86_64::tsc::{Failure as TscFailure, Tsc},
+        chrono::x86_64::counter::{Failure as TscFailure, Tsc},
         interrupt::{
             treaty::HardwareClaim,
             x86_64::internal::apic::{

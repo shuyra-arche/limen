@@ -8,14 +8,12 @@ use super::{
 };
 
 /// Actual read access to the original counter on one admitted Hart.
-#[cfg(all(limen_target, target_arch = "riscv64"))]
 #[must_use]
 pub struct Counter<'a> {
     timebase: RiscvTimebase<'a>,
     clock: Clock,
 }
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
 impl<'a> Counter<'a> {
     /// # Safety
     /// The executing Hart has actual time access and the trusted platform
@@ -55,7 +53,6 @@ impl<'a> Counter<'a> {
     }
 }
 
-#[cfg(all(limen_target, target_arch = "riscv64"))]
 fn read_native() -> u64 {
     let count;
     unsafe { core::arch::asm!("rdtime {}", out(reg) count, options(nostack, nomem)) };

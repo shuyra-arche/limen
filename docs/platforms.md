@@ -120,6 +120,17 @@ PSCI `CPU_ON` with a launch record as context, restores the major's EL1
 translation controls and installs its stack and vectors. QEMU verifies the
 HVC conduit. [AArch64 entry](../server/src/metal/processor/executor/aarch64/major.rs) · [PSCI](../server/src/metal/platform/firmware/psci.rs)
 
+## Counter sources
+
+The native counter backends in `metal/chrono/{riscv64,aarch64,x86_64}/`
+separate the portable description and frequency interpretation
+(`description.rs`) from actual counter admission and reading
+(`counter.rs`). They retain their real RISC-V time, Arm virtual counter
+and x86 TSC qualifications. All use the original common Clock and
+Counter implementation. HPET remains a distinct device-backed counter
+with its original mapping, configuration and effect ownership; this
+does not extend it to unverified target profiles.
+
 ## Interrupt and translation profiles
 
 | QEMU platform | Internal interrupt | External interrupt | Internal MMU | External MMU |
