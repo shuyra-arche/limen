@@ -10,9 +10,7 @@ use crate::metal::{
     identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError, Slot},
     memory::{
         access::treaty::ram::{MappedRange, RetainedRange},
-        allocator::treaty::{
-            Allocation, AllocationId, InitialAccess, MappedStorage, RamPurpose, Retired,
-        },
+        allocator::treaty::{Allocation, AllocationId, MappedStorage, Retired},
         mmu::treaty::TableId,
     },
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -425,17 +423,24 @@ impl CellSlot {
         owner: TableId,
         material: &mut Option<MappedStorage<'static>>,
     ) -> Result<(Cell, CellPermit), Error> {
-        self.publish_for(held, Role::Table(owner), material)
+        let role = Role::Table(owner);
+        let id = self.preflight_publication(held, role)?;
+        Ok(self.publish_preflighted(
+            held,
+            id,
+            role,
+            Admission::Open,
+            material.take().expect("original issued material"),
+        ))
     }
 
-    fn publish_for(
+    fn preflight_publication(
         &'static self,
         held: &mut TurnAccess<'_>,
         role: Role,
-        material: &mut Option<MappedStorage<'static>>,
-    ) -> Result<(Cell, CellPermit), Error> {
+    ) -> Result<CellId, Error> {
         let scope = core::ptr::from_ref(self).addr();
-        let state = held.access(&self.0).expect("Cell storage");
+        let state = held.access(&self.0).ok_or(Error::Scope)?;
         if state.cell.is_some() {
             return Err(Error::Occupied);
         }
@@ -447,7 +452,23 @@ impl CellSlot {
             return Err(Error::Scope);
         }
         let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
-        let material = material.take().expect("original issued material");
+        Ok(CellId {
+            slot: scope,
+            generation,
+        })
+    }
+
+    fn publish_preflighted(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        id: CellId,
+        role: Role,
+        admission: Admission,
+        material: MappedStorage<'static>,
+    ) -> (Cell, CellPermit) {
+        let state = held.access(&self.0).expect("preflighted Cell storage");
+        assert!(state.cell.is_none() && state.accesses.is_empty());
+        assert_eq!(Generation::next(state.generation), Some(id.generation));
         let allocation = material.id();
         let physical = material.physical();
         let (issued, mapping) = material.into_parts();
@@ -458,16 +479,13 @@ impl CellSlot {
                 Role::Table(_) => Storage::Exclusive(mapping),
             },
             role,
-            admission: Admission::Open,
+            admission,
             #[cfg(any(limen_cooperative, test))]
-            last_maintenance: None,
+            last_maintenance: matches!(admission, Admission::Maintaining(_))
+                .then_some(Generation::FIRST),
         });
-        state.generation = Some(generation);
-        let id = CellId {
-            slot: scope,
-            generation,
-        };
-        Ok((
+        state.generation = Some(id.generation);
+        (
             Cell(CellRef {
                 slot: self,
                 id,
@@ -480,7 +498,7 @@ impl CellSlot {
                 range: full_range(physical),
                 rights: Rights::READ_WRITE,
             },
-        ))
+        )
     }
 }
 
@@ -789,55 +807,6 @@ impl CellConstruction {
         Self(TurnLock::new(None))
     }
 
-    /// Publish the original cleared RAM and an independent first Read/Write
-    /// holding. The caller owns the original unpublished material until this
-    /// commit. Failure returns that material, possibly already cleared.
-    pub fn publish(
-        &'static self,
-        slot: &'static CellSlot,
-        issuer: Handle,
-        mut material: MappedStorage<'static>,
-        mode: TurnMode,
-    ) -> Result<CellId, (MappedStorage<'static>, Error)> {
-        // Clearing private bytes may be expensive. Never hold a Turn while
-        // doing it, and do not retain an exclusive byte borrow after publication.
-        material.clear();
-        let mut original = Some(material);
-        let mut workspace = TurnWorkspace::<4>::new();
-        let mut plan = workspace.plan();
-        if let Err(error) = issuer.plan_initial_access(&mut plan) {
-            return Err((original.expect("original material"), error.into()));
-        }
-        slot.plan(&mut plan);
-        plan.insert(&self.0).expect("original construction");
-        let committed = plan.acquire(mode, |held| {
-            let InitialAccess::ReadWrite = issuer.initial_access(
-                held,
-                original.as_ref().expect("unpublished material"),
-                RamPurpose::Cell,
-            )?;
-            if held
-                .access(&self.0)
-                .expect("original construction")
-                .is_some()
-            {
-                return Err(Error::Occupied);
-            }
-            let (cell, permit) = slot.publish_for(held, Role::Ordinary, &mut original)?;
-            let id = cell.id();
-            *held.access(&self.0).expect("original construction") = Some(Construction {
-                cell: cell.0,
-                disposition: Some(cell),
-                holding: Pend::held(permit),
-            });
-            Ok(id)
-        });
-        committed
-            .map_err(Error::from)
-            .and_then(core::convert::identity)
-            .map_err(|error| (original.expect("unpublished material"), error))
-    }
-
     /// Recover the original publication by its exact Allocation identity.
     pub fn locate(&self, allocation: AllocationId) -> Result<Option<CellId>, Error> {
         Ok(self.0.acquire(|state| {
@@ -1112,6 +1081,7 @@ impl Default for AccessPreparation {
 }
 
 mod closing;
+pub(super) mod construction;
 #[cfg(any(limen_cooperative, test))]
 pub(super) mod conversion;
 mod disposition;
