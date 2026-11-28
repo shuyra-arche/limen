@@ -2293,6 +2293,19 @@ fn region_address_index_preserves_identity_and_balances_real_admissions() {
 
 #[test]
 fn maintenance_copy_preflights_both_real_cells_and_settles_their_original_accesses() {
+    std::thread::spawn(check_maintenance_copy::<6>)
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn maintenance_copy_preserves_both_quiescent_cells_when_nodes_are_insufficient() {
+    std::thread::spawn(check_maintenance_copy::<5>)
+        .join()
+        .unwrap();
+}
+
+fn check_maintenance_copy<const N: usize>() {
     use crate::basis::{
         cell::{
             AccessStorage, CellConstruction, CellReturn, CellSlot, Error as CellError,
@@ -2300,8 +2313,12 @@ fn maintenance_copy_preflights_both_real_cells_and_settles_their_original_access
         },
         flat::{self, Flat, HoldingStorage},
     };
-    use crate::metal::memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose};
+    use crate::metal::memory::allocator::treaty::{
+        AllocationConstruction, MappedStorage, RamPurpose,
+    };
     use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize};
+    crate::metal::processor::executor::local::supply::<N>();
+    assert_eq!(crate::metal::sync::treaty::turn_capacity(), Some(N));
     let mut original = None;
     let (source, allowance) = source(&mut original, 8 * PAGE);
     let balance = allowance.balance().unwrap();
@@ -2312,20 +2329,31 @@ fn maintenance_copy_preflights_both_real_cells_and_settles_their_original_access
         let mut closing = None;
         unsafe {
             space.publish_initial(
-                &allowance, ByteLength::new(PAGE), Alignment::new(PAGE).unwrap(),
-                InitialPend { spending: &mut spending, closing: &mut closing }, Fast,
+                &allowance,
+                ByteLength::new(PAGE),
+                Alignment::new(PAGE).unwrap(),
+                InitialPend {
+                    spending: &mut spending,
+                    closing: &mut closing,
+                },
+                Fast,
             )
-        }.unwrap();
+        }
+        .unwrap();
         let spending = spending.unwrap();
         let request = Request::new(
-            ByteLength::new(PAGE), Alignment::new(PAGE).unwrap(), pages(6, 13),
-            Some(ATTRIBUTES), RamPurpose::Cell,
-        ).unwrap();
+            ByteLength::new(PAGE),
+            Alignment::new(PAGE).unwrap(),
+            pages(6, 13),
+            Some(ATTRIBUTES),
+            RamPurpose::Cell,
+        )
+        .unwrap();
         let mut observations = [LookupObservation::EMPTY; 3];
         let mut lookup = source.lookup(request, None, &mut observations).unwrap();
         let candidate = loop {
             match lookup.step().unwrap() {
-                Search::Pending => {},
+                Search::Pending => {}
                 Search::Candidate(candidate) => break candidate,
                 Search::NoRange => panic!("actual ordinary Cell"),
             }
@@ -2338,11 +2366,19 @@ fn maintenance_copy_preflights_both_real_cells_and_settles_their_original_access
         let material = material.unwrap();
         let physical = material.physical();
         let mapped = Box::leak(Box::new(Mapped([MaybeUninit::uninit(); 2 * PAGE as usize])));
-        let mapping = unsafe { MappedRange::new(physical, &mut mapped.0[..PAGE as usize]) }.unwrap();
-        let material = unsafe { MappedStorage::prepare(material, mapping) }.ok().unwrap();
-        let slot = Box::leak(Box::new(CellSlot::for_cells(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap()));
+        let mapping =
+            unsafe { MappedRange::new(physical, &mut mapped.0[..PAGE as usize]) }.unwrap();
+        let material = unsafe { MappedStorage::prepare(material, mapping) }
+            .ok()
+            .unwrap();
+        let slot = Box::leak(Box::new(
+            CellSlot::for_cells(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
+        ));
         let authority: &'static CellConstruction = Box::leak(Box::new(CellConstruction::new()));
-        let cell = authority.publish(slot, spending, material, Fast).ok().unwrap();
+        let cell = authority
+            .publish(slot, spending, material, Fast)
+            .ok()
+            .unwrap();
         closing.unwrap().revoke().unwrap();
         spending.release().unwrap();
         (authority, cell, id, physical)
@@ -2351,56 +2387,160 @@ fn maintenance_copy_preflights_both_real_cells_and_settles_their_original_access
     let (target_authority, target_cell, target_allocation, target_physical) = publish();
     assert!(!source_physical.overlaps(target_physical));
     let granule = PageSize::new(PAGE).unwrap();
-    let source_flat = Flat::new(PageCount::new(1), granule, Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap();
-    let target_flat = Flat::new(PageCount::new(1), granule, Box::leak(Box::new(HoldingStorage::<1>::new()))).unwrap();
-    let from = source_flat.hold(PageOffset::new(0), source_authority, source_cell, Fast).unwrap();
-    let to = target_flat.hold(PageOffset::new(0), target_authority, target_cell, Fast).unwrap();
-    let read_round = source_flat.begin_maintenance(from, MaintenanceMode::ReadOnly, Fast).unwrap();
-    let write_round = target_flat.begin_maintenance(to, MaintenanceMode::ReadWrite, Fast).unwrap();
-    for (flat, held, round) in [(&source_flat, from, read_round), (&target_flat, to, write_round)] {
-        assert_eq!(unsafe { flat.advance_maintenance(held, round, Fast) }, Ok(MaintenancePhase::Synchronizing { after: None }));
-        assert_eq!(unsafe { flat.advance_maintenance(held, round, Fast) }, Ok(MaintenancePhase::Quiescent { after: None }));
+    let source_flat = Flat::new(
+        PageCount::new(1),
+        granule,
+        Box::leak(Box::new(HoldingStorage::<1>::new())),
+    )
+    .unwrap();
+    let target_flat = Flat::new(
+        PageCount::new(1),
+        granule,
+        Box::leak(Box::new(HoldingStorage::<1>::new())),
+    )
+    .unwrap();
+    let from = source_flat
+        .hold(PageOffset::new(0), source_authority, source_cell, Fast)
+        .unwrap();
+    let to = target_flat
+        .hold(PageOffset::new(0), target_authority, target_cell, Fast)
+        .unwrap();
+    let read_round = source_flat
+        .begin_maintenance(from, MaintenanceMode::ReadOnly, Fast)
+        .unwrap();
+    let write_round = target_flat
+        .begin_maintenance(to, MaintenanceMode::ReadWrite, Fast)
+        .unwrap();
+    for (flat, held, round) in [
+        (&source_flat, from, read_round),
+        (&target_flat, to, write_round),
+    ] {
+        assert_eq!(
+            unsafe { flat.advance_maintenance(held, round, Fast) },
+            Ok(MaintenancePhase::Synchronizing { after: None })
+        );
+        assert_eq!(
+            unsafe { flat.advance_maintenance(held, round, Fast) },
+            Ok(MaintenancePhase::Quiescent { after: None })
+        );
     }
     let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(16)).unwrap();
-    let mut read = MaintenanceSlice { held: from, round: read_round, after: None, authority: source_authority, range };
-    let mut write = MaintenanceSlice { held: to, round: write_round, after: None, authority: target_authority, range };
+    let mut read = MaintenanceSlice {
+        held: from,
+        round: read_round,
+        after: None,
+        authority: source_authority,
+        range,
+    };
+    let mut write = MaintenanceSlice {
+        held: to,
+        round: write_round,
+        after: None,
+        authority: target_authority,
+        range,
+    };
     let mut copy = MaintenanceCopy::new();
     // Wrong second-side grant rejects both preparations, including the
     // valid first-side preflight and the read-only source.
-    let wrong = MaintenanceSlice { authority: source_authority, ..write };
-    assert_eq!(source_flat.prepare_copy(read, &target_flat, wrong, &mut copy, Fast), Err(flat::Error::Cell(CellError::Scope)));
-    assert_eq!(source_flat.maintenance_phase(from, read_round, Fast), Ok(MaintenancePhase::Quiescent { after: None }));
-    assert_eq!(target_flat.maintenance_phase(to, write_round, Fast), Ok(MaintenancePhase::Quiescent { after: None }));
-    let ids = source_flat.prepare_copy(read, &target_flat, write, &mut copy, Fast).unwrap();
-    source_flat.accept_copy(&target_flat, ids, &mut copy, Fast).unwrap();
-    assert_eq!(source_flat.finish_copy(&target_flat, ids, &mut copy, Fast), Err(flat::Error::Cell(CellError::Access)));
-    unsafe { copy.copy(ids) }.unwrap();
-    source_flat.finish_copy(&target_flat, ids, &mut copy, Fast).unwrap();
-    read.after = Some(ids[0]);
-    write.after = Some(ids[1]);
-    for (flat, slice) in [(&source_flat, read), (&target_flat, write)] {
-        assert_eq!(unsafe { flat.advance_maintenance(slice.held, slice.round, Fast) }, Ok(MaintenancePhase::Quiescent { after: slice.after }));
-    }
+    let wrong = MaintenanceSlice {
+        authority: source_authority,
+        ..write
+    };
+    assert_eq!(
+        source_flat.prepare_copy(read, &target_flat, wrong, &mut copy, Fast),
+        Err(flat::Error::Cell(CellError::Scope))
+    );
+    assert_eq!(
+        source_flat.maintenance_phase(from, read_round, Fast),
+        Ok(MaintenancePhase::Quiescent { after: None })
+    );
+    assert_eq!(
+        target_flat.maintenance_phase(to, write_round, Fast),
+        Ok(MaintenancePhase::Quiescent { after: None })
+    );
+    if N < 6 {
+        assert_eq!(
+            source_flat.prepare_copy(read, &target_flat, write, &mut copy, Fast),
+            Err(flat::Error::Acquire(TurnAcquireError::Capacity))
+        );
+        assert_eq!(copy.observe(), None);
+        assert_eq!(
+            source_flat.maintenance_phase(from, read_round, Fast),
+            Ok(MaintenancePhase::Quiescent { after: None })
+        );
+        assert_eq!(
+            target_flat.maintenance_phase(to, write_round, Fast),
+            Ok(MaintenancePhase::Quiescent { after: None })
+        );
+    } else {
+        let ids = source_flat
+            .prepare_copy(read, &target_flat, write, &mut copy, Fast)
+            .unwrap();
+        source_flat
+            .accept_copy(&target_flat, ids, &mut copy, Fast)
+            .unwrap();
+        assert_eq!(
+            source_flat.finish_copy(&target_flat, ids, &mut copy, Fast),
+            Err(flat::Error::Cell(CellError::Access))
+        );
+        unsafe { copy.copy(ids) }.unwrap();
+        source_flat
+            .finish_copy(&target_flat, ids, &mut copy, Fast)
+            .unwrap();
+        read.after = Some(ids[0]);
+        write.after = Some(ids[1]);
+        for (flat, slice) in [(&source_flat, read), (&target_flat, write)] {
+            assert_eq!(
+                unsafe { flat.advance_maintenance(slice.held, slice.round, Fast) },
+                Ok(MaintenancePhase::Quiescent { after: slice.after })
+            );
+        }
 
-    // Revocation of the second grant after Prepare must leave both
-    // original work positions Prepared; cancellation remains valid.
-    let next = source_flat.prepare_copy(read, &target_flat, write, &mut copy, Fast).unwrap();
-    target_authority.revoke(target_cell).unwrap();
-    assert_eq!(source_flat.accept_copy(&target_flat, next, &mut copy, Fast), Err(flat::Error::Cell(CellError::Pend(PendError::Revoked))));
-    assert_eq!(copy.observe(), Some(next));
-    assert_eq!(unsafe { copy.copy(next) }, Err(CellError::Access));
-    source_flat.cancel_copy(&target_flat, next, &mut copy, Fast).unwrap();
-    assert_eq!(copy.observe(), None);
-    read.after = Some(next[0]);
-    write.after = Some(next[1]);
+        // Revocation of the second grant after Prepare must leave both
+        // original work positions Prepared; cancellation remains valid.
+        let next = source_flat
+            .prepare_copy(read, &target_flat, write, &mut copy, Fast)
+            .unwrap();
+        target_authority.revoke(target_cell).unwrap();
+        assert_eq!(
+            source_flat.accept_copy(&target_flat, next, &mut copy, Fast),
+            Err(flat::Error::Cell(CellError::Pend(PendError::Revoked)))
+        );
+        assert_eq!(copy.observe(), Some(next));
+        assert_eq!(unsafe { copy.copy(next) }, Err(CellError::Access));
+        source_flat
+            .cancel_copy(&target_flat, next, &mut copy, Fast)
+            .unwrap();
+        assert_eq!(copy.observe(), None);
+        read.after = Some(next[0]);
+        write.after = Some(next[1]);
+    }
 
     let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
     for (flat, slice, authority, cell, allocation, physical) in [
-        (&source_flat, read, source_authority, source_cell, source_allocation, source_physical),
-        (&target_flat, write, target_authority, target_cell, target_allocation, target_physical),
+        (
+            &source_flat,
+            read,
+            source_authority,
+            source_cell,
+            source_allocation,
+            source_physical,
+        ),
+        (
+            &target_flat,
+            write,
+            target_authority,
+            target_cell,
+            target_allocation,
+            target_physical,
+        ),
     ] {
-        assert_eq!(unsafe { flat.advance_maintenance(slice.held, slice.round, Fast) }, Ok(MaintenancePhase::Quiescent { after: slice.after }));
-        flat.release_maintained(slice.held, slice.round, slice.after, returning, Fast).unwrap();
+        assert_eq!(
+            unsafe { flat.advance_maintenance(slice.held, slice.round, Fast) },
+            Ok(MaintenancePhase::Quiescent { after: slice.after })
+        );
+        flat.release_maintained(slice.held, slice.round, slice.after, returning, Fast)
+            .unwrap();
         let mut retired = None;
         unsafe { returning.retire(cell, &mut retired, Fast) }.unwrap();
         authority.forget_retired(cell, Fast).unwrap();

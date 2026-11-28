@@ -156,6 +156,7 @@ pub(super) unsafe fn check(
         (&mut *(&raw mut DATA_CELL))
             .write(CellSlot::for_cells(&mut *(&raw mut DATA_ACCESSES)).unwrap())
     };
+    kernel::metal::platform::boot::treaty::write("BEGIN ordinary cell publication\n");
     let (cell, allocation) = unsafe {
         publish_data(
             allowance,
@@ -167,6 +168,7 @@ pub(super) unsafe fn check(
             &DATA_CONSTRUCTION,
         )
     };
+    kernel::metal::platform::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
     let virtual_range = range(address, address + 2 * LENGTH);
     let span = owner.reserve_span(virtual_range).unwrap();
@@ -267,6 +269,7 @@ pub(super) unsafe fn check(
         Err(nest::Error::Scope)
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
+    kernel::metal::platform::boot::treaty::write("BEGIN ordinary table supply\n");
     unsafe { owner.supply_paths(span, extent, roots, Fast) }.unwrap();
     for address in [virtual_address, last_address] {
         assert_eq!(
@@ -286,6 +289,7 @@ pub(super) unsafe fn check(
         assert_eq!(child.descriptor(id, 0, Fast), Err(TableError::State));
     }
     unsafe { owner.advance_supply(Fast) }.unwrap();
+    kernel::metal::platform::boot::treaty::write("PASS ordinary table supply\n");
     assert_eq!(owner.missing_table(span, virtual_address, Fast), Ok(None));
     assert_eq!(owner.missing_table(span, last_address, Fast), Ok(None));
     assert_eq!(
@@ -813,10 +817,11 @@ unsafe fn check_cell_closure(
 
     // A maintenance round keeps this Holding and original physical
     // source, but retires both its accepted and unaccepted uses.
+    kernel::metal::platform::boot::treaty::write("BEGIN cell maintenance\n");
     let (mapping, read, write) = unsafe {
         check_maintenance(
-            owner, &left, back, cell, bytes, mapping, write, tables, load,
-            &right, allowance, staging, mapped,
+            owner, &left, back, cell, bytes, mapping, write, tables, load, &right, allowance,
+            staging, mapped,
         )
     };
     let original = owner.observe_mapping(mapping).unwrap();
@@ -1055,9 +1060,19 @@ unsafe fn check_maintenance(
     );
     assert_eq!(flat.inspect(held.start), Ok(Some(before)));
     let after = unsafe {
-        check_copy_and_zero(flat, held, round, bytes, staging_flat, allowance, staging, mapped)
+        check_copy_and_zero(
+            flat,
+            held,
+            round,
+            bytes,
+            staging_flat,
+            allowance,
+            staging,
+            mapped,
+        )
     };
-    flat.open_maintained(held, round, Some(after), Fast).unwrap();
+    flat.open_maintained(held, round, Some(after), Fast)
+        .unwrap();
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
     assert_eq!(resumed.advance(Fast), Err(cell::Error::Scope));
     let read = DATA_CONSTRUCTION
@@ -1107,99 +1122,230 @@ unsafe fn check_copy_and_zero(
 ) -> AccessId {
     assert_eq!(physical.length(), ByteLength::new(4096));
     let balance = allowance.balance().unwrap();
+    kernel::metal::platform::boot::treaty::write("BEGIN maintenance staging publication\n");
     let slot: &'static CellSlot = unsafe {
         (&mut *(&raw mut STAGING_CELL))
             .write(CellSlot::for_cells(&mut *(&raw mut STAGING_ACCESSES)).unwrap())
     };
     let (staging, allocation) = unsafe {
         publish_data(
-            allowance, physical, mapped, slot, &STAGING_SPENDING,
-            &STAGING_ALLOCATION, &STAGING_CONSTRUCTION,
+            allowance,
+            physical,
+            mapped,
+            slot,
+            &STAGING_SPENDING,
+            &STAGING_ALLOCATION,
+            &STAGING_CONSTRUCTION,
         )
     };
-    let staging_held = staging_flat.hold(PageOffset::new(0), &STAGING_CONSTRUCTION, staging, Fast).unwrap();
-    let stage_round = staging_flat.begin_maintenance(staging_held, MaintenanceMode::ReadWrite, Fast).unwrap();
-    assert_eq!(unsafe { staging_flat.advance_maintenance(staging_held, stage_round, Fast) },
-        Ok(MaintenancePhase::Synchronizing { after: None }));
-    assert_eq!(unsafe { staging_flat.advance_maintenance(staging_held, stage_round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: None }));
+    let staging_held = staging_flat
+        .hold(PageOffset::new(0), &STAGING_CONSTRUCTION, staging, Fast)
+        .unwrap();
+    let stage_round = staging_flat
+        .begin_maintenance(staging_held, MaintenanceMode::ReadWrite, Fast)
+        .unwrap();
+    assert_eq!(
+        unsafe { staging_flat.advance_maintenance(staging_held, stage_round, Fast) },
+        Ok(MaintenancePhase::Synchronizing { after: None })
+    );
+    assert_eq!(
+        unsafe { staging_flat.advance_maintenance(staging_held, stage_round, Fast) },
+        Ok(MaintenancePhase::Quiescent { after: None })
+    );
     let mut source = MaintenanceSlice {
-        held, round, after: None, authority: &DATA_CONSTRUCTION,
+        held,
+        round,
+        after: None,
+        authority: &DATA_CONSTRUCTION,
         range: ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap(),
     };
     let mut destination = MaintenanceSlice {
-        held: staging_held, round: stage_round, after: None, authority: &STAGING_CONSTRUCTION,
+        held: staging_held,
+        round: stage_round,
+        after: None,
+        authority: &STAGING_CONSTRUCTION,
         range: ByteRange::new(ByteOffset::new(32), ByteOffset::new(40)).unwrap(),
     };
+    kernel::metal::platform::boot::treaty::write("PASS maintenance staging publication\n");
     let mut copy = MaintenanceCopy::new();
-    assert_eq!(flat.prepare_copy(source, flat, source, &mut copy, Fast), Err(flat::Error::Scope));
-    let wrong = MaintenanceSlice { range: ByteRange::new(ByteOffset::new(32), ByteOffset::new(41)).unwrap(), ..destination };
-    assert_eq!(flat.prepare_copy(source, staging_flat, wrong, &mut copy, Fast), Err(flat::Error::Cell(cell::Error::Scope)));
+    assert_eq!(
+        flat.prepare_copy(source, flat, source, &mut copy, Fast),
+        Err(flat::Error::Scope)
+    );
+    let wrong = MaintenanceSlice {
+        range: ByteRange::new(ByteOffset::new(32), ByteOffset::new(41)).unwrap(),
+        ..destination
+    };
+    assert_eq!(
+        flat.prepare_copy(source, staging_flat, wrong, &mut copy, Fast),
+        Err(flat::Error::Cell(cell::Error::Scope))
+    );
     assert_eq!(copy.observe(), None);
-    assert_eq!(flat.maintenance_phase(held, round, Fast), Ok(MaintenancePhase::Quiescent { after: None }));
-    assert_eq!(staging_flat.maintenance_phase(staging_held, stage_round, Fast), Ok(MaintenancePhase::Quiescent { after: None }));
+    assert_eq!(
+        flat.maintenance_phase(held, round, Fast),
+        Ok(MaintenancePhase::Quiescent { after: None })
+    );
+    assert_eq!(
+        staging_flat.maintenance_phase(staging_held, stage_round, Fast),
+        Ok(MaintenancePhase::Quiescent { after: None })
+    );
 
-    let canceled = flat.prepare_copy(source, staging_flat, destination, &mut copy, Fast).unwrap();
+    let canceled = flat
+        .prepare_copy(source, staging_flat, destination, &mut copy, Fast)
+        .unwrap();
     assert_eq!(unsafe { copy.copy(canceled) }, Err(cell::Error::Access));
-    flat.cancel_copy(staging_flat, canceled, &mut copy, Fast).unwrap();
+    flat.cancel_copy(staging_flat, canceled, &mut copy, Fast)
+        .unwrap();
     assert_eq!(copy.observe(), None);
     source.after = Some(canceled[0]);
     destination.after = Some(canceled[1]);
-    assert_eq!(unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: source.after }));
-    assert_eq!(unsafe { staging_flat.advance_maintenance(staging_held, stage_round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: destination.after }));
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Quiescent {
+            after: source.after
+        })
+    );
+    assert_eq!(
+        unsafe { staging_flat.advance_maintenance(staging_held, stage_round, Fast) },
+        Ok(MaintenancePhase::Quiescent {
+            after: destination.after
+        })
+    );
 
-    let saved = flat.prepare_copy(source, staging_flat, destination, &mut copy, Fast).unwrap();
+    let saved = flat
+        .prepare_copy(source, staging_flat, destination, &mut copy, Fast)
+        .unwrap();
     assert_ne!(saved[0], canceled[0]);
     assert_ne!(saved[1], canceled[1]);
     assert_eq!(copy.observe(), Some(saved));
-    assert_eq!(flat.accept_copy(staging_flat, [saved[1], saved[0]], &mut copy, Fast), Err(flat::Error::Cell(cell::Error::Scope)));
-    flat.accept_copy(staging_flat, saved, &mut copy, Fast).unwrap();
-    assert_eq!(flat.finish_copy(staging_flat, saved, &mut copy, Fast), Err(flat::Error::Cell(cell::Error::Access)));
-    assert_eq!(flat.cancel_copy(staging_flat, saved, &mut copy, Fast), Err(flat::Error::Cell(cell::Error::Access)));
-    assert_eq!(flat.open_maintained(held, round, source.after, Fast), Err(flat::Error::Cell(cell::Error::Access)));
-    assert_eq!(staging_flat.open_maintained(staging_held, stage_round, destination.after, Fast), Err(flat::Error::Cell(cell::Error::Access)));
+    assert_eq!(
+        flat.accept_copy(staging_flat, [saved[1], saved[0]], &mut copy, Fast),
+        Err(flat::Error::Cell(cell::Error::Scope))
+    );
+    flat.accept_copy(staging_flat, saved, &mut copy, Fast)
+        .unwrap();
+    assert_eq!(
+        flat.finish_copy(staging_flat, saved, &mut copy, Fast),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
+    assert_eq!(
+        flat.cancel_copy(staging_flat, saved, &mut copy, Fast),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
+    assert_eq!(
+        flat.open_maintained(held, round, source.after, Fast),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
+    assert_eq!(
+        staging_flat.open_maintained(staging_held, stage_round, destination.after, Fast),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
     unsafe { copy.copy(saved) }.unwrap();
     unsafe { copy.copy(saved) }.unwrap();
-    flat.finish_copy(staging_flat, saved, &mut copy, Fast).unwrap();
+    flat.finish_copy(staging_flat, saved, &mut copy, Fast)
+        .unwrap();
     assert_eq!(copy.observe(), None);
     source.after = Some(saved[0]);
     destination.after = Some(saved[1]);
-    assert_eq!(unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: source.after }));
-    assert_eq!(unsafe { staging_flat.advance_maintenance(staging_held, stage_round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: destination.after }));
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Quiescent {
+            after: source.after
+        })
+    );
+    assert_eq!(
+        unsafe { staging_flat.advance_maintenance(staging_held, stage_round, Fast) },
+        Ok(MaintenancePhase::Quiescent {
+            after: destination.after
+        })
+    );
 
     // Keep the original zero regression and the stage's accepted content.
     let mut zero = MaintenanceAccess::new();
-    assert_eq!(flat.prepare_zero(held, round, source.after, &DATA_CONSTRUCTION, bytes, &mut zero, Fast), Err(flat::Error::Cell(cell::Error::Scope)));
-    let cleared = flat.prepare_zero(held, round, source.after, &DATA_CONSTRUCTION, source.range, &mut zero, Fast).unwrap();
-    flat.accept_zero(held, round, cleared, &mut zero, Fast).unwrap();
+    assert_eq!(
+        flat.prepare_zero(
+            held,
+            round,
+            source.after,
+            &DATA_CONSTRUCTION,
+            bytes,
+            &mut zero,
+            Fast
+        ),
+        Err(flat::Error::Cell(cell::Error::Scope))
+    );
+    let cleared = flat
+        .prepare_zero(
+            held,
+            round,
+            source.after,
+            &DATA_CONSTRUCTION,
+            source.range,
+            &mut zero,
+            Fast,
+        )
+        .unwrap();
+    flat.accept_zero(held, round, cleared, &mut zero, Fast)
+        .unwrap();
     unsafe { zero.clear(cleared) }.unwrap();
-    flat.finish_zero(held, round, cleared, &mut zero, Fast).unwrap();
-    assert_eq!(flat.open_maintained(held, round, Some(cleared), Fast), Err(flat::Error::Cell(cell::Error::Access)));
-    assert_eq!(unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: Some(cleared) }));
-    assert_eq!(flat.open_maintained(held, round, source.after, Fast), Err(flat::Error::Cell(cell::Error::Access)));
+    flat.finish_zero(held, round, cleared, &mut zero, Fast)
+        .unwrap();
+    assert_eq!(
+        flat.open_maintained(held, round, Some(cleared), Fast),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Quiescent {
+            after: Some(cleared)
+        })
+    );
+    assert_eq!(
+        flat.open_maintained(held, round, source.after, Fast),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
 
     source.after = Some(cleared);
     source.range = ByteRange::new(ByteOffset::new(16), ByteOffset::new(24)).unwrap();
-    let restored = staging_flat.prepare_copy(destination, flat, source, &mut copy, Fast).unwrap();
-    staging_flat.accept_copy(flat, restored, &mut copy, Fast).unwrap();
+    let restored = staging_flat
+        .prepare_copy(destination, flat, source, &mut copy, Fast)
+        .unwrap();
+    staging_flat
+        .accept_copy(flat, restored, &mut copy, Fast)
+        .unwrap();
     unsafe { copy.copy(restored) }.unwrap();
-    staging_flat.finish_copy(flat, restored, &mut copy, Fast).unwrap();
-    assert_eq!(unsafe { staging_flat.advance_maintenance(staging_held, stage_round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: Some(restored[0]) }));
-    assert_eq!(unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: Some(restored[1]) }));
+    staging_flat
+        .finish_copy(flat, restored, &mut copy, Fast)
+        .unwrap();
+    assert_eq!(
+        unsafe { staging_flat.advance_maintenance(staging_held, stage_round, Fast) },
+        Ok(MaintenancePhase::Quiescent {
+            after: Some(restored[0])
+        })
+    );
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Quiescent {
+            after: Some(restored[1])
+        })
+    );
 
-    staging_flat.release_maintained(staging_held, stage_round, Some(restored[0]), &CELL_RETURN, Fast).unwrap();
+    staging_flat
+        .release_maintained(
+            staging_held,
+            stage_round,
+            Some(restored[0]),
+            &CELL_RETURN,
+            Fast,
+        )
+        .unwrap();
     let mut retired = None;
     unsafe { CELL_RETURN.retire(staging, &mut retired, Fast) }.unwrap();
     STAGING_CONSTRUCTION.forget_retired(staging, Fast).unwrap();
     let mut receipt = None;
-    unsafe { retired.take().unwrap().begin_return(&mut receipt) }.ok().unwrap();
+    unsafe { retired.take().unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
     let receipt = receipt.take().unwrap();
     let returned = receipt.finish(Fast).unwrap();
     assert_eq!(returned.allocation, allocation);

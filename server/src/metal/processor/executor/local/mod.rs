@@ -34,6 +34,8 @@ pub(in crate::metal) use protection::Protection;
 #[cfg(all(test, not(limen_target)))]
 #[path = "../../../../../tests/metal/processor/executor/mod.rs"]
 mod backend;
+#[cfg(all(test, not(limen_target)))]
+pub(crate) use backend::supply;
 /// Verified native entry and the independent terminal stack exclusion.
 #[cfg(limen_target)]
 #[derive(Clone, Copy)]

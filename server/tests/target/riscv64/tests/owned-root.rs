@@ -11,11 +11,12 @@ mod native;
 
 guest::entry! {
     platform: platform::Platform::native(1),
-    // Complete owned-root construction, two-page Mapping and retirement
-    // share this image-owned startup stack, including Debug call frames.
-    // Two missing root entries share their parent but jointly retain two
-    // child TableStore/Cell pairs: six actual synchronization nodes.
-    major: (64 * 1024, 6),
+    // The Debug owned-root scenario now includes a second Cell and a
+    // nested maintenance-copy fixture. Its previous 64 KiB image stack
+    // timed out during ordinary Mapping. Provision a separate larger
+    // bound and retain phase diagnostics; the timeout's cause is not
+    // established. Neither production nor other guest bounds change.
+    major: (128 * 1024, 6),
     test: |boot| {
         native::check(&boot);
     },

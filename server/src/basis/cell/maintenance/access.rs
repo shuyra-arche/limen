@@ -95,7 +95,11 @@ impl MaintenanceAccess {
     /// Preserve the admitted local coherent-RAM exclusion and original
     /// mapping. No conflicting software or hardware access may resume.
     pub unsafe fn clear(&mut self, access: AccessId) -> Result<(), Error> {
-        let work = self.0.as_mut().filter(|work| work.id() == access).ok_or(Error::Scope)?;
+        let work = self
+            .0
+            .as_mut()
+            .filter(|work| work.id() == access)
+            .ok_or(Error::Scope)?;
         let WorkPhase::Accepted { storage, completed } = &mut work.phase else {
             return Err(Error::Access);
         };
@@ -119,7 +123,9 @@ fn check_authority(
     slice: MaintenanceSlice,
     rights: Rights,
 ) -> Result<(), Error> {
-    let source = held.access(&slice.authority.0).expect("original Cell authority");
+    let source = held
+        .access(&slice.authority.0)
+        .expect("original Cell authority");
     let original = CellConstruction::original(source, cell.id())?;
     let permit = original.holding.resolve()?;
     if !ptr::eq(original.cell.slot(), cell.slot())
@@ -197,17 +203,27 @@ impl CellRef {
     /// protection. Publish the exact original record and linear token.
     pub(super) fn publish_access(self, held: &mut TurnAccess<'_>, plan: Plan) -> Work {
         let Plan { slice, rights, id } = plan;
-        let state = self.maintained(held, slice.held, slice.round).expect("preflighted round");
+        let state = self
+            .maintained(held, slice.held, slice.round)
+            .expect("preflighted round");
         let store = state.accesses.ordinary().expect("preflighted AccessStore");
         assert!(store.exception.is_none());
         let (mut record, access) = AccessRecord::prepare(
-            id, slice.range, rights, AccessOwner::Maintenance(slice.round),
+            id,
+            slice.range,
+            rights,
+            AccessOwner::Maintenance(slice.round),
         );
         record.authority = Some(ptr::from_ref(slice.authority).addr());
         store.exception_generation = Some(id.0.generation());
         store.exception = Some(record);
         set_phase(state, MaintenancePhase::Accessing { access: id });
-        Work { slice, access, rights, phase: WorkPhase::Prepared }
+        Work {
+            slice,
+            access,
+            rights,
+            phase: WorkPhase::Prepared,
+        }
     }
 
     pub(super) fn check_acceptance(
@@ -228,16 +244,34 @@ impl CellRef {
     }
 
     pub(super) fn accept_work(self, held: &mut TurnAccess<'_>, work: &mut Work) {
-        let state = self.maintained(held, work.slice.held, work.slice.round).expect("preflighted round");
-        let record = state.accesses.ordinary().expect("ordinary Cell")
-            .exception.as_mut().expect("original preparation");
-        record.accept(&work.access, work.slice.range, work.rights, AccessOwner::Maintenance(work.slice.round))
+        let state = self
+            .maintained(held, work.slice.held, work.slice.round)
+            .expect("preflighted round");
+        let record = state
+            .accesses
+            .ordinary()
+            .expect("ordinary Cell")
+            .exception
+            .as_mut()
+            .expect("original preparation");
+        record
+            .accept(
+                &work.access,
+                work.slice.range,
+                work.rights,
+                AccessOwner::Maintenance(work.slice.round),
+            )
             .expect("preflighted maintenance acceptance");
         let cell = state.cell.as_mut().expect("live Cell");
-        let Storage::Retained(storage) = mem::replace(&mut cell.storage, Storage::Maintaining(work.id())) else {
+        let Storage::Retained(storage) =
+            mem::replace(&mut cell.storage, Storage::Maintaining(work.id()))
+        else {
             unreachable!("preflighted retained mapping");
         };
-        work.phase = WorkPhase::Accepted { storage, completed: false };
+        work.phase = WorkPhase::Accepted {
+            storage,
+            completed: false,
+        };
     }
 
     pub(super) fn check_settlement(
@@ -254,22 +288,34 @@ impl CellRef {
         let cell = state.cell.as_ref().expect("live Cell");
         let expected = match (&work.phase, cancel, &cell.storage) {
             (WorkPhase::Prepared, true, Storage::Retained(_)) => AccessPhase::Prepared,
-            (WorkPhase::Accepted { completed: true, .. }, false, Storage::Maintaining(original))
-                if *original == access => AccessPhase::Accepted,
+            (
+                WorkPhase::Accepted {
+                    completed: true, ..
+                },
+                false,
+                Storage::Maintaining(original),
+            ) if *original == access => AccessPhase::Accepted,
             _ => return Err(Error::Access),
         };
         check_record(state, work, expected)
     }
 
     pub(super) fn settle_work(self, held: &mut TurnAccess<'_>, work: Work) {
-        let state = self.maintained(held, work.slice.held, work.slice.round).expect("preflighted round");
+        let state = self
+            .maintained(held, work.slice.held, work.slice.round)
+            .expect("preflighted round");
         let access = work.id();
         if let WorkPhase::Accepted { storage, .. } = work.phase {
             state.cell.as_mut().expect("live Cell").storage = Storage::Retained(storage);
         }
         let store = state.accesses.ordinary().expect("ordinary Cell");
         store.exception = None;
-        set_phase(state, MaintenancePhase::Synchronizing { after: Some(access) });
+        set_phase(
+            state,
+            MaintenancePhase::Synchronizing {
+                after: Some(access),
+            },
+        );
     }
 
     pub(in crate::basis) fn prepare_zero(
@@ -285,7 +331,17 @@ impl CellRef {
         if receiver.0.is_some() {
             return Err(Error::Occupied);
         }
-        let plan = self.plan_access(held, MaintenanceSlice { held: at, round: id, after, authority, range }, Rights::WRITE)?;
+        let plan = self.plan_access(
+            held,
+            MaintenanceSlice {
+                held: at,
+                round: id,
+                after,
+                authority,
+                range,
+            },
+            Rights::WRITE,
+        )?;
         let work = self.publish_access(held, plan);
         let access = work.id();
         receiver.0 = Some(work);

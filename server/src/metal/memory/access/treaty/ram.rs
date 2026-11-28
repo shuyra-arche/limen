@@ -94,12 +94,24 @@ impl<'a> RetainedRange<'a> {
         let source = usize::try_from(range.start().get()).expect("admitted source");
         let output = usize::try_from(target.start().get()).expect("admitted destination");
         let length = range.length().as_usize().expect("admitted length");
-        assert!(source.checked_add(length).is_some_and(|end| end <= self.bytes.len()));
-        assert!(output.checked_add(length).is_some_and(|end| end <= destination.bytes.len()));
+        assert!(
+            source
+                .checked_add(length)
+                .is_some_and(|end| end <= self.bytes.len())
+        );
+        assert!(
+            output
+                .checked_add(length)
+                .is_some_and(|end| end <= destination.bytes.len())
+        );
         unsafe {
             core::ptr::copy_nonoverlapping(
                 self.bytes.as_ptr().cast::<MaybeUninit<u8>>().add(source),
-                destination.bytes.as_ptr().cast::<MaybeUninit<u8>>().add(output),
+                destination
+                    .bytes
+                    .as_ptr()
+                    .cast::<MaybeUninit<u8>>()
+                    .add(output),
                 length,
             )
         };

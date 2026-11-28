@@ -16,7 +16,9 @@ impl MaintenanceCopy {
     }
 
     pub fn observe(&self) -> Option<[AccessId; 2]> {
-        self.0.as_ref().map(|[source, destination]| [source.id(), destination.id()])
+        self.0
+            .as_ref()
+            .map(|[source, destination]| [source.id(), destination.id()])
     }
 
     pub(in crate::basis) fn slices(
@@ -28,9 +30,10 @@ impl MaintenanceCopy {
     }
 
     fn original(&self, accesses: [AccessId; 2]) -> Result<&[Work; 2], Error> {
-        self.0.as_ref().filter(|[source, destination]| {
-            [source.id(), destination.id()] == accesses
-        }).ok_or(Error::Scope)
+        self.0
+            .as_ref()
+            .filter(|[source, destination]| [source.id(), destination.id()] == accesses)
+            .ok_or(Error::Scope)
     }
 
     pub(in crate::basis) fn prepare(
@@ -87,10 +90,18 @@ impl MaintenanceCopy {
     pub unsafe fn copy(&mut self, accesses: [AccessId; 2]) -> Result<(), Error> {
         self.original(accesses)?;
         let [read, write] = self.0.as_mut().expect("original copy");
-        let WorkPhase::Accepted { storage: source, completed: read_done } = &mut read.phase else {
+        let WorkPhase::Accepted {
+            storage: source,
+            completed: read_done,
+        } = &mut read.phase
+        else {
             return Err(Error::Access);
         };
-        let WorkPhase::Accepted { storage: destination, completed: write_done } = &mut write.phase else {
+        let WorkPhase::Accepted {
+            storage: destination,
+            completed: write_done,
+        } = &mut write.phase
+        else {
             return Err(Error::Access);
         };
         if *read_done != *write_done {

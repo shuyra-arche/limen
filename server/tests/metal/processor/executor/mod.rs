@@ -13,13 +13,26 @@ std::thread_local! {
     static MASKED: Cell<bool> = const { Cell::new(false) };
 }
 
+fn material<const N: usize>() -> &'static Executor {
+    // This fixture owns the leaked local record and its original fixed
+    // nodes for the entire test thread. No rebinding is allowed.
+    unsafe {
+        Box::leak(Box::new(LocalStorage::<N>::new(Supply::new())))
+            .material()
+            .bind()
+    }
+}
+
+pub(crate) fn supply<const N: usize>() {
+    LOCAL.with(|local| {
+        assert!(local.get().is_none(), "test supply must precede local admission");
+        assert!(local.set(material::<N>()).is_ok());
+    });
+}
+
 pub(super) fn local_address() -> usize {
     LOCAL.with(|local| {
-        let processor = local.get_or_init(|| unsafe {
-            Box::leak(Box::new(LocalStorage::<5>::new(Supply::new())))
-                .material()
-                .bind()
-        });
+        let processor = local.get_or_init(material::<5>);
         ptr::from_ref(*processor).expose_provenance()
     })
 }
@@ -80,12 +93,7 @@ fn acquisition_uses_the_nodes_supplied_to_this_processor() {
     };
 
     std::thread::spawn(|| {
-        let processor = unsafe {
-            Box::leak(Box::new(LocalStorage::<1>::new(Supply::new())))
-                .material()
-                .bind()
-        };
-        LOCAL.with(|local| assert!(local.set(processor).is_ok()));
+        supply::<1>();
         assert_eq!(turn_capacity(), Some(1));
         let first = TurnLock::new(0);
         let second = TurnLock::new(0);
