@@ -2,6 +2,8 @@
 
 use core::{cell::Cell, marker::PhantomData};
 
+#[cfg(any(limen_target, test))]
+use crate::metal::processor::treaty::protection::Masking;
 use crate::metal::sync::local::LocalSync;
 
 #[cfg(limen_target)]
@@ -9,8 +11,9 @@ use super::super::backend::protection as native;
 use super::Executor;
 #[cfg(all(test, not(limen_target)))]
 use super::native;
+
 #[cfg(any(limen_target, test))]
-use native::Mask;
+type Mask = <native::Native as Masking>::Mask;
 
 #[derive(Clone, Copy)]
 struct Active {
@@ -62,7 +65,7 @@ impl Executor {
     /// # Safety
     /// The caller has just verified this CPU's installed ordinary entry.
     pub(in crate::metal::processor) unsafe fn acquire_protection(&'static self) -> Protection {
-        let saved = unsafe { native::mask_interrupts() };
+        let saved = unsafe { native::Native::mask() };
         let active = match self.protection.active.get() {
             Some(active) => Active {
                 depth: active.depth.checked_add(1).expect("local protection depth"),
@@ -98,7 +101,7 @@ impl Drop for Protection {
 #[cfg(any(limen_target, test))]
 fn restore_interrupts(saved: Mask) {
     // The first protection retains the native mask's original state.
-    unsafe { native::restore_interrupts(saved) };
+    unsafe { native::Native::restore(saved) };
 }
 
 #[cfg(not(any(limen_target, test)))]

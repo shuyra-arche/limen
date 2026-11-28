@@ -3,21 +3,29 @@
 use core::arch::asm;
 
 use crate::metal::processor::description::x86_64::status;
+use crate::metal::processor::treaty::protection::Masking;
 
 /// Original mask saved by this native protection boundary.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
 pub(in crate::metal::processor::executor) struct Mask(usize);
 
-pub(in crate::metal::processor::executor) unsafe fn mask_interrupts() -> Mask {
-    let previous: usize;
-    unsafe { asm!("pushfq", "cli", "pop {}", out(reg) previous) };
-    Mask(usize::from(!status::interrupts_masked(previous)))
-}
+pub(in crate::metal::processor::executor) struct Native;
 
-pub(in crate::metal::processor::executor) unsafe fn restore_interrupts(Mask(previous): Mask) {
-    if previous != 0 {
-        unsafe { asm!("sti", options(nostack)) };
+// The native mask and restoration are paired on the admitted processor.
+unsafe impl Masking for Native {
+    type Mask = Mask;
+
+    unsafe fn mask() -> Self::Mask {
+        let previous: usize;
+        unsafe { asm!("pushfq", "cli", "pop {}", out(reg) previous) };
+        Mask(usize::from(!status::interrupts_masked(previous)))
+    }
+
+    unsafe fn restore(Mask(previous): Self::Mask) {
+        if previous != 0 {
+            unsafe { asm!("sti", options(nostack)) };
+        }
     }
 }
 

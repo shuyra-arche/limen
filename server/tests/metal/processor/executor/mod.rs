@@ -1,7 +1,7 @@
 //! Host inputs for production processor-local synchronization.
 
 use super::{Executor, LocalStorage};
-use crate::metal::sync::treaty::Supply;
+use crate::metal::{processor::treaty::protection::Masking, sync::treaty::Supply};
 use core::{
     cell::{Cell, OnceCell},
     ptr,
@@ -55,14 +55,21 @@ pub(super) fn local_address() -> usize {
 #[derive(Clone, Copy)]
 pub(super) struct Mask(bool);
 
-pub(super) unsafe fn mask_interrupts() -> Mask {
-    MASKED.with(|masked| Mask(masked.replace(true)))
-}
+pub(super) struct Native;
 
-pub(super) unsafe fn restore_interrupts(Mask(saved): Mask) {
-    MASKED.with(|masked| {
-        assert!(masked.replace(saved));
-    });
+// Each test thread owns its original mask; production nesting is unchanged.
+unsafe impl Masking for Native {
+    type Mask = Mask;
+
+    unsafe fn mask() -> Self::Mask {
+        MASKED.with(|masked| Mask(masked.replace(true)))
+    }
+
+    unsafe fn restore(Mask(saved): Self::Mask) {
+        MASKED.with(|masked| {
+            assert!(masked.replace(saved));
+        });
+    }
 }
 
 #[test]

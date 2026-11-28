@@ -90,9 +90,13 @@ Processor's shared Executor `startup/major.rs` qualifies the initial stack;
 startup paths using `<arch>/entry.rs`. Each selected Executor backend has
 separate `entry.rs`, `local.rs` and `protection.rs` for the native entry
 controls, local address/stack, and original mask restoration. The shared
-protection retains the exact native Mask across nested windows. Processor
-owns the resident minor launch and the local execution environment. Execution Terminal
-owns the terminating exception vectors and emergency stack. The handoff
+protection retains the exact native Mask across nested windows. The native
+mask and restore operations implement the Processor-scoped Masking trait in
+`processor/treaty/protection.rs`; the selected implementation supplies its
+associated mask type statically. Other domains use the admitted Protection,
+not its raw native operation contract. Processor owns the resident minor
+launch and the local execution environment. Execution Terminal owns the
+terminating exception vectors and emergency stack. The handoff
 carries the platform's terminal output and reset operations into Execution.
 DTB and ACPI are owned by Platform Description.
 SBI, PSCI and UEFI operations are owned by Platform Firmware. The platform

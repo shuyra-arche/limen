@@ -6,6 +6,9 @@ use super::executor::local;
 pub use super::executor::local::Major;
 pub(in crate::metal) use super::executor::local::Protection;
 
+#[cfg(any(limen_target, test))]
+pub(in crate::metal::processor) mod protection;
+
 #[cfg(limen_cooperative)]
 mod cooperative;
 #[cfg(limen_cooperative)]

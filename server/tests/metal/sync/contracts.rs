@@ -68,3 +68,6 @@ pub fn sync() {
     fn require_sync<T: Sync>() {}
     require_sync::<kernel::metal::sync::treaty::TurnAccess<'static>>();
 }
+
+#[cfg(contract = "masking-scope")]
+pub fn raw_mask<M: kernel::metal::processor::treaty::protection::Masking>() {}
