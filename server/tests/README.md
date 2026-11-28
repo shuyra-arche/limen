@@ -171,6 +171,12 @@ Missing or inconsistent hardware facts fail the selected run. The normal
 TCG guests still verify the unsupported capability and relative reminder.
 Target CI compiles the optional profiles in Debug and Release but does not
 claim their runtime results.
+The separate Hardware probe workflow attempts the same guest on an ephemeral
+hosted runner, using the existing Debian/QEMU preparation and an explicit
+KVM device. Its nested virtualization is experimental and is not a required
+ordinary Target check. Missing KVM is inconclusive and fails the probe;
+Debug and Release retain separate native receipts. Review actual guest
+results, not only the workflow's stage outcomes.
 
 On a qualified Linux x86_64 host with accessible `/dev/kvm`, the pinned QEMU
 with KVM support and OVMF firmware, select the exact image and a fresh evidence root:

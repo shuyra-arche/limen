@@ -1,0 +1,106 @@
+name: Hardware probe
+
+# Exploratory nested KVM execution, independent of ordinary Target.
+# A hosted runner that cannot provide the declared hardware is not a pass.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/hardware.yml'
+      - 'server/src/metal/chrono/**'
+      - 'server/src/metal/interrupt/**'
+      - 'server/src/metal/processor/**'
+      - 'server/src/basis/execution/**'
+      - 'server/src/basis/room/**'
+      - 'server/tests/basis/execution/**'
+      - 'server/tests/target/x86_64/**'
+      - 'server/tests/target/support/**'
+      - 'server/tests/runner/**'
+      - 'server/tests/qemu.version'
+      - 'rust-toolchain.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kernel-hardware-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  local-fund:
+    name: x86_64 / KVM Fund probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Record and check the host environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .integration/hardware
+          git rev-parse HEAD > .integration/hardware/source.txt
+          uname -a > .integration/hardware/host-kernel.txt
+          lscpu > .integration/hardware/host-cpu.txt
+          if [[ ! -c /dev/kvm ]]; then
+            printf '%s\n' '{"verdict":"inconclusive","reason":"host has no KVM device"}' \
+              > .integration/hardware/preflight.json
+            exit 1
+          fi
+          ls -l /dev/kvm > .integration/hardware/kvm.txt
+          # This observation is not a native test verdict.
+          printf '%s\n' '{"device_present":true}' > .integration/hardware/preflight.json
+      - name: Run the hardware-qualified guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Use the same distribution and preparation scripts as Target.
+          # Pass only the KVM device, not privileged container access.
+          docker run --rm -i --device /dev/kvm:/dev/kvm \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/workspace" \
+            -w /workspace debian:trixie bash -s <<'SCRIPT'
+          set -euo pipefail
+          evidence="$PWD/.integration/hardware"
+          export GITHUB_ENV=/tmp/limen-env GITHUB_PATH=/tmp/limen-path
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential
+          git config --global --add safe.directory "$PWD"
+          bash server/tests/runner/ci/qemu.sh x86_64
+          bash server/tests/runner/ci/toolchain.sh x86_64
+          source "$HOME/.cargo/env"
+          rustc -Vv > "$evidence/rustc.txt"
+          cargo -V > "$evidence/cargo.txt"
+          host=x86_64-unknown-linux-gnu
+          target=x86_64-unknown-uefi
+          cargo build --locked --manifest-path server/tests/runner/Cargo.toml \
+            -p kernel-verification --target "$host" 2>&1 | tee "$evidence/runner.log"
+          runner="$PWD/server/tests/runner/target/$host/debug/verify"
+          failed=0
+          for profile in debug release; do
+            mkdir -p "$evidence/$profile"
+            config="target.$target.runner=['$runner','native','--evidence-root','$evidence/$profile']"
+            flags=()
+            if [[ "$profile" == release ]]; then flags+=(--release); fi
+            if cargo -Z panic-abort-tests --config "$config" test --locked \
+              --manifest-path server/tests/target/Cargo.toml -p x86_64-guest \
+              --target "$target" --features hardware --test fund-stop "${flags[@]}" \
+              2>&1 | tee "$evidence/$profile/cargo.log"; then
+              printf '%s\n' '{"outcome":"success"}' > "$evidence/$profile/stage.json"
+            else
+              printf '%s\n' '{"outcome":"failure"}' > "$evidence/$profile/stage.json"
+              failed=1
+            fi
+          done
+          # Stage outcomes alone are not guest verdicts. Preserve the runner's
+          # original process and result receipts for review.
+          exit "$failed"
+          SCRIPT
+      - name: Preserve hardware probe evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hardware-x86_64-fund
+          path: .integration/hardware/
+          include-hidden-files: true
+          if-no-files-found: warn
