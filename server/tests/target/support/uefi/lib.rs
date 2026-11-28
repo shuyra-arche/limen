@@ -56,7 +56,11 @@ impl MajorObservation {
         stack: &'static MajorStack<BYTES>,
         _local: &'static LocalStorage<NODES>,
     ) -> Self {
-        Self { guard: &stack.guard, bytes: BYTES, nodes: NODES }
+        Self {
+            guard: &stack.guard,
+            bytes: BYTES,
+            nodes: NODES,
+        }
     }
 
     fn range(&self) -> Range<usize> {
@@ -137,9 +141,7 @@ pub fn check_minor(minor: &Minor, processor: usize) {
         core::arch::asm!("mov {},rsp",out(reg) sp, options(nostack,nomem));
     }
     assert!(
-        minor.ready()
-            && minor.stack_range().contains(&sp)
-            && !observation().range().contains(&sp)
+        minor.ready() && minor.stack_range().contains(&sp) && !observation().range().contains(&sp)
     );
 }
 
@@ -149,12 +151,16 @@ pub fn load(
     original: &'static MajorObservation,
 ) -> Status {
     // One actual guest boot, before the native stack becomes active.
-    assert!(OBSERVATION.compare_exchange(
-        ptr::null_mut(),
-        ptr::from_ref(original).cast_mut(),
-        Ordering::Release,
-        Ordering::Relaxed,
-    ).is_ok());
+    assert!(
+        OBSERVATION
+            .compare_exchange(
+                ptr::null_mut(),
+                ptr::from_ref(original).cast_mut(),
+                Ordering::Release,
+                Ordering::Relaxed,
+            )
+            .is_ok()
+    );
     let loaded = match uefi::boot::open_protocol_exclusive::<uefi::proto::loaded_image::LoadedImage>(
         uefi::boot::image_handle(),
     ) {

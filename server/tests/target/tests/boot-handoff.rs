@@ -30,6 +30,12 @@ fn check_resident<T>(boot: &Boot<'_>, description: &T) {
 guest::entry! {
     platform: platform::Platform::native(4),
     prepare: native::prepare,
+    // Only the Arm owned-root scenario needs the six actual Turns of
+    // a cross-Flat maintenance copy. Keep other image bounds unchanged.
+    major: (
+        if cfg!(target_arch = "aarch64") { 96 * 1024 } else if cfg!(target_os = "uefi") { 64 * 1024 } else { 32 * 1024 },
+        if cfg!(target_arch = "aarch64") { 6 } else { 5 }
+    ),
     test: |boot| {
         #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
         check_resident(&boot, boot.dtb_memory().expect("retained DTB memory"));

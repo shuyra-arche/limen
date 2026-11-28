@@ -75,6 +75,36 @@ impl<'a> RetainedRange<'a> {
         };
     }
 
+    /// Copy the exact bounded byte ranges of two independently admitted
+    /// retained mappings. No software byte reference escapes.
+    ///
+    /// # Safety
+    /// The caller has excluded conflicting software/hardware access,
+    /// checked both physical ranges and preserved both actual mappings.
+    /// The source and destination are nonoverlapping ordinary RAM.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) unsafe fn copy_range(
+        &self,
+        range: ByteRange,
+        destination: &mut RetainedRange<'_>,
+        target: ByteRange,
+    ) {
+        assert!(!self.physical.overlaps(destination.physical));
+        assert_eq!(range.length(), target.length());
+        let source = usize::try_from(range.start().get()).expect("admitted source");
+        let output = usize::try_from(target.start().get()).expect("admitted destination");
+        let length = range.length().as_usize().expect("admitted length");
+        assert!(source.checked_add(length).is_some_and(|end| end <= self.bytes.len()));
+        assert!(output.checked_add(length).is_some_and(|end| end <= destination.bytes.len()));
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                self.bytes.as_ptr().cast::<MaybeUninit<u8>>().add(source),
+                destination.bytes.as_ptr().cast::<MaybeUninit<u8>>().add(output),
+                length,
+            )
+        };
+    }
+
     /// Recover exclusive access through the original pointer and mapping.
     ///
     /// # Safety

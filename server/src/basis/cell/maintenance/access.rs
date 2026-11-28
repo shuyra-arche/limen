@@ -1,5 +1,5 @@
-//! A bounded zero operation on the original maintenance exception.
-//! The ordinary access store cannot issue or consume this credential.
+//! Exact bounded byte access of an original maintained Cell.
+//! Zero and two-sided copy share the same exception, storage and settlement.
 
 use core::{mem, ptr};
 use limen_treaty::model::ByteRange;
@@ -19,26 +19,48 @@ use crate::{
 
 const MAX_BYTES: u64 = 4096;
 
-enum WorkPhase {
+/// An exact stable boundary and independently authorized byte range.
+/// This is an input to joint admission, not itself byte authority.
+#[derive(Clone, Copy)]
+pub struct MaintenanceSlice {
+    pub held: HeldAt,
+    pub round: MaintenanceId,
+    pub after: Option<AccessId>,
+    pub authority: &'static CellConstruction,
+    pub range: ByteRange,
+}
+
+pub(super) enum WorkPhase {
     Prepared,
     Accepted {
         storage: RetainedRange<'static>,
-        cleared: bool,
+        completed: bool,
     },
 }
 
-struct Work {
-    at: HeldAt,
-    id: MaintenanceId,
-    authority: &'static CellConstruction,
+pub(super) struct Work {
+    pub(super) slice: MaintenanceSlice,
     access: CellAccess,
-    range: ByteRange,
-    phase: WorkPhase,
+    rights: Rights,
+    pub(super) phase: WorkPhase,
 }
 
-/// The actual exclusive resident receiver for one maintenance exception.
+impl Work {
+    pub(super) fn id(&self) -> AccessId {
+        self.access.id
+    }
+}
+
+/// Preflight of the next actual exception identity. This is not a second
+/// CellAccess; the unchanged joint Turn must cover publish_access.
+pub(super) struct Plan {
+    slice: MaintenanceSlice,
+    rights: Rights,
+    id: AccessId,
+}
+
+/// The actual exclusive resident receiver for one maintenance zero.
 /// Losing it does not reopen the Cell, release the access or refund RAM.
-/// Its owner must retain it through cancellation or completed settlement.
 #[must_use]
 pub struct MaintenanceAccess(Option<Work>);
 
@@ -48,44 +70,38 @@ impl MaintenanceAccess {
     }
 
     pub fn observe(&self) -> Option<AccessId> {
-        self.0.as_ref().map(|work| work.access.id)
+        self.0.as_ref().map(Work::id)
     }
 
     pub(in crate::basis) fn authority(
         &self,
         access: AccessId,
     ) -> Result<&'static CellConstruction, Error> {
-        Ok(self.original(access)?.authority)
+        Ok(self.original(access)?.slice.authority)
     }
 
     fn original(&self, access: AccessId) -> Result<&Work, Error> {
         self.0
             .as_ref()
-            .filter(|work| work.access.id == access)
+            .filter(|work| work.id() == access)
             .ok_or(Error::Scope)
     }
 
     /// Execute the already accepted zero on its actual retained RAM.
-    /// This is bounded, holds no ordinary Turn and produces no exposed
-    /// reference or raw byte authority. Replaying the same completed step
-    /// does not write again. Finish must return the original storage.
+    /// No ordinary Turn or exposed byte reference crosses this operation.
+    /// Replay of a completed step does not write again.
     ///
     /// # Safety
     /// Preserve the admitted local coherent-RAM exclusion and original
-    /// mapping through this operation. No other software or hardware may
-    /// access that storage until the original exception settles.
+    /// mapping. No conflicting software or hardware access may resume.
     pub unsafe fn clear(&mut self, access: AccessId) -> Result<(), Error> {
-        let work = self
-            .0
-            .as_mut()
-            .filter(|work| work.access.id == access)
-            .ok_or(Error::Scope)?;
-        let WorkPhase::Accepted { storage, cleared } = &mut work.phase else {
+        let work = self.0.as_mut().filter(|work| work.id() == access).ok_or(Error::Scope)?;
+        let WorkPhase::Accepted { storage, completed } = &mut work.phase else {
             return Err(Error::Access);
         };
-        if !*cleared {
-            unsafe { storage.clear_range(work.range) };
-            *cleared = true;
+        if !*completed {
+            unsafe { storage.clear_range(work.slice.range) };
+            *completed = true;
         }
         Ok(())
     }
@@ -98,19 +114,19 @@ impl Default for MaintenanceAccess {
 }
 
 fn check_authority(
-    authority: &CellConstruction,
     held: &mut TurnAccess<'_>,
     cell: CellRef,
-    range: ByteRange,
+    slice: MaintenanceSlice,
+    rights: Rights,
 ) -> Result<(), Error> {
-    let source = held.access(&authority.0).expect("original Cell authority");
+    let source = held.access(&slice.authority.0).expect("original Cell authority");
     let original = CellConstruction::original(source, cell.id())?;
     let permit = original.holding.resolve()?;
     if !ptr::eq(original.cell.slot(), cell.slot())
         || permit.cell != cell.id()
         || permit.role != Role::Ordinary
-        || !permit.range.covers(range)
-        || !permit.rights.covers(Rights::WRITE)
+        || !permit.range.covers(slice.range)
+        || !permit.rights.covers(rights)
     {
         return Err(Error::Scope);
     }
@@ -122,11 +138,25 @@ fn check_record(state: &mut State, work: &Work, expected: AccessPhase) -> Result
     let record = store.exception.as_ref().ok_or(Error::Scope)?;
     record.check(&work.access)?;
     if store.active != 0
-        || record.owner != AccessOwner::Maintenance(work.id)
+        || record.owner != AccessOwner::Maintenance(work.slice.round)
         || record.phase != expected
-        || record.range != work.range
-        || record.rights != Rights::WRITE
-        || record.authority != Some(ptr::from_ref(work.authority).addr())
+        || record.range != work.slice.range
+        || record.rights != work.rights
+        || record.authority != Some(ptr::from_ref(work.slice.authority).addr())
+    {
+        return Err(Error::Access);
+    }
+    Ok(())
+}
+
+fn check_mode(state: &State, rights: Rights) -> Result<(), Error> {
+    let cell = state.cell.as_ref().expect("live Cell");
+    let super::Admission::Maintaining(maintenance) = cell.admission else {
+        unreachable!("validated maintenance round");
+    };
+    if !matches!(rights, Rights::READ | Rights::WRITE)
+        || (rights == Rights::WRITE && maintenance.mode != MaintenanceMode::ReadWrite)
+        || !matches!(cell.storage, Storage::Retained(_))
     {
         return Err(Error::Access);
     }
@@ -134,6 +164,114 @@ fn check_record(state: &mut State, work: &Work, expected: AccessPhase) -> Result
 }
 
 impl CellRef {
+    pub(super) fn plan_access(
+        self,
+        held: &mut TurnAccess<'_>,
+        slice: MaintenanceSlice,
+        rights: Rights,
+    ) -> Result<Plan, Error> {
+        if !full_range(self.physical()).covers(slice.range)
+            || slice.range.length().get() > MAX_BYTES
+        {
+            return Err(Error::Scope);
+        }
+        check_authority(held, self, slice, rights)?;
+        let state = self.maintained(held, slice.held, slice.round)?;
+        if phase(state) != (MaintenancePhase::Quiescent { after: slice.after })
+            || !state.accesses.is_empty()
+        {
+            return Err(Error::Access);
+        }
+        check_mode(state, rights)?;
+        let store = state.accesses.ordinary()?;
+        let generation = Generation::next(store.exception_generation).ok_or(Error::Exhausted)?;
+        let slot = Slot::new(store.entries.capacity()).expect("prepaid exception position");
+        Ok(Plan {
+            slice,
+            rights,
+            id: AccessId(Key::new(self.id(), slot, generation)),
+        })
+    }
+
+    /// All fallible checks have completed in the same unchanged joint
+    /// protection. Publish the exact original record and linear token.
+    pub(super) fn publish_access(self, held: &mut TurnAccess<'_>, plan: Plan) -> Work {
+        let Plan { slice, rights, id } = plan;
+        let state = self.maintained(held, slice.held, slice.round).expect("preflighted round");
+        let store = state.accesses.ordinary().expect("preflighted AccessStore");
+        assert!(store.exception.is_none());
+        let (mut record, access) = AccessRecord::prepare(
+            id, slice.range, rights, AccessOwner::Maintenance(slice.round),
+        );
+        record.authority = Some(ptr::from_ref(slice.authority).addr());
+        store.exception_generation = Some(id.0.generation());
+        store.exception = Some(record);
+        set_phase(state, MaintenancePhase::Accessing { access: id });
+        Work { slice, access, rights, phase: WorkPhase::Prepared }
+    }
+
+    pub(super) fn check_acceptance(
+        self,
+        held: &mut TurnAccess<'_>,
+        work: &Work,
+    ) -> Result<(), Error> {
+        if !matches!(work.phase, WorkPhase::Prepared) {
+            return Err(Error::Scope);
+        }
+        check_authority(held, self, work.slice, work.rights)?;
+        let state = self.maintained(held, work.slice.held, work.slice.round)?;
+        if phase(state) != (MaintenancePhase::Accessing { access: work.id() }) {
+            return Err(Error::Access);
+        }
+        check_record(state, work, AccessPhase::Prepared)?;
+        check_mode(state, work.rights)
+    }
+
+    pub(super) fn accept_work(self, held: &mut TurnAccess<'_>, work: &mut Work) {
+        let state = self.maintained(held, work.slice.held, work.slice.round).expect("preflighted round");
+        let record = state.accesses.ordinary().expect("ordinary Cell")
+            .exception.as_mut().expect("original preparation");
+        record.accept(&work.access, work.slice.range, work.rights, AccessOwner::Maintenance(work.slice.round))
+            .expect("preflighted maintenance acceptance");
+        let cell = state.cell.as_mut().expect("live Cell");
+        let Storage::Retained(storage) = mem::replace(&mut cell.storage, Storage::Maintaining(work.id())) else {
+            unreachable!("preflighted retained mapping");
+        };
+        work.phase = WorkPhase::Accepted { storage, completed: false };
+    }
+
+    pub(super) fn check_settlement(
+        self,
+        held: &mut TurnAccess<'_>,
+        work: &Work,
+        cancel: bool,
+    ) -> Result<(), Error> {
+        let state = self.maintained(held, work.slice.held, work.slice.round)?;
+        let access = work.id();
+        if phase(state) != (MaintenancePhase::Accessing { access }) {
+            return Err(Error::Access);
+        }
+        let cell = state.cell.as_ref().expect("live Cell");
+        let expected = match (&work.phase, cancel, &cell.storage) {
+            (WorkPhase::Prepared, true, Storage::Retained(_)) => AccessPhase::Prepared,
+            (WorkPhase::Accepted { completed: true, .. }, false, Storage::Maintaining(original))
+                if *original == access => AccessPhase::Accepted,
+            _ => return Err(Error::Access),
+        };
+        check_record(state, work, expected)
+    }
+
+    pub(super) fn settle_work(self, held: &mut TurnAccess<'_>, work: Work) {
+        let state = self.maintained(held, work.slice.held, work.slice.round).expect("preflighted round");
+        let access = work.id();
+        if let WorkPhase::Accepted { storage, .. } = work.phase {
+            state.cell.as_mut().expect("live Cell").storage = Storage::Retained(storage);
+        }
+        let store = state.accesses.ordinary().expect("ordinary Cell");
+        store.exception = None;
+        set_phase(state, MaintenancePhase::Synchronizing { after: Some(access) });
+    }
+
     pub(in crate::basis) fn prepare_zero(
         self,
         held: &mut TurnAccess<'_>,
@@ -147,46 +285,11 @@ impl CellRef {
         if receiver.0.is_some() {
             return Err(Error::Occupied);
         }
-        if !full_range(self.physical()).covers(range) || range.length().get() > MAX_BYTES {
-            return Err(Error::Scope);
-        }
-        check_authority(authority, held, self, range)?;
-        let state = self.maintained(held, at, id)?;
-        if phase(state) != (MaintenancePhase::Quiescent { after }) || !state.accesses.is_empty() {
-            return Err(Error::Access);
-        }
-        let cell = state.cell.as_ref().expect("live Cell");
-        let super::Admission::Maintaining(maintenance) = cell.admission else {
-            unreachable!("validated round");
-        };
-        if maintenance.mode != MaintenanceMode::ReadWrite
-            || !matches!(cell.storage, Storage::Retained(_))
-        {
-            return Err(Error::Access);
-        }
-        let store = state.accesses.ordinary()?;
-        let generation = Generation::next(store.exception_generation).ok_or(Error::Exhausted)?;
-        let slot = Slot::new(store.entries.capacity()).expect("prepaid exception position");
-        let id_access = AccessId(Key::new(self.id(), slot, generation));
-        let (mut record, access) = AccessRecord::prepare(
-            id_access,
-            range,
-            Rights::WRITE,
-            AccessOwner::Maintenance(id),
-        );
-        record.authority = Some(ptr::from_ref(authority).addr());
-        store.exception_generation = Some(generation);
-        store.exception = Some(record);
-        set_phase(state, MaintenancePhase::Accessing { access: id_access });
-        receiver.0 = Some(Work {
-            at,
-            id,
-            authority,
-            access,
-            range,
-            phase: WorkPhase::Prepared,
-        });
-        Ok(id_access)
+        let plan = self.plan_access(held, MaintenanceSlice { held: at, round: id, after, authority, range }, Rights::WRITE)?;
+        let work = self.publish_access(held, plan);
+        let access = work.id();
+        receiver.0 = Some(work);
+        Ok(access)
     }
 
     pub(in crate::basis) fn accept_zero(
@@ -198,58 +301,14 @@ impl CellRef {
         receiver: &mut MaintenanceAccess,
     ) -> Result<(), Error> {
         let work = receiver.original(access)?;
-        if work.at != at || work.id != id || !matches!(work.phase, WorkPhase::Prepared) {
+        if work.slice.held != at || work.slice.round != id {
             return Err(Error::Scope);
         }
-        check_authority(work.authority, held, self, work.range)?;
-        let state = self.maintained(held, at, id)?;
-        if phase(state) != (MaintenancePhase::Accessing { access }) {
-            return Err(Error::Access);
-        }
-        check_record(state, work, AccessPhase::Prepared)?;
-        let cell = state.cell.as_ref().expect("live Cell");
-        let super::Admission::Maintaining(maintenance) = cell.admission else {
-            unreachable!("validated round");
-        };
-        if maintenance.mode != MaintenanceMode::ReadWrite
-            || !matches!(cell.storage, Storage::Retained(_))
-        {
-            return Err(Error::Access);
-        }
-
-        // All validation precedes moving the original retained storage.
-        // The Cell holds its original allocation and exact exclusion gate;
-        // the exclusive receiver owns the working mapping until finish.
-        let record = state
-            .accesses
-            .ordinary()
-            .expect("ordinary Cell")
-            .exception
-            .as_mut()
-            .expect("original preparation");
-        record
-            .accept(
-                &work.access,
-                work.range,
-                Rights::WRITE,
-                AccessOwner::Maintenance(id),
-            )
-            .expect("preflighted maintenance acceptance");
-        let cell = state.cell.as_mut().expect("live Cell");
-        let Storage::Retained(storage) =
-            mem::replace(&mut cell.storage, Storage::Maintaining(access))
-        else {
-            unreachable!("preflighted retained mapping");
-        };
-        receiver.0.as_mut().expect("original work").phase = WorkPhase::Accepted {
-            storage,
-            cleared: false,
-        };
+        self.check_acceptance(held, work)?;
+        self.accept_work(held, receiver.0.as_mut().expect("original work"));
         Ok(())
     }
 
-    /// Settle an original canceled preparation or completed byte effect.
-    /// A failed finish retains the exact receiver and native exclusion.
     pub(in crate::basis) fn settle_zero(
         self,
         held: &mut TurnAccess<'_>,
@@ -260,39 +319,11 @@ impl CellRef {
         cancel: bool,
     ) -> Result<(), Error> {
         let work = receiver.original(access)?;
-        if work.at != at || work.id != id {
+        if work.slice.held != at || work.slice.round != id {
             return Err(Error::Scope);
         }
-        let state = self.maintained(held, at, id)?;
-        if phase(state) != (MaintenancePhase::Accessing { access }) {
-            return Err(Error::Access);
-        }
-        let cell = state.cell.as_ref().expect("live Cell");
-        let expected = match (&work.phase, cancel, &cell.storage) {
-            (WorkPhase::Prepared, true, Storage::Retained(_)) => AccessPhase::Prepared,
-            (WorkPhase::Accepted { cleared: true, .. }, false, Storage::Maintaining(original))
-                if *original == access =>
-            {
-                AccessPhase::Accepted
-            }
-            _ => return Err(Error::Access),
-        };
-        check_record(state, work, expected)?;
-
-        // End the original receiver and record together. No fallible
-        // operation follows, and no old Quiescent boundary is reused.
-        let work = receiver.0.take().expect("original settled work");
-        if let WorkPhase::Accepted { storage, .. } = work.phase {
-            state.cell.as_mut().expect("live Cell").storage = Storage::Retained(storage);
-        }
-        let store = state.accesses.ordinary().expect("ordinary Cell");
-        store.exception = None;
-        set_phase(
-            state,
-            MaintenancePhase::Synchronizing {
-                after: Some(access),
-            },
-        );
+        self.check_settlement(held, work, cancel)?;
+        self.settle_work(held, receiver.0.take().expect("original settled work"));
         Ok(())
     }
 }

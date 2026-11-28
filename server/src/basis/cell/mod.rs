@@ -1098,7 +1098,10 @@ pub use closing::{AccessCursor, AccessDiscovery};
 #[cfg(any(limen_cooperative, test))]
 pub use disposition::CellReturn;
 #[cfg(any(limen_cooperative, test))]
-pub use maintenance::{MaintenanceAccess, MaintenanceId, MaintenanceMode, MaintenancePhase};
+pub use maintenance::{
+    MaintenanceAccess, MaintenanceCopy, MaintenanceId, MaintenanceMode, MaintenancePhase,
+    MaintenanceSlice,
+};
 
 #[cfg(limen_cooperative)]
 mod mapping;

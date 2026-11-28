@@ -4,8 +4,10 @@ use super::{
     AccessId, Admission, CellId, CellRef, Error, Generation, Role, State, Storage, TurnAccess,
 };
 mod access;
+mod copy;
 use crate::basis::flat::HeldAt;
-pub use access::MaintenanceAccess;
+pub use access::{MaintenanceAccess, MaintenanceSlice};
+pub use copy::MaintenanceCopy;
 
 /// Never reused within a Cell instance. A later Holding or maintenance
 /// round cannot consume an earlier drain or synchronization decision.
@@ -69,9 +71,7 @@ impl CellRef {
         if accesses.exception.is_some() {
             return Err(Error::Access);
         }
-        if mode == MaintenanceMode::ReadWrite
-            && Generation::next(accesses.exception_generation).is_none()
-        {
+        if Generation::next(accesses.exception_generation).is_none() {
             return Err(Error::Exhausted);
         }
         let record = state.cell.as_mut().expect("live Cell");

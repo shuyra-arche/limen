@@ -6,7 +6,8 @@ use limen_treaty::model::{ByteRange, PageCount, PageOffset, PageRange, PageSize,
 
 use super::cell::{
     self, AccessCursor, AccessId, Cell, CellConstruction, CellId, CellRef, CellReturn,
-    MaintenanceAccess, MaintenanceId, MaintenanceMode, MaintenancePhase,
+    MaintenanceAccess, MaintenanceCopy, MaintenanceId, MaintenanceMode, MaintenancePhase,
+    MaintenanceSlice,
 };
 use crate::metal::{
     identity::treaty::{Entry, GenerationTable, Key, ReserveError},
@@ -551,6 +552,106 @@ impl Flat {
     ) -> Result<(), Error> {
         self.with_holding(expected, mode, |held, cell| {
             Ok(cell.settle_zero(held, expected, id, access, receiver, false)?)
+        })
+    }
+
+    /// Protect the two real Flat/Holding and Cell positions, and, when
+    /// admitting a new effect, both independently held physical grants.
+    /// A same-Flat operation uses the same actual Turn only once.
+    fn with_copy<R>(
+        &self,
+        destination: &Self,
+        slices: [MaintenanceSlice; 2],
+        admit: bool,
+        mode: TurnMode,
+        apply: impl FnOnce(&mut TurnAccess<'_>, [CellRef; 2]) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let [read, write] = slices;
+        let source = self.reference(read.held)?;
+        let target = destination.reference(write.held)?;
+        if source.id() == target.id() || source.physical().overlaps(target.physical()) {
+            return Err(Error::Scope);
+        }
+        let mut workspace = TurnWorkspace::<6>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.state).expect("source Flat");
+        plan.insert(&destination.state).expect("destination Flat");
+        source.slot().plan(&mut plan);
+        target.slot().plan(&mut plan);
+        if admit {
+            read.authority.plan_disposition(&mut plan);
+            write.authority.plan_disposition(&mut plan);
+        }
+        plan.acquire(mode, |held| {
+            for (flat, slice, original) in [(self, read, source), (destination, write, target)] {
+                let state = held.access(&flat.state).expect("original Flat");
+                if admit {
+                    state.check_open()?;
+                }
+                if state.original(slice.held)?.cell.id() != original.id() {
+                    return Err(Error::Scope);
+                }
+            }
+            apply(held, [source, target])
+        })?
+    }
+
+    /// Prepare one Read/Write copy between two exact, separately
+    /// quiescent maintained Cells. Neither side is published on rejection.
+    pub fn prepare_copy(
+        &self,
+        read: MaintenanceSlice,
+        destination: &Self,
+        write: MaintenanceSlice,
+        receiver: &mut MaintenanceCopy,
+        mode: TurnMode,
+    ) -> Result<[AccessId; 2], Error> {
+        self.with_copy(destination, [read, write], true, mode, |held, cells| {
+            Ok(receiver.prepare(held, cells, [read, write])?)
+        })
+    }
+
+    /// Revalidate both actual direct grants and preparations before
+    /// transferring either original working mapping into the receiver.
+    pub fn accept_copy(
+        &self,
+        destination: &Self,
+        accesses: [AccessId; 2],
+        receiver: &mut MaintenanceCopy,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let slices = receiver.slices(accesses)?;
+        self.with_copy(destination, slices, true, mode, |held, cells| {
+            Ok(receiver.accept(held, cells, accesses)?)
+        })
+    }
+
+    pub fn cancel_copy(
+        &self,
+        destination: &Self,
+        accesses: [AccessId; 2],
+        receiver: &mut MaintenanceCopy,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let slices = receiver.slices(accesses)?;
+        self.with_copy(destination, slices, false, mode, |held, cells| {
+            Ok(receiver.settle(held, cells, accesses, true)?)
+        })
+    }
+
+    /// Settle both original accepted uses after actual copy completion.
+    /// Their independent next synchronization boundaries are retained in
+    /// the respective Cells, even after ordinary Flat or grant closure.
+    pub fn finish_copy(
+        &self,
+        destination: &Self,
+        accesses: [AccessId; 2],
+        receiver: &mut MaintenanceCopy,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let slices = receiver.slices(accesses)?;
+        self.with_copy(destination, slices, false, mode, |held, cells| {
+            Ok(receiver.settle(held, cells, accesses, false)?)
         })
     }
 

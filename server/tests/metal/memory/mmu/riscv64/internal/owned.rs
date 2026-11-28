@@ -344,12 +344,12 @@ pub fn check(boot: &Boot<'_>) {
                 regions: 1,
                 grains: PAGES,
                 roots: 8,
-                allocations: CAPACITY + 2,
-                returns: CAPACITY + 2,
+                allocations: CAPACITY + 3,
+                returns: CAPACITY + 3,
                 allowances: 1,
                 edits: 128,
             },
-            (CAPACITY as u64 + 2) * PAGE,
+            (CAPACITY as u64 + 3) * PAGE,
             &mut allowance,
             &mut [],
         )
@@ -454,7 +454,7 @@ pub fn check(boot: &Boot<'_>) {
     };
     let mut owner = nest.publish(active).ok().unwrap();
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
-    assert!(data_start >= BASE + (BACKING + CAPACITY) as u64 * PAGE);
+    assert!(data_start - PAGE >= BASE + (BACKING + CAPACITY) as u64 * PAGE);
     // Cross the boundary between two absent Sv39 root entries. Both
     // private chains are required by the same two-page Mapping.
     let dynamic_address = ALIAS + (2 << 30) - PAGE;
@@ -475,6 +475,7 @@ pub fn check(boot: &Boot<'_>) {
             &mut owner,
             allowance,
             extent(data_start, data_start + 2 * PAGE),
+            extent(data_start - PAGE, data_start),
             dynamic_address,
             &[left, right],
             &[

@@ -23,7 +23,7 @@ use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
 
 use super::memory::{extent, mapped};
 
-pub(super) const PAGES: usize = 12;
+pub(super) const PAGES: usize = 14;
 const PAGE: u64 = 4096;
 const LEVELS: usize = 4;
 
