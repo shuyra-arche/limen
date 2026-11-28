@@ -76,18 +76,26 @@ fn machine_protection_holds_the_original_mask_without_lock_participation() {
 
     for original in [false, true] {
         MASKED.set(original);
+        let local = super::ordinary_local().unwrap();
+        assert_eq!(local.protection.depth(), None);
         let first = protect().unwrap();
+        assert_eq!(local.protection.depth(), Some(1));
         let second = protect().unwrap();
+        assert_eq!(local.protection.depth(), Some(2));
         assert!(MASKED.get());
         assert!(!can_switch());
+        assert_eq!(local.protection.depth(), Some(2));
 
         drop(first);
+        assert_eq!(local.protection.depth(), Some(1));
         assert!(MASKED.get());
         assert!(!can_switch());
 
         drop(second);
+        assert_eq!(local.protection.depth(), None);
         assert_eq!(MASKED.get(), original);
         assert!(can_switch());
+        assert_eq!(local.protection.depth(), None);
         assert_eq!(MASKED.get(), original);
     }
 }

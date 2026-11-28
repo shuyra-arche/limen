@@ -294,8 +294,10 @@ pub(in crate::metal::processor) fn interrupt_cooperative_slot(
 ) -> Option<usize> {
     let (local, _) = interrupt_executor()?;
     let binding = local.cooperative.get()?;
-    (binding.scope == scope && local.identity() == processor && local.protection.inactive())
-        .then_some(binding.slot)
+    (binding.scope == scope
+        && local.identity() == processor
+        && local.protection.depth().is_none())
+    .then_some(binding.slot)
 }
 
 /// The caller has reserved a unique machine record for this Executor. The record

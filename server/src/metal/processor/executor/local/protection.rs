@@ -25,17 +25,16 @@ pub(super) struct LocalProtection {
     active: Cell<Option<Active>>,
 }
 
+#[cfg(any(limen_target, test))]
 impl LocalProtection {
-    #[cfg(any(limen_target, test))]
     pub(super) const fn new() -> Self {
         Self {
             active: Cell::new(None),
         }
     }
 
-    #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
-    pub(super) fn inactive(&self) -> bool {
-        self.active.get().is_none()
+    pub(super) fn depth(&self) -> Option<usize> {
+        self.active.get().map(|active| active.depth)
     }
 }
 
@@ -54,11 +53,7 @@ impl Protection {
 
     #[cfg(any(limen_target, test))]
     pub(in crate::metal::processor) fn is_outer(&self) -> bool {
-        self.local
-            .protection
-            .active
-            .get()
-            .is_some_and(|active| active.depth == 1)
+        self.local.protection.depth() == Some(1)
     }
 }
 
