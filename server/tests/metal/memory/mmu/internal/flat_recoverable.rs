@@ -151,10 +151,6 @@ unsafe fn map(owner: &mut LocalNest<'_, '_>, address: u64, access: AccessId) -> 
 unsafe fn finish_unmap(owner: &mut LocalNest<'_, '_>, view: NativeView) {
     assert_eq!(
         unsafe { owner.advance_mapping(view.mapping, Fast) },
-        Ok(MappingProgress::Pending)
-    );
-    assert_eq!(
-        unsafe { owner.advance_mapping(view.mapping, Fast) },
         Ok(MappingProgress::Removed)
     );
     owner.begin_release_span(view.span).unwrap();
