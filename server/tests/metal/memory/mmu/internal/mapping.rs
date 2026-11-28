@@ -13,7 +13,8 @@ use kernel::{
         },
         flat::{
             self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot,
-            HeldAt, HoldingStorage, Phase as FlatPhase,
+            HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
+            HoldingStorage, Phase as FlatPhase,
         },
         nest::{self, LocalNest, MappingId, MappingPhase, MappingProgress},
         pend::{self, Initial as InitialPend, PendSpace, RootHolding, RootSlot},
@@ -32,7 +33,7 @@ use kernel::{
 };
 use limen_treaty::model::{
     Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, InternalRange, PageCount,
-    PageOffset, PageSize, PhysicalAddress, PhysicalRange,
+    PageOffset, PageRange, PageSize, PhysicalAddress, PhysicalRange,
 };
 
 static DATA_SPENDING: PendSpace = PendSpace::for_cells();
@@ -59,6 +60,16 @@ static LEFT_RETIREMENT: FlatRetirement = FlatRetirement::new();
 static RIGHT_RETIREMENT: FlatRetirement = FlatRetirement::new();
 static REISSUE_RETIREMENT: FlatRetirement = FlatRetirement::new();
 static CELL_RETURN: CellReturn = CellReturn::new();
+static LEFT_HOLD: RootSlot<FlatPermit> = RootSlot::new();
+static LEFT_TRANSFER: RootSlot<FlatPermit> = RootSlot::new();
+static LEFT_RELEASE: RootSlot<FlatPermit> = RootSlot::new();
+static RIGHT_HOLD: RootSlot<FlatPermit> = RootSlot::new();
+static RIGHT_TRANSFER: RootSlot<FlatPermit> = RootSlot::new();
+static REISSUE_HOLD: RootSlot<FlatPermit> = RootSlot::new();
+static REISSUE_TRANSFER: RootSlot<FlatPermit> = RootSlot::new();
+static REISSUE_RELEASE: RootSlot<FlatPermit> = RootSlot::new();
+static HOLDING_REQUEST: HoldingRequest = HoldingRequest::new();
+static TRANSFER_REPLAY: HoldingRequest = HoldingRequest::new();
 static DATA_CONTROL: RootSlot<FlatPermit> = RootSlot::new();
 static DATA_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
 static DATA_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
@@ -77,6 +88,106 @@ struct StagingFlat {
     flat: Flat,
     issuer: FlatIssuer,
     delete: FlatDelete,
+    hold: RootHolding<FlatPermit>,
+}
+
+#[derive(Clone, Copy)]
+struct OrdinaryGrants {
+    hold: RootHolding<FlatPermit>,
+    release: RootHolding<FlatPermit>,
+}
+
+fn ordinary_grant(
+    flat: &Flat,
+    issuer: &FlatIssuer,
+    receiver: &'static RootSlot<FlatPermit>,
+    window: PageRange,
+    right: FlatRight,
+) -> RootHolding<FlatPermit> {
+    issuer.issue(flat, receiver, window, right, Fast).unwrap().0
+}
+
+fn settle_holding(ticket: HoldingRequestId, expected: Option<HoldingResult>) {
+    let receipt = ticket.receipt().unwrap();
+    assert_eq!(receipt.map(|receipt| receipt.result), expected);
+    if let Some(receipt) = receipt {
+        ticket.acknowledge(receipt).unwrap();
+    } else {
+        ticket.cancel().unwrap();
+    }
+}
+
+fn hold(
+    flat: &Flat,
+    at: PageOffset,
+    source: &'static CellConstruction,
+    cell: CellId,
+    grant: RootHolding<FlatPermit>,
+) -> Result<HeldAt, flat::Error> {
+    let ticket = HOLDING_REQUEST
+        .prepare(
+            HoldingOperation::Hold {
+                target: flat.id(),
+                at,
+                hold: grant.reference(),
+                construction: source,
+                cell,
+            },
+            Fast,
+        )
+        .unwrap();
+    let result = flat.hold(at, source, cell, grant, ticket, Fast);
+    settle_holding(ticket, result.ok().map(HoldingResult::Held));
+    result
+}
+
+fn transfer(
+    flat: &Flat,
+    source: HeldAt,
+    target: &Flat,
+    at: PageOffset,
+    grant: RootHolding<FlatPermit>,
+    hold: RootHolding<FlatPermit>,
+) -> Result<HeldAt, flat::Error> {
+    let ticket = HOLDING_REQUEST
+        .prepare(
+            HoldingOperation::Transfer {
+                source,
+                transfer: grant.reference(),
+                target: target.id(),
+                at,
+                hold: hold.reference(),
+            },
+            Fast,
+        )
+        .unwrap();
+    let result = flat.transfer(source, target, at, grant, hold, ticket, Fast);
+    settle_holding(ticket, result.ok().map(HoldingResult::Transferred));
+    result
+}
+
+fn release(
+    flat: &Flat,
+    held: HeldAt,
+    cell: CellId,
+    grant: RootHolding<FlatPermit>,
+) -> Result<(), flat::Error> {
+    let ticket = HOLDING_REQUEST
+        .prepare(
+            HoldingOperation::Release {
+                source: held,
+                release: grant.reference(),
+                receiver: &CELL_RETURN,
+            },
+            Fast,
+        )
+        .unwrap();
+    let result = flat.release(held, &CELL_RETURN, grant, ticket, Fast);
+    settle_holding(
+        ticket,
+        result.ok().map(|()| HoldingResult::Released { held, cell }),
+    );
+    result
 }
 
 fn range(start: u64, end: u64) -> InternalRange {
@@ -779,30 +890,67 @@ unsafe fn check_cell_closure(
     let (left, left_issuer, left_delete) = left_slot
         .publish(PageCount::new(1 << 32), granule, &LEFT_RETIREMENT, Fast)
         .unwrap();
+    let left_window = PageRange::new(PageOffset::new(0), PageOffset::new(1 << 32)).unwrap();
+    let left_grants = OrdinaryGrants {
+        hold: ordinary_grant(
+            &left,
+            &left_issuer,
+            &LEFT_HOLD,
+            left_window,
+            FlatRight::Hold,
+        ),
+        release: ordinary_grant(
+            &left,
+            &left_issuer,
+            &LEFT_RELEASE,
+            left_window,
+            FlatRight::Release,
+        ),
+    };
+    let (left_transfer, transfer_revoker) = left_issuer
+        .issue(
+            &left,
+            &LEFT_TRANSFER,
+            left_window,
+            FlatRight::Transfer,
+            Fast,
+        )
+        .unwrap();
     let right_slot = unsafe {
         (&mut *(&raw mut RIGHT_FLAT)).write(FlatSlot::new(&mut *(&raw mut RIGHT_HOLDINGS)).unwrap())
     };
     let (right, issuer, delete) = right_slot
         .publish(PageCount::new(8), granule, &RIGHT_RETIREMENT, Fast)
         .unwrap();
+    let right_window = PageRange::new(PageOffset::new(0), PageOffset::new(8)).unwrap();
+    let right_hold = ordinary_grant(&right, &issuer, &RIGHT_HOLD, right_window, FlatRight::Hold);
+    let right_transfer = ordinary_grant(
+        &right,
+        &issuer,
+        &RIGHT_TRANSFER,
+        right_window,
+        FlatRight::Transfer,
+    );
     let staging_flat = StagingFlat {
         slot: right_slot,
         flat: right,
         issuer,
         delete,
+        hold: right_hold,
     };
     let right = &staging_flat.flat;
     let start = PageOffset::new((1 << 32) - 2);
     assert_eq!(
-        left.hold(
+        hold(
+            &left,
             PageOffset::new(start.get() + 1),
             &DATA_CONSTRUCTION,
             cell,
-            Fast
+            left_grants.hold,
         ),
         Err(flat::Error::Scope)
     );
-    let holding = left.hold(start, &DATA_CONSTRUCTION, cell, Fast).unwrap();
+    let holding = hold(&left, start, &DATA_CONSTRUCTION, cell, left_grants.hold).unwrap();
     let observed = left
         .inspect(PageOffset::new(start.get() + 1))
         .unwrap()
@@ -813,7 +961,13 @@ unsafe fn check_cell_closure(
     assert_eq!(observed.range.length(), PageCount::new(2));
     assert_eq!(left.inspect(PageOffset::new(0)), Ok(None));
     assert_eq!(
-        right.hold(PageOffset::new(0), &DATA_CONSTRUCTION, cell, Fast),
+        hold(
+            right,
+            PageOffset::new(0),
+            &DATA_CONSTRUCTION,
+            cell,
+            right_hold
+        ),
         Err(flat::Error::Cell(cell::Error::Access))
     );
     assert_eq!(DATA_CONSTRUCTION.shut(cell, Fast), Err(cell::Error::Access));
@@ -828,12 +982,40 @@ unsafe fn check_cell_closure(
         Err(cell::Error::Access)
     );
     assert_eq!(
-        left.transfer(holding, right, PageOffset::new(7), Fast),
+        transfer(
+            &left,
+            holding,
+            right,
+            PageOffset::new(7),
+            left_transfer,
+            right_hold
+        ),
         Err(flat::Error::Scope)
     );
     assert_eq!(left.inspect(start).unwrap().unwrap().held, holding);
+    let destination = PageOffset::new(3);
+    let original_transfer = TRANSFER_REPLAY
+        .prepare(
+            HoldingOperation::Transfer {
+                source: holding,
+                transfer: left_transfer.reference(),
+                target: right.id(),
+                at: destination,
+                hold: right_hold.reference(),
+            },
+            Fast,
+        )
+        .unwrap();
     let moved = left
-        .transfer(holding, right, PageOffset::new(3), Fast)
+        .transfer(
+            holding,
+            right,
+            destination,
+            left_transfer,
+            right_hold,
+            original_transfer,
+            Fast,
+        )
         .unwrap();
     assert_eq!(left.inspect(start), Ok(None));
     assert_eq!(
@@ -841,17 +1023,55 @@ unsafe fn check_cell_closure(
         cell
     );
     assert_eq!(
-        left.transfer(holding, right, PageOffset::new(0), Fast),
+        transfer(
+            &left,
+            holding,
+            right,
+            PageOffset::new(0),
+            left_transfer,
+            right_hold
+        ),
         Err(flat::Error::Gone)
     );
     // Even transferring back to the same coordinate cannot revive HeldAt.
-    let back = right.transfer(moved, &left, start, Fast).unwrap();
+    let back = transfer(right, moved, &left, start, right_transfer, left_grants.hold).unwrap();
     assert_ne!(back, holding);
     assert_eq!(
-        left.release(holding, &CELL_RETURN, Fast),
+        release(&left, holding, cell, left_grants.release),
         Err(flat::Error::Gone)
     );
-    assert_eq!(right.inspect(PageOffset::new(3)), Ok(None));
+    // Recover the original result after the slot was refilled and the
+    // former TRANSFER authority revoked. The replay cannot move that Cell.
+    transfer_revoker.revoke().unwrap();
+    assert_eq!(
+        left.transfer(
+            holding,
+            right,
+            destination,
+            left_transfer,
+            right_hold,
+            original_transfer,
+            Fast
+        ),
+        Ok(moved)
+    );
+    assert_eq!(
+        left.transfer(
+            holding,
+            right,
+            PageOffset::new(4),
+            left_transfer,
+            right_hold,
+            original_transfer,
+            Fast
+        ),
+        Err(flat::Error::Scope)
+    );
+    settle_holding(original_transfer, Some(HoldingResult::Transferred(moved)));
+    left_transfer.release().unwrap();
+    right_transfer.release().unwrap();
+    assert_eq!(left.inspect(start).unwrap().unwrap().held, back);
+    assert_eq!(right.inspect(destination), Ok(None));
     assert_eq!(owner.observe_mapping(mapping), Ok(original));
     assert_eq!(SECOND_ACCESS.observe(), Ok(Some(write)));
 
@@ -871,11 +1091,14 @@ unsafe fn check_cell_closure(
             tables,
             load,
             &staging_flat,
+            left_grants,
             allowance,
             staging,
             mapped,
         )
     };
+    left_grants.hold.release().unwrap();
+    left_grants.release.release().unwrap();
     let original = owner.observe_mapping(mapping).unwrap();
     assert_eq!(
         owner.begin_protect(
@@ -1001,7 +1224,7 @@ unsafe fn check_cell_closure(
     left_delete.acknowledge(left_closed, Fast).unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
     kernel::metal::platform::boot::treaty::write(
-        "PASS closed-cell prepared=1 discovery=1 exact-handoff=1 two-access=1 stale=1 refund=1 flat=1 transfer=1 held-at=1 maintenance=1\n",
+        "PASS closed-cell prepared=1 discovery=1 exact-handoff=1 two-access=1 stale=1 refund=1 flat=1 transfer=1 held-at=1 maintenance=1 holding-replay=1\n",
     );
 }
 
@@ -1021,6 +1244,7 @@ unsafe fn check_maintenance(
     tables: [Table; 2],
     load: &impl Fn(u64) -> u64,
     staging_flat: &StagingFlat,
+    target_grants: OrdinaryGrants,
     allowance: &Allowance,
     staging: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -1161,6 +1385,7 @@ unsafe fn check_maintenance(
             successor,
             bytes,
             staging_flat,
+            target_grants,
             allowance,
             staging,
             mapped,
@@ -1224,6 +1449,7 @@ unsafe fn check_copy_and_zero(
     control: RootHolding<FlatPermit>,
     bytes: ByteRange,
     staging_fixture: &StagingFlat,
+    target_grants: OrdinaryGrants,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -1233,6 +1459,7 @@ unsafe fn check_copy_and_zero(
         flat: staging_flat,
         issuer: staging_issuer,
         delete: staging_delete,
+        hold: staging_hold,
     } = staging_fixture;
     let staging_delete = *staging_delete;
     assert_eq!(physical.length(), ByteLength::new(4096));
@@ -1253,9 +1480,14 @@ unsafe fn check_copy_and_zero(
             &STAGING_CONSTRUCTION,
         )
     };
-    let staging_held = staging_flat
-        .hold(PageOffset::new(0), &STAGING_CONSTRUCTION, staging, Fast)
-        .unwrap();
+    let staging_held = hold(
+        staging_flat,
+        PageOffset::new(0),
+        &STAGING_CONSTRUCTION,
+        staging,
+        *staging_hold,
+    )
+    .unwrap();
     let stage_range = staging_flat
         .inspect(staging_held.start)
         .unwrap()
@@ -1597,6 +1829,7 @@ unsafe fn check_copy_and_zero(
             allocation,
             slot,
             flat,
+            target_grants,
             allowance,
             physical,
             mapped,
@@ -1622,6 +1855,7 @@ unsafe fn check_flat_reuse(
     old_allocation: AllocationId,
     slot: &'static CellSlot,
     target: &Flat,
+    target_grants: OrdinaryGrants,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -1675,18 +1909,40 @@ unsafe fn check_flat_reuse(
     };
     assert_ne!(cell, old_cell);
     assert_ne!(allocation, old_allocation);
-    let held = flat
-        .hold(old_held.start, &STAGING_CONSTRUCTION, cell, Fast)
-        .unwrap();
+    let window = PageRange::new(PageOffset::new(0), PageOffset::new(8)).unwrap();
+    let new_grant = ordinary_grant(&flat, &issuer, &REISSUE_HOLD, window, FlatRight::Hold);
+    assert_eq!(
+        hold(
+            &flat,
+            old_held.start,
+            &STAGING_CONSTRUCTION,
+            cell,
+            original.hold
+        ),
+        Err(flat::Error::Scope)
+    );
+    let held = hold(
+        &flat,
+        old_held.start,
+        &STAGING_CONSTRUCTION,
+        cell,
+        new_grant,
+    )
+    .unwrap();
+    original.hold.release().unwrap();
+    new_grant.release().unwrap();
     assert_ne!(held, old_held);
     let observed = flat.inspect(held.start).unwrap().unwrap();
     assert_eq!(observed.held, held);
     assert_eq!(observed.cell, cell);
     assert_eq!(observed.physical, physical);
+    let release_grant =
+        ordinary_grant(&flat, &issuer, &REISSUE_RELEASE, window, FlatRight::Release);
     assert_eq!(
-        flat.release(old_held, &CELL_RETURN, Fast),
+        release(&flat, old_held, old_cell, release_grant),
         Err(flat::Error::Scope)
     );
+    release_grant.release().unwrap();
     assert_eq!(
         flat.begin_delete(original.delete, Fast),
         Err(flat::Error::Scope)
@@ -1755,11 +2011,25 @@ unsafe fn check_flat_reuse(
 
     // Shutting prohibits new holdings, but an existing ordinary Cell
     // may still move to an Open Flat. Its physical charge follows it.
+    let transfer_grant = ordinary_grant(
+        &flat,
+        &issuer,
+        &REISSUE_TRANSFER,
+        window,
+        FlatRight::Transfer,
+    );
     flat.begin_delete(delete, Fast).unwrap();
     assert_eq!(flat.phase(), Ok(FlatPhase::Shutting));
-    let moved = flat
-        .transfer(held, target, PageOffset::new(0), Fast)
-        .unwrap();
+    let moved = transfer(
+        &flat,
+        held,
+        target,
+        PageOffset::new(0),
+        transfer_grant,
+        target_grants.hold,
+    )
+    .unwrap();
+    transfer_grant.release().unwrap();
     assert_eq!(flat.inspect(held.start), Ok(None));
     assert_eq!(target.inspect(moved.start).unwrap().unwrap().cell, cell);
     assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
@@ -1771,7 +2041,7 @@ unsafe fn check_flat_reuse(
         allowance.balance().unwrap().occupied().get(),
         balance.occupied().get() + physical.length().get(),
     );
-    target.release(moved, &CELL_RETURN, Fast).unwrap();
+    release(target, moved, cell, target_grants.release).unwrap();
     let mut retired = None;
     unsafe { CELL_RETURN.retire(cell, &mut retired, Fast) }.unwrap();
     STAGING_CONSTRUCTION.forget_retired(cell, Fast).unwrap();
