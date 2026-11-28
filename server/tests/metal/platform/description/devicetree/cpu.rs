@@ -1,0 +1,83 @@
+//! Common CPU binding regressions through both actual ISA consumers.
+
+use super::{DeviceTree, Error, Fixture};
+use kernel::metal::processor::description::{aarch64::cpu::Aarch64Cpus, riscv64::cpu::RiscvCpus};
+
+fn scope(cells: u32, sizes: u32) -> Fixture {
+    let mut fixture = Fixture::root();
+    fixture.node(b"cpus");
+    fixture.cells(b"#address-cells", &[cells]);
+    fixture.cells(b"#size-cells", &[sizes]);
+    fixture
+}
+
+fn cpu(fixture: &mut Fixture, name: &[u8], register: &[u32]) {
+    fixture.node(name);
+    fixture.property(b"device_type", b"cpu\0");
+    fixture.cells(b"reg", register);
+    fixture.end();
+}
+
+#[test]
+fn cpu_binding_preserves_sparse_identity_and_direct_child_scope() {
+    for (cells, reg, id) in [
+        (1, [0, 7].as_slice(), 7),
+        (2, [1, 7].as_slice(), 0x1_0000_0007),
+    ] {
+        let mut fixture = scope(cells, 0);
+        let register = if cells == 1 { &reg[1..] } else { reg };
+        cpu(&mut fixture, b"cpu@7", register);
+        fixture.node(b"cpu-map");
+        // The nested CPU-looking node is not a direct CPU child.
+        fixture.node(b"cpu@1");
+        fixture.end();
+        fixture.end();
+        fixture.end();
+        let bytes = fixture.finish();
+        let tree = DeviceTree::new(&bytes).unwrap();
+        let arm = Aarch64Cpus::read(&tree).unwrap().unwrap();
+        let riscv = RiscvCpus::new(tree).unwrap().unwrap();
+        let candidate = arm.candidates().next().unwrap();
+        let hart = riscv.cpu(id).unwrap().unwrap();
+        assert_eq!(arm.candidates().count(), 1);
+        assert_eq!(candidate.affinity as u64, id);
+        assert_eq!(candidate.source, hart.node().id());
+        assert_eq!(candidate.enabled, hart.enabled());
+        assert!(riscv.cpu(0).unwrap().is_none());
+    }
+}
+
+#[test]
+fn cpu_binding_rejects_the_same_invalid_geometry_and_siblings() {
+    for (address, size) in [(0, 0), (3, 0), (1, 1), (2, 1)] {
+        let mut fixture = scope(address, size);
+        fixture.end();
+        let bytes = fixture.finish();
+        let tree = DeviceTree::new(&bytes).unwrap();
+        assert_eq!(Aarch64Cpus::read(&tree).err(), Some(Error::Unsupported));
+        assert_eq!(RiscvCpus::new(tree).err(), Some(Error::Unsupported));
+    }
+
+    for error in [Error::Format, Error::Missing, Error::Conflict] {
+        let mut fixture = scope(1, 0);
+        cpu(&mut fixture, b"cpu@0", &[0]);
+        fixture.node(if error == Error::Format {
+            b"cpu"
+        } else {
+            b"cpu@1"
+        });
+        if error != Error::Format {
+            fixture.property(b"device_type", b"cpu\0");
+        }
+        if error == Error::Conflict {
+            fixture.cells(b"reg", &[0]);
+        }
+        fixture.end();
+        fixture.end();
+        let bytes = fixture.finish();
+        let tree = DeviceTree::new(&bytes).unwrap();
+        assert_eq!(Aarch64Cpus::read(&tree).err(), Some(error));
+        let riscv = RiscvCpus::new(tree).unwrap().unwrap();
+        assert_eq!(riscv.cpu(0).err(), Some(error));
+    }
+}

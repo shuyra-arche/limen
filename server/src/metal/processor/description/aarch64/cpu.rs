@@ -1,6 +1,7 @@
 //! AArch64 CPU affinity descriptions, without reading native registers.
 
-use crate::metal::platform::description::devicetree::{DeviceTree, Error, Node, NodeId};
+use super::super::cpu::{Candidate, Scope};
+use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, NodeId};
 
 pub(in crate::metal) const AFFINITY_MASK: u64 = 0xff00ffffff;
 const CPU_LIMIT: usize = 64;
@@ -18,43 +19,21 @@ pub struct CpuCandidate<'a> {
 /// The validated CPU affinity declarations from one device tree.
 pub struct Aarch64Cpus<'tree, 'a> {
     tree: &'tree DeviceTree<'a>,
-    parent: NodeId<'a>,
-    cells: usize,
+    scope: Scope<'a>,
 }
 
 impl<'tree, 'a> Aarch64Cpus<'tree, 'a> {
     pub fn read(tree: &'tree DeviceTree<'a>) -> Result<Option<Self>, Error> {
-        let Some(parent) = tree.find_path(b"/cpus")? else {
+        let Some(scope) = Scope::read(tree)? else {
             return Ok(None);
         };
-        let cells = parent.address_cells()?;
-        if !matches!(cells, 1 | 2) || parent.size_cells()? != 0 {
-            return Err(Error::Unsupported);
-        }
-        let cpus = Self {
-            tree,
-            parent: parent.id(),
-            cells,
-        };
-        let mut affinities = [0; CPU_LIMIT];
-        for (index, candidate) in cpus.entries().enumerate() {
-            let affinity = candidate?.affinity;
-            if index == affinities.len() {
-                return Err(Error::Capacity);
-            }
-            if affinities[..index].contains(&affinity) {
-                return Err(Error::Conflict);
-            }
-            affinities[index] = affinity;
-        }
+        scope.scan::<CPU_LIMIT>(tree, |entry| candidate(entry).map(|_| ()))?;
+        let cpus = Self { tree, scope };
         Ok(Some(cpus))
     }
 
     fn entries(&self) -> impl Iterator<Item = Result<CpuCandidate<'a>, Error>> + '_ {
-        self.tree
-            .nodes()
-            .filter(|node| node.parent_id() == Some(self.parent))
-            .filter_map(|node| candidate(node, self.cells).transpose())
+        self.scope.entries(self.tree).map(|entry| candidate(entry?))
     }
 
     pub fn candidates(&self) -> impl Iterator<Item = CpuCandidate<'a>> + '_ {
@@ -63,29 +42,17 @@ impl<'tree, 'a> Aarch64Cpus<'tree, 'a> {
     }
 }
 
-fn candidate<'a>(node: Node<'_, 'a>, cells: usize) -> Result<Option<CpuCandidate<'a>>, Error> {
-    match node.property(b"device_type")? {
-        Some(b"cpu\0") => {}
-        _ if node.name().starts_with(b"cpu@") => return Err(Error::Format),
-        _ => return Ok(None),
-    }
-    let register = node.property(b"reg")?.ok_or(Error::Missing)?;
-    let affinity = match cells {
-        1 => u64::from(u32::from_be_bytes(
-            register.try_into().map_err(|_| Error::Format)?,
-        )),
-        2 => u64::from_be_bytes(register.try_into().map_err(|_| Error::Format)?),
-        _ => unreachable!("validated CPU address cell count"),
-    };
+fn candidate<'a>(entry: Candidate<'_, 'a>) -> Result<CpuCandidate<'a>, Error> {
+    let affinity = entry.id;
     if affinity & !AFFINITY_MASK != 0 {
         return Err(Error::Range);
     }
     let affinity = usize::try_from(affinity).map_err(|_| Error::Range)?;
-    let starts_with_psci = node.property(b"enable-method")? == Some(b"psci\0");
-    Ok(Some(CpuCandidate {
-        source: node.id(),
+    let starts_with_psci = entry.node.property(b"enable-method")? == Some(b"psci\0");
+    Ok(CpuCandidate {
+        source: entry.node.id(),
         affinity,
-        enabled: node.enabled()?,
+        enabled: entry.enabled,
         starts_with_psci,
-    }))
+    })
 }

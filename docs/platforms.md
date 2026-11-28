@@ -120,6 +120,19 @@ PSCI `CPU_ON` with a launch record as context, restores the major's EL1
 translation controls and installs its stack and vectors. QEMU verifies the
 HVC conduit. [AArch64 entry](../server/src/metal/processor/executor/aarch64/major.rs) · [PSCI](../server/src/metal/platform/firmware/psci.rs)
 
+## Processor descriptions
+
+The Device Tree CPU bindings share a private Processor Description scope.
+It checks the original /cpus parent, one- or two-cell scalar identities
+with zero size cells, direct CPU children, status, bounded enumeration
+and duplicate identifiers. Both ISA consumers use the original node
+locator; a CPU-looking child without a valid device_type is rejected.
+RISC-V keeps its full Hart ID and interrupt-controller phandle resolution;
+Arm interprets the MPIDR affinity mask and the PSCI enable method. The
+original capacities and public query boundaries are retained. x86 instead
+uses its actual ACPI MADT and native CPUID identity; no DTB-shaped x86
+placeholder or shared execution authority is introduced.
+
 ## Counter sources
 
 The native counter backends in `metal/chrono/{riscv64,aarch64,x86_64}/`

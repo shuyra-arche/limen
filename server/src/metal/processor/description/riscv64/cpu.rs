@@ -1,35 +1,26 @@
 //! RISC-V CPU descriptions keep hardware IDs in their original tree scope.
 
-use crate::metal::platform::description::devicetree::{DeviceTree, Error, Node, NodeId};
+use super::super::cpu::Scope;
+use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, Node};
 
 const HART_LIMIT: usize = 256;
 
 /// Locate RISC-V Hart descriptions within the source tree's `/cpus` scope.
 pub struct RiscvCpus<'a> {
     tree: DeviceTree<'a>,
-    source: NodeId<'a>,
-    address_cells: usize,
+    scope: Scope<'a>,
 }
 
 impl<'a> RiscvCpus<'a> {
     pub fn new(tree: DeviceTree<'a>) -> Result<Option<Self>, Error> {
-        let Some(node) = tree.find_path(b"/cpus")? else {
+        let Some(scope) = Scope::read(&tree)? else {
             return Ok(None);
         };
-        let address_cells = node.address_cells()?;
-        if !matches!(address_cells, 1 | 2) || node.size_cells()? != 0 {
-            return Err(Error::Unsupported);
-        }
-        let source = node.id();
-        Ok(Some(Self {
-            tree,
-            source,
-            address_cells,
-        }))
+        Ok(Some(Self { tree, scope }))
     }
 
     pub fn node(&self) -> Node<'_, 'a> {
-        self.tree.node(self.source).expect("original CPU node")
+        self.scope.node(&self.tree).expect("original CPU node")
     }
 
     /// Resolve a CPU interrupt-controller phandle in the original CPU scope.
@@ -43,17 +34,8 @@ impl<'a> RiscvCpus<'a> {
             return Err(Error::Unsupported);
         }
         let parent = node.parent()?.ok_or(Error::Missing)?;
-        if parent.parent_id() != Some(self.source) || parent.string(b"device_type")? != Some(b"cpu")
-        {
-            return Err(Error::Format);
-        }
-        let id = match (self.address_cells, parent.property(b"reg")?) {
-            (1, Some(value)) if value.len() == 4 => {
-                u64::from(u32::from_be_bytes(value.try_into().unwrap()))
-            }
-            (2, Some(value)) if value.len() == 8 => u64::from_be_bytes(value.try_into().unwrap()),
-            _ => return Err(Error::Format),
-        };
+        let candidate = self.scope.candidate(parent)?.ok_or(Error::Format)?;
+        let id = candidate.id;
         if self
             .cpu(id)?
             .is_none_or(|cpu| cpu.node().id() != parent.id())
@@ -102,42 +84,17 @@ impl<'a> RiscvCpus<'a> {
     /// Locate a Hart by hardware ID. Validate the whole CPU identity scope
     /// before returning so duplicate or malformed siblings cannot be missed.
     pub fn cpu(&self, hart: u64) -> Result<Option<RiscvCpu<'_, 'a>>, Error> {
-        let mut ids = [0; HART_LIMIT];
-        let mut count = 0;
         let mut found = None;
-        for node in self
-            .tree
-            .nodes()
-            .filter(|node| node.parent_id() == Some(self.source))
-        {
-            let is_cpu_node = node.name() == b"cpu" || node.name().starts_with(b"cpu@");
-            let cpu_type = node.string(b"device_type")?;
-            if !is_cpu_node && cpu_type != Some(b"cpu") {
-                continue;
+        self.scope.scan::<HART_LIMIT>(&self.tree, |entry| {
+            if entry.id == hart {
+                found = Some(RiscvCpu {
+                    node: entry.node,
+                    id: entry.id,
+                    enabled: entry.enabled,
+                });
             }
-            if cpu_type != Some(b"cpu") {
-                return Err(Error::Format);
-            }
-            let id = match (self.address_cells, node.property(b"reg")?) {
-                (1, Some(value)) if value.len() == 4 => {
-                    u64::from(u32::from_be_bytes(value.try_into().expect("four bytes")))
-                }
-                (2, Some(value)) if value.len() == 8 => {
-                    u64::from_be_bytes(value.try_into().expect("eight bytes"))
-                }
-                (_, None) => return Err(Error::Missing),
-                _ => return Err(Error::Format),
-            };
-            if ids[..count].contains(&id) {
-                return Err(Error::Conflict);
-            }
-            *ids.get_mut(count).ok_or(Error::Capacity)? = id;
-            count += 1;
-            let enabled = node.enabled()?;
-            if id == hart {
-                found = Some(RiscvCpu { node, id, enabled });
-            }
-        }
+            Ok(())
+        })?;
         Ok(found)
     }
 }
