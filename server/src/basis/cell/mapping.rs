@@ -230,9 +230,7 @@ impl AcceptedAccess {
         let base = cell.allocation.physical().start();
         let record = state.accesses.ordinary()?.original(id)?;
         record.accepted(&self.access)?;
-        if record.owner != AccessOwner::Mapping(owner)
-            || physical(base, record.range)? != extent
-        {
+        if record.owner != AccessOwner::Mapping(owner) || physical(base, record.range)? != extent {
             return Err(Error::Scope);
         }
         Ok(record)
@@ -313,7 +311,11 @@ impl AcceptedAccess {
 
     fn settle(&self, held: &mut super::CellTurn<'_>) {
         let id = self.access.id;
-        let store = held.state.accesses.ordinary().expect("validated ordinary access store");
+        let store = held
+            .state
+            .accesses
+            .ordinary()
+            .expect("validated ordinary access store");
         let key = super::Key::new(store.scope, id.0.slot(), id.0.generation());
         store.remove(key);
     }
@@ -353,7 +355,10 @@ impl AcceptedAccess {
         }
         if let Some(replacement) = replacement {
             self.check_pair(held, owner, replacement, translation.physical())?;
-            if !matches!(translation.access(), LeafAccess::ReadOnly | LeafAccess::ReadWrite) {
+            if !matches!(
+                translation.access(),
+                LeafAccess::ReadOnly | LeafAccess::ReadWrite
+            ) {
                 return Err(Error::Access);
             }
             replacement.settle(held);

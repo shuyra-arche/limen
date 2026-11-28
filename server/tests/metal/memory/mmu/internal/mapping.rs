@@ -4,7 +4,10 @@ use core::mem::MaybeUninit;
 
 use kernel::{
     basis::{
-        cell::{self, AccessId, AccessPreparation, AccessStorage, CellConstruction, CellId, CellSlot, Rights},
+        cell::{
+            self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
+            CellConstruction, CellId, CellSlot, Rights,
+        },
         nest::{self, LocalNest, MappingId, MappingPhase, MappingProgress},
         pend::{self, Initial as InitialPend, PendSpace},
     },
@@ -12,8 +15,8 @@ use kernel::{
         memory::{
             access::treaty::ram::MappedRange,
             allocator::treaty::{
-                AllocationConstruction, Allowance, LookupObservation, MappedStorage, RamPurpose,
-                Request, Search,
+                AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
+                RamPurpose, Request, Search,
             },
             mmu::treaty::{TableError, TableId, TableProgress, TableStore},
         },
@@ -27,6 +30,8 @@ use limen_treaty::model::{
 
 static DATA_SPENDING: PendSpace = PendSpace::for_cells();
 static DATA_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
+static CLOSING_SPENDING: PendSpace = PendSpace::for_cells();
+static CLOSING_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static DATA_CONSTRUCTION: CellConstruction = CellConstruction::new();
 static mut DATA_ACCESSES: AccessStorage<2> = AccessStorage::new();
 static mut DATA_CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
@@ -48,30 +53,23 @@ unsafe fn descriptor(table: Table, address: u64) -> u64 {
     u64::from_le(unsafe { words.wrapping_add(index).read_volatile() })
 }
 
-/// The fixture retains the original RAM, compatible Normal identity
-/// mapping and exclusive local native scope until all accesses settle.
+/// Obtain and publish a real two-page ordinary Cell. Each construction
+/// has its own original spending holding and allocation receiver; the
+/// stable CellSlot is reused only after the previous source is settled.
 #[inline(never)]
-pub(super) unsafe fn check(
-    owner: &mut LocalNest<'_, '_>,
+unsafe fn publish_data(
     allowance: &Allowance,
     physical: PhysicalRange,
-    address: u64,
-    roots: &[Table],
-    links: &[(Table, usize, Table)],
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    load: impl Fn(u64) -> u64,
-    store: impl Fn(u64, u64),
-    read_only: impl Fn(u64, PhysicalAddress, u64),
-) {
-    const PAGE: u64 = 4096;
-    const LENGTH: u64 = 2 * PAGE;
-    assert_eq!(physical.length(), ByteLength::new(LENGTH));
-    assert!(physical.start().get().is_multiple_of(LENGTH));
-    let balance = allowance.balance().unwrap();
+    slot: &'static CellSlot,
+    space: &'static PendSpace,
+    construction: &'static AllocationConstruction,
+) -> (CellId, AllocationId) {
+    const LENGTH: u64 = 8192;
     let mut spending = None;
     let mut closing = None;
     unsafe {
-        DATA_SPENDING.publish_initial(
+        space.publish_initial(
             allowance,
             ByteLength::new(LENGTH),
             Alignment::new(LENGTH).unwrap(),
@@ -105,23 +103,49 @@ pub(super) unsafe fn check(
         }
     };
     assert_eq!(candidate.physical(), physical);
-    let allocation = spending.reserve(candidate, &DATA_ALLOCATION, Fast).unwrap();
-    assert_eq!(spending.issue(&DATA_ALLOCATION, Fast), Ok(allocation));
+    let allocation = spending.reserve(candidate, construction, Fast).unwrap();
+    assert_eq!(spending.issue(construction, Fast), Ok(allocation));
     let mut material = None;
-    unsafe { DATA_ALLOCATION.take(&mut material) }.unwrap();
+    unsafe { construction.take(&mut material) }.unwrap();
     let material = unsafe { MappedStorage::prepare(material.take().unwrap(), mapped(physical)) }
         .ok()
         .unwrap();
-    let slot = unsafe {
-        (&mut *(&raw mut DATA_CELL))
-            .write(CellSlot::for_cells(&mut *(&raw mut DATA_ACCESSES)).unwrap())
-    };
     let cell = DATA_CONSTRUCTION
         .publish(slot, spending, material, Fast)
         .ok()
         .unwrap();
     closing.unwrap().revoke().unwrap();
     spending.release().unwrap();
+    (cell, allocation)
+}
+
+/// The fixture retains the original RAM, compatible Normal identity
+/// mapping and exclusive local native scope until all accesses settle.
+#[inline(never)]
+pub(super) unsafe fn check(
+    owner: &mut LocalNest<'_, '_>,
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    address: u64,
+    roots: &[Table],
+    links: &[(Table, usize, Table)],
+    mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+    load: impl Fn(u64) -> u64,
+    store: impl Fn(u64, u64),
+    read_only: impl Fn(u64, PhysicalAddress, u64),
+) {
+    const PAGE: u64 = 4096;
+    const LENGTH: u64 = 2 * PAGE;
+    assert_eq!(physical.length(), ByteLength::new(LENGTH));
+    assert!(physical.start().get().is_multiple_of(LENGTH));
+    let balance = allowance.balance().unwrap();
+    let slot: &'static CellSlot = unsafe {
+        (&mut *(&raw mut DATA_CELL))
+            .write(CellSlot::for_cells(&mut *(&raw mut DATA_ACCESSES)).unwrap())
+    };
+    let (cell, allocation) = unsafe {
+        publish_data(allowance, physical, mapped, slot, &DATA_SPENDING, &DATA_ALLOCATION)
+    };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
     let virtual_range = range(address, address + 2 * LENGTH);
     let span = owner.reserve_span(virtual_range).unwrap();
@@ -401,9 +425,8 @@ pub(super) unsafe fn check(
     );
     assert_eq!(load(address), written);
     assert_eq!(load(address + PAGE), adjacent);
-    let second = unsafe {
-        check_expansion(owner, cell, bytes, mapping, second, [left, right], address)
-    };
+    let second =
+        unsafe { check_expansion(owner, cell, bytes, mapping, second, [left, right], address) };
     store(address, written);
     store(address + PAGE, adjacent);
     assert_eq!(load(address), written);
@@ -505,7 +528,15 @@ pub(super) unsafe fn check(
     // Cancel expansion in each of the two actual native stages. No
     // subsequent Make is allowed, and both accepted records must settle.
     let replacement = unsafe {
-        check_expansion_retirement(owner, cell, bytes, span, replacement, [left, right], address)
+        check_expansion_retirement(
+            owner,
+            cell,
+            bytes,
+            span,
+            replacement,
+            [left, right],
+            address,
+        )
     };
     let late = DATA_CONSTRUCTION
         .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
@@ -514,8 +545,11 @@ pub(super) unsafe fn check(
     let before = owner.observe_mapping(replacement).unwrap();
     assert_eq!(
         owner.begin_protect(
-            replacement, before.revision, Rights::READ_WRITE,
-            Some((&FIRST_ACCESS, late)), Fast,
+            replacement,
+            before.revision,
+            Rights::READ_WRITE,
+            Some((&FIRST_ACCESS, late)),
+            Fast,
         ),
         Err(nest::Error::Cell(cell::Error::Pend(pend::Error::Revoked)))
     );
@@ -552,9 +586,13 @@ pub(super) unsafe fn check(
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
     // The rejected accept must also have released the actual leaf claim.
     owner.cancel_preparation(Fast).unwrap();
-    FIRST_ACCESS.cancel(late, Fast).unwrap();
     DATA_CONSTRUCTION.shut(cell, Fast).unwrap();
     DATA_CONSTRUCTION.release(cell).unwrap();
+    let mut cursor = DATA_CONSTRUCTION.closed_accesses(cell).unwrap();
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
+    assert_eq!(FIRST_ACCESS.observe(), Ok(None));
     owner.begin_release_span(next_span).unwrap();
     owner.finish_release_span(next_span).unwrap();
     unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) }.unwrap();
@@ -569,8 +607,139 @@ pub(super) unsafe fn check(
     assert_eq!(returned.physical, physical);
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
+    unsafe {
+        check_cell_closure(owner, allowance, physical, mapped, slot, cursor, cell, [left, right], address)
+    };
+    assert_eq!(allowance.balance(), Ok(balance));
     kernel::metal::platform::boot::treaty::write(
-        "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1 protect=1 protect-cancel=1 expand=1 expand-cancel=1\n",
+        "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1 protect=1 protect-cancel=1 expand=1 expand-cancel=1 cell-close=1\n",
+    );
+}
+
+/// Reuse the exact refunded physical range with a new Cell generation.
+/// Close it while two accepted revisions are present and a target leaf
+/// may be visible. The Cell discovery itself, not a test-side Unmap,
+/// transfers the original Mapping into Removing.
+#[inline(never)]
+unsafe fn check_cell_closure(
+    owner: &mut LocalNest<'_, '_>,
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+    slot: &'static CellSlot,
+    mut stale: AccessCursor,
+    previous: CellId,
+    tables: [Table; 2],
+    address: u64,
+) {
+    const PAGE: u64 = 4096;
+    let balance = allowance.balance().unwrap();
+    let (cell, allocation) = unsafe {
+        publish_data(allowance, physical, mapped, slot, &CLOSING_SPENDING, &CLOSING_ALLOCATION)
+    };
+    assert_ne!(cell, previous);
+    assert_eq!(stale.advance(Fast), Err(cell::Error::Scope));
+    assert!(matches!(
+        DATA_CONSTRUCTION.closed_accesses(cell),
+        Err(cell::Error::Access)
+    ));
+    let span = owner.reserve_span(range(address, address + 2 * PAGE)).unwrap();
+    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
+    let read = DATA_CONSTRUCTION
+        .prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast)
+        .unwrap();
+    let write = DATA_CONSTRUCTION
+        .prepare(cell, bytes, Rights::READ_WRITE, &SECOND_ACCESS, Fast)
+        .unwrap();
+    let mapping = unsafe {
+        owner.map(span, InternalAddress::new(address), &FIRST_ACCESS, read, Fast)
+    }.unwrap();
+    assert_eq!(unsafe { owner.advance_mapping(mapping, Fast) }, Ok(MappingProgress::Pending));
+    assert_eq!(unsafe { owner.advance_mapping(mapping, Fast) }, Ok(MappingProgress::Active));
+    let original = owner.observe_mapping(mapping).unwrap();
+    assert_eq!(
+        owner.begin_protect(mapping, original.revision, Rights::READ_WRITE,
+            Some((&SECOND_ACCESS, write)), Fast),
+        Ok(original.revision + 1)
+    );
+    for _ in 0..3 {
+        assert_eq!(unsafe { owner.advance_mapping(mapping, Fast) }, Ok(MappingProgress::Pending));
+    }
+    assert_ne!(unsafe { descriptor(tables[0], address) }, 0);
+    assert_eq!(unsafe { descriptor(tables[1], address + PAGE) }, 0);
+
+    DATA_CONSTRUCTION.shut(cell, Fast).unwrap();
+    assert_eq!(
+        DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
+        Err(cell::Error::Shut)
+    );
+    let mut cursor = DATA_CONSTRUCTION.closed_accesses(cell).unwrap();
+    let mut visited = [None; 2];
+    for entry in &mut visited {
+        let discovery = cursor.advance(Fast).unwrap();
+        let AccessDiscovery::Mapping { mapping: found, access } = discovery else {
+            panic!("original accepted CellAccess");
+        };
+        assert_eq!(found, mapping);
+        let other = if access == read {
+            write
+        } else {
+            assert_eq!(access, write);
+            read
+        };
+        // Mere discovery and an incorrect original access cannot advance
+        // the cursor or make the original retirement claim disappear.
+        assert_eq!(cursor.advance(Fast), Ok(discovery));
+        assert_eq!(
+            owner.accept_closed_access(&mut cursor, found, other, Fast),
+            Err(nest::Error::Cell(cell::Error::Scope))
+        );
+        assert_eq!(cursor.advance(Fast), Ok(discovery));
+        owner.accept_closed_access(&mut cursor, found, access, Fast).unwrap();
+        let closing = owner.observe_mapping(mapping).unwrap();
+        assert_eq!(closing.phase, MappingPhase::Removing);
+        assert_eq!(closing.revision, original.revision);
+        assert_eq!(closing.access, read);
+        assert_eq!(closing.target_access, Some(write));
+        *entry = Some(access);
+    }
+    assert_ne!(visited[0], visited[1]);
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
+    let mut retired = None;
+    assert_eq!(
+        unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) },
+        Err(cell::Error::Access)
+    );
+    assert_eq!(allowance.balance().unwrap().occupied().get(), balance.occupied().get() + 2 * PAGE);
+    assert_eq!(unsafe { owner.advance_mapping(mapping, Fast) }, Ok(MappingProgress::Pending));
+    assert_eq!(
+        unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) },
+        Err(cell::Error::Access)
+    );
+    assert_eq!(unsafe { owner.advance_mapping(mapping, Fast) }, Ok(MappingProgress::Removed));
+    assert_eq!(owner.observe_mapping(mapping), Err(nest::Error::Gone));
+    assert_eq!(unsafe { descriptor(tables[0], address) }, 0);
+    assert_eq!(unsafe { descriptor(tables[1], address + PAGE) }, 0);
+    owner.begin_release_span(span).unwrap();
+    owner.finish_release_span(span).unwrap();
+    DATA_CONSTRUCTION.revoke(cell).unwrap();
+    DATA_CONSTRUCTION.release(cell).unwrap();
+    unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) }.unwrap();
+    assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
+    assert_eq!(DATA_CONSTRUCTION.locate(allocation), Ok(None));
+    let mut receipt = None;
+    unsafe { retired.take().unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
+    let receipt = receipt.take().unwrap();
+    let returned = receipt.finish(Fast).unwrap();
+    assert_eq!(returned.allocation, allocation);
+    assert_eq!(returned.physical, physical);
+    receipt.acknowledge().unwrap();
+    assert_eq!(allowance.balance(), Ok(balance));
+    kernel::metal::platform::boot::treaty::write(
+        "PASS closed-cell prepared=1 discovery=1 exact-handoff=1 two-access=1 stale=1 refund=1\n",
     );
 }
 
@@ -595,8 +764,11 @@ unsafe fn check_expansion(
     );
     assert_eq!(
         owner.begin_protect(
-            mapping, before.revision, Rights::READ_WRITE,
-            Some((&SECOND_ACCESS, second)), Fast,
+            mapping,
+            before.revision,
+            Rights::READ_WRITE,
+            Some((&SECOND_ACCESS, second)),
+            Fast,
         ),
         Err(nest::Error::Scope)
     );
@@ -604,26 +776,34 @@ unsafe fn check_expansion(
     SECOND_ACCESS.cancel(second, Fast).unwrap();
 
     let short = ByteRange::new(bytes.start(), ByteOffset::new(4096)).unwrap();
-    let wrong = DATA_CONSTRUCTION.prepare(
-        cell, short, Rights::READ_WRITE, &SECOND_ACCESS, Fast,
-    ).unwrap();
+    let wrong = DATA_CONSTRUCTION
+        .prepare(cell, short, Rights::READ_WRITE, &SECOND_ACCESS, Fast)
+        .unwrap();
     assert_eq!(
         owner.begin_protect(
-            mapping, before.revision, Rights::READ_WRITE,
-            Some((&SECOND_ACCESS, wrong)), Fast,
+            mapping,
+            before.revision,
+            Rights::READ_WRITE,
+            Some((&SECOND_ACCESS, wrong)),
+            Fast,
         ),
         Err(nest::Error::Cell(cell::Error::Scope))
     );
     assert_eq!(owner.observe_mapping(mapping), Ok(before));
     SECOND_ACCESS.cancel(wrong, Fast).unwrap();
 
-    let new = DATA_CONSTRUCTION.prepare(
-        cell, bytes, Rights::READ_WRITE, &SECOND_ACCESS, Fast,
-    ).unwrap();
-    let revision = owner.begin_protect(
-        mapping, before.revision, Rights::READ_WRITE,
-        Some((&SECOND_ACCESS, new)), Fast,
-    ).unwrap();
+    let new = DATA_CONSTRUCTION
+        .prepare(cell, bytes, Rights::READ_WRITE, &SECOND_ACCESS, Fast)
+        .unwrap();
+    let revision = owner
+        .begin_protect(
+            mapping,
+            before.revision,
+            Rights::READ_WRITE,
+            Some((&SECOND_ACCESS, new)),
+            Fast,
+        )
+        .unwrap();
     assert_eq!(revision, before.revision + 1);
     let pending = owner.observe_mapping(mapping).unwrap();
     assert_eq!(pending.phase, MappingPhase::Protecting);
@@ -639,7 +819,14 @@ unsafe fn check_expansion(
             Err(cell::Error::Capacity)
         );
         let progress = unsafe { owner.advance_mapping(mapping, Fast) }.unwrap();
-        assert_eq!(progress, if step == 3 { MappingProgress::Active } else { MappingProgress::Pending });
+        assert_eq!(
+            progress,
+            if step == 3 {
+                MappingProgress::Active
+            } else {
+                MappingProgress::Pending
+            }
+        );
         if step == 1 {
             assert_eq!(unsafe { descriptor(tables[0], address) }, 0);
             assert_eq!(unsafe { descriptor(tables[1], address + 4096) }, 0);
@@ -654,9 +841,9 @@ unsafe fn check_expansion(
     assert_eq!(after.target_access, None);
     // The original old slot is actually free, not just absent from an
     // observation. The new accepted use still occupies its own slot.
-    let next = DATA_CONSTRUCTION.prepare(
-        cell, bytes, Rights::READ, &SECOND_ACCESS, Fast,
-    ).unwrap();
+    let next = DATA_CONSTRUCTION
+        .prepare(cell, bytes, Rights::READ, &SECOND_ACCESS, Fast)
+        .unwrap();
     assert_ne!(next, before.access);
     assert_eq!(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
@@ -678,13 +865,16 @@ unsafe fn check_expansion_retirement(
     let mut retired = None;
     for steps in [1, 3] {
         let before = owner.observe_mapping(mapping).unwrap();
-        let target = DATA_CONSTRUCTION.prepare(
-            cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast,
-        ).unwrap();
+        let target = DATA_CONSTRUCTION
+            .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
+            .unwrap();
         assert_eq!(
             owner.begin_protect(
-                mapping, before.revision, Rights::READ_WRITE,
-                Some((&FIRST_ACCESS, target)), Fast,
+                mapping,
+                before.revision,
+                Rights::READ_WRITE,
+                Some((&FIRST_ACCESS, target)),
+                Fast,
             ),
             Ok(before.revision + 1)
         );
@@ -721,16 +911,23 @@ unsafe fn check_expansion_retirement(
         assert_eq!(unsafe { descriptor(tables[1], address + 4096) }, 0);
         // Both original access slots must be reclaimed. Occupy both
         // again before remapping the next ordinary read-only revision.
-        let read = DATA_CONSTRUCTION.prepare(
-            cell, bytes, Rights::READ, &SECOND_ACCESS, Fast,
-        ).unwrap();
-        let other = DATA_CONSTRUCTION.prepare(
-            cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast,
-        ).unwrap();
+        let read = DATA_CONSTRUCTION
+            .prepare(cell, bytes, Rights::READ, &SECOND_ACCESS, Fast)
+            .unwrap();
+        let other = DATA_CONSTRUCTION
+            .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
+            .unwrap();
         FIRST_ACCESS.cancel(other, Fast).unwrap();
         mapping = unsafe {
-            owner.map(span, InternalAddress::new(address), &SECOND_ACCESS, read, Fast)
-        }.unwrap();
+            owner.map(
+                span,
+                InternalAddress::new(address),
+                &SECOND_ACCESS,
+                read,
+                Fast,
+            )
+        }
+        .unwrap();
         assert_eq!(
             unsafe { owner.advance_mapping(mapping, Fast) },
             Ok(MappingProgress::Pending)

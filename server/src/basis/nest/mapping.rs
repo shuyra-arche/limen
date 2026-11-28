@@ -5,7 +5,7 @@ use core::{cmp::Ordering, ptr};
 use limen_treaty::model::{InternalAddress, InternalRange};
 
 use crate::{
-    basis::cell::{AcceptedAccess, AccessId, AccessPreparation, MappingInput, Rights},
+    basis::cell::{AcceptedAccess, AccessCursor, AccessId, AccessPreparation, MappingInput, Rights},
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Insertion, Link, Tree},
@@ -18,6 +18,12 @@ use super::{Error, LocalNest, NestId, Phase, SpanId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MappingId(Key<NestId>);
+
+impl MappingId {
+    pub fn nest(self) -> NestId {
+        self.0.scope()
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MappingPhase {
@@ -338,10 +344,14 @@ impl LocalNest<'_, '_> {
                 rights: original.rights,
                 access: original.access.id(),
                 revision: original.revision,
-                target: original.target.as_ref().map(|target| (target.revision, target.rights)),
-                target_access: original.target.as_ref().and_then(|target| {
-                    target.replacement.as_ref().map(AcceptedAccess::id)
-                }),
+                target: original
+                    .target
+                    .as_ref()
+                    .map(|target| (target.revision, target.rights)),
+                target_access: original
+                    .target
+                    .as_ref()
+                    .and_then(|target| target.replacement.as_ref().map(AcceptedAccess::id)),
                 phase: original.phase,
             })
         })?
@@ -373,9 +383,14 @@ impl LocalNest<'_, '_> {
             state.record(binding.id())?;
             Ok::<_, Error>(state.mappings.original(id)?.access.slot())
         })??;
-        let input = replacement.map(|(receiver, id)| receiver.mapping(id))
-            .transpose().map_err(Error::Cell)?;
-        if input.as_ref().is_some_and(|input| !ptr::eq(input.slot(), slot) || input.rights() != rights) {
+        let input = replacement
+            .map(|(receiver, id)| receiver.mapping(id))
+            .transpose()
+            .map_err(Error::Cell)?;
+        if input
+            .as_ref()
+            .is_some_and(|input| !ptr::eq(input.slot(), slot) || input.rights() != rights)
+        {
             return Err(Error::Scope);
         }
         let mut workspace = TurnWorkspace::<4>::new();
@@ -411,23 +426,81 @@ impl LocalNest<'_, '_> {
                 if translation.range() != range {
                     return Err(Error::Scope);
                 }
-                original.access.check_protection(
-                    &mut cell, id, translation, original.rights, input.as_ref(),
-                ).map_err(Error::Cell)?;
+                original
+                    .access
+                    .check_protection(&mut cell, id, translation, original.rights, input.as_ref())
+                    .map_err(Error::Cell)?;
                 let protection = translation.prepare_protection(leaf).map_err(Error::Table)?;
                 (next, protection)
             };
             // Every logical and native capacity check has succeeded. The
             // new access's final joint admission is the first possible
             // commit write; nothing fallible follows.
-            let replacement = input.as_ref().map(|input| input.accept_replacement(held, id))
-                .transpose().map_err(Error::Cell)?;
+            let replacement = input
+                .as_ref()
+                .map(|input| input.accept_replacement(held, id))
+                .transpose()
+                .map_err(Error::Cell)?;
             let state = held.access(binding.state()).expect("original Nest");
             let original = state.mappings.original(id).expect("validated Mapping");
-            original.translation.as_mut().expect("original Translation").begin_protection(protection);
-            original.target = Some(Protection { revision: next, rights, replacement });
+            original
+                .translation
+                .as_mut()
+                .expect("original Translation")
+                .begin_protection(protection);
+            original.target = Some(Protection {
+                revision: next,
+                rights,
+                replacement,
+            });
             original.phase = MappingPhase::Protecting;
             Ok(next)
+        })?
+    }
+
+    /// Accept one discovered use of an exactly closed Cell into the same
+    /// monotonic Mapping retirement as Unmap. An in-flight Protect may
+    /// have two uses, both of which remain owned until native settlement.
+    /// This is a trusted discovery handoff, not ordinary DELETE authority.
+    pub fn accept_closed_access(
+        &mut self,
+        cursor: &mut AccessCursor,
+        mapping: MappingId,
+        access: AccessId,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        if mapping.nest() != self.id() {
+            return Err(Error::Scope);
+        }
+        let binding = self.binding;
+        let slot = cursor.slot();
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        slot.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let (state, mut cell) = slot.together(held, binding.state());
+            state.record(binding.id())?;
+            if cursor.check_mapping(&mut cell, mapping, access).map_err(Error::Cell)? {
+                // A live original AccessRecord with no matching Mapping
+                // is an invariant failure, not a Gone completion receipt.
+                let original = state.mappings.original(mapping).map_err(|_| Error::State)?;
+                let owns = |original: &AcceptedAccess| {
+                    original.id() == access && ptr::eq(original.slot(), slot)
+                };
+                if !owns(&original.access)
+                    && !original.target.as_ref()
+                        .and_then(|target| target.replacement.as_ref())
+                        .is_some_and(owns)
+                {
+                    return Err(Error::State);
+                }
+                original.phase = MappingPhase::Removing;
+            }
+            // The exact owner has accepted retirement or the original
+            // record has gone. Only now may the discovery pass advance.
+            cursor.acknowledge();
+            Ok(())
         })?
     }
 
@@ -550,19 +623,25 @@ impl LocalNest<'_, '_> {
                     return Err(Error::State);
                 }
                 match (target.rights, target.replacement.as_ref()) {
-                    (Rights::READ, None) => original.access.finish_protection(
-                        &mut cell, id, &work.translation,
-                    ).map_err(Error::Cell)?,
-                    (Rights::READ_WRITE, Some(replacement)) => original.access.replace_locked(
-                        &mut cell, id, replacement, &work.translation,
-                    ).map_err(Error::Cell)?,
+                    (Rights::READ, None) => original
+                        .access
+                        .finish_protection(&mut cell, id, &work.translation)
+                        .map_err(Error::Cell)?,
+                    (Rights::READ_WRITE, Some(replacement)) => original
+                        .access
+                        .replace_locked(&mut cell, id, replacement, &work.translation)
+                        .map_err(Error::Cell)?,
                     _ => return Err(Error::State),
                 }
                 let target = original.target.take().expect("settled target");
                 if let Some(replacement) = target.replacement {
                     original.access = replacement;
                 }
-                let work = self.work.active.take().expect("completed original protection");
+                let work = self
+                    .work
+                    .active
+                    .take()
+                    .expect("completed original protection");
                 original.translation = Some(work.translation);
                 original.revision = target.revision;
                 original.rights = target.rights;
@@ -603,7 +682,10 @@ impl LocalNest<'_, '_> {
                     &mut cell_locked,
                     id,
                     &work.translation,
-                    original.target.as_ref().and_then(|target| target.replacement.as_ref()),
+                    original
+                        .target
+                        .as_ref()
+                        .and_then(|target| target.replacement.as_ref()),
                 )
                 .map_err(Error::Cell)?;
             state.mappings.settle(id);

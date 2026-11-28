@@ -2,7 +2,7 @@
 //! Ordinary RAM construction and dedicated Internal table pages share the
 //! same physical instance identity and source ownership.
 
-use core::mem::MaybeUninit;
+use core::{fmt, mem::MaybeUninit, ptr};
 
 use limen_treaty::model::{ByteOffset, ByteRange, PhysicalRange};
 
@@ -81,12 +81,40 @@ impl Rights {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy)]
 enum AccessOwner {
     Table(TableId),
-    Preparation(usize),
+    Preparation(&'static AccessPreparation),
     #[cfg(limen_cooperative)]
     Mapping(super::nest::MappingId),
+}
+
+impl PartialEq for AccessOwner {
+    fn eq(&self, other: &Self) -> bool {
+        match (*self, *other) {
+            (Self::Table(left), Self::Table(right)) => left == right,
+            (Self::Preparation(left), Self::Preparation(right)) => ptr::eq(left, right),
+            #[cfg(limen_cooperative)]
+            (Self::Mapping(left), Self::Mapping(right)) => left == right,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for AccessOwner {}
+
+impl fmt::Debug for AccessOwner {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::Table(id) => formatter.debug_tuple("Table").field(&id).finish(),
+            Self::Preparation(receiver) => formatter
+                .debug_tuple("Preparation")
+                .field(&ptr::from_ref(receiver))
+                .finish(),
+            #[cfg(limen_cooperative)]
+            Self::Mapping(id) => formatter.debug_tuple("Mapping").field(&id).finish(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -238,14 +266,20 @@ impl OrdinaryAccesses {
         Ok(access)
     }
 
-    fn cancel(&mut self, access: &CellAccess, owner: AccessOwner) -> Result<(), Error> {
+    fn cancel(&mut self, access: &CellAccess, receiver: &AccessPreparation) -> Result<(), Error> {
         let id = access.id.0;
         let key = Key::new(self.scope, id.slot(), id.generation());
         let record = self.entries.get(key).ok_or(Error::Scope)?;
         if record.authority.is_none() {
             return Err(Error::Scope);
         }
-        record.prepared(access, owner)?;
+        let AccessOwner::Preparation(original) = record.owner else {
+            return Err(Error::Scope);
+        };
+        if !ptr::eq(original, receiver) {
+            return Err(Error::Scope);
+        }
+        record.prepared(access, record.owner)?;
         self.remove(key);
         Ok(())
     }
@@ -951,8 +985,8 @@ impl AccessPreparation {
         Self(TurnLock::new(None))
     }
 
-    fn owner(&self) -> AccessOwner {
-        AccessOwner::Preparation(core::ptr::from_ref(self).addr())
+    fn owner(&'static self) -> AccessOwner {
+        AccessOwner::Preparation(self)
     }
 
     pub fn observe(&self) -> Result<Option<AccessId>, Error> {
@@ -993,7 +1027,7 @@ impl AccessPreparation {
             state
                 .accesses
                 .ordinary()?
-                .cancel(&original.access, self.owner())?;
+                .cancel(&original.access, self)?;
             *preparation = None;
             Ok(())
         })?
@@ -1005,6 +1039,9 @@ impl Default for AccessPreparation {
         Self::new()
     }
 }
+
+mod closing;
+pub use closing::{AccessCursor, AccessDiscovery};
 
 #[cfg(limen_cooperative)]
 mod mapping;

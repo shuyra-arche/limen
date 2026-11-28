@@ -737,8 +737,8 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
 fn ordinary_cell_publication_owns_cleared_material_and_an_independent_holding() {
     use crate::{
         basis::cell::{
-            AccessPreparation, AccessStorage, CellConstruction, CellSlot, Error as CellError,
-            Rights,
+            AccessDiscovery, AccessPreparation, AccessStorage, CellConstruction, CellSlot,
+            Error as CellError, Rights,
         },
         metal::memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
     };
@@ -868,7 +868,12 @@ fn ordinary_cell_publication_owns_cleared_material_and_an_independent_holding() 
     assert_ne!(c, a);
     assert_eq!(first.cancel(a, Fast), Err(CellError::Scope));
     assert_eq!(first.observe(), Ok(Some(c)));
+    assert!(matches!(
+        construction.closed_accesses(published),
+        Err(CellError::Access)
+    ));
     construction.shut(published, Fast).unwrap();
+    let mut cursor = construction.closed_accesses(published).unwrap();
     assert_eq!(
         construction.prepare(published, range, Rights::READ, third, Fast),
         Err(CellError::Shut)
@@ -899,9 +904,21 @@ fn ordinary_cell_publication_owns_cleared_material_and_an_independent_holding() 
         Err(CellError::Access)
     );
     assert!(retired.is_none());
-    first.cancel(c, Fast).unwrap();
-    second.cancel(b, Fast).unwrap();
+    // A bounded pass cancels through the original live preparation
+    // receivers even after their source holding was revoked and released.
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
+    assert_eq!(first.observe(), Ok(None));
+    assert_eq!(second.observe(), Ok(Some(b)));
+    assert_eq!(
+        unsafe { construction.retire(published, &mut retired, Fast) },
+        Err(CellError::Access)
+    );
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
+    assert_eq!(second.observe(), Ok(None));
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
+    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     unsafe { construction.retire(published, &mut retired, Fast) }.unwrap();
+    assert_eq!(cursor.advance(Fast), Err(CellError::Scope));
     assert_eq!(construction.locate(id), Ok(None));
     assert_eq!(construction.initial_range(published), Err(CellError::Scope));
     let receipt = begin_return(retired.take().unwrap());
