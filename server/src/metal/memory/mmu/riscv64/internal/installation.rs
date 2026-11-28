@@ -41,8 +41,7 @@ pub(in crate::metal::memory::mmu) struct NativeRoot<'a> {
 
 impl NativeRoot<'_> {
     pub(in crate::metal::memory::mmu) fn check(hart: usize) -> Result<(), SwitchError> {
-        if try_current_processor().is_none_or(|binding| binding.get() != hart)
-            || !status().masked()
+        if try_current_processor().is_none_or(|binding| binding.get() != hart) || !status().masked()
         {
             return Err(SwitchError::Context);
         }

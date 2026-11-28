@@ -4,9 +4,9 @@ use core::{cell::Cell, marker::PhantomData};
 
 use crate::metal::sync::local::LocalSync;
 
-use super::Executor;
 #[cfg(limen_target)]
 use super::super::backend::protection as native;
+use super::Executor;
 #[cfg(all(test, not(limen_target)))]
 use super::native;
 #[cfg(any(limen_target, test))]

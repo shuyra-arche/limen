@@ -121,7 +121,9 @@ impl RuntimeTrap {
         self.tables.stack()
     }
 
-    pub(in crate::metal::processor) fn original_launch(&self) -> Option<(machine::Descriptor, u16)> {
+    pub(in crate::metal::processor) fn original_launch(
+        &self,
+    ) -> Option<(machine::Descriptor, u16)> {
         self.tables.original_launch()
     }
 
