@@ -30,11 +30,11 @@ fn check_resident<T>(boot: &Boot<'_>, description: &T) {
 guest::entry! {
     platform: platform::Platform::native(4),
     prepare: native::prepare,
-    // Only the Arm owned-root scenario needs thirteen actual Turns for
+    // Only the Arm owned-root scenario needs fourteen actual Turns for
     // joint publication of the Recoverable Flat and all its founding roles.
     major: (
         if cfg!(target_arch = "aarch64") { 96 * 1024 } else if cfg!(target_os = "uefi") { 64 * 1024 } else { 32 * 1024 },
-        if cfg!(target_arch = "aarch64") { 13 } else { 5 }
+        if cfg!(target_arch = "aarch64") { 14 } else { 5 }
     ),
     test: |boot| {
         #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]

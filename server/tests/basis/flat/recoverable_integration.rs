@@ -153,6 +153,7 @@ fn candidate_starts_closed_and_original_withdrawal_refunds_its_real_page() {
                 settlement_release,
                 _,
                 candidate_hold,
+                history,
             ],
         ) = create_recoverable();
         let (material, spending, close_spending) = one_page(allocator, &allowance);
@@ -274,13 +275,38 @@ fn candidate_starts_closed_and_original_withdrawal_refunds_its_real_page() {
                 action: ContentAction::Restore(NonZeroU64::new(1).unwrap()),
             },
         );
+        content.release().unwrap();
+        assert_eq!(
+            flat.inspect_content(&content, abandoned.decision, Fast),
+            Err(flat::Error::Pend(pend::Error::Exhausted))
+        );
+        let lookup = confirmation.observe(abandoned.issue).unwrap().unwrap();
+        assert_eq!(lookup, abandoned);
+        let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
+            .claim()
+            .unwrap();
+        assert!(matches!(
+            flat.offer_content_evidence(&history, abandoned.spec, &issuer, Fast),
+            Err(flat::Error::Scope)
+        ));
+        let (foreign, foreign_delete, foreign_roles) = create_recoverable();
+        let foreign_history = &foreign_roles[RECOVERY_ROLE_COUNT - 2];
+        assert_eq!(
+            flat.inspect_content(foreign_history, lookup.decision, Fast),
+            Err(flat::Error::Pend(pend::Error::Receiver))
+        );
+        foreign.begin_delete(foreign_delete, Fast).unwrap();
+        assert_eq!(foreign.advance_retirement(foreign_delete, Fast), Ok(None));
+        foreign_delete
+            .acknowledge(foreign_delete.receipt().unwrap().unwrap(), Fast)
+            .unwrap();
         let prepared = flat
-            .inspect_content(&content, abandoned.decision, Fast)
+            .inspect_content(&history, lookup.decision, Fast)
             .unwrap();
         assert_eq!(prepared.state, ContentState::Prepared);
         flat.begin_delete(delete, Fast).unwrap();
         let cancelled = flat
-            .inspect_content(&content, abandoned.decision, Fast)
+            .inspect_content(&history, lookup.decision, Fast)
             .unwrap();
         assert_eq!(cancelled.state, ContentState::Cancelled);
         assert!(
@@ -294,7 +320,7 @@ fn candidate_starts_closed_and_original_withdrawal_refunds_its_real_page() {
             )
             .is_err()
         );
-        assert!(flat.acknowledge_content(&content, prepared, Fast).is_err());
+        assert!(flat.acknowledge_content(&history, prepared, Fast).is_err());
         current.release().unwrap();
         flat.withdraw_candidate(boundary, ticket, delete, Fast)
             .unwrap();
@@ -316,14 +342,22 @@ fn candidate_starts_closed_and_original_withdrawal_refunds_its_real_page() {
         receipt.acknowledge().unwrap();
         ticket.acknowledge(outcome).unwrap();
         assert_eq!(
-            flat.inspect_content(&content, abandoned.decision, Fast),
+            flat.inspect_content(&history, lookup.decision, Fast),
             Ok(cancelled)
         );
         assert_eq!(
             flat.advance_retirement(delete, Fast),
             Err(flat::Error::Conflict)
         );
-        flat.acknowledge_content(&content, cancelled, Fast).unwrap();
+        assert_eq!(
+            flat.acknowledge_content(foreign_history, cancelled, Fast),
+            Err(flat::Error::Pend(pend::Error::Receiver))
+        );
+        flat.acknowledge_content(&history, cancelled, Fast).unwrap();
+        assert!(
+            flat.inspect_content(&history, lookup.decision, Fast)
+                .is_err()
+        );
         confirmation.acknowledge(abandoned).unwrap();
         evidence.release().unwrap();
         assert_eq!(allowance.balance(), Ok(initial_budget));
@@ -400,6 +434,7 @@ fn restore_and_preserve<const DELETE: bool>() {
             settlement_release,
             select,
             candidate_hold,
+            _,
         ],
     ) = create_recoverable();
     let (material, spending, spending_close) = one_page(allocator, &allowance);

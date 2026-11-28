@@ -20,7 +20,7 @@ use kernel::{
         },
         nest::{LocalNest, MappingId, MappingProgress, SpanId},
         pend::{
-            Handle, Initial, PendSpace, Revoker, RootSlot,
+            self, Handle, Initial, PendSpace, Revoker, RootSlot,
             first_issue::{ReceiveId, Receiver},
         },
     },
@@ -454,6 +454,7 @@ pub(super) unsafe fn check(
         settlement_release,
         select,
         candidate_hold,
+        history,
     ] = roles;
     issuer.acknowledge(offer, receipts).unwrap();
     let control = flat.recovery_maintenance_control(current, Fast).unwrap();
@@ -669,17 +670,23 @@ pub(super) unsafe fn check(
     assert_eq!(flat.inspect(page), Ok(None));
     assert_eq!(allowance.balance(), Ok(balance_before_release));
     unsafe { refund(delete, &RECOVERED_CELL, cell, candidate_ram, allocation) };
+    authority.release().unwrap();
+    recipients[0].acknowledge(receipts[0]).unwrap();
+    assert_eq!(
+        flat.inspect_content(&authority, preserve.decision, Fast),
+        Err(flat::Error::Pend(pend::Error::Receiver))
+    );
     let preserved_decision = flat
-        .inspect_content(&authority, preserve.decision, Fast)
+        .inspect_content(&history, preserve.decision, Fast)
         .unwrap();
     assert_eq!(preserved_decision.state, ContentState::Preserved(version));
     assert_eq!(load(address + 8), UPDATED_WORD);
     assert_eq!(load(address + PAGE - 8), FAR_WORD);
     preserve.release();
 
-    flat.acknowledge_content(&authority, preserved_decision, Fast)
+    flat.acknowledge_content(&history, preserved_decision, Fast)
         .unwrap();
-    flat.acknowledge_content(&authority, restored_decision, Fast)
+    flat.acknowledge_content(&history, restored_decision, Fast)
         .unwrap();
     flat.begin_delete(delete, Fast).unwrap();
     assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
@@ -687,7 +694,7 @@ pub(super) unsafe fn check(
     delete
         .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();
-    for (position, role) in roles.into_iter().enumerate() {
+    for (position, role) in roles.into_iter().enumerate().skip(1) {
         role.release().unwrap();
         recipients[position]
             .acknowledge(receipts[position])
