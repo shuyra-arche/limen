@@ -7,14 +7,15 @@ use core::{
 
 static COUNT: AtomicU64 = AtomicU64::new(10);
 
-struct Source<const KIND: u8>(Option<NonZeroU64>);
+struct Native<const KIND: u8>;
 
 // A controlled real test backend for the production register admission.
-unsafe impl<const KIND: u8> Register for Source<KIND> {
+unsafe impl<const KIND: u8> Register for Native<KIND> {
+    type Description<'source> = Option<NonZeroU64>;
     type Failure = ();
 
-    unsafe fn frequency(&self) -> Result<NonZeroU64, Self::Failure> {
-        self.0.ok_or(())
+    unsafe fn frequency(description: &Self::Description<'_>) -> Result<NonZeroU64, Self::Failure> {
+        description.ok_or(())
     }
 
     unsafe fn read() -> u64 {
@@ -60,10 +61,10 @@ fn samples_and_deadlines_keep_their_exact_clock_domain() {
     let processor = ProcessorId::new(1);
     let hertz = NonZeroU64::new(1_000).unwrap();
     COUNT.store(10, Relaxed);
-    let clock = unsafe { Counter::register(processor, &Source::<0>(Some(hertz))) }.unwrap();
-    let other = unsafe { Counter::register(processor, &Source::<1>(Some(hertz))) }.unwrap();
-    let foreign = unsafe { Counter::register(processor, &Source::<2>(Some(hertz))) }.unwrap();
-    assert!(unsafe { Counter::register(processor, &Source::<2>(None)) }.is_err());
+    let clock = unsafe { Counter::register::<Native<0>>(processor, &Some(hertz)) }.unwrap();
+    let other = unsafe { Counter::register::<Native<1>>(processor, &Some(hertz)) }.unwrap();
+    let foreign = unsafe { Counter::register::<Native<2>>(processor, &Some(hertz)) }.unwrap();
+    assert!(unsafe { Counter::register::<Native<2>>(processor, &None) }.is_err());
     assert_eq!(clock.processor(), processor);
     assert_eq!(clock.frequency(), hertz);
     assert!(Sample::reported(&foreign, ProcessorId::new(2)).is_none());

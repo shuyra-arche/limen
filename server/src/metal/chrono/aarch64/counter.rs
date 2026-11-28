@@ -34,11 +34,11 @@ impl<'tree> VirtualCounter<'tree> {
         processor: usize,
     ) -> Result<Self, Error> {
         let processor = ProcessorId::new(processor);
-        let clock =
-            unsafe { Clock::bind(processor, &description) }.map_err(|error| match error {
-                BindError::Context => Error::Conflict,
-                BindError::Source(error) => error,
-            })?;
+        let bound = unsafe { Clock::bind::<Native>(processor, &description) };
+        let clock = bound.map_err(|error| match error {
+            BindError::Context => Error::Conflict,
+            BindError::Source(error) => error,
+        })?;
         Ok(Self {
             source: description.source,
             clock,
@@ -56,17 +56,20 @@ impl<'tree> VirtualCounter<'tree> {
 
 // The original DT source is the virtual counter's admission input. Its
 // declared rate is checked against the actual local frequency register.
-unsafe impl Register for GenericCounter<'_> {
+struct Native;
+
+unsafe impl Register for Native {
+    type Description<'source> = GenericCounter<'source>;
     type Failure = Error;
 
-    unsafe fn frequency(&self) -> Result<NonZeroU64, Self::Failure> {
+    unsafe fn frequency(description: &Self::Description<'_>) -> Result<NonZeroU64, Self::Failure> {
         let frequency: u64;
         unsafe { asm!("mrs {}, CNTFRQ_EL0", out(reg) frequency, options(nomem, nostack)) };
         let frequency = u32::try_from(frequency)
             .ok()
             .and_then(NonZeroU32::new)
             .ok_or(Error::Range)?;
-        if self
+        if description
             .frequency
             .is_some_and(|described| described != frequency)
         {

@@ -55,9 +55,9 @@ impl Counter {
     #[cfg(any(limen_target, test))]
     pub(super) unsafe fn register<R: Register>(
         processor: ProcessorId,
-        source: &R,
+        description: &R::Description<'_>,
     ) -> Result<Self, R::Failure> {
-        let frequency = unsafe { source.frequency() }?;
+        let frequency = unsafe { R::frequency(description) }?;
         Ok(Self {
             processor,
             frequency,

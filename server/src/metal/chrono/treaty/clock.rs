@@ -41,12 +41,13 @@ impl Clock {
     /// hold on this processor and remain valid for every later observation.
     pub(in crate::metal::chrono) unsafe fn bind<R: Register>(
         processor: ProcessorId,
-        source: &R,
+        description: &R::Description<'_>,
     ) -> Result<Self, BindError<R::Failure>> {
         if try_current_processor() != Some(processor) {
             return Err(BindError::Context);
         }
-        let counter = unsafe { Counter::register(processor, source) }.map_err(BindError::Source)?;
+        let bound = unsafe { Counter::register::<R>(processor, description) };
+        let counter = bound.map_err(BindError::Source)?;
         if try_current_processor() != Some(processor) {
             return Err(BindError::Context);
         }

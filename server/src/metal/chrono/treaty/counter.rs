@@ -12,12 +12,13 @@ use core::num::NonZeroU64;
 /// rate and continuity conditions. This does not certify cross-processor
 /// synchronization, sampling error or a physical worst-case stop bound.
 pub(in crate::metal::chrono) unsafe trait Register {
+    type Description<'source>;
     type Failure;
 
     /// # Safety
     /// The caller verifies the original local execution and source access
     /// prerequisites before observing or checking the rate.
-    unsafe fn frequency(&self) -> Result<NonZeroU64, Self::Failure>;
+    unsafe fn frequency(description: &Self::Description<'_>) -> Result<NonZeroU64, Self::Failure>;
 
     /// # Safety
     /// The caller is observing the same admitted processor and timebase,

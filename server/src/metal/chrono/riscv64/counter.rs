@@ -12,7 +12,7 @@ use super::{
 /// Actual read access to the original counter on one admitted Hart.
 #[must_use]
 pub struct Counter<'a> {
-    timebase: RiscvTimebase<'a>,
+    source: NodeId<'a>,
     clock: Clock,
 }
 
@@ -23,8 +23,11 @@ impl<'a> Counter<'a> {
     /// must remain valid throughout this use.
     pub unsafe fn admit(timebase: RiscvTimebase<'a>, hart: u64) -> Option<Self> {
         let processor = ProcessorId::new(usize::try_from(hart).ok()?);
-        let clock = unsafe { Clock::bind(processor, &timebase) }.ok()?;
-        Some(Self { timebase, clock })
+        let clock = unsafe { Clock::bind::<Native>(processor, &timebase) }.ok()?;
+        Some(Self {
+            source: timebase.source(),
+            clock,
+        })
     }
 
     pub fn clock(&self) -> &Clock {
@@ -32,7 +35,7 @@ impl<'a> Counter<'a> {
     }
 
     pub fn source(&self) -> NodeId<'a> {
-        self.timebase.source()
+        self.source
     }
 
     pub fn hart(&self) -> u64 {
@@ -40,7 +43,8 @@ impl<'a> Counter<'a> {
     }
 
     pub fn hertz(&self) -> u32 {
-        self.timebase.hertz()
+        // This source is admitted only from the original u32 timebase rate.
+        u32::try_from(self.clock.frequency().get()).expect("RISC-V timebase rate")
     }
 
     pub fn deadline(&self, count: u64) -> Deadline<'_> {
@@ -54,11 +58,14 @@ impl<'a> Counter<'a> {
 
 // The original CPU-scope description establishes the nominal timebase rate;
 // native access and the matching source are requirements of admission.
-unsafe impl Register for RiscvTimebase<'_> {
+struct Native;
+
+unsafe impl Register for Native {
+    type Description<'source> = RiscvTimebase<'source>;
     type Failure = Infallible;
 
-    unsafe fn frequency(&self) -> Result<NonZeroU64, Self::Failure> {
-        Ok(self.hertz.into())
+    unsafe fn frequency(description: &Self::Description<'_>) -> Result<NonZeroU64, Self::Failure> {
+        Ok(description.hertz.into())
     }
 
     unsafe fn read() -> u64 {
