@@ -135,8 +135,7 @@ fn discard_span() -> Range<usize> {
 }
 
 fn recovery_span() -> Range<usize> {
-    (&raw const limen_test_x86_recover_begin).addr()
-        ..(&raw const limen_test_x86_recover_end).addr()
+    (&raw const limen_test_x86_recover_begin).addr()..(&raw const limen_test_x86_recover_end).addr()
 }
 
 fn terminal_work(current: &mut Current) -> u64 {
