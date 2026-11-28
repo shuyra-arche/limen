@@ -26,6 +26,7 @@ mod conversion;
 mod holding_request;
 mod recoverable;
 mod recovery_cells;
+mod recovery_maintenance;
 mod retirement;
 
 pub use content::{

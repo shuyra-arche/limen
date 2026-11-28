@@ -183,6 +183,40 @@ impl MaintenanceRequest {
             turn: PhantomData,
         })
     }
+
+    /// Reserve and record the exact original ReadOnly closure round.
+    /// The distinct Flat DELETE record and live settlement role have
+    /// already been checked in this same Turn.
+    pub(super) fn start_for_delete(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        round: MaintenanceId,
+        current: ControlRef,
+    ) -> Result<MaintenanceRequestId, Error> {
+        let request = held.access(&self.0).ok_or(Error::Scope)?;
+        if !matches!(request.phase, Phase::Empty) {
+            return Err(Error::Occupied);
+        }
+        let generation = Generation::next(request.generation).ok_or(Error::Exhausted)?;
+        let offer = Offer {
+            held: at,
+            cell: round.cell,
+            mode: MaintenanceMode::ReadOnly,
+            current,
+            successor: None,
+        };
+        request.generation = Some(generation);
+        request.phase = Phase::Active {
+            offer,
+            round,
+            taken_over: false,
+        };
+        Ok(MaintenanceRequestId {
+            request: self,
+            generation,
+        })
+    }
 }
 
 /// Preflight of one exact Candidate publication, bounded to the joint Turn.

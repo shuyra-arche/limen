@@ -112,10 +112,27 @@ impl MaintenanceControl {
         held: &mut TurnAccess<'_>,
         flat: FlatId,
     ) -> Result<(), Error> {
+        self.validate_recovery_role(held, flat, RecoveryRole::CurrentMaintain)
+    }
+
+    pub(super) fn validate_settlement(
+        self,
+        held: &mut TurnAccess<'_>,
+        flat: FlatId,
+    ) -> Result<(), Error> {
+        self.validate_recovery_role(held, flat, RecoveryRole::SettlementMaintain)
+    }
+
+    fn validate_recovery_role(
+        self,
+        held: &mut TurnAccess<'_>,
+        flat: FlatId,
+        role: RecoveryRole,
+    ) -> Result<(), Error> {
         let Authority::Recovery(holding, issue) = self.0 else {
             return Err(Error::Scope);
         };
-        if holding.resolve(held, issue, flat)?.role() != RecoveryRole::CurrentMaintain {
+        if holding.resolve(held, issue, flat)?.role() != role {
             return Err(Error::Scope);
         }
         Ok(())

@@ -83,6 +83,53 @@ impl CellRef {
     ) -> Result<MaintenanceId, Error> {
         let current = current.into();
         let offer = request.ready(held, at, self.id, current)?;
+        let id = self.preflight_round(held)?;
+        self.install_round(
+            held,
+            Maintenance {
+                id,
+                at,
+                mode: offer.mode,
+                phase: MaintenancePhase::Draining { next: 0 },
+                request,
+                current: current.reference(),
+                successor: offer.successor,
+            },
+        );
+        request.start(held, offer, id);
+        Ok(id)
+    }
+
+    /// Freeze the original Resident for its already accepted close only.
+    /// The Flat has validated the current retirement cursor and DELETE
+    /// owner. A live grouped settlement MAINTAIN is additionally required.
+    pub(in crate::basis) fn begin_maintenance_for_delete(
+        self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        request: &'static MaintenanceRequest,
+        actor: Control,
+    ) -> Result<(MaintenanceRequestId, MaintenanceId), Error> {
+        actor.validate_settlement(held, at.flat)?;
+        let id = self.preflight_round(held)?;
+        let current = actor.reference();
+        let request = request.start_for_delete(held, at, id, current)?;
+        self.install_round(
+            held,
+            Maintenance {
+                id,
+                at,
+                mode: MaintenanceMode::ReadOnly,
+                phase: MaintenancePhase::Draining { next: 0 },
+                request,
+                current,
+                successor: None,
+            },
+        );
+        Ok((request, id))
+    }
+
+    fn preflight_round(self, held: &mut TurnAccess<'_>) -> Result<MaintenanceId, Error> {
         self.check_open(held)?;
         let state = held.access(&self.slot.0).expect("original Cell");
         let accesses = state.accesses.ordinary()?;
@@ -97,22 +144,17 @@ impl CellRef {
             return Err(Error::Access);
         }
         let round = Generation::next(record.last_maintenance).ok_or(Error::Exhausted)?;
-        let id = MaintenanceId {
+        Ok(MaintenanceId {
             cell: self.id,
             round,
-        };
-        record.last_maintenance = Some(round);
-        record.admission = Admission::Maintaining(Maintenance {
-            id,
-            at,
-            mode: offer.mode,
-            phase: MaintenancePhase::Draining { next: 0 },
-            request,
-            current: current.reference(),
-            successor: offer.successor,
-        });
-        request.start(held, offer, id);
-        Ok(id)
+        })
+    }
+
+    fn install_round(self, held: &mut TurnAccess<'_>, maintenance: Maintenance) {
+        let state = held.access(&self.slot.0).expect("original Cell");
+        let record = state.cell.as_mut().expect("live Cell");
+        record.last_maintenance = Some(maintenance.id.round);
+        record.admission = Admission::Maintaining(maintenance);
     }
 
     pub(in crate::basis) fn check_maintenance_control(
