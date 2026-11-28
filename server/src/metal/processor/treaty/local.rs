@@ -20,7 +20,9 @@ pub(in crate::metal::processor) unsafe trait LocalAddress {
 /// processor. Stack observation must read its actual active stack pointer.
 /// Both operations obey the admitted execution profile.
 #[cfg(limen_target)]
-pub(in crate::metal::processor) unsafe trait LocalRegisters: LocalAddress {
+pub(in crate::metal::processor) unsafe trait LocalRegisters:
+    LocalAddress
+{
     /// # Safety
     /// Only trusted entry may install the fresh, exclusive permanent storage,
     /// before ordinary access, interrupts or continuation transfer.

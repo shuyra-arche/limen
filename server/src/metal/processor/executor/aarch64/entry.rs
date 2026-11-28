@@ -69,7 +69,9 @@ unsafe impl EntryControl for Native {
             return None;
         }
         let vector: usize;
-        unsafe { asm!("mrs {}, VBAR_EL1", out(reg) vector, options(nostack, nomem, preserves_flags)) };
+        unsafe {
+            asm!("mrs {}, VBAR_EL1", out(reg) vector, options(nostack, nomem, preserves_flags))
+        };
         Some(Entry { vector })
     }
 

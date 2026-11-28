@@ -54,7 +54,10 @@ pub(in crate::metal) struct Entry {
 impl Entry {
     /// Check actual installed controls against the entry owner's expected
     /// representation. The caller still owns all vector/stack lifetimes.
-    pub(in crate::metal) fn admit(expected: Controls, terminal: Range<usize>) -> Option<Self> {
+    pub(in crate::metal::processor::executor) fn admit(
+        expected: Controls,
+        terminal: Range<usize>,
+    ) -> Option<Self> {
         if terminal.is_empty() || machine::Native::observe() != Some(expected) {
             return None;
         }

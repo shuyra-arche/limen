@@ -1,7 +1,5 @@
 use crate::metal::processor::{
-    description::x86_64::status,
-    execution::terminal::x86_64::idt,
-    treaty::entry::EntryControl,
+    description::x86_64::status, execution::terminal::x86_64::idt, treaty::entry::EntryControl,
 };
 use core::arch::{asm, x86_64::__cpuid};
 
