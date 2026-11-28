@@ -25,9 +25,13 @@ use limen_treaty::model::{Alignment, ByteLength, PageRange, PhysicalRange};
 use std::{boxed::Box, vec::Vec};
 
 use crate::basis::{
-    cell::{MaintenanceId, MaintenanceMode, MaintenanceRequest, MaintenanceRequestId},
+    cell::{
+        CellConstruction, CellId, MaintenanceId, MaintenanceMode, MaintenanceRequest,
+        MaintenanceRequestId,
+    },
     flat::{
-        Flat, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt, HoldingStorage,
+        self, Flat, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt,
+        HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage,
     },
     pend::{RootHolding, RootRevoker, RootSlot},
 };
@@ -58,6 +62,39 @@ fn flat_slot<const N: usize>() -> &'static FlatSlot {
 
 fn flat_retirement() -> &'static FlatRetirement {
     Box::leak(Box::new(FlatRetirement::new()))
+}
+
+fn holding_request() -> &'static HoldingRequest {
+    Box::leak(Box::new(HoldingRequest::new()))
+}
+
+fn place_cell(
+    flat: &Flat,
+    at: limen_treaty::model::PageOffset,
+    construction: &'static CellConstruction,
+    cell: CellId,
+    hold: RootHolding<FlatPermit>,
+) -> Result<HeldAt, flat::Error> {
+    let ticket = holding_request().prepare(
+        HoldingOperation::Hold {
+            target: flat.id(),
+            at,
+            hold: hold.reference(),
+            construction,
+            cell,
+        },
+        Fast,
+    )?;
+    let result = flat.hold(at, construction, cell, hold, ticket, Fast);
+    if let Ok(held) = result {
+        let receipt = ticket.receipt()?.expect("committed Holding");
+        assert_eq!(receipt.result, HoldingResult::Held(held));
+        ticket.acknowledge(receipt)?;
+    } else {
+        assert_eq!(ticket.receipt(), Ok(None));
+        ticket.cancel()?;
+    }
+    result
 }
 
 fn flat_grant(
@@ -791,7 +828,12 @@ fn ordinary_cell_publication_owns_cleared_material_and_an_independent_holding() 
 
 #[test]
 fn flat_transfers_original_disposition_and_preserves_preparations() {
-    check_ordinary_cell_publication(true, false);
+    std::thread::spawn(|| {
+        crate::metal::processor::executor::local::supply::<6>();
+        check_ordinary_cell_publication(true, false);
+    })
+    .join()
+    .unwrap();
 }
 
 #[test]
@@ -949,7 +991,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     let mut closed_flat = None;
     let mut cursor = if transfer {
         let granule = PageSize::new(PAGE).unwrap();
-        let (left, _, _) = flat_slot::<1>()
+        let (left, left_issuer, _) = flat_slot::<1>()
             .publish(PageCount::new(1 << 40), granule, flat_retirement(), Fast)
             .unwrap();
         let right_slot = flat_slot::<1>();
@@ -957,17 +999,114 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             .publish(PageCount::new(2), granule, flat_retirement(), Fast)
             .unwrap();
         let at = PageOffset::new((1 << 40) - 1);
+        let left_window = PageRange::new(at, PageOffset::new(1 << 40)).unwrap();
+        let right_at = PageOffset::new(0);
+        let right_window = PageRange::new(right_at, PageOffset::new(1)).unwrap();
+        let outside_window = PageRange::new(PageOffset::new(1), PageOffset::new(2)).unwrap();
+        let (left_hold, _) = flat_grant(&left, &left_issuer, left_window, FlatRight::Hold);
+        let (left_transfer, revoke_left_transfer) =
+            flat_grant(&left, &left_issuer, left_window, FlatRight::Transfer);
+        let (left_release, revoke_left_release) =
+            flat_grant(&left, &left_issuer, left_window, FlatRight::Release);
+        let (right_hold, _) = flat_grant(&right, &issuer, right_window, FlatRight::Hold);
+        let (right_transfer, _) = flat_grant(&right, &issuer, right_window, FlatRight::Transfer);
+        let (right_release, _) = flat_grant(&right, &issuer, right_window, FlatRight::Release);
+        let (outside_hold, _) = flat_grant(&right, &issuer, outside_window, FlatRight::Hold);
+        let requests = holding_request();
+        let prepare_movement = |source,
+                                transfer: RootHolding<FlatPermit>,
+                                target: &Flat,
+                                at,
+                                hold: RootHolding<FlatPermit>| {
+            requests
+                .prepare(
+                    HoldingOperation::Transfer {
+                        source,
+                        transfer: transfer.reference(),
+                        target: target.id(),
+                        at,
+                        hold: hold.reference(),
+                    },
+                    Fast,
+                )
+                .unwrap()
+        };
+        let prepare_release = |source, release: RootHolding<FlatPermit>| {
+            requests
+                .prepare(
+                    HoldingOperation::Release {
+                        source,
+                        release: release.reference(),
+                        receiver: returning,
+                    },
+                    Fast,
+                )
+                .unwrap()
+        };
         assert_eq!(
-            left.hold(PageOffset::new(1 << 40), construction, published, Fast),
+            place_cell(
+                &left,
+                PageOffset::new(1 << 40),
+                construction,
+                published,
+                left_hold
+            ),
             Err(flat::Error::Scope)
         );
-        let held = left.hold(at, construction, published, Fast).unwrap();
+        assert_eq!(
+            place_cell(&left, at, construction, published, left_transfer),
+            Err(flat::Error::Scope)
+        );
+        let held = place_cell(&left, at, construction, published, left_hold).unwrap();
         assert_eq!(left.inspect(at).unwrap().unwrap().physical, physical);
         assert_eq!(left.inspect(PageOffset::new(0)), Ok(None));
         assert_eq!(construction.shut(published, Fast), Err(CellError::Access));
+        let denied = prepare_movement(held, left_transfer, &right, right_at, outside_hold);
+        assert_eq!(
+            left.transfer(
+                held,
+                &right,
+                right_at,
+                left_transfer,
+                outside_hold,
+                denied,
+                Fast
+            ),
+            Err(flat::Error::Scope)
+        );
+        assert_eq!(left.inspect(at).unwrap().unwrap().held, held);
+        assert_eq!(right.inspect(right_at), Ok(None));
+        denied.cancel().unwrap();
+        let movement = prepare_movement(held, left_transfer, &right, right_at, right_hold);
         let next = left
-            .transfer(held, &right, PageOffset::new(0), Fast)
+            .transfer(
+                held,
+                &right,
+                right_at,
+                left_transfer,
+                right_hold,
+                movement,
+                Fast,
+            )
             .unwrap();
+        let moved_receipt = movement.receipt().unwrap().unwrap();
+        assert_eq!(moved_receipt.result, HoldingResult::Transferred(next));
+        revoke_left_transfer.revoke().unwrap();
+        assert_eq!(
+            left.transfer(
+                held,
+                &right,
+                right_at,
+                left_transfer,
+                right_hold,
+                movement,
+                Fast
+            ),
+            Ok(next)
+        );
+        assert_eq!(denied.acknowledge(moved_receipt), Err(flat::Error::Gone));
+        movement.acknowledge(moved_receipt).unwrap();
+        assert_eq!(movement.receipt(), Err(flat::Error::Gone));
         assert_eq!(left.inspect(at), Ok(None));
         assert_eq!(
             right.inspect(PageOffset::new(0)).unwrap().unwrap().cell,
@@ -975,7 +1114,12 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         );
         assert_eq!(first.observe(), Ok(Some(c)));
         assert_eq!(second.observe(), Ok(Some(b)));
-        assert_eq!(left.release(held, returning, Fast), Err(flat::Error::Gone));
+        let stale = prepare_release(held, left_release);
+        assert_eq!(
+            left.release(held, returning, left_release, stale, Fast),
+            Err(flat::Error::Gone)
+        );
+        stale.cancel().unwrap();
         if maintain {
             let window = PageRange::new(PageOffset::new(0), PageOffset::new(1)).unwrap();
             let outside_window = PageRange::new(PageOffset::new(1), PageOffset::new(2)).unwrap();
@@ -984,7 +1128,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let (successor, revoke_successor) =
                 flat_grant(&right, &issuer, window, FlatRight::Maintain);
             let (reserve, _) = flat_grant(&right, &issuer, window, FlatRight::Maintain);
-            let (release, _) = flat_grant(&right, &issuer, window, FlatRight::Release);
+            let release = right_release;
             let (outside_control, _) =
                 flat_grant(&right, &issuer, outside_window, FlatRight::Maintain);
             let request = Box::leak(Box::new(MaintenanceRequest::new()));
@@ -1056,14 +1200,26 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 construction.prepare(published, range, Rights::READ, third, Fast),
                 Err(CellError::Shut)
             );
+            let blocked_transfer = prepare_movement(next, right_transfer, &left, at, left_hold);
             assert_eq!(
-                right.transfer(next, &left, at, Fast),
+                right.transfer(
+                    next,
+                    &left,
+                    at,
+                    right_transfer,
+                    left_hold,
+                    blocked_transfer,
+                    Fast
+                ),
                 Err(flat::Error::Cell(CellError::Shut))
             );
+            blocked_transfer.cancel().unwrap();
+            let blocked_release = prepare_release(next, release);
             assert_eq!(
-                right.release(next, returning, Fast),
+                right.release(next, returning, release, blocked_release, Fast),
                 Err(flat::Error::Cell(CellError::Shut))
             );
+            blocked_release.cancel().unwrap();
             assert_eq!(
                 right.open_maintained(next, round, None, ticket, successor, Fast),
                 Err(flat::Error::Cell(CellError::Access))
@@ -1384,15 +1540,47 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             let selected = right
                 .select_access(next, select, construction, half, Rights::READ, first, Fast)
                 .unwrap();
-            let moved = right.transfer(next, &left, at, Fast).unwrap();
+            let request = prepare_movement(next, right_transfer, &left, at, left_hold);
+            let moved = right
+                .transfer(next, &left, at, right_transfer, left_hold, request, Fast)
+                .unwrap();
+            let receipt = request.receipt().unwrap().unwrap();
+            assert_eq!(receipt.result, HoldingResult::Transferred(moved));
+            request.acknowledge(receipt).unwrap();
             assert_eq!(first.observe(), Ok(Some(selected)));
             assert_eq!(
                 right.select_access(next, select, construction, half, Rights::READ, third, Fast),
                 Err(flat::Error::Gone)
             );
             assert_ne!(moved, held);
-            assert_eq!(left.release(held, returning, Fast), Err(flat::Error::Gone));
-            left.release(moved, returning, Fast).unwrap();
+            let stale = prepare_release(held, left_release);
+            assert_eq!(
+                left.release(held, returning, left_release, stale, Fast),
+                Err(flat::Error::Gone)
+            );
+            stale.cancel().unwrap();
+            let request = prepare_release(moved, left_release);
+            let wrong_return = Box::leak(Box::new(CellReturn::new()));
+            assert_eq!(
+                left.release(moved, wrong_return, left_release, request, Fast),
+                Err(flat::Error::Scope)
+            );
+            left.release(moved, returning, left_release, request, Fast)
+                .unwrap();
+            let receipt = request.receipt().unwrap().unwrap();
+            assert_eq!(
+                receipt.result,
+                HoldingResult::Released {
+                    held: moved,
+                    cell: published
+                }
+            );
+            revoke_left_release.revoke().unwrap();
+            left.release(moved, returning, left_release, request, Fast)
+                .unwrap();
+            assert_eq!(wrong_return.observe(), Ok(None));
+            assert_eq!(returning.observe(), Ok(Some(published)));
+            request.acknowledge(receipt).unwrap();
         }
         assert_eq!(right.advance_retirement(delete, Fast), Ok(None));
         assert_eq!(right.phase(), Ok(FlatPhase::Retired));
@@ -2624,13 +2812,25 @@ fn check_maintenance_copy<const N: usize>() {
     let (target_flat, target_issuer, _) = flat_slot::<1>()
         .publish(PageCount::new(1), granule, flat_retirement(), Fast)
         .unwrap();
-    let from = source_flat
-        .hold(PageOffset::new(0), source_authority, source_cell, Fast)
-        .unwrap();
-    let to = target_flat
-        .hold(PageOffset::new(0), target_authority, target_cell, Fast)
-        .unwrap();
     let window = PageRange::new(PageOffset::new(0), PageOffset::new(1)).unwrap();
+    let (source_hold, _) = flat_grant(&source_flat, &source_issuer, window, FlatRight::Hold);
+    let (target_hold, _) = flat_grant(&target_flat, &target_issuer, window, FlatRight::Hold);
+    let from = place_cell(
+        &source_flat,
+        PageOffset::new(0),
+        source_authority,
+        source_cell,
+        source_hold,
+    )
+    .unwrap();
+    let to = place_cell(
+        &target_flat,
+        PageOffset::new(0),
+        target_authority,
+        target_cell,
+        target_hold,
+    )
+    .unwrap();
     let (source_control, revoke_source_control) =
         flat_grant(&source_flat, &source_issuer, window, FlatRight::Maintain);
     let (target_control, _) = flat_grant(&target_flat, &target_issuer, window, FlatRight::Maintain);

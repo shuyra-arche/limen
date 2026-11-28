@@ -20,8 +20,12 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
+mod holding_request;
 mod retirement;
 
+pub use holding_request::{
+    HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
+};
 pub use retirement::{DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn};
 
 /// Exact logical space identity at one generation of its resident slot.
@@ -55,6 +59,8 @@ pub enum FlatRight {
     Release,
     Delete,
     Select,
+    Hold,
+    Transfer,
 }
 
 /// One root's immutable authority on this Flat and window. A byte grant
@@ -150,10 +156,30 @@ struct Holding {
 
 impl FlatPermit {
     fn verify(self, at: HeldAt, range: PageRange, right: FlatRight) -> Result<(), Error> {
-        if self.flat != at.flat || self.right != right || !self.range.covers(range) {
+        self.verify_range(at.flat, range, right)
+    }
+
+    fn verify_range(self, flat: FlatId, range: PageRange, right: FlatRight) -> Result<(), Error> {
+        if self.flat != flat || self.right != right || !self.range.covers(range) {
             return Err(Error::Scope);
         }
         Ok(())
+    }
+}
+
+fn holding_request(
+    ticket: HoldingRequestId,
+    input: HoldingOperation,
+    attempt: impl FnOnce() -> Result<HoldingResult, Error>,
+) -> Result<HoldingResult, Error> {
+    if let Some(result) = ticket.replay(input)? {
+        return Ok(result);
+    }
+    match attempt() {
+        Ok(result) => Ok(result),
+        // Another invocation can have completed the original request
+        // between observation and discovery of its now-removed input.
+        Err(error) => ticket.replay(input).ok().flatten().ok_or(error),
     }
 }
 
@@ -448,63 +474,123 @@ impl Flat {
         })?
     }
 
-    /// Transfer the actual unique disposition directly from its original
-    /// construction into a prepaid Holding. Failure leaves it in place.
+    /// Receive the original construction's disposition under a live HOLD
+    /// covering the full target interval. Replays read the original result.
     pub fn hold(
         &self,
         at: PageOffset,
-        source: &CellConstruction,
+        source: &'static CellConstruction,
         id: CellId,
+        hold: RootHolding<FlatPermit>,
+        ticket: HoldingRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
-        let cell = source.disposition(id)?;
-        let range = self.range(at, cell)?;
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.slot.state).expect("target Flat");
-        source.plan_disposition(&mut plan);
-        cell.slot().plan(&mut plan);
-        plan.acquire(mode, |held| {
-            let position = self.locked(held)?.prepare(range)?;
-            let disposition = source.take_disposition(held, cell)?;
-            let state = self.locked(held)?;
-            Ok(state.publish(position, range, disposition))
-        })?
+        let input = HoldingOperation::Hold {
+            target: self.id,
+            at,
+            hold: hold.reference(),
+            construction: source,
+            cell: id,
+        };
+        let result = holding_request(ticket, input, || {
+            let cell = source.disposition(id)?;
+            let range = self.range(at, cell)?;
+            let mut workspace = TurnWorkspace::<5>::new();
+            let mut plan = workspace.plan();
+            plan.insert(&self.slot.state).expect("target Flat");
+            source.plan_disposition(&mut plan);
+            cell.slot().plan(&mut plan);
+            hold.plan(&mut plan);
+            ticket.plan(&mut plan);
+            plan.acquire(mode, |held| {
+                if let Some(result) = ticket.check(held, input)? {
+                    return Ok(result);
+                }
+                hold.resolve(held)?
+                    .verify_range(self.id, range, FlatRight::Hold)?;
+                let position = self.locked(held)?.prepare(range)?;
+                let disposition = source.take_disposition(held, cell)?;
+                let state = self.locked(held).expect("validated target Flat");
+                let result = HoldingResult::Held(state.publish(position, range, disposition));
+                ticket.finish(held, input, result);
+                Ok(result)
+            })?
+        })?;
+        let HoldingResult::Held(held) = result else {
+            unreachable!("holding request retains its original operation")
+        };
+        Ok(held)
     }
 
-    /// The two actual Flat states and original Cell are jointly protected.
-    /// No new physical access, source allocation or grant is created.
+    /// Verify full source TRANSFER and destination HOLD windows before
+    /// jointly moving the original Cell and recording its new Holding.
     pub fn transfer(
         &self,
         expected: HeldAt,
         target: &Self,
         at: PageOffset,
+        transfer: RootHolding<FlatPermit>,
+        hold: RootHolding<FlatPermit>,
+        ticket: HoldingRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
-        if ptr::eq(self.slot, target.slot) {
+        let input = HoldingOperation::Transfer {
+            source: expected,
+            transfer: transfer.reference(),
+            target: target.id,
+            at,
+            hold: hold.reference(),
+        };
+        if expected.flat != self.id {
             return Err(Error::Scope);
         }
-        let cell = self.reference(expected)?;
-        let range = target.range(at, cell)?;
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.slot.state).expect("source Flat");
-        plan.insert(&target.slot.state).expect("target Flat");
-        cell.slot().plan(&mut plan);
-        plan.acquire(mode, |held| {
-            cell.check_open(held)?;
-            let (source, destination) = held
-                .access_pair(&self.slot.state, &target.slot.state)
-                .expect("distinct Flat slots");
-            source.check_instance(self.id)?;
-            destination.check_instance(target.id)?;
-            if source.original(expected)?.cell.id() != cell.id() {
+        let result = holding_request(ticket, input, || {
+            if ptr::eq(self.slot, target.slot) {
                 return Err(Error::Scope);
             }
-            let position = destination.prepare(range)?;
-            let original = source.remove(expected);
-            Ok(destination.publish(position, range, original))
-        })?
+            let cell = self.reference(expected)?;
+            let range = target.range(at, cell)?;
+            let mut workspace = TurnWorkspace::<6>::new();
+            let mut plan = workspace.plan();
+            plan.insert(&self.slot.state).expect("source Flat");
+            plan.insert(&target.slot.state).expect("target Flat");
+            cell.slot().plan(&mut plan);
+            transfer.plan(&mut plan);
+            hold.plan(&mut plan);
+            ticket.plan(&mut plan);
+            plan.acquire(mode, |held| {
+                if let Some(result) = ticket.check(held, input)? {
+                    return Ok(result);
+                }
+                self.check_right(
+                    held,
+                    expected,
+                    transfer.reference(),
+                    FlatRight::Transfer,
+                    false,
+                )?;
+                hold.resolve(held)?
+                    .verify_range(target.id, range, FlatRight::Hold)?;
+                cell.check_open(held)?;
+                let (source, destination) = held
+                    .access_pair(&self.slot.state, &target.slot.state)
+                    .expect("distinct Flat slots");
+                destination.check_instance(target.id)?;
+                if source.original(expected)?.cell.id() != cell.id() {
+                    return Err(Error::Scope);
+                }
+                let position = destination.prepare(range)?;
+                let original = source.remove(expected);
+                let result =
+                    HoldingResult::Transferred(destination.publish(position, range, original));
+                ticket.finish(held, input, result);
+                Ok(result)
+            })?
+        })?;
+        let HoldingResult::Transferred(held) = result else {
+            unreachable!("holding request retains its original operation")
+        };
+        Ok(held)
     }
 
     /// Match logical scope and exact HeldAt before preparing a byte access
@@ -555,30 +641,56 @@ impl Flat {
         &self,
         expected: HeldAt,
         receiver: &'static CellReturn,
+        release: RootHolding<FlatPermit>,
+        ticket: HoldingRequestId,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let cell = self.reference(expected)?;
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.slot.state).expect("source Flat");
-        cell.slot().plan(&mut plan);
-        receiver.plan(&mut plan);
-        plan.acquire(mode, |held| {
-            receiver.check_empty(held)?;
-            let state = self.locked(held)?;
-            if state.phase == Phase::Retired || state.original(expected)?.cell.id() != cell.id() {
-                return Err(Error::Scope);
-            }
-            // Shut only after every other precondition has been checked.
-            cell.check_open(held)?;
-            let state = self.locked(held)?;
-            let original = state.remove(expected);
-            original
-                .shut_disposition(held)
-                .expect("preflighted open Cell");
-            receiver.receive(held, original);
-            Ok(())
-        })?
+        let input = HoldingOperation::Release {
+            source: expected,
+            release: release.reference(),
+            receiver,
+        };
+        if expected.flat != self.id {
+            return Err(Error::Scope);
+        }
+        holding_request(ticket, input, || {
+            self.with_holding_plan::<5, _>(
+                expected,
+                mode,
+                |plan| {
+                    receiver.plan(plan);
+                    release.plan(plan);
+                    ticket.plan(plan);
+                },
+                |held, cell| {
+                    if let Some(result) = ticket.check(held, input)? {
+                        return Ok(result);
+                    }
+                    self.check_right(
+                        held,
+                        expected,
+                        release.reference(),
+                        FlatRight::Release,
+                        false,
+                    )?;
+                    receiver.check_empty(held)?;
+                    cell.check_open(held)?;
+                    let state = self.locked(held).expect("validated source Flat");
+                    let original = state.remove(expected);
+                    original
+                        .shut_disposition(held)
+                        .expect("preflighted open Cell");
+                    receiver.receive(held, original);
+                    let result = HoldingResult::Released {
+                        held: expected,
+                        cell: cell.id(),
+                    };
+                    ticket.finish(held, input, result);
+                    Ok(result)
+                },
+            )
+        })?;
+        Ok(())
     }
 
     // Keep the original Holding identity and the actual Cell protected
