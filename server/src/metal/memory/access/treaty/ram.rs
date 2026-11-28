@@ -2,9 +2,9 @@
 
 use core::{marker::PhantomData, mem::MaybeUninit, ptr::NonNull, slice};
 
-use limen_treaty::model::{ByteLength, PhysicalRange};
 #[cfg(any(limen_cooperative, test))]
 use limen_treaty::model::ByteRange;
+use limen_treaty::model::{ByteLength, PhysicalRange};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -61,8 +61,18 @@ impl<'a> RetainedRange<'a> {
     pub(crate) unsafe fn clear_range(&mut self, range: ByteRange) {
         let start = usize::try_from(range.start().get()).expect("admitted start");
         let length = range.length().as_usize().expect("admitted length");
-        assert!(start.checked_add(length).is_some_and(|end| end <= self.bytes.len()));
-        unsafe { self.bytes.as_ptr().cast::<u8>().add(start).write_bytes(0, length) };
+        assert!(
+            start
+                .checked_add(length)
+                .is_some_and(|end| end <= self.bytes.len())
+        );
+        unsafe {
+            self.bytes
+                .as_ptr()
+                .cast::<u8>()
+                .add(start)
+                .write_bytes(0, length)
+        };
     }
 
     /// Recover exclusive access through the original pointer and mapping.

@@ -6,7 +6,8 @@ use kernel::{
     basis::{
         cell::{
             self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
-            CellConstruction, CellId, CellReturn, CellSlot, MaintenanceAccess, MaintenanceMode, MaintenancePhase, Rights,
+            CellConstruction, CellId, CellReturn, CellSlot, MaintenanceAccess, MaintenanceMode,
+            MaintenancePhase, Rights,
         },
         flat::{self, Flat, HeldAt, HoldingStorage, Phase as FlatPhase},
         nest::{self, LocalNest, MappingId, MappingPhase, MappingProgress},
@@ -709,7 +710,9 @@ unsafe fn check_cell_closure(
     store(address + 8, 0x1234);
     store(address + PAGE, 0xabcd);
     let revision = owner.observe_mapping(mapping).unwrap().revision;
-    owner.begin_protect(mapping, revision, Rights::READ, None, Fast).unwrap();
+    owner
+        .begin_protect(mapping, revision, Rights::READ, None, Fast)
+        .unwrap();
     for _ in 0..3 {
         assert_eq!(
             unsafe { owner.advance_mapping(mapping, Fast) },
@@ -798,8 +801,11 @@ unsafe fn check_cell_closure(
 
     // A maintenance round keeps this Holding and original physical
     // source, but retires both its accepted and unaccepted uses.
-    let (mapping, read, write) =
-        unsafe { check_maintenance(owner, &left, back, cell, bytes, mapping, write, tables, load) };
+    let (mapping, read, write) = unsafe {
+        check_maintenance(
+            owner, &left, back, cell, bytes, mapping, write, tables, load,
+        )
+    };
     let original = owner.observe_mapping(mapping).unwrap();
     assert_eq!(
         owner.begin_protect(
@@ -946,7 +952,9 @@ unsafe fn check_maintenance(
     let address = original.range.start();
     let last = address.get() + 4096;
     let before = flat.inspect(held.start).unwrap().unwrap();
-    let round = flat.begin_maintenance(held, MaintenanceMode::ReadWrite, Fast).unwrap();
+    let round = flat
+        .begin_maintenance(held, MaintenanceMode::ReadWrite, Fast)
+        .unwrap();
     assert_eq!(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
         Err(cell::Error::Shut)
@@ -1031,14 +1039,22 @@ unsafe fn check_maintenance(
     assert_eq!(flat.inspect(held.start), Ok(Some(before)));
     let mut work = MaintenanceAccess::new();
     assert_eq!(
-        flat.prepare_zero(held, round, None, &DATA_CONSTRUCTION, bytes, &mut work, Fast),
+        flat.prepare_zero(
+            held,
+            round,
+            None,
+            &DATA_CONSTRUCTION,
+            bytes,
+            &mut work,
+            Fast
+        ),
         Err(flat::Error::Cell(cell::Error::Scope))
     );
     assert_eq!(work.observe(), None);
     let zero = ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap();
-    let access = flat.prepare_zero(
-        held, round, None, &DATA_CONSTRUCTION, zero, &mut work, Fast,
-    ).unwrap();
+    let access = flat
+        .prepare_zero(held, round, None, &DATA_CONSTRUCTION, zero, &mut work, Fast)
+        .unwrap();
     assert_eq!(work.observe(), Some(access));
     assert_eq!(
         flat.open_maintained(held, round, None, Fast),
@@ -1049,13 +1065,17 @@ unsafe fn check_maintenance(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
         Err(cell::Error::Shut)
     );
-    flat.accept_zero(held, round, access, &mut work, Fast).unwrap();
+    flat.accept_zero(held, round, access, &mut work, Fast)
+        .unwrap();
     unsafe { work.clear(access) }.unwrap();
-    flat.finish_zero(held, round, access, &mut work, Fast).unwrap();
+    flat.finish_zero(held, round, access, &mut work, Fast)
+        .unwrap();
     assert_eq!(work.observe(), None);
     assert_eq!(
         flat.maintenance_phase(held, round, Fast),
-        Ok(MaintenancePhase::Synchronizing { after: Some(access) })
+        Ok(MaintenancePhase::Synchronizing {
+            after: Some(access)
+        })
     );
     assert_eq!(
         flat.open_maintained(held, round, Some(access), Fast),
@@ -1063,13 +1083,16 @@ unsafe fn check_maintenance(
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Quiescent { after: Some(access) })
+        Ok(MaintenancePhase::Quiescent {
+            after: Some(access)
+        })
     );
     assert_eq!(
         flat.open_maintained(held, round, None, Fast),
         Err(flat::Error::Cell(cell::Error::Access))
     );
-    flat.open_maintained(held, round, Some(access), Fast).unwrap();
+    flat.open_maintained(held, round, Some(access), Fast)
+        .unwrap();
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
     assert_eq!(resumed.advance(Fast), Err(cell::Error::Scope));
     let read = DATA_CONSTRUCTION

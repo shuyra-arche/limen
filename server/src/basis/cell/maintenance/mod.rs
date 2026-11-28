@@ -4,8 +4,8 @@ use super::{
     AccessId, Admission, CellId, CellRef, Error, Generation, Role, State, Storage, TurnAccess,
 };
 mod access;
-pub use access::MaintenanceAccess;
 use crate::basis::flat::HeldAt;
+pub use access::MaintenanceAccess;
 
 /// Never reused within a Cell instance. A later Holding or maintenance
 /// round cannot consume an earlier drain or synchronization decision.
@@ -182,7 +182,10 @@ impl CellRef {
         let state = self.maintained(held, at, id)?;
         if phase(state) != (MaintenancePhase::Quiescent { after })
             || !state.accesses.is_empty()
-            || !matches!(state.cell.as_ref().expect("live Cell").storage, Storage::Retained(_))
+            || !matches!(
+                state.cell.as_ref().expect("live Cell").storage,
+                Storage::Retained(_)
+            )
         {
             return Err(Error::Access);
         }

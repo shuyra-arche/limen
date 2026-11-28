@@ -114,7 +114,7 @@ macro_rules! entry {
         #[cfg(target_os = "uefi")]
         #[uefi::entry]
         fn main() -> uefi::Status {
-            $crate::entry!(@load $($prepare)?)
+            $crate::entry!(@load [$($stack, $nodes)?] $($prepare)?)
         }
 
         fn harness(cases: &[&dyn Fn()]) {
@@ -140,10 +140,13 @@ macro_rules! entry {
     (@major $stack:expr, $nodes:expr) => {
         $crate::major!(stack: $stack, nodes: $nodes);
     };
-    (@load) => {
-        $crate::load(|| Ok(()))
+    (@load [] $($prepare:expr)?) => {
+        $crate::entry!(@load [64 * 1024, 5] $($prepare)?)
     };
-    (@load $prepare:expr) => {
-        $crate::load($prepare)
+    (@load [$stack:expr, $nodes:expr]) => {
+        $crate::load_major!(|| Ok(()), $stack, $nodes)
+    };
+    (@load [$stack:expr, $nodes:expr] $prepare:expr) => {
+        $crate::load_major!($prepare, $stack, $nodes)
     };
 }

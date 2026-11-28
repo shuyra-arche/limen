@@ -451,7 +451,10 @@ impl Flat {
             if matches!(phase, MaintenancePhase::Draining { .. }) {
                 return Ok((cell.advance_drain(held, expected, id)?, false));
             }
-            Ok((phase, matches!(phase, MaintenancePhase::Synchronizing { .. })))
+            Ok((
+                phase,
+                matches!(phase, MaintenancePhase::Synchronizing { .. }),
+            ))
         })?;
         if !synchronize {
             return Ok(phase);

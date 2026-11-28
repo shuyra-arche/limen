@@ -8,7 +8,7 @@ use super::{MaintenanceId, MaintenanceMode, MaintenancePhase, phase, set_phase};
 use crate::{
     basis::{
         cell::{
-            AccessId, AccessOwner, AccessRecord, AccessPhase, CellAccess, CellConstruction,
+            AccessId, AccessOwner, AccessPhase, AccessRecord, CellAccess, CellConstruction,
             CellRef, Error, Generation, Key, Rights, Role, Slot, State, Storage, TurnAccess,
             full_range,
         },
@@ -51,12 +51,18 @@ impl MaintenanceAccess {
         self.0.as_ref().map(|work| work.access.id)
     }
 
-    pub(in crate::basis) fn authority(&self, access: AccessId) -> Result<&'static CellConstruction, Error> {
+    pub(in crate::basis) fn authority(
+        &self,
+        access: AccessId,
+    ) -> Result<&'static CellConstruction, Error> {
         Ok(self.original(access)?.authority)
     }
 
     fn original(&self, access: AccessId) -> Result<&Work, Error> {
-        self.0.as_ref().filter(|work| work.access.id == access).ok_or(Error::Scope)
+        self.0
+            .as_ref()
+            .filter(|work| work.access.id == access)
+            .ok_or(Error::Scope)
     }
 
     /// Execute the already accepted zero on its actual retained RAM.
@@ -69,7 +75,11 @@ impl MaintenanceAccess {
     /// mapping through this operation. No other software or hardware may
     /// access that storage until the original exception settles.
     pub unsafe fn clear(&mut self, access: AccessId) -> Result<(), Error> {
-        let work = self.0.as_mut().filter(|work| work.access.id == access).ok_or(Error::Scope)?;
+        let work = self
+            .0
+            .as_mut()
+            .filter(|work| work.access.id == access)
+            .ok_or(Error::Scope)?;
         let WorkPhase::Accepted { storage, cleared } = &mut work.phase else {
             return Err(Error::Access);
         };
@@ -107,11 +117,7 @@ fn check_authority(
     Ok(())
 }
 
-fn check_record(
-    state: &mut State,
-    work: &Work,
-    expected: AccessPhase,
-) -> Result<(), Error> {
+fn check_record(state: &mut State, work: &Work, expected: AccessPhase) -> Result<(), Error> {
     let store = state.accesses.ordinary()?;
     let record = store.exception.as_ref().ok_or(Error::Scope)?;
     record.check(&work.access)?;
@@ -146,9 +152,7 @@ impl CellRef {
         }
         check_authority(authority, held, self, range)?;
         let state = self.maintained(held, at, id)?;
-        if phase(state) != (MaintenancePhase::Quiescent { after })
-            || !state.accesses.is_empty()
-        {
+        if phase(state) != (MaintenancePhase::Quiescent { after }) || !state.accesses.is_empty() {
             return Err(Error::Access);
         }
         let cell = state.cell.as_ref().expect("live Cell");
@@ -165,13 +169,23 @@ impl CellRef {
         let slot = Slot::new(store.entries.capacity()).expect("prepaid exception position");
         let id_access = AccessId(Key::new(self.id(), slot, generation));
         let (mut record, access) = AccessRecord::prepare(
-            id_access, range, Rights::WRITE, AccessOwner::Maintenance(id),
+            id_access,
+            range,
+            Rights::WRITE,
+            AccessOwner::Maintenance(id),
         );
         record.authority = Some(ptr::from_ref(authority).addr());
         store.exception_generation = Some(generation);
         store.exception = Some(record);
         set_phase(state, MaintenancePhase::Accessing { access: id_access });
-        receiver.0 = Some(Work { at, id, authority, access, range, phase: WorkPhase::Prepared });
+        receiver.0 = Some(Work {
+            at,
+            id,
+            authority,
+            access,
+            range,
+            phase: WorkPhase::Prepared,
+        });
         Ok(id_access)
     }
 
@@ -206,16 +220,31 @@ impl CellRef {
         // All validation precedes moving the original retained storage.
         // The Cell holds its original allocation and exact exclusion gate;
         // the exclusive receiver owns the working mapping until finish.
-        let record = state.accesses.ordinary().expect("ordinary Cell")
-            .exception.as_mut().expect("original preparation");
-        record.accept(&work.access, work.range, Rights::WRITE, AccessOwner::Maintenance(id))
+        let record = state
+            .accesses
+            .ordinary()
+            .expect("ordinary Cell")
+            .exception
+            .as_mut()
+            .expect("original preparation");
+        record
+            .accept(
+                &work.access,
+                work.range,
+                Rights::WRITE,
+                AccessOwner::Maintenance(id),
+            )
             .expect("preflighted maintenance acceptance");
         let cell = state.cell.as_mut().expect("live Cell");
-        let Storage::Retained(storage) = mem::replace(&mut cell.storage, Storage::Maintaining(access)) else {
+        let Storage::Retained(storage) =
+            mem::replace(&mut cell.storage, Storage::Maintaining(access))
+        else {
             unreachable!("preflighted retained mapping");
         };
-        receiver.0.as_mut().expect("original work").phase =
-            WorkPhase::Accepted { storage, cleared: false };
+        receiver.0.as_mut().expect("original work").phase = WorkPhase::Accepted {
+            storage,
+            cleared: false,
+        };
         Ok(())
     }
 
@@ -242,7 +271,10 @@ impl CellRef {
         let expected = match (&work.phase, cancel, &cell.storage) {
             (WorkPhase::Prepared, true, Storage::Retained(_)) => AccessPhase::Prepared,
             (WorkPhase::Accepted { cleared: true, .. }, false, Storage::Maintaining(original))
-                if *original == access => AccessPhase::Accepted,
+                if *original == access =>
+            {
+                AccessPhase::Accepted
+            }
             _ => return Err(Error::Access),
         };
         check_record(state, work, expected)?;
@@ -255,7 +287,12 @@ impl CellRef {
         }
         let store = state.accesses.ordinary().expect("ordinary Cell");
         store.exception = None;
-        set_phase(state, MaintenancePhase::Synchronizing { after: Some(access) });
+        set_phase(
+            state,
+            MaintenancePhase::Synchronizing {
+                after: Some(access),
+            },
+        );
         Ok(())
     }
 }

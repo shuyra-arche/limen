@@ -247,7 +247,9 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             |address| {
                 let physical = data_start + (address - dynamic_address);
                 let observed = translation(address);
-                assert_eq!(observed & (OUTPUT | 1), physical);
+                // PAR_EL1 reports the translated physical page, not the
+                // original byte offset within that page.
+                assert_eq!(observed & (OUTPUT | 1), physical & OUTPUT);
                 assert_eq!(
                     observed & MEMORY_ATTRIBUTES,
                     translation(physical) & MEMORY_ATTRIBUTES
@@ -258,7 +260,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             },
             |address, value| {
                 let physical = data_start + (address - dynamic_address);
-                assert_eq!(write_translation(address) & (OUTPUT | 1), physical);
+                assert_eq!(write_translation(address) & (OUTPUT | 1), physical & OUTPUT);
                 asm!("str {}, [{}]", in(reg) value, in(reg) address, options(nostack));
             },
             |address, physical, observed| {

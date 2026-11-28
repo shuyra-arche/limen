@@ -3,10 +3,14 @@
 use kernel::metal::platform::boot::treaty as boot_diagnostic;
 use kernel::metal::{
     processor::treaty::{LocalStorage, Minor, Stack},
-    sync::treaty::{Supply, turn_capacity},
+    sync::treaty::turn_capacity,
 };
 
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::{
+    ops::Range,
+    ptr,
+    sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering},
+};
 use kernel::entry::boot;
 #[cfg(target_arch = "x86_64")]
 use kernel::metal::platform::firmware::uefi::AcpiInput;
@@ -17,43 +21,91 @@ use uefi::{
     mem::memory_map::{MemoryMap, MemoryMapRef},
 };
 
-const MAJOR_NODES: usize = 5;
-// Full native Debug memory paths and their joint Turns need a larger
-// image-owned test stack. The production stack policy is independent.
-const MAJOR_BYTES: usize = 64 * 1024;
 const GUARD_WORD: u64 = 0x7bd3_0ca9_e164_58f2;
 
-// Test-only diagnostic storage immediately below the actual downward
-// growing stack. This is not a hardware guard page and does not increase
-// the stack extent that Metal admits.
+// Each image supplies its actual selected stack and local nodes. The
+// sentinel describes the original admitted stack, not extra stack space.
 #[repr(C, align(16))]
-struct MajorStack {
+pub struct MajorStack<const BYTES: usize> {
     guard: [AtomicU64; 512],
-    stack: Stack<MAJOR_BYTES>,
+    stack: Stack<BYTES>,
 }
 
-static MAJOR_STACK: MajorStack = MajorStack {
-    guard: [const { AtomicU64::new(GUARD_WORD) }; 512],
-    stack: Stack::new(),
-};
-static MAJOR_LOCAL: LocalStorage<MAJOR_NODES> = LocalStorage::new(Supply::new());
-static MAJOR: boot_diagnostic::MajorMaterial =
-    boot_diagnostic::MajorMaterial::new(&MAJOR_STACK.stack, &MAJOR_LOCAL);
+impl<const BYTES: usize> MajorStack<BYTES> {
+    pub const fn new() -> Self {
+        Self {
+            guard: [const { AtomicU64::new(GUARD_WORD) }; 512],
+            stack: Stack::new(),
+        }
+    }
 
-/// Detect writes immediately below the original guest major stack. Call
-/// only from a quiescent test checkpoint, never as a stack safety proof.
+    pub const fn stack(&'static self) -> &'static Stack<BYTES> {
+        &self.stack
+    }
+}
+
+/// Read-only description of the test image's original resident material.
+pub struct MajorObservation {
+    guard: &'static [AtomicU64; 512],
+    bytes: usize,
+    nodes: usize,
+}
+
+impl MajorObservation {
+    pub const fn new<const BYTES: usize, const NODES: usize>(
+        stack: &'static MajorStack<BYTES>,
+        _local: &'static LocalStorage<NODES>,
+    ) -> Self {
+        Self { guard: &stack.guard, bytes: BYTES, nodes: NODES }
+    }
+
+    fn range(&self) -> Range<usize> {
+        let start = ptr::from_ref(self.guard).addr() + core::mem::size_of_val(self.guard);
+        start..start.checked_add(self.bytes).expect("original stack range")
+    }
+}
+
+static OBSERVATION: AtomicPtr<MajorObservation> = AtomicPtr::new(ptr::null_mut());
+
+fn observation() -> &'static MajorObservation {
+    let original = OBSERVATION.load(Ordering::Acquire);
+    assert!(!original.is_null(), "original guest major material");
+    // Only the immutable, resident image observation is published by load.
+    unsafe { &*original }
+}
+
+/// Detect writes immediately below the actual guest major stack. This
+/// remains a diagnostic, not a proof of hardware guard-page isolation.
 pub fn check_major_guard() {
-    assert_eq!(
-        core::ptr::from_ref(&MAJOR_STACK.guard).addr() + core::mem::size_of_val(&MAJOR_STACK.guard),
-        MAJOR_STACK.stack.range().start,
-    );
     assert!(
-        MAJOR_STACK
+        observation()
             .guard
             .iter()
             .all(|word| word.load(Ordering::Relaxed) == GUARD_WORD),
         "guest major stack boundary overwritten"
     );
+}
+
+/// The standard guest major material is selected at the actual entry.
+#[macro_export]
+macro_rules! load_major {
+    ($prepare:expr, $bytes:expr, $nodes:expr) => {{
+        static STACK: $crate::MajorStack<{ $bytes }> = $crate::MajorStack::new();
+        static LOCAL: kernel::metal::processor::treaty::LocalStorage<{ $nodes }> =
+            kernel::metal::processor::treaty::LocalStorage::new(
+                kernel::metal::sync::treaty::Supply::new(),
+            );
+        static MATERIAL: kernel::metal::platform::boot::treaty::MajorMaterial =
+            kernel::metal::platform::boot::treaty::MajorMaterial::new(STACK.stack(), &LOCAL);
+        static OBSERVATION: $crate::MajorObservation =
+            $crate::MajorObservation::new(&STACK, &LOCAL);
+        assert_eq!(STACK.stack().range(), $crate::major_range(&OBSERVATION));
+        $crate::load($prepare, &MATERIAL, &OBSERVATION)
+    }};
+}
+
+pub fn major_range(original: &MajorObservation) -> Range<usize> {
+    original.range()
 }
 
 static TARGET: AtomicUsize = AtomicUsize::new(usize::MAX);
@@ -87,11 +139,22 @@ pub fn check_minor(minor: &Minor, processor: usize) {
     assert!(
         minor.ready()
             && minor.stack_range().contains(&sp)
-            && !MAJOR_STACK.stack.range().contains(&sp)
+            && !observation().range().contains(&sp)
     );
 }
 
-pub fn load(prepare: impl FnOnce() -> Result<(), Status>) -> Status {
+pub fn load(
+    prepare: impl FnOnce() -> Result<(), Status>,
+    material: &'static boot_diagnostic::MajorMaterial,
+    original: &'static MajorObservation,
+) -> Status {
+    // One actual guest boot, before the native stack becomes active.
+    assert!(OBSERVATION.compare_exchange(
+        ptr::null_mut(),
+        ptr::from_ref(original).cast_mut(),
+        Ordering::Release,
+        Ordering::Relaxed,
+    ).is_ok());
     let loaded = match uefi::boot::open_protocol_exclusive::<uefi::proto::loaded_image::LoadedImage>(
         uefi::boot::image_handle(),
     ) {
@@ -165,7 +228,7 @@ pub fn load(prepare: impl FnOnce() -> Result<(), Status>) -> Status {
         #[cfg(target_arch = "aarch64")]
         acpi: None,
     };
-    unsafe { boot_diagnostic::major(board::processor(), &input, &board::TERMINAL, &MAJOR) }
+    unsafe { boot_diagnostic::major(board::processor(), &input, &board::TERMINAL, material) }
 }
 
 pub fn extent(start: u64, end: u64) -> PhysicalRange {
@@ -177,9 +240,9 @@ pub fn check_handoff<'a>(boot: &boot::Boot<'a>, minor: Option<&Minor>) -> Memory
     let map = boot.firmware_map().expect("final UEFI map");
     let early = boot.exclusions();
     let major = boot.stack_range();
-    assert_eq!(major, MAJOR_STACK.stack.range());
+    assert_eq!(major, observation().range());
     check_major_guard();
-    assert_eq!(turn_capacity(), Some(MAJOR_NODES));
+    assert_eq!(turn_capacity(), Some(observation().nodes));
     let image = boot.image();
     if let Some(minor) = minor {
         let minor = minor.stack_range();

@@ -7,7 +7,7 @@ pub use kernel::entry::boot::Boot;
 #[cfg(target_arch = "riscv64")]
 pub use kernel::limen_riscv_major as major;
 #[cfg(target_os = "uefi")]
-pub use uefi_fixture::load;
+pub use uefi_fixture::load_major;
 
 pub mod bench;
 mod outcome;

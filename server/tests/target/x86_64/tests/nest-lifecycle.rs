@@ -12,6 +12,10 @@ mod native;
 guest::entry! {
     platform: platform::Platform::native(4),
     prepare: native::prepare,
+    // The Debug nest image's actual memory scenario overflowed the
+    // former 64 KiB major stack (original guard diagnostic). Select its
+    // bound here rather than changing unrelated images or production.
+    major: (96 * 1024, 6),
     test: |boot| {
         native::check(boot, guest::finish)
     },
