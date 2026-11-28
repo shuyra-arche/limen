@@ -9,7 +9,7 @@ use kernel::entry::hook::Binding;
 use kernel::metal::{
     interrupt::{
         riscv64::internal::{supervisor::Cause, timer::Timer},
-        treaty::TimerReceipt,
+        treaty::{StopTimer, TimerReceipt},
     },
     processor::treaty::{Interrupt, RuntimeTrap, Sources},
 };

@@ -172,18 +172,33 @@ impl<'map> Frame<'map> {
                     self.enable_input(ppi.intid)?;
                 }
             }
-            PpiState::Completed => (),
+            PpiState::Ready | PpiState::Completed => (),
             _ => return Err(Failure::Busy),
         }
         let bit = 1 << ppi.intid;
-        if !matches!(self.private[index], State::Enabled(_))
-            || self.private_word(ENABLE) & bit == 0
+        if self.ppi_priority(ppi).is_none()
             || (self.private_word(PENDING) | self.private_word(ACTIVE)) & bit != 0
         {
             return Err(Failure::Busy);
         }
         ppi.state = PpiState::Ready;
         Ok(())
+    }
+
+    /// Observe the exact enabled producer input and its programmed priority.
+    pub(in crate::metal::interrupt::aarch64::gic) fn ppi_priority(
+        &mut self,
+        ppi: &Ppi<'_, '_>,
+    ) -> Option<u8> {
+        let index = self.ppi_index(ppi).ok()?;
+        let State::Enabled(setup) = self.private[index] else {
+            return None;
+        };
+        let bit = 1 << ppi.intid;
+        (self.private_word(ENABLE) & bit != 0
+            && self.private_word(GROUP) & bit != 0
+            && self.private_priority(ppi.intid) == setup.priority)
+            .then_some(setup.priority)
     }
 
     fn reserve_input(&mut self, id: u32, priority: u8) -> Result<(), Failure> {

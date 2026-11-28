@@ -9,8 +9,8 @@ use kernel::{
     entry::hook::Binding,
     metal::{
         interrupt::{
-            aarch64::{gic::cpu_interface::CpuInterface, timer::VirtualTimer},
-            treaty::TimerReceipt,
+            aarch64::timer::LocalTimer,
+            treaty::{StopTimer, TimerReceipt},
         },
         processor::treaty::{Interrupt, RuntimeTrap},
         sync::treaty::{TurnAcquireError, TurnLock},
@@ -22,8 +22,7 @@ static IRQ_TURN: TurnLock<()> = TurnLock::new(());
 type AfterReceipt = for<'frame> fn(TimerReceipt<'frame>);
 
 struct TimerRoute<'local, 'clock, 'tree> {
-    receiver: &'local mut CpuInterface<'static>,
-    timer: &'local mut VirtualTimer<'clock, 'tree, 'static>,
+    timer: &'local mut LocalTimer<'clock, 'tree, 'static>,
     after: Option<AfterReceipt>,
 }
 
@@ -52,9 +51,11 @@ fn handle_timer(owner: &LocalTimerRoute, interrupt: Interrupt<'_>) {
         .load(Ordering::Acquire)
         .cast::<TimerRoute<'_, '_, '_>>();
     // Only the major processor enters here, while receive_timer exclusively
-    // transfers the fixture's two original owners to this handler.
+    // transfers the paired original owners to this handler.
     let route = unsafe { pointer.as_mut() }.expect("live timer route");
-    let receipt = unsafe { route.timer.accept_interrupt(route.receiver, interrupt) }.unwrap();
+    let receipt = unsafe { route.timer.accept_interrupt(interrupt) }
+        .unwrap()
+        .expect("original virtual timer expiry");
     if let Some(after) = route.after {
         after(receipt);
     }
@@ -62,16 +63,11 @@ fn handle_timer(owner: &LocalTimerRoute, interrupt: Interrupt<'_>) {
 }
 
 pub fn capture<R>(
-    receiver: &mut CpuInterface<'static>,
-    timer: &mut VirtualTimer<'_, '_, 'static>,
+    timer: &mut LocalTimer<'_, '_, 'static>,
     after: Option<AfterReceipt>,
     run: impl FnOnce(&AtomicBool) -> R,
 ) -> R {
-    let mut route = TimerRoute {
-        receiver,
-        timer,
-        after,
-    };
+    let mut route = TimerRoute { timer, after };
     let owner = TIMER_ROUTE.owner();
     assert!(
         owner
@@ -85,12 +81,8 @@ pub fn capture<R>(
     result
 }
 
-pub fn receive(
-    receiver: &mut CpuInterface<'static>,
-    timer: &mut VirtualTimer<'_, '_, 'static>,
-    until: u64,
-) {
-    capture(receiver, timer, None, |returned| wait(returned, until));
+pub fn receive(timer: &mut LocalTimer<'_, '_, 'static>, until: u64) {
+    capture(timer, None, |returned| wait(returned, until));
 }
 
 pub fn wait(returned: &AtomicBool, until: u64) {

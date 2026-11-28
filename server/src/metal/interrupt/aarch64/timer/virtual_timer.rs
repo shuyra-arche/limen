@@ -71,6 +71,34 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
         })
     }
 
+    pub(super) fn clock(&self) -> &Clock {
+        self.clock
+    }
+
+    /// Reopen the exact producer route only after its old comparison and
+    /// native reception are settled. Rechecking Ready does not reissue it.
+    pub(super) fn prepare(
+        &mut self,
+        receiver: &mut CpuInterface<'map>,
+    ) -> Result<(), ReceptionFailure> {
+        self.now().map_err(ReceptionFailure::Comparator)?;
+        if self.state != State::Idle || control() & ENABLE != 0 {
+            return Err(ReceptionFailure::Comparator(Failure::Busy));
+        }
+        receiver
+            .prepare_timer(self.ppi)
+            .map_err(ReceptionFailure::Receiver)
+    }
+
+    pub(super) fn verify_receiver(
+        &self,
+        receiver: &mut CpuInterface<'map>,
+    ) -> Result<(), ReceptionFailure> {
+        receiver
+            .check_timer(self.ppi)
+            .map_err(ReceptionFailure::Receiver)
+    }
+
     pub fn state(&self) -> State {
         self.state
     }

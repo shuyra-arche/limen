@@ -21,7 +21,7 @@ use crate::{
         chrono::treaty::{Deadline, LocalTiming, Meter, MeterReceipt, PreparedMeter},
         interrupt::{
             riscv64::internal::timer::{Failure, Timer},
-            treaty::AbsoluteTimer,
+            treaty::{AbsoluteTimer, ReminderProgress, StopTimer},
         },
         processor::treaty::{self, Context, Interrupt},
     },
@@ -489,8 +489,12 @@ impl Execution {
         if next.is_none() && !due && progress == DeadlineProgress::Armed {
             // There is no live Charge or Sign registration left to cover.
             // All publication of these local waits occurs on this processor.
-            unsafe { timer.clear() }?;
-            return Ok(DeadlineProgress::Idle);
+            return Ok(match unsafe { timer.settle_idle() }? {
+                ReminderProgress::Idle => DeadlineProgress::Idle,
+                ReminderProgress::Armed => DeadlineProgress::Armed,
+                ReminderProgress::AwaitInterrupt => DeadlineProgress::AwaitInterrupt,
+                ReminderProgress::Recheck => DeadlineProgress::Recheck,
+            });
         }
         Ok(progress)
     }

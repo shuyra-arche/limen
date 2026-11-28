@@ -87,6 +87,10 @@ fn virtual_interrupt_index(names: Option<&[u8]>, count: usize) -> Result<usize, 
 }
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]
+mod local;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+pub use local::LocalTimer;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
 mod virtual_timer;
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 pub use virtual_timer::{ReceptionFailure, VirtualTimer};

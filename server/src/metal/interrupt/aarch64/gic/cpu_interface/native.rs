@@ -233,6 +233,36 @@ impl<'map> CpuInterface<'map> {
             })
     }
 
+    /// Check delivery qualification for the original prepared timer input.
+    /// The caller keeps this PE's routing and priority controls unchanged.
+    pub(in crate::metal::interrupt::aarch64) fn prepare_timer(
+        &mut self,
+        ppi: &mut Ppi<'_, '_>,
+    ) -> Result<(), Failure> {
+        self.prepare_ppi(ppi)?;
+        self.check_timer(ppi)
+    }
+
+    pub(in crate::metal::interrupt::aarch64) fn check_timer(
+        &mut self,
+        ppi: &Ppi<'_, '_>,
+    ) -> Result<(), Failure> {
+        self.context()?;
+        if self.state != State::Empty {
+            return Err(Failure::Busy);
+        }
+        let priority = self.frame.ppi_priority(ppi).ok_or(Failure::Scope)?;
+        let (mask, running): (u64, u64);
+        unsafe {
+            asm!("mrs {}, ICC_PMR_EL1", "mrs {}, ICC_RPR_EL1",
+                out(reg) mask, out(reg) running, options(nostack, nomem));
+        }
+        if u64::from(priority) >= (mask & 0xff) || running & 0xff != 0xff {
+            return Err(Failure::Busy);
+        }
+        Ok(())
+    }
+
     fn context(&self) -> Result<(), Failure> {
         if !local(self.frame.affinity()) || mode() != Some(self.mode) {
             return Err(Failure::Scope);

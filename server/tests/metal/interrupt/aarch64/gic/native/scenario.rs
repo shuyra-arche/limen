@@ -41,7 +41,7 @@ use kernel::metal::{
             },
             sgi::Sgi,
         },
-        timer::{Failure as TimerFailure, GenericTimer, VirtualTimer},
+        timer::{Failure as TimerFailure, GenericTimer, LocalTimer, VirtualTimer},
     },
     memory::access::treaty::device::DeviceWindow,
     platform::{
@@ -519,6 +519,19 @@ fn check_virtual_timer(
     for delay in [Duration::from_secs(5), Duration::from_millis(10)] {
         receiver.prepare_ppi(&mut ppi).unwrap();
         let mut timer = unsafe { VirtualTimer::admit(timer, &counter, &mut ppi) }.unwrap();
+        if delay == Duration::from_millis(10) {
+            let mut bound = LocalTimer::bind(timer, &mut receiver)
+                .unwrap_or_else(|(_, _, reason)| panic!("original timer route: {reason:?}"));
+            timer_consumer::arm(clock, &mut bound, delay);
+            super::timer::install();
+            super::timer::receive(&mut bound, time_count() + clock.frequency().get() * 3);
+            assert!(bound.confirmed_deadline().unwrap().is_none());
+            assert!(bound.pending_effect().unwrap().is_none());
+            drop(bound);
+            assert_eq!(receiver.state(), State::Empty);
+            captured = true;
+            continue;
+        }
         if delay == Duration::from_secs(5) {
             let foreign = distinct_counter.clock().sample().unwrap();
             assert_eq!(
@@ -532,18 +545,6 @@ fn check_virtual_timer(
             timer_consumer::advance(clock, &mut timer, Duration::from_millis(10));
         }
         assert!(timer.stopped_ppi().is_none());
-        if delay == Duration::from_millis(10) {
-            super::timer::install();
-            super::timer::receive(
-                &mut receiver,
-                &mut timer,
-                time_count() + clock.frequency().get() * 3,
-            );
-            assert!(timer.stopped_ppi().is_none());
-            assert_eq!(receiver.state(), State::Empty);
-            captured = true;
-            continue;
-        }
         wait_for_claim(&mut receiver, role.intid as usize);
         timer_consumer::confirm_due(&timer);
         assert_eq!(timer.pending(), Ok(true));

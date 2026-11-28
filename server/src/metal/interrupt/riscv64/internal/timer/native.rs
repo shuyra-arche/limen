@@ -2,10 +2,15 @@ use super::{ClearStep, Clearing, Effect, Event, Failure, Prior, ProgramStep, Sta
 #[cfg(limen_firmware = "sbi")]
 use crate::metal::platform::firmware::treaty::sbi::TimerService;
 use crate::metal::{
-    chrono::{riscv64::counter::Counter, treaty::Deadline},
+    chrono::{
+        riscv64::counter::Counter,
+        treaty::{Clock, Deadline},
+    },
     interrupt::{
         riscv64::internal::supervisor::{Cause, Reception},
-        treaty::{AbsoluteTimer, TimerEffect, TimerReceipt, absolute::Sealed},
+        treaty::{
+            AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt, absolute::Sealed,
+        },
     },
     processor::{
         description::riscv64::{
@@ -66,10 +71,6 @@ pub struct Timer<'a> {
 }
 
 impl<'a> Timer<'a> {
-    pub(crate) fn clock(&self) -> &crate::metal::chrono::treaty::Clock {
-        self.counter.clock()
-    }
-
     /// # Safety
     /// The actual Hart grants stimecmp and time access to this supervisor
     /// and delegates STIP. The original comparison and wake obligations
@@ -171,39 +172,6 @@ impl<'a> Timer<'a> {
         self.drive()
     }
 
-    /// Record the due original comparison and stop its interrupt delivery.
-    /// An early or stale pending hint leaves the confirmed comparison live.
-    /// Ordinary execution settles the retained comparison via `stop_due`.
-    ///
-    /// # Safety
-    /// The caller can make ordinary progress on this owner after IRQ return.
-    /// Masking this line preserves any independent stop or wake obligations.
-    pub unsafe fn accept_interrupt<'frame>(
-        &mut self,
-        interrupt: Interrupt<'frame>,
-    ) -> Result<Option<TimerReceipt<'frame>>, Failure> {
-        if interrupt.cause() != Cause::Timer
-            || interrupt.processor().get() as u64 != self.local.hart()
-            || !self.local.enabled()
-        {
-            return Err(Failure::Context);
-        }
-        let target = self.state.deadline().ok_or(Failure::Busy)?;
-        let now = self
-            .counter
-            .clock()
-            .sample_on_interrupt(&interrupt)
-            .map(|sample| sample.count())
-            .ok_or(Failure::Context)?;
-        if now < target || !self.local.pending() {
-            return Ok(None);
-        }
-        self.state.advance(Event::Shut)?;
-        self.local.set(false);
-        self.state.advance(Event::Masked(!self.local.enabled()))?;
-        Ok(Some(unsafe { TimerReceipt::accepted(interrupt) }))
-    }
-
     fn drive(&mut self) -> Result<(), Failure> {
         loop {
             let event = match self.state {
@@ -240,6 +208,50 @@ impl<'a> Timer<'a> {
         }
         // The comparator write was confirmed. A retry only observes drain.
         Ok(false)
+    }
+}
+
+impl StopTimer for Timer<'_> {
+    fn clock(&self) -> &Clock {
+        self.counter.clock()
+    }
+
+    /// Record the due original comparison and stop its interrupt delivery.
+    /// An early or stale pending hint leaves the confirmed comparison live.
+    /// Ordinary execution settles the retained comparison via `stop_due`.
+    ///
+    /// # Safety
+    /// The caller can make ordinary progress on this owner after IRQ return.
+    /// Masking this line preserves any independent stop or wake obligations.
+    unsafe fn accept_interrupt<'frame>(
+        &mut self,
+        interrupt: Interrupt<'frame>,
+    ) -> Result<Option<TimerReceipt<'frame>>, Failure> {
+        if interrupt.cause() != Cause::Timer
+            || interrupt.processor().get() as u64 != self.local.hart()
+            || !self.local.enabled()
+        {
+            return Err(Failure::Context);
+        }
+        let target = self.state.deadline().ok_or(Failure::Busy)?;
+        let now = self
+            .counter
+            .clock()
+            .sample_on_interrupt(&interrupt)
+            .map(|sample| sample.count())
+            .ok_or(Failure::Context)?;
+        if now < target || !self.local.pending() {
+            return Ok(None);
+        }
+        self.state.advance(Event::Shut)?;
+        self.local.set(false);
+        self.state.advance(Event::Masked(!self.local.enabled()))?;
+        Ok(Some(unsafe { TimerReceipt::accepted(interrupt) }))
+    }
+
+    unsafe fn settle_idle(&mut self) -> Result<ReminderProgress, Failure> {
+        unsafe { self.clear()? };
+        Ok(ReminderProgress::Idle)
     }
 }
 

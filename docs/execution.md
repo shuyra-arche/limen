@@ -148,6 +148,23 @@ funded execution still require separately qualified comparator/receiver
 admission and bounded entry/stop profiles. The calibrated APIC reminder
 cannot by itself supply an absolute budget stop bound.
 
+## Stop-capable absolute comparators
+
+StopTimer extends the sealed actual AbsoluteTimer with the original Clock,
+live receipt reception and idle settlement. It does not certify an
+absolute stop bound. RV64 can close an idle business request by clearing
+its comparator. An Arm LocalTimer holds the original VirtualTimer and the
+exclusive CPU Interface borrow, prepares the exact quiet PPI on each new
+arm and completes the original claim before another arm. Rechecking an
+already Ready input does not repeat its enable write. Native group, enable,
+priority and running-priority qualification are checked before arm; a
+masked priority refuses programming. An earlier live Arm comparison is
+retained when no business obligation remains until its actual IRQ is
+received, not converted to a fictitious successful clear. Ordinary native
+execution fixtures and RV64 Fund use these same production contracts.
+This is the native reception prerequisite for common Fund admission; it
+does not qualify a new Arm or x86 funded execution profile.
+
 ## RV64 funded execution
 
 A trusted platform can attach a resident Fund to an isolated dispatcher.

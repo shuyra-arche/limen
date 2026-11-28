@@ -14,16 +14,10 @@ use kernel::{
         unit::{End, Lifecycle},
     },
     metal::{
-        chrono::aarch64::counter::VirtualCounter,
+        chrono::treaty::Clock,
         interrupt::{
-            aarch64::{
-                gic::{
-                    cpu_interface::CpuInterface, reception::State as Reception,
-                    redistributor::input::Ppi,
-                },
-                timer::{GenericTimer, State, VirtualTimer},
-            },
-            treaty::{AbsoluteTimer, TimerReceipt},
+            aarch64::timer::LocalTimer,
+            treaty::{AbsoluteTimer, ReminderProgress, StopTimer, TimerReceipt},
         },
         platform::boot::treaty::write,
     },
@@ -45,27 +39,22 @@ static mut EXECUTION: Option<&'static Execution> = None;
 
 pub(super) fn check(
     execution: &'static Execution,
-    counter: &VirtualCounter<'static>,
-    description: GenericTimer<'static>,
-    receiver: &mut CpuInterface<'static>,
-    ppi: &mut Ppi<'static, 'static>,
+    clock: &Clock,
+    timer: &mut LocalTimer<'_, '_, 'static>,
 ) {
     unsafe { (&raw mut EXECUTION).write(Some(execution)) };
-    let clock = counter.clock();
     let mut previous = None;
     for mode in [OUTSIDE, STALE, STOP, OUTSIDE] {
         MODE.store(mode, Relaxed);
         let unit = unsafe { execution.create(work) }.unwrap();
         let admission = execution.submit(unit).unwrap();
-        receiver.prepare_ppi(ppi).unwrap();
-        let mut timer = unsafe { VirtualTimer::admit(description, counter, ppi) }.unwrap();
         let start = clock.sample().unwrap();
         LIMIT.store(start.count() + clock.frequency().get(), Relaxed);
         timer
             .arm_at(start.after(Duration::from_millis(20)).unwrap())
             .unwrap();
         let before = ordinary_state();
-        let leave = reception::capture(receiver, &mut timer, Some(after_receipt), |captured| {
+        let leave = reception::capture(timer, Some(after_receipt), |captured| {
             CAPTURED.store(captured.as_ptr(), Relaxed);
             execution.enter().unwrap().unwrap()
         });
@@ -76,9 +65,9 @@ pub(super) fn check(
         assert_eq!(leave.admission(), admission);
         assert_eq!(execution.pending_leave(), Ok(Some(leave)));
         assert_eq!(execution.enter(), Err(Error::Busy));
-        assert_eq!(timer.state(), State::Idle);
-        assert!(timer.stopped_ppi().is_none());
-        assert_eq!(receiver.state(), Reception::Empty);
+        assert!(timer.confirmed_deadline().unwrap().is_none());
+        assert!(timer.pending_effect().unwrap().is_none());
+        assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
         if let Some(previous) = previous {
             assert_ne!(leave, previous);
             assert_eq!(execution.vacate(previous), Err(Error::Gone));
@@ -109,7 +98,7 @@ pub(super) fn check(
     }
     assert_eq!(execution.enter(), Ok(None));
     write("PASS arm-native-stop outside=2 stale=1 cancelled=1 vacate=4 reused=1\n");
-    check_recovery(execution, counter, description, receiver, ppi);
+    check_recovery(execution, clock, timer);
 }
 
 #[inline(never)]
@@ -226,27 +215,27 @@ fn recovery_span() -> core::ops::Range<usize> {
 
 fn check_recovery(
     execution: &'static Execution,
-    counter: &VirtualCounter<'static>,
-    description: GenericTimer<'static>,
-    receiver: &mut CpuInterface<'static>,
-    ppi: &mut Ppi<'static, 'static>,
+    clock: &Clock,
+    timer: &mut LocalTimer<'_, '_, 'static>,
 ) {
     MODE.store(STOP, Relaxed);
     let unit = unsafe { execution.create(recoverable_work) }.unwrap();
     let admission = execution.submit(unit).unwrap();
-    let clock = counter.clock();
     LIMIT.store(
         clock.sample().unwrap().count() + 5 * clock.frequency().get(),
         Relaxed,
     );
     let mut previous = None;
     for stage in 0..3 {
-        receiver.prepare_ppi(ppi).unwrap();
-        let mut timer = unsafe { VirtualTimer::admit(description, counter, ppi) }.unwrap();
         let start = clock.sample().unwrap();
         timer
             .arm_at(start.after(Duration::from_millis(120)).unwrap())
             .unwrap();
+        assert!(matches!(
+            unsafe { timer.settle_idle() },
+            Ok(ReminderProgress::Armed | ReminderProgress::AwaitInterrupt)
+        ));
+        assert!(timer.confirmed_deadline().unwrap().is_some());
         if let Some(prior) = previous {
             // A retained frame cannot be entered by the ordinary ABI path,
             // or by a newly supplied interval excluding its actual PC.
@@ -267,7 +256,7 @@ fn check_recovery(
         } else {
             None
         };
-        let leave = reception::capture(receiver, &mut timer, after, |returned| {
+        let leave = reception::capture(timer, after, |returned| {
             let leave = unsafe { execution.enter_recoverable(recovery_span()) }
                 .unwrap()
                 .unwrap();
@@ -284,9 +273,9 @@ fn check_recovery(
         assert_eq!(execution.pending_leave(), Ok(Some(leave)));
         assert_eq!(ENTRIES.load(Relaxed), 1);
         assert_eq!(STAGES.load(Relaxed), stage);
-        assert_eq!(timer.state(), State::Idle);
-        assert!(timer.stopped_ppi().is_none());
-        assert_eq!(receiver.state(), Reception::Empty);
+        assert!(timer.confirmed_deadline().unwrap().is_none());
+        assert!(timer.pending_effect().unwrap().is_none());
+        assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
         if let Some(prior) = previous {
             assert_ne!(prior, leave);
             assert_eq!(execution.vacate(prior), Err(Error::Gone));

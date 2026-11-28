@@ -13,14 +13,17 @@ use kernel::{
     entry::boot::Boot,
     metal::{
         chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
-        interrupt::aarch64::{
-            gic::{
-                GicV3,
-                cpu_interface::CpuInterface,
-                reception::State as Reception,
-                redistributor::{Redistributor, Slot, input::description::PrivateInterrupts},
+        interrupt::{
+            aarch64::{
+                gic::{
+                    GicV3,
+                    cpu_interface::CpuInterface,
+                    reception::{Failure as GicFailure, State as Reception},
+                    redistributor::{Redistributor, Slot, input::description::PrivateInterrupts},
+                },
+                timer::{GenericTimer, LocalTimer, ReceptionFailure, VirtualTimer},
             },
-            timer::{GenericTimer, State, VirtualTimer},
+            treaty::{AbsoluteTimer, ReminderProgress, StopTimer},
         },
         memory::access::treaty::device::DeviceWindow,
         platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
@@ -149,13 +152,31 @@ fn schedule(initial: &'static Initial) -> ! {
     let late = park(execution, wait_late);
     execution.vacate(late.leave).unwrap();
     receiver.prepare_ppi(&mut ppi).unwrap();
-    let mut timer = unsafe { VirtualTimer::admit(description, counter, &mut ppi) }.unwrap();
+    let comparator = unsafe { VirtualTimer::admit(description, counter, &mut ppi) }.unwrap();
+    let mut timer = LocalTimer::bind(comparator, &mut receiver)
+        .unwrap_or_else(|(_, _, error)| panic!("original timer route: {error:?}"));
+    assert!(core::ptr::eq(timer.clock(), counter.clock()));
+    // The actual prepared PPI remains the original input when priority
+    // masks its delivery. Do not program the comparator on that refusal.
+    let target = counter
+        .clock()
+        .sample()
+        .unwrap()
+        .after(Duration::from_secs(2))
+        .unwrap();
+    unsafe { asm!("msr ICC_PMR_EL1, {}", "isb", in(reg) 0x10u64, options(nostack)) };
+    assert_eq!(
+        timer.arm_at(target),
+        Err(ReceptionFailure::Receiver(GicFailure::Busy))
+    );
+    assert!(timer.confirmed_deadline().unwrap().is_none());
+    unsafe { asm!("msr ICC_PMR_EL1, {}", "isb", in(reg) 0x80u64, options(nostack)) };
     assert_eq!(
         service(execution, sign, &mut timer),
         DeadlineProgress::Armed
     );
     let later = comparison();
-    assert_eq!(timer.state(), State::Armed(later));
+    assert!(timer.confirmed_deadline().unwrap().is_some());
 
     let early = park(execution, wait_early);
     assert_eq!(
@@ -164,7 +185,7 @@ fn schedule(initial: &'static Initial) -> ! {
     );
     let earlier = comparison();
     assert!(earlier < later);
-    assert_eq!(timer.state(), State::Armed(earlier));
+    assert!(timer.confirmed_deadline().unwrap().is_some());
     wait_for_ppi(&timer);
     assert_eq!(
         service(execution, sign, &mut timer),
@@ -172,10 +193,9 @@ fn schedule(initial: &'static Initial) -> ! {
     );
     assert_eq!(timer.pending(), Ok(true));
     assert_eq!(execution.pending_leave(), Ok(Some(early.leave)));
-    reception::receive(&mut receiver, &mut timer, later);
-    assert_eq!(timer.state(), State::Idle);
-    assert!(timer.stopped_ppi().is_none());
-    assert_eq!(receiver.state(), Reception::Empty);
+    reception::receive(&mut timer, later);
+    assert!(timer.confirmed_deadline().unwrap().is_none());
+    assert!(timer.pending_effect().unwrap().is_none());
     assert_eq!(
         service(execution, sign, &mut timer),
         DeadlineProgress::Recheck
@@ -185,11 +205,8 @@ fn schedule(initial: &'static Initial) -> ! {
         .vacate(early.leave)
         .expect("exact early machine leave");
 
-    // The completed PPI has returned to the original receiver. Reopen that
-    // exact route and admit the disabled comparator before programming again.
-    drop(timer);
-    receiver.prepare_ppi(&mut ppi).unwrap();
-    let mut timer = unsafe { VirtualTimer::admit(description, counter, &mut ppi) }.unwrap();
+    // The same resident owner reopens its exact completed PPI while
+    // arming the later wait. No destruction or re-admission is required.
     assert_eq!(
         service(execution, sign, &mut timer),
         DeadlineProgress::Armed
@@ -204,19 +221,17 @@ fn schedule(initial: &'static Initial) -> ! {
         DeadlineProgress::AwaitInterrupt
     );
     assert_eq!(timer.pending(), Ok(true));
-    reception::receive(
-        &mut receiver,
-        &mut timer,
-        later + counter.clock().frequency().get(),
-    );
+    reception::receive(&mut timer, later + counter.clock().frequency().get());
     assert_eq!(service(execution, sign, &mut timer), DeadlineProgress::Idle);
-    assert_eq!(timer.state(), State::Idle);
-    assert_eq!(receiver.state(), Reception::Empty);
+    assert!(timer.confirmed_deadline().unwrap().is_none());
+    assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
     finish(execution, late, LATE_END);
     assert_eq!(execution.enter(), Ok(None));
 
+    native_stop::check(execution, counter.clock(), &mut timer);
+    assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
     drop(timer);
-    native_stop::check(execution, counter, description, &mut receiver, &mut ppi);
+    assert_eq!(receiver.state(), Reception::Empty);
 
     let mut frame = receiver
         .release()
@@ -236,7 +251,7 @@ fn schedule(initial: &'static Initial) -> ! {
     panic!("original timer PPI still in use");
 }
 
-fn wait_for_ppi(timer: &VirtualTimer<'_, '_, '_>) {
+fn wait_for_ppi(timer: &LocalTimer<'_, '_, '_>) {
     // The source remains enabled and physical reception masked across WFI.
     // A pending level wakes WFI without consuming the original IAR claim.
     assert_eq!(timer.pending(), Ok(false));
@@ -257,7 +272,7 @@ fn comparison() -> u64 {
 fn service(
     execution: &Execution,
     sign: &Sign<'_, 2>,
-    timer: &mut VirtualTimer<'_, '_, '_>,
+    timer: &mut LocalTimer<'_, '_, '_>,
 ) -> DeadlineProgress {
     unsafe { execution.service_deadlines(sign, timer, NonZeroUsize::MIN) }.unwrap()
 }
