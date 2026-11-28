@@ -10,6 +10,9 @@ use super::{
 };
 use crate::metal::memory::allocator::treaty::{InitialAccess, RamPurpose};
 
+#[cfg(any(limen_cooperative, test))]
+use super::{MaintenanceId, maintenance::PreparedInitialMaintenance};
+
 /// The original allocation with its complete private mapping cleared. The
 /// actual bytes are initialized outside all ordinary Turns.
 #[must_use]
@@ -134,8 +137,6 @@ impl<'held> PreparedInitialCell<'held> {
         cleared: ClearedCell,
         admission: Admission,
     ) -> (Cell, CellPermit) {
-        assert_eq!(cleared.0.id(), self.allocation);
-        assert_eq!(cleared.physical(), self.physical);
         self.slot.publish_preflighted(
             held,
             self.id(),
@@ -145,7 +146,13 @@ impl<'held> PreparedInitialCell<'held> {
         )
     }
 
+    fn assert_material(&self, cleared: &ClearedCell) {
+        assert_eq!(cleared.0.id(), self.allocation);
+        assert_eq!(cleared.physical(), self.physical);
+    }
+
     fn publish_open(self, held: &mut TurnAccess<'held>, cleared: ClearedCell) -> CellId {
+        self.assert_material(&cleared);
         let (cell, permit) = self.publish_material(held, cleared, Admission::Open);
         let original = cell.0;
         self.publish_construction(
@@ -157,6 +164,35 @@ impl<'held> PreparedInitialCell<'held> {
             },
         );
         original.id()
+    }
+
+    /// Publish the physical half of the exact Recoverable Candidate commit.
+    /// The owning Flat must already have checked its candidate placement and
+    /// independent withdrawal, and must take this disposition in this Turn.
+    /// The first direct byte holding is recorded but ordinary Cell admission
+    /// starts closed at the initial synchronized maintenance boundary.
+    #[cfg(any(limen_cooperative, test))]
+    pub(in crate::basis) fn publish_candidate(
+        self,
+        held: &mut TurnAccess<'held>,
+        cleared: ClearedCell,
+        prepared: PreparedInitialMaintenance<'held>,
+    ) -> (Cell, MaintenanceId) {
+        self.assert_material(&cleared);
+        let id = prepared.id();
+        assert_eq!(id.cell, self.id());
+        let maintenance = prepared.commit(held);
+        let (cell, permit) =
+            self.publish_material(held, cleared, Admission::Maintaining(maintenance));
+        self.publish_construction(
+            held,
+            Construction {
+                cell: cell.0,
+                disposition: None,
+                holding: Pend::held(permit),
+            },
+        );
+        (cell, id)
     }
 
     fn publish_construction(&self, held: &mut TurnAccess<'held>, value: Construction) {
