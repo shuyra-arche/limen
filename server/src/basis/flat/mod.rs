@@ -1009,6 +1009,31 @@ impl Flat {
         })
     }
 
+    /// Bind an actual grouped holder to this Flat's retained founding issue.
+    /// Preparing or accepting bytes still checks the exact round and window
+    /// under the joint Turn. An observer cannot obtain this actuator.
+    pub fn recovery_maintenance_control(
+        &self,
+        holder: RecoveryHolding,
+        mode: TurnMode,
+    ) -> Result<MaintenanceControl, Error> {
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.slot.state).expect("original Flat");
+        holder.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            let issue = self.recovery_issue_locked(held)?;
+            let permit = holder.resolve(held, issue, self.id)?;
+            if !matches!(
+                permit.role(),
+                RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain
+            ) {
+                return Err(Error::Scope);
+            }
+            Ok(MaintenanceControl::recovery(holder, issue))
+        })?
+    }
+
     fn check_maintenance_access_locked(
         &self,
         held: &mut TurnAccess<'_>,
