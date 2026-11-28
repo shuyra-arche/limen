@@ -63,6 +63,12 @@ struct Initial {
 pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     uefi_fixture::check_handoff(&boot, None);
     let description = TscDescription::describe().expect("actual CPUID TSC description");
+    writeln!(
+        boot_diagnostic::console().expect("native diagnostic console"),
+        "TSC description: {description:?}; deadline={}",
+        core::arch::x86_64::__cpuid(1).ecx & (1 << 24) != 0
+    )
+    .unwrap();
     let tsc = unsafe { Tsc::admit(description) }.expect("qualified invariant TSC and frequency");
     unsafe { (&mut *(&raw mut TSC)).write(tsc) };
 
@@ -132,6 +138,7 @@ fn schedule(initial: &'static Initial) -> ! {
             span: (&raw const limen_test_x86_fund_begin).addr()
                 ..(&raw const limen_test_x86_fund_end).addr(),
             work,
+            rate_error_hertz: tsc.clock().frequency().get().div_ceil(100),
             wait_receipt,
             marker: "PASS x86-fund-stop budget-stop=1 resumed=1 charges=2 idle-receipt=1\n",
             complete: initial.complete,
@@ -142,19 +149,28 @@ fn schedule(initial: &'static Initial) -> ! {
 /// Reject grossly inconsistent virtual CPUID frequency data before a Fund
 /// is admitted. This observed cross-check is not a physical timing bound.
 fn check_rate(clock: &Clock, reference: &Clock) {
-    let start = reference.sample().unwrap();
+    let first_before = reference.sample().unwrap();
     let first = clock.sample().unwrap();
+    let first_after = reference.sample().unwrap();
     for _ in 0..2_000_000 {
-        let elapsed = reference.sample().unwrap().elapsed_since(start).unwrap();
-        if elapsed >= Duration::from_millis(100) {
-            let observed = clock.sample().unwrap().elapsed_since(first).unwrap();
-            assert!(observed >= elapsed / 2 && observed <= elapsed * 2);
+        let last_before = reference.sample().unwrap();
+        let lower = last_before.elapsed_since(first_after).unwrap();
+        if lower >= Duration::from_millis(100) {
+            let last = clock.sample().unwrap();
+            let last_after = reference.sample().unwrap();
+            let upper = last_after.elapsed_since(first_before).unwrap();
+            let observed = last.elapsed_since(first).unwrap();
+            assert!(upper - lower <= Duration::from_millis(10));
+            // This is an observation against HPET, not a certificate of
+            // future continuity or an elapsed/charged stop bound.
+            assert!(observed >= lower * 99 / 100 && observed <= upper * 101 / 100);
             let mut console = boot_diagnostic::console().expect("native diagnostic console");
             writeln!(
                 console,
-                "PASS x86-tsc-rate nominal-hz={} hpet-ns={} tsc-ns={}",
+                "PASS x86-tsc-rate nominal-hz={} hpet-lower-ns={} hpet-upper-ns={} tsc-ns={}",
                 clock.frequency(),
-                elapsed.as_nanos(),
+                lower.as_nanos(),
+                upper.as_nanos(),
                 observed.as_nanos()
             )
             .unwrap();

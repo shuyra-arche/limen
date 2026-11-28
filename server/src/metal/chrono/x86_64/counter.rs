@@ -15,7 +15,8 @@ pub struct Tsc {
 }
 
 impl Tsc {
-    /// Admit a TSC whose nominal rate is established by CPUID.15H.
+    /// Admit a TSC with an architectural CPUID.15H rate or a qualified
+    /// KVM CPUID timing description. The nominal rate is not a timing bound.
     ///
     /// # Safety
     /// The current execution privilege must permit TSC access. The

@@ -1,4 +1,4 @@
-//! Exact TSC frequency from architectural description facts.
+//! Nominal TSC frequency from architectural or qualified KVM description facts.
 
 use core::num::NonZeroU64;
 
@@ -16,6 +16,29 @@ pub fn frequency(denominator: u32, numerator: u32, crystal_hertz: u32) -> Option
         return None;
     }
     NonZeroU64::new(scaled / denominator)
+}
+
+// KVM's explicitly advertised timing leaf has kHz units. A different
+// hypervisor's maximum leaf does not grant this protocol.
+#[cfg(any(test, all(limen_target, target_arch = "x86_64")))]
+fn kvm_timing_leaf(hypervisor: bool, maximum: u32, signature: [u32; 3]) -> bool {
+    hypervisor
+        && maximum >= 0x4000_0010
+        && maximum < 0x4000_0100
+        && signature
+            == [
+                u32::from_le_bytes(*b"KVMK"),
+                u32::from_le_bytes(*b"VMKV"),
+                u32::from_le_bytes(*b"M\0\0\0"),
+            ]
+}
+
+#[cfg(any(test, all(limen_target, target_arch = "x86_64")))]
+fn kvm_frequency([tsc_khz, _, reserved_ecx, reserved_edx]: [u32; 4]) -> Option<NonZeroU64> {
+    if reserved_ecx != 0 || reserved_edx != 0 {
+        return None;
+    }
+    NonZeroU64::new(u64::from(tsc_khz) * 1000)
 }
 
 /// Admission failures retain the distinct native facts that could not
@@ -37,6 +60,7 @@ pub struct TscDescription {
     present: bool,
     invariant: bool,
     ratio: Option<[u32; 3]>,
+    kvm_timing: Option<[u32; 4]>,
 }
 
 #[cfg(all(limen_target, target_arch = "x86_64"))]
@@ -47,12 +71,28 @@ impl TscDescription {
         let processor = try_current_processor().ok_or(Failure::Context)?;
         let basic = __cpuid(0).eax;
         let extended = __cpuid(0x8000_0000).eax;
-        let present = basic >= 1 && __cpuid(1).edx & (1 << 4) != 0;
+        let features = (basic >= 1).then(|| __cpuid(1));
+        let present = features.is_some_and(|leaf| leaf.edx & (1 << 4) != 0);
         let invariant = extended >= 0x8000_0007 && __cpuid(0x8000_0007).edx & (1 << 8) != 0;
         let ratio = (basic >= 0x15).then(|| {
             let rate = __cpuid(0x15);
             [rate.eax, rate.ebx, rate.ecx]
         });
+        let kvm_timing = if features.is_some_and(|leaf| leaf.ecx & (1 << 31) != 0) {
+            let signature = __cpuid(0x4000_0000);
+            if kvm_timing_leaf(
+                true,
+                signature.eax,
+                [signature.ebx, signature.ecx, signature.edx],
+            ) {
+                let rate = __cpuid(0x4000_0010);
+                Some([rate.eax, rate.ebx, rate.ecx, rate.edx])
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         if try_current_processor() != Some(processor) {
             return Err(Failure::Context);
         }
@@ -61,6 +101,7 @@ impl TscDescription {
             present,
             invariant,
             ratio,
+            kvm_timing,
         })
     }
 }
@@ -74,8 +115,29 @@ impl TscDescription {
         if !self.invariant {
             return Err(Failure::VariableRate);
         }
-        let [denominator, numerator, crystal] = self.ratio.ok_or(Failure::Frequency)?;
-        frequency(denominator, numerator, crystal).ok_or(Failure::Frequency)
+        let architectural = match self.ratio {
+            // A zero component means the complete architectural rate is
+            // not reported. A complete but unrepresentable ratio is an error.
+            Some([denominator, numerator, crystal])
+                if denominator != 0 && numerator != 0 && crystal != 0 =>
+            {
+                Some(frequency(denominator, numerator, crystal).ok_or(Failure::Frequency)?)
+            }
+            _ => None,
+        };
+        let virtual_rate = match self.kvm_timing {
+            None | Some([0, 0, 0, 0]) => None,
+            Some(timing) => Some(kvm_frequency(timing).ok_or(Failure::Frequency)?),
+        };
+        match (architectural, virtual_rate) {
+            // Do not silently select between contradictory descriptions.
+            // The virtual leaf represents nominal whole kHz, not a bound.
+            (Some(exact), Some(reported)) if exact.get().abs_diff(reported.get()) < 1000 => {
+                Ok(exact)
+            }
+            (Some(_), Some(_)) | (None, None) => Err(Failure::Frequency),
+            (Some(rate), None) | (None, Some(rate)) => Ok(rate),
+        }
     }
 }
 

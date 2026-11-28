@@ -2,7 +2,7 @@
 
 use core::{
     mem::MaybeUninit,
-    num::NonZeroUsize,
+    num::{NonZeroU64, NonZeroUsize},
     ops::Range,
     sync::atomic::{AtomicU8, AtomicU64, Ordering},
     time::Duration,
@@ -54,6 +54,8 @@ pub(super) fn interrupt(_: &(), capture: Interrupt<'_>) {
 pub(super) struct Scenario {
     pub(super) span: Range<usize>,
     pub(super) work: fn(&mut Current) -> u64,
+    // Fixture-only assumption; the backend's nominal rate is not a proof.
+    pub(super) rate_error_hertz: u64,
     pub(super) wait_receipt: unsafe fn(*const u8, u64),
     pub(super) marker: &'static str,
     pub(super) complete: fn() -> !,
@@ -77,8 +79,14 @@ pub(super) fn run(
         LocalTiming::admit(
             clock,
             TimingBounds {
-                minimum_hertz: frequency,
-                maximum_hertz: frequency,
+                minimum_hertz: NonZeroU64::new(
+                    frequency.get().checked_sub(scenario.rate_error_hertz).unwrap(),
+                )
+                .unwrap(),
+                maximum_hertz: NonZeroU64::new(
+                    frequency.get().checked_add(scenario.rate_error_hertz).unwrap(),
+                )
+                .unwrap(),
                 count_error: 1,
                 valid: 0..=limit,
             },

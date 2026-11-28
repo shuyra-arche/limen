@@ -68,6 +68,7 @@ fn schedule(
             span: (&raw const limen_test_arm_fund_begin).addr()
                 ..(&raw const limen_test_arm_fund_end).addr(),
             work,
+            rate_error_hertz: 0,
             wait_receipt,
             marker: "PASS arm-fund-stop budget-stop=1 resumed=1 charges=2 idle-receipt=1\n",
             complete,

@@ -95,7 +95,10 @@ impl Machine {
             (_, Acceleration::Tcg) => ("tcg", cpu),
             ("x86_64", Acceleration::Kvm) => {
                 board.push_str(",kernel-irqchip=on");
-                ("kvm", Some("host,migratable=off,x2apic=off,xsave=off"))
+                (
+                    "kvm",
+                    Some("host,migratable=off,x2apic=off,xsave=off,vmware-cpuid-freq=on"),
+                )
             }
             _ => return Err("unsupported acceleration for this machine".into()),
         };

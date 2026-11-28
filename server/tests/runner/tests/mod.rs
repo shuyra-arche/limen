@@ -260,7 +260,7 @@ fn accelerated_x86_profile_never_falls_back_to_emulation() {
     assert_eq!(accelerated.accelerator, "kvm");
     assert_eq!(
         accelerated.cpu,
-        Some("host,migratable=off,x2apic=off,xsave=off")
+        Some("host,migratable=off,x2apic=off,xsave=off,vmware-cpuid-freq=on")
     );
     assert_eq!(accelerated.board, "q35,kernel-irqchip=on");
     let ordinary = Platform {

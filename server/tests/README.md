@@ -164,9 +164,12 @@ The x86_64 `fund-stop` image requires the `hardware` feature. It selects
 Q35 with KVM, the host CPU model with migration masking disabled, x2APIC
 and XSAVE disabled for the existing xAPIC and base x87/SSE execution
 profile, and the in-kernel IRQ chip. It never falls back to TCG.
-The guest must independently admit the actual invariant TSC and its
-CPUID.15H frequency, observe TSC-deadline capability, and check the nominal
-rate against the original HPET before entering the common Fund acceptance.
+The KVM CPU profile requests the hypervisor's actual timing leaf
+(`vmware-cpuid-freq=on`), not a fabricated frequency. The guest must
+independently admit the actual invariant TSC and its architectural or
+KVM-reported nominal frequency, observe TSC-deadline capability, and
+cross-check the nominal rate against the original HPET before entering
+the common Fund acceptance.
 Missing or inconsistent hardware facts fail the selected run. The normal
 TCG guests still verify the unsupported capability and relative reminder.
 Target CI compiles the optional profiles in Debug and Release but does not

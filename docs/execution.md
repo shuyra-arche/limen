@@ -167,7 +167,11 @@ receive path at covered entry. The resident StopSource preserves its
 original typed native failures while a Fund borrows the sealed operation
 without propagating a native type through Basis. RV64 and Arm supply real
 absolute stop sources. An x86_64 DeadlineTimer uses the original admitted
-TSC and local APIC deadline MSR. Entry coverage checks the confirmed live
+TSC and local APIC deadline MSR. The TSC nominal frequency can come from
+the complete architectural ratio or the actual KVM timing leaf in kHz,
+qualified by its hypervisor signature and the original invariant TSC.
+Conflicting descriptions are rejected; neither source certifies a
+physical timing envelope. Entry coverage checks the confirmed live
 absolute value, LVT, local vector and native priority; an actual expiry,
 original reception and confirmed EOI with no remaining vector supply the
 stop receipt. The comparison automatically disarms, and earlier outstanding
