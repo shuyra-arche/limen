@@ -14,8 +14,8 @@ use crate::{
         pend::RootHolding,
     },
     metal::memory::{
-        access::treaty::ram::RetainedRange,
-        allocator::treaty::{Allocation, ConversionInput, Retired},
+        access::treaty::ram::{RetainedRange, RetainedSnapshot},
+        allocator::treaty::{Allocation, ConversionInput, MAX_CONVERSION_PARTS, Retired},
     },
 };
 
@@ -84,25 +84,58 @@ pub(in crate::basis) fn check_split(
     Ok([allocation.conversion_input()])
 }
 
-pub(in crate::basis) fn check_merge(
+pub(in crate::basis) fn check_split_many<const OUT: usize>(
     held: &mut TurnAccess<'_>,
-    [(left, left_source), (right, right_source)]: [(CellRef, ConversionSource); 2],
-    output: PhysicalRange,
-) -> Result<[ConversionInput; 2], Error> {
-    left.check_conversion(held, left_source)?;
-    right.check_conversion(held, right_source)?;
-    let (left_state, right_state) = held
-        .access_pair(&left.slot.0, &right.slot.0)
-        .ok_or(Error::Scope)?;
-    let (left_allocation, left_range) = retained(left_state, left)?;
-    let (right_allocation, right_range) = retained(right_state, right)?;
-    if left_range.merged_range(right_range) != Some(output) {
+    (original, source): (CellRef, ConversionSource),
+    expected_outputs: [PhysicalRange; OUT],
+) -> Result<[ConversionInput; 1], Error> {
+    if !(2..=MAX_CONVERSION_PARTS).contains(&OUT) {
         return Err(Error::Scope);
     }
-    Ok([
-        left_allocation.conversion_input(),
-        right_allocation.conversion_input(),
-    ])
+    original.check_conversion(held, source)?;
+    let state = held.access(&original.slot.0).expect("original Cell");
+    let (allocation, storage) = retained(state, original)?;
+    if !storage.partitions(&expected_outputs) {
+        return Err(Error::Scope);
+    }
+    Ok([allocation.conversion_input()])
+}
+
+pub(in crate::basis) fn check_merge(
+    held: &mut TurnAccess<'_>,
+    originals: [(CellRef, ConversionSource); 2],
+    output: PhysicalRange,
+) -> Result<[ConversionInput; 2], Error> {
+    check_merge_many(held, originals, output)
+}
+
+pub(in crate::basis) fn check_merge_many<const IN: usize>(
+    held: &mut TurnAccess<'_>,
+    originals: [(CellRef, ConversionSource); IN],
+    expected_output: PhysicalRange,
+) -> Result<[ConversionInput; IN], Error> {
+    if !(2..=MAX_CONVERSION_PARTS).contains(&IN) {
+        return Err(Error::Scope);
+    }
+    let mut inputs = [None; IN];
+    let mut extent: Option<RetainedSnapshot> = None;
+    for (input, (original, source)) in inputs.iter_mut().zip(originals) {
+        original.check_conversion(held, source)?;
+        let state = held.access(&original.slot.0).expect("original Cell");
+        let (allocation, storage) = retained(state, original)?;
+        let part = storage.snapshot();
+        // The same Turn protects both the prior snapshot and this input.
+        // Strict endpoint ordering also rejects duplicate Cell extents.
+        extent = Some(match extent {
+            Some(prefix) => prefix.append(part).ok_or(Error::Scope)?,
+            None => part,
+        });
+        *input = Some(allocation.conversion_input());
+    }
+    if extent.map(RetainedSnapshot::physical) != Some(expected_output) {
+        return Err(Error::Scope);
+    }
+    Ok(inputs.map(|input| input.expect("each original conversion input was checked")))
 }
 
 fn take_material(
@@ -142,6 +175,25 @@ pub(in crate::basis) unsafe fn split_material(
     ([allocation], [left, right])
 }
 
+/// Consume the old Cell and retain each of the exact preflighted outputs.
+///
+/// # Safety
+/// Successful split and allocator preflight for these exact outputs must
+/// still be protected by the same joint Turn, through publication of every
+/// converted allocation and retained extent.
+pub(in crate::basis) unsafe fn split_material_many<const OUT: usize>(
+    held: &mut TurnAccess<'_>,
+    original: (Cell, ConversionSource),
+    expected_outputs: [PhysicalRange; OUT],
+) -> ([Retired; 1], [RetainedRange<'static>; OUT]) {
+    assert!((2..=MAX_CONVERSION_PARTS).contains(&OUT));
+    let (allocation, storage) = take_material(held, original);
+    let outputs = storage
+        .split_many(expected_outputs)
+        .unwrap_or_else(|_| unreachable!("preflighted retained partition"));
+    ([allocation], outputs)
+}
+
 /// Consume both exact old Cells and record Converted at each original request.
 ///
 /// # Safety
@@ -150,14 +202,36 @@ pub(in crate::basis) unsafe fn split_material(
 /// new disposition in this Turn without further fallible steps.
 pub(in crate::basis) unsafe fn merge_material(
     held: &mut TurnAccess<'_>,
-    [left, right]: [(Cell, ConversionSource); 2],
+    originals: [(Cell, ConversionSource); 2],
 ) -> ([Retired; 2], [RetainedRange<'static>; 1]) {
-    let (left_allocation, left_storage) = take_material(held, left);
-    let (right_allocation, right_storage) = take_material(held, right);
-    let storage = left_storage
-        .merge(right_storage)
-        .unwrap_or_else(|_| unreachable!("preflighted retained merge"));
-    ([left_allocation, right_allocation], [storage])
+    unsafe { merge_material_many(held, originals) }
+}
+
+/// Consume the old Cells and retain their one ordered, checked union.
+///
+/// # Safety
+/// The same joint Turn must still protect the exact ordered originals and
+/// successful allocator preflight through publication of the converted
+/// allocation and retained extent.
+pub(in crate::basis) unsafe fn merge_material_many<const IN: usize>(
+    held: &mut TurnAccess<'_>,
+    originals: [(Cell, ConversionSource); IN],
+) -> ([Retired; IN], [RetainedRange<'static>; 1]) {
+    assert!((2..=MAX_CONVERSION_PARTS).contains(&IN));
+    let mut originals = originals.into_iter();
+    let mut storage: Option<RetainedRange<'static>> = None;
+    let retired = core::array::from_fn(|_| {
+        let original = originals.next().expect("one preflighted input per slot");
+        let (allocation, part) = take_material(held, original);
+        storage = Some(match storage.take() {
+            Some(prefix) => prefix
+                .merge(part)
+                .unwrap_or_else(|_| unreachable!("preflighted retained union")),
+            None => part,
+        });
+        allocation
+    });
+    (retired, [storage.expect("preflighted retained inputs")])
 }
 
 /// The next identity of one distinct prepaid Cell output slot. It is usable

@@ -1,6 +1,6 @@
 use core::mem::MaybeUninit;
 
-use limen_treaty::model::{ByteLength, ByteOffset, ByteRange, PhysicalAddress};
+use limen_treaty::model::{ByteLength, ByteOffset, ByteRange, PhysicalAddress, PhysicalRange};
 
 use super::{Error, MappedRange, RetainedRange};
 
@@ -65,4 +65,42 @@ fn independently_retained_adjacent_borrows_do_not_regroup() {
     assert_eq!(error, Error::Range);
     assert_eq!(unsafe { left.into_exclusive() }.length(), 5);
     assert_eq!(unsafe { right.into_exclusive() }.length(), 7);
+}
+
+#[test]
+fn multiway_retention_requires_an_exact_ordered_partition() {
+    let mut bytes = [MaybeUninit::new(0x37); 16];
+    let original = retained(&mut bytes);
+    let physical = original.physical();
+    let first_end = physical.start().advance(ByteLength::new(3)).unwrap();
+    let second_end = physical.start().advance(ByteLength::new(10)).unwrap();
+    let first = PhysicalRange::new(physical.start(), first_end).unwrap();
+    let second = PhysicalRange::new(first_end, second_end).unwrap();
+    let third = PhysicalRange::new(second_end, physical.end()).unwrap();
+
+    let (original, error) = original.split_many([first, third, second]).err().unwrap();
+    assert_eq!(error, Error::Split);
+    let (original, error) = original.split_many([first, first, third]).err().unwrap();
+    assert_eq!(error, Error::Split);
+    let (original, error) = original.split_many([first, second]).err().unwrap();
+    assert_eq!(error, Error::Split);
+    assert_eq!(original.physical(), physical);
+
+    let [first, second, third] = original.split_many([first, second, third]).ok().unwrap();
+    assert!(first.snapshot().append(third.snapshot()).is_none());
+    let combined = first
+        .snapshot()
+        .append(second.snapshot())
+        .unwrap()
+        .append(third.snapshot())
+        .unwrap();
+    assert_eq!(combined.physical(), physical);
+    unsafe { second.bytes_in(span(7)).unwrap().clear() };
+    let restored = first.merge(second).ok().unwrap().merge(third).ok().unwrap();
+    assert_eq!(restored.physical(), physical);
+    let mut restored = unsafe { restored.into_exclusive() };
+    for (index, byte) in restored.bytes().iter().enumerate() {
+        let expected = if (3..10).contains(&index) { 0 } else { 0x37 };
+        assert_eq!(unsafe { byte.assume_init() }, expected);
+    }
 }

@@ -38,6 +38,37 @@ struct RetainedOrigin {
     bytes: NonNull<[MaybeUninit<u8>]>,
 }
 
+/// Geometry and provenance for preflight. This snapshot carries no access
+/// right. A successful check applies only to the retained inputs that remain
+/// protected through the matching commit.
+#[cfg(any(limen_cooperative, test))]
+#[derive(Clone, Copy)]
+pub(crate) struct RetainedSnapshot {
+    physical: PhysicalRange,
+    origin: RetainedOrigin,
+}
+
+#[cfg(any(limen_cooperative, test))]
+impl RetainedSnapshot {
+    pub(crate) fn physical(self) -> PhysicalRange {
+        self.physical
+    }
+
+    /// Extend an ordered prefix by an adjacent part from the same complete
+    /// retained borrow. Neither a numeric adjacency nor another borrow of
+    /// adjacent physical bytes establishes a shared origin.
+    pub(crate) fn append(self, right: Self) -> Option<Self> {
+        if self.origin.start != right.origin.start
+            || !core::ptr::eq(self.origin.bytes.as_ptr(), right.origin.bytes.as_ptr())
+            || self.physical.end() != right.physical.start()
+        {
+            return None;
+        }
+        let physical = PhysicalRange::new(self.physical.start(), right.physical.end())?;
+        Some(Self { physical, ..self })
+    }
+}
+
 /// One checked byte span of a retained mapping. The caller must keep its
 /// original retention and exclusive access claim until this span is consumed.
 #[cfg(any(limen_cooperative, test))]
@@ -107,6 +138,23 @@ impl<'a> RetainedRange<'a> {
         physical.split(boundary)
     }
 
+    /// Check that the supplied parts exactly partition this original range
+    /// in increasing order, with no overlap, gap, or omitted endpoint.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn partitions<const PARTS: usize>(&self, parts: &[PhysicalRange; PARTS]) -> bool {
+        if PARTS < 2 {
+            return false;
+        }
+        let mut next = self.physical.start();
+        for part in parts {
+            if part.start() != next || part.end() > self.physical.end() {
+                return false;
+            }
+            next = part.end();
+        }
+        next == self.physical.end()
+    }
+
     /// Divide the unique retained borrow into disjoint views. This changes
     /// neither its source nor any allocation or address-translation duty.
     #[cfg(any(limen_cooperative, test))]
@@ -114,19 +162,33 @@ impl<'a> RetainedRange<'a> {
         let Some((left, right)) = self.split_ranges(offset) else {
             return Err((self, Error::Split));
         };
-        let origin = self.origin;
-        Ok((
-            Self {
-                physical: left,
-                origin,
-                lifetime: PhantomData,
-            },
-            Self {
-                physical: right,
-                origin,
-                lifetime: PhantomData,
-            },
-        ))
+        self.split_many([left, right])
+            .map(|[left, right]| (left, right))
+    }
+
+    /// Repartition the one unique retained borrow without introducing any
+    /// new mapping or byte access. Failure returns the unchanged owner.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn split_many<const PARTS: usize>(
+        self,
+        parts: [PhysicalRange; PARTS],
+    ) -> Result<[Self; PARTS], (Self, Error)> {
+        if !self.partitions(&parts) {
+            return Err((self, Error::Split));
+        }
+        Ok(parts.map(|physical| Self {
+            physical,
+            origin: self.origin,
+            lifetime: PhantomData,
+        }))
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn snapshot(&self) -> RetainedSnapshot {
+        RetainedSnapshot {
+            physical: self.physical,
+            origin: self.origin,
+        }
     }
 
     /// Preflight the forward union of retained pieces from one original
@@ -137,13 +199,9 @@ impl<'a> RetainedRange<'a> {
         // Distinct live origins cannot represent the same complete slice.
         // Subdivision copies this pointer and its metadata without creating
         // a second borrow, and keeps only disjoint subranges accessible.
-        if self.origin.start != right.origin.start
-            || !core::ptr::eq(self.origin.bytes.as_ptr(), right.origin.bytes.as_ptr())
-            || self.physical.end() != right.physical.start()
-        {
-            return None;
-        }
-        PhysicalRange::new(self.physical.start(), right.physical.end())
+        self.snapshot()
+            .append(right.snapshot())
+            .map(RetainedSnapshot::physical)
     }
 
     /// Regroup two original adjacent pieces, keeping both inputs unchanged
