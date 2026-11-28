@@ -13,9 +13,9 @@ use kernel::{
             description::{Failure as TscFailure, TscDescription},
         },
         interrupt::{
-            treaty::HardwareClaim,
+            treaty::{HardwareClaim, StopFailure, StopSource, StopTimer},
             x86_64::internal::apic::{
-                Countdown, Divider, Failure, LocalApic, Reception, TimerState,
+                Countdown, DeadlineTimer, Divider, Failure, LocalApic, Reception, TimerState,
             },
         },
         processor::treaty::{Interrupt, RuntimeTrap},
@@ -85,6 +85,8 @@ fn await_vector(expected: usize) {
 }
 
 pub(super) fn check(boot: &boot::Boot<'_>) {
+    fn accepts_stop_source<T: StopTimer<Failure = StopFailure>>() {}
+    accepts_stop_source::<StopSource<DeadlineTimer<'static, 'static>>>();
     let mut window = q35::local_window(boot);
     unsafe { hardware::prepare(&mut window) };
     let mut local = q35::local_controller(boot, window);

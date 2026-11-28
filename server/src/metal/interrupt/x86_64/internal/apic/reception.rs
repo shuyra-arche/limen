@@ -8,6 +8,10 @@ use crate::metal::processor::treaty::Interrupt;
 const ISR: usize = 0x100;
 const IRR: usize = 0x200;
 const EOI: usize = 0xb0;
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+const TASK_PRIORITY: usize = 0x80;
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+const PROCESSOR_PRIORITY: usize = 0xa0;
 pub(super) const SPURIOUS: usize = 0xf0;
 pub(super) const SOFTWARE_ENABLE: u32 = 1 << 8;
 pub(super) const SUPPRESS_BROADCAST: u32 = 1 << 12;
@@ -155,6 +159,30 @@ impl<'map> LocalApic<'map> {
     pub(super) fn reception_context(&self) -> Result<(), Failure> {
         if self.probe.base_for(self.processor) != Some(self.base) {
             return Err(Failure::Scope);
+        }
+        Ok(())
+    }
+
+    /// Recheck the original local vector's admission to ordinary delivery.
+    /// No caller may substitute software reservation for native priority.
+    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    pub(super) fn delivery_ready(&mut self, vector: u8) -> Result<(), Failure> {
+        self.reception_context()?;
+        let svr = unsafe { self.window.read_u32(SPURIOUS) }.expect("xAPIC SVR");
+        let (bank, bit) = Self::vector_bit(vector);
+        if !Self::fixed_vector(vector, svr) || self.vectors[bank] & bit == 0 {
+            return Err(Failure::Scope);
+        }
+        let task = unsafe { self.window.read_u32(TASK_PRIORITY) }.expect("xAPIC TPR");
+        let processor = unsafe { self.window.read_u32(PROCESSOR_PRIORITY) }.expect("xAPIC PPR");
+        let priority = u32::from(vector & 0xf0);
+        if self.reception != Reception::Idle
+            || self.reception_round == u64::MAX
+            || self.top().is_some()
+            || (task & 0xf0) >= priority
+            || (processor & 0xf0) >= priority
+        {
+            return Err(Failure::Busy);
         }
         Ok(())
     }

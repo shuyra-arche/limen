@@ -86,12 +86,25 @@ impl State {
         }
     }
 
+    // Coverage requires the live original comparison, not a remembered
+    // target or an already-expired delivery.
+    fn coverage(self, now: u64, msr: u64, pending: bool) -> Result<u64, Failure> {
+        match self {
+            Self::Armed(target) if now < target && msr == target && !pending => Ok(target),
+            _ => Err(Failure::Unconfirmed),
+        }
+    }
+
     fn received(self, now: u64, msr: u64) -> bool {
         let target = match self {
             Self::Programming { requested, .. } | Self::Armed(requested) => requested,
             Self::Idle | Self::Selecting(_) => return false,
         };
         msr == 0 && now >= target
+    }
+
+    fn receipt(self, now: u64, msr: u64, pending: bool) -> bool {
+        matches!(self, Self::Armed(_)) && self.received(now, msr) && !pending
     }
 }
 
@@ -110,13 +123,15 @@ mod native {
             treaty::{Clock, Deadline},
             x86_64::counter::Tsc,
         },
-        interrupt::treaty::{AbsoluteTimer, absolute::Sealed},
+        interrupt::treaty::{
+            AbsoluteTimer, ReminderProgress, StopTimer, TimerReceipt, absolute::Sealed,
+        },
         processor::treaty::Interrupt,
     };
 
     use super::super::{
         LocalApic, Reception, VectorLease,
-        timer::{LVT, LVT_FIELDS, Slot},
+        timer::{DELIVERY_PENDING, LVT, LVT_FIELDS, Slot},
     };
 
     const DEADLINE_MODE: u32 = 2 << 17;
@@ -170,8 +185,9 @@ mod native {
 
     /// A resident xAPIC owner using the already admitted local TSC. The
     /// comparison and its vector stay in the original APIC timer slot.
-    /// This ordinary-wake profile does not cancel active comparisons or
-    /// return the vector to another source; late interrupts remain receivable.
+    /// This profile does not cancel active comparisons or return the vector
+    /// to another source; late interrupts remain receivable. StopTimer
+    /// coverage does not itself certify any elapsed or charged stop bound.
     #[must_use]
     pub struct DeadlineTimer<'map, 'clock> {
         owner: LocalApic<'map>,
@@ -187,7 +203,9 @@ mod native {
         /// a ready non-nested receiver for the exact vector, and the resident
         /// owner until every native and software obligation has settled.
         /// This profile retains the vector for its lifetime, not a hardware
-        /// retirement certificate or a budget-stop timing guarantee.
+        /// retirement certificate or a budget-stop timing guarantee. The
+        /// caller keeps the original vector exclusive and the admitted
+        /// TSC domain, LVT, IDT and interrupt priority configuration valid.
         pub unsafe fn admit(
             mut owner: LocalApic<'map>,
             vector: VectorLease,
@@ -208,7 +226,7 @@ mod native {
             {
                 Some(Failure::Busy)
             } else {
-                None
+                owner.delivery_ready(vector.vector()).err()
             };
             if let Some(reason) = reason {
                 return Err((owner, vector, reason));
@@ -262,6 +280,11 @@ mod native {
                 .ok_or(Failure::Unconfirmed)
         }
 
+        fn pending(&mut self) -> bool {
+            self.owner.vector_busy(self.vector())
+                || !self.owner.timer_matches(LVT, DELIVERY_PENDING, 0)
+        }
+
         fn observe(&mut self) -> Result<(), Failure> {
             self.mode()?;
             let msr = read();
@@ -289,47 +312,10 @@ mod native {
                 .ok_or(Failure::Busy)
         }
 
-        /// Accept the actual vector, preserving the current comparison on
-        /// stale hints. The original APIC reception owns EOI independently.
-        /// # Safety
-        /// The caller durably retains the ordinary deadline recheck for
-        /// every accepted IRQ, even if EOI confirmation must be retried.
-        pub unsafe fn accept_interrupt(
-            &mut self,
-            irq: &mut Interrupt<'_>,
-        ) -> Result<bool, Failure> {
-            self.owner.interrupt_context(irq)?;
-            if irq.vector() != self.vector() || !supported() {
-                return Err(Failure::Scope);
-            }
-            let state = self.record().state;
-            let received = if matches!(state, State::Programming { .. } | State::Armed(_)) {
-                self.mode()?;
-                let now = self
-                    .clock
-                    .sample_on_interrupt(irq)
-                    .map(|sample| sample.count())
-                    .ok_or(Failure::Scope)?;
-                state.received(now, read())
-            } else {
-                false
-            };
-            let completion = {
-                let mut claim = unsafe { self.owner.receive_irq(irq) }?;
-                unsafe { claim.complete() }
-            };
-            // Actual reception was recorded, regardless of the EOI result.
-            // A later or duplicated IRQ cannot release this vector lease.
-            if received {
-                self.record_mut().state = State::Idle;
-            }
-            completion.map(|()| received)
-        }
-
         /// Progress the original receiver's outstanding EOI only.
         /// # Safety
         /// The caller still retains the original ordinary recheck.
-        pub unsafe fn settle_reception(&mut self) -> Result<(), Failure> {
+        unsafe fn settle_reception(&mut self) -> Result<(), Failure> {
             self.context()?;
             match self.owner.reception() {
                 Reception::Idle => Ok(()),
@@ -345,10 +331,7 @@ mod native {
         fn idle(&mut self) -> Result<(), Failure> {
             self.context()?;
             self.reception_idle()?;
-            if self.record().state != State::Idle
-                || self.owner.vector_busy(self.vector())
-                || read() != 0
-            {
+            if self.record().state != State::Idle || self.pending() || read() != 0 {
                 return Err(Failure::Busy);
             }
             Ok(())
@@ -362,6 +345,8 @@ mod native {
 
         fn arm_at(&mut self, deadline: Deadline<'_>) -> Result<(), Failure> {
             self.idle()?;
+            let vector = self.vector();
+            self.owner.delivery_ready(vector)?;
             let target = self.clock.count_for(deadline).ok_or(Failure::Scope)?;
             let state = self.record().state.arm(self.now()?, target)?;
             let configuration = DEADLINE_MODE | u32::from(self.vector());
@@ -373,11 +358,13 @@ mod native {
         fn advance_deadline(&mut self, deadline: Deadline<'_>) -> Result<(), Failure> {
             self.context()?;
             self.reception_idle()?;
+            let vector = self.vector();
+            self.owner.delivery_ready(vector)?;
             self.mode()?;
             let target = self.clock.count_for(deadline).ok_or(Failure::Scope)?;
             let state = self.record().state;
             let previous = state.confirmed()?.ok_or(Failure::Busy)?;
-            if self.owner.vector_busy(self.vector()) || read() != previous {
+            if self.pending() || read() != previous {
                 return Err(Failure::Busy);
             }
             let next = state.advance(self.now()?, target)?;
@@ -407,12 +394,25 @@ mod native {
 
         fn pending_effect(&self) -> Result<Option<TimerEffect>, Failure> {
             self.context()?;
-            Ok(self.record().state.effect())
+            match self.owner.reception() {
+                Reception::Idle => Ok(self.record().state.effect()),
+                Reception::Received(vector) | Reception::Unconfirmed(vector)
+                    if vector == self.vector() =>
+                {
+                    Ok(Some(TimerEffect::Clearing))
+                }
+                _ => Err(Failure::Unconfirmed),
+            }
         }
 
         fn confirm_effect(&mut self) -> Result<(), Failure> {
             self.context()?;
-            self.reception_idle()?;
+            if self.owner.reception() != Reception::Idle {
+                if self.pending_effect()? != Some(TimerEffect::Clearing) {
+                    return Err(Failure::Unconfirmed);
+                }
+                return unsafe { self.settle_reception() };
+            }
             match self.record().state {
                 State::Selecting(_) => self.select(),
                 State::Programming { .. } => self.observe(),
@@ -428,6 +428,104 @@ mod native {
 
         unsafe fn stop_due(&mut self) -> Result<(), Failure> {
             self.idle()
+        }
+    }
+
+    impl StopTimer for DeadlineTimer<'_, '_> {
+        fn clock(&self) -> &Clock {
+            self.clock
+        }
+
+        fn coverage(&mut self) -> Result<Deadline<'_>, Failure> {
+            self.context()?;
+            let vector = self.vector();
+            self.owner.delivery_ready(vector)?;
+            self.mode()?;
+            let pending = self.pending();
+            let msr = read();
+            let now = self.now()?;
+            let target = self.record().state.coverage(now, msr, pending)?;
+            Ok(self.clock.deadline(target))
+        }
+
+        unsafe fn accept_interrupt<'frame>(
+            &mut self,
+            mut irq: Interrupt<'frame>,
+        ) -> Result<Option<TimerReceipt<'frame>>, Failure> {
+            self.owner.interrupt_context(&irq)?;
+            let vector = self.vector();
+            if irq.vector() != vector || !supported() {
+                return Err(Failure::Scope);
+            }
+            self.mode()?;
+            let state = self.record().state;
+            let msr = read();
+            let now = self
+                .clock
+                .sample_on_interrupt(&irq)
+                .ok_or(Failure::Scope)?
+                .count();
+            let expired = state.received(now, msr);
+            // An early vector is only a hint while the exact original
+            // comparison remains live. An unexplained zero cannot grant
+            // a receipt or allow an uncovered Unit to resume.
+            if !expired
+                && !(state == State::Idle && msr == 0)
+                && state.coverage(now, msr, false).is_err()
+            {
+                return Err(Failure::Unconfirmed);
+            }
+            let completion = {
+                let mut claim = unsafe { self.owner.receive_irq(&mut irq) }?;
+                unsafe { claim.complete() }
+            };
+            if expired {
+                // The automatically disarmed comparison has been received.
+                // Any unsuccessful EOI remains with the original APIC claim.
+                self.record_mut().state = State::Idle;
+            }
+            completion?;
+            self.mode()?;
+            let pending = self.pending();
+            let msr = read();
+            if expired {
+                // Settle a received but unconfirmed write without promoting
+                // that uncertain programming to a stop receipt.
+                if !state.receipt(now, msr, pending) {
+                    return Err(Failure::Unconfirmed);
+                }
+                return Ok(Some(unsafe { TimerReceipt::accepted(irq) }));
+            }
+            if state == State::Idle {
+                if msr != 0 || pending {
+                    return Err(Failure::Unconfirmed);
+                }
+            } else {
+                let now = self
+                    .clock
+                    .sample_on_interrupt(&irq)
+                    .ok_or(Failure::Scope)?
+                    .count();
+                state.coverage(now, msr, pending)?;
+            }
+            Ok(None)
+        }
+
+        unsafe fn settle_idle(&mut self) -> Result<ReminderProgress, Failure> {
+            self.context()?;
+            self.reception_idle()?;
+            if self.pending() {
+                return Ok(ReminderProgress::AwaitInterrupt);
+            }
+            if self.record().state.confirmed()?.is_none() {
+                self.idle()?;
+                return Ok(ReminderProgress::Idle);
+            }
+            if self.due()? {
+                return Ok(ReminderProgress::AwaitInterrupt);
+            }
+            self.coverage()?;
+            Ok(ReminderProgress::Armed)
         }
     }
 }

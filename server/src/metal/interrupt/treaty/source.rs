@@ -6,7 +6,10 @@ use super::{
 };
 use crate::metal::{
     chrono::treaty::{Clock, Deadline},
-    interrupt::{aarch64::timer::ReceptionFailure, riscv64::internal::timer::Failure},
+    interrupt::{
+        aarch64::timer::ReceptionFailure, riscv64::internal::timer::Failure,
+        x86_64::internal::apic::Failure as ApicFailure,
+    },
     processor::treaty::Interrupt,
 };
 
@@ -14,6 +17,7 @@ use crate::metal::{
 pub enum StopFailure {
     Riscv(Failure),
     Arm(ReceptionFailure),
+    X86(ApicFailure),
 }
 
 impl From<Failure> for StopFailure {
@@ -25,6 +29,12 @@ impl From<Failure> for StopFailure {
 impl From<ReceptionFailure> for StopFailure {
     fn from(error: ReceptionFailure) -> Self {
         Self::Arm(error)
+    }
+}
+
+impl From<ApicFailure> for StopFailure {
+    fn from(error: ApicFailure) -> Self {
+        Self::X86(error)
     }
 }
 

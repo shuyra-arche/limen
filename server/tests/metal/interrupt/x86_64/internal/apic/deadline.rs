@@ -59,3 +59,36 @@ fn advancement_never_postpones_or_replaces_an_expired_target() {
     assert_eq!(State::Idle.confirmed(), Ok(None));
     assert_eq!(State::Idle.effect(), None);
 }
+
+#[test]
+fn funded_coverage_requires_the_live_confirmed_comparison() {
+    let issued = State::Idle.arm(10, 30).unwrap().selected().unwrap();
+    let armed = issued.observe(20, 30, false).unwrap();
+    assert_eq!(armed.coverage(29, 30, false), Ok(30));
+    assert_eq!(armed.coverage(30, 30, false), Err(Failure::Unconfirmed));
+    assert_eq!(armed.coverage(20, 0, false), Err(Failure::Unconfirmed));
+    assert_eq!(armed.coverage(20, 40, false), Err(Failure::Unconfirmed));
+    assert_eq!(armed.coverage(20, 30, true), Err(Failure::Unconfirmed));
+    assert_eq!(issued.coverage(20, 30, false), Err(Failure::Unconfirmed));
+    assert_eq!(State::Idle.coverage(20, 0, false), Err(Failure::Unconfirmed));
+    let earlier = armed.advance(20, 25).unwrap();
+    assert_eq!(earlier.coverage(21, 30, false), Err(Failure::Unconfirmed));
+    assert_eq!(earlier.coverage(21, 25, false), Err(Failure::Unconfirmed));
+    let earlier = earlier.observe(21, 25, false).unwrap();
+    assert_eq!(earlier.coverage(21, 25, false), Ok(25));
+}
+
+#[test]
+fn expiry_without_original_confirmation_or_drain_is_not_a_stop_receipt() {
+    let issued = State::Idle.arm(10, 30).unwrap().selected().unwrap();
+    assert!(issued.received(30, 0));
+    assert!(!issued.receipt(30, 0, false));
+    let armed = issued.observe(20, 30, false).unwrap();
+    assert!(!armed.receipt(29, 0, false));
+    assert!(!armed.receipt(30, 30, false));
+    assert!(!armed.receipt(30, 0, true));
+    assert!(armed.receipt(30, 0, false));
+    assert!(!State::Idle.receipt(30, 0, false));
+    let advancing = armed.advance(20, 25).unwrap();
+    assert!(!advancing.receipt(30, 0, false));
+}

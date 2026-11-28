@@ -166,7 +166,15 @@ A StopTimer additionally revalidates the actual native comparison and
 receive path at covered entry. The resident StopSource preserves its
 original typed native failures while a Fund borrows the sealed operation
 without propagating a native type through Basis. RV64 and Arm supply real
-absolute stop sources; x86's relative reminder cannot supply one.
+absolute stop sources. An x86_64 DeadlineTimer uses the original admitted
+TSC and local APIC deadline MSR. Entry coverage checks the confirmed live
+absolute value, LVT, local vector and native priority; an actual expiry,
+original reception and confirmed EOI with no remaining vector supply the
+stop receipt. The comparison automatically disarms, and earlier outstanding
+requests are retained until reception. The q35 TCG test profile lacks both
+TSC-deadline and the invariant TSC frequency admission; its relative
+reminder remains ineligible for Fund. Positive TSC-deadline execution and
+physical timing bounds require a separately qualified target.
 
 ## Funded execution
 
