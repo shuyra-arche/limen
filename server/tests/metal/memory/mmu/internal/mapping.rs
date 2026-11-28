@@ -83,6 +83,8 @@ static MAINTENANCE_ZERO: MaintenanceAccess = MaintenanceAccess::new();
 
 #[path = "flat_conversion.rs"]
 mod flat_conversion;
+#[path = "flat_recoverable.rs"]
+mod flat_recoverable;
 
 type Table = (&'static TableStore, TableId);
 
@@ -792,6 +794,7 @@ pub(super) unsafe fn check(
         )
     };
     unsafe { flat_conversion::check(owner, allowance, physical, mapped, address, &load, &store) };
+    unsafe { flat_recoverable::check(owner, allowance, physical, mapped, address, &load, &store) };
     assert_eq!(allowance.balance(), Ok(balance));
     kernel::metal::platform::boot::treaty::write(
         "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1 protect=1 protect-cancel=1 expand=1 expand-cancel=1 cell-close=1\n",

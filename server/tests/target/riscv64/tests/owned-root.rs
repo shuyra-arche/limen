@@ -15,8 +15,8 @@ guest::entry! {
     // nested maintenance-copy fixture. Its previous 64 KiB image stack
     // timed out during ordinary Mapping. Provision a separate larger
     // bound and retain phase diagnostics; the timeout's cause is not
-    // established. The Flat sibling merge needs twelve actual Turn nodes.
-    major: (128 * 1024, 12),
+    // established. Recoverable founding publication needs thirteen actual Turn nodes.
+    major: (128 * 1024, 13),
     test: |boot| {
         native::check(&boot);
     },
