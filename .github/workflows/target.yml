@@ -101,6 +101,21 @@ jobs:
             --target "$LIMEN_TEST_TARGET" --tests --no-fail-fast "${profile[@]}" \
             2>&1 | tee .integration/stages/guests.log
 
+      # Hardware-qualified guests are not ordinary TCG scenarios. Compile
+      # the optional profiles without reporting a native execution verdict.
+      - name: Compile optional x86_64 guest profiles
+        id: optional_guests
+        if: ${{ !cancelled() && steps.runner.outcome == 'success' && matrix.arch == 'x86_64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          profile=()
+          if [[ "$LIMEN_TEST_PROFILE" == release ]]; then profile+=(--release); fi
+          cargo -Z panic-abort-tests test --locked --no-run \
+            --manifest-path server/tests/target/Cargo.toml -p x86_64-guest \
+            --target "$LIMEN_TEST_TARGET" --tests --all-features "${profile[@]}" \
+            2>&1 | tee .integration/stages/optional-guests.log
+
       # Only Module needs an additional bare target on UEFI. Its preparation
       # is independent of whether ordinary guests passed.
       - name: Prepare Module target
@@ -138,14 +153,15 @@ jobs:
           RUNNER: ${{ steps.runner.outcome }}
           OBSERVERS: ${{ steps.observers.outcome }}
           GUESTS: ${{ steps.guests.outcome }}
+          OPTIONAL_GUESTS: ${{ steps.optional_guests.outcome }}
           MODULE_TARGET: ${{ steps.module.outcome }}
           MODULE_GUESTS: ${{ steps.module_guests.outcome }}
         run: |
           set -euo pipefail
           mkdir -p .integration/stages
           # These are Actions step outcomes, not individual guest verdicts.
-          printf '{"base_tools":"%s","tools":"%s","toolchain":"%s","source":"%s","runner":"%s","observers":"%s","guests":"%s","module_target":"%s","module_guests":"%s"}\n' \
-            "$BASE_TOOLS" "$TOOLS" "$TOOLCHAIN" "$SOURCE" "$RUNNER" "$OBSERVERS" "$GUESTS" "$MODULE_TARGET" "$MODULE_GUESTS" \
+          printf '{"base_tools":"%s","tools":"%s","toolchain":"%s","source":"%s","runner":"%s","observers":"%s","guests":"%s","optional_guests":"%s","module_target":"%s","module_guests":"%s"}\n' \
+            "$BASE_TOOLS" "$TOOLS" "$TOOLCHAIN" "$SOURCE" "$RUNNER" "$OBSERVERS" "$GUESTS" "$OPTIONAL_GUESTS" "$MODULE_TARGET" "$MODULE_GUESTS" \
             > .integration/stages/outcomes.json
       - name: Preserve target evidence
         if: always()

@@ -29,8 +29,10 @@ boundaries: portable guest code (`kernel-guest`), guest code that requires
 one specific ISA (`riscv64-guest`, `aarch64-guest`, `x86_64-guest`), and
 independently built ELF images (`module-guest`). Cargo discovers integration
 targets within each execution package's `tests/` directory. Test names
-express the behavior, not a compile filter. Adding a test to an existing
-package needs no manifest entry or CI change.
+express the behavior, not a compile filter. Adding an ordinary test to an existing
+package needs no manifest entry or CI change. A hardware-qualified image can
+declare a required feature when its actual execution environment is not
+available to the ordinary emulator profile.
 
 The `guest-support` library supplies the machine declaration, standard
 startup, compiler-collected harness, panic handler and completion transport.
@@ -93,7 +95,7 @@ because it supplies loader and board services shared by UEFI guests.
 
 The linked `.testenv` record describes the selected execution purpose
 independently of the machine configuration (firmware, interrupt controller,
-processor count, serial topology, IOMMU and PCI devices). The Runner rejects a
+processor count, serial topology, acceleration, IOMMU and PCI devices). The Runner rejects a
 missing, malformed or unsupported declaration, including a mismatch between
 the requested purpose and the compiled callback, before starting QEMU. The kernel still discovers real hardware
 through the original firmware inputs. Debug and Release use the same rules.
@@ -155,6 +157,36 @@ The Runner uses the default OpenSBI, OVMF and AAVMF locations or the
 images explicitly choose the corresponding firmware variant. No fallback is
 allowed if that firmware is absent. Only run trusted test images: native
 semihosting is enabled to report completion.
+
+## Hardware-qualified local Fund
+
+The x86_64 `fund-stop` image requires the `hardware` feature. It selects
+Q35 with KVM, the host CPU model with migration masking disabled, x2APIC
+and XSAVE disabled for the existing xAPIC and base x87/SSE execution
+profile, and the in-kernel IRQ chip. It never falls back to TCG.
+The guest must independently admit the actual invariant TSC and its
+CPUID.15H frequency, observe TSC-deadline capability, and check the nominal
+rate against the original HPET before entering the common Fund acceptance.
+Missing or inconsistent hardware facts fail the selected run. The normal
+TCG guests still verify the unsupported capability and relative reminder.
+Target CI compiles the optional profiles in Debug and Release but does not
+claim their runtime results.
+
+On a qualified Linux x86_64 host with accessible `/dev/kvm`, the pinned QEMU
+with KVM support and OVMF firmware, select the exact image and a fresh evidence root:
+
+```sh
+target=x86_64-unknown-uefi
+config="target.$target.runner=['$runner','native','--evidence-root','/tmp/limen-hardware']"
+cargo -Z panic-abort-tests --config "$config" test --locked \
+    --manifest-path server/tests/target/Cargo.toml -p x86_64-guest \
+    --target "$target" --features hardware --test fund-stop
+```
+
+Repeat with `--release` and a different evidence root. Record actual
+platform, QEMU and CPU evidence. Functional KVM execution is not a
+physical elapsed/charged stop bound or a certificate of the assumed
+test-only timing profile.
 
 ## Hardware and resource contracts
 

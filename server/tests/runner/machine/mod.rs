@@ -18,14 +18,9 @@ fn command(machine: &Machine, image: &Path, directory: &Path, observe: bool) -> 
         _ => return Err("unsupported architecture".into()),
     });
     let count = machine.platform.processors.to_string();
-    let accel = if architecture == "riscv64" {
-        "tcg,thread=multi"
-    } else {
-        "tcg"
-    };
     command.args([
         "-accel",
-        accel,
+        machine.accelerator,
         "-smp",
         &count,
         "-display",
@@ -94,12 +89,24 @@ pub fn prepare(image: &Path, purpose: Purpose, directory: &Path, observe: bool) 
             "harts": machine.platform.processors,
             "machine": machine.board,
             "cpu": machine.cpu,
+            "accelerator": machine.accelerator,
             "iommu": format!("{:?}", machine.platform.iommu),
             "serial": format!("{:?}", machine.platform.serial),
             "devices": machine.devices,
             "image_sha256": evidence::digest(image)?,
         }),
     )?;
+    if machine.platform.acceleration == platform::Acceleration::Kvm {
+        require(
+            cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                && std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open("/dev/kvm")
+                    .is_ok(),
+            "declared KVM acceleration is unavailable",
+        )?;
+    }
     let command = command(&machine, image, directory, observe)?;
     let version = output(Command::new(command.get_program()).arg("--version"))?;
     require(

@@ -5,6 +5,15 @@ edition = "2024"
 publish = false
 autobins = false
 
+[features]
+# This guest requires an actual hardware-accelerated TSC-deadline source.
+hardware = []
+
+[[test]]
+name = "fund-stop"
+path = "tests/fund-stop.rs"
+required-features = ["hardware"]
+
 [dependencies]
 guest.workspace = true
 kernel.workspace = true

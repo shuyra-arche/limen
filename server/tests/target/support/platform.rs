@@ -55,6 +55,14 @@ pub enum Iommu {
     Vtd = 4,
 }
 
+/// Requested execution acceleration, distinct from guest hardware authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum Acceleration {
+    Tcg = 0,
+    Kvm = 1,
+}
+
 /// Additional serial hardware, independent of the diagnostic transport.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -117,6 +125,7 @@ pub struct Platform {
     pub sstc: Setting,
     pub iommu: Iommu,
     pub serial: Serial,
+    pub acceleration: Acceleration,
     pub devices: [Option<Device>; DEVICE_LIMIT],
 }
 
@@ -138,6 +147,7 @@ impl Platform {
             sstc: Setting::Default,
             iommu: Iommu::None,
             serial: Serial::Default,
+            acceleration: Acceleration::Tcg,
             devices: [None; DEVICE_LIMIT],
         }
     }
@@ -194,7 +204,7 @@ impl Declaration {
             b'P',
             b'L',
             b'T',
-            3,
+            4,
             platform.board as u8,
             platform.firmware as u8,
             platform.interrupt as u8,
@@ -204,7 +214,7 @@ impl Declaration {
             platform.iommu as u8,
             platform.serial as u8,
             self.purpose as u8,
-            0,
+            platform.acceleration as u8,
             0,
         ];
         let mut bytes = [0; SIZE];
@@ -231,7 +241,7 @@ impl Declaration {
 
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let bytes: &[u8; SIZE] = bytes.try_into().ok()?;
-        if &bytes[..8] != b"LIMENPLT" || bytes[8] != 3 || bytes[18..HEADER] != [0; 2] {
+        if &bytes[..8] != b"LIMENPLT" || bytes[8] != 4 || bytes[19] != 0 {
             return None;
         }
         let mut devices = [None; DEVICE_LIMIT];
@@ -300,6 +310,11 @@ impl Declaration {
                 0 => Serial::Default,
                 1 => Serial::Second,
                 2 => Serial::Isa,
+                _ => return None,
+            },
+            acceleration: match bytes[18] {
+                0 => Acceleration::Tcg,
+                1 => Acceleration::Kvm,
                 _ => return None,
             },
             devices,

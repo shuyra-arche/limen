@@ -3,20 +3,12 @@
 use core::{
     arch::{asm, naked_asm},
     mem::MaybeUninit,
-    num::NonZeroUsize,
-    sync::atomic::{AtomicU8, AtomicU64, Ordering},
-    time::Duration,
 };
 
 use kernel::{
-    basis::{
-        execution::{Current, DeadlineProgress, Error, Execution, Fund, FundConfig, PeriodRecord},
-        sign::Sign,
-        unit::{End, Lifecycle},
-    },
+    basis::execution::Current,
     entry::{boot::Boot, hook::Binding},
     metal::{
-        chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
         interrupt::{
             aarch64::{
                 gic::{cpu_interface::CpuInterface, redistributor::input::Ppi},
@@ -24,48 +16,22 @@ use kernel::{
             },
             treaty::StopSource,
         },
-        platform::boot::treaty::write,
-        processor::treaty::{Interrupt, RuntimeTrap},
+        processor::treaty::RuntimeTrap,
     },
 };
 
 #[path = "aarch64_timer.rs"]
 mod setup;
 
-const QUOTA: Duration = Duration::from_secs(2);
-const CEILING: Duration = Duration::from_millis(800);
-const STOP: StopBounds = StopBounds {
-    elapsed: Duration::from_millis(400),
-    charged: Duration::from_millis(400),
-    start: Duration::from_millis(50),
-};
-const RETURNED: u64 = 37;
+#[path = "fund_local.rs"]
+mod common;
 
 static mut PPI: MaybeUninit<Ppi<'static, 'static>> = MaybeUninit::uninit();
 static mut RECEIVER: MaybeUninit<CpuInterface<'static>> = MaybeUninit::uninit();
 static mut TIMER: MaybeUninit<StopSource<LocalTimer<'static, 'static, 'static>>> =
     MaybeUninit::uninit();
-static mut SIGN: MaybeUninit<Sign<'static, 1>> = MaybeUninit::uninit();
-static mut FUND: MaybeUninit<Fund<'static>> = MaybeUninit::uninit();
-static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
-static mut EXECUTION: Option<&'static Execution> = None;
-static ENTRIES: AtomicU8 = AtomicU8::new(0);
-static INTERRUPTS: AtomicU8 = AtomicU8::new(0);
-static FINISH: AtomicU8 = AtomicU8::new(0);
-static LIMIT: AtomicU64 = AtomicU64::new(0);
-static HOOK: Binding<()> = Binding::new((), interrupt);
+static HOOK: Binding<()> = Binding::new((), common::interrupt);
 static VECTORS: RuntimeTrap = RuntimeTrap::new(HOOK.entry());
-
-fn fund() -> &'static Fund<'static> {
-    unsafe { (&*(&raw const FUND)).assume_init_ref() }
-}
-
-fn interrupt(_: &(), capture: Interrupt<'_>) {
-    let execution = unsafe { (&raw const EXECUTION).read() }.unwrap();
-    if fund().on_timer(execution, capture).unwrap() {
-        INTERRUPTS.fetch_add(1, Ordering::Release);
-    }
-}
 
 pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
     setup::run(boot, schedule, complete)
@@ -93,105 +59,20 @@ fn schedule(
     let timer = LocalTimer::bind(comparator, receiver)
         .unwrap_or_else(|(_, _, error)| panic!("original timer route: {error:?}"));
     let timer = unsafe { (&mut *(&raw mut TIMER)).write(StopSource::new(timer)) };
-    let clock = counter.clock();
-    let frequency = clock.frequency();
-    let start = clock.sample().unwrap().count();
-    let limit = start + 6 * frequency.get();
-    LIMIT.store(limit, Ordering::Relaxed);
-    // The explicit QEMU fixture profile exercises actual entry, IRQ and
-    // accounting; these assumed bounds are not a physical certification.
-    let timing = unsafe {
-        LocalTiming::admit(
-            clock,
-            TimingBounds {
-                minimum_hertz: frequency,
-                maximum_hertz: frequency,
-                count_error: 1,
-                valid: 0..=limit,
-            },
-        )
-    }
-    .unwrap();
-    let config = FundConfig {
-        opens: clock.deadline(start),
-        shuts: clock.deadline(start + 4 * frequency.get()),
-        quota: QUOTA,
-        ceiling: CEILING,
-        stop: STOP,
-    };
-    let sign = unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(clock)) };
-    let records = unsafe { &mut *(&raw mut PERIODS) };
-    let owner = unsafe { Fund::new(timer, timing, config, sign, records) }.unwrap();
-    let owner = unsafe { (&mut *(&raw mut FUND)).write(owner) };
-    unsafe { (&raw mut EXECUTION).write(Some(execution)) };
     unsafe { VECTORS.install() }.unwrap();
-    execution.attach_fund(owner).unwrap();
-
-    let period = execution.funded_period(owner).unwrap();
-    let span =
-        (&raw const limen_test_arm_fund_begin).addr()..(&raw const limen_test_arm_fund_end).addr();
-    let unit = unsafe { execution.create_funded(owner, work, span) }.unwrap();
-    let admission = execution.submit(unit).unwrap();
-    let first = execution.enter_funded(owner, sign).unwrap().unwrap();
-    assert_eq!(first.unit(), unit);
-    assert_eq!(first.admission(), admission);
-    assert_eq!(execution.pending_leave(), Ok(Some(first)));
-    assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Live));
-    assert_eq!(execution.vacate(first), Err(Error::Unsupported));
-    assert_eq!(execution.pending_leave(), Ok(Some(first)));
-    assert_eq!(INTERRUPTS.load(Ordering::Acquire), 1);
-    assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
-    let charged = execution.vacate_funded(owner, first).unwrap();
-    assert_eq!(charged.period, period);
-    assert_eq!(charged.occupancy, first);
-    assert_eq!(charged.spent, charged.evidence.maximum);
-    assert!(charged.evidence.maximum <= CEILING);
-    assert_eq!(charged.free + charged.spent, QUOTA);
-    assert_eq!(charged.excess, Duration::ZERO);
-
-    FINISH.store(1, Ordering::Release);
-    let second = execution.enter_funded(owner, sign).unwrap().unwrap();
-    assert_ne!(second, first);
-    assert_eq!(second.unit(), unit);
-    assert_eq!(second.admission(), admission);
-    assert_eq!(execution.pending_leave(), Ok(Some(second)));
-    assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Live));
-    assert!(execution.vacate_funded(owner, first).is_err());
-    assert_eq!(execution.pending_leave(), Ok(Some(second)));
-    let charged_again = execution.vacate_funded(owner, second).unwrap();
-    assert_eq!(charged_again.period, period);
-    assert_eq!(charged_again.occupancy, second);
-    assert_eq!(
-        charged_again.spent,
-        charged.spent + charged_again.evidence.maximum
-    );
-    assert!(charged_again.evidence.maximum <= CEILING);
-    assert_eq!(charged_again.free + charged_again.spent, QUOTA);
-    assert_eq!(charged_again.excess, Duration::ZERO);
-    assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
-    assert_eq!(execution.pending_leave(), Ok(None));
-    execution.finish_end(unit).unwrap();
-    assert_eq!(execution.reap(unit), Ok(End::Returned { value: RETURNED }));
-
-    // Normal return does not erase the original live Arm comparison. Wait
-    // for its actual receipt while the Fund is Idle, then settle recheck.
-    loop {
-        let progress = execution
-            .service_funded_deadlines(owner, sign, NonZeroUsize::MIN)
-            .unwrap();
-        match progress {
-            DeadlineProgress::Idle => break,
-            DeadlineProgress::Recheck => (),
-            DeadlineProgress::Armed | DeadlineProgress::AwaitInterrupt => {
-                unsafe { wait_receipt(INTERRUPTS.as_ptr(), limit) };
-            }
-        }
-        assert!(clock.sample().unwrap().count() < limit);
-    }
-    assert_eq!(INTERRUPTS.load(Ordering::Acquire), 2);
-    assert_eq!(execution.enter_funded(owner, sign).unwrap(), None);
-    write("PASS arm-fund-stop budget-stop=1 resumed=1 charges=2 idle-receipt=1\n");
-    complete()
+    common::run(
+        execution,
+        counter.clock(),
+        timer,
+        common::Scenario {
+            span: (&raw const limen_test_arm_fund_begin).addr()
+                ..(&raw const limen_test_arm_fund_end).addr(),
+            work,
+            wait_receipt,
+            marker: "PASS arm-fund-stop budget-stop=1 resumed=1 charges=2 idle-receipt=1\n",
+            complete,
+        },
+    )
 }
 
 unsafe extern "C" {
@@ -200,11 +81,7 @@ unsafe extern "C" {
 }
 
 fn work(current: &mut Current) -> u64 {
-    assert_eq!(ENTRIES.fetch_add(1, Ordering::Relaxed), 0);
-    let original = current.occupancy().unwrap();
-    unsafe { budget_span(FINISH.as_ptr(), LIMIT.load(Ordering::Relaxed)) };
-    assert_ne!(current.occupancy().unwrap(), original);
-    RETURNED
+    common::work(current, budget_span)
 }
 
 #[unsafe(naked)]
