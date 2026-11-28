@@ -20,7 +20,7 @@ use crate::{
         Boot, Regions, Retirement,
         tests::{describe, image, organization::retired, range},
     },
-    metal::platform::{boot::handoff::Descriptions, firmware::treaty::map::FirmwareMap},
+    metal::platform::{firmware::treaty::map::FirmwareMap, handoff::Descriptions},
 };
 use core::mem::MaybeUninit;
 use limen_treaty::model::{Alignment, ByteLength, PageRange, PhysicalRange};

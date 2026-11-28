@@ -28,7 +28,7 @@ use crate::{
                 RamPurpose, RegionOrigin, Request, Search,
             },
         },
-        platform::{boot::handoff::Descriptions, firmware::treaty::map::FirmwareMap},
+        platform::{firmware::treaty::map::FirmwareMap, handoff::Descriptions},
         sync::treaty::{TurnMode::Fast, TurnWorkspace},
     },
 };
