@@ -70,7 +70,10 @@ fn funded_coverage_requires_the_live_confirmed_comparison() {
     assert_eq!(armed.coverage(20, 40, false), Err(Failure::Unconfirmed));
     assert_eq!(armed.coverage(20, 30, true), Err(Failure::Unconfirmed));
     assert_eq!(issued.coverage(20, 30, false), Err(Failure::Unconfirmed));
-    assert_eq!(State::Idle.coverage(20, 0, false), Err(Failure::Unconfirmed));
+    assert_eq!(
+        State::Idle.coverage(20, 0, false),
+        Err(Failure::Unconfirmed)
+    );
     let earlier = armed.advance(20, 25).unwrap();
     assert_eq!(earlier.coverage(21, 30, false), Err(Failure::Unconfirmed));
     assert_eq!(earlier.coverage(21, 25, false), Err(Failure::Unconfirmed));
