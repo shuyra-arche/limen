@@ -8,6 +8,8 @@ pub(in crate::metal) use super::executor::local::Protection;
 
 #[cfg(limen_target)]
 pub(in crate::metal::processor) mod entry;
+#[cfg(limen_target)]
+pub(in crate::metal) mod interrupt;
 #[cfg(any(limen_target, test))]
 pub(in crate::metal::processor) mod local;
 #[cfg(any(limen_target, test))]

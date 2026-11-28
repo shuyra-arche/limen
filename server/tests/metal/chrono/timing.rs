@@ -1,4 +1,4 @@
-use super::{DurationBounds, StopBounds, TimingBounds, duration_ceil, ticks};
+use super::{Ceil, DurationBounds, Floor, StopBounds, TimingBounds, duration, ticks};
 use core::{num::NonZeroU64, time::Duration};
 
 fn hz(value: u64) -> NonZeroU64 {
@@ -110,15 +110,23 @@ fn measured_charge_rounds_outward_and_rejects_expired_or_reversed_reads() {
 
 #[test]
 fn count_and_duration_rounding_handle_fractional_ticks_and_overflow() {
-    assert_eq!(ticks(Duration::from_nanos(10), hz(1_000), false), Some(0));
-    assert_eq!(ticks(Duration::from_nanos(10), hz(1_000), true), Some(1));
-    assert_eq!(ticks(Duration::MAX, hz(u64::MAX), true), None);
+    assert_eq!(ticks(Duration::from_nanos(10), hz(1_000), Floor), Some(0));
+    assert_eq!(ticks(Duration::from_nanos(10), hz(1_000), Ceil), Some(1));
+    assert_eq!(ticks(Duration::MAX, hz(u64::MAX), Ceil), None);
     assert_eq!(
-        duration_ceil(1, hz(3)),
-        Some(Duration::from_nanos(333_333_334))
+        duration(1, hz(3), Ceil),
+        Duration::from_nanos(333_333_334)
     );
     assert_eq!(
-        duration_ceil(u64::MAX, hz(1)),
-        Some(Duration::from_secs(u64::MAX))
+        duration(u64::MAX, hz(1), Ceil),
+        Duration::from_secs(u64::MAX)
+    );
+    assert_eq!(
+        duration(1_999_999_999, hz(2_000_000_000), Floor),
+        Duration::from_nanos(999_999_999)
+    );
+    assert_eq!(
+        duration(1_999_999_999, hz(2_000_000_000), Ceil),
+        Duration::from_secs(1)
     );
 }

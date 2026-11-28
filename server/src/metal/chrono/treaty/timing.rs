@@ -2,11 +2,12 @@
 
 use core::{num::NonZeroU64, ops::RangeInclusive, time::Duration};
 
-use super::super::counter::rate::duration;
+use super::super::counter::rate::{
+    Rounding::{Ceil, Floor},
+    duration, ticks,
+};
 #[cfg(limen_target)]
 use super::{Clock, Deadline, Sample};
-
-const NANOS_PER_SECOND: u128 = 1_000_000_000;
 
 /// Bounds supplied by the trusted owner of the local timing profile.
 pub struct TimingBounds {
@@ -94,14 +95,14 @@ impl TimingBounds {
         // within this budget. Leave headroom for the bound of a read at the
         // trigger as well as a strict margin of one tick.
         let spread = self.error()?.checked_mul(2)?;
-        let spend = ticks(time, self.minimum_hertz, false)?
+        let spend = ticks(time, self.minimum_hertz, Floor)?
             .checked_sub(spread)?
             .checked_sub(1)?;
         let budget = start.start().checked_add(spend)?;
         // With the fastest admissible clock, the full stop tail still
         // completes before the original window shuts. Keep the ending
         // sample, including its uncertainty, inside the valid interval.
-        let tail = ticks(stop.elapsed, self.maximum_hertz, true)?
+        let tail = ticks(stop.elapsed, self.maximum_hertz, Ceil)?
             .checked_add(spread)?
             .checked_add(1)?;
         let window = shuts.checked_sub(tail)?;
@@ -111,7 +112,7 @@ impl TimingBounds {
     }
 
     fn can_start(&self, upper: u64, target: u64, start: Duration) -> bool {
-        let Some(lead) = ticks(start, self.maximum_hertz, true) else {
+        let Some(lead) = ticks(start, self.maximum_hertz, Ceil) else {
             return false;
         };
         upper
@@ -146,8 +147,8 @@ impl TimingBounds {
         let minimum = end.start().saturating_sub(*start.end());
         debug_assert!(minimum <= difference && difference <= maximum);
         Some(DurationBounds {
-            minimum: duration(minimum, self.maximum_hertz),
-            maximum: duration_ceil(maximum, self.minimum_hertz)?,
+            minimum: duration(minimum, self.maximum_hertz, Floor),
+            maximum: duration(maximum, self.minimum_hertz, Ceil),
         })
     }
 }
@@ -278,22 +279,6 @@ impl<'clock> LocalTiming<'clock> {
         self.bounds
             .measure(start.count_for(self.clock)?, end.count_for(self.clock)?)
     }
-}
-
-fn ticks(time: Duration, hertz: NonZeroU64, round_up: bool) -> Option<u64> {
-    let product = time.as_nanos().checked_mul(u128::from(hertz.get()))?;
-    let count = if round_up {
-        product.div_ceil(NANOS_PER_SECOND)
-    } else {
-        product / NANOS_PER_SECOND
-    };
-    count.try_into().ok()
-}
-
-fn duration_ceil(ticks: u64, hertz: NonZeroU64) -> Option<Duration> {
-    let nanos = (u128::from(ticks) * NANOS_PER_SECOND).div_ceil(u128::from(hertz.get()));
-    let seconds = (nanos / NANOS_PER_SECOND).try_into().ok()?;
-    Some(Duration::new(seconds, (nanos % NANOS_PER_SECOND) as u32))
 }
 
 #[cfg(test)]

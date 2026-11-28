@@ -2,17 +2,13 @@
 
 use core::time::Duration;
 
-#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "x86_64")))]
-use crate::metal::processor::treaty::Irq as Interrupt;
 use crate::metal::processor::treaty::ProcessorId;
-#[cfg(all(limen_target, target_arch = "riscv64"))]
-use crate::metal::processor::treaty::TimerInterrupt as Interrupt;
 #[cfg(limen_target)]
-use crate::metal::processor::treaty::try_current_processor;
+use crate::metal::processor::treaty::{interrupt::InterruptContext, try_current_processor};
 
 use super::super::counter::{
     Counter,
-    rate::{duration, later_count},
+    rate::{Rounding::Floor, duration, later_count},
 };
 
 /// One admitted local counter with a checked fixed conversion rate.
@@ -68,15 +64,13 @@ impl Clock {
         Deadline::issued(&self.counter, count)
     }
 
-    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
-    pub(in crate::metal) fn read(&self) -> Option<u64> {
-        self.sample().map(Sample::count)
-    }
-
     /// Sample the original counter after the native entry has verified its
     /// current processor. This does not grant ordinary protection or a Turn.
-    pub(in crate::metal) fn read_on_interrupt(&self, interrupt: &Interrupt<'_>) -> Option<u64> {
-        self.counter.observe(interrupt.processor())
+    pub(in crate::metal) fn sample_on_interrupt(
+        &self,
+        interrupt: &impl InterruptContext,
+    ) -> Option<Sample<'_>> {
+        Sample::reported(&self.counter, interrupt.processor())
     }
 
     /// Recover the comparison count for this exact native counter.
@@ -125,6 +119,7 @@ impl<'clock> Sample<'clock> {
         Some(duration(
             self.count().checked_sub(earlier.count())?,
             self.counter.frequency(),
+            Floor,
         ))
     }
 

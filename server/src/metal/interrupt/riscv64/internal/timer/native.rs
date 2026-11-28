@@ -185,7 +185,8 @@ impl<'a> Timer<'a> {
         let now = self
             .counter
             .clock()
-            .read_on_interrupt(interrupt)
+            .sample_on_interrupt(interrupt)
+            .map(|sample| sample.count())
             .ok_or(Failure::Context)?;
         if now < target || !self.local.pending() {
             return Ok(false);

@@ -49,7 +49,7 @@ impl<'a> Counter<'a> {
     }
 
     pub fn read(&self) -> Option<u64> {
-        self.clock.read()
+        self.clock.sample().map(|sample| sample.count())
     }
 }
 

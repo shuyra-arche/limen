@@ -302,7 +302,11 @@ mod native {
             let state = self.record().state;
             let received = if matches!(state, State::Programming { .. } | State::Armed(_)) {
                 self.mode()?;
-                let now = self.clock.read_on_interrupt(irq).ok_or(Failure::Scope)?;
+                let now = self
+                    .clock
+                    .sample_on_interrupt(irq)
+                    .map(|sample| sample.count())
+                    .ok_or(Failure::Scope)?;
                 state.received(now, read())
             } else {
                 false

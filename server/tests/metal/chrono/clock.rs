@@ -1,18 +1,18 @@
-use super::{Counter, ProcessorId, Sample, duration, later_count};
+use super::{Counter, Floor, ProcessorId, Sample, duration, later_count};
 use core::{num::NonZeroU64, time::Duration};
 
 #[test]
 fn conversion_floors_subnanosecond_samples_and_preserves_long_intervals() {
     let hz = NonZeroU64::new(3).unwrap();
-    assert_eq!(duration(2, hz), Duration::new(0, 666_666_666));
-    assert_eq!(duration(4, hz), Duration::new(1, 333_333_333));
+    assert_eq!(duration(2, hz, Floor), Duration::new(0, 666_666_666));
+    assert_eq!(duration(4, hz, Floor), Duration::new(1, 333_333_333));
     assert_eq!(
-        duration(u64::MAX, NonZeroU64::new(1).unwrap()),
+        duration(u64::MAX, NonZeroU64::new(1).unwrap(), Floor),
         Duration::from_secs(u64::MAX)
     );
     let hz = NonZeroU64::new(u64::MAX).unwrap();
     assert_eq!(
-        duration(u64::MAX - 1, hz),
+        duration(u64::MAX - 1, hz, Floor),
         Duration::from_nanos(999_999_999)
     );
 }

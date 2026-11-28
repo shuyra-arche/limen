@@ -48,7 +48,7 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
             || ppi.domain() != description.domain()
             || ppi.intid() != description.virtual_interrupt().intid
             || !ppi.local_to(clock.processor())
-            || clock.read().is_none()
+            || clock.sample().is_none()
         {
             return Err(Failure::Scope);
         }
@@ -134,7 +134,8 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
         }
         let now = self
             .clock
-            .read_on_interrupt(interrupt)
+            .sample_on_interrupt(interrupt)
+            .map(|sample| sample.count())
             .ok_or(Failure::Scope)?;
         self.stop_at(now)
     }
@@ -160,7 +161,10 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
         if !self.ppi.local_to(self.clock.processor()) {
             return Err(Failure::Scope);
         }
-        self.clock.read().ok_or(Failure::Scope)
+        self.clock
+            .sample()
+            .map(|sample| sample.count())
+            .ok_or(Failure::Scope)
     }
 }
 
