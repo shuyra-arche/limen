@@ -75,7 +75,7 @@ fn begin_flat_maintenance(
     request: &'static MaintenanceRequest,
 ) -> (MaintenanceRequestId, MaintenanceId) {
     let ticket = flat
-        .prepare_maintenance(at, mode, current, successor, request, Fast)
+        .prepare_maintenance(at, mode, current, successor.reference(), request, Fast)
         .unwrap();
     flat.accept_maintenance(at, ticket, successor, Fast)
         .unwrap();
@@ -986,7 +986,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                     next,
                     MaintenanceMode::ReadWrite,
                     outside_control,
-                    successor,
+                    successor.reference(),
                     request,
                     Fast,
                 ),
@@ -997,7 +997,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                     next,
                     MaintenanceMode::ReadWrite,
                     release,
-                    successor,
+                    successor.reference(),
                     request,
                     Fast,
                 ),
@@ -1008,7 +1008,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                     next,
                     MaintenanceMode::ReadWrite,
                     initial,
-                    successor,
+                    successor.reference(),
                     request,
                     Fast,
                 )
@@ -1311,6 +1311,11 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 right.takeover_maintenance(next, revoked_round, revoked_ticket, reserve, Fast),
                 Err(flat::Error::Cell(CellError::Access))
             );
+            right.begin_delete().unwrap();
+            assert_eq!(
+                right.advance_retirement(returning, Fast),
+                Err(flat::Error::Cell(CellError::Access))
+            );
             let MaintenanceReceiver::Zero(resident) = right
                 .maintenance_receiver(next, revoked_round, revoked, Fast)
                 .unwrap()
@@ -1330,11 +1335,8 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                     after: Some(revoked)
                 })
             );
-            right.begin_delete().unwrap();
-            assert_eq!(
-                right.advance_retirement(returning, Fast),
-                Err(flat::Error::Cell(CellError::Shut))
-            );
+            reserve.release().unwrap();
+            release.release().unwrap();
             assert_eq!(
                 right.open_maintained(
                     next,
@@ -1346,18 +1348,10 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 ),
                 Err(flat::Error::Shut)
             );
-            right
-                .release_maintained(
-                    next,
-                    revoked_round,
-                    Some(revoked),
-                    revoked_ticket,
-                    reserve,
-                    release,
-                    returning,
-                    Fast,
-                )
-                .unwrap();
+            assert_eq!(
+                right.advance_retirement(returning, Fast),
+                Ok(Some(published))
+            );
             let MaintenanceRequestState::Done(released) = revoked_ticket.observe().unwrap() else {
                 panic!("durable release result after Holding removal");
             };

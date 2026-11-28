@@ -10,7 +10,7 @@ use super::{
         MaintenanceAccess, MaintenanceCopy, MaintenanceId, MaintenanceMode, MaintenancePhase,
         MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId, MaintenanceSlice,
     },
-    pend::{self, RootHolding, RootRevoker, RootSlot},
+    pend::{self, RootHolding, RootRef, RootRevoker, RootSlot},
 };
 use crate::metal::{
     identity::treaty::{Entry, GenerationTable, Key, ReserveError},
@@ -482,7 +482,7 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
-        holding: RootHolding<FlatPermit>,
+        root: RootRef<FlatPermit>,
         right: FlatRight,
         open: bool,
     ) -> Result<(), Error> {
@@ -491,7 +491,7 @@ impl Flat {
             state.check_open()?;
         }
         let range = state.original(at)?.range;
-        holding.resolve(held)?.verify(at, range, right)
+        root.resolve(held)?.verify(at, range, right)
     }
 
     /// Prepay one exact request with a separate live successor root.
@@ -501,7 +501,7 @@ impl Flat {
         expected: HeldAt,
         maintenance: MaintenanceMode,
         current: RootHolding<FlatPermit>,
-        successor: RootHolding<FlatPermit>,
+        successor: RootRef<FlatPermit>,
         request: &'static MaintenanceRequest,
         mode: TurnMode,
     ) -> Result<MaintenanceRequestId, Error> {
@@ -514,7 +514,13 @@ impl Flat {
                 request.plan(plan);
             },
             |held, cell| {
-                self.check_right(held, expected, current, FlatRight::Maintain, true)?;
+                self.check_right(
+                    held,
+                    expected,
+                    current.reference(),
+                    FlatRight::Maintain,
+                    true,
+                )?;
                 self.check_right(held, expected, successor, FlatRight::Maintain, true)?;
                 Ok(request.offer(held, expected, cell.id(), maintenance, current, successor)?)
             },
@@ -536,7 +542,13 @@ impl Flat {
                 ticket.plan(plan);
             },
             |held, cell| {
-                self.check_right(held, expected, successor, FlatRight::Maintain, true)?;
+                self.check_right(
+                    held,
+                    expected,
+                    successor.reference(),
+                    FlatRight::Maintain,
+                    true,
+                )?;
                 Ok(ticket.accept(held, expected, cell.id(), successor)?)
             },
         )
@@ -561,7 +573,13 @@ impl Flat {
                 ticket.plan(plan);
             },
             |held, cell| {
-                self.check_right(held, expected, current, FlatRight::Maintain, true)?;
+                self.check_right(
+                    held,
+                    expected,
+                    current.reference(),
+                    FlatRight::Maintain,
+                    true,
+                )?;
                 self.check_right(held, expected, successor, FlatRight::Maintain, true)?;
                 Ok(cell.begin_maintenance(held, expected, ticket, current)?)
             },
@@ -586,7 +604,13 @@ impl Flat {
                 ticket.plan(plan);
             },
             |held, cell| {
-                self.check_right(held, expected, successor, FlatRight::Maintain, false)?;
+                self.check_right(
+                    held,
+                    expected,
+                    successor.reference(),
+                    FlatRight::Maintain,
+                    false,
+                )?;
                 Ok(cell.takeover_maintenance(held, expected, id, ticket, successor)?)
             },
         )
@@ -690,7 +714,13 @@ impl Flat {
                 receiver.plan(plan);
             },
             |held, cell| {
-                self.check_right(held, expected, control, FlatRight::Maintain, true)?;
+                self.check_right(
+                    held,
+                    expected,
+                    control.reference(),
+                    FlatRight::Maintain,
+                    true,
+                )?;
                 cell.check_maintenance_control(held, expected, id, control)?;
                 apply(held, cell)
             },
@@ -829,7 +859,13 @@ impl Flat {
                     return Err(Error::Scope);
                 }
                 if admit {
-                    flat.check_right(held, slice.held, slice.control, FlatRight::Maintain, true)?;
+                    flat.check_right(
+                        held,
+                        slice.held,
+                        slice.control.reference(),
+                        FlatRight::Maintain,
+                        true,
+                    )?;
                     original.check_maintenance_control(
                         held,
                         slice.held,
@@ -940,7 +976,13 @@ impl Flat {
                 current.plan(plan);
             },
             |held, cell| {
-                self.check_right(held, expected, current, FlatRight::Maintain, true)?;
+                self.check_right(
+                    held,
+                    expected,
+                    current.reference(),
+                    FlatRight::Maintain,
+                    true,
+                )?;
                 Ok(cell.finish_maintenance(held, expected, id, after, ticket, current, false)?)
             },
         )
@@ -970,8 +1012,20 @@ impl Flat {
                 receiver.plan(plan);
             },
             |held, cell| {
-                self.check_right(held, expected, current, FlatRight::Maintain, false)?;
-                self.check_right(held, expected, release, FlatRight::Release, false)?;
+                self.check_right(
+                    held,
+                    expected,
+                    current.reference(),
+                    FlatRight::Maintain,
+                    false,
+                )?;
+                self.check_right(
+                    held,
+                    expected,
+                    release.reference(),
+                    FlatRight::Release,
+                    false,
+                )?;
                 receiver.check_empty(held)?;
                 cell.finish_maintenance(held, expected, id, after, ticket, current, true)?;
                 let state = held.access(&self.state).expect("original Flat");
@@ -995,9 +1049,10 @@ impl Flat {
         })?
     }
 
-    /// Advance the original shutdown by transferring one actual remaining
-    /// Holding into the provided prepaid return position. A full receiver
-    /// or Busy acquisition leaves the original indexed Holding intact.
+    /// Advance the accepted DELETE by transferring one actual remaining
+    /// Holding into the provided prepaid return position. A maintenance
+    /// round must first reach its original synchronized boundary. A full
+    /// receiver or Busy acquisition leaves the original Holding intact.
     /// Retired here describes the Flat, not all independent Cell refunds.
     pub fn advance_retirement(
         &self,
@@ -1026,7 +1081,32 @@ impl Flat {
         let Some((expected, id)) = next else {
             return Ok(None);
         };
-        self.release(expected, receiver, mode)?;
+        let maintenance = self.with_holding(expected, mode, |held, cell| {
+            Ok(cell.maintenance_exit_for_delete(held, expected)?)
+        })?;
+        if let Some((ticket, round, after)) = maintenance {
+            self.with_holding_plan::<4, _>(
+                expected,
+                mode,
+                |plan| {
+                    ticket.plan(plan);
+                    receiver.plan(plan);
+                },
+                |held, cell| {
+                    if held.access(&self.state).expect("original Flat").phase != Phase::Shutting {
+                        return Err(Error::Scope);
+                    }
+                    receiver.check_empty(held)?;
+                    cell.finish_maintenance_for_delete(held, expected, round, after, ticket)?;
+                    let state = held.access(&self.state).expect("original Flat");
+                    let disposition = state.remove(expected);
+                    receiver.receive(held, disposition);
+                    Ok(())
+                },
+            )?;
+        } else {
+            self.release(expected, receiver, mode)?;
+        }
         Ok(Some(id))
     }
 }

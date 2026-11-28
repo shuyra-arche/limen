@@ -3,13 +3,13 @@
 use core::{fmt, ptr};
 
 use crate::{
-    basis::{flat::HeldAt, pend::RootHolding},
+    basis::flat::HeldAt,
     metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
-use super::{AccessId, CellId, Error, FlatPermit, Generation, MaintenanceId, MaintenanceMode};
-
-type Control = RootHolding<FlatPermit>;
+use super::{
+    AccessId, CellId, Control, ControlRef, Error, Generation, MaintenanceId, MaintenanceMode,
+};
 
 /// Caller-supplied resident storage for one offer, accepted round or
 /// unacknowledged result. Its contents outlive the invoking stack and Cell.
@@ -25,8 +25,8 @@ pub(super) struct Offer {
     pub(super) held: HeldAt,
     pub(super) cell: CellId,
     pub(super) mode: MaintenanceMode,
-    pub(super) current: Control,
-    pub(super) successor: Control,
+    current: ControlRef,
+    pub(super) successor: ControlRef,
 }
 
 #[derive(Clone, Copy)]
@@ -110,16 +110,16 @@ impl MaintenanceRequest {
         cell: CellId,
         mode: MaintenanceMode,
         current: Control,
-        successor: Control,
+        successor: ControlRef,
     ) -> Result<MaintenanceRequestId, Error> {
-        if current == successor {
+        if current.reference() == successor {
             return Err(Error::Scope);
         }
         let offer = Offer {
             held: at,
             cell,
             mode,
-            current,
+            current: current.reference(),
             successor,
         };
         let request = held.access(&self.0).expect("original maintenance request");
@@ -180,7 +180,7 @@ impl MaintenanceRequestId {
             Phase::Offered(offer) | Phase::Ready(offer) => offer,
             _ => return Err(Error::Access),
         };
-        if offer.held != at || offer.cell != cell || offer.successor != successor {
+        if offer.held != at || offer.cell != cell || offer.successor != successor.reference() {
             return Err(Error::Scope);
         }
         request.phase = Phase::Ready(offer);
@@ -199,15 +199,15 @@ impl MaintenanceRequestId {
         let Phase::Ready(offer) = self.original(held)?.phase else {
             return Err(Error::Access);
         };
-        if offer.held != at || offer.cell != cell || offer.current != current {
+        if offer.held != at || offer.cell != cell || offer.current != current.reference() {
             return Err(Error::Scope);
         }
-        offer.current.resolve(held)?;
+        current.resolve(held)?;
         offer.successor.resolve(held)?;
         Ok(offer)
     }
 
-    pub(in crate::basis) fn successor(self) -> Result<Control, Error> {
+    pub(in crate::basis) fn successor(self) -> Result<ControlRef, Error> {
         self.request.0.acquire(|request| {
             self.check(request)?;
             match request.phase {
@@ -295,7 +295,9 @@ impl MaintenanceRequestId {
         self.request.0.acquire(|request| {
             self.check(request)?;
             match request.phase {
-                Phase::Offered(offer) | Phase::Ready(offer) if offer.current == current => {
+                Phase::Offered(offer) | Phase::Ready(offer)
+                    if offer.current == current.reference() =>
+                {
                     request.phase = Phase::Empty;
                     Ok(())
                 }

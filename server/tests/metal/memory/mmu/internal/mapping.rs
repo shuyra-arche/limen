@@ -57,7 +57,6 @@ static DATA_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
 static DATA_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static STAGING_CONTROL: RootSlot<FlatPermit> = RootSlot::new();
 static STAGING_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
-static STAGING_RELEASE: RootSlot<FlatPermit> = RootSlot::new();
 static STAGING_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static MAINTENANCE_COPY: MaintenanceCopy = MaintenanceCopy::new();
 static MAINTENANCE_ZERO: MaintenanceAccess = MaintenanceAccess::new();
@@ -1020,7 +1019,7 @@ unsafe fn check_maintenance(
             held,
             MaintenanceMode::ReadWrite,
             current,
-            successor,
+            successor.reference(),
             &DATA_MAINTENANCE,
             Fast,
         )
@@ -1182,7 +1181,7 @@ unsafe fn check_maintenance(
     assert_eq!(load(address.get() + 16), 0x5678);
     assert_eq!(load(last), 0xabcd);
     kernel::metal::platform::boot::treaty::write(
-        "PASS cell-maintenance drain=1 sync=1 reopen=1 retained-holding=1 stale-round=1 zero=1 bounded=1 after=1 copy=1 staging=1 takeover=1 receipts=1\n",
+        "PASS cell-maintenance drain=1 sync=1 reopen=1 retained-holding=1 stale-round=1 zero=1 bounded=1 after=1 copy=1 staging=1 takeover=1 receipts=1 delete=1\n",
     );
     (next, read, next_write)
 }
@@ -1248,21 +1247,12 @@ unsafe fn check_copy_and_zero(
             Fast,
         )
         .unwrap();
-    let (release, _) = staging_issuer
-        .issue(
-            staging_flat,
-            &STAGING_RELEASE,
-            stage_range,
-            FlatRight::Release,
-            Fast,
-        )
-        .unwrap();
     let stage_ticket = staging_flat
         .prepare_maintenance(
             staging_held,
             MaintenanceMode::ReadWrite,
             stage_control,
-            stage_successor,
+            stage_successor.reference(),
             &STAGING_MAINTENANCE,
             Fast,
         )
@@ -1517,18 +1507,17 @@ unsafe fn check_copy_and_zero(
         ),
         Err(flat::Error::Scope)
     );
-    staging_flat
-        .release_maintained(
-            staging_held,
-            stage_round,
-            Some(restored[0]),
-            stage_ticket,
-            stage_control,
-            release,
-            &CELL_RETURN,
-            Fast,
-        )
-        .unwrap();
+    staging_flat.begin_delete().unwrap();
+    stage_control.release().unwrap();
+    stage_successor.release().unwrap();
+    assert_eq!(
+        staging_flat.advance_retirement(&CELL_RETURN, Fast),
+        Ok(Some(staging))
+    );
+    assert_eq!(
+        staging_flat.advance_retirement(&CELL_RETURN, Fast),
+        Ok(None)
+    );
     let mut retired = None;
     unsafe { CELL_RETURN.retire(staging, &mut retired, Fast) }.unwrap();
     STAGING_CONSTRUCTION.forget_retired(staging, Fast).unwrap();

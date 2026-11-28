@@ -112,11 +112,11 @@ impl<Permit: Copy + 'static> RootSlot<Permit> {
         let generation = Generation::next(root.generation).ok_or(Error::Exhausted)?;
         root.generation = Some(generation);
         root.pend = Some(Pend::held(permit));
-        let holding = RootHolding {
+        let reference = RootRef {
             slot: self,
             generation,
         };
-        Ok((holding, RootRevoker(holding)))
+        Ok((RootHolding(reference), RootRevoker(reference)))
     }
 }
 
@@ -126,30 +126,30 @@ impl<Permit: Copy + 'static> Default for RootSlot<Permit> {
     }
 }
 
-/// The exact original holding. Copies refer to the same independently
-/// revocable root and all lose operation authority when the holder releases.
-pub struct RootHolding<Permit: 'static> {
+/// Reference to the original root for coordination and liveness checks.
+/// It carries no holding or revocation authority.
+pub struct RootRef<Permit: 'static> {
     slot: &'static RootSlot<Permit>,
     generation: Generation,
 }
 
-impl<Permit> Clone for RootHolding<Permit> {
+impl<Permit> Clone for RootRef<Permit> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<Permit> Copy for RootHolding<Permit> {}
+impl<Permit> Copy for RootRef<Permit> {}
 
-impl<Permit> PartialEq for RootHolding<Permit> {
+impl<Permit> PartialEq for RootRef<Permit> {
     fn eq(&self, other: &Self) -> bool {
         ptr::eq(self.slot, other.slot) && self.generation == other.generation
     }
 }
 
-impl<Permit> Eq for RootHolding<Permit> {}
+impl<Permit> Eq for RootRef<Permit> {}
 
-impl<Permit: Copy> RootHolding<Permit> {
+impl<Permit: Copy> RootRef<Permit> {
     #[cfg(any(limen_cooperative, test))]
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         self.slot.plan(plan);
@@ -167,17 +167,53 @@ impl<Permit: Copy> RootHolding<Permit> {
         let root = held.access(&self.slot.0).ok_or(Error::Protection)?;
         self.original(root)?.resolve()
     }
+}
+
+/// The exact original holding. Copies refer to the same independently
+/// revocable root and all lose operation authority when the holder releases.
+pub struct RootHolding<Permit: 'static>(RootRef<Permit>);
+
+impl<Permit> Clone for RootHolding<Permit> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Permit> Copy for RootHolding<Permit> {}
+
+impl<Permit> PartialEq for RootHolding<Permit> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<Permit> Eq for RootHolding<Permit> {}
+
+impl<Permit: Copy> RootHolding<Permit> {
+    pub fn reference(self) -> RootRef<Permit> {
+        self.0
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+        self.0.plan(plan);
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
+        self.0.resolve(held)
+    }
 
     pub fn release(self) -> Result<(), Error> {
-        self.slot.0.acquire(|root| {
-            self.original(root)?.consume()?;
+        self.0.slot.0.acquire(|root| {
+            self.0.original(root)?.consume()?;
             Ok(())
         })?
     }
 }
 
 /// Authority to close one original root independently of the actual holder.
-pub struct RootRevoker<Permit: 'static>(RootHolding<Permit>);
+pub struct RootRevoker<Permit: 'static>(RootRef<Permit>);
 
 impl<Permit: Copy> RootRevoker<Permit> {
     pub fn revoke(&self) -> Result<(), Error> {
