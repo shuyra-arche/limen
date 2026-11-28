@@ -78,6 +78,7 @@ pub enum MaintenanceRequestState {
 pub enum MaintenanceResult {
     Opened,
     Released,
+    Converted,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

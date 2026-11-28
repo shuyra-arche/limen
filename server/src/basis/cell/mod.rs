@@ -1112,10 +1112,14 @@ impl Default for AccessPreparation {
 }
 
 mod closing;
+#[cfg(any(limen_cooperative, test))]
+pub(super) mod conversion;
 mod disposition;
 #[cfg(any(limen_cooperative, test))]
 mod maintenance;
 pub use closing::{AccessCursor, AccessDiscovery};
+#[cfg(any(limen_cooperative, test))]
+pub use conversion::ConversionSource;
 #[cfg(any(limen_cooperative, test))]
 pub use disposition::CellReturn;
 #[cfg(any(limen_cooperative, test))]

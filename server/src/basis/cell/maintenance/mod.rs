@@ -2,6 +2,7 @@
 
 use super::{
     AccessId, Admission, CellId, CellRef, Error, Generation, Role, State, Storage, TurnAccess,
+    conversion::ConversionSource,
 };
 pub(super) mod access;
 mod copy;
@@ -313,6 +314,33 @@ impl CellRef {
         request: MaintenanceRequestId,
         result: MaintenanceResult,
     ) -> Result<(), Error> {
+        let maintenance = self.check_exit(held, at, id, after, request)?;
+        let state = held.access(&self.slot.0).expect("original Cell");
+        state.cell.as_mut().expect("live Cell").admission = match result {
+            MaintenanceResult::Opened => Admission::Open,
+            MaintenanceResult::Released | MaintenanceResult::Converted => Admission::Shut,
+        };
+        request.finish(
+            held,
+            MaintenanceReceipt {
+                held: at,
+                round: id,
+                after,
+                result,
+                taken_over: maintenance.successor.is_none(),
+            },
+        );
+        Ok(())
+    }
+
+    fn check_exit(
+        self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        id: MaintenanceId,
+        after: Option<AccessId>,
+        request: MaintenanceRequestId,
+    ) -> Result<Maintenance, Error> {
         request.check_active(held, at, self.id, id)?;
         let state = self.maintained(held, at, id)?;
         let Admission::Maintaining(maintenance) = state.cell.as_ref().expect("live Cell").admission
@@ -331,20 +359,34 @@ impl CellRef {
         {
             return Err(Error::Access);
         }
-        state.cell.as_mut().expect("live Cell").admission = match result {
-            MaintenanceResult::Opened => Admission::Open,
-            MaintenanceResult::Released => Admission::Shut,
-        };
-        request.finish(
+        Ok(maintenance)
+    }
+
+    pub(super) fn check_conversion(
+        self,
+        held: &mut TurnAccess<'_>,
+        source: ConversionSource,
+    ) -> Result<(), Error> {
+        self.check_maintenance_control(held, source.held, source.round, source.control)?;
+        self.check_exit(
             held,
-            MaintenanceReceipt {
-                held: at,
-                round: id,
-                after,
-                result,
-                taken_over: maintenance.successor.is_none(),
-            },
-        );
+            source.held,
+            source.round,
+            source.after,
+            source.request,
+        )?;
         Ok(())
+    }
+
+    pub(super) fn finish_conversion(self, held: &mut TurnAccess<'_>, source: ConversionSource) {
+        self.finish_maintenance_with_result(
+            held,
+            source.held,
+            source.round,
+            source.after,
+            source.request,
+            MaintenanceResult::Converted,
+        )
+        .expect("preflighted original conversion exit");
     }
 }
