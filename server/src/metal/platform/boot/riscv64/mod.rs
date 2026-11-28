@@ -1,7 +1,5 @@
 pub(crate) use super::handoff::sbi::admit;
 
-mod major;
-
 pub(crate) fn image() -> core::ops::Range<usize> {
     // These boundaries describe the final linked image, including the platform
     // sections supplied by its consumer. No Rust object spans that interval.

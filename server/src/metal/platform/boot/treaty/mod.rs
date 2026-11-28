@@ -2,7 +2,7 @@
 
 pub(crate) use super::handoff::Descriptions;
 #[cfg(limen_target)]
-pub(crate) use super::major::Admission;
+pub(crate) use super::admission::Admission;
 
 #[cfg(limen_target)]
 pub(super) fn deliver(admission: Admission<'_>) -> ! {
@@ -15,7 +15,9 @@ unsafe extern "Rust" {
 }
 
 #[cfg(limen_firmware = "uefi")]
-use crate::metal::platform::firmware::uefi::Loader;
+use crate::metal::{
+    platform::firmware::uefi::Loader, processor::executor::startup::major as startup,
+};
 #[cfg(limen_target)]
 use crate::metal::processor::treaty::{Console, Terminal};
 #[cfg(limen_target)]
@@ -109,5 +111,5 @@ pub unsafe fn major(
     material: &'static MajorMaterial,
 ) -> ! {
     terminal.install_early();
-    unsafe { super::enter_major(processor, loader, material.stack.top(), material) }
+    unsafe { startup::enter(processor, loader, material.stack.top(), material) }
 }

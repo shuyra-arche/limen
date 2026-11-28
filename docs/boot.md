@@ -56,15 +56,18 @@ minor can still enter. [Launch state and safety contract](../server/src/metal/pr
 
 ## Adding a backend
 
-Put major entry instructions in `metal/platform/boot/<arch>/major.rs` and the secondary launch instructions in `metal/processor/executor/<arch>/minor.rs`.
+Put the native startup instructions together in
+`metal/processor/executor/<arch>/{major,minor}.rs`.
 Place each entry's instructions and operands in its Rust naked function.
 Refer to Rust-owned entries and storage with `sym`, sizes and offsets with
 `const`, and align the function when required by the CPU. Export a fixed name
 when an external consumer requires it, as the RV64 ELF linker does for `_start`.
 
-Boot admits the initial firmware handoff. Processor's shared Executor `startup/entry.rs` checks machine state for both
+Platform Boot admits and retains the initial firmware handoff. Processor's
+shared Executor `startup/major.rs` qualifies the initial stack;
+`startup/entry.rs` rechecks and installs the local environment for both
 startup paths using `<arch>/entry.rs`. Processor owns the resident
-secondary launch and the local execution environment. Execution Terminal
+minor launch and the local execution environment. Execution Terminal
 owns the terminating exception vectors and emergency stack. The handoff
 carries the platform's terminal output and reset operations into Execution.
 DTB and ACPI are owned by Platform Description.

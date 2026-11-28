@@ -1,5 +1,5 @@
 //! OpenSBI enters the major CPU with (hart, DTB).
-use crate::metal::platform::boot::treaty::MajorMaterial;
+use crate::metal::platform::boot::{admission, treaty::MajorMaterial};
 use crate::metal::processor::{
     description::riscv64::status,
     execution::terminal::{riscv64::trap, trap as diagnostic},
@@ -41,6 +41,6 @@ unsafe extern "C" fn major(hart: usize, dtb: usize) -> ! {
         material = sym LIMEN_MAJOR_MATERIAL,
         top = sym diagnostic::TOP,
         vector = sym trap,
-        loaded = sym super::super::major::start,
+        loaded = sym admission::start,
     );
 }

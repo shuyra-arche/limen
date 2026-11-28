@@ -4,9 +4,6 @@ use crate::metal::{
     processor::executor::x86_64::native,
 };
 
-mod major;
-pub(crate) use major::major as enter_major;
-
 /// Admit the loader facts and check the actual local APIC against MADT.
 pub(crate) unsafe fn admit<'a>(
     processor: usize,

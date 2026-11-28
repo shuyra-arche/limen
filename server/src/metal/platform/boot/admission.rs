@@ -1,4 +1,4 @@
-//! Admit the major CPU after the selected backend installs its stack and exception entry.
+//! Compose verified major entry, retained firmware facts and original boot resources.
 use crate::metal::{
     platform::boot::{
         self,
@@ -7,8 +7,8 @@ use crate::metal::{
     },
     processor::{
         execution::terminal::trap,
-        executor::startup::entry,
-        treaty::{ProcessorId, Terminal, can_switch},
+        executor::startup::{entry, major},
+        treaty::{ProcessorId, Terminal},
     },
 };
 use core::ops::Range;
@@ -41,7 +41,7 @@ impl Admission<'_> {
 /// Run once on the major CPU after establishing its stack and exception entry.
 /// The selected firmware ABI must retain its readable inputs and preserve the
 /// trusted identity map for the resident image, entry stacks and buffers.
-pub(super) unsafe extern "C" fn start(
+pub(in crate::metal) unsafe extern "C" fn start(
     processor: usize,
     input: *const (),
     stack_top: usize,
@@ -49,7 +49,7 @@ pub(super) unsafe extern "C" fn start(
 ) -> ! {
     let terminal = boot::firmware::terminal_on_entry();
     let stack = material.stack.range();
-    if stack.end != stack_top || entry::admit(stack.clone()).is_none() {
+    if !major::verify(stack.clone(), stack_top) {
         terminal.reject(format_args!(
             "FAIL Limen boot: invalid CPU or firmware handoff\n"
         ));
@@ -89,18 +89,15 @@ pub(super) unsafe extern "C" fn start(
             "FAIL Limen boot: descriptions outside resident storage\n"
         ));
     }
-    let Some(entry) = entry::admit(stack.clone()) else {
-        terminal.reject(format_args!(
+    let local = match unsafe { entry::install(processor, stack.clone(), &material.local) } {
+        Ok(local) => local,
+        Err(entry::Failure::Entry) => terminal.reject(format_args!(
             "FAIL Limen boot: entry changed before processor admission\n"
-        ));
-    };
-    let local = unsafe { material.local.bind() };
-    unsafe { local.install(processor, entry) };
-    if !can_switch() {
-        terminal.reject(format_args!(
+        )),
+        Err(entry::Failure::Protection) => terminal.reject(format_args!(
             "FAIL Limen boot: local protection is not idle\n"
-        ));
-    }
+        )),
+    };
     #[cfg(target_arch = "riscv64")]
     // The actual hart and its ordinary stack are installed before using CSRs.
     let reception = Supervisor::take()

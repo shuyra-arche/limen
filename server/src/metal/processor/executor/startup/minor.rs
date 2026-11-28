@@ -6,12 +6,9 @@ use core::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
-use crate::metal::processor::{
-    executor::local::{
-        self, LocalStorage,
-        stack::{Stack, StackExtent},
-    },
-    treaty::can_switch,
+use crate::metal::processor::executor::local::{
+    self, LocalStorage,
+    stack::{Stack, StackExtent},
 };
 use core::ops::Range;
 
@@ -165,9 +162,11 @@ pub(crate) extern "C" fn arrive(processor: usize, minor: &'static Minor) -> ! {
     assert!(entry::matches_identity(processor));
     // `Entered` identifies this CPU as the sole initializer of this resident
     // local record. The terminal vectors cannot observe its partial setup.
-    let entry = entry::admit(minor.stack_range()).expect("verified minor entry");
-    unsafe { minor.local.bind().install(processor, entry) };
-    assert!(can_switch(), "minor processor protection is not idle");
+    match unsafe { entry::install(processor, minor.stack_range(), &minor.local) } {
+        Ok(_) => {}
+        Err(entry::Failure::Entry) => panic!("verified minor entry"),
+        Err(entry::Failure::Protection) => panic!("minor processor protection is not idle"),
+    }
     minor.state.store(State::Ready as u32, Ordering::Release);
     (launch.entry)(processor, launch.argument)
 }

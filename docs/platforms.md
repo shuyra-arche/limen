@@ -40,7 +40,7 @@ CPU node can supply source-scoped MMU mode and ISA extension facts. The
 `/cpus` node can supply a timebase frequency. Boot exposes the independently
 probed SBI HSM, TIME and IPI extensions. A minor starts through SBI HSM
 with its resident record in `a1`.
-[RV64 entry](../server/src/metal/platform/boot/riscv64/) · [SBI](../server/src/metal/platform/firmware/sbi/)
+[RV64 entry](../server/src/metal/processor/executor/riscv64/major.rs) · [SBI](../server/src/metal/platform/firmware/sbi/)
 
 ## UEFI loader
 
@@ -103,7 +103,7 @@ referenced tables. It preserves raw entries for unsupported bindings and
 decodes MADT processor and interrupt-controller descriptions. Boot compares
 the major's enabled MADT entry and local controller address with CPUID and
 the active xAPIC base. The test also compares the selected minor with MADT
-and checks the ACPI exclusions. [x86_64 entry](../server/src/metal/platform/boot/x86_64/)
+and checks the ACPI exclusions. [x86_64 entry](../server/src/metal/processor/executor/x86_64/major.rs)
 
 ### AArch64 virt
 
@@ -118,7 +118,7 @@ and fits in retained loader data in the final map. The platform supplies it
 as `DeviceTree::Memory` to enable cross-checking. The minor starts through
 PSCI `CPU_ON` with a launch record as context, restores the major's EL1
 translation controls and installs its stack and vectors. QEMU verifies the
-HVC conduit. [AArch64 entry](../server/src/metal/platform/boot/aarch64/) · [PSCI](../server/src/metal/platform/firmware/psci.rs)
+HVC conduit. [AArch64 entry](../server/src/metal/processor/executor/aarch64/major.rs) · [PSCI](../server/src/metal/platform/firmware/psci.rs)
 
 ## Interrupt and translation profiles
 

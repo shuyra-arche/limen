@@ -1,8 +1,8 @@
-//! Common startup admission and launch with the selected machine entry.
+//! Compose original firmware facts and the verified major machine entry.
 
-pub(crate) mod handoff;
 #[cfg(limen_target)]
-mod major;
+pub(in crate::metal) mod admission;
+pub(crate) mod handoff;
 pub mod treaty;
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]
@@ -26,7 +26,5 @@ use handoff::uefi as firmware;
 
 #[cfg(limen_target)]
 pub(crate) use backend::admit;
-#[cfg(limen_firmware = "uefi")]
-pub(crate) use backend::enter_major;
 #[cfg(limen_firmware = "sbi")]
 pub(crate) use backend::{image, linked_stack};

@@ -1,4 +1,4 @@
-use crate::metal::platform::boot::treaty::MajorMaterial;
+use crate::metal::platform::boot::{admission, treaty::MajorMaterial};
 use crate::metal::platform::firmware::uefi::Loader;
 use crate::metal::processor::execution::terminal::x86_64 as terminal;
 use core::arch::naked_asm;
@@ -43,5 +43,5 @@ unsafe extern "sysv64" fn install(
 ) -> ! {
     unsafe { crate::metal::processor::executor::x86_64::native::clear_local() };
     unsafe { terminal::initialize() };
-    unsafe { super::super::major::start(processor, input, stack_top, material) }
+    unsafe { admission::start(processor, input, stack_top, material) }
 }

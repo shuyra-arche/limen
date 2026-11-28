@@ -1,4 +1,4 @@
-use crate::metal::platform::boot::treaty::MajorMaterial;
+use crate::metal::platform::boot::{admission, treaty::MajorMaterial};
 use crate::metal::platform::firmware::uefi::Loader;
 use crate::metal::processor::{
     description::aarch64::status, execution::terminal::aarch64::vectors,
@@ -36,6 +36,6 @@ pub unsafe extern "C" fn major(
         exceptions = const status::ALL_EXCEPTIONS,
         stack_select = const status::SP_EL1,
         vectors = sym vectors,
-        loaded = sym super::super::major::start,
+        loaded = sym admission::start,
     );
 }

@@ -3,9 +3,6 @@ use crate::metal::{
     processor::executor::aarch64::native,
 };
 
-mod major;
-pub(crate) use major::major as enter_major;
-
 pub(crate) unsafe fn admit<'a>(
     processor: usize,
     input: *const (),
