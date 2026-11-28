@@ -1,7 +1,9 @@
 //! Trusted local execution and fixed Executor storage.
 
+#[cfg(any(limen_target, test))]
+use crate::metal::processor::treaty::local::LocalAddress;
 #[cfg(limen_target)]
-use crate::metal::processor::treaty::ProcessorId;
+use crate::metal::processor::treaty::{ProcessorId, entry::EntryControl, local::LocalRegisters};
 use core::cell::OnceCell;
 #[cfg(limen_cooperative)]
 use core::marker::PhantomData;
@@ -24,7 +26,9 @@ pub(in crate::metal) mod stack;
 use super::backend::{entry as machine, local as native};
 
 #[cfg(limen_target)]
-pub(in crate::metal) use native::stack_pointer;
+pub(in crate::metal) fn stack_pointer() -> usize {
+    native::Native::stack_pointer()
+}
 pub(in crate::metal) use protection::Protection;
 
 #[cfg(all(test, not(limen_target)))]
@@ -32,11 +36,16 @@ pub(in crate::metal) use protection::Protection;
 mod native;
 #[cfg(all(test, not(limen_target)))]
 pub(crate) use native::supply;
+#[cfg(any(limen_target, test))]
+type Resident = <native::Native as LocalAddress>::Storage;
+#[cfg(limen_target)]
+type Controls = <machine::Native as EntryControl>::Controls;
+
 /// Verified native entry and the independent terminal stack exclusion.
 #[cfg(limen_target)]
 #[derive(Clone, Copy)]
 pub(in crate::metal) struct Entry {
-    native: machine::Entry,
+    native: Controls,
     start: usize,
     end: usize,
 }
@@ -45,11 +54,8 @@ pub(in crate::metal) struct Entry {
 impl Entry {
     /// Check actual installed controls against the entry owner's expected
     /// representation. The caller still owns all vector/stack lifetimes.
-    pub(in crate::metal) fn admit(
-        expected: machine::Entry,
-        terminal: Range<usize>,
-    ) -> Option<Self> {
-        if terminal.is_empty() || machine::entry() != Some(expected) {
+    pub(in crate::metal) fn admit(expected: Controls, terminal: Range<usize>) -> Option<Self> {
+        if terminal.is_empty() || machine::Native::observe() != Some(expected) {
             return None;
         }
         let entry = Self {
@@ -60,8 +66,8 @@ impl Entry {
         entry.permits(expected).then_some(entry)
     }
 
-    fn permits(self, observed: machine::Entry) -> bool {
-        self.native == observed && !(self.start..self.end).contains(&native::stack_pointer())
+    fn permits(self, observed: Controls) -> bool {
+        self.native == observed && !(self.start..self.end).contains(&stack_pointer())
     }
 }
 
@@ -93,7 +99,7 @@ impl Major {
 /// Resident storage supplied by one actual CPU's construction path.
 #[cfg(any(limen_target, test))]
 pub struct LocalStorage<const N: usize> {
-    resident: native::Storage,
+    resident: Resident,
     synchronization: Supply<N>,
 }
 
@@ -106,7 +112,7 @@ unsafe impl<const N: usize> Sync for LocalStorage<N> {}
 impl<const N: usize> LocalStorage<N> {
     pub const fn new(synchronization: Supply<N>) -> Self {
         Self {
-            resident: native::Storage::new(),
+            resident: Resident::new(),
             synchronization,
         }
     }
@@ -122,7 +128,7 @@ impl<const N: usize> LocalStorage<N> {
 /// Fixed local material passed from the construction site to native startup.
 #[cfg(any(limen_target, test))]
 pub(in crate::metal) struct Material {
-    resident: &'static native::Storage,
+    resident: &'static Resident,
     synchronization: synchronization::Material,
 }
 
@@ -131,7 +137,7 @@ impl Material {
     /// # Safety
     /// Only the entering CPU may establish the fixed synchronization
     /// association, before installing any local register or ordinary operation.
-    unsafe fn bind(&self) -> &'static native::Storage {
+    unsafe fn bind(&self) -> &'static Resident {
         let synchronization = unsafe { self.synchronization.bind() };
         assert!(
             self.resident
@@ -157,11 +163,11 @@ impl Material {
     ) -> &'static Executor {
         let resident = unsafe { self.bind() };
         let local = &resident.executor;
-        assert!(machine::entry().is_some_and(|observed| entry.permits(observed)));
+        assert!(machine::Native::observe().is_some_and(|observed| entry.permits(observed)));
         assert!(local.entry.get().is_none());
         local.entry.set(Some(entry));
         local.identity.set(ProcessorId::new(identity));
-        unsafe { native::install_local(ptr::from_ref(resident).expose_provenance()) };
+        unsafe { native::Native::install(resident) };
         local
     }
 }
@@ -235,20 +241,19 @@ impl Executor {
 }
 
 #[cfg(any(limen_target, test))]
-fn installed() -> Option<&'static native::Storage> {
+fn installed() -> Option<&'static Resident> {
     // The trusted machine entry clears the local register before any ordinary
     // Rust call. Until another trusted entry takes over, it is either zero or
     // the exact installed permanent local address. This is not a mechanism
     // for interpreting an arbitrary inherited or user-controlled register.
-    unsafe { ptr::with_exposed_provenance::<native::Storage>(native::local_address()).as_ref() }
+    unsafe { ptr::with_exposed_provenance::<Resident>(native::Native::address()).as_ref() }
 }
 
 /// The native resident storage is accessible only at the verified ordinary
 /// entry. Its ISA-specific resources remain with their actual owners.
 #[cfg(limen_target)]
-pub(in crate::metal::processor::executor) fn ordinary_storage() -> Option<&'static native::Storage>
-{
-    let observed = machine::entry()?;
+pub(in crate::metal::processor::executor) fn ordinary_storage() -> Option<&'static Resident> {
+    let observed = machine::Native::observe()?;
     let resident = installed()?;
     let local = &resident.executor;
     if local
@@ -276,10 +281,10 @@ pub(in crate::metal::processor) fn interrupt_local() -> Option<(ProcessorId, &'s
 
 #[cfg(limen_target)]
 fn interrupt_executor() -> Option<(&'static Executor, &'static RuntimeTrap)> {
-    let observed = machine::entry()?;
+    let observed = machine::Native::observe()?;
     let local = &installed()?.executor;
     let runtime = local.runtime()?;
-    (runtime.interrupt_context(observed) && runtime.stack().contains(&native::stack_pointer()))
+    (runtime.interrupt_context(observed) && runtime.stack().contains(&stack_pointer()))
         .then_some((local, runtime))
 }
 

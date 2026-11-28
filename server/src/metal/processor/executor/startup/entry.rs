@@ -1,8 +1,9 @@
 //! Ordinary machine entry checks shared by major and minor CPU startup.
 
 use crate::metal::processor::{
+    execution::terminal::trap as diagnostic,
     executor::local::{self, Entry},
-    treaty::can_switch,
+    treaty::{can_switch, entry::EntryControl},
 };
 use core::ops::Range;
 
@@ -13,7 +14,7 @@ pub(in crate::metal) fn admit(stack: Range<usize>) -> Option<Entry> {
     if !stack.contains(&local::stack_pointer()) {
         return None;
     }
-    native::verify()
+    Entry::admit(native::Native::initial()?, diagnostic::stack_range())
 }
 
 /// Failure to establish an ordinary execution environment.

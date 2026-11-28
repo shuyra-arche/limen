@@ -37,4 +37,6 @@ reject forget E0507
 reject send E0277
 reject sync E0277
 reject masking-scope E0603
+reject entry-scope E0603
+reject local-scope E0603
 printf 'Sync compiler contracts passed on %s\n' "$target"

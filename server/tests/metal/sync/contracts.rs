@@ -71,3 +71,9 @@ pub fn sync() {
 
 #[cfg(contract = "masking-scope")]
 pub fn raw_mask<M: kernel::metal::processor::treaty::protection::Masking>() {}
+
+#[cfg(contract = "entry-scope")]
+pub fn raw_entry<E: kernel::metal::processor::treaty::entry::EntryControl>() {}
+
+#[cfg(contract = "local-scope")]
+pub fn raw_local<L: kernel::metal::processor::treaty::local::LocalAddress>() {}

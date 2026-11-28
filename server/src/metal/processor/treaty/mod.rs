@@ -1,11 +1,15 @@
 //! Physical identity and checked local machine access for Processor consumers.
 
 #[cfg(any(limen_target, test))]
-use super::executor::local;
+use super::executor::local as executor_local;
 #[cfg(limen_cooperative)]
 pub use super::executor::local::Major;
 pub(in crate::metal) use super::executor::local::Protection;
 
+#[cfg(limen_target)]
+pub(in crate::metal::processor) mod entry;
+#[cfg(any(limen_target, test))]
+pub(in crate::metal::processor) mod local;
 #[cfg(any(limen_target, test))]
 pub(in crate::metal::processor) mod protection;
 
@@ -38,13 +42,13 @@ impl ProcessorId {
 /// Check the ordinary entry and return only its installed processor identity.
 #[cfg(limen_target)]
 pub(crate) fn try_current_processor() -> Option<ProcessorId> {
-    Some(local::ordinary_local()?.identity())
+    Some(executor_local::ordinary_local()?.identity())
 }
 
 /// Protect a window of execution on the current verified CPU.
 #[cfg(any(limen_target, test))]
 pub(in crate::metal) fn protect() -> Option<Protection> {
-    let local = local::ordinary_local()?;
+    let local = executor_local::ordinary_local()?;
     Some(unsafe { local.acquire_protection() })
 }
 

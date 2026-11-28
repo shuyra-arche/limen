@@ -10,7 +10,7 @@ use core::{
 
 use crate::metal::processor::{
     executor::{aarch64::entry as machine, local},
-    treaty::{ProcessorId, Stack},
+    treaty::{ProcessorId, Stack, entry::EntryControl},
 };
 
 use super::{
@@ -72,7 +72,7 @@ impl RuntimeTrap {
         if local.runtime().is_some() {
             return Err(InstallError::Occupied);
         }
-        if machine::entry()
+        if machine::Native::observe()
             != Some(machine::Entry {
                 vector: terminal::vectors as *const () as usize,
             })
@@ -97,7 +97,7 @@ impl RuntimeTrap {
                 options(nostack),
             );
         }
-        if machine::entry() != Some(entry) || !self.ordinary_context() {
+        if machine::Native::observe() != Some(entry) || !self.ordinary_context() {
             Terminal::early().reject(format_args!("FAIL Limen runtime IRQ installation\n"));
         }
         local.publish_runtime(self);

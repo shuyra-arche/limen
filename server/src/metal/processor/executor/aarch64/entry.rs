@@ -7,22 +7,10 @@ use crate::metal::{
             cpu::{AFFINITY_MASK, Aarch64Cpus, CpuCandidate},
             status,
         },
-        execution::terminal::{aarch64::vectors, trap as diagnostic},
-        executor::local,
+        execution::terminal::aarch64::vectors,
+        treaty::entry::EntryControl,
     },
 };
-
-pub(in crate::metal::processor::executor) fn verify() -> Option<local::Entry> {
-    if !masked_stack() {
-        return None;
-    }
-    local::Entry::admit(
-        Entry {
-            vector: vectors as *const () as usize,
-        },
-        diagnostic::stack_range(),
-    )
-}
 
 impl<'tree, 'a> Aarch64Cpus<'tree, 'a> {
     /// Find the enabled declaration belonging to the executing PE.
@@ -69,11 +57,28 @@ pub(in crate::metal) fn masked_stack() -> bool {
     status::masked_stack(mask, select)
 }
 
-pub(in crate::metal) fn entry() -> Option<Entry> {
-    if !at_el1() {
-        return None;
+/// The selected native entry-control implementation.
+pub(in crate::metal::processor) struct Native;
+
+// The entry readback and initial requirements describe the actual native profile.
+unsafe impl EntryControl for Native {
+    type Controls = Entry;
+
+    fn observe() -> Option<Self::Controls> {
+        if !at_el1() {
+            return None;
+        }
+        let vector: usize;
+        unsafe { asm!("mrs {}, VBAR_EL1", out(reg) vector, options(nostack, nomem, preserves_flags)) };
+        Some(Entry { vector })
     }
-    let vector: usize;
-    unsafe { asm!("mrs {}, VBAR_EL1", out(reg) vector, options(nostack, nomem, preserves_flags)) };
-    Some(Entry { vector })
+
+    fn initial() -> Option<Self::Controls> {
+        if !masked_stack() {
+            return None;
+        }
+        Some(Entry {
+            vector: vectors as *const () as usize,
+        })
+    }
 }

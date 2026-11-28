@@ -15,7 +15,7 @@ use crate::metal::{
         description::riscv64::status::{SIE, Status},
         execution::cooperative::Context,
         executor::{local, riscv64::entry as machine},
-        treaty::ProcessorId,
+        treaty::{ProcessorId, entry::EntryControl},
     },
 };
 
@@ -94,7 +94,7 @@ impl RuntimeTrap {
                 options(nostack),
             );
         }
-        if machine::entry() != Some(entry) {
+        if machine::Native::observe() != Some(entry) {
             // A partial control write cannot safely be retried or treated as an
             // ordinary rejection. Keep both storage owners and stop.
             Terminal::sbi_initial().reject(format_args!("FAIL Limen runtime trap installation"));

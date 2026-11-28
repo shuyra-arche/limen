@@ -1,7 +1,10 @@
 //! Host inputs for production processor-local synchronization.
 
 use super::{Executor, LocalStorage};
-use crate::metal::{processor::treaty::protection::Masking, sync::treaty::Supply};
+use crate::metal::{
+    processor::treaty::{local::LocalAddress, protection::Masking},
+    sync::treaty::Supply,
+};
 use core::{
     cell::{Cell, OnceCell},
     ptr,
@@ -45,11 +48,16 @@ pub(crate) fn supply<const N: usize>() {
     });
 }
 
-pub(super) fn local_address() -> usize {
-    LOCAL.with(|local| {
-        let processor = local.get_or_init(material::<5>);
-        ptr::from_ref(*processor).expose_provenance()
-    })
+// This controlled input locates only the current test thread's resident storage.
+unsafe impl LocalAddress for Native {
+    type Storage = Storage;
+
+    fn address() -> usize {
+        LOCAL.with(|local| {
+            let processor = local.get_or_init(material::<5>);
+            ptr::from_ref(*processor).expose_provenance()
+        })
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -13,7 +13,7 @@ use crate::metal::processor::{
     description::x86_64::status,
     execution::terminal::Terminal,
     executor::x86_64::entry::{self as machine, Descriptor},
-    treaty::Stack,
+    treaty::{Stack, entry::EntryControl},
 };
 
 use super::super::InstallError;
@@ -296,7 +296,7 @@ impl Tables {
         }
         // Every new gate has a live IST backed by the loaded TSS.
         unsafe { asm!("lidt [{}]", in(reg) &idtr, options(nostack, preserves_flags)) };
-        if machine::entry() != Some(entry) {
+        if machine::Native::observe() != Some(entry) {
             installation_failed();
         }
         unsafe { self.layout.get().write(MaybeUninit::new(layout)) };

@@ -15,7 +15,7 @@ use core::{
 use crate::metal::processor::{
     description::x86_64::status,
     executor::{local, x86_64::entry as machine},
-    treaty::ProcessorId,
+    treaty::{ProcessorId, entry::EntryControl},
 };
 
 use super::{
@@ -76,7 +76,10 @@ impl RuntimeTrap {
             base: early.base,
             limit: early.limit,
         };
-        if self.vector < FIRST_EXTERNAL || machine::entry() != Some(expected) || !profile_ready() {
+        if self.vector < FIRST_EXTERNAL
+            || machine::Native::observe() != Some(expected)
+            || !profile_ready()
+        {
             return Err(InstallError::Context);
         }
         let protection = unsafe { local.acquire_protection() };
@@ -98,7 +101,7 @@ impl RuntimeTrap {
             self.occupied.store(false, Ordering::Release);
             return Err(error);
         }
-        if machine::entry() != Some(self.ordinary_entry()) || !self.ordinary_context() {
+        if machine::Native::observe() != Some(self.ordinary_entry()) || !self.ordinary_context() {
             Terminal::early().reject(format_args!("FAIL Limen runtime IRQ installation\n"));
         }
         local.publish_runtime(self);

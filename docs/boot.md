@@ -94,7 +94,16 @@ protection retains the exact native Mask across nested windows. The native
 mask and restore operations implement the Processor-scoped Masking trait in
 `processor/treaty/protection.rs`; the selected implementation supplies its
 associated mask type statically. Other domains use the admitted Protection,
-not its raw native operation contract. Processor owns the resident minor
+not its raw native operation contract.
+`processor/treaty/entry.rs` defines EntryControl: the native representation,
+initial profile requirements and actual readback. Startup and ordinary
+admission retain the independent stack and installed-control checks. The
+LocalAddress contract names the original resident storage, while
+LocalRegisters adds trusted installation and actual stack observation for
+native images only. Host provides its real controlled local address without
+inventing machine registers. Neither entry contract infers a missing native
+CPU identity or replaces firmware identity qualification.
+Processor owns the resident minor
 launch and the local execution environment. Execution Terminal owns the
 terminating exception vectors and emergency stack. The handoff
 carries the platform's terminal output and reset operations into Execution.
