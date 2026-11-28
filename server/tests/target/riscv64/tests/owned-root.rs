@@ -13,7 +13,9 @@ guest::entry! {
     platform: platform::Platform::native(1),
     // Complete owned-root construction, two-page Mapping and retirement
     // share this image-owned startup stack, including Debug call frames.
-    major: (64 * 1024, 5),
+    // Two missing root entries share their parent but jointly retain two
+    // child TableStore/Cell pairs: six actual synchronization nodes.
+    major: (64 * 1024, 6),
     test: |boot| {
         native::check(&boot);
     },

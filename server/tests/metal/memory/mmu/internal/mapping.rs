@@ -32,6 +32,8 @@ static mut DATA_CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
 static FIRST_ACCESS: AccessPreparation = AccessPreparation::new();
 static SECOND_ACCESS: AccessPreparation = AccessPreparation::new();
 
+type Table = (&'static TableStore, TableId);
+
 fn range(start: u64, end: u64) -> InternalRange {
     InternalRange::new(InternalAddress::new(start), InternalAddress::new(end)).unwrap()
 }
@@ -44,7 +46,8 @@ pub(super) unsafe fn check(
     allowance: &Allowance,
     physical: PhysicalRange,
     address: u64,
-    supplied: &[(&'static TableStore, TableId)],
+    roots: &[Table],
+    links: &[(Table, usize, Table)],
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
     load: impl Fn(u64) -> u64,
     store: impl Fn(u64, u64),
@@ -119,89 +122,92 @@ pub(super) unsafe fn check(
         .unwrap();
     let virtual_address = InternalAddress::new(address);
     let other_address = InternalAddress::new(address + LENGTH);
-    assert!(!supplied.is_empty());
-    assert_eq!(
-        owner.missing_table(span, virtual_address, Fast),
-        Ok(Some(supplied.len() - 1))
-    );
+    assert!(!roots.is_empty() && !links.is_empty());
+    let extent = range(address, address + LENGTH);
+    let last_address = InternalAddress::new(address + PAGE);
+    assert!(owner.missing_table(span, virtual_address, Fast).unwrap().is_some());
+    assert!(owner.missing_table(span, last_address, Fast).unwrap().is_some());
     assert_eq!(
         unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) },
         Err(nest::Error::Table(TableError::Scope))
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
-    let (head, head_id) = supplied[0];
-    let (last, last_id) = supplied[supplied.len() - 1];
-    if supplied.len() > 1 {
-        // A missing lower level is not an accepted partial publication.
+    assert_eq!(
+        unsafe { owner.supply_paths(span, extent, &[], Fast) },
+        Err(nest::Error::Table(TableError::Layout))
+    );
+    if roots.len() == 2 {
         assert_eq!(
-            unsafe { owner.supply_path(span, virtual_address, last, last_id, Fast) },
+            unsafe { owner.supply_paths(span, extent, &roots[..1], Fast) },
             Err(nest::Error::Table(TableError::Layout))
         );
         assert_eq!(
-            unsafe { owner.supply_path(span, virtual_address, head, head_id, Fast) },
-            Err(nest::Error::Table(TableError::Layout))
+            unsafe { owner.supply_paths(span, extent, &[roots[0], roots[0]], Fast) },
+            Err(nest::Error::Table(TableError::Scope))
         );
-        assert_eq!(head.descriptor(head_id, 0, Fast), Ok(0));
-        assert_eq!(last.descriptor(last_id, 0, Fast), Ok(0));
+    }
 
-        // Compose the actual private chain bottom-up. A wrong root entry
-        // must leave that entire chain private and the live path absent.
-        for offset in (0..supplied.len() - 1).rev() {
-            let (parent, parent_id) = supplied[offset];
-            let (child, child_id) = supplied[offset + 1];
-            let level = supplied.len() - offset - 1;
-            let index = ((address >> (12 + 9 * level)) & 511) as usize;
-            let entry = if offset == 0 { index ^ 1 } else { index };
-            parent
-                .link_child(parent_id, entry, child, child_id, Fast)
-                .unwrap();
-        }
-        assert_eq!(
-            unsafe { owner.supply_path(span, virtual_address, head, head_id, Fast) },
-            Err(nest::Error::Table(TableError::Layout))
-        );
-        let level = supplied.len() - 1;
-        let index = ((address >> (12 + 9 * level)) & 511) as usize;
-        let (child, child_id) = supplied[1];
-        assert_eq!(head.unlink_child(head_id, index ^ 1, Fast), Ok(child_id));
-        head.link_child(head_id, index, child, child_id, Fast)
-            .unwrap();
+    // Build every actual private branch except the final one. Even when
+    // the first root is fully prepared, no live prefix may be accepted.
+    let (last, prefix) = links.split_last().expect("real supplied branches");
+    for &((parent, parent_id), index, (child, child_id)) in prefix {
+        parent.link_child(parent_id, index, child, child_id, Fast).unwrap();
     }
     assert_eq!(
-        owner.missing_table(span, virtual_address, Fast),
-        Ok(Some(supplied.len() - 1))
+        unsafe { owner.supply_paths(span, extent, roots, Fast) },
+        Err(nest::Error::Table(TableError::Layout))
     );
+    for &(root, id) in roots {
+        assert!(root.descriptor(id, 0, Fast).is_ok());
+    }
+    assert!(owner.missing_table(span, virtual_address, Fast).unwrap().is_some());
+    assert!(owner.missing_table(span, last_address, Fast).unwrap().is_some());
+    let &((parent, parent_id), index, (child, child_id)) = last;
+    // The alternate entry is distinct from either required index in this
+    // bounded two-leaf scenario.
+    let wrong = index ^ 2;
+    parent.link_child(parent_id, wrong, child, child_id, Fast).unwrap();
+    assert_eq!(
+        unsafe { owner.supply_paths(span, extent, roots, Fast) },
+        Err(nest::Error::Table(TableError::Layout))
+    );
+    assert_eq!(parent.unlink_child(parent_id, wrong, Fast), Ok(child_id));
+    parent.link_child(parent_id, index, child, child_id, Fast).unwrap();
     assert_eq!(
         unsafe {
-            owner.supply_path(
+            owner.supply_paths(
                 span,
-                InternalAddress::new(address + 2 * LENGTH),
-                head,
-                head_id,
+                range(address + 2 * LENGTH, address + 3 * LENGTH),
+                roots,
                 Fast,
             )
         },
         Err(nest::Error::Scope)
     );
-    assert!(head.descriptor(head_id, 0, Fast).is_ok());
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
-    unsafe { owner.supply_path(span, virtual_address, head, head_id, Fast) }.unwrap();
-    assert_eq!(
-        owner.missing_table(span, virtual_address, Fast),
-        Err(nest::Error::Table(TableError::State))
-    );
+    unsafe { owner.supply_paths(span, extent, roots, Fast) }.unwrap();
+    for address in [virtual_address, last_address] {
+        assert_eq!(
+            owner.missing_table(span, address, Fast),
+            Err(nest::Error::Table(TableError::State))
+        );
+    }
     assert_eq!(
         unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) },
         Err(nest::Error::Table(TableError::State))
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
-    for &(store, id) in supplied {
-        assert_eq!(store.descriptor(id, 0, Fast), Err(TableError::State));
+    for &(root, id) in roots {
+        assert_eq!(root.descriptor(id, 0, Fast), Err(TableError::State));
+    }
+    for &(_, _, (child, id)) in links {
+        assert_eq!(child.descriptor(id, 0, Fast), Err(TableError::State));
     }
     unsafe { owner.advance_supply(Fast) }.unwrap();
     assert_eq!(owner.missing_table(span, virtual_address, Fast), Ok(None));
+    assert_eq!(owner.missing_table(span, last_address, Fast), Ok(None));
     assert_eq!(
-        unsafe { owner.supply_path(span, virtual_address, head, head_id, Fast) },
+        unsafe { owner.supply_paths(span, extent, roots, Fast) },
         Err(nest::Error::Table(TableError::Occupied))
     );
     let mapping = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) }.unwrap();
@@ -368,6 +374,6 @@ pub(super) unsafe fn check(
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
     kernel::metal::platform::boot::treaty::write(
-        "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 chain=1\n",
+        "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1\n",
     );
 }

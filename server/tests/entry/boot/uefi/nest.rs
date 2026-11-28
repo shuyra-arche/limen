@@ -146,7 +146,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
         .find(|&index| unsafe { old.as_ptr().add(index).read_volatile() } == 0)
         .expect("unused original PML4 slot");
     let mut tree =
-        unsafe { Tree::prepare(boot, physical, &evidence, TableFormat::X86_64(format), 3) };
+        unsafe { Tree::prepare(boot, physical, &evidence, TableFormat::X86_64(format), 5) };
     let [leaf, _, _, root] = tree.nodes;
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
     assert!(boot.image().covers(memory::extent(witness, witness + 4096)));
@@ -218,25 +218,34 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     owner.finish_release_span(replacement).unwrap();
     owner.begin_release_span(second).unwrap();
     owner.finish_release_span(second).unwrap();
-    // Supply a new leaf table at the missing next 2 MiB path. Its actual
-    // table page is separate from the ordinary data allocation.
+    // A new private subtree covers two adjacent leaf-table prefixes.
+    // Supply all three actual table pages before accepting the range.
     let spare_start = physical.start().get() + 6 * 4096;
-    let data_start = (spare_start + 4096).next_multiple_of(8192);
+    let data_start = (spare_start + 3 * 4096).next_multiple_of(8192);
     let data = memory::extent(data_start, data_start + 8192);
     assert!(physical.covers(data));
-    let spare = unsafe {
-        tree.prepare_leaf(
-            TableFormat::X86_64(format),
-            memory::extent(spare_start, spare_start + 4096),
-        )
-    };
+    let [middle, left, right] = core::array::from_fn(|index| {
+        let start = spare_start + index as u64 * 4096;
+        unsafe {
+            tree.prepare_node(
+                TableFormat::X86_64(format),
+                usize::from(index == 0),
+                memory::extent(start, start + 4096),
+            )
+        }
+    });
+    let head = (middle.store, middle.id);
     unsafe {
         mapping::check(
             &mut owner,
             tree.allowance,
             data,
-            alias + (1 << 21),
-            &[(spare.store, spare.id)],
+            alias + (1 << 30) + (1 << 21) - 4096,
+            &[head],
+            &[
+                (head, 0, (left.store, left.id)),
+                (head, 1, (right.store, right.id)),
+            ],
             memory::mapped,
             |address| {
                 let value: u64;
@@ -400,12 +409,14 @@ fn schedule(initial: &'static Initial) -> ! {
     let mut complete = false;
     let retirement_order = [
         tree.nodes[0],
-        tree.spare.expect("supplied leaf"),
         tree.nodes[1],
+        tree.spares[1].expect("first supplied leaf"),
+        tree.spares[2].expect("second supplied leaf"),
+        tree.spares[0].expect("supplied middle"),
         tree.nodes[2],
         tree.nodes[3],
     ];
-    for _ in 0..40 {
+    for _ in 0..48 {
         let progress = unsafe { owner.advance_retirement() }.unwrap();
         let occupied = tree.allowance.balance().unwrap().occupied().get();
         assert!(occupied <= previous);
@@ -446,7 +457,7 @@ fn schedule(initial: &'static Initial) -> ! {
     tree.settle();
     uefi_fixture::check_major_guard();
     kernel::metal::platform::boot::treaty::write(
-        "PASS local-nest installed=1 rollback=1 shut=1 dormant=1 yield=1 ending=1 leave=1 refs=0 withdrawn=1 refund=5 retired=1 stale=1 span=1\n",
+        "PASS local-nest installed=1 rollback=1 shut=1 dormant=1 yield=1 ending=1 leave=1 refs=0 withdrawn=1 refund=7 retired=1 stale=1 span=1\n",
     );
     (initial.complete)()
 }

@@ -28,12 +28,15 @@ const PAGE: u64 = 4096;
 const LEVELS: usize = 4;
 
 static SPENDING: PendSpace = PendSpace::for_page_tables();
-static CONSTRUCTION: [AllocationConstruction; LEVELS + 1] =
-    [const { AllocationConstruction::new() }; LEVELS + 1];
-static CELLS: [CellSlot; LEVELS + 1] = [const { CellSlot::new() }; LEVELS + 1];
+const SPARES: usize = 3;
+static CONSTRUCTION: [AllocationConstruction; LEVELS + SPARES] =
+    [const { AllocationConstruction::new() }; LEVELS + SPARES];
+static CELLS: [CellSlot; LEVELS + SPARES] = [const { CellSlot::new() }; LEVELS + SPARES];
 static mut BRANCHES: [[TableBranch; 2]; LEVELS] = [const { [TableBranch::EMPTY; 2] }; LEVELS];
-static mut SPARE_TABLE: MaybeUninit<TableStore> = MaybeUninit::uninit();
-static mut SPARE_BRANCHES: [TableBranch; 0] = [];
+static mut SPARE_TABLES: [MaybeUninit<TableStore>; SPARES] =
+    [const { MaybeUninit::uninit() }; SPARES];
+static mut SPARE_BRANCHES: [[TableBranch; 2]; SPARES] =
+    [const { [TableBranch::EMPTY; 2] }; SPARES];
 static mut TABLES: [MaybeUninit<TableStore>; LEVELS] = [const { MaybeUninit::uninit() }; LEVELS];
 static mut ALLOWANCE: Option<Allowance> = None;
 static mut HANDLE: Option<pend::Handle> = None;
@@ -97,7 +100,7 @@ pub(super) struct Node {
 
 pub(super) struct Tree {
     pub(super) nodes: [Node; LEVELS],
-    pub(super) spare: Option<Node>,
+    pub(super) spares: [Option<Node>; SPARES],
     pub(super) allowance: &'static Allowance,
     handle: pend::Handle,
     closing: &'static Revoker,
@@ -195,7 +198,7 @@ impl Tree {
                 id,
                 allocation,
             }),
-            spare: None,
+            spares: [None; SPARES],
             allowance,
             handle,
             closing: closing.as_ref().unwrap(),
@@ -203,30 +206,35 @@ impl Tree {
         }
     }
 
-    /// Obtain an actual additional private leaf page from the same
-    /// source, before handing it to the installed root owner.
+    /// Obtain one additional private table page from the same source
+    /// before composing the actual missing subtree.
     ///
     /// # Safety
     /// The exact supplied RAM is private, identity mapped and retained
     /// through all native traversal and retirement.
-    pub(super) unsafe fn prepare_leaf(
+    pub(super) unsafe fn prepare_node(
         &mut self,
         format: TableFormat,
+        level: usize,
         range: PhysicalRange,
     ) -> Node {
-        assert!(self.spare.is_none());
-        let store: &'static TableStore = unsafe {
-            (&mut *(&raw mut SPARE_TABLE))
-                .write(TableStore::for_level(format, 0, &mut *(&raw mut SPARE_BRANCHES)).unwrap())
+        let index = self.spares.iter().position(Option::is_none).expect("prepaid node");
+        // Do not reborrow the enclosing arrays after earlier elements
+        // have been published at their stable addresses.
+        let table = unsafe {
+            &mut *(&raw mut SPARE_TABLES).cast::<MaybeUninit<TableStore>>().add(index)
         };
+        let branches = unsafe {
+            &mut *(&raw mut SPARE_BRANCHES).cast::<[TableBranch; 2]>().add(index)
+        };
+        let store = table.write(
+            TableStore::for_level(format, level, &mut branches[..2 * usize::from(level != 0)])
+                .unwrap(),
+        );
         let (id, allocation) =
-            unsafe { make_table(store, self.allowance, self.handle, LEVELS, range) };
-        let node = Node {
-            store,
-            id,
-            allocation,
-        };
-        self.spare = Some(node);
+            unsafe { make_table(store, self.allowance, self.handle, LEVELS + index, range) };
+        let node = Node { store, id, allocation };
+        self.spares[index] = Some(node);
         node
     }
 
@@ -248,7 +256,7 @@ impl Tree {
 
     /// The actual root owner has settled every original node and refund.
     pub(super) fn settle(self) {
-        for node in self.nodes.into_iter().chain(self.spare) {
+        for node in self.nodes.into_iter().chain(self.spares.into_iter().flatten()) {
             assert_eq!(node.store.locate(node.allocation), Ok(None));
         }
         assert_eq!(self.allowance.balance(), Ok(self.balance));

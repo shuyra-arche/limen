@@ -123,6 +123,25 @@ impl LocalRoot<'_, '_> {
         last: InternalAddress,
         mode: TurnMode,
     ) -> Result<bool, TableError> {
+        if self.vacant_interval(first, last, mode)? {
+            return Ok(true);
+        }
+        // A bounded ordinary mapping may straddle two adjacent leaf
+        // tables. Check each side using the actual owned walk.
+        if (first.get() >> 21).checked_add(1) != Some(last.get() >> 21) {
+            return Ok(false);
+        }
+        let boundary = last.get() & !((1 << 21) - 1);
+        Ok(self.vacant_interval(first, InternalAddress::new(boundary - 1), mode)?
+            && self.vacant_interval(InternalAddress::new(boundary), last, mode)?)
+    }
+
+    fn vacant_interval(
+        &self,
+        first: InternalAddress,
+        last: InternalAddress,
+        mode: TurnMode,
+    ) -> Result<bool, TableError> {
         match self.path(first, mode) {
             Ok(Path::Missing { parent, .. }) => {
                 let shift = 12 + 9 * parent.store.level;

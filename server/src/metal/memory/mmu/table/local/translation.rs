@@ -29,7 +29,7 @@ pub enum TranslationPhase {
 const PAGE: u64 = 4096;
 // Four contiguous base pages can require at most two leaf tables, hence
 // four distinct TableStore/Cell Turns. This is a fixed first profile.
-const LEAVES: usize = 4;
+pub(super) const LEAVES: usize = 4;
 
 struct Leaf {
     position: Position,

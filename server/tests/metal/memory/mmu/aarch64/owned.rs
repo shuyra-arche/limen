@@ -76,7 +76,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let original = unsafe { Controls::current() };
     let (mut control, profile) = unsafe { admit_inactive_upper(boot.processor()) }.unwrap();
     let mut tree =
-        unsafe { Tree::prepare(boot, range, evidence, TableFormat::Aarch64(profile), 3) };
+        unsafe { Tree::prepare(boot, range, evidence, TableFormat::Aarch64(profile), 5) };
     let [leaf, _, _, root] = tree.nodes;
 
     let lower = ptr::from_ref(&WITNESS).addr() as u64;
@@ -212,25 +212,34 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     };
     let mut owner = nest.publish(active).ok().unwrap();
     let spare_start = range.start().get() + 6 * PAGE;
-    let data_start = (spare_start + PAGE).next_multiple_of(2 * PAGE);
+    let data_start = (spare_start + 3 * PAGE).next_multiple_of(2 * PAGE);
     let data = extent(data_start, data_start + 2 * PAGE);
     assert!(range.covers(data));
-    let spare = unsafe {
-        tree.prepare_leaf(
-            TableFormat::Aarch64(profile),
-            extent(spare_start, spare_start + PAGE),
-        )
-    };
+    let [middle, left, right] = core::array::from_fn(|index| {
+        let start = spare_start + index as u64 * PAGE;
+        unsafe {
+            tree.prepare_node(
+                TableFormat::Aarch64(profile),
+                usize::from(index == 0),
+                extent(start, start + PAGE),
+            )
+        }
+    });
     let expanded = tree.allowance.balance().unwrap();
-    assert_eq!(expanded.occupied().get(), charged.occupied().get() + PAGE);
-    let dynamic_address = UPPER + (1 << 21);
+    assert_eq!(expanded.occupied().get(), charged.occupied().get() + 3 * PAGE);
+    let dynamic_address = UPPER + (1 << 30) + (1 << 21) - PAGE;
+    let head = (middle.store, middle.id);
     unsafe {
         mapping::check(
             &mut owner,
             tree.allowance,
             data,
             dynamic_address,
-            &[(spare.store, spare.id)],
+            &[head],
+            &[
+                (head, 0, (left.store, left.id)),
+                (head, 1, (right.store, right.id)),
+            ],
             memory::mapped,
             |address| {
                 let physical = data_start + (address - dynamic_address);
@@ -259,7 +268,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
     assert_eq!(unsafe { Controls::current() }, original);
     assert_ne!(translation(UPPER) & 1, 0);
-    for _ in 0..40 {
+    for _ in 0..48 {
         if unsafe { owner.advance_retirement() }.unwrap() == Progress::Retired {
             break;
         }
@@ -269,6 +278,6 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(control.current().unwrap().root(), None);
     tree.settle();
     kernel::metal::platform::boot::treaty::write(
-        "PASS owned upper tables=5 active=1 access=1 original=1 retire=1 refund=5\n",
+        "PASS owned upper tables=7 active=1 access=1 original=1 retire=1 refund=7\n",
     );
 }

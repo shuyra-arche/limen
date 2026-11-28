@@ -296,13 +296,11 @@ impl LocalNest<'_, '_> {
         })?
     }
 
-    fn check_supply(&self, span: SpanId, address: InternalAddress) -> Result<(), Error> {
+    fn check_supply(&self, span: SpanId, range: InternalRange) -> Result<(), Error> {
         if self.work.prepared.is_some() || self.work.active.is_some() {
             return Err(Error::Busy);
         }
-        let end = address.advance(ByteLength::new(4096)).ok_or(Error::Scope)?;
-        let range = InternalRange::new(address, end).ok_or(Error::Scope)?;
-        if !address.get().is_multiple_of(4096) {
+        if !range.start().get().is_multiple_of(4096) || !range.end().get().is_multiple_of(4096) {
             return Err(Error::Scope);
         }
         self.binding.state().acquire(|state| {
@@ -320,30 +318,30 @@ impl LocalNest<'_, '_> {
         address: InternalAddress,
         mode: TurnMode,
     ) -> Result<Option<usize>, Error> {
-        self.check_supply(span, address)?;
+        let range = address.range(ByteLength::new(4096)).ok_or(Error::Scope)?;
+        self.check_supply(span, range)?;
         self.root.missing_table(address, mode).map_err(Error::Table)
     }
 
-    /// Supply a complete already linked private empty-leaf chain.
-    /// Ok transfers the whole original subtree before native Make.
+    /// Supply all already linked private subtrees required by this range.
+    /// Ok transfers the whole original forest before native Make.
     ///
     /// # Safety
-    /// The caller exclusively owns the prepared chain. Exclude independent
-    /// private editors and retirement through validation and acceptance.
-    /// Preserve all original coherent table RAM and working mappings
-    /// through the root's retirement, under the admitted local control.
-    pub unsafe fn supply_path(
+    /// The caller exclusively owns the prepared subtrees. Exclude independent
+    /// editors and retirement through validation and acceptance. Preserve
+    /// their original coherent table RAM and working mappings through root
+    /// retirement under the admitted local control.
+    pub unsafe fn supply_paths(
         &mut self,
         span: SpanId,
-        address: InternalAddress,
-        child: &'static TableStore,
-        id: TableId,
+        range: InternalRange,
+        roots: &[(&'static TableStore, TableId)],
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.check_supply(span, address)?;
+        self.check_supply(span, range)?;
         // The trusted LocalNest is the exclusive Span/translation editor.
         // No Nest Turn is held across the actual table/Cell commit.
-        unsafe { self.root.supply_path(address, child, id, mode) }.map_err(Error::Table)
+        unsafe { self.root.supply_paths(range, roots, mode) }.map_err(Error::Table)
     }
 
     /// Complete an already accepted table supply even if its Span closed.

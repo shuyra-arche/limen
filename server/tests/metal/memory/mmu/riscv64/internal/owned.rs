@@ -455,16 +455,20 @@ pub fn check(boot: &Boot<'_>) {
     let mut owner = nest.publish(active).ok().unwrap();
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
     assert!(data_start >= BASE + (BACKING + CAPACITY) as u64 * PAGE);
-    // Grow a previously absent top-level Sv39 branch using the two
-    // real supplied levels, without touching the original ALIAS branch.
-    let dynamic_address = ALIAS + (1 << 30);
-    let middle = tree.node(1, dynamic_address);
-    let leaf = tree.node(0, dynamic_address);
+    // Cross the boundary between two absent Sv39 root entries. Both
+    // private chains are required by the same two-page Mapping.
+    let dynamic_address = ALIAS + (2 << 30) - PAGE;
+    let left = tree.node(1, dynamic_address);
+    let left_leaf = tree.node(0, dynamic_address);
+    let right = tree.node(1, dynamic_address + PAGE);
+    let right_leaf = tree.node(0, dynamic_address + PAGE);
     let expanded = allowance.balance().unwrap();
     assert_eq!(
         expanded.occupied().get(),
-        charged.occupied().get() + 2 * PAGE
+        charged.occupied().get() + 4 * PAGE
     );
+    let left = (left.store, left.id);
+    let right = (right.store, right.id);
     kernel::metal::platform::boot::treaty::write("BEGIN ordinary mapping\n");
     unsafe {
         mapping::check(
@@ -472,7 +476,11 @@ pub fn check(boot: &Boot<'_>) {
             allowance,
             extent(data_start, data_start + 2 * PAGE),
             dynamic_address,
-            &[(middle.store, middle.id), (leaf.store, leaf.id)],
+            &[left, right],
+            &[
+                (left, 511, (left_leaf.store, left_leaf.id)),
+                (right, 0, (right_leaf.store, right_leaf.id)),
+            ],
             mapped,
             |address| {
                 let value: u64;
