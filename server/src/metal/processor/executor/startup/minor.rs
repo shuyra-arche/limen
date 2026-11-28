@@ -24,14 +24,7 @@ pub enum StartError {
     Unconfirmed(native::DeliveryError),
 }
 
-#[cfg(target_arch = "aarch64")]
-use crate::metal::processor::executor::aarch64::minor as native;
-
-#[cfg(target_arch = "riscv64")]
-use crate::metal::processor::executor::riscv64::minor as native;
-
-#[cfg(target_arch = "x86_64")]
-use crate::metal::processor::executor::x86_64::minor as native;
+use super::super::backend::minor as native;
 
 pub use native::Startup;
 

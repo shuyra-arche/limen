@@ -5,12 +5,12 @@ use core::{arch::global_asm, mem::offset_of};
 use crate::metal::{
     interrupt::riscv64::internal::supervisor,
     memory::mmu::riscv64::internal::context::Context,
-    processor::executor::{local, riscv64::native},
+    processor::executor::{local, riscv64::entry::status},
 };
 
 /// The native integer-only switch is valid in the verified Bare environment.
 pub(in crate::metal::processor) fn ready() -> bool {
-    let status = native::status();
+    let status = status();
     status.masked()
         && status.extensions_off()
         && Context::current() == Some(Context::BARE)

@@ -12,7 +12,7 @@ use core::{
 use crate::metal::processor::{
     description::x86_64::status,
     execution::terminal::Terminal,
-    executor::x86_64::native::{self, Descriptor},
+    executor::x86_64::entry::{self as machine, Descriptor},
     treaty::Stack,
 };
 
@@ -175,8 +175,8 @@ impl Tables {
         self.irq.range()
     }
 
-    pub(super) fn entry(&self) -> native::Entry {
-        native::Entry {
+    pub(super) fn entry(&self) -> machine::Entry {
+        machine::Entry {
             base: self.idt.get().addr(),
             limit: (size_of::<[Gate; IDT_ENTRIES]>() - 1) as u16,
         }
@@ -221,7 +221,7 @@ impl Tables {
         irq_vector: u8,
         irq_entry: usize,
         fallback: impl Fn(u8) -> usize,
-    ) -> Result<native::Entry, InstallError> {
+    ) -> Result<machine::Entry, InstallError> {
         if irq_vector < 32 || irq_entry == 0 {
             return Err(InstallError::Context);
         }
@@ -296,7 +296,7 @@ impl Tables {
         }
         // Every new gate has a live IST backed by the loaded TSS.
         unsafe { asm!("lidt [{}]", in(reg) &idtr, options(nostack, preserves_flags)) };
-        if native::entry() != Some(entry) {
+        if machine::entry() != Some(entry) {
             installation_failed();
         }
         unsafe { self.layout.get().write(MaybeUninit::new(layout)) };

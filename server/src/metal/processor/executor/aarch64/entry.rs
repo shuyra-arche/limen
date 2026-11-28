@@ -1,18 +1,79 @@
-use crate::metal::processor::{
-    execution::terminal::{aarch64::vectors, trap as diagnostic},
-    executor::{aarch64::native, local},
+use core::arch::asm;
+
+use crate::metal::{
+    platform::description::devicetree::Error,
+    processor::{
+        description::aarch64::{
+            cpu::{AFFINITY_MASK, Aarch64Cpus, CpuCandidate},
+            status,
+        },
+        execution::terminal::{aarch64::vectors, trap as diagnostic},
+        executor::local,
+    },
 };
 
-pub(in crate::metal::processor::executor) use native::boot_identity as identity;
-
 pub(in crate::metal::processor::executor) fn verify() -> Option<local::Entry> {
-    if !native::masked_stack() {
+    if !masked_stack() {
         return None;
     }
     local::Entry::admit(
-        native::Entry {
+        Entry {
             vector: vectors as *const () as usize,
         },
         diagnostic::stack_range(),
     )
+}
+
+impl<'tree, 'a> Aarch64Cpus<'tree, 'a> {
+    /// Find the enabled declaration belonging to the executing PE.
+    ///
+    /// # Safety
+    /// Run in a privileged AArch64 context that can read MPIDR_EL1.
+    pub unsafe fn current(&self) -> Result<CpuCandidate<'a>, Error> {
+        let current = boot_identity();
+        self.candidates()
+            .find(|candidate| candidate.affinity == current && candidate.enabled)
+            .ok_or(Error::Missing)
+    }
+}
+
+pub(crate) fn boot_identity() -> usize {
+    let id: usize;
+    unsafe { asm!("mrs {}, mpidr_el1", out(reg) id, options(nomem,nostack)) };
+    id & AFFINITY_MASK as usize
+}
+
+/// Actual EL1 vector base. Observe only after confirming the exception level.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::metal) struct Entry {
+    pub(in crate::metal) vector: usize,
+}
+
+fn at_el1() -> bool {
+    let level: usize;
+    unsafe { asm!("mrs {}, CurrentEL", out(reg) level, options(nostack, nomem, preserves_flags)) };
+    status::el1(level)
+}
+
+/// Actual ordinary kernel stack selection and all four exception masks.
+/// This is an observation, not a local-protection or execution receipt.
+pub(in crate::metal) fn masked_stack() -> bool {
+    if !at_el1() {
+        return false;
+    }
+    let (mask, select): (usize, usize);
+    unsafe {
+        asm!("mrs {}, DAIF", "mrs {}, SPSel", out(reg) mask, out(reg) select,
+             options(nostack, nomem, preserves_flags))
+    };
+    status::masked_stack(mask, select)
+}
+
+pub(in crate::metal) fn entry() -> Option<Entry> {
+    if !at_el1() {
+        return None;
+    }
+    let vector: usize;
+    unsafe { asm!("mrs {}, VBAR_EL1", out(reg) vector, options(nostack, nomem, preserves_flags)) };
+    Some(Entry { vector })
 }

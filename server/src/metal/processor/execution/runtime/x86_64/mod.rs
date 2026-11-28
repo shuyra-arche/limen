@@ -14,7 +14,7 @@ use core::{
 
 use crate::metal::processor::{
     description::x86_64::status,
-    executor::{local, x86_64::native},
+    executor::{local, x86_64::entry as machine},
     treaty::ProcessorId,
 };
 
@@ -72,11 +72,11 @@ impl RuntimeTrap {
             return Err(InstallError::Occupied);
         }
         let early = terminal::idt();
-        let expected = native::Entry {
+        let expected = machine::Entry {
             base: early.base,
             limit: early.limit,
         };
-        if self.vector < FIRST_EXTERNAL || native::entry() != Some(expected) || !profile_ready() {
+        if self.vector < FIRST_EXTERNAL || machine::entry() != Some(expected) || !profile_ready() {
             return Err(InstallError::Context);
         }
         let protection = unsafe { local.acquire_protection() };
@@ -98,22 +98,22 @@ impl RuntimeTrap {
             self.occupied.store(false, Ordering::Release);
             return Err(error);
         }
-        if native::entry() != Some(self.ordinary_entry()) || !self.ordinary_context() {
+        if machine::entry() != Some(self.ordinary_entry()) || !self.ordinary_context() {
             Terminal::early().reject(format_args!("FAIL Limen runtime IRQ installation\n"));
         }
         local.publish_runtime(self);
         Ok(())
     }
 
-    pub(in crate::metal::processor) fn ordinary_entry(&self) -> native::Entry {
+    pub(in crate::metal::processor) fn ordinary_entry(&self) -> machine::Entry {
         self.tables.entry()
     }
 
     pub(in crate::metal::processor) fn ordinary_context(&self) -> bool {
-        self.tables.matches() && !self.tables.on_exception_stack(native::stack_pointer())
+        self.tables.matches() && !self.tables.on_exception_stack(local::stack_pointer())
     }
 
-    pub(in crate::metal::processor) fn interrupt_context(&self, observed: native::Entry) -> bool {
+    pub(in crate::metal::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {
         observed == self.ordinary_entry() && self.tables.matches() && masked()
     }
 
@@ -121,7 +121,7 @@ impl RuntimeTrap {
         self.tables.stack()
     }
 
-    pub(in crate::metal::processor) fn original_launch(&self) -> Option<(native::Descriptor, u16)> {
+    pub(in crate::metal::processor) fn original_launch(&self) -> Option<(machine::Descriptor, u16)> {
         self.tables.original_launch()
     }
 

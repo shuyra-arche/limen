@@ -1,7 +1,7 @@
 use crate::metal::{
     interrupt::x86_64::internal::apic,
     platform::boot::handoff::{Descriptions, Facts, uefi},
-    processor::executor::x86_64::native,
+    processor::executor::x86_64::entry::boot_identity,
 };
 
 /// Admit the loader facts and check the actual local APIC against MADT.
@@ -10,7 +10,7 @@ pub(crate) unsafe fn admit<'a>(
     input: *const (),
     descriptions: &mut Descriptions<'a>,
 ) -> Option<Facts<'a>> {
-    let facts = unsafe { uefi::admit(processor, native::boot_identity(), input, descriptions) }?;
+    let facts = unsafe { uefi::admit(processor, boot_identity(), input, descriptions) }?;
     if let Some(acpi) = descriptions.acpi.as_ref()
         && !apic::native::matches_madt(processor, acpi.madt()?)
     {

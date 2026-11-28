@@ -1,5 +1,5 @@
 use super::trap as diagnostic;
-use crate::metal::processor::executor::x86_64::native::Descriptor;
+use crate::metal::processor::executor::x86_64::entry::Descriptor;
 use core::arch::{asm, naked_asm};
 
 #[repr(C, packed)]

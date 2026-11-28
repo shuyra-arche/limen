@@ -40,13 +40,16 @@ pub(super) fn local_address() -> usize {
     })
 }
 
-pub(super) unsafe fn mask_interrupts() -> usize {
-    MASKED.with(|masked| usize::from(masked.replace(true)))
+#[derive(Clone, Copy)]
+pub(super) struct Mask(bool);
+
+pub(super) unsafe fn mask_interrupts() -> Mask {
+    MASKED.with(|masked| Mask(masked.replace(true)))
 }
 
-pub(super) unsafe fn restore_interrupts(saved: usize) {
+pub(super) unsafe fn restore_interrupts(Mask(saved): Mask) {
     MASKED.with(|masked| {
-        assert!(masked.replace(saved != 0));
+        assert!(masked.replace(saved));
     });
 }
 

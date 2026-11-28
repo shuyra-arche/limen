@@ -41,7 +41,7 @@ unsafe extern "sysv64" fn install(
     stack_top: usize,
     material: &'static MajorMaterial,
 ) -> ! {
-    unsafe { crate::metal::processor::executor::x86_64::native::clear_local() };
+    unsafe { super::local::clear_local() };
     unsafe { terminal::initialize() };
     unsafe { admission::start(processor, input, stack_top, material) }
 }

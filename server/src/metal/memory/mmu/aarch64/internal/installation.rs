@@ -117,7 +117,7 @@ pub(in crate::metal::memory::mmu) struct NativeRoot {
 
 impl NativeRoot {
     pub(in crate::metal::memory::mmu) fn check(processor: usize) -> Result<(), SwitchError> {
-        if !crate::metal::processor::executor::aarch64::native::masked_stack()
+        if !crate::metal::processor::executor::aarch64::entry::masked_stack()
             || try_current_processor().is_none_or(|here| here.get() != processor)
         {
             return Err(SwitchError::Context);

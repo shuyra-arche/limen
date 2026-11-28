@@ -3,7 +3,7 @@
 use crate::metal::processor::executor::{
     local,
     startup::minor::{self as launch, Minor, StartError},
-    x86_64::native::Descriptor,
+    x86_64::entry::Descriptor,
 };
 use crate::metal::{
     interrupt::x86_64::internal::apic::{Failure, LocalApic},
@@ -187,7 +187,7 @@ unsafe extern "sysv64" fn minor() -> ! {
     )
 }
 unsafe extern "sysv64" fn finish(processor: usize, slot: &'static Minor) -> ! {
-    unsafe { crate::metal::processor::executor::x86_64::native::clear_local() };
+    unsafe { super::local::clear_local() };
     // The major CPU has already published the complete, immutable diagnostic IDT.
     terminal::load_idt();
     launch::arrive(processor, slot)

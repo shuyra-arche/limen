@@ -6,7 +6,7 @@ use crate::metal::{
     platform::description::acpi::Madt,
     processor::{
         description::x86_64::status,
-        executor::x86_64::native,
+        executor::x86_64::entry::boot_identity,
         treaty::{Irq, try_current_processor},
     },
 };
@@ -44,13 +44,13 @@ fn masked() -> bool {
 /// Early discovery precedes installation of the ordinary processor-local record.
 pub(crate) fn matches_madt(processor: usize, madt: Madt<'_>) -> bool {
     base_bits().and_then(Base::decode).is_some_and(|base| {
-        base.major && native::boot_identity() == processor && base.matches(processor, madt)
+        base.major && boot_identity() == processor && base.matches(processor, madt)
     })
 }
 
 fn observe() -> Option<Observation> {
     let bits = base_bits()?;
-    let processor = native::boot_identity();
+    let processor = boot_identity();
     if !masked() || try_current_processor().is_none_or(|current| current.get() != processor) {
         return None;
     }

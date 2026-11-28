@@ -20,27 +20,23 @@ mod protection;
 #[cfg(limen_target)]
 pub(in crate::metal) mod stack;
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
-use super::aarch64::native as backend;
-#[cfg(all(limen_target, target_arch = "riscv64"))]
-use super::riscv64::native as backend;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
-use super::x86_64::native as backend;
+#[cfg(limen_target)]
+use super::backend::{entry as machine, local as native};
 
 #[cfg(limen_target)]
-pub(in crate::metal) use backend::stack_pointer;
+pub(in crate::metal) use native::stack_pointer;
 pub(in crate::metal) use protection::Protection;
 
 #[cfg(all(test, not(limen_target)))]
 #[path = "../../../../../tests/metal/processor/executor/mod.rs"]
-mod backend;
+mod native;
 #[cfg(all(test, not(limen_target)))]
-pub(crate) use backend::supply;
+pub(crate) use native::supply;
 /// Verified native entry and the independent terminal stack exclusion.
 #[cfg(limen_target)]
 #[derive(Clone, Copy)]
 pub(in crate::metal) struct Entry {
-    native: backend::Entry,
+    native: machine::Entry,
     start: usize,
     end: usize,
 }
@@ -50,10 +46,10 @@ impl Entry {
     /// Check actual installed controls against the entry owner's expected
     /// representation. The caller still owns all vector/stack lifetimes.
     pub(in crate::metal) fn admit(
-        expected: backend::Entry,
+        expected: machine::Entry,
         terminal: Range<usize>,
     ) -> Option<Self> {
-        if terminal.is_empty() || backend::entry() != Some(expected) {
+        if terminal.is_empty() || machine::entry() != Some(expected) {
             return None;
         }
         let entry = Self {
@@ -64,8 +60,8 @@ impl Entry {
         entry.permits(expected).then_some(entry)
     }
 
-    fn permits(self, observed: backend::Entry) -> bool {
-        self.native == observed && !(self.start..self.end).contains(&backend::stack_pointer())
+    fn permits(self, observed: machine::Entry) -> bool {
+        self.native == observed && !(self.start..self.end).contains(&native::stack_pointer())
     }
 }
 
@@ -198,11 +194,11 @@ impl Executor {
     /// alive. No ordinary interrupt or continuation may enter during install.
     #[cfg(limen_target)]
     pub(in crate::metal) unsafe fn install(&'static self, identity: usize, entry: Entry) {
-        assert!(backend::entry().is_some_and(|observed| entry.permits(observed)));
+        assert!(machine::entry().is_some_and(|observed| entry.permits(observed)));
         assert!(self.entry.get().is_none());
         self.entry.set(Some(entry));
         self.identity.set(ProcessorId::new(identity));
-        unsafe { backend::install_local(ptr::from_ref(self).expose_provenance()) };
+        unsafe { native::install_local(ptr::from_ref(self).expose_provenance()) };
     }
 
     #[cfg(limen_target)]
@@ -239,13 +235,13 @@ fn installed() -> Option<&'static Executor> {
     // Rust call. Until another trusted entry takes over, it is either zero or
     // the exact installed permanent local address. This is not a mechanism
     // for interpreting an arbitrary inherited or user-controlled register.
-    unsafe { ptr::with_exposed_provenance::<Executor>(backend::local_address()).as_ref() }
+    unsafe { ptr::with_exposed_provenance::<Executor>(native::local_address()).as_ref() }
 }
 
 /// Only a trusted current kernel entry can acquire ordinary local protection.
 #[cfg(limen_target)]
 pub(in crate::metal::processor) fn ordinary_local() -> Option<&'static Executor> {
-    let observed = backend::entry()?;
+    let observed = machine::entry()?;
     let local = installed()?;
     if local
         .runtime()
@@ -266,10 +262,10 @@ pub(in crate::metal::processor) fn interrupt_local() -> Option<(ProcessorId, &'s
 
 #[cfg(limen_target)]
 fn interrupt_executor() -> Option<(&'static Executor, &'static RuntimeTrap)> {
-    let observed = backend::entry()?;
+    let observed = machine::entry()?;
     let local = installed()?;
     let runtime = local.runtime()?;
-    (runtime.interrupt_context(observed) && runtime.stack().contains(&backend::stack_pointer()))
+    (runtime.interrupt_context(observed) && runtime.stack().contains(&native::stack_pointer()))
         .then_some((local, runtime))
 }
 

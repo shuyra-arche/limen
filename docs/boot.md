@@ -66,8 +66,11 @@ when an external consumer requires it, as the RV64 ELF linker does for `_start`.
 Platform Boot admits and retains the initial firmware handoff. Processor's
 shared Executor `startup/major.rs` qualifies the initial stack;
 `startup/entry.rs` rechecks and installs the local environment for both
-startup paths using `<arch>/entry.rs`. Processor owns the resident
-minor launch and the local execution environment. Execution Terminal
+startup paths using `<arch>/entry.rs`. Each selected Executor backend has
+separate `entry.rs`, `local.rs` and `protection.rs` for the native entry
+controls, local address/stack, and original mask restoration. The shared
+protection retains the exact native Mask across nested windows. Processor
+owns the resident minor launch and the local execution environment. Execution Terminal
 owns the terminating exception vectors and emergency stack. The handoff
 carries the platform's terminal output and reset operations into Execution.
 DTB and ACPI are owned by Platform Description.

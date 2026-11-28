@@ -77,14 +77,14 @@ pub struct Supervisor {
 mod native {
     use super::{Cause, Error, Operations, Reception, Supervisor};
     use crate::metal::processor::{
-        executor::riscv64,
+        executor::riscv64::entry::status,
         treaty::{claim_supervisor_reception, try_current_processor},
     };
     use core::{arch::asm, marker::PhantomData};
 
     fn valid(hart: u64) -> bool {
         try_current_processor().is_some_and(|current| current.get() as u64 == hart)
-            && riscv64::native::status().masked()
+            && status().masked()
     }
 
     pub(super) fn enabled() -> usize {

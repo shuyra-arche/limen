@@ -1,0 +1,32 @@
+//! Native interrupt masking, restoration and admitted wait.
+
+use core::arch::asm;
+
+use crate::metal::processor::description::x86_64::status;
+
+/// Original mask saved by this native protection boundary.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(in crate::metal::processor::executor) struct Mask(usize);
+
+pub(in crate::metal::processor::executor) unsafe fn mask_interrupts() -> Mask {
+    let previous: usize;
+    unsafe { asm!("pushfq", "cli", "pop {}", out(reg) previous) };
+    Mask(usize::from(!status::interrupts_masked(previous)))
+}
+
+pub(in crate::metal::processor::executor) unsafe fn restore_interrupts(Mask(previous): Mask) {
+    if previous != 0 {
+        unsafe { asm!("sti", options(nostack)) };
+    }
+}
+
+/// Wait once from a masked ordinary entry. Interrupt delivery begins after
+/// HLT because STI delays maskable delivery through the next instruction.
+///
+/// # Safety
+/// The original runtime entry and its wake sources remain admitted. The
+/// caller retains no protection or borrow which the IRQ can reach.
+pub(in crate::metal) unsafe fn wait_for_interrupt() {
+    unsafe { asm!("sti", "hlt", "cli", options(nostack)) };
+}

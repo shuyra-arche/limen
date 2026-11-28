@@ -15,7 +15,7 @@ use crate::metal::{
     interrupt::treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim},
     processor::{
         description::aarch64::status,
-        executor::aarch64::native::boot_identity,
+        executor::aarch64::entry::boot_identity,
         treaty::{can_switch, wait_for_interrupt},
     },
 };

@@ -9,7 +9,7 @@ use super::{
 };
 use crate::metal::{
     memory::mmu::treaty::{LocalContext, SwitchError},
-    processor::{executor::riscv64::native, treaty::try_current_processor},
+    processor::{executor::riscv64::entry::status, treaty::try_current_processor},
 };
 
 impl Context {
@@ -42,7 +42,7 @@ pub(in crate::metal::memory::mmu) struct NativeRoot<'a> {
 impl NativeRoot<'_> {
     pub(in crate::metal::memory::mmu) fn check(hart: usize) -> Result<(), SwitchError> {
         if try_current_processor().is_none_or(|binding| binding.get() != hart)
-            || !native::status().masked()
+            || !status().masked()
         {
             return Err(SwitchError::Context);
         }

@@ -5,13 +5,15 @@ use core::{
     mem::offset_of,
 };
 
-use crate::metal::processor::{execution::profile::aarch64::base_simd, executor::aarch64::native};
+use crate::metal::processor::{
+    execution::profile::aarch64::base_simd, executor::aarch64::entry::masked_stack,
+};
 
 #[cfg(target_feature = "sve")]
 compile_error!("cooperative AArch64 requires the base FP/SIMD execution profile");
 
 pub(in crate::metal::processor) fn ready() -> bool {
-    if !native::masked_stack() {
+    if !masked_stack() {
         return false;
     }
     let access: usize;

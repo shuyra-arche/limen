@@ -9,7 +9,7 @@ use core::{
 };
 
 use crate::metal::processor::{
-    executor::{aarch64::native, local},
+    executor::{aarch64::entry as machine, local},
     treaty::{ProcessorId, Stack},
 };
 
@@ -62,7 +62,7 @@ impl RuntimeTrap {
         let Some(local) = local::ordinary_local() else {
             return Err(InstallError::Context);
         };
-        if !native::masked_stack() || !profile_ready() {
+        if !machine::masked_stack() || !profile_ready() {
             return Err(InstallError::Context);
         }
         let protection = unsafe { local.acquire_protection() };
@@ -72,8 +72,8 @@ impl RuntimeTrap {
         if local.runtime().is_some() {
             return Err(InstallError::Occupied);
         }
-        if native::entry()
-            != Some(native::Entry {
+        if machine::entry()
+            != Some(machine::Entry {
                 vector: terminal::vectors as *const () as usize,
             })
         {
@@ -97,15 +97,15 @@ impl RuntimeTrap {
                 options(nostack),
             );
         }
-        if native::entry() != Some(entry) || !self.ordinary_context() {
+        if machine::entry() != Some(entry) || !self.ordinary_context() {
             Terminal::early().reject(format_args!("FAIL Limen runtime IRQ installation\n"));
         }
         local.publish_runtime(self);
         Ok(())
     }
 
-    pub(in crate::metal::processor) fn ordinary_entry(&self) -> native::Entry {
-        native::Entry {
+    pub(in crate::metal::processor) fn ordinary_entry(&self) -> machine::Entry {
+        machine::Entry {
             vector: vectors as *const () as usize,
         }
     }
@@ -119,7 +119,7 @@ impl RuntimeTrap {
         stack == self.stack.top()
     }
 
-    pub(in crate::metal::processor) fn interrupt_context(&self, observed: native::Entry) -> bool {
+    pub(in crate::metal::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {
         !uses_sp_el1() && observed == self.ordinary_entry()
     }
 

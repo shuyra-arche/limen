@@ -14,7 +14,7 @@ use crate::metal::{
     processor::{
         description::riscv64::status::{SIE, Status},
         execution::cooperative::Context,
-        executor::{local, riscv64::native},
+        executor::{local, riscv64::entry as machine},
         treaty::ProcessorId,
     },
 };
@@ -66,7 +66,7 @@ impl RuntimeTrap {
         let Some(local) = local::ordinary_local() else {
             return Err(InstallError::Context);
         };
-        let status = native::status();
+        let status = machine::status();
         if !status.masked()
             || !status.extensions_off()
             || !supervisor::all_masked()
@@ -94,7 +94,7 @@ impl RuntimeTrap {
                 options(nostack),
             );
         }
-        if native::entry() != Some(entry) {
+        if machine::entry() != Some(entry) {
             // A partial control write cannot safely be retried or treated as an
             // ordinary rejection. Keep both storage owners and stop.
             Terminal::sbi_initial().reject(format_args!("FAIL Limen runtime trap installation"));
@@ -103,15 +103,15 @@ impl RuntimeTrap {
         Ok(())
     }
 
-    pub(in crate::metal::processor) fn ordinary_entry(&self) -> native::Entry {
-        native::Entry {
+    pub(in crate::metal::processor) fn ordinary_entry(&self) -> machine::Entry {
+        machine::Entry {
             vector: vector as *const () as usize,
             scratch: self.stack.top(),
         }
     }
 
     pub(in crate::metal::processor) fn ordinary_context(&self) -> bool {
-        !self.stack().contains(&native::stack_pointer())
+        !self.stack().contains(&local::stack_pointer())
     }
 
     pub(in crate::metal::processor) fn covers_enabled(&self) -> bool {
@@ -122,7 +122,7 @@ impl RuntimeTrap {
         self.entry.timer && supervisor::enabled_covered(false, true)
     }
 
-    pub(in crate::metal::processor) fn interrupt_context(&self, observed: native::Entry) -> bool {
+    pub(in crate::metal::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {
         observed.vector == self.ordinary_entry().vector && observed.scratch == 0
     }
 
