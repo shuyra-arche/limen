@@ -3,6 +3,9 @@
 use core::ptr;
 use limen_treaty::model::{Alignment, ByteLength};
 
+#[cfg(any(limen_cooperative, test))]
+pub mod first_issue;
+
 use crate::metal::{
     identity::treaty::Generation,
     memory::allocator::treaty::{
