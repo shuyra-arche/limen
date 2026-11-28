@@ -11,7 +11,7 @@ use super::{Error, Pend};
 
 /// Finite policy bound for one atomic group. The caller supplies the actual
 /// Turn capacity for every receiver, issuer, and resource participant.
-pub const MAX_RECEIVERS: usize = 9;
+pub const MAX_RECEIVERS: usize = 10;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IssueId {

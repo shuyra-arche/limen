@@ -9,14 +9,19 @@ use super::{
 };
 use crate::basis::pend::first_issue::{self, IssueId, ReceiveId};
 
-pub const RECOVERY_ROLE_COUNT: usize = 9;
+pub const RECOVERY_ROLE_COUNT: usize = 10;
 pub(super) const DELETE_POSITION: usize = RECOVERY_ROLE_COUNT - 1;
 
 /// Separate roles of a single exact Recoverable instance. Each initial role
 /// occupies an independently consented and revocable receiver position.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RecoveryRole {
-    ContentAuthority { discard: bool },
+    ContentAuthority {
+        discard: bool,
+    },
+    /// Independent content authority limited to reading and acknowledging
+    /// original decision history for this same source.
+    ContentHistory,
     RecoverySource,
     CurrentMaintain,
     CurrentRelease,
@@ -36,6 +41,7 @@ const ROLES: [RecoveryRole; RECOVERY_ROLE_COUNT] = [
     RecoveryRole::SettlementRelease,
     RecoveryRole::Select,
     RecoveryRole::CandidateHold,
+    RecoveryRole::ContentHistory,
     RecoveryRole::Delete,
 ];
 
@@ -302,6 +308,9 @@ impl Flat {
                 (
                     RecoveryRole::ContentAuthority { discard: true },
                     RecoveryRole::ContentAuthority { discard: false }
+                ) | (
+                    RecoveryRole::ContentAuthority { .. },
+                    RecoveryRole::ContentHistory
                 )
             );
         if permit.flat != self.id || !sufficient || !permit.extent.covers(range) {

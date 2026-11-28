@@ -198,7 +198,7 @@ impl Flat {
             self.check_recovery_role_locked(
                 held,
                 authority,
-                RecoveryRole::ContentAuthority { discard: false },
+                RecoveryRole::ContentHistory,
                 self.content_extent(),
             )?;
             let state = self.locked(held)?;
@@ -222,7 +222,7 @@ impl Flat {
             self.check_recovery_role_locked(
                 held,
                 authority,
-                RecoveryRole::ContentAuthority { discard: false },
+                RecoveryRole::ContentHistory,
                 self.content_extent(),
             )?;
             let state = self.locked(held)?;

@@ -61,6 +61,11 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         assert_eq!(flat.inspect(PageOffset::new(0)), Ok(None));
         let (granted, revoker) = participants[0].read(receipts[0]).unwrap().unwrap();
         let (binding, _) = participants[1].read(receipts[1]).unwrap().unwrap();
+        let history_position = DELETE_POSITION - 1;
+        let (history, _) = participants[history_position]
+            .read(receipts[history_position])
+            .unwrap()
+            .unwrap();
         let extent = PageRange::new(PageOffset::new(0), PageOffset::new(2)).unwrap();
         assert_eq!(
             flat.check_recovery_role(
@@ -97,6 +102,19 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
         assert_eq!(
             flat.check_recovery_role(&binding, RecoveryRole::RecoverySource, extent, mode),
             Ok(())
+        );
+        assert_eq!(
+            flat.check_recovery_role(&history, RecoveryRole::ContentHistory, extent, mode),
+            Ok(())
+        );
+        assert_eq!(
+            flat.check_recovery_role(
+                &history,
+                RecoveryRole::ContentAuthority { discard: false },
+                extent,
+                mode,
+            ),
+            Err(Error::Scope)
         );
         let ordinary = FlatIssuer { flat: id, pages };
         let recipient = Box::leak(Box::new(RootSlot::new()));
