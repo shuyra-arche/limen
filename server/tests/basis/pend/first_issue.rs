@@ -119,7 +119,30 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         resolve(hold_content, offer.id(), SOURCE),
         Ok(Permit::Content)
     );
+    let content = hold_content.reference();
+    assert!(content != hold_recovery.reference());
+    let observe = |issue, source, permit| {
+        let mut workspace = TurnWorkspace::<1>::new();
+        let mut plan = workspace.plan();
+        content.plan(&mut plan)?;
+        plan.acquire(TurnMode::Fast, |held| {
+            content.validate_permit(held, issue, source, permit)
+        })?
+    };
+    assert_eq!(
+        observe(other_offer.id(), SOURCE, Permit::Content),
+        Err(Error::Receiver)
+    );
+    assert_eq!(
+        observe(offer.id(), SOURCE, Permit::Recovery),
+        Err(Error::Receiver)
+    );
+    assert_eq!(observe(offer.id(), SOURCE, Permit::Content), Ok(()));
     content_revoker.revoke().unwrap();
+    assert_eq!(
+        observe(offer.id(), SOURCE, Permit::Content),
+        Err(Error::Revoked)
+    );
     assert_eq!(
         resolve(hold_content, offer.id(), SOURCE),
         Err(Error::Revoked)
@@ -159,6 +182,10 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         .unwrap();
     assert_ne!(next.id(), offer.id());
     assert_ne!(renewed.id(), ids[0]);
+    assert_eq!(
+        observe(next.id(), SOURCE, Permit::Content),
+        Err(Error::Receiver)
+    );
     assert_eq!(content_revoker.revoke(), Err(Error::Receiver));
     hold_recovery.release().unwrap();
     sibling.acknowledge(ids[1]).unwrap();

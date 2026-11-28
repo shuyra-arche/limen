@@ -617,9 +617,91 @@ pub struct Holding<Source: 'static, Permit: 'static> {
     issued_by: IssueId,
 }
 
+/// Observation of an exact installed receive position. A reference may
+/// be passed to a prospective counterparty without handing it permission
+/// to act, revoke or consume the recipient's actual holding.
+#[derive(Clone, Copy)]
+pub struct Reference<Source: 'static, Permit: 'static> {
+    position: &'static FirstReceiver<Source, Permit>,
+    id: ReceiveId,
+    issued_by: IssueId,
+}
+
+impl<Source, Permit> PartialEq for Reference<Source, Permit> {
+    fn eq(&self, other: &Self) -> bool {
+        ptr::eq(self.position, other.position)
+            && self.id == other.id
+            && self.issued_by == other.issued_by
+    }
+}
+
+impl<Source, Permit> Eq for Reference<Source, Permit> {}
+
+impl<Source: Copy + Eq, Permit: Copy> Reference<Source, Permit> {
+    pub fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        plan.insert(&self.position.0).map_err(|_| Error::Protection)
+    }
+
+    /// Verify liveness against the actual retained source and founding
+    /// issue. This observation never returns an acting permit.
+    pub fn validate(
+        &self,
+        held: &mut TurnAccess<'_>,
+        issue: IssueId,
+        source: Source,
+    ) -> Result<(), Error> {
+        self.live(held, issue, source).map(|_| ())
+    }
+
+    /// Observe that the current holder also has the exact expected terms.
+    pub fn validate_permit(
+        &self,
+        held: &mut TurnAccess<'_>,
+        issue: IssueId,
+        source: Source,
+        expected: Permit,
+    ) -> Result<(), Error>
+    where
+        Permit: Eq,
+    {
+        if self.live(held, issue, source)? != expected {
+            return Err(Error::Receiver);
+        }
+        Ok(())
+    }
+
+    fn live(
+        &self,
+        held: &mut TurnAccess<'_>,
+        issue: IssueId,
+        source: Source,
+    ) -> Result<Permit, Error> {
+        let state = held.access(&self.position.0).ok_or(Error::Protection)?;
+        if state.generation != Some(self.id.generation) || issue != self.issued_by {
+            return Err(Error::Receiver);
+        }
+        match &state.record {
+            ReceiveRecord::Held { reserved, pend }
+                if reserved.issue == issue && reserved.terms.source == source =>
+            {
+                pend.resolve()
+            }
+            _ => Err(Error::Receiver),
+        }
+    }
+}
+
 impl<Source: Copy + Eq, Permit: Copy> Holding<Source, Permit> {
     pub fn id(&self) -> ReceiveId {
         self.id
+    }
+
+    pub fn reference(&self) -> Reference<Source, Permit> {
+        Reference {
+            position: self.position,
+            id: self.id,
+            issued_by: self.issued_by,
+        }
     }
 
     pub fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
