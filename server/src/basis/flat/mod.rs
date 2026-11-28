@@ -1098,7 +1098,17 @@ impl Flat {
             slice.authority,
             receiver,
             mode,
-            |held, cell| Ok(cell.prepare_zero(held, slice, control, receiver)?),
+            |held, cell| {
+                let boundary = content::ContentBoundary {
+                    held: slice.held,
+                    maintenance: slice.round,
+                    after: slice.after,
+                };
+                let cancellation = self.plan_content_access_locked(held, boundary)?;
+                let access = cell.prepare_zero(held, slice, control, receiver)?;
+                self.publish_content_access_locked(held, boundary, cancellation);
+                Ok(access)
+            },
         )
     }
 
@@ -1248,7 +1258,21 @@ impl Flat {
             receiver,
             Some(controls),
             mode,
-            |held, cells| Ok(receiver.prepare(held, cells, [read, write], controls)?),
+            |held, cells| {
+                let [read_boundary, write_boundary] =
+                    [read, write].map(|slice| content::ContentBoundary {
+                        held: slice.held,
+                        maintenance: slice.round,
+                        after: slice.after,
+                    });
+                let read_cancellation = self.plan_content_access_locked(held, read_boundary)?;
+                let write_cancellation =
+                    destination.plan_content_access_locked(held, write_boundary)?;
+                let accesses = receiver.prepare(held, cells, [read, write], controls)?;
+                self.publish_content_access_locked(held, read_boundary, read_cancellation);
+                destination.publish_content_access_locked(held, write_boundary, write_cancellation);
+                Ok(accesses)
+            },
         )
     }
 
