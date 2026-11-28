@@ -7,18 +7,24 @@ use core::{
         asm, naked_asm,
         x86_64::{__cpuid, __cpuid_count},
     },
+    mem::{offset_of, size_of},
     ops::Range,
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use crate::metal::processor::{
-    description::x86_64::status,
-    executor::{local, x86_64::entry as machine},
-    treaty::{ProcessorId, entry::EntryControl},
+use crate::metal::{
+    interrupt::treaty::TimerReceipt,
+    processor::{
+        description::x86_64::status,
+        execution::cooperative::Context,
+        executor::{local, x86_64::entry as machine},
+        treaty::{ProcessorId, entry::EntryControl},
+    },
 };
 
 use super::{
     super::{
+        cooperative::x86_64::{Saved, switch},
         profile::x86_64::{StateControl, base_xcr0},
         terminal::{Terminal, x86_64 as terminal},
     },
@@ -31,6 +37,8 @@ const CET: usize = 1 << 23;
 const NESTED_TASK: usize = 1 << 14;
 const VIRTUAL_8086: usize = 1 << 17;
 const FXSAVE_BYTES: usize = 512;
+const TRAP_FLAG: usize = 1 << 8;
+const DISPATCHER_FLAGS: usize = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 16);
 static INITIAL_MXCSR: u32 = 0x1f80;
 
 #[cfg(target_feature = "avx")]
@@ -191,7 +199,13 @@ fn supervisor_state_empty() -> bool {
 /// The live original frame and installed vector relation.
 pub(super) struct Native<'frame> {
     runtime: &'static RuntimeTrap,
-    _frame: &'frame mut Frame,
+    frame: &'frame mut Frame,
+    returning: &'frame mut Option<Return>,
+}
+
+struct Return {
+    dispatcher: &'static Context,
+    retain: Option<&'static Context>,
 }
 
 impl Interrupt<'_> {
@@ -206,10 +220,28 @@ impl Interrupt<'_> {
     }
 }
 
-// The Rust view starts above the opaque FXSAVE area. Each integer slot and
-// the five saved machine words were pushed on the independent IRQ stack.
-#[repr(C)]
+/// Request a single return after the original timer receiver accepted the
+/// live vector. Only the common execution owner can supply the continuation.
+pub(in crate::metal::processor) fn request_return(
+    receipt: TimerReceipt<'_>,
+    span: &Range<usize>,
+    dispatcher: &'static Context,
+    retain: Option<&'static Context>,
+) -> bool {
+    let irq = receipt.into_interrupt();
+    if !irq.is_current() || !irq._native.frame.valid_for(span) || irq._native.returning.is_some() {
+        return false;
+    }
+    *irq._native.returning = Some(Return { dispatcher, retain });
+    true
+}
+
+// The original aligned FXSAVE image, pushed integer slots and five machine
+// words share the same layout in the IRQ stack and retained suspension.
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
 struct Frame {
+    floating: [u8; FXSAVE_BYTES],
     registers: [usize; 15],
     rip: usize,
     cs: usize,
@@ -218,7 +250,49 @@ struct Frame {
     ss: usize,
 }
 
-const _: () = assert!(size_of::<Frame>().is_multiple_of(16));
+const _: () = {
+    assert!(offset_of!(Frame, registers) == FXSAVE_BYTES);
+    assert!(size_of::<Frame>() == FXSAVE_BYTES + 20 * size_of::<usize>());
+};
+
+impl Frame {
+    fn valid_for(&self, span: &Range<usize>) -> bool {
+        status::kernel_selector(self.cs as u16)
+            && self.flags & (NESTED_TASK | VIRTUAL_8086 | TRAP_FLAG) == 0
+            && self.rsp != 0
+            && span.contains(&self.rip)
+    }
+}
+
+/// The complete base x87/SSE and integer state of the original Unit.
+pub(in crate::metal::processor) struct Suspension {
+    processor: ProcessorId,
+    frame: Frame,
+}
+
+impl Suspension {
+    pub(in crate::metal::processor) fn valid_for(
+        &self,
+        processor: ProcessorId,
+        span: &Range<usize>,
+    ) -> bool {
+        self.processor == processor && self.frame.valid_for(span)
+    }
+
+    /// The new dispatcher remains live across this call. The native switch
+    /// jumps directly to the original frame restore without writing the
+    /// suspended Unit's stack.
+    pub(in crate::metal::processor) unsafe fn resume(&self, dispatcher: &Context) {
+        let incoming = Saved::frame_entry(self.frame.rsp, enter_frame);
+        unsafe {
+            switch(
+                dispatcher.saved.get(),
+                &incoming,
+                core::ptr::from_ref(&self.frame).cast(),
+            )
+        };
+    }
+}
 
 extern "sysv64" fn dispatch(frame: &mut Frame) {
     let Some((processor, runtime)) = local::interrupt_local() else {
@@ -228,13 +302,28 @@ extern "sysv64" fn dispatch(frame: &mut Frame) {
     {
         Terminal::early().reject(format_args!("FAIL Limen IRQ cannot return to this frame\n"));
     }
+    let mut returning = None;
     let native = Native {
         runtime,
-        _frame: frame,
+        frame,
+        returning: &mut returning,
     };
     runtime
         .entry
         .handle(Capture::Interrupt(Interrupt::new(processor, native)));
+    if let Some(Return { dispatcher, retain }) = returning {
+        if let Some(context) = retain {
+            let suspension = unsafe { &mut *context.suspension.get() };
+            assert!(suspension.is_none());
+            *suspension = Some(Suspension {
+                processor,
+                frame: *frame,
+            });
+        }
+        let saved = unsafe { &*dispatcher.saved.get() };
+        frame.rip = saved.return_address(&mut frame.registers, &mut frame.floating, &mut frame.rsp);
+        frame.flags &= !DISPATCHER_FLAGS;
+    }
 }
 
 #[unsafe(naked)]
@@ -258,12 +347,35 @@ unsafe extern "sysv64" fn vector() -> ! {
         "push r14",
         "push r15",
         "sub rsp, {fxsave}",
+        // FXSAVE does not initialize every reserved byte. Initialize the
+        // complete memory image before it is borrowed as a Rust Frame.
+        "cld",
+        "mov rdi, rsp",
+        "xor eax, eax",
+        "mov ecx, {words}",
+        "rep stosq",
         "fxsave64 [rsp]",
         "fninit",
         "ldmxcsr [rip + {initial_mxcsr}]",
         "cld",
-        "lea rdi, [rsp + {fxsave}]",
+        "mov rdi, rsp",
         "call {dispatch}",
+        "mov rcx, rsp",
+        "jmp {enter_frame}",
+        fxsave = const FXSAVE_BYTES,
+        words = const FXSAVE_BYTES / size_of::<usize>(),
+        initial_mxcsr = sym INITIAL_MXCSR,
+        dispatch = sym dispatch,
+        enter_frame = sym enter_frame,
+    );
+}
+
+/// Both an IRQ return and a retained-frame resume enter with the exact
+/// aligned image in RCX. IRETQ restores the original SS:RSP and flags.
+#[unsafe(naked)]
+extern "win64" fn enter_frame(_frame: *const ()) -> ! {
+    naked_asm!(
+        "mov rsp, rcx",
         "fxrstor64 [rsp]",
         "add rsp, {fxsave}",
         "pop r15",
@@ -283,7 +395,5 @@ unsafe extern "sysv64" fn vector() -> ! {
         "pop rax",
         "iretq",
         fxsave = const FXSAVE_BYTES,
-        initial_mxcsr = sym INITIAL_MXCSR,
-        dispatch = sym dispatch,
     );
 }

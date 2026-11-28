@@ -19,15 +19,10 @@ mod cooperative;
 pub use cooperative::Dispatchers;
 #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
 pub(crate) use cooperative::budget_ready;
-#[cfg(all(
-    limen_cooperative,
-    any(target_arch = "riscv64", target_arch = "aarch64")
-))]
-pub(crate) use cooperative::current_in_interrupt;
 #[cfg(limen_cooperative)]
 pub(crate) use cooperative::{
     Context, Dispatcher, LeaveReceipt, LocalExecution, RuntimeError, cooperative_ready, current,
-    start_runtime,
+    current_in_interrupt, start_runtime,
 };
 
 /// Hardware identity of a logical processor in its original scope.

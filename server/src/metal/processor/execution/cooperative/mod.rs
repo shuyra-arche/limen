@@ -8,7 +8,6 @@ use core::{
 
 use crate::metal::processor::executor::local::stack::Stack;
 
-#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 use super::runtime::Suspension;
 
 #[cfg(target_arch = "aarch64")]
@@ -29,7 +28,6 @@ pub(in crate::metal::processor) use x86_64 as native;
 /// Its consumer owns every access and keeps its stack alive until departure.
 pub(crate) struct Context {
     pub(in crate::metal::processor) saved: UnsafeCell<native::Saved>,
-    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub(in crate::metal::processor) suspension: UnsafeCell<Option<Suspension>>,
 }
 
@@ -37,7 +35,6 @@ impl Context {
     pub(crate) const fn new() -> Self {
         Self {
             saved: UnsafeCell::new(native::Saved::EMPTY),
-            #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
             suspension: UnsafeCell::new(None),
         }
     }
@@ -50,11 +47,9 @@ impl Context {
 #[derive(Clone, Copy)]
 pub(crate) struct LeaveReceipt<Occupancy> {
     pub(in crate::metal::processor) occupancy: Occupancy,
-    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub(in crate::metal::processor) departure: Departure,
 }
 
-#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::metal::processor) enum Departure {
     Cooperative,
@@ -73,7 +68,6 @@ pub(in crate::metal::processor) enum State<Occupancy> {
 
 pub(in crate::metal::processor) const DISPATCH_BYTES: usize = 32 * 1024;
 
-#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 #[derive(Clone, Copy)]
 pub(in crate::metal::processor) enum Stop {
     Closed,
@@ -90,7 +84,6 @@ pub(crate) struct Dispatcher<Occupancy> {
     pub(in crate::metal::processor) stack: Stack<DISPATCH_BYTES>,
     pub(in crate::metal::processor) dispatcher: Context,
     pub(in crate::metal::processor) state: Cell<State<Occupancy>>,
-    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub(in crate::metal::processor) stop: Cell<Stop>,
 }
 
@@ -110,7 +103,6 @@ impl<Occupancy> Dispatcher<Occupancy> {
             stack: Stack::new(),
             dispatcher: Context::new(),
             state: Cell::new(State::Idle),
-            #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
             stop: Cell::new(Stop::Closed),
         }
     }

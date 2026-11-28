@@ -61,7 +61,7 @@ mod native {
     use crate::metal::{
         chrono::treaty::{Clock, Deadline},
         interrupt::treaty::{
-            Reminder, ReminderError, ReminderProgress as Progress, reminder::Sealed,
+            Reminder, ReminderError, ReminderProgress as Progress, TimerReceipt, reminder::Sealed,
         },
         processor::treaty::Interrupt,
     };
@@ -191,22 +191,42 @@ mod native {
                 .ok_or(Failure::Scope)
         }
 
-        /// Receive the original vector. Retain an expired setting until the
-        /// actual receipt and its EOI, independently of the Sign deadline.
+        /// Receive the original vector. Only the first actual expiry of a
+        /// confirmed one-shot configuration, with its EOI confirmed and no
+        /// pending vector, grants a live native stop receipt. A reference
+        /// deadline can still be in the future.
         /// # Safety
-        /// The original caller durably retains ordinary recheck responsibility
-        /// and will not permit a nested borrow of this native owner.
-        pub unsafe fn accept_interrupt(&mut self, irq: &mut Interrupt<'_>) -> Result<(), Failure> {
-            self.owner.interrupt_context(irq)?;
-            if irq.vector() != self.vector() {
+        /// The caller durably retains ordinary recheck responsibility and
+        /// every affected stop obligation, and excludes a nested borrow.
+        pub unsafe fn accept_interrupt<'frame>(
+            &mut self,
+            mut irq: Interrupt<'frame>,
+        ) -> Result<Option<TimerReceipt<'frame>>, Failure> {
+            self.owner.interrupt_context(&irq)?;
+            let vector = self.vector();
+            if irq.vector() != vector {
                 return Err(Failure::Scope);
             }
             let expired = self.owner.timer_read(CURRENT) == 0;
-            let mut claim = unsafe { self.owner.receive_irq(irq) }?;
-            if expired && let Some(request) = &mut self.request {
-                request.received = true;
+            let qualified = expired
+                && self
+                    .request
+                    .as_ref()
+                    .is_some_and(|request| !request.received)
+                && self.owner.expired_countdown();
+            let completion = {
+                let mut claim = unsafe { self.owner.receive_irq(&mut irq) }?;
+                if expired && let Some(request) = &mut self.request {
+                    request.received = true;
+                }
+                unsafe { claim.complete() }
+            };
+            completion?;
+            if qualified && !self.owner.vector_busy(vector) {
+                Ok(Some(unsafe { TimerReceipt::accepted(irq) }))
+            } else {
+                Ok(None)
             }
-            unsafe { claim.complete() }
         }
 
         fn settle_reception(&mut self) -> Result<(), Failure> {

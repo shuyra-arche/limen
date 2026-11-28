@@ -284,6 +284,23 @@ impl LocalApic<'_> {
         Ok(timer.vector)
     }
 
+    /// Verify the exact confirmed one-shot configuration at its expiration.
+    /// The caller already holds the actual local interrupt context.
+    #[cfg(all(limen_target, target_arch = "x86_64"))]
+    pub(super) fn expired_countdown(&mut self) -> bool {
+        let Ok(timer) = self.timer.bound() else {
+            return false;
+        };
+        let TimerState::Armed(countdown) = timer.state else {
+            return false;
+        };
+        let vector = timer.vector.vector();
+        self.timer_matches(LVT, LVT_FIELDS | DELIVERY_PENDING, u32::from(vector))
+            && self.timer_matches(DIVIDE, DIVIDE_FIELDS, countdown.divider.bits())
+            && self.timer_read(INITIAL) == countdown.ticks.get()
+            && self.timer_read(CURRENT) == 0
+    }
+
     pub(super) fn timer_quiet(&mut self) -> bool {
         self.timer_matches(LVT, MASKED | DELIVERY_PENDING, MASKED)
             && self.timer_read(INITIAL) == 0

@@ -1,10 +1,6 @@
 //! Coordinates the existing cooperative Unit, Room and machine handoff.
 
-#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
-use crate::metal::interrupt::treaty::TimerReceipt;
-#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
-use core::ops::Range;
-use core::{marker::PhantomData, num::NonZeroUsize};
+use core::{marker::PhantomData, num::NonZeroUsize, ops::Range};
 
 #[cfg(target_arch = "riscv64")]
 mod fund;
@@ -26,7 +22,7 @@ use crate::{
     },
     metal::{
         chrono::treaty::Deadline,
-        interrupt::treaty::{Reminder, ReminderError, ReminderProgress},
+        interrupt::treaty::{Reminder, ReminderError, ReminderProgress, TimerReceipt},
         processor::treaty::{
             self, Dispatcher, Dispatchers, LeaveReceipt, LocalExecution, Major, ProcessorId,
             Terminal,
@@ -604,7 +600,6 @@ impl Execution {
                 return Ok(None);
             };
             let (binding, context) = units.live(unit)?;
-            #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
             if unsafe { context.suspended() } {
                 return Err(Error::Unsupported);
             }
@@ -637,7 +632,6 @@ impl Execution {
     /// invalid borrows, guards or machine controls. The retained stack,
     /// mapping and native profile stay valid until its final departure.
     /// This operation does not certify timing bounds or admit a Fund.
-    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub unsafe fn enter_recoverable(
         &'static self,
         span: Range<usize>,
@@ -682,7 +676,6 @@ impl Execution {
     /// occupancy, unaccepted interrupt or instruction outside the allowed span
     /// leaves the original Unit frame unchanged. Only the resumed dispatcher
     /// can publish the corresponding Leave receipt.
-    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub fn request_stop(
         &self,
         receipt: TimerReceipt<'_>,
@@ -701,7 +694,6 @@ impl Execution {
 
     pub fn vacate(&self, occupancy: Occupancy) -> Result<(), Error> {
         let (_, local) = self.local()?;
-        #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
         if let Some(receipt) = local
             .stopped()
             .filter(|receipt| receipt.occupancy() == occupancy && receipt.discarded())
@@ -727,7 +719,6 @@ impl Execution {
                 .stopped()
                 .filter(|receipt| receipt.occupancy() == occupancy)
                 .ok_or(Error::Busy)?;
-            #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
             if receipt.suspended() {
                 room.request_leave(occupancy, LeaveDestination::Ready)?;
             }
@@ -874,7 +865,6 @@ impl Current {
     /// unmask must order this publication before an IRQ can be delivered, for
     /// example by using an assembly unmask with a compiler memory clobber.
     /// A switch or terminal return closes this permission.
-    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub unsafe fn allow_stop_in(&mut self, span: Range<usize>) -> Result<Occupancy, Error> {
         #[cfg(target_arch = "riscv64")]
         if self.fund.is_some() {

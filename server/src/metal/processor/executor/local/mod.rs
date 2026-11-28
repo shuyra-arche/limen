@@ -309,10 +309,7 @@ pub(in crate::metal) fn cooperative_slot(scope: usize) -> Option<(ProcessorId, u
     (binding.scope == scope).then_some((local.identity(), binding.slot))
 }
 
-#[cfg(all(
-    limen_cooperative,
-    any(target_arch = "riscv64", target_arch = "aarch64")
-))]
+#[cfg(limen_cooperative)]
 pub(in crate::metal::processor) fn interrupt_cooperative_slot(
     scope: usize,
     processor: ProcessorId,

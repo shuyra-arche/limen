@@ -114,14 +114,19 @@ through the ordinary end and reap path.
 
 ## Native terminal stop
 
-The original accepted timer receipt retains the actual IRQ capture. RV64
-and AArch64 both qualify the same Occupancy and authorized half-open
+The original accepted timer receipt retains the actual IRQ capture. All
+three native profiles qualify the same Occupancy and authorized half-open
 instruction span before requesting a terminal native return. The Arm timer
 first claims the actual GIC PPI, verifies the enabled pending comparison,
 stops its producer, and completes that exact claim. AArch64 restores the
 dispatcher ABI integers, SP_EL1, base FP/SIMD state and masked EL1h return;
-SP_EL0 remains the independent permanent IRQ stack. A stale Occupancy or
-out-of-span instruction leaves the original frame unchanged. Only the
+SP_EL0 remains the independent permanent IRQ stack. On x86_64, the exact
+leased one-shot APIC countdown must have expired in its confirmed native
+configuration and the actual ISR/EOI must settle without another pending
+vector. This receipt is not evidence of the reference deadline. Native
+IRETQ restores the original dispatcher ABI and its base x87/SSE image.
+A stale Occupancy or out-of-span instruction leaves the original frame
+unchanged. Only the
 restored dispatcher publishes the departure, and Room closes the original
 Unit on Vacate.
 
@@ -133,11 +138,15 @@ the same assembly frame restore; the independent IRQ stack is restored
 before returning. An ordinary ABI dispatch cannot enter an asynchronously
 suspended Unit. A new covered occupancy must match the saved processor
 and admitted span; the previous Leave is settled to Ready, not released.
+x86_64 retains the integer slots, RIP, RSP, selectors, RFLAGS and the
+complete aligned base FXSAVE image. Both IRQ return and retained-frame
+resume use the same call-free IRETQ restore, without placing a call
+frame on the interrupted Unit stack.
 The trusted dispatcher supplies real timer coverage for each such entry.
-This operation is not a Fund or a timing certificate. Arm funded
-execution still requires a separate comparator/receiver admission and
-bounded entry/stop profile. x86_64's ordinary reminder profile does not
-by itself establish a stop qualification.
+This operation is not a Fund or a timing certificate. Arm and x86_64
+funded execution still require separately qualified comparator/receiver
+admission and bounded entry/stop profiles. The calibrated APIC reminder
+cannot by itself supply an absolute budget stop bound.
 
 ## RV64 funded execution
 

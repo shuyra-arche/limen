@@ -32,6 +32,8 @@ use uefi_fixture::q35;
 
 #[path = "../../metal/interrupt/x86_64/prepare.rs"]
 mod hardware;
+#[path = "x86_64_stop.rs"]
+mod native_stop;
 
 const VECTOR: u8 = 0xf2;
 const EARLY: Duration = Duration::from_millis(200);
@@ -76,9 +78,10 @@ impl Receiver {
     }
 }
 
-fn interrupt(receiver: &Receiver, mut irq: Interrupt<'_>) {
+fn interrupt(receiver: &Receiver, irq: Interrupt<'_>) {
     assert_eq!(irq.vector(), VECTOR);
-    receiver.with_timer(|timer| unsafe { timer.accept_interrupt(&mut irq) }.unwrap());
+    let receipt = receiver.with_timer(|timer| unsafe { timer.accept_interrupt(irq) }.unwrap());
+    native_stop::on_receipt(receipt);
     receiver.captured.fetch_add(1, Ordering::Release);
 }
 
@@ -233,6 +236,7 @@ fn schedule(initial: &'static Initial) -> ! {
                 assert!(received >= 2);
                 assert_eq!(execution.enter(), Ok(None));
                 assert_eq!(execution.pending_leave(), Ok(None));
+                native_stop::check(execution);
                 write(
                     "PASS x86-sign-deadline hpet=1 calibrated=1 advanced=1 native-irq=1 resumed=2 leaves=4\n",
                 );

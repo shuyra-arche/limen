@@ -75,6 +75,36 @@ impl Saved {
         saved.preserved[4] = (entry as *const ()).addr();
         saved
     }
+
+    /// Jump directly from the ordinary switch to a call-free native frame
+    /// restore. No call frame is written below an asynchronously saved RSP.
+    pub(in crate::metal::processor) fn frame_entry(
+        stack: usize,
+        entry: extern "win64" fn(*const ()) -> !,
+    ) -> Self {
+        Self {
+            resume: (entry as *const ()).addr(),
+            stack,
+            ..Self::EMPTY
+        }
+    }
+
+    /// Rebuild the original dispatcher ABI continuation in a native IRQ
+    /// frame. Integer slots follow the actual IRQ push order.
+    pub(in crate::metal::processor) fn return_address(
+        &self,
+        registers: &mut [usize; 15],
+        floating: &mut [u8; 512],
+        stack: &mut usize,
+    ) -> usize {
+        *registers = [0; 15];
+        for (slot, value) in [11, 10, 8, 9, 3, 2, 1, 0].into_iter().zip(self.preserved) {
+            registers[slot] = value;
+        }
+        *floating = self.floating;
+        *stack = self.stack;
+        self.resume
+    }
 }
 
 const _: () = assert!(offset_of!(Saved, floating).is_multiple_of(16));

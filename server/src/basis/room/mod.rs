@@ -326,7 +326,6 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
         self.occupy_for(processor, unit, Queue::Ordinary, false)
     }
 
-    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub(in crate::basis) fn occupy_recoverable(
         &mut self,
         processor: ProcessorId,

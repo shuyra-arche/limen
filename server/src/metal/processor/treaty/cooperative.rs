@@ -1,12 +1,16 @@
 //! Cooperative construction, original continuations and departure receipts.
 
-#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
-use core::ops::Range;
-use core::sync::atomic::Ordering::Relaxed;
+use core::{ops::Range, sync::atomic::Ordering::Relaxed};
 
-use crate::metal::processor::{
-    execution::cooperative::{DISPATCH_BYTES, State, native},
-    executor::local,
+use crate::metal::{
+    interrupt::treaty::TimerReceipt,
+    processor::{
+        execution::{
+            cooperative::{DISPATCH_BYTES, Departure, State, Stop, native},
+            runtime::request_return,
+        },
+        executor::local,
+    },
 };
 
 pub(crate) use crate::metal::processor::execution::cooperative::{
@@ -14,13 +18,6 @@ pub(crate) use crate::metal::processor::execution::cooperative::{
 };
 
 use super::{ProcessorId, can_switch};
-#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
-use crate::metal::interrupt::treaty::TimerReceipt;
-#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
-use crate::metal::processor::execution::{
-    cooperative::{Departure, Stop},
-    runtime::request_return,
-};
 
 pub(crate) fn cooperative_ready() -> bool {
     native::ready()
@@ -43,7 +40,6 @@ pub(crate) fn current<Occupancy: 'static>(
     Some((id, unsafe { records.get(slot)?.local() }))
 }
 
-#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 pub(crate) fn current_in_interrupt<Occupancy: 'static>(
     records: &'static [Dispatcher<Occupancy>],
     receipt: &TimerReceipt<'_>,
@@ -115,7 +111,6 @@ impl Context {
     /// Requires an inactive context with no permitted future entry.
     pub(crate) unsafe fn retire(&self) {
         unsafe { self.saved.get().write(native::Saved::EMPTY) };
-        #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
         unsafe {
             *self.suspension.get() = None;
         }
@@ -127,12 +122,10 @@ impl<Occupancy> LeaveReceipt<Occupancy> {
         self.occupancy
     }
 
-    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub(crate) fn discarded(self) -> bool {
         self.departure == Departure::Discarded
     }
 
-    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub(crate) fn suspended(self) -> bool {
         self.departure == Departure::Suspended
     }
@@ -166,7 +159,6 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     ) {
         // A suspended IRQ frame requires a newly covered entry. A normal
         // cooperative dispatch may only consume its own ABI continuation.
-        #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
         assert!(!unsafe { context.suspended() });
         self.transfer(occupancy, |dispatcher| unsafe {
             dispatcher.switch(context, argument)
@@ -182,7 +174,6 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         // does it publish a Leave receipt for the original occupancy.
         self.record.state.set(State::Stopped(LeaveReceipt {
             occupancy,
-            #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
             departure: match self.record.stop.replace(Stop::Closed) {
                 Stop::Returning(departure) => departure,
                 _ => Departure::Cooperative,
@@ -207,7 +198,6 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     pub(crate) fn settle(&self, receipt: LeaveReceipt<Occupancy>) {
         let stopped = self.stopped().expect("pending Leave receipt");
         assert!(stopped.occupancy() == receipt.occupancy());
-        #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
         assert_eq!(stopped.departure, receipt.departure);
         self.record.state.set(State::Idle);
     }
@@ -232,7 +222,6 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     }
 }
 
-#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 impl Context {
     /// # Safety
     /// The caller owns the inactive Unit context under its admission.
@@ -241,7 +230,6 @@ impl Context {
     }
 }
 
-#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     /// Check the native return relationship before the Room commits occupancy.
     /// Actual coverage belongs to the trusted dispatcher, not this check.
@@ -299,7 +287,6 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     }
 }
 
-#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
     pub(crate) fn allow_stop_in(&self, span: Range<usize>) -> bool {
         if span.is_empty()
