@@ -191,7 +191,7 @@ pub struct PreparedInitialMaintenance<'held> {
     ticket: MaintenanceRequestId,
     offer: Offer,
     round: MaintenanceId,
-    turn: PhantomData<fn(&mut TurnAccess<'held>) -> &mut TurnAccess<'held>>,
+    turn: PhantomData<fn(&'held ()) -> &'held ()>,
 }
 
 impl<'held> PreparedInitialMaintenance<'held> {

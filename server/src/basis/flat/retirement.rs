@@ -6,6 +6,7 @@ use super::{
     AccessCursor, CellId, CellRef, CellReturn, Error, Flat, FlatId, FlatPermit, FlatRight,
     FlatSlot, HeldAt, Phase, RootHolding, RootSlot, TurnAccess, TurnLock, TurnMode, TurnPlan,
     TurnWorkspace, cell,
+    content::{ContentBoundary, ContentDisposition},
     recoverable::{
         DELETE_POSITION, Disposition, RecoveryConsent, RecoveryHolding, RecoveryOffer,
         RecoveryPermit, RecoveryReceiver, RecoveryRole,
@@ -186,6 +187,10 @@ impl FlatRetirement {
         }
     }
 
+    pub(super) fn recovery_returns(&self) -> &CellReturn {
+        &self.returning
+    }
+
     /// Reacquire the exact original closure work without the initiating
     /// binding. This position is held by the trusted, independent owner.
     pub fn resume(&'static self) -> Result<Option<(Flat, FlatDelete)>, Error> {
@@ -254,7 +259,7 @@ impl DeleteReceipt {
 }
 
 impl FlatDelete {
-    fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+    pub(super) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         plan.insert(&self.owner.record)
             .expect("original Flat retirement record");
     }
@@ -267,6 +272,36 @@ impl FlatDelete {
             return Err(Error::Gone);
         }
         Ok(record)
+    }
+
+    pub(super) fn check_accepted(
+        self,
+        held: &mut TurnAccess<'_>,
+        flat: FlatId,
+    ) -> Result<(), Error> {
+        if self.flat != flat || !matches!(*self.record(held)?, Record::Shutting(_)) {
+            return Err(Error::Scope);
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_recovery_withdrawal(
+        self,
+        held: &mut TurnAccess<'_>,
+        flat: FlatId,
+        owner: &FlatRetirement,
+    ) -> Result<(), Error> {
+        if self.flat != flat || !core::ptr::eq(self.owner, owner) {
+            return Err(Error::Scope);
+        }
+        match *self.record(held)? {
+            Record::Ready {
+                holding: DeleteHolding::Recoverable(_),
+                ..
+            }
+            | Record::Shutting(_) => Ok(()),
+            _ => Err(Error::Scope),
+        }
     }
 
     /// A bound view of the dedicated return position. It exposes no ability
@@ -363,6 +398,7 @@ struct Candidate {
     range: PageRange,
     next: PageOffset,
     cell: CellRef,
+    recoverable: bool,
 }
 
 impl Flat {
@@ -475,18 +511,22 @@ impl Flat {
                     Record::Retired(receipt);
                 return Ok(None);
             };
-            // Recoverable holdings leave only via their exact content
-            // settlement or independent Candidate withdrawal transaction.
-            state.check_ordinary()?;
             let (key, holding) = state
                 .entries
                 .published_at(slot.index())
                 .expect("indexed Holding");
+            let recoverable = state.check_ordinary().is_err();
+            if recoverable && holding.content.as_ref().map(|content| content.disposition()) != Some(ContentDisposition::Candidate) {
+                // A Resident waits here for its exact approved Preserve or
+                // Discard. DELETE alone does not surrender content.
+                return Err(Error::Conflict);
+            }
             Ok(Some(Candidate {
                 at: state.held_at(key, holding),
                 range: holding.range,
                 next,
                 cell: holding.cell.reference(),
+                recoverable,
             }))
         })??;
         let Some(candidate) = next else {
@@ -518,6 +558,25 @@ impl Flat {
             if original.cell.id() != candidate.cell.id() || original.range != candidate.range {
                 return Err(Error::Gone);
             }
+            let content = if candidate.recoverable {
+                let (_, maintenance, after) = maintenance.ok_or(Error::Conflict)?;
+                if !core::ptr::eq(state.recovery_return()?, delete.owner) {
+                    return Err(Error::Scope);
+                }
+                let boundary = ContentBoundary {
+                    held: candidate.at,
+                    maintenance,
+                    after,
+                };
+                let (index, content) = state.content_and_holding(candidate.at)?;
+                if content.disposition() != ContentDisposition::Candidate {
+                    return Err(Error::Conflict);
+                }
+                Some((boundary, index.plan_cancel(content, boundary)?))
+            } else {
+                state.check_ordinary()?;
+                None
+            };
             returning.check_empty(held)?;
             if let Some((ticket, round, after)) = maintenance {
                 candidate.cell.finish_maintenance_for_delete(
@@ -529,6 +588,9 @@ impl Flat {
                 )?;
             } else {
                 candidate.cell.check_open(held)?;
+            }
+            if let Some((boundary, cancellation)) = content {
+                self.publish_content_access_locked(held, boundary, cancellation);
             }
             let state = self.locked(held).expect("original Flat still protected");
             let disposition = state.remove(candidate.at);

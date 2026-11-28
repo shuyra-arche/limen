@@ -3,8 +3,8 @@
 use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
 
 use super::{
-    Error, Flat, FlatDelete, FlatId, FlatRetirement, FlatSlot, HeldAt, Phase, State, TurnAccess,
-    TurnLock, TurnMode, TurnWorkspace,
+    Error, Flat, FlatDelete, FlatId, FlatRetirement, FlatSlot, HeldAt, Phase, RecoveryReference,
+    State, TurnAccess, TurnLock, TurnMode, TurnWorkspace,
     content::{ContentDisposition, ContentHolding, ContentIndex, ContentStorage},
 };
 use crate::basis::pend::first_issue::{self, IssueId, ReceiveId};
@@ -47,6 +47,14 @@ pub struct RecoveryPermit {
 impl RecoveryPermit {
     pub fn role(self) -> RecoveryRole {
         self.role
+    }
+
+    pub(super) fn for_settlement_release(flat: FlatId, extent: PageRange) -> Self {
+        Self {
+            flat,
+            extent,
+            role: RecoveryRole::SettlementRelease,
+        }
     }
 }
 
@@ -297,6 +305,31 @@ impl Flat {
         if permit.flat != self.id || !sufficient || !permit.extent.covers(range) {
             return Err(Error::Scope);
         }
+        Ok(issue)
+    }
+
+    pub(super) fn check_recovery_reference_locked(
+        &self,
+        held: &mut TurnAccess<'_>,
+        authority: &RecoveryReference,
+        role: RecoveryRole,
+        range: PageRange,
+    ) -> Result<IssueId, Error> {
+        let issue = self.recovery_issue_locked(held)?;
+        let extent = self.recovery_extent();
+        if !extent.covers(range) {
+            return Err(Error::Scope);
+        }
+        authority.validate_permit(
+            held,
+            issue,
+            self.id,
+            RecoveryPermit {
+                flat: self.id,
+                extent,
+                role,
+            },
+        )?;
         Ok(issue)
     }
 

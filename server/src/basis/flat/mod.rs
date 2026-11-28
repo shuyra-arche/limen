@@ -21,12 +21,20 @@ use crate::metal::{
 };
 
 mod content;
+mod content_operations;
 mod conversion;
 mod holding_request;
 mod recoverable;
+mod recovery_cells;
 mod retirement;
 
-pub use content::ContentStorage;
+pub use content::{
+    ContentAction, ContentBoundary, ContentDecision, ContentDecisionId, ContentDisposition,
+    ContentError, ContentEvidence, ContentEvidenceConsent, ContentEvidenceIssue,
+    ContentEvidenceIssuer, ContentEvidenceOffer, ContentEvidencePermit, ContentEvidenceReceiver,
+    ContentEvidenceRole, ContentPublication, ContentSpec, ContentState, ContentStorage,
+};
+pub use content_operations::{ContentConfirmation, ContentConfirmationReceipt};
 pub use conversion::{ConversionReceipt, FlatConversion};
 pub use holding_request::{
     HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
@@ -36,6 +44,7 @@ pub use recoverable::{
     RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoveryConsent, RecoveryHolding, RecoveryIssue,
     RecoveryIssuer, RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryRole,
 };
+pub use recovery_cells::RecoveryReference;
 pub use retirement::{
     DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn, RecoveryDeleteReceiver,
 };
@@ -130,6 +139,7 @@ impl FlatIssuer {
 pub enum Error {
     Acquire(TurnAcquireError),
     Cell(cell::Error),
+    Content(ContentError),
     Pend(pend::Error),
     Source(crate::metal::memory::allocator::treaty::Error),
     Capacity,
@@ -149,6 +159,12 @@ impl From<TurnAcquireError> for Error {
 impl From<cell::Error> for Error {
     fn from(error: cell::Error) -> Self {
         Self::Cell(error)
+    }
+}
+
+impl From<ContentError> for Error {
+    fn from(error: ContentError) -> Self {
+        Self::Content(error)
     }
 }
 

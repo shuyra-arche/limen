@@ -168,7 +168,7 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
 
     /// Observe the exact next identity while the original protection stays
     /// held. No reservation is consumed until the caller commits.
-    #[cfg(limen_cooperative)]
+    #[cfg(any(limen_cooperative, test))]
     pub(crate) fn next_key(&self) -> Result<Key<Scope>, ReserveError> {
         let slot = self.free.ok_or_else(|| self.unavailable())?;
         let (_, generation) = self.free_entry(slot);
