@@ -49,7 +49,9 @@ impl<'scope, 'tree, 'map> LocalTimer<'scope, 'tree, 'map> {
     }
 
     fn received(&self) -> Result<(), ReceptionFailure> {
-        self.receiver.destination().map_err(ReceptionFailure::Receiver)?;
+        self.receiver
+            .destination()
+            .map_err(ReceptionFailure::Receiver)?;
         if self.receiver.state() != Reception::Empty {
             return Err(ReceptionFailure::Receiver(GicFailure::Busy));
         }
