@@ -134,8 +134,13 @@ reserved. The timer owner settles any original programming effect.
 The verified Timer capture saves the complete integer frame at the
 admitted native span and returns through the original dispatcher stack.
 The Unit remains Live. The dispatcher closes the Meter using the
-original Clock. Vacate settles the matching Leave and Meter for that
-exact Charge before publishing Ready. A subsequent occupation with its
+original Clock. Room's ordinary Vacate cannot consume a funded
+departure. Joint funded settlement checks the exact original Charge,
+Meter receipt, departure kind and destination before committing the
+placement and the Period balance under the same Room protection.
+The Period account calculates the conservative charge from checked
+duration bounds, without interpreting an interrupt or machine frame.
+Only the joint commit may publish Ready. A subsequent occupation with its
 own confirmed comparison and Charge restores the original frame through
 the native return instruction. A normal entry return also settles the
 actual elapsed interval before releasing its admission.

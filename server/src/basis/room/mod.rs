@@ -412,7 +412,26 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
         Ok(())
     }
 
+    /// An ordinary departure may never consume an outstanding funded Charge.
+    pub(in crate::basis) fn check_unfunded(&self, occupancy: Occupancy) -> Result<(), Error> {
+        self.check_occupied(occupancy)?;
+        let participant = self.participants[occupancy.participation.0]
+            .as_ref()
+            .expect("participant");
+        if participant.queue != Queue::Ordinary {
+            return Err(Error::Unsupported);
+        }
+        Ok(())
+    }
+
     pub(crate) fn vacate(&mut self, receipt: LeaveReceipt<Occupancy>) -> Result<(), Error> {
+        self.check_unfunded(receipt.occupancy())?;
+        self.commit_leave(receipt)
+    }
+
+    /// Commit only after the original queue's complete departure contract
+    /// has been checked under the same Room protection.
+    fn commit_leave(&mut self, receipt: LeaveReceipt<Occupancy>) -> Result<(), Error> {
         let occupancy = receipt.occupancy();
         let slot = self.active(occupancy)?;
         let entry = self.units[slot].as_mut().expect("occupied Unit");

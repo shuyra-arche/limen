@@ -663,9 +663,6 @@ impl Execution {
         if closed.receipt.occupancy() != occupancy {
             return Err(Error::Gone.into());
         }
-        if leave.unused() != closed.receipt.is_unused() {
-            return Err(Error::State.into());
-        }
         let destination = match (
             closed.result,
             leave.suspended() || leave.unused(),

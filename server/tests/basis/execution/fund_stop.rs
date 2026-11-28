@@ -528,6 +528,8 @@ fn shared_work(_: &mut Current) -> u64 {
 }
 
 fn settle(execution: &Execution, owner: &Fund<'_>, occupancy: Occupancy) -> ChargeSettlement {
+    assert_eq!(execution.vacate(occupancy), Err(Error::Unsupported));
+    assert_eq!(execution.pending_leave(), Ok(Some(occupancy)));
     let clock = setup::counter().clock();
     let limit = clock.sample().unwrap().count() + clock.frequency().get() / 10;
     loop {

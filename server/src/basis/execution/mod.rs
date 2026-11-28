@@ -671,10 +671,7 @@ impl Execution {
             });
         }
         self.room.acquire(|room| {
-            #[cfg(target_arch = "riscv64")]
             room.check_unfunded(occupancy)?;
-            #[cfg(not(target_arch = "riscv64"))]
-            room.check_occupied(occupancy)?;
             let receipt = local
                 .stopped()
                 .filter(|receipt| receipt.occupancy() == occupancy)
