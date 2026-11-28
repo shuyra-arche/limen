@@ -133,7 +133,13 @@ original DT scope; x86 records the real local CPUID facts in TscDescription
 and checks the same processor and fresh facts on admission. Clock binds the
 operation only after checking the current processor and the native rate.
 The common Counter retains the admitted operation and rate, not an arbitrary
-caller-supplied safe read function. The contract does not prove
+caller-supplied safe read function. All native counter owners expose their
+original Clock and only the additional real source relationship needed by
+their comparators. Raw observation counts come from Sample; an exact native
+comparison request belongs to the admitted Clock, not to an ISA-specific
+forwarding method. Such a request proves neither expiry nor authorization.
+Independent construction of Deadline and decoding a target from another
+clock remain unavailable to external consumers. The contract does not prove
 cross-processor continuity or worst-case timing. Register reads and mapped
 reads are common access forms, independent of the selected ISA. The HPET device protocol lives in
 `metal/chrono/hpet/`, with its original mapping, configuration and effect

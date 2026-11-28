@@ -241,8 +241,9 @@ fn prepare(index: usize) {
     let line = unsafe { (&mut *local.line.get()).assume_init_mut() };
     assert_eq!(line.hart(), hart);
     let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, counter, line) }.unwrap();
-    let now = counter.read().unwrap();
-    let hertz = u64::from(counter.hertz());
+    let clock = counter.clock();
+    let now = clock.sample().unwrap().count();
+    let hertz = clock.frequency().get();
     loop {
         let result = if timer.pending_effect().unwrap() == Some(TimerEffect::Clearing) {
             timer.confirm_effect()
@@ -250,12 +251,11 @@ fn prepare(index: usize) {
             unsafe { timer.clear() }
         };
         match result {
-            Err(Failure::Busy) if counter.read().unwrap() < now + hertz => continue,
+            Err(Failure::Busy) if clock.sample().unwrap().count() < now + hertz => continue,
             result => result.unwrap(),
         }
         break;
     }
-    let clock = counter.clock();
     let frequency = clock.frequency();
     let timing = unsafe {
         LocalTiming::admit(
@@ -270,8 +270,8 @@ fn prepare(index: usize) {
     }
     .unwrap();
     let config = FundConfig {
-        opens: counter.deadline(now),
-        shuts: counter.deadline(now + 8 * hertz),
+        opens: clock.deadline(now),
+        shuts: clock.deadline(now + 8 * hertz),
         quota: quota(index),
         ceiling: CEILING,
         stop: STOP,
@@ -286,9 +286,10 @@ fn prepare(index: usize) {
 }
 
 fn await_flag(counter: &Counter<'_>, flag: &AtomicUsize) {
-    let limit = counter.read().unwrap() + 5 * u64::from(counter.hertz());
+    let clock = counter.clock();
+    let limit = clock.sample().unwrap().count() + 5 * clock.frequency().get();
     while flag.load(Acquire) == 0 {
-        assert!(counter.read().unwrap() < limit, "peer did not publish");
+        assert!(clock.sample().unwrap().count() < limit, "peer did not publish");
         spin_loop();
     }
 }
@@ -378,12 +379,13 @@ fn settle(
     occupancy: Occupancy,
     counter: &Counter<'_>,
 ) -> ChargeSettlement {
-    let limit = counter.read().unwrap() + u64::from(counter.hertz());
+    let clock = counter.clock();
+    let limit = clock.sample().unwrap().count() + clock.frequency().get();
     loop {
         match execution.vacate_funded(fund, occupancy) {
             Err(FundError::Timer(Failure::Busy)) => {
                 assert!(
-                    counter.read().unwrap() < limit,
+                    clock.sample().unwrap().count() < limit,
                     "original timer did not drain"
                 );
                 spin_loop();
@@ -408,13 +410,13 @@ fn work(current: &mut Current) -> u64 {
         .unwrap();
     let local = &LOCALS[index];
     let other = &LOCALS[1 - index];
-    let counter = local.counter();
-    let now = counter.read().unwrap();
-    let hertz = u64::from(counter.hertz());
+    let clock = local.counter().clock();
+    let now = clock.sample().unwrap().count();
+    let hertz = clock.frequency().get();
     // Shared execution has no admitted bound for the masked Turn path.
     // It must reject Wait before attempting to acquire any ordinary lock.
     assert_eq!(
-        unsafe { current.wait_until(local.sign(), counter.deadline(now + hertz)) },
+        unsafe { current.wait_until(local.sign(), clock.deadline(now + hertz)) },
         Err(Error::Unsupported),
     );
     let value = unsafe {

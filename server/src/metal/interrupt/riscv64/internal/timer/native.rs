@@ -101,7 +101,7 @@ impl<'a> Timer<'a> {
         if !cpu.enabled()
             || cpu.node().id() != isa.source()
             || cpu.node().parent_id() != Some(counter.source())
-            || counter.hart() != cpu.id()
+            || counter.clock().processor() as u64 != cpu.id()
             || !isa.has(RiscvExtension::SupervisorTimer)
         {
             return Err(Failure::Scope);
@@ -128,7 +128,7 @@ impl<'a> Timer<'a> {
         local: &'a mut Reception,
         comparator: Comparator,
     ) -> Result<Self, Failure> {
-        if counter.hart() != local.hart() || local.cause() != Cause::Timer {
+        if counter.clock().processor() as u64 != local.hart() || local.cause() != Cause::Timer {
             return Err(Failure::Scope);
         }
         if !local.valid() {
@@ -150,7 +150,7 @@ impl<'a> Timer<'a> {
     }
 
     fn context(&self) -> Result<(), Failure> {
-        if !self.local.valid() || self.local.hart() != self.counter.hart() {
+        if !self.local.valid() || self.local.hart() != self.counter.clock().processor() as u64 {
             return Err(Failure::Context);
         }
         Ok(())
@@ -159,7 +159,11 @@ impl<'a> Timer<'a> {
     /// Actual counter in the admitted domain, not a time-domain conversion.
     pub fn counter(&self) -> Result<u64, Failure> {
         self.context()?;
-        self.counter.read().ok_or(Failure::Context)
+        self.counter
+            .clock()
+            .sample()
+            .map(|sample| sample.count())
+            .ok_or(Failure::Context)
     }
 
     pub fn pending(&self) -> Result<bool, Failure> {
@@ -291,7 +295,7 @@ impl AbsoluteTimer for Timer<'_> {
         self.context()?;
         match self.state {
             State::Idle => Ok(None),
-            State::Armed(target) => Ok(Some(self.counter.deadline(target))),
+            State::Armed(target) => Ok(Some(self.counter.clock().deadline(target))),
             _ => Err(Failure::Busy),
         }
     }

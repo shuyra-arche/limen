@@ -75,9 +75,8 @@ fn dispatch(
     }: setup::Prepared,
 ) -> ! {
     assert!(direct);
-    let source = setup::counter();
-    let clock = source.clock();
-    let start = source.read().unwrap();
+    let clock = setup::counter().clock();
+    let start = clock.sample().unwrap().count();
     let hertz = clock.frequency();
     let shuts = start + 2 * hertz.get();
     // This fixture supplies a timing profile for the original QEMU virtual
@@ -95,8 +94,8 @@ fn dispatch(
     }
     .expect("local virtual time profile");
     let configuration = FundConfig {
-        opens: source.deadline(start),
-        shuts: source.deadline(shuts),
+        opens: clock.deadline(start),
+        shuts: clock.deadline(shuts),
         quota: QUOTA,
         ceiling: CEILING,
         stop: STOP,
@@ -141,7 +140,7 @@ fn dispatch(
     assert_eq!(INTERRUPTS.load(Ordering::Relaxed), 1);
     let origin = FIRST_ENTRY.load(Ordering::Relaxed);
     let target = FIRST_COMPARISON.load(Ordering::Relaxed);
-    assert!(origin < target && target <= source.read().unwrap());
+    assert!(origin < target && target <= clock.sample().unwrap().count());
     assert!(target - origin < CEILING.as_millis() as u64 * hertz.get() / 1000);
 
     assert_eq!(
@@ -202,7 +201,7 @@ fn dispatch(
     let blocked = unsafe { execution.create_funded(owner, work, span) }.unwrap();
     execution.submit(blocked).unwrap();
     let near_shut = shuts + 2 * hertz.get() - hertz.get() / 10;
-    while source.read().unwrap() < near_shut {
+    while clock.sample().unwrap().count() < near_shut {
         spin_loop();
     }
     // This Period has remaining quota, but less elapsed time than the
@@ -216,7 +215,7 @@ fn dispatch(
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(comparison(), u64::MAX);
     let last = execution.funded_period(owner).unwrap();
-    while source.read().unwrap() < shuts + 2 * hertz.get() + hertz.get() / 100 {
+    while clock.sample().unwrap().count() < shuts + 2 * hertz.get() + hertz.get() / 100 {
         spin_loop();
     }
     let closed = execution.advance_funded_period(owner, last).unwrap();
@@ -246,8 +245,8 @@ fn cross_period(
     first: PeriodKey,
     shuts: u64,
 ) {
-    let source = setup::counter();
-    let hertz = source.clock().frequency().get();
+    let clock = setup::counter().clock();
+    let hertz = clock.frequency().get();
     let deadline = shuts + hertz / 2;
     WAIT_AT.store(deadline, Ordering::Relaxed);
     let waiter = unsafe { execution.create_funded(owner, wait_for_sign, span) }.unwrap();
@@ -256,11 +255,11 @@ fn cross_period(
     assert_eq!(parked.unit(), waiter);
     assert_eq!(parked.admission(), admission);
     assert_eq!(execution.pending_leave(), Ok(Some(parked)));
-    assert!(source.read().unwrap() < shuts);
+    assert!(clock.sample().unwrap().count() < shuts);
 
     // Actual departure and Meter close have occurred, but the original
     // Room charge/leave deliberately remain unsettled across the boundary.
-    while source.read().unwrap() < shuts + hertz / 100 {
+    while clock.sample().unwrap().count() < shuts + hertz / 100 {
         spin_loop();
     }
     assert_eq!(
@@ -295,7 +294,7 @@ fn cross_period(
         assert_eq!(progress, DeadlineProgress::Armed);
     }
     assert_eq!(comparison(), deadline);
-    assert!(source.read().unwrap() < deadline);
+    assert!(clock.sample().unwrap().count() < deadline);
     assert!(execution.enter_funded(owner, sign).unwrap().is_none());
 
     receive_idle(deadline + hertz);
@@ -322,13 +321,13 @@ fn cross_period(
 }
 
 fn service(execution: &Execution, owner: &Fund<'_>, sign: &Sign<'_, 2>) -> DeadlineProgress {
-    let source = setup::counter();
-    let limit = source.read().unwrap() + source.clock().frequency().get();
+    let clock = setup::counter().clock();
+    let limit = clock.sample().unwrap().count() + clock.frequency().get();
     loop {
         match execution.service_funded_deadlines(owner, sign, NonZeroUsize::MIN) {
             Ok(DeadlineProgress::Recheck) | Err(FundError::Timer(Failure::Busy)) => {
                 assert!(
-                    source.read().unwrap() < limit,
+                    clock.sample().unwrap().count() < limit,
                     "original comparison did not settle"
                 );
                 spin_loop();
@@ -345,9 +344,9 @@ fn shared_deadline(
     span: core::ops::Range<usize>,
     previous: ChargeSettlement,
 ) {
-    let source = setup::counter();
-    let hertz = source.clock().frequency().get();
-    let wrong = Sign::<1>::new(source.clock());
+    let clock = setup::counter().clock();
+    let hertz = clock.frequency().get();
+    let wrong = Sign::<1>::new(clock);
     assert_eq!(
         execution.service_funded_deadlines(owner, &wrong, NonZeroUsize::MIN),
         Err(FundError::Execution(Error::Timing)),
@@ -355,7 +354,7 @@ fn shared_deadline(
 
     let waiter = unsafe { execution.create_funded(owner, wait_for_sign, span.clone()) }.unwrap();
     let runner = unsafe { execution.create_funded(owner, shared_work, span.clone()) }.unwrap();
-    let deadline = source.read().unwrap() + hertz / 10;
+    let deadline = clock.sample().unwrap().count() + hertz / 10;
     WAIT_AT.store(deadline, Ordering::Relaxed);
     let wait_admission = execution.submit(waiter).unwrap();
     let parked = execution.enter_funded(owner, sign).unwrap().unwrap();
@@ -373,7 +372,7 @@ fn shared_deadline(
 
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Armed);
     assert_eq!(comparison(), deadline);
-    assert!(source.read().unwrap() < deadline);
+    assert!(clock.sample().unwrap().count() < deadline);
     assert!(execution.enter_funded(owner, sign).unwrap().is_none());
 
     let runner_admission = execution.submit(runner).unwrap();
@@ -383,7 +382,7 @@ fn shared_deadline(
     assert_eq!(stopped.admission(), runner_admission);
     assert_eq!(SHARED_COMPARISON.load(Ordering::Relaxed), deadline);
     assert_eq!(comparison(), deadline);
-    assert!(source.read().unwrap() >= deadline);
+    assert!(clock.sample().unwrap().count() >= deadline);
     assert_eq!(INTERRUPTS.load(Ordering::Relaxed), interrupts + 1);
     assert_eq!(WAIT_SPANS.load(Ordering::Relaxed), 1);
     let stopped_charge = settle(execution, owner, stopped);
@@ -435,7 +434,7 @@ fn shared_deadline(
     // The same owner must also accept a native Sign IRQ while no Charge
     // is active, not require a fictitious running Unit.
     let idle_waiter = unsafe { execution.create_funded(owner, wait_for_sign, span) }.unwrap();
-    let idle_deadline = source.read().unwrap() + hertz / 10;
+    let idle_deadline = clock.sample().unwrap().count() + hertz / 10;
     WAIT_AT.store(idle_deadline, Ordering::Relaxed);
     let idle_admission = execution.submit(idle_waiter).unwrap();
     let idle_parked = execution.enter_funded(owner, sign).unwrap().unwrap();
@@ -480,10 +479,10 @@ fn receive_idle(until: u64) {
 }
 
 fn wait_for_sign(current: &mut Current) -> u64 {
-    let source = setup::counter();
-    let hertz = source.clock().frequency().get();
+    let clock = setup::counter().clock();
+    let hertz = clock.frequency().get();
     let deadline = WAIT_AT.load(Ordering::Relaxed);
-    let now = source.read().unwrap();
+    let now = clock.sample().unwrap().count();
     assert!(now < deadline);
     let original = unsafe {
         budget_work(
@@ -499,9 +498,9 @@ fn wait_for_sign(current: &mut Current) -> u64 {
     // access. Its masked Arm and departure are included in STOP.
     // A reached deadline completes in this original Occupancy, without
     // publishing a Tock or consuming another Charge.
-    unsafe { current.wait_until(sign, source.deadline(now)) }.unwrap();
-    unsafe { current.wait_until(sign, source.deadline(deadline)) }.unwrap();
-    let now = source.read().unwrap();
+    unsafe { current.wait_until(sign, clock.deadline(now)) }.unwrap();
+    unsafe { current.wait_until(sign, clock.deadline(deadline)) }.unwrap();
+    let now = clock.sample().unwrap().count();
     assert!(now >= deadline);
     unsafe {
         budget_work(
@@ -514,9 +513,9 @@ fn wait_for_sign(current: &mut Current) -> u64 {
 }
 
 fn shared_work(_: &mut Current) -> u64 {
-    let source = setup::counter();
-    let now = source.read().unwrap();
-    let hertz = source.clock().frequency().get();
+    let clock = setup::counter().clock();
+    let now = clock.sample().unwrap().count();
+    let hertz = clock.frequency().get();
     SHARED_COMPARISON.store(comparison(), Ordering::Relaxed);
     unsafe {
         budget_work(
@@ -529,14 +528,14 @@ fn shared_work(_: &mut Current) -> u64 {
 }
 
 fn settle(execution: &Execution, owner: &Fund<'_>, occupancy: Occupancy) -> ChargeSettlement {
-    let source = setup::counter();
-    let limit = source.read().unwrap() + source.clock().frequency().get() / 10;
+    let clock = setup::counter().clock();
+    let limit = clock.sample().unwrap().count() + clock.frequency().get() / 10;
     loop {
         match execution.vacate_funded(owner, occupancy) {
             Err(FundError::Timer(Failure::Busy)) => {
                 assert_eq!(execution.pending_leave(), Ok(Some(occupancy)));
                 assert!(
-                    source.read().unwrap() < limit,
+                    clock.sample().unwrap().count() < limit,
                     "native timer failed to drain"
                 );
                 spin_loop();
@@ -567,13 +566,13 @@ fn timer_interrupt(_: &(), capture: Interrupt<'_>) {
 
 fn work(_: &mut Current) -> u64 {
     assert_eq!(ENTRIES.fetch_add(1, Ordering::Relaxed), 0);
-    let counter = setup::counter();
-    let entry = counter.read().unwrap();
+    let clock = setup::counter().clock();
+    let entry = clock.sample().unwrap().count();
     let comparator = comparison();
     assert_ne!(comparator, u64::MAX);
     FIRST_ENTRY.store(entry, Ordering::Relaxed);
     FIRST_COMPARISON.store(comparator, Ordering::Relaxed);
-    let hertz = counter.clock().frequency().get();
+    let hertz = clock.frequency().get();
     let value = unsafe {
         budget_work(
             MAY_FINISH.as_ptr(),

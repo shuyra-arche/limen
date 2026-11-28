@@ -46,6 +46,9 @@ reject interrupt-forge E0624
 reject interrupt-escape E0521
 reject register-scope E0603
 reject clock-bind-scope E0624
+reject sample-forge E0624
+reject deadline-issue-scope E0624
+reject deadline-count-scope E0624
 if [[ $target == riscv64gc-unknown-none-elf ]]; then
     reject timer-receipt-send E0277
     reject timer-receipt-sync E0277

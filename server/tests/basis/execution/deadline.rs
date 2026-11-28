@@ -61,21 +61,21 @@ fn schedule(
         complete,
     }: Prepared,
 ) -> ! {
-    let counter = counter();
-    let sign = unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(counter.clock())) };
+    let clock = counter().clock();
+    let sign = unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(clock)) };
     reception::install();
 
     let execution = execution();
     execution.attach().expect("actual Room participation");
-    let mut software = unsafe { Receiver::admit(counter.clock().processor()) }.unwrap();
+    let mut software = unsafe { Receiver::admit(clock.processor()) }.unwrap();
     software.open().unwrap();
     assert_eq!(software.pending(), Ok(false));
     assert_eq!(execution.enter(), Err(Error::Unsupported));
     // The timer-only Hook covers no software IRQ, and no software notification
     // was issued while this line was open with global IRQ delivery masked.
     unsafe { software.shut() }.unwrap();
-    let hertz = u64::from(counter.hertz());
-    let later = counter.read().unwrap() + 2 * hertz;
+    let hertz = clock.frequency().get();
+    let later = clock.sample().unwrap().count() + 2 * hertz;
     LATE.store(later, Relaxed);
     let late = park(execution, wait_late);
     execution.vacate(late.leave).expect("late machine leave");
@@ -86,7 +86,7 @@ fn schedule(
     );
     check_comparison(&timer, Some(later), direct);
 
-    let earlier = counter.read().unwrap() + hertz / 4;
+    let earlier = clock.sample().unwrap().count() + hertz / 4;
     assert!(earlier < later);
     EARLY.store(earlier, Relaxed);
     let early = park(execution, wait_early);
@@ -137,7 +137,7 @@ fn schedule(
 }
 
 fn service(execution: &Execution, sign: &Sign<'_, 2>, timer: &mut Timer<'_>) -> DeadlineProgress {
-    let limit = timer.counter().unwrap() + u64::from(counter().hertz());
+    let limit = timer.counter().unwrap() + counter().clock().frequency().get();
     loop {
         let progress = service_once(execution, sign, timer);
         if progress != DeadlineProgress::Recheck {
@@ -205,16 +205,16 @@ fn wait_late(current: &mut Current) -> u64 {
 }
 
 fn wait(current: &mut Current, count: u64, value: u64) -> u64 {
-    let counter = counter();
+    let clock = counter().clock();
     let sign = unsafe { (&*(&raw const SIGN)).assume_init_ref() };
-    assert_eq!(current.processor() as u64, counter.hart());
-    assert!(counter.read().unwrap() < count);
+    assert_eq!(current.processor(), clock.processor());
+    assert!(clock.sample().unwrap().count() < count);
     let original = black_box(value);
     let address = core::ptr::from_ref(black_box(&original)).addr();
     // The resident dispatcher services this exact Sign on a native timer
     // whose typed reception stays installed across both continuations.
-    unsafe { current.wait_until(sign, counter.deadline(count)) }.expect("real deadline wait");
-    assert!(counter.read().unwrap() >= count);
+    unsafe { current.wait_until(sign, clock.deadline(count)) }.expect("real deadline wait");
+    assert!(clock.sample().unwrap().count() >= count);
     assert_eq!(core::ptr::from_ref(black_box(&original)).addr(), address);
     black_box(original)
 }

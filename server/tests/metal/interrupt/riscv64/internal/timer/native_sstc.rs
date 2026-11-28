@@ -29,10 +29,11 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Reception) {
     let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
     let timebase = RiscvTimebase::describe(cpus).unwrap().unwrap();
     let counter = unsafe { Counter::admit(timebase, hart) }.unwrap();
-    clock::observe(counter.clock());
+    let source = counter.clock();
+    clock::observe(source);
     let mut timer = unsafe { Timer::admit_sstc(&cpu, isa, &counter, local) }.unwrap();
     assert!(matches!(timer.state(), State::Inherited(Some(_))));
-    let limit = counter.read().unwrap() + u64::from(counter.hertz());
+    let limit = source.sample().unwrap().count() + source.frequency().get();
     loop {
         let result = if timer.pending_effect().unwrap() == Some(TimerEffect::Clearing) {
             timer.confirm_effect()
@@ -40,25 +41,25 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Reception) {
             unsafe { timer.clear() }
         };
         match result {
-            Err(Failure::Busy) if counter.read().unwrap() < limit => continue,
+            Err(Failure::Busy) if source.sample().unwrap().count() < limit => continue,
             result => result.unwrap(),
         }
         break;
     }
     reception::install();
-    assert_eq!(timer.arm_at(counter.deadline(0)), Err(Failure::Range));
+    assert_eq!(timer.arm_at(source.deadline(0)), Err(Failure::Range));
     for _ in 0..2 {
-        let now = counter.read().unwrap();
-        let limit = now + u64::from(counter.hertz()) * 2;
-        consumer::arm(counter.clock(), &mut timer, Duration::from_secs(2));
+        let now = source.sample().unwrap().count();
+        let limit = now + source.frequency().get() * 2;
+        consumer::arm(source, &mut timer, Duration::from_secs(2));
         assert_eq!(timer.due(), Ok(false));
-        consumer::advance(counter.clock(), &mut timer, Duration::from_millis(50));
+        consumer::advance(source, &mut timer, Duration::from_millis(50));
         reception::receive(&mut timer, limit);
         assert_eq!(timer.pending_effect(), Ok(Some(TimerEffect::Clearing)));
-        assert_eq!(timer.arm_at(counter.deadline(limit)), Err(Failure::Busy));
+        assert_eq!(timer.arm_at(source.deadline(limit)), Err(Failure::Busy));
         loop {
             match unsafe { consumer::stop(&mut timer) } {
-                Err(Failure::Busy) if counter.read().unwrap() < limit => continue,
+                Err(Failure::Busy) if source.sample().unwrap().count() < limit => continue,
                 result => result.unwrap(),
             }
             break;

@@ -195,7 +195,7 @@ pub fn check(boot: Boot<'_>) {
     let peer = (0..2).find(|hart| *hart != source).unwrap();
     let timebase = RiscvTimebase::describe(cpus).unwrap().unwrap();
     let counter = unsafe { Counter::admit(timebase, source as u64) }.unwrap();
-    let hertz = counter.hertz() as usize;
+    let hertz = counter.clock().frequency().get() as usize;
     let sbi = boot.sbi_services();
     let harts = sbi.hart_state_management().unwrap().unwrap();
     let ipi = sbi.ipi().unwrap().unwrap();

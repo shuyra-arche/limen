@@ -137,10 +137,11 @@ fn prepare(initial: &'static Initial) -> ! {
 }
 
 pub(super) fn clear_inherited(counter: &Counter<'_>, timer: &mut Timer<'_>) {
-    let limit = counter.read().unwrap() + u64::from(counter.hertz());
+    let clock = counter.clock();
+    let limit = clock.sample().unwrap().count() + clock.frequency().get();
     let mut cleared = unsafe { timer.clear() };
     while cleared == Err(Failure::Busy) {
-        assert!(counter.read().unwrap() < limit);
+        assert!(clock.sample().unwrap().count() < limit);
         assert_eq!(timer.pending_effect(), Ok(Some(TimerEffect::Clearing)));
         cleared = timer.confirm_effect();
     }

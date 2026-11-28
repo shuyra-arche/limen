@@ -73,7 +73,11 @@ impl Clock {
         Sample::reported(&self.counter, try_current_processor()?)
     }
 
-    pub(crate) fn deadline(&self, count: u64) -> Deadline<'_> {
+    /// Request an absolute native comparison in this admitted clock domain.
+    /// This raw target is not an observation, an expiry or a stop receipt.
+    /// The original Timer still validates the target and its live obligations.
+    /// Ordinary elapsed-time requests use Sample::after instead.
+    pub fn deadline(&self, count: u64) -> Deadline<'_> {
         Deadline::issued(&self.counter, count)
     }
 
@@ -114,7 +118,8 @@ impl<'clock> Sample<'clock> {
         })
     }
 
-    pub(crate) fn count(self) -> u64 {
+    /// The actual native count of this observation, not calibrated time.
+    pub fn count(self) -> u64 {
         self.count
     }
 

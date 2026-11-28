@@ -5,7 +5,7 @@ use core::{convert::Infallible, num::NonZeroU64};
 use crate::metal::{platform::description::devicetree::NodeId, processor::treaty::ProcessorId};
 
 use super::{
-    super::treaty::{Clock, Deadline, counter::Register},
+    super::treaty::{Clock, counter::Register},
     description::RiscvTimebase,
 };
 
@@ -36,23 +36,6 @@ impl<'a> Counter<'a> {
 
     pub fn source(&self) -> NodeId<'a> {
         self.source
-    }
-
-    pub fn hart(&self) -> u64 {
-        self.clock.processor() as u64
-    }
-
-    pub fn hertz(&self) -> u32 {
-        // This source is admitted only from the original u32 timebase rate.
-        u32::try_from(self.clock.frequency().get()).expect("RISC-V timebase rate")
-    }
-
-    pub fn deadline(&self, count: u64) -> Deadline<'_> {
-        self.clock.deadline(count)
-    }
-
-    pub fn read(&self) -> Option<u64> {
-        self.clock.sample().map(|sample| sample.count())
     }
 }
 

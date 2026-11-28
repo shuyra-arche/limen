@@ -58,10 +58,11 @@ fn timer_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) {
         Err(timer::Failure::Scope)
     ));
     let mut timer = unsafe { Timer::admit_sbi(&counter, service, local) }.unwrap();
+    let clock = counter.clock();
     assert_eq!(timer.state(), State::Inherited(None));
-    assert_eq!(timer.arm_at(counter.deadline(1)), Err(timer::Failure::Busy));
+    assert_eq!(timer.arm_at(clock.deadline(1)), Err(timer::Failure::Busy));
     assert_eq!(
-        unsafe { timer.rearm(counter.deadline(1)) },
+        unsafe { timer.rearm(clock.deadline(1)) },
         Err(timer::Failure::Busy)
     );
     assert_eq!(timer.due(), Err(timer::Failure::Busy));
@@ -69,23 +70,23 @@ fn timer_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) {
     unsafe { timer.clear() }.unwrap();
     assert_eq!(timer.state(), State::Idle);
     assert!(!timer.pending().unwrap());
-    let hertz = u64::from(timebase.hertz());
+    let hertz = clock.frequency().get();
     let now = timer.counter().unwrap();
     let separate = unsafe { Counter::admit(timebase, boot.processor() as u64) }.unwrap();
     assert_eq!(
-        timer.arm_at(separate.deadline(now + hertz)),
+        timer.arm_at(separate.clock().deadline(now + hertz)),
         Err(timer::Failure::Scope)
     );
     assert_eq!(
-        timer.arm_at(counter.deadline(now)),
+        timer.arm_at(clock.deadline(now)),
         Err(timer::Failure::Range)
     );
     assert_eq!(
-        timer.arm_at(counter.deadline(u64::MAX)),
+        timer.arm_at(clock.deadline(u64::MAX)),
         Err(timer::Failure::Range)
     );
     assert_eq!(
-        unsafe { timer.rearm(counter.deadline(now + hertz)) },
+        unsafe { timer.rearm(clock.deadline(now + hertz)) },
         Err(timer::Failure::Busy)
     );
     assert_eq!(timer.state(), State::Idle);
@@ -95,25 +96,25 @@ fn timer_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) {
         let limit = now.checked_add(hertz).unwrap();
         if round == 0 {
             let later = limit.checked_add(hertz).unwrap();
-            timer.arm_at(counter.deadline(later)).unwrap();
+            timer.arm_at(clock.deadline(later)).unwrap();
             assert_eq!(timer.state(), State::Armed(later));
             assert!(!timer.due().unwrap());
             assert!(matches!(
-                timer.arm_at(counter.deadline(target)),
+                timer.arm_at(clock.deadline(target)),
                 Err(timer::Failure::Busy)
             ));
             assert_eq!(
-                unsafe { timer.rearm(counter.deadline(now)) },
+                unsafe { timer.rearm(clock.deadline(now)) },
                 Err(timer::Failure::Range)
             );
             assert_eq!(timer.state(), State::Armed(later));
         }
         if round == 0 {
-            timer.advance_deadline(counter.deadline(target)).unwrap();
+            timer.advance_deadline(clock.deadline(target)).unwrap();
         } else {
             // The received first obligation is settled. The native replacement
             // also clears its pending bit without an intervening clear.
-            unsafe { timer.rearm(counter.deadline(target)) }.unwrap();
+            unsafe { timer.rearm(clock.deadline(target)) }.unwrap();
         }
         assert!(timer.pending_effect().unwrap().is_none());
         assert_eq!(timer.state(), State::Armed(target));
@@ -133,7 +134,7 @@ fn timer_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) {
     timer_reception::install();
     let now = timer.counter().unwrap();
     let target = now + hertz / 20;
-    timer.arm_at(counter.deadline(target)).unwrap();
+    timer.arm_at(clock.deadline(target)).unwrap();
     timer_reception::receive(&mut timer, now + hertz);
     assert_eq!(timer.pending_effect(), Ok(Some(TimerEffect::Clearing)));
     assert_eq!(unsafe { timer.stop_due() }, Ok(()));
@@ -188,6 +189,7 @@ fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) 
     // The single-Hart QEMU board, initial bare mapping, quiet device and
     // supervisor domain delegated by OpenSBI establish this test's ownership.
     let counter = unsafe { Counter::admit(timebase, boot.processor() as u64) }.unwrap();
+    let clock = counter.clock();
     let mut mapping = unsafe { DeviceWindow::admit(domain_description.registers(), base) }.unwrap();
     assert_eq!(mapping.physical(), domain_description.registers());
     assert!(mapping.supports_u32(0));
@@ -279,10 +281,11 @@ fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) 
         // software pending injection and no SBI console calls in this window.
         uart_write(&mut serial, 1, 2);
         uart_write(&mut serial, 0, b' ');
-        let limit = counter
-            .read()
+        let limit = clock
+            .sample()
             .unwrap()
-            .checked_add(u64::from(counter.hertz()) * 2)
+            .count()
+            .checked_add(clock.frequency().get() * 2)
             .unwrap();
         assert_eq!(
             unsafe { receive(limit) },
