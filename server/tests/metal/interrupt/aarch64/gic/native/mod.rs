@@ -2,7 +2,8 @@ use kernel::entry::boot;
 use uefi_fixture as fixture;
 
 use kernel::metal::{
-    chrono::aarch64::description::GenericCounter, interrupt::aarch64::gic::GicV3,
+    chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
+    interrupt::aarch64::gic::GicV3,
     processor::treaty::ProcessorId,
 };
 
@@ -17,10 +18,10 @@ pub fn check(mut boot: boot::Boot<'_>) {
     fixture::check_handoff(&boot, None);
     occupied::admit(&mut boot);
     let tree = boot.device_tree_description().unwrap();
-    let description = GenericCounter::read(&tree).unwrap().unwrap();
-    assert!(unsafe { description.bind(boot.processor() ^ 1) }.is_err());
-    let local = unsafe { description.bind(boot.processor()) }.unwrap();
-    let distinct = unsafe { description.bind(boot.processor()) }.unwrap();
+    let description = GenericCounter::describe(&tree).unwrap().unwrap();
+    assert!(unsafe { VirtualCounter::admit(description, boot.processor() ^ 1) }.is_err());
+    let local = unsafe { VirtualCounter::admit(description, boot.processor()) }.unwrap();
+    let distinct = unsafe { VirtualCounter::admit(description, boot.processor()) }.unwrap();
     let processor = ProcessorId::new(boot.processor());
     assert_eq!(local.clock().processor(), processor.get());
     assert!(

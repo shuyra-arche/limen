@@ -3,6 +3,9 @@
 mod clock;
 pub use clock::{Clock, Deadline, Sample};
 
+#[cfg(any(limen_target, test))]
+pub(in crate::metal::chrono) mod counter;
+
 #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
 mod meter;
 #[cfg(all(limen_cooperative, target_arch = "riscv64"))]

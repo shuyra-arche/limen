@@ -85,3 +85,6 @@ mod capture;
 #[cfg(target_arch = "riscv64")]
 #[path = "../interrupt/riscv64/internal/timer/contracts.rs"]
 mod timer_receipt;
+
+#[path = "../chrono/contracts.rs"]
+mod chrono;

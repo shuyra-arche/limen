@@ -28,7 +28,7 @@ use core::{
     time::Duration,
 };
 use kernel::metal::{
-    chrono::aarch64::description::GenericCounter,
+    chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
     interrupt::aarch64::{
         gic::{
             GicV3,
@@ -503,15 +503,15 @@ fn check_virtual_timer(
     major: usize,
     mut frame: Frame<'static>,
 ) -> Frame<'static> {
-    let counter = GenericCounter::read(tree).unwrap().expect("virt counter");
+    let counter = GenericCounter::describe(tree).unwrap().expect("virt counter");
     let bindings = PrivateInterrupts::read(tree, counter.source(), domain).unwrap();
     let timer = GenericTimer::describe(tree, &bindings).unwrap();
     let role = timer.virtual_interrupt();
     let mut ppi = unsafe { frame.reserve_ppi(&bindings, role, 0x10) }.unwrap();
     let mut receiver = unsafe { CpuInterface::admit(frame) }
         .unwrap_or_else(|(_, reason)| panic!("timer PPI CPU Interface: {reason:?}"));
-    let distinct_counter = unsafe { counter.bind(major) }.unwrap();
-    let counter = unsafe { counter.bind(major) }.unwrap();
+    let distinct_counter = unsafe { VirtualCounter::admit(counter, major) }.unwrap();
+    let counter = unsafe { VirtualCounter::admit(counter, major) }.unwrap();
     let clock = counter.clock();
     let mut captured = false;
     for delay in [Duration::from_secs(5), Duration::from_millis(10)] {

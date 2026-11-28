@@ -10,6 +10,10 @@ use super::super::counter::{
     Counter,
     rate::{Rounding::Floor, duration, later_count},
 };
+#[cfg(limen_target)]
+use super::counter::BindError;
+#[cfg(any(limen_target, test))]
+use super::counter::Register;
 
 /// One admitted local counter with a checked fixed conversion rate.
 #[must_use]
@@ -30,14 +34,23 @@ impl Clock {
 
 #[cfg(limen_target)]
 impl Clock {
-    pub(in crate::metal::chrono) fn bind(
+    /// Bind the original native source and its checked nominal rate.
+    ///
+    /// # Safety
+    /// The source's hardware access, identity, rate and continuity conditions
+    /// hold on this processor and remain valid for every later observation.
+    pub(in crate::metal::chrono) unsafe fn bind<R: Register>(
         processor: ProcessorId,
-        frequency: core::num::NonZeroU64,
-        read: fn() -> u64,
-    ) -> Option<Self> {
-        (try_current_processor() == Some(processor)).then_some(Self {
-            counter: Counter::new(processor, frequency, read),
-        })
+        source: &R,
+    ) -> Result<Self, BindError<R::Failure>> {
+        if try_current_processor() != Some(processor) {
+            return Err(BindError::Context);
+        }
+        let counter = unsafe { Counter::register(processor, source) }.map_err(BindError::Source)?;
+        if try_current_processor() != Some(processor) {
+            return Err(BindError::Context);
+        }
+        Ok(Self { counter })
     }
 
     pub(in crate::metal::chrono) fn bind_mapped(

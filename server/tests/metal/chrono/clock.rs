@@ -1,5 +1,30 @@
-use super::{Counter, Floor, ProcessorId, Sample, duration, later_count};
-use core::{num::NonZeroU64, time::Duration};
+use super::{Counter, Floor, ProcessorId, Register, Sample, duration, later_count};
+use core::{
+    num::NonZeroU64,
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
+    time::Duration,
+};
+
+static COUNT: AtomicU64 = AtomicU64::new(10);
+
+struct Source<const KIND: u8>(Option<NonZeroU64>);
+
+// A controlled real test backend for the production register admission.
+unsafe impl<const KIND: u8> Register for Source<KIND> {
+    type Failure = ();
+
+    unsafe fn frequency(&self) -> Result<NonZeroU64, Self::Failure> {
+        self.0.ok_or(())
+    }
+
+    unsafe fn read() -> u64 {
+        match KIND {
+            0 => COUNT.load(Relaxed),
+            1 => 12,
+            _ => panic!("unadmitted or foreign processor must not be sampled"),
+        }
+    }
+}
 
 #[test]
 fn conversion_floors_subnanosecond_samples_and_preserves_long_intervals() {
@@ -34,14 +59,11 @@ fn deadline_conversion_rounds_up_and_refuses_empty_or_wrapping_targets() {
 fn samples_and_deadlines_keep_their_exact_clock_domain() {
     let processor = ProcessorId::new(1);
     let hertz = NonZeroU64::new(1_000).unwrap();
-    use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
-
-    static COUNT: AtomicU64 = AtomicU64::new(10);
-    let clock = Counter::new(processor, hertz, || COUNT.load(Relaxed));
-    let other = Counter::new(processor, hertz, || 12);
-    let foreign = Counter::new(processor, hertz, || {
-        panic!("foreign processor must not be sampled")
-    });
+    COUNT.store(10, Relaxed);
+    let clock = unsafe { Counter::register(processor, &Source::<0>(Some(hertz))) }.unwrap();
+    let other = unsafe { Counter::register(processor, &Source::<1>(Some(hertz))) }.unwrap();
+    let foreign = unsafe { Counter::register(processor, &Source::<2>(Some(hertz))) }.unwrap();
+    assert!(unsafe { Counter::register(processor, &Source::<2>(None)) }.is_err());
     assert_eq!(clock.processor(), processor);
     assert_eq!(clock.frequency(), hertz);
     assert!(Sample::reported(&foreign, ProcessorId::new(2)).is_none());

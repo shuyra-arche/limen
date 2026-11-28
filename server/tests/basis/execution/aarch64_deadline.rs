@@ -101,10 +101,10 @@ fn schedule(initial: &'static Initial) -> ! {
 
     let tree = &initial.tree;
     let controller = GicV3::read(tree).unwrap().expect("physical GIC");
-    let description = GenericCounter::read(tree)
+    let description = GenericCounter::describe(tree)
         .unwrap()
         .expect("virtual counter");
-    let counter = unsafe { description.bind(initial.processor) }.unwrap();
+    let counter = unsafe { VirtualCounter::admit(description, initial.processor) }.unwrap();
     let counter = unsafe { (&mut *(&raw mut COUNTER)).write(counter) };
     let bindings = PrivateInterrupts::read(tree, counter.source(), controller).unwrap();
     let description = GenericTimer::describe(tree, &bindings).unwrap();

@@ -6,6 +6,9 @@ use core::{marker::PhantomData, num::NonZeroU64};
 use crate::metal::memory::access::treaty::device::DeviceWindow;
 use crate::metal::processor::treaty::ProcessorId;
 
+#[cfg(any(limen_target, test))]
+use super::treaty::counter::Register;
+
 pub(super) mod rate;
 
 #[cfg_attr(
@@ -27,7 +30,7 @@ pub(super) struct Counter {
     expect(dead_code, reason = "only native or controlled counter observations")
 )]
 enum Read {
-    Register(fn() -> u64),
+    Register(unsafe fn() -> u64),
     #[cfg(limen_target)]
     Mapped {
         window: DeviceWindow<'static>,
@@ -43,17 +46,24 @@ enum Read {
     )
 )]
 impl Counter {
-    pub(super) const fn new(
+    /// Bind the actual native register operation after its source admission.
+    /// The source description need not be retained by the read operation.
+    ///
+    /// # Safety
+    /// The caller verifies the executing processor and every condition of
+    /// Register for the entire lifetime of the resulting counter.
+    #[cfg(any(limen_target, test))]
+    pub(super) unsafe fn register<R: Register>(
         processor: ProcessorId,
-        frequency: NonZeroU64,
-        read: fn() -> u64,
-    ) -> Self {
-        Self {
+        source: &R,
+    ) -> Result<Self, R::Failure> {
+        let frequency = unsafe { source.frequency() }?;
+        Ok(Self {
             processor,
             frequency,
-            read: Read::Register(read),
+            read: Read::Register(R::read),
             same_processor: PhantomData,
-        }
+        })
     }
 
     #[cfg(limen_target)]
@@ -84,7 +94,8 @@ impl Counter {
             return None;
         }
         match &self.read {
-            Read::Register(read) => Some(read()),
+            // The admitted source keeps the original native read valid.
+            Read::Register(read) => Some(unsafe { read() }),
             #[cfg(limen_target)]
             Read::Mapped { window, observe } => observe(window),
         }

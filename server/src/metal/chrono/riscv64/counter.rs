@@ -1,9 +1,11 @@
 //! Native time-register access on the original Hart.
 
-use crate::metal::platform::description::devicetree::NodeId;
+use core::{convert::Infallible, num::NonZeroU64};
+
+use crate::metal::{platform::description::devicetree::NodeId, processor::treaty::ProcessorId};
 
 use super::{
-    super::treaty::{Clock, Deadline},
+    super::treaty::{Clock, Deadline, counter::Register},
     description::RiscvTimebase,
 };
 
@@ -20,12 +22,9 @@ impl<'a> Counter<'a> {
     /// establishes its relationship to the described source. These conditions
     /// must remain valid throughout this use.
     pub unsafe fn admit(timebase: RiscvTimebase<'a>, hart: u64) -> Option<Self> {
-        let hart = crate::metal::processor::treaty::try_current_processor()
-            .filter(|local| local.get() as u64 == hart)?;
-        Some(Self {
-            timebase,
-            clock: Clock::bind(hart, timebase.hertz.into(), read_native)?,
-        })
+        let processor = ProcessorId::new(usize::try_from(hart).ok()?);
+        let clock = unsafe { Clock::bind(processor, &timebase) }.ok()?;
+        Some(Self { timebase, clock })
     }
 
     pub fn clock(&self) -> &Clock {
@@ -53,8 +52,18 @@ impl<'a> Counter<'a> {
     }
 }
 
-fn read_native() -> u64 {
-    let count;
-    unsafe { core::arch::asm!("rdtime {}", out(reg) count, options(nostack, nomem)) };
-    count
+// The original CPU-scope description establishes the nominal timebase rate;
+// native access and the matching source are requirements of admission.
+unsafe impl Register for RiscvTimebase<'_> {
+    type Failure = Infallible;
+
+    unsafe fn frequency(&self) -> Result<NonZeroU64, Self::Failure> {
+        Ok(self.hertz.into())
+    }
+
+    unsafe fn read() -> u64 {
+        let count;
+        unsafe { core::arch::asm!("rdtime {}", out(reg) count, options(nostack, nomem)) };
+        count
+    }
 }

@@ -145,7 +145,7 @@ fn timer_with_properties(
 fn timer_description_resolves_its_actual_interrupt_domain() {
     let bytes = timer(11);
     let tree = DeviceTree::new(&bytes).unwrap();
-    let counter = GenericCounter::read(&tree).unwrap().unwrap();
+    let counter = GenericCounter::describe(&tree).unwrap().unwrap();
     let interrupts = PrivateInterrupts::read(
         &tree,
         counter.source(),
@@ -170,7 +170,7 @@ fn invalid_ppi_does_not_invalidate_counter_description() {
     for (ppi, error) in [(16, Error::Range), (13, Error::Conflict)] {
         let bytes = timer(ppi);
         let tree = DeviceTree::new(&bytes).unwrap();
-        let counter = GenericCounter::read(&tree).unwrap().unwrap();
+        let counter = GenericCounter::describe(&tree).unwrap().unwrap();
         assert_eq!(counter.described_frequency().unwrap().get(), 62_500_000);
         assert_eq!(
             PrivateInterrupts::read(
@@ -188,7 +188,7 @@ fn invalid_ppi_does_not_invalidate_counter_description() {
 fn timer_roles_select_only_from_the_checked_interrupt_list() {
     let bytes = timer_with(&[7, 1, 14, 4, 7, 1, 11, 1], Some(b"phys\0virt\0"), true);
     let tree = DeviceTree::new(&bytes).unwrap();
-    let counter = GenericCounter::read(&tree).unwrap().unwrap();
+    let counter = GenericCounter::describe(&tree).unwrap().unwrap();
     let interrupts = PrivateInterrupts::read(
         &tree,
         counter.source(),
@@ -217,7 +217,7 @@ fn timer_roles_select_only_from_the_checked_interrupt_list() {
 
     let bytes = timer_with(&[1, 14, 4, 1, 11, 4], None, false);
     let tree = DeviceTree::new(&bytes).unwrap();
-    let counter = GenericCounter::read(&tree).unwrap().unwrap();
+    let counter = GenericCounter::describe(&tree).unwrap().unwrap();
     let interrupts = PrivateInterrupts::read(
         &tree,
         counter.source(),
@@ -235,7 +235,7 @@ fn timer_roles_select_only_from_the_checked_interrupt_list() {
         false,
     );
     let tree = DeviceTree::new(&bytes).unwrap();
-    let counter = GenericCounter::read(&tree).unwrap().unwrap();
+    let counter = GenericCounter::describe(&tree).unwrap().unwrap();
     let interrupts = PrivateInterrupts::read(
         &tree,
         counter.source(),
@@ -249,7 +249,7 @@ fn timer_roles_select_only_from_the_checked_interrupt_list() {
 
     let bytes = timer_with(&[7, 1, 14, 4, 8, 1, 11, 4], Some(b"phys\0virt\0"), true);
     let tree = DeviceTree::new(&bytes).unwrap();
-    let counter = GenericCounter::read(&tree).unwrap().unwrap();
+    let counter = GenericCounter::describe(&tree).unwrap().unwrap();
     assert_eq!(
         PrivateInterrupts::read(
             &tree,
@@ -266,7 +266,7 @@ fn counter_and_timer_validate_only_their_own_facts() {
     let specifiers = [1, 13, 4, 1, 14, 4, 1, 11, 4];
     let bytes = timer_with_properties(&specifiers, None, false, 62_500_000, b"invalid");
     let tree = DeviceTree::new(&bytes).unwrap();
-    let counter = GenericCounter::read(&tree).unwrap().unwrap();
+    let counter = GenericCounter::describe(&tree).unwrap().unwrap();
     let interrupts = PrivateInterrupts::read(
         &tree,
         counter.source(),
@@ -280,7 +280,7 @@ fn counter_and_timer_validate_only_their_own_facts() {
 
     let bytes = timer_with_properties(&specifiers, None, false, 0, b"");
     let tree = DeviceTree::new(&bytes).unwrap();
-    assert_eq!(GenericCounter::read(&tree).err(), Some(Error::Range));
+    assert_eq!(GenericCounter::describe(&tree).err(), Some(Error::Range));
     let source = tree.find_path(b"/timer").unwrap().unwrap().id();
     let interrupts =
         PrivateInterrupts::read(&tree, source, GicV3::read(&tree).unwrap().unwrap()).unwrap();

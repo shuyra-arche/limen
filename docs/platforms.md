@@ -126,9 +126,14 @@ The native counter backends in `metal/chrono/{riscv64,aarch64,x86_64}/`
 separate the portable description and frequency interpretation
 (`description.rs`) from actual counter admission and reading
 (`counter.rs`). They retain their real RISC-V time, Arm virtual counter
-and x86 TSC qualifications. All use the original common Clock and
-Counter implementation. Register reads and mapped reads are common access
-forms, independent of the selected ISA. The HPET device protocol lives in
+and x86 TSC qualifications. The Chrono-scoped Register treaty specifies
+native frequency admission and the actual register read. Clock binds that
+operation only after checking the current processor and checking the source
+rate; RISC-V/Arm use the original description, while x86 probes actual CPUID
+facts. The common Counter retains the admitted operation and rate, not an
+arbitrary caller-supplied safe read function. The contract does not prove
+cross-processor continuity or worst-case timing. Register reads and mapped
+reads are common access forms, independent of the selected ISA. The HPET device protocol lives in
 `metal/chrono/hpet/`, with its original mapping, configuration and effect
 ownership. Its admission requires a matching ACPI description and actual
 ordered, exclusive device access; compilation on another ISA does not establish
