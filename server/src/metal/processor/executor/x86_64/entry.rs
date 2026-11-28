@@ -5,9 +5,9 @@ use crate::metal::processor::{
 };
 use core::arch::asm;
 
-pub(super) use native::boot_identity as identity;
+pub(in crate::metal::processor::executor) use native::boot_identity as identity;
 
-pub(super) fn verify() -> Option<local::Entry> {
+pub(in crate::metal::processor::executor) fn verify() -> Option<local::Entry> {
     let (flags, cr0): (usize, usize);
     unsafe {
         asm!("pushfq", "pop {}", "mov {}, cr0", out(reg) flags, out(reg) cr0);

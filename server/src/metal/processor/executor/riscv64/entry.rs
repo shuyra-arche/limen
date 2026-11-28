@@ -26,7 +26,7 @@ macro_rules! establish_supervisor {
 
 pub(in crate::metal) use establish_supervisor;
 
-pub(super) fn verify() -> Option<local::Entry> {
+pub(in crate::metal::processor::executor) fn verify() -> Option<local::Entry> {
     let status = native::status();
     if !status.masked()
         || !status.extensions_off()

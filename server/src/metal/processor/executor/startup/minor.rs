@@ -7,16 +7,15 @@ use core::{
 };
 
 use crate::metal::processor::{
-    executor::{
-        entry,
-        local::{
-            self, LocalStorage,
-            stack::{Stack, StackExtent},
-        },
+    executor::local::{
+        self, LocalStorage,
+        stack::{Stack, StackExtent},
     },
     treaty::can_switch,
 };
 use core::ops::Range;
+
+use super::entry;
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum StartError {
@@ -29,19 +28,13 @@ pub enum StartError {
 }
 
 #[cfg(target_arch = "aarch64")]
-mod aarch64;
-#[cfg(target_arch = "aarch64")]
-use self::aarch64 as native;
+use crate::metal::processor::executor::aarch64::minor as native;
 
 #[cfg(target_arch = "riscv64")]
-mod riscv64;
-#[cfg(target_arch = "riscv64")]
-use self::riscv64 as native;
+use crate::metal::processor::executor::riscv64::minor as native;
 
 #[cfg(target_arch = "x86_64")]
-mod x86_64;
-#[cfg(target_arch = "x86_64")]
-use self::x86_64 as native;
+use crate::metal::processor::executor::x86_64::minor as native;
 
 pub use native::Startup;
 
@@ -68,7 +61,7 @@ pub struct Minor {
     state: AtomicU32,
     launch: UnsafeCell<MaybeUninit<Launch>>,
     stack: StackExtent,
-    context: native::MinorContext,
+    pub(in crate::metal::processor::executor) context: native::MinorContext,
     local: local::Material,
 }
 

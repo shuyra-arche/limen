@@ -1,8 +1,10 @@
-use super::{self as launch, Minor, StartError};
 use crate::metal::platform::firmware::treaty::sbi::HartService;
 use crate::metal::processor::{
     execution::terminal::{riscv64::trap, trap as diagnostic},
-    executor::entry::riscv64::establish_supervisor,
+    executor::{
+        riscv64::entry::establish_supervisor,
+        startup::minor::{self as launch, Minor, StartError},
+    },
 };
 use core::arch::naked_asm;
 
@@ -11,12 +13,12 @@ pub enum Startup {
 }
 pub type DeliveryError = core::convert::Infallible;
 
-pub(super) struct MinorContext;
-pub(super) const fn minor_context() -> MinorContext {
+pub(in crate::metal::processor::executor) struct MinorContext;
+pub(in crate::metal::processor::executor) const fn minor_context() -> MinorContext {
     MinorContext
 }
 
-pub(super) unsafe fn wake_minor(
+pub(in crate::metal::processor::executor) unsafe fn wake_minor(
     slot: &Minor,
     hart: usize,
     Startup::Sbi(service): &mut Startup,

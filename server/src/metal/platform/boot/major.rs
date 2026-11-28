@@ -7,7 +7,7 @@ use crate::metal::{
     },
     processor::{
         execution::terminal::trap,
-        executor::entry,
+        executor::startup::entry,
         treaty::{ProcessorId, Terminal, can_switch},
     },
 };

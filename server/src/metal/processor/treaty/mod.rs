@@ -83,7 +83,7 @@ pub use super::execution::terminal::Console;
 #[cfg(limen_target)]
 pub use super::execution::terminal::Terminal;
 #[cfg(limen_target)]
-pub use super::executor::launch::{Minor, StartError, Startup};
+pub use super::executor::startup::minor::{Minor, StartError, Startup};
 
 #[cfg(limen_target)]
 pub use super::executor::local::{LocalStorage, stack::Stack};

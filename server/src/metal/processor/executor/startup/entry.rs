@@ -1,20 +1,14 @@
 //! Ordinary machine entry checks shared by major and minor CPU startup.
 
-use super::local::{self, Entry};
+use crate::metal::processor::executor::local::{self, Entry};
 use core::ops::Range;
 
 #[cfg(target_arch = "aarch64")]
-mod aarch64;
-#[cfg(target_arch = "aarch64")]
-use aarch64 as native;
+use crate::metal::processor::executor::aarch64::entry as native;
 #[cfg(target_arch = "riscv64")]
-pub(in crate::metal) mod riscv64;
-#[cfg(target_arch = "riscv64")]
-use riscv64 as native;
+use crate::metal::processor::executor::riscv64::entry as native;
 #[cfg(target_arch = "x86_64")]
-mod x86_64;
-#[cfg(target_arch = "x86_64")]
-use x86_64 as native;
+use crate::metal::processor::executor::x86_64::entry as native;
 
 /// Observe the current CPU while it is using its assigned ordinary stack.
 pub(in crate::metal) fn admit(stack: Range<usize>) -> Option<Entry> {

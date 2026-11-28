@@ -3,9 +3,9 @@ use crate::metal::processor::{
     executor::{aarch64::native, local},
 };
 
-pub(super) use native::boot_identity as identity;
+pub(in crate::metal::processor::executor) use native::boot_identity as identity;
 
-pub(super) fn verify() -> Option<local::Entry> {
+pub(in crate::metal::processor::executor) fn verify() -> Option<local::Entry> {
     if !native::masked_stack() {
         return None;
     }

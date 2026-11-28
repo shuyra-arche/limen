@@ -52,18 +52,18 @@ entry. Only then does it publish `Ready` and invoke the supplied entry.
 
 A definitive rejection releases the record for retry. An unconfirmed xAPIC
 delivery keeps the record, trampoline, GDT and mappings reserved because the
-minor can still enter. [Launch state and safety contract](../server/src/metal/processor/executor/launch/mod.rs)
+minor can still enter. [Launch state and safety contract](../server/src/metal/processor/executor/startup/minor.rs)
 
 ## Adding a backend
 
-Put major entry instructions in `metal/platform/boot/<arch>/major.rs` and the secondary launch instructions in `metal/processor/executor/launch/<arch>.rs`.
+Put major entry instructions in `metal/platform/boot/<arch>/major.rs` and the secondary launch instructions in `metal/processor/executor/<arch>/minor.rs`.
 Place each entry's instructions and operands in its Rust naked function.
 Refer to Rust-owned entries and storage with `sym`, sizes and offsets with
 `const`, and align the function when required by the CPU. Export a fixed name
 when an external consumer requires it, as the RV64 ELF linker does for `_start`.
 
-Boot admits the initial firmware handoff. Processor's shared Executor entry
-checks machine state for both startup paths. Processor owns the resident
+Boot admits the initial firmware handoff. Processor's shared Executor `startup/entry.rs` checks machine state for both
+startup paths using `<arch>/entry.rs`. Processor owns the resident
 secondary launch and the local execution environment. Execution Terminal
 owns the terminating exception vectors and emergency stack. The handoff
 carries the platform's terminal output and reset operations into Execution.

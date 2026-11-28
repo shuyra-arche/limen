@@ -1,7 +1,10 @@
 //! Legacy xAPIC startup. The loader reserves one executable SIPI page
 //! below 1 MiB. Its contents and the BSP's identity mappings stay resident.
-use super::{self as launch, Minor, StartError};
-use crate::metal::processor::executor::{local, x86_64::native::Descriptor};
+use crate::metal::processor::executor::{
+    local,
+    startup::minor::{self as launch, Minor, StartError},
+    x86_64::native::Descriptor,
+};
 use crate::metal::{
     interrupt::x86_64::internal::apic::{Failure, LocalApic},
     memory::mmu::x86_64::internal::context::Controls,
@@ -17,8 +20,8 @@ use limen_treaty::model::PhysicalAddress;
 
 pub type DeliveryError = isize;
 
-pub(super) struct MinorContext;
-pub(super) const fn minor_context() -> MinorContext {
+pub(in crate::metal::processor::executor) struct MinorContext;
+pub(in crate::metal::processor::executor) const fn minor_context() -> MinorContext {
     MinorContext
 }
 
@@ -55,7 +58,7 @@ fn failure(error: Failure) -> StartError {
     }
 }
 
-pub(super) unsafe fn wake_minor(
+pub(in crate::metal::processor::executor) unsafe fn wake_minor(
     slot: &Minor,
     processor: usize,
     method: &mut Startup,

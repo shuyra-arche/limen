@@ -1,6 +1,8 @@
 //! Non-secure EL1 minor startup for an identity-mapped image.
-use super::{self as launch, Minor, StartError};
-use crate::metal::processor::execution::terminal::aarch64::vectors;
+use crate::metal::processor::{
+    execution::terminal::aarch64::vectors,
+    executor::startup::minor::{self as launch, Minor, StartError},
+};
 use core::{
     arch::{asm, naked_asm},
     cell::UnsafeCell,
@@ -28,8 +30,8 @@ pub(crate) struct Registers {
 }
 pub type DeliveryError = core::convert::Infallible;
 
-pub(super) type MinorContext = UnsafeCell<Registers>;
-pub(super) const fn minor_context() -> MinorContext {
+pub(in crate::metal::processor::executor) type MinorContext = UnsafeCell<Registers>;
+pub(in crate::metal::processor::executor) const fn minor_context() -> MinorContext {
     UnsafeCell::new(Registers {
         mair: 0,
         tcr: 0,
@@ -40,7 +42,7 @@ pub(super) const fn minor_context() -> MinorContext {
     })
 }
 
-pub(super) unsafe fn wake_minor(
+pub(in crate::metal::processor::executor) unsafe fn wake_minor(
     slot: &Minor,
     processor: usize,
     Startup::Psci(service): &mut Startup,
