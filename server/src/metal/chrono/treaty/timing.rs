@@ -7,7 +7,9 @@ use super::super::counter::rate::{
     duration, ticks,
 };
 #[cfg(limen_target)]
-use super::{Clock, Deadline, Sample};
+use super::Deadline;
+#[cfg(any(limen_target, test))]
+use super::{Clock, Sample};
 
 /// Bounds supplied by the trusted owner of the local timing profile.
 pub struct TimingBounds {
@@ -154,7 +156,7 @@ impl TimingBounds {
 }
 
 /// A local timing profile for the existing original Clock.
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 #[must_use]
 pub struct LocalTiming<'clock> {
     clock: &'clock Clock,
@@ -173,11 +175,7 @@ impl<'clock> LocalTiming<'clock> {
     /// these bounds. The original validity interval must not repeat after
     /// reset or wrap while this binding is in use.
     pub unsafe fn admit(clock: &'clock Clock, bounds: TimingBounds) -> Option<Self> {
-        if !bounds.valid(clock.frequency()) {
-            return None;
-        }
-        bounds.observed(clock.sample()?.count())?;
-        Some(Self { clock, bounds })
+        unsafe { Self::admit_observed(clock, bounds, clock.sample()?) }
     }
 
     pub fn clock(&self) -> &'clock Clock {
@@ -187,8 +185,7 @@ impl<'clock> LocalTiming<'clock> {
     /// Observe the original local counter while the timing profile is valid.
     pub fn sample(&self) -> Option<Sample<'clock>> {
         let sample = self.clock.sample()?;
-        self.bounds.observed(sample.count())?;
-        Some(sample)
+        self.accepts(sample).then_some(sample)
     }
 
     pub fn window_valid(&self, opens: Deadline<'_>, shuts: Deadline<'_>) -> bool {
@@ -273,6 +270,35 @@ impl<'clock> LocalTiming<'clock> {
         self.bounds
             .covers_start(count, opens, planned, confirmed, start)
     }
+}
+
+#[cfg(any(limen_target, test))]
+impl<'clock> LocalTiming<'clock> {
+    /// Check the exact original Clock and the complete observation interval.
+    /// Native admission supplies its actual first observation; controlled
+    /// Host tests exercise this same checked construction.
+    ///
+    /// # Safety
+    /// The caller establishes the actual source's timing profile, as in admit.
+    pub(super) unsafe fn admit_observed(
+        clock: &'clock Clock,
+        bounds: TimingBounds,
+        sample: Sample<'clock>,
+    ) -> Option<Self> {
+        if !bounds.valid(clock.frequency()) {
+            return None;
+        }
+        let timing = Self { clock, bounds };
+        timing.accepts(sample).then_some(timing)
+    }
+
+    pub(super) fn accepts(&self, sample: Sample<'_>) -> bool {
+        sample
+            .count_for(self.clock)
+            .and_then(|count| self.bounds.observed(count))
+            .is_some()
+    }
+
 
     /// Bound the elapsed occupancy interval using its two actual readings.
     pub fn measure(&self, start: Sample<'_>, end: Sample<'_>) -> Option<DurationBounds> {

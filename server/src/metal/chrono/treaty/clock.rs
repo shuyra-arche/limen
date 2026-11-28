@@ -123,7 +123,7 @@ impl<'clock> Sample<'clock> {
         self.count
     }
 
-    #[cfg(limen_target)]
+    #[cfg(any(limen_target, test))]
     pub(super) fn count_for(self, clock: &Clock) -> Option<u64> {
         core::ptr::eq(self.counter, &clock.counter).then_some(self.count)
     }
@@ -184,3 +184,7 @@ impl<'clock> Deadline<'clock> {
 #[cfg(test)]
 #[path = "../../../../tests/metal/chrono/clock.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/metal/chrono/meter.rs"]
+mod meter_tests;

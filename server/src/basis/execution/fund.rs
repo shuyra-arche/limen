@@ -1,7 +1,7 @@
 //! One fixed-local Fund, sharing its original comparator with Sign.
 
 use core::{
-    cell::{Cell, UnsafeCell},
+    cell::{Cell, RefCell, UnsafeCell},
     num::NonZeroUsize,
     ops::Range,
     ptr,
@@ -18,7 +18,7 @@ use crate::{
         unit::{End, UnitId},
     },
     metal::{
-        chrono::treaty::{Deadline, LocalTiming, Meter, MeterReceipt},
+        chrono::treaty::{Deadline, LocalTiming, Meter, MeterReceipt, PreparedMeter},
         interrupt::{
             riscv64::internal::timer::{Failure, Timer},
             treaty::AbsoluteTimer,
@@ -79,24 +79,20 @@ impl From<DeadlineError<Failure>> for FundError {
     }
 }
 
-#[derive(Clone, Copy)]
 struct Active<'clock> {
-    occupancy: Occupancy,
     context: &'static Context,
-    meter: Meter<'clock, Occupancy>,
+    meter: Meter<'clock, 'clock, Occupancy>,
     result: Option<u64>,
 }
 
-#[derive(Clone, Copy)]
 struct Closed {
     receipt: MeterReceipt<Occupancy>,
     result: Option<u64>,
 }
 
-#[derive(Clone, Copy)]
 enum State<'clock> {
     Idle,
-    Armed(Occupancy),
+    Armed(PreparedMeter<'clock, 'clock, Occupancy>),
     Measuring(Active<'clock>),
     Closed(Closed),
 }
@@ -114,11 +110,12 @@ pub struct Fund<'clock> {
     // Its storage is borrowed for the original clock lifetime at admission.
     sign: usize,
     execution: Cell<Option<usize>>,
-    state: Cell<State<'clock>>,
+    state: RefCell<State<'clock>>,
 }
 
 // Timer and metering state are accessed only after the original local entry
-// is checked, with delivery masked. No hardware or clock reference escapes.
+// is checked, with delivery masked. State borrows never span a native Unit
+// transfer. The admitted resident Fund cannot move after preparing a Meter.
 unsafe impl Sync for Fund<'_> {}
 
 impl<'clock> Fund<'clock> {
@@ -176,7 +173,7 @@ impl<'clock> Fund<'clock> {
             timer: UnsafeCell::new(timer),
             sign: ptr::from_ref(sign).addr(),
             execution: Cell::new(None),
-            state: Cell::new(State::Idle),
+            state: RefCell::new(State::Idle),
         })
     }
 
@@ -244,11 +241,12 @@ impl<'clock> Fund<'clock> {
         self.check_local()?;
         self.check_execution(current.execution)?;
         self.check_sign(sign)?;
-        let State::Measuring(active) = self.state.get() else {
-            return Err(Error::State);
+        let occupancy = match &*self.state.borrow() {
+            State::Measuring(active) => active.meter.occupancy(),
+            _ => return Err(Error::State),
         };
         let (_, local) = current.execution.local()?;
-        if active.occupancy.unit() != current.unit || local.running() != Some(active.occupancy) {
+        if occupancy.unit() != current.unit || local.running() != Some(occupancy) {
             return Err(Error::Gone);
         }
         // Shared dispatch supplies permit other processors to contend for
@@ -288,8 +286,8 @@ impl<'clock> Fund<'clock> {
             return Err(Error::Protection.into());
         }
         self.check_execution(execution)?;
-        let active = match self.state.get() {
-            State::Measuring(active) => Some(active),
+        let active = match &*self.state.borrow() {
+            State::Measuring(active) => Some(active.meter.occupancy()),
             State::Idle | State::Closed(_) => None,
             State::Armed(_) => return Err(Error::State.into()),
         };
@@ -302,7 +300,7 @@ impl<'clock> Fund<'clock> {
                 .reject(format_args!("FAIL Fund timer {error:?}")),
         };
         if let Some(active) = active {
-            if let Err(error) = execution.request_stop(receipt, active.occupancy) {
+            if let Err(error) = execution.request_stop(receipt, active) {
                 // Any accepted comparison can be the only remaining stop
                 // coverage. Leave the original occupancy even when Sign
                 // supplied the earlier trigger. Never resume it uncovered.
@@ -317,23 +315,28 @@ impl<'clock> Fund<'clock> {
     pub(super) fn end(&self, current: &Current, value: u64) -> ! {
         let execution = current.execution;
         let (_, local) = execution.local().expect("funded local execution");
-        let State::Measuring(mut active) = self.state.get() else {
-            execution
-                .terminal
-                .reject(format_args!("FAIL Fund terminal occupation"));
-        };
-        if local.running() != Some(active.occupancy)
-            || current.unit != active.occupancy.unit()
-            || self.check_local().is_err()
-            || !treaty::can_switch()
-        {
+        if self.check_local().is_err() || !treaty::can_switch() {
             execution
                 .terminal
                 .reject(format_args!("FAIL Fund terminal gate"));
         }
-        active.result = Some(value);
-        self.state.set(State::Measuring(active));
-        unsafe { local.leave(active.occupancy, active.context) };
+        let (occupancy, context) = {
+            let mut state = self.state.borrow_mut();
+            let State::Measuring(active) = &mut *state else {
+                execution
+                    .terminal
+                    .reject(format_args!("FAIL Fund terminal occupation"));
+            };
+            let occupancy = active.meter.occupancy();
+            if local.running() != Some(occupancy) || current.unit != occupancy.unit() {
+                execution
+                    .terminal
+                    .reject(format_args!("FAIL Fund terminal gate"));
+            }
+            active.result = Some(value);
+            (occupancy, active.context)
+        };
+        unsafe { local.leave(occupancy, context) };
         execution
             .terminal
             .reject(format_args!("FAIL Fund terminal continuation resumed"));
@@ -406,7 +409,7 @@ impl Execution {
         let (processor, _) = self.dispatcher()?;
         fund.check_local()?;
         fund.check_execution(self)?;
-        if !matches!(fund.state.get(), State::Idle) {
+        if !matches!(*fund.state.borrow(), State::Idle) {
             return Err(Error::Busy.into());
         }
         let (_, shuts) = fund.window(expected)?;
@@ -477,7 +480,7 @@ impl Execution {
         fund.check_local()?;
         fund.check_execution(self)?;
         fund.check_sign(sign)?;
-        if !matches!(fund.state.get(), State::Idle) {
+        if !matches!(*fund.state.borrow(), State::Idle) {
             return Err(Error::Busy.into());
         }
         let (next, due) = self.settle_deadlines(sign, budget.get().min(N))?;
@@ -502,7 +505,7 @@ impl Execution {
         let (processor, local) = self.dispatcher()?;
         fund.check_local()?;
         fund.check_execution(self)?;
-        if !matches!(fund.state.get(), State::Idle) {
+        if !matches!(*fund.state.borrow(), State::Idle) {
             return Err(Error::Busy.into());
         }
         match self.service_funded_deadlines(fund, sign, NonZeroUsize::MIN)? {
@@ -558,7 +561,8 @@ impl Execution {
                     room.occupy_funded(processor, fund.id(), unit, period, config.ceiling)?;
                 // The prepaid Charge and preallocated local Meter become
                 // Armed together. Dispatch can still be safely cancelled.
-                fund.state.set(State::Armed(occupancy));
+                *fund.state.borrow_mut() =
+                    State::Armed(PreparedMeter::new(&fund.timing, occupancy));
                 Ok((occupancy, context, entry, begin..end))
             })?)
         })();
@@ -588,36 +592,55 @@ impl Execution {
                 })
             })
         };
-        let Some(opening) = opening else {
-            assert!(matches!(fund.state.get(), State::Armed(original) if original == occupancy));
-            unsafe { local.cancel_unstarted(occupancy) };
-            fund.state.set(State::Closed(Closed {
-                receipt: MeterReceipt::unused(occupancy),
-                result: None,
-            }));
+        let started = {
+            let mut state = fund.state.borrow_mut();
+            // Delivery is masked, and this borrow excludes another state
+            // observer. The replacement is internal to this transition.
+            let State::Armed(prepared) = core::mem::replace(&mut *state, State::Idle) else {
+                unreachable!("original prepared occupancy");
+            };
+            assert!(prepared.occupancy() == occupancy);
+            let started = match opening {
+                Some(sample) => prepared.start(sample),
+                None => Err(prepared),
+            };
+            match started {
+                Ok(meter) => {
+                    *state = State::Measuring(Active {
+                        context,
+                        meter,
+                        result: None,
+                    });
+                    true
+                }
+                Err(prepared) => {
+                    unsafe { local.cancel_unstarted(occupancy) };
+                    *state = State::Closed(Closed {
+                        receipt: prepared.unused(),
+                        result: None,
+                    });
+                    false
+                }
+            }
+        };
+        if !started {
             // On an unsettled timer effect the exact unused receipts remain
             // pending and the dispatcher can retry vacate_funded.
             self.vacate_funded(fund, occupancy)?;
             return Err(Error::Timing.into());
-        };
-        assert!(matches!(fund.state.get(), State::Armed(original) if original == occupancy));
-        fund.state.set(State::Measuring(Active {
-            occupancy,
-            context,
-            meter: Meter::start(occupancy, opening),
-            result: None,
-        }));
+        }
         unsafe { local.enter_recoverable(occupancy, context, (&raw const start).cast(), span) };
         // This is the first ordinary read on the physically restored
         // dispatcher. Receipt and original clock stay paired through retry.
         let end = fund.timing.sample();
-        let State::Measuring(active) = fund.state.get() else {
+        let mut state = fund.state.borrow_mut();
+        let State::Measuring(active) = core::mem::replace(&mut *state, State::Idle) else {
             unreachable!("original measuring occupancy");
         };
-        fund.state.set(State::Closed(Closed {
-            receipt: active.meter.close(&fund.timing, end),
+        *state = State::Closed(Closed {
+            receipt: active.meter.close(end),
             result: active.result,
-        }));
+        });
         Ok(Some(occupancy))
     }
 
@@ -629,7 +652,8 @@ impl Execution {
         fund.check_local()?;
         fund.check_execution(self)?;
         let (_, local) = self.dispatcher()?;
-        let State::Closed(closed) = fund.state.get() else {
+        let mut state = fund.state.borrow_mut();
+        let State::Closed(closed) = &*state else {
             return Err(Error::Gone.into());
         };
         let leave = local
@@ -656,15 +680,18 @@ impl Execution {
         };
         fund.confirm_timer()?;
         let result = self.with_unit_room(|units, room| {
+            let State::Closed(closed) = &*state else {
+                unreachable!("original closed occupancy");
+            };
             units.live(occupancy.unit())?;
-            let result = room.settle_funded(fund.id(), leave, closed.receipt, destination)?;
+            let result = room.settle_funded(fund.id(), leave, &closed.receipt, destination)?;
             if let Some(value) = closed.result {
                 units
                     .begin_end(occupancy.unit(), End::Returned { value })
                     .expect("original live Unit");
             }
             local.settle(leave);
-            fund.state.set(State::Idle);
+            *state = State::Idle;
             Ok(result)
         })?;
         Ok(result)

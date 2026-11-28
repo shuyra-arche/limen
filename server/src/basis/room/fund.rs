@@ -87,7 +87,7 @@ impl Period {
     fn settlement(
         &self,
         occupancy: Occupancy,
-        meter: MeterReceipt<Occupancy>,
+        meter: &MeterReceipt<Occupancy>,
     ) -> Result<ChargeSettlement, Error> {
         let charge = self
             .charge
@@ -309,7 +309,7 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
         &mut self,
         fund: usize,
         leave: LeaveReceipt<Occupancy>,
-        meter: MeterReceipt<Occupancy>,
+        meter: &MeterReceipt<Occupancy>,
         destination: Option<LeaveDestination>,
     ) -> Result<ChargeSettlement, Error> {
         let occupancy = leave.occupancy();
