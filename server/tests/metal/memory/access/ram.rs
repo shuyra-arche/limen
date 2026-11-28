@@ -22,15 +22,17 @@ fn subdivided_retained_views_keep_the_original_coordinates_and_bytes() {
     let mut bytes = [MaybeUninit::new(0x5a); 16];
     let original = retained(&mut bytes);
     let physical = original.physical();
-    let split_offset = ByteLength::new(5);
-    let (first, tail) = original.split_ranges(split_offset).unwrap();
-    let (original, error) = original.split(ByteLength::new(16)).err().unwrap();
+    let boundary = physical.start().advance(ByteLength::new(5)).unwrap();
+    let (first, tail) = physical.split(boundary).unwrap();
+    let (middle, last) = tail
+        .split(boundary.advance(ByteLength::new(6)).unwrap())
+        .unwrap();
+    let (original, error) = original.split_many([first, tail, last]).err().unwrap();
     assert_eq!(error, Error::Split);
     assert_eq!(original.physical(), physical);
-    let (left, suffix) = original.split(split_offset).ok().unwrap();
+    let [left, middle, right] = original.split_many([first, middle, last]).ok().unwrap();
     assert_eq!(left.physical(), first);
-    assert_eq!(suffix.physical(), tail);
-    let (middle, right) = suffix.split(ByteLength::new(6)).ok().unwrap();
+    assert_eq!(right.physical(), last);
     assert!(middle.bytes_in(span(7)).is_none());
     // Check that a view moves the virtual and physical positions together.
     unsafe { middle.bytes_in(span(6)).unwrap().clear() };

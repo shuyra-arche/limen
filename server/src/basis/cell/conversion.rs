@@ -2,7 +2,7 @@
 
 use core::{marker::PhantomData, ptr};
 
-use limen_treaty::model::{ByteLength, PhysicalRange};
+use limen_treaty::model::PhysicalRange;
 
 use super::{
     AccessId, AccessStore, Admission, Cell, CellId, CellRef, CellSlot, Error, Generation,
@@ -69,21 +69,6 @@ fn retained(
     Ok((&record.allocation, storage))
 }
 
-pub(in crate::basis) fn check_split(
-    held: &mut TurnAccess<'_>,
-    (original, source): (CellRef, ConversionSource),
-    offset: ByteLength,
-    [left, right]: [PhysicalRange; 2],
-) -> Result<[ConversionInput; 1], Error> {
-    original.check_conversion(held, source)?;
-    let state = held.access(&original.slot.0).expect("original Cell");
-    let (allocation, storage) = retained(state, original)?;
-    if storage.split_ranges(offset) != Some((left, right)) {
-        return Err(Error::Scope);
-    }
-    Ok([allocation.conversion_input()])
-}
-
 pub(in crate::basis) fn check_split_many<const OUT: usize>(
     held: &mut TurnAccess<'_>,
     (original, source): (CellRef, ConversionSource),
@@ -99,14 +84,6 @@ pub(in crate::basis) fn check_split_many<const OUT: usize>(
         return Err(Error::Scope);
     }
     Ok([allocation.conversion_input()])
-}
-
-pub(in crate::basis) fn check_merge(
-    held: &mut TurnAccess<'_>,
-    originals: [(CellRef, ConversionSource); 2],
-    output: PhysicalRange,
-) -> Result<[ConversionInput; 2], Error> {
-    check_merge_many(held, originals, output)
 }
 
 pub(in crate::basis) fn check_merge_many<const IN: usize>(
@@ -157,24 +134,6 @@ fn take_material(
     (unsafe { allocation.retire() }, storage)
 }
 
-/// Consume the exact old Cell and record Converted at its original request.
-///
-/// # Safety
-/// The same joint Turn must still hold after successful split and allocator
-/// preflight. The caller must publish the converted allocations, storage and
-/// new dispositions in this Turn without further fallible steps.
-pub(in crate::basis) unsafe fn split_material(
-    held: &mut TurnAccess<'_>,
-    original: (Cell, ConversionSource),
-    offset: ByteLength,
-) -> ([Retired; 1], [RetainedRange<'static>; 2]) {
-    let (allocation, storage) = take_material(held, original);
-    let (left, right) = storage
-        .split(offset)
-        .unwrap_or_else(|_| unreachable!("preflighted retained split"));
-    ([allocation], [left, right])
-}
-
 /// Consume the old Cell and retain each of the exact preflighted outputs.
 ///
 /// # Safety
@@ -192,19 +151,6 @@ pub(in crate::basis) unsafe fn split_material_many<const OUT: usize>(
         .split_many(expected_outputs)
         .unwrap_or_else(|_| unreachable!("preflighted retained partition"));
     ([allocation], outputs)
-}
-
-/// Consume both exact old Cells and record Converted at each original request.
-///
-/// # Safety
-/// The same joint Turn must still hold after successful merge and allocator
-/// preflight. The caller must publish the converted allocation, storage and
-/// new disposition in this Turn without further fallible steps.
-pub(in crate::basis) unsafe fn merge_material(
-    held: &mut TurnAccess<'_>,
-    originals: [(Cell, ConversionSource); 2],
-) -> ([Retired; 2], [RetainedRange<'static>; 1]) {
-    unsafe { merge_material_many(held, originals) }
 }
 
 /// Consume the old Cells and retain their one ordered, checked union.

@@ -96,12 +96,12 @@ fn allocation_at(
 fn allocate(
     source: &'static Allocator,
     allowance: &super::Allowance,
+    length: ByteLength,
 ) -> (Allocation, super::Handle, super::Revoker) {
     let space = Box::leak(Box::new(PendSpace::for_cells()));
     let mut spending = None;
     let mut closing = None;
     let alignment = Alignment::new(PAGE).unwrap();
-    let length = ByteLength::new(2 * PAGE);
     unsafe {
         space.publish_initial(
             allowance,
@@ -130,7 +130,7 @@ fn allocate(
         match lookup.step().unwrap() {
             Search::Pending => {}
             Search::Candidate(candidate) => break candidate,
-            Search::NoRange => panic!("two consecutive pages for conversion"),
+            Search::NoRange => panic!("consecutive pages for conversion"),
         }
     };
     let position = Box::leak(Box::new(AllocationConstruction::new()));
@@ -161,7 +161,8 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     local::supply::<NODES>();
     let (source, allowance) = source(&mut None, 8 * PAGE);
     let initial_balance = allowance.balance().unwrap();
-    let (allocation, spending, close_spending) = allocate(source, &allowance);
+    let (allocation, spending, close_spending) =
+        allocate(source, &allowance, ByteLength::new(2 * PAGE));
     let id = allocation.id();
     let physical = allocation.physical();
     let initial_key = allocation_at(source, id, physical).unwrap();
@@ -386,4 +387,132 @@ fn split_rejects_insufficient_turns_or_holding_capacity_before_mutation() {
 fn flat_conversion_retains_original_results_and_exact_refunds() {
     std::thread::spawn(round_trip::<10, 2>).join().unwrap();
     std::thread::spawn(round_trip::<12, 2>).join().unwrap();
+}
+
+#[test]
+fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
+    std::thread::spawn(|| {
+        local::supply::<15>();
+        let (allocator, allowance) = source(&mut None, 8 * PAGE);
+        let before = allowance.balance().unwrap();
+        let (allocation, spending, revoke) =
+            allocate(allocator, &allowance, ByteLength::new(4 * PAGE));
+        let physical = allocation.physical();
+        let allocation_id = allocation.id();
+
+        #[repr(align(4096))]
+        struct FourPages([MaybeUninit<u8>; 4 * PAGE as usize]);
+        let mapped = Box::leak(Box::new(FourPages(
+            [MaybeUninit::uninit(); 4 * PAGE as usize],
+        )));
+        let mapped = unsafe { MappedRange::new(physical, &mut mapped.0) }.unwrap();
+        let material = unsafe { MappedStorage::prepare(allocation, mapped) }
+            .ok()
+            .unwrap();
+        let physical_owner = Box::leak(Box::new(CellConstruction::new()));
+        let original_slot = cell_slot();
+        let original_cell = physical_owner
+            .publish(original_slot, spending, material, Fast)
+            .ok()
+            .unwrap();
+        revoke.revoke().unwrap();
+        spending.release().unwrap();
+        let occupied = allowance.balance().unwrap();
+
+        let (flat, issuer, delete) = flat_slot::<3>()
+            .publish(
+                PageCount::new(4),
+                PageSize::new(PAGE).unwrap(),
+                flat_retirement(),
+                Fast,
+            )
+            .unwrap();
+        let [start, first, third, end] = [0, 1, 3, 4].map(PageOffset::new);
+        let full = PageRange::new(start, end).unwrap();
+        let (hold, _) = flat_grant(&flat, &issuer, full, FlatRight::Hold);
+        let (split, _) = flat_grant(&flat, &issuer, full, FlatRight::Split);
+        let (merge, _) = flat_grant(&flat, &issuer, full, FlatRight::Merge);
+        let (control, _) = flat_grant(&flat, &issuer, full, FlatRight::Maintain);
+        let (successor, _) = flat_grant(&flat, &issuer, full, FlatRight::Maintain);
+        let original = place_cell(&flat, start, physical_owner, original_cell, hold).unwrap();
+        let source = quiesce(&flat, original, control, successor);
+        let oversized = Box::leak(Box::new(FlatConversion::<33>::new()));
+        let unused = cell_slot();
+        assert_eq!(
+            flat.split_many(source, &[first; 32], [unused; 33], split, oversized, Fast),
+            Err(flat::Error::Capacity),
+        );
+        assert_eq!(oversized.observe(), Ok(None));
+        let receipt = Box::leak(Box::new(FlatConversion::<3>::new()));
+        let outputs = [cell_slot(), cell_slot(), cell_slot()];
+        assert_eq!(
+            flat.split_many(source, &[third, first], outputs, split, receipt, Fast),
+            Err(flat::Error::Scope),
+        );
+        assert_eq!(receipt.observe(), Ok(None));
+        assert_eq!(flat.inspect(start).unwrap().unwrap().held, original);
+        assert_eq!(allowance.balance(), Ok(occupied));
+
+        let result = flat
+            .split_many(source, &[first, third], outputs, split, receipt, Fast)
+            .unwrap();
+        let ConversionReceipt::Split { outputs, .. } = result else {
+            panic!("three exact output holdings");
+        };
+        assert_converted(source);
+        assert_eq!(
+            outputs.map(|part| part.physical.length().get()),
+            [PAGE, 2 * PAGE, PAGE],
+        );
+        assert_eq!(outputs.map(|part| part.held.start), [start, first, third]);
+        assert_eq!(allowance.balance(), Ok(occupied));
+        let sources = outputs.map(|part| quiesce(&flat, part.held, control, successor));
+        let merge_receipt = Box::leak(Box::new(FlatConversion::<3>::new()));
+        assert!(
+            flat.merge_many(
+                [sources[1], sources[0], sources[2]],
+                original_slot,
+                merge,
+                merge_receipt,
+                Fast
+            )
+            .is_err()
+        );
+        assert_eq!(merge_receipt.observe(), Ok(None));
+        let result = flat
+            .merge_many(sources, original_slot, merge, merge_receipt, Fast)
+            .unwrap();
+        let ConversionReceipt::Merge { output, .. } = result else {
+            panic!("one exact merged holding");
+        };
+        for source in sources {
+            assert_converted(source);
+        }
+        assert_eq!(output.range, full);
+        assert_eq!(output.physical, physical);
+        assert_ne!(output.cell, original_cell);
+        assert_ne!(output.held, original);
+        assert_eq!(allowance.balance(), Ok(occupied));
+        let new_allocation = allocation_at(allocator, allocation_id, physical).unwrap();
+        assert_ne!(new_allocation.0, allocation_id);
+
+        flat.begin_delete(delete, Fast).unwrap();
+        assert_eq!(flat.advance_retirement(delete, Fast), Ok(Some(output.cell)));
+        assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+        let mut retired = None;
+        unsafe { delete.receiver().retire(output.cell, &mut retired, Fast) }.unwrap();
+        let refund = begin_return(retired.unwrap());
+        assert_eq!(refund.id(), new_allocation.1);
+        assert_eq!(refund.finish(Fast).unwrap().allocation, new_allocation.0);
+        refund.acknowledge().unwrap();
+        delete
+            .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+            .unwrap();
+        assert_eq!(allowance.balance(), Ok(before));
+        assert_eq!(merge_receipt.observe(), Ok(Some(result)));
+        merge_receipt.acknowledge(result).unwrap();
+        physical_owner.forget_retired(original_cell, Fast).unwrap();
+    })
+    .join()
+    .unwrap();
 }

@@ -127,17 +127,6 @@ impl<'a> RetainedRange<'a> {
         NonNull::slice_from_raw_parts(bytes, length)
     }
 
-    /// Preflight subdivision in the unchanged original retained mapping.
-    #[cfg(any(limen_cooperative, test))]
-    pub(crate) fn split_ranges(
-        &self,
-        offset: ByteLength,
-    ) -> Option<(PhysicalRange, PhysicalRange)> {
-        let physical = self.physical();
-        let boundary = physical.start().advance(offset)?;
-        physical.split(boundary)
-    }
-
     /// Check that the supplied parts exactly partition this original range
     /// in increasing order, with no overlap, gap, or omitted endpoint.
     #[cfg(any(limen_cooperative, test))]
@@ -153,17 +142,6 @@ impl<'a> RetainedRange<'a> {
             next = part.end();
         }
         next == self.physical.end()
-    }
-
-    /// Divide the unique retained borrow into disjoint views. This changes
-    /// neither its source nor any allocation or address-translation duty.
-    #[cfg(any(limen_cooperative, test))]
-    pub(crate) fn split(self, offset: ByteLength) -> Result<(Self, Self), (Self, Error)> {
-        let Some((left, right)) = self.split_ranges(offset) else {
-            return Err((self, Error::Split));
-        };
-        self.split_many([left, right])
-            .map(|[left, right]| (left, right))
     }
 
     /// Repartition the one unique retained borrow without introducing any
