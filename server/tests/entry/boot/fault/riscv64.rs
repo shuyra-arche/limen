@@ -2,14 +2,15 @@
 //! The linked ELF is never modified. GDB changes only the running guest.
 
 use super::{diagnostic, observation};
-use kernel_verification::{cargo, evidence, machine, native, platform, qmp};
+use kernel_verification::{Result, cargo, evidence, machine, native, platform, process, qmp};
 use object::{Architecture, Object, ObjectSection, ObjectSymbol};
 use serde_json::Value;
 use std::{
     env, fs,
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 fn receipt(path: &Path) -> Value {
@@ -198,6 +199,97 @@ fn fault_observation_error(directory: &Path, error: impl std::fmt::Display) -> !
     )
 }
 
+/// Retain a read-only diagnostic of a new execution of the exact linked
+/// image when the required ordinary run timed out. This is not a replacement
+/// verdict: the original failure always remains the test's result.
+fn observe_stall(image: &Path, evidence: &Path) -> Result<()> {
+    let directory = evidence.join("stall");
+    evidence::fresh(&directory)?;
+    let original = directory.join("boot-handoff.elf");
+    fs::copy(image, &original)?;
+    assert_eq!(evidence::digest(image)?, evidence::digest(&original)?);
+
+    let mut emulator = machine::prepare(image, platform::Purpose::Test, &directory, true)?;
+    emulator.current_dir(&directory).args([
+        "-chardev",
+        "socket,path=gdb.sock,server=on,wait=off,id=debugger",
+        "-gdb",
+        "chardev:debugger",
+    ]);
+    // Start normally, with no breakpoint, guest patch or injected trap.
+    // Attaching GDB stops the running machine for one read-only snapshot.
+    fs::write(
+        directory.join("inspect.gdb"),
+        r#"set confirm off
+set pagination off
+set remotetimeout 3
+set architecture riscv:rv64
+target remote ./gdb.sock
+info threads
+thread apply all info registers pc sp ra
+thread apply all bt 16
+monitor info registers -a
+detach
+"#,
+    )?;
+    let mut debugger =
+        Command::new(env::var_os("GDB_MULTIARCH").unwrap_or_else(|| "gdb-multiarch".into()));
+    debugger
+        .current_dir(&directory)
+        .args(["-nx", "-batch", "-se"])
+        .arg(&original)
+        .args(["-x", "inspect.gdb"]);
+
+    let (execution, inspection) = thread::scope(|scope| {
+        let machine = scope.spawn(|| {
+            process::run(
+                &mut emulator,
+                &directory.join("machine"),
+                Duration::from_secs(25),
+            )
+        });
+        let start = Instant::now();
+        // Prefer a snapshot after the same last observed successful stage.
+        // If no such marker appears, still inspect the live machine after a
+        // bounded wait. No observation is itself a successful guest verdict.
+        while start.elapsed() < Duration::from_secs(8) && !machine.is_finished() {
+            let reached = ["serial.log", "semihost.log"].iter().any(|name| {
+                fs::read_to_string(directory.join(name))
+                    .is_ok_and(|log| log.contains("PASS typed-pool"))
+            });
+            if reached {
+                thread::sleep(Duration::from_secs(1));
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let inspection = if directory.join("gdb.sock").exists() && !machine.is_finished() {
+            process::run(
+                &mut debugger,
+                &directory.join("controller"),
+                Duration::from_secs(10),
+            )
+            .map(Some)
+        } else {
+            Ok(None)
+        };
+        let execution = machine.join().expect("diagnostic machine executor");
+        (execution, inspection)
+    });
+    let execution = execution?;
+    let inspection = inspection?;
+    evidence::json(
+        &directory.join("observation.json"),
+        &serde_json::json!({
+            "image_sha256": evidence::digest(&original)?,
+            "machine": execution,
+            "controller": inspection,
+            "purpose": "read-only-stall-diagnostic",
+        }),
+    )?;
+    Ok(())
+}
+
 #[test]
 fn bss_clear_traps_on_the_original_major_stack() {
     use std::os::unix::fs::PermissionsExt;
@@ -215,13 +307,29 @@ fn bss_clear_traps_on_the_original_major_stack() {
     assert_eq!(platform.platform.processors, 4);
 
     // The normal run and the fault run use the same actual Cargo artifact.
-    let normal = native::run(
+    let normal_root = evidence.join("normal");
+    let normal = match native::run(
         &image,
         platform::Purpose::Test,
         false,
-        Some(&evidence.join("normal")),
-    )
-    .unwrap();
+        Some(&normal_root),
+    ) {
+        Ok(directory) => directory,
+        Err(error) => {
+            let result = normal_root
+                .join(image.file_name().unwrap())
+                .join("result.json");
+            if fs::read(result)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .is_some_and(|report| report["verdict"] == "timeout")
+                && let Err(diagnostic) = observe_stall(&image, &evidence)
+            {
+                eprintln!("stall observation failed: {diagnostic}");
+            }
+            panic!("required normal boot-handoff failed: {error}");
+        }
+    };
     let result = receipt(&normal.join("result.json"));
     assert_eq!(result["verdict"], "pass");
     let process = receipt(&normal.join("process.json"));

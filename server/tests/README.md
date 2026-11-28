@@ -279,6 +279,13 @@ LIMEN_TEST_TARGET=riscv64gc-unknown-none-elf LIMEN_TEST_PROFILE=debug \
     --test boot-fault -- --test-threads=1
 ```
 
+If the required normal RV64 boot-handoff run times out, its verdict remains
+a failure. The observer retains an exact copy of the linked ELF and attempts
+one separate, bounded execution with a read-only GDB snapshot of the
+processors and backtraces. The diagnostic process and controller receipts
+are preserved under the observer's `stall/` evidence directory; neither
+the diagnostic run nor a debugger connection replaces the failed verdict.
+
 The unchanged ELF's hash, machine observation, controller transcript and run
 receipts establish the fault test. It does not match instruction encodings,
 modify production startup code or produce a patched ELF. Unlike ordinary
