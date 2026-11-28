@@ -1543,9 +1543,6 @@ unsafe fn check_copy_and_zero(
         Ok(MaintenanceRequestState::Done(stage_result))
     );
     stage_ticket.acknowledge(stage_result).unwrap();
-    stage_control.release().unwrap();
-    stage_successor.release().unwrap();
-    release.release().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
     restored[1]
 }
