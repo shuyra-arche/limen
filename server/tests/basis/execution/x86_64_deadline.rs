@@ -20,7 +20,7 @@ use kernel::{
     },
     entry::{boot::Boot, hook::Binding},
     metal::{
-        chrono::x86_64::hpet::Hpet,
+        chrono::hpet::Hpet,
         interrupt::x86_64::internal::apic::{CountdownTimer, LocalApic},
         memory::access::treaty::device::DeviceWindow,
         platform::boot::treaty::write,
