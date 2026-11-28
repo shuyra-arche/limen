@@ -115,7 +115,7 @@ impl Context {
     /// Requires an inactive context with no permitted future entry.
     pub(crate) unsafe fn retire(&self) {
         unsafe { self.saved.get().write(native::Saved::EMPTY) };
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
         unsafe {
             *self.suspension.get() = None;
         }
@@ -132,7 +132,7 @@ impl<Occupancy> LeaveReceipt<Occupancy> {
         self.departure == Departure::Discarded
     }
 
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub(crate) fn suspended(self) -> bool {
         self.departure == Departure::Suspended
     }
@@ -166,8 +166,8 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     ) {
         // A suspended IRQ frame requires a newly covered entry. A normal
         // cooperative dispatch may only consume its own ABI continuation.
-        #[cfg(target_arch = "riscv64")]
-        assert!(unsafe { (*context.suspension.get()).is_none() });
+        #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
+        assert!(!unsafe { context.suspended() });
         self.transfer(occupancy, |dispatcher| unsafe {
             dispatcher.switch(context, argument)
         });
@@ -230,6 +230,43 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             departure: Departure::Unused,
         }));
     }
+}
+
+#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
+impl Context {
+    /// # Safety
+    /// The caller owns the inactive Unit context under its admission.
+    pub(crate) unsafe fn suspended(&self) -> bool {
+        unsafe { (*self.suspension.get()).is_some() }
+    }
+}
+
+#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
+impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
+    /// Check the native return relationship before the Room commits occupancy.
+    /// Actual coverage belongs to the trusted dispatcher, not this check.
+    ///
+    /// # Safety
+    /// The caller owns the inactive context and the current local dispatcher.
+    pub(crate) unsafe fn permits_recovery(&self, context: &Context, span: &Range<usize>) -> bool {
+        if span.is_empty()
+            || !matches!(self.record.state.get(), State::Idle)
+            || !matches!(self.record.stop.get(), Stop::Closed)
+        {
+            return false;
+        }
+        let Some(executor) = local::ordinary_local() else {
+            return false;
+        };
+        if executor.runtime().is_none() || !cooperative_ready() {
+            return false;
+        }
+        unsafe {
+            (*context.suspension.get())
+                .as_ref()
+                .is_none_or(|saved| saved.valid_for(executor.identity(), span))
+        }
+    }
 
     /// Enter this fixed-processor Unit with an admitted recoverable IRQ span.
     ///
@@ -245,19 +282,8 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         argument: *const (),
         span: Range<usize>,
     ) {
-        assert!(cooperative_ready() && can_switch());
-        assert!(matches!(self.record.state.get(), State::Idle));
-        assert!(matches!(self.record.stop.get(), Stop::Closed));
-        assert!(!span.is_empty());
-        let processor = local::ordinary_local()
-            .expect("trusted local entry")
-            .identity();
+        assert!(can_switch() && unsafe { self.permits_recovery(context, &span) });
         let stored = unsafe { &mut *context.suspension.get() };
-        assert!(
-            stored
-                .as_ref()
-                .is_none_or(|saved| saved.valid_for(processor, &span))
-        );
         let suspended = stored.take();
         self.record.stop.set(Stop::Allowed {
             start: span.start,

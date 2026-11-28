@@ -90,27 +90,29 @@ pub fn receive(
     timer: &mut VirtualTimer<'_, '_, 'static>,
     until: u64,
 ) {
-    capture(receiver, timer, None, |returned| {
-        let restored: usize;
-        unsafe {
-            asm!(
-                "msr daifclr, #2",
-                "isb",
-                "2: ldarb w8, [{observed}]",
-                "cbnz w8, 3f",
-                "mrs x8, CNTVCT_EL0",
-                "cmp x8, {until}",
-                "b.lo 2b",
-                "3: mrs {restored}, DAIF",
-                "msr daifset, #2",
-                "isb",
-                observed = in(reg) returned.as_ptr(),
-                until = in(reg) until,
-                restored = out(reg) restored,
-                out("x8") _,
-                options(nostack),
-            );
-        }
-        assert_eq!(restored & 0x80, 0);
-    });
+    capture(receiver, timer, None, |returned| wait(returned, until));
+}
+
+pub fn wait(returned: &AtomicBool, until: u64) {
+    let restored: usize;
+    unsafe {
+        asm!(
+            "msr daifclr, #2",
+            "isb",
+            "2: ldarb w8, [{observed}]",
+            "cbnz w8, 3f",
+            "mrs x8, CNTVCT_EL0",
+            "cmp x8, {until}",
+            "b.lo 2b",
+            "3: mrs {restored}, DAIF",
+            "msr daifset, #2",
+            "isb",
+            observed = in(reg) returned.as_ptr(),
+            until = in(reg) until,
+            restored = out(reg) restored,
+            out("x8") _,
+            options(nostack),
+        );
+    }
+    assert_eq!(restored & 0x80, 0);
 }

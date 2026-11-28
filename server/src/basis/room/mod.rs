@@ -323,7 +323,16 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
         processor: ProcessorId,
         unit: UnitId,
     ) -> Result<Occupancy, Error> {
-        self.occupy_for(processor, unit, Queue::Ordinary)
+        self.occupy_for(processor, unit, Queue::Ordinary, false)
+    }
+
+    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
+    pub(in crate::basis) fn occupy_recoverable(
+        &mut self,
+        processor: ProcessorId,
+        unit: UnitId,
+    ) -> Result<Occupancy, Error> {
+        self.occupy_for(processor, unit, Queue::Ordinary, true)
     }
 
     fn occupy_for(
@@ -331,6 +340,7 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
         processor: ProcessorId,
         unit: UnitId,
         queue: Queue,
+        will_resume: bool,
     ) -> Result<Occupancy, Error> {
         let participation = self.available(processor, queue)?;
         let (index, slot) = self.first_ready(processor, queue).ok_or(Error::State)?;
@@ -341,8 +351,7 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
         let Placement::Ready(id) = entry.placement else {
             unreachable!("Ready index points to a ready Unit");
         };
-        #[cfg(target_arch = "riscv64")]
-        if matches!(queue, Queue::Funded(_)) && id.0.checked_add(1).is_none() {
+        if will_resume && id.0.checked_add(1).is_none() {
             return Err(Error::Capacity);
         }
         let occupancy = Occupancy {

@@ -92,7 +92,7 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
             return Err(Error::Gone);
         }
         let reservation = periods.reserve(ceiling)?;
-        let occupancy = self.occupy_for(processor, unit, queue)?;
+        let occupancy = self.occupy_for(processor, unit, queue, true)?;
         self.periods_mut(index).charge(occupancy, reservation);
         Ok(occupancy)
     }

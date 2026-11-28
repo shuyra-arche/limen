@@ -123,9 +123,21 @@ dispatcher ABI integers, SP_EL1, base FP/SIMD state and masked EL1h return;
 SP_EL0 remains the independent permanent IRQ stack. A stale Occupancy or
 out-of-span instruction leaves the original frame unchanged. Only the
 restored dispatcher publishes the departure, and Room closes the original
-Unit on Vacate. This Arm profile does not yet authorize a retained
-asynchronous continuation or funded execution. x86_64's ordinary reminder
-profile does not by itself establish a stop qualification.
+Unit on Vacate.
+
+A covered, fixed-local recoverable entry also permits preserving the
+complete interrupted frame of the original Unit. Arm retains all X0–X30,
+SP_EL1, ELR/SPSR, FPCR/FPSR and Q0–Q31, together with the original
+processor identity. Both native IRQ return and resumed suspension use
+the same assembly frame restore; the independent IRQ stack is restored
+before returning. An ordinary ABI dispatch cannot enter an asynchronously
+suspended Unit. A new covered occupancy must match the saved processor
+and admitted span; the previous Leave is settled to Ready, not released.
+The trusted dispatcher supplies real timer coverage for each such entry.
+This operation is not a Fund or a timing certificate. Arm funded
+execution still requires a separate comparator/receiver admission and
+bounded entry/stop profile. x86_64's ordinary reminder profile does not
+by itself establish a stop qualification.
 
 ## RV64 funded execution
 

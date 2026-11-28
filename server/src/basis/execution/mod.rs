@@ -604,6 +604,10 @@ impl Execution {
                 return Ok(None);
             };
             let (binding, context) = units.live(unit)?;
+            #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
+            if unsafe { context.suspended() } {
+                return Err(Error::Unsupported);
+            }
             let entry = binding.entry;
             Ok(Some((room.occupy(id, unit)?, context, entry)))
         })?
@@ -619,6 +623,49 @@ impl Execution {
         // Room retains this exact occupancy until this processor completes the
         // leave. The initial continuation copies Start before it can suspend.
         unsafe { local.enter(occupancy, context, (&raw const start).cast()) };
+        Ok(Some(occupancy))
+    }
+
+    /// Enter one fixed-local ordinary Unit with a recoverable native span.
+    /// An existing interrupted frame must qualify for this same processor
+    /// and span. The original dispatcher still settles the exact Leave.
+    ///
+    /// # Safety
+    /// The dispatcher owns and has confirmed actual interrupt/stop coverage
+    /// before entry, and its receiver retains all native effects. The Unit
+    /// may be suspended at every reachable PC in this span without leaving
+    /// invalid borrows, guards or machine controls. The retained stack,
+    /// mapping and native profile stay valid until its final departure.
+    /// This operation does not certify timing bounds or admit a Fund.
+    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
+    pub unsafe fn enter_recoverable(
+        &'static self,
+        span: Range<usize>,
+    ) -> Result<Option<Occupancy>, Error> {
+        let (id, local) = self.dispatcher()?;
+        if self.nest.is_some() || span.is_empty() {
+            return Err(Error::Unsupported);
+        }
+        let Some((occupancy, context, entry)) = self.with_unit_room(|units, room| {
+            let Some(unit) = room.candidate(id)? else {
+                return Ok(None);
+            };
+            let (binding, context) = units.live(unit)?;
+            if binding.affinity != Some(id) || !unsafe { local.permits_recovery(context, &span) } {
+                return Err(Error::Unsupported);
+            }
+            Ok(Some((room.occupy_recoverable(id, unit)?, context, binding.entry)))
+        })?
+        else {
+            return Ok(None);
+        };
+        let start = Start {
+            execution: self,
+            entry,
+            #[cfg(target_arch = "riscv64")]
+            fund: None,
+        };
+        unsafe { local.enter_recoverable(occupancy, context, (&raw const start).cast(), span) };
         Ok(Some(occupancy))
     }
 
@@ -676,6 +723,10 @@ impl Execution {
                 .stopped()
                 .filter(|receipt| receipt.occupancy() == occupancy)
                 .ok_or(Error::Busy)?;
+            #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
+            if receipt.suspended() {
+                room.request_leave(occupancy, LeaveDestination::Ready)?;
+            }
             room.vacate(receipt)?;
             local.settle(receipt);
             Ok(())
@@ -787,6 +838,15 @@ pub struct Current {
 impl Current {
     pub fn id(&self) -> UnitId {
         self.unit
+    }
+
+    /// Observe the exact current dispatch, not the previous suspended one.
+    pub fn occupancy(&self) -> Result<Occupancy, Error> {
+        let (_, local) = self.execution.local()?;
+        local
+            .running()
+            .filter(|active| active.unit() == self.unit)
+            .ok_or(Error::Gone)
     }
 
     /// The hardware identity of the processor executing this continuation.

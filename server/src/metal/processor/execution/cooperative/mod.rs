@@ -8,7 +8,7 @@ use core::{
 
 use crate::metal::processor::executor::local::stack::Stack;
 
-#[cfg(target_arch = "riscv64")]
+#[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
 use super::runtime::Suspension;
 
 #[cfg(target_arch = "aarch64")]
@@ -29,7 +29,7 @@ pub(in crate::metal::processor) use x86_64 as native;
 /// Its consumer owns every access and keeps its stack alive until departure.
 pub(crate) struct Context {
     pub(in crate::metal::processor) saved: UnsafeCell<native::Saved>,
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
     pub(in crate::metal::processor) suspension: UnsafeCell<Option<Suspension>>,
 }
 
@@ -37,7 +37,7 @@ impl Context {
     pub(crate) const fn new() -> Self {
         Self {
             saved: UnsafeCell::new(native::Saved::EMPTY),
-            #[cfg(target_arch = "riscv64")]
+            #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
             suspension: UnsafeCell::new(None),
         }
     }
