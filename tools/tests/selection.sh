@@ -23,7 +23,7 @@ scope() {
 }
 bash "$checks" . | jq -e '.host and .runner and .riscv64' >/dev/null
 scope server/src/basis/execution.rs '.host and .riscv64 and (.runner | not)'
-scope server/src/metal/platform/boot/riscv64/linker.ld '.riscv64 and ((.host or .runner) | not)'
+scope server/src/metal/platform/image/elf/riscv64/linker.ld '.riscv64 and ((.host or .runner) | not)'
 scope server/src/metal/platform/handoff/uefi.rs '.host and ((.runner or .riscv64) | not)'
 scope server/src/metal/platform/handoff/sbi.rs '.host and .riscv64 and (.runner | not)'
 scope server/src/metal/platform/handoff/mod.rs '.host and .riscv64 and (.runner | not)'

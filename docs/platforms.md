@@ -8,7 +8,7 @@ board resources and retains the storage needed for the common handoff.
 
 An OpenSBI image supplies `KERNEL_LOAD_ADDRESS`, `DTB_WINDOW_START`,
 `DTB_WINDOW_END` and `limen_platform_ready`.
-The ELF linker provides the final image and BSS bounds. The Rust-owned stacks
+The selected ELF layout provides the final image and BSS bounds. The Rust-owned stacks
 live in ordinary writable image storage. Firmware enters `_start` on the sole
 boot hart in supervisor mode with Bare translation, the hart ID in `a0` and the
 physical DTB address in `a1`. Metal masks supervisor interrupts, disables

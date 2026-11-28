@@ -62,6 +62,10 @@ Place each entry's instructions and operands in its Rust naked function.
 Refer to Rust-owned entries and storage with `sym`, sizes and offsets with
 `const`, and align the function when required by the CPU. Export a fixed name
 when an external consumer requires it, as the RV64 ELF linker does for `_start`.
+The native build selects its image format separately from the handoff;
+`metal/platform/image/elf/` owns the fixed linked extent, major stack and
+readable input window. UEFI supplies its resident PE/COFF extent through the
+actual loader, not an additional ELF-style linker script.
 
 Platform Handoff interprets SBI and UEFI inputs and retains their original
 descriptions. Boot composes those facts with the verified machine entry.

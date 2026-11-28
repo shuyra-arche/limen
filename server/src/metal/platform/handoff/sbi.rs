@@ -15,9 +15,12 @@ use crate::metal::platform::description::treaty::devicetree::{
 use crate::metal::processor::treaty::Terminal;
 #[cfg(limen_firmware = "sbi")]
 use crate::metal::{
-    platform::firmware::{
-        sbi::{reset, write_byte},
-        treaty::sbi::platform_services,
+    platform::{
+        firmware::{
+            sbi::{reset, write_byte},
+            treaty::sbi::platform_services,
+        },
+        image::elf,
     },
     processor::description::riscv64::cpu::RiscvCpus,
 };
@@ -44,14 +47,10 @@ pub(crate) unsafe fn admit<'a>(
     input: *const (),
     descriptions: &mut Descriptions<'a>,
 ) -> Option<Facts<'a>> {
-    // The image provides the readable physical window independently of the
-    // a1 pointer or the bytes of the DTB. These symbols are addresses, not objects.
-    unsafe extern "C" {
-        static DTB_WINDOW_START: u8;
-        static DTB_WINDOW_END: u8;
-    }
-    let window = (&raw const DTB_WINDOW_START).addr()..(&raw const DTB_WINDOW_END).addr();
-    let image = crate::metal::platform::boot::image();
+    // The actual linked image provides the original readable window,
+    // independently of the firmware's pointer and the DTB contents.
+    let window = elf::dtb_window();
+    let image = elf::extent();
     let parsed = unsafe { read(input, window, image.clone(), &mut descriptions.memory) };
     let tree = match parsed {
         Ok(tree) => tree,

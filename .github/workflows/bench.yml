@@ -12,6 +12,7 @@ on:
       - '.cargo/**'
       - 'server/Cargo.toml'
       - 'server/build.rs'
+      - 'server/src/metal/platform/image/**/linker.ld'
       - 'server/tests/qemu.version'
       - 'server/tests/runner/**'
       - '!server/tests/runner/observe/**'

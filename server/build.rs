@@ -1,6 +1,6 @@
 use std::{env, path::PathBuf};
 
-const RISCV64_LINKER: &str = "src/metal/platform/boot/riscv64/linker.ld";
+const RISCV64_ELF_LINKER: &str = "src/metal/platform/image/elf/riscv64/linker.ld";
 
 enum Handoff {
     Sbi,
@@ -8,7 +8,7 @@ enum Handoff {
 }
 
 enum Image {
-    RiscvElf,
+    Elf { linker: &'static str },
     PeCoff,
 }
 
@@ -22,7 +22,9 @@ fn profile(target: &str, arch: &str, os: &str) -> Option<Profile> {
     match (target, arch, os) {
         ("riscv64gc-unknown-none-elf", "riscv64", "none") => Some(Profile {
             handoff: Handoff::Sbi,
-            image: Image::RiscvElf,
+            image: Image::Elf {
+                linker: RISCV64_ELF_LINKER,
+            },
             cooperative: true,
         }),
         ("x86_64-unknown-uefi", "x86_64", "uefi") | ("aarch64-unknown-uefi", "aarch64", "uefi") => {
@@ -40,6 +42,7 @@ fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rustc-check-cfg=cfg(limen_target)");
     println!("cargo::rustc-check-cfg=cfg(limen_firmware, values(\"sbi\", \"uefi\"))");
+    println!("cargo::rustc-check-cfg=cfg(limen_image, values(\"elf\", \"pecoff\"))");
     println!("cargo::rustc-check-cfg=cfg(limen_cooperative)");
 
     let target = env::var("TARGET").expect("Cargo target");
@@ -50,17 +53,28 @@ fn main() {
     };
 
     println!("cargo::rustc-cfg=limen_target");
-    match profile.handoff {
-        Handoff::Sbi => println!("cargo::rustc-cfg=limen_firmware=\"sbi\""),
-        Handoff::Uefi => println!("cargo::rustc-cfg=limen_firmware=\"uefi\""),
-    }
+    let handoff = match profile.handoff {
+        Handoff::Sbi => "sbi",
+        Handoff::Uefi => "uefi",
+    };
+    println!("cargo::rustc-cfg=limen_firmware=\"{handoff}\"");
+    println!("cargo::metadata=handoff={handoff}");
     if profile.cooperative {
         println!("cargo::rustc-cfg=limen_cooperative");
     }
-    if let Image::RiscvElf = profile.image {
-        let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("kernel manifest path"));
-        let script = root.join(RISCV64_LINKER);
-        println!("cargo::rerun-if-changed={RISCV64_LINKER}");
-        println!("cargo::metadata=linker_script={}", script.display());
+    match profile.image {
+        Image::Elf { linker } => {
+            println!("cargo::rustc-cfg=limen_image=\"elf\"");
+            println!("cargo::metadata=image_format=elf");
+            let root =
+                PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("kernel manifest path"));
+            let script = root.join(linker);
+            println!("cargo::rerun-if-changed={linker}");
+            println!("cargo::metadata=linker_script={}", script.display());
+        }
+        Image::PeCoff => {
+            println!("cargo::rustc-cfg=limen_image=\"pecoff\"");
+            println!("cargo::metadata=image_format=pecoff");
+        }
     }
 }

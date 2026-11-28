@@ -8,15 +8,26 @@ pub fn configure(support: &Path) {
         "cargo::rerun-if-changed={}",
         support.join("link.rs").display()
     );
-    // Tests and benches have the same image linking requirements.
-    let architecture = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("uefi") {
-        println!("cargo::rustc-link-arg=/include:LIMEN_TEST_PLATFORM");
-        return;
+    // The direct Kernel dependency publishes the selected native image contract.
+    // Each final image package consumes that contract in its own build script.
+    let image = env::var("DEP_SHUYRA_KERNEL_IMAGE_FORMAT")
+        .expect("Kernel provider must export its image format");
+    let handoff = env::var("DEP_SHUYRA_KERNEL_HANDOFF")
+        .expect("Kernel provider must export its handoff");
+    match (image.as_str(), handoff.as_str()) {
+        ("elf", "sbi") => elf(support),
+        ("pecoff", "uefi") => {
+            assert!(
+                env::var_os("DEP_SHUYRA_KERNEL_LINKER_SCRIPT").is_none(),
+                "PE/COFF does not use the ELF linker script"
+            );
+            println!("cargo::rustc-link-arg=/include:LIMEN_TEST_PLATFORM");
+        }
+        _ => panic!("unsupported verification image/handoff: {image}/{handoff}"),
     }
-    if architecture != "riscv64" || env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("none") {
-        return;
-    }
+}
+
+fn elf(support: &Path) {
     println!("cargo::rustc-link-arg=--undefined=LIMEN_TEST_PLATFORM");
     let script = env::var("DEP_SHUYRA_KERNEL_LINKER_SCRIPT")
         .expect("Kernel provider must export its linker script");
@@ -24,7 +35,7 @@ pub fn configure(support: &Path) {
     println!("cargo::rustc-link-arg=--defsym=DTB_WINDOW_START=0x80200000");
     println!("cargo::rustc-link-arg=--defsym=DTB_WINDOW_END=0x88000000");
     println!("cargo::rustc-link-arg=-T{script}");
-    let extension = support.join("sbi/linker.ld");
+    let extension = support.join("image/elf/linker.ld");
     println!("cargo::rustc-link-arg=-T{}", extension.display());
     println!("cargo::rustc-link-arg=--entry=limen_test_image_entry");
     // Without a probe, the script aliases the wrapped reference directly

@@ -54,8 +54,8 @@ pub(in crate::metal) unsafe extern "C" fn start(
         ));
     }
 
-    #[cfg(limen_firmware = "sbi")]
-    if crate::metal::platform::boot::linked_stack() != stack {
+    #[cfg(limen_image = "elf")]
+    if crate::metal::platform::image::elf::major_stack() != stack {
         terminal.reject(format_args!(
             "FAIL Limen boot: invalid linked stack bounds\n"
         ));

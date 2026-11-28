@@ -277,7 +277,11 @@ guest::entry! {
 ```
 
 On other architectures the same entry continues to declare and compile
-its Test behavior. Both use the same linker, startup, machine preparation,
+its Test behavior. The direct Kernel dependency publishes the image format,
+handoff and, for the fixed ELF layout, its linker script. The final guest
+build script selects the real linking contract from that metadata and rejects
+missing or unsupported combinations. PE/COFF uses the native UEFI linker.
+Both use the same linker, startup, machine preparation,
 process settlement and completion contract. They execute in separate boots.
 No separate benchmark workspace or lockfile is required.
 The first target, `riscv64-guest:clock`, establishes a measurement transport
