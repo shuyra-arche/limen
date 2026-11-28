@@ -93,6 +93,14 @@ fn window(range: PhysicalRange) -> DeviceWindow<'static> {
     unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() }
 }
 
+/// The original Counter is resident after this fixture's native setup.
+///
+/// # Safety
+/// The fixture has completed its one Counter initialization.
+pub(super) unsafe fn counter() -> &'static VirtualCounter<'static> {
+    unsafe { (&*(&raw const COUNTER)).assume_init_ref() }
+}
+
 fn schedule(initial: &'static Initial) -> ! {
     let stack: usize;
     unsafe { asm!("mov {}, sp", out(reg) stack, options(nostack, nomem)) };
@@ -103,8 +111,9 @@ fn schedule(initial: &'static Initial) -> ! {
     let description = GenericCounter::describe(tree)
         .unwrap()
         .expect("virtual counter");
-    let counter = unsafe { VirtualCounter::admit(description, initial.processor) }.unwrap();
-    let counter = unsafe { (&mut *(&raw mut COUNTER)).write(counter) };
+    let admitted = unsafe { VirtualCounter::admit(description, initial.processor) }.unwrap();
+    unsafe { (&mut *(&raw mut COUNTER)).write(admitted) };
+    let counter = unsafe { counter() };
     let bindings = PrivateInterrupts::read(tree, counter.source(), controller).unwrap();
     let description = GenericTimer::describe(tree, &bindings).unwrap();
     let mut slots = [const { Slot::EMPTY }; 8];

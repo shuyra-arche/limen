@@ -228,7 +228,7 @@ fn wait_late(current: &mut Current) -> u64 {
 }
 
 fn wait(current: &mut Current, delay: Duration, value: u64) -> u64 {
-    let counter = unsafe { (&*(&raw const COUNTER)).assume_init_ref() };
+    let counter = unsafe { setup::counter() };
     let sign = unsafe { (&*(&raw const SIGN)).assume_init_ref() };
     let clock = counter.clock();
     assert_eq!(current.processor(), clock.processor());
