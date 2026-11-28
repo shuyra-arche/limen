@@ -2179,9 +2179,19 @@ unsafe fn check_expansion_retirement(
     tables: [Table; 2],
     address: u64,
 ) -> MappingId {
+    static RECEIPT: nest::MappingRetirement = nest::MappingRetirement::new();
     let mut retired = None;
+    let mut earlier = None;
     for steps in [1, 3] {
+        let original = mapping;
         let before = owner.observe_mapping(mapping).unwrap();
+        owner
+            .observe_retirement(original, before.revision, &RECEIPT, Fast)
+            .unwrap();
+        assert_eq!(RECEIPT.observe(original), Ok(None));
+        if let Some(earlier) = earlier {
+            assert_eq!(RECEIPT.acknowledge(earlier), Err(nest::Error::Gone));
+        }
         let target = DATA_CONSTRUCTION
             .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
             .unwrap();
@@ -2207,6 +2217,7 @@ unsafe fn check_expansion_retirement(
             Ok(MappingProgress::Pending)
         );
         let closing = owner.observe_mapping(mapping).unwrap();
+        assert_eq!(RECEIPT.observe(original), Ok(None));
         assert_eq!(closing.phase, MappingPhase::Removing);
         assert_eq!(closing.revision, before.revision);
         assert_eq!(closing.access, before.access);
@@ -2224,6 +2235,17 @@ unsafe fn check_expansion_retirement(
             Ok(MappingProgress::Removed)
         );
         assert_eq!(owner.observe_mapping(mapping), Err(nest::Error::Gone));
+        let result = nest::MappingRetired {
+            mapping: original,
+            span,
+            range: before.range,
+            observed_revision: before.revision,
+            revision: before.revision,
+            target_revision: Some(before.revision + 1),
+            access: before.access,
+            target_access: Some(target),
+        };
+        assert_eq!(RECEIPT.observe(original), Ok(Some(result)));
         assert_eq!(unsafe { descriptor(tables[0], address) }, 0);
         assert_eq!(unsafe { descriptor(tables[1], address + 4096) }, 0);
         // Both original access slots must be reclaimed. Occupy both
@@ -2253,8 +2275,17 @@ unsafe fn check_expansion_retirement(
             unsafe { owner.advance_mapping(mapping, Fast) },
             Ok(MappingProgress::Active)
         );
+        assert_ne!(mapping, original);
+        assert_eq!(RECEIPT.observe(original), Ok(Some(result)));
+        assert_eq!(RECEIPT.observe(mapping), Err(nest::Error::Gone));
+        RECEIPT.acknowledge(result).unwrap();
+        assert_eq!(RECEIPT.observe(original), Err(nest::Error::Gone));
+        earlier = Some(result);
     }
     assert!(retired.is_none());
+    kernel::metal::platform::boot::treaty::write(
+        "PASS mapping-retirement exact-revisions=1 old-accesses=2 reuse=1 acknowledge=1\n",
+    );
     mapping
 }
 
