@@ -434,12 +434,12 @@ impl CellSlot {
             generation,
         };
         Ok((
-            Cell {
+            Cell(CellRef {
                 slot: self,
                 id,
                 allocation,
                 physical,
-            },
+            }),
             CellPermit {
                 cell: id,
                 role,
@@ -480,14 +480,18 @@ impl From<TurnAcquireError> for Error {
     }
 }
 
-/// The sole disposition right for the original physical instance.
-#[must_use]
-pub(crate) struct Cell {
+/// Stable identity and geometry, not the physical disposition right.
+#[derive(Clone, Copy)]
+pub(in crate::basis) struct CellRef {
     slot: &'static CellSlot,
     id: CellId,
     allocation: AllocationId,
     physical: PhysicalRange,
 }
+
+/// The sole disposition right for the original physical instance.
+#[must_use]
+pub(crate) struct Cell(CellRef);
 
 /// The first Read/Write ceiling covers this exact instance and range.
 /// Its role restricts dedicated table access to the original table node.
@@ -505,32 +509,55 @@ pub(crate) struct CellAccess {
     id: AccessId,
 }
 
-impl Cell {
-    pub(crate) fn slot(&self) -> &'static CellSlot {
+impl CellRef {
+    pub(in crate::basis) fn slot(self) -> &'static CellSlot {
         self.slot
     }
 
-    pub(crate) fn id(&self) -> CellId {
+    pub(in crate::basis) fn id(self) -> CellId {
         self.id
     }
 
-    pub(crate) fn allocation(&self) -> AllocationId {
+    fn allocation(self) -> AllocationId {
         self.allocation
     }
 
-    pub(crate) fn physical(&self) -> PhysicalRange {
+    #[cfg(any(limen_cooperative, test))]
+    pub(in crate::basis) fn physical(self) -> PhysicalRange {
         self.physical
     }
 
-    fn state<'held>(&self, held: &'held mut CellTurn<'_>) -> Result<&'held mut State, Error> {
+    fn state<'held>(self, held: &'held mut CellTurn<'_>) -> Result<&'held mut State, Error> {
         let state = &mut *held.state;
-        if !core::ptr::eq(self.slot, held.slot)
+        if !ptr::eq(self.slot, held.slot)
             || state.generation != Some(self.id.generation)
             || state.cell.is_none()
         {
             return Err(Error::Scope);
         }
         Ok(state)
+    }
+}
+
+impl Cell {
+    pub(crate) fn slot(&self) -> &'static CellSlot {
+        self.0.slot
+    }
+
+    pub(crate) fn id(&self) -> CellId {
+        self.0.id
+    }
+
+    pub(crate) fn allocation(&self) -> AllocationId {
+        self.0.allocation
+    }
+
+    pub(crate) fn physical(&self) -> PhysicalRange {
+        self.0.physical
+    }
+
+    fn state<'held>(&self, held: &'held mut CellTurn<'_>) -> Result<&'held mut State, Error> {
+        self.0.state(held)
     }
 
     fn table_permit<'held>(
@@ -546,9 +573,9 @@ impl Cell {
         let Role::Table(table) = record.role else {
             return Err(Error::Scope);
         };
-        if permit.cell != self.id
+        if permit.cell != self.0.id
             || permit.role != record.role
-            || permit.range != full_range(self.physical)
+            || permit.range != full_range(self.0.physical)
             || permit.rights != Rights::READ_WRITE
         {
             return Err(Error::Scope);
@@ -567,7 +594,7 @@ impl Cell {
         }
         // The dedicated table slot is never recycled within this Cell.
         let id = AccessId(Key::new(
-            self.id,
+            self.0.id,
             Slot::new(0).expect("dedicated access slot"),
             Generation::FIRST,
         ));
@@ -620,7 +647,7 @@ impl Cell {
     ) -> Result<core::ptr::NonNull<u64>, Error> {
         let state = self.state(held)?;
         let registered = state.accesses.table_accepted(access)?;
-        if registered.range != full_range(self.physical) || registered.rights != Rights::READ_WRITE
+        if registered.range != full_range(self.0.physical) || registered.rights != Rights::READ_WRITE
         {
             return Err(Error::Scope);
         }
@@ -712,13 +739,14 @@ impl Cell {
 }
 
 struct Construction {
-    cell: Cell,
+    cell: CellRef,
+    disposition: Option<Cell>,
     holding: Pend<CellPermit>,
 }
 
-/// Permanent receiving position for an ordinary RAM construction. The
-/// trusted Kernel receiver retains the disposition right and the actual
-/// first direct Pend holding; it is not a user PendSpace or a new Cell type.
+/// Permanent receiving position for an ordinary RAM construction and its
+/// first direct Pend holding. The disposition can leave for a real Flat
+/// without moving or revoking that independent holding.
 pub struct CellConstruction(TurnLock<Option<Construction>>);
 
 impl CellConstruction {
@@ -763,7 +791,8 @@ impl CellConstruction {
             let (cell, permit) = slot.publish_for(held, Role::Ordinary, &mut original)?;
             let id = cell.id();
             *held.access(&self.0).expect("original construction") = Some(Construction {
-                cell,
+                cell: cell.0,
+                disposition: Some(cell),
                 holding: Pend::held(permit),
             });
             Ok(id)
@@ -893,6 +922,9 @@ impl CellConstruction {
         plan.acquire(mode, |held| {
             let (construction, mut locked) = slot.together(held, &self.0);
             let original = Self::original(construction, id)?;
+            if original.disposition.is_none() {
+                return Err(Error::Access);
+            }
             let record = original
                 .cell
                 .state(&mut locked)?
@@ -930,22 +962,8 @@ impl CellConstruction {
         plan.acquire(mode, |held| {
             let (construction, mut cell_locked) = slot.together(held, &self.0);
             let original = Self::original(construction, id)?;
-            let cell = original.cell.state(&mut cell_locked)?;
-            let record = cell.cell.as_ref().expect("live Cell");
-            if record.role != Role::Ordinary
-                || !cell.accesses.is_empty()
-                || !matches!(record.storage, Storage::Retained(_))
-            {
-                return Err(Error::Access);
-            }
-            let Record {
-                allocation,
-                storage,
-                ..
-            } = cell.cell.take().expect("validated Cell");
-            let Storage::Retained(_ended) = storage else {
-                unreachable!("validated retained storage");
-            };
+            let cell = original.disposition.as_ref().ok_or(Error::Access)?;
+            let retired = unsafe { cell.retire_ordinary(&mut cell_locked) }?;
             // Every admitted preparation must be settled before transferring
             // the original disposition to the return owner.
             original.holding.shut();
@@ -953,7 +971,7 @@ impl CellConstruction {
                 Ok(_) | Err(pend::Error::Exhausted) => {}
                 Err(_) => unreachable!("direct holding consumption"),
             }
-            *receiver = Some(unsafe { allocation.retire() });
+            *receiver = Some(retired);
             *construction = None;
             Ok(())
         })?
@@ -1024,10 +1042,7 @@ impl AccessPreparation {
             {
                 return Err(Error::Scope);
             }
-            state
-                .accesses
-                .ordinary()?
-                .cancel(&original.access, self)?;
+            state.accesses.ordinary()?.cancel(&original.access, self)?;
             *preparation = None;
             Ok(())
         })?
@@ -1041,7 +1056,10 @@ impl Default for AccessPreparation {
 }
 
 mod closing;
+mod disposition;
 pub use closing::{AccessCursor, AccessDiscovery};
+#[cfg(any(limen_cooperative, test))]
+pub use disposition::CellReturn;
 
 #[cfg(limen_cooperative)]
 mod mapping;

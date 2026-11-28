@@ -6,8 +6,9 @@ use kernel::{
     basis::{
         cell::{
             self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
-            CellConstruction, CellId, CellSlot, Rights,
+            CellConstruction, CellId, CellReturn, CellSlot, Rights,
         },
+        flat::{self, Flat, HoldingStorage, Phase as FlatPhase},
         nest::{self, LocalNest, MappingId, MappingPhase, MappingProgress},
         pend::{self, Initial as InitialPend, PendSpace},
     },
@@ -25,7 +26,7 @@ use kernel::{
 };
 use limen_treaty::model::{
     Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, InternalRange, PhysicalAddress,
-    PhysicalRange,
+    PageCount, PageOffset, PageSize, PhysicalRange,
 };
 
 static DATA_SPENDING: PendSpace = PendSpace::for_cells();
@@ -37,6 +38,9 @@ static mut DATA_ACCESSES: AccessStorage<2> = AccessStorage::new();
 static mut DATA_CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
 static FIRST_ACCESS: AccessPreparation = AccessPreparation::new();
 static SECOND_ACCESS: AccessPreparation = AccessPreparation::new();
+static mut LEFT_HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
+static mut RIGHT_HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
+static CELL_RETURN: CellReturn = CellReturn::new();
 
 type Table = (&'static TableStore, TableId);
 
@@ -144,7 +148,14 @@ pub(super) unsafe fn check(
             .write(CellSlot::for_cells(&mut *(&raw mut DATA_ACCESSES)).unwrap())
     };
     let (cell, allocation) = unsafe {
-        publish_data(allowance, physical, mapped, slot, &DATA_SPENDING, &DATA_ALLOCATION)
+        publish_data(
+            allowance,
+            physical,
+            mapped,
+            slot,
+            &DATA_SPENDING,
+            &DATA_ALLOCATION,
+        )
     };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
     let virtual_range = range(address, address + 2 * LENGTH);
@@ -608,7 +619,17 @@ pub(super) unsafe fn check(
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
     unsafe {
-        check_cell_closure(owner, allowance, physical, mapped, slot, cursor, cell, [left, right], address)
+        check_cell_closure(
+            owner,
+            allowance,
+            physical,
+            mapped,
+            slot,
+            cursor,
+            cell,
+            [left, right],
+            address,
+        )
     };
     assert_eq!(allowance.balance(), Ok(balance));
     kernel::metal::platform::boot::treaty::write(
@@ -635,7 +656,14 @@ unsafe fn check_cell_closure(
     const PAGE: u64 = 4096;
     let balance = allowance.balance().unwrap();
     let (cell, allocation) = unsafe {
-        publish_data(allowance, physical, mapped, slot, &CLOSING_SPENDING, &CLOSING_ALLOCATION)
+        publish_data(
+            allowance,
+            physical,
+            mapped,
+            slot,
+            &CLOSING_SPENDING,
+            &CLOSING_ALLOCATION,
+        )
     };
     assert_ne!(cell, previous);
     assert_eq!(stale.advance(Fast), Err(cell::Error::Scope));
@@ -643,7 +671,9 @@ unsafe fn check_cell_closure(
         DATA_CONSTRUCTION.closed_accesses(cell),
         Err(cell::Error::Access)
     ));
-    let span = owner.reserve_span(range(address, address + 2 * PAGE)).unwrap();
+    let span = owner
+        .reserve_span(range(address, address + 2 * PAGE))
+        .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let read = DATA_CONSTRUCTION
         .prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast)
@@ -652,32 +682,110 @@ unsafe fn check_cell_closure(
         .prepare(cell, bytes, Rights::READ_WRITE, &SECOND_ACCESS, Fast)
         .unwrap();
     let mapping = unsafe {
-        owner.map(span, InternalAddress::new(address), &FIRST_ACCESS, read, Fast)
-    }.unwrap();
-    assert_eq!(unsafe { owner.advance_mapping(mapping, Fast) }, Ok(MappingProgress::Pending));
-    assert_eq!(unsafe { owner.advance_mapping(mapping, Fast) }, Ok(MappingProgress::Active));
-    let original = owner.observe_mapping(mapping).unwrap();
+        owner.map(
+            span,
+            InternalAddress::new(address),
+            &FIRST_ACCESS,
+            read,
+            Fast,
+        )
+    }
+    .unwrap();
     assert_eq!(
-        owner.begin_protect(mapping, original.revision, Rights::READ_WRITE,
-            Some((&SECOND_ACCESS, write)), Fast),
+        unsafe { owner.advance_mapping(mapping, Fast) },
+        Ok(MappingProgress::Pending)
+    );
+    assert_eq!(
+        unsafe { owner.advance_mapping(mapping, Fast) },
+        Ok(MappingProgress::Active)
+    );
+    let original = owner.observe_mapping(mapping).unwrap();
+    let granule = PageSize::new(PAGE).unwrap();
+    let left = Flat::new(
+        PageCount::new(1 << 32), granule, unsafe { &mut *(&raw mut LEFT_HOLDINGS) },
+    ).unwrap();
+    let right = Flat::new(
+        PageCount::new(8), granule, unsafe { &mut *(&raw mut RIGHT_HOLDINGS) },
+    ).unwrap();
+    let start = PageOffset::new((1 << 32) - 2);
+    assert_eq!(
+        left.hold(PageOffset::new(start.get() + 1), &DATA_CONSTRUCTION, cell, Fast),
+        Err(flat::Error::Scope)
+    );
+    let holding = left.hold(start, &DATA_CONSTRUCTION, cell, Fast).unwrap();
+    let observed = left.inspect(PageOffset::new(start.get() + 1)).unwrap().unwrap();
+    assert_eq!(observed.held, holding);
+    assert_eq!(observed.cell, cell);
+    assert_eq!(observed.physical, physical);
+    assert_eq!(observed.range.length(), PageCount::new(2));
+    assert_eq!(left.inspect(PageOffset::new(0)), Ok(None));
+    assert_eq!(right.hold(PageOffset::new(0), &DATA_CONSTRUCTION, cell, Fast),
+        Err(flat::Error::Cell(cell::Error::Access)));
+    assert_eq!(DATA_CONSTRUCTION.shut(cell, Fast), Err(cell::Error::Access));
+    let mut retired = None;
+    assert_eq!(unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) }, Err(cell::Error::Access));
+    assert!(retired.is_none());
+    assert_eq!(DATA_CONSTRUCTION.forget_retired(cell, Fast), Err(cell::Error::Access));
+    assert_eq!(
+        left.transfer(holding, &right, PageOffset::new(7), Fast),
+        Err(flat::Error::Scope)
+    );
+    assert_eq!(left.inspect(start).unwrap().unwrap().held, holding);
+    let moved = left.transfer(holding, &right, PageOffset::new(3), Fast).unwrap();
+    assert_eq!(left.inspect(start), Ok(None));
+    assert_eq!(right.inspect(PageOffset::new(4)).unwrap().unwrap().cell, cell);
+    assert_eq!(left.transfer(holding, &right, PageOffset::new(0), Fast), Err(flat::Error::Gone));
+    // Even transferring back to the same coordinate cannot revive HeldAt.
+    let back = right.transfer(moved, &left, start, Fast).unwrap();
+    assert_ne!(back, holding);
+    assert_eq!(left.release(holding, &CELL_RETURN, Fast), Err(flat::Error::Gone));
+    assert_eq!(right.inspect(PageOffset::new(3)), Ok(None));
+    assert_eq!(owner.observe_mapping(mapping), Ok(original));
+    assert_eq!(SECOND_ACCESS.observe(), Ok(Some(write)));
+    assert_eq!(
+        owner.begin_protect(
+            mapping,
+            original.revision,
+            Rights::READ_WRITE,
+            Some((&SECOND_ACCESS, write)),
+            Fast
+        ),
         Ok(original.revision + 1)
     );
     for _ in 0..3 {
-        assert_eq!(unsafe { owner.advance_mapping(mapping, Fast) }, Ok(MappingProgress::Pending));
+        assert_eq!(
+            unsafe { owner.advance_mapping(mapping, Fast) },
+            Ok(MappingProgress::Pending)
+        );
     }
     assert_ne!(unsafe { descriptor(tables[0], address) }, 0);
     assert_eq!(unsafe { descriptor(tables[1], address + PAGE) }, 0);
 
-    DATA_CONSTRUCTION.shut(cell, Fast).unwrap();
+    left.begin_delete().unwrap();
+    assert_eq!(left.phase(), Ok(FlatPhase::Shutting));
+    assert_eq!(
+        left.transfer(back, &right, PageOffset::new(0), Fast),
+        Err(flat::Error::Shut)
+    );
+    assert_eq!(left.advance_retirement(&CELL_RETURN, Fast), Ok(Some(cell)));
+    assert_eq!(left.inspect(start), Ok(None));
+    assert_eq!(left.advance_retirement(&CELL_RETURN, Fast), Ok(None));
+    assert_eq!(left.phase(), Ok(FlatPhase::Retired));
+    assert_eq!(CELL_RETURN.observe(), Ok(Some(cell)));
+    assert_eq!(owner.observe_mapping(mapping).unwrap().phase, MappingPhase::Protecting);
     assert_eq!(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
         Err(cell::Error::Shut)
     );
-    let mut cursor = DATA_CONSTRUCTION.closed_accesses(cell).unwrap();
+    let mut cursor = CELL_RETURN.closed_accesses(cell).unwrap();
     let mut visited = [None; 2];
     for entry in &mut visited {
         let discovery = cursor.advance(Fast).unwrap();
-        let AccessDiscovery::Mapping { mapping: found, access } = discovery else {
+        let AccessDiscovery::Mapping {
+            mapping: found,
+            access,
+        } = discovery
+        else {
             panic!("original accepted CellAccess");
         };
         assert_eq!(found, mapping);
@@ -695,7 +803,9 @@ unsafe fn check_cell_closure(
             Err(nest::Error::Cell(cell::Error::Scope))
         );
         assert_eq!(cursor.advance(Fast), Ok(discovery));
-        owner.accept_closed_access(&mut cursor, found, access, Fast).unwrap();
+        owner
+            .accept_closed_access(&mut cursor, found, access, Fast)
+            .unwrap();
         let closing = owner.observe_mapping(mapping).unwrap();
         assert_eq!(closing.phase, MappingPhase::Removing);
         assert_eq!(closing.revision, original.revision);
@@ -706,18 +816,26 @@ unsafe fn check_cell_closure(
     assert_ne!(visited[0], visited[1]);
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
-    let mut retired = None;
     assert_eq!(
-        unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) },
+        unsafe { CELL_RETURN.retire(cell, &mut retired, Fast) },
         Err(cell::Error::Access)
     );
-    assert_eq!(allowance.balance().unwrap().occupied().get(), balance.occupied().get() + 2 * PAGE);
-    assert_eq!(unsafe { owner.advance_mapping(mapping, Fast) }, Ok(MappingProgress::Pending));
     assert_eq!(
-        unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) },
+        allowance.balance().unwrap().occupied().get(),
+        balance.occupied().get() + 2 * PAGE
+    );
+    assert_eq!(
+        unsafe { owner.advance_mapping(mapping, Fast) },
+        Ok(MappingProgress::Pending)
+    );
+    assert_eq!(
+        unsafe { CELL_RETURN.retire(cell, &mut retired, Fast) },
         Err(cell::Error::Access)
     );
-    assert_eq!(unsafe { owner.advance_mapping(mapping, Fast) }, Ok(MappingProgress::Removed));
+    assert_eq!(
+        unsafe { owner.advance_mapping(mapping, Fast) },
+        Ok(MappingProgress::Removed)
+    );
     assert_eq!(owner.observe_mapping(mapping), Err(nest::Error::Gone));
     assert_eq!(unsafe { descriptor(tables[0], address) }, 0);
     assert_eq!(unsafe { descriptor(tables[1], address + PAGE) }, 0);
@@ -725,8 +843,12 @@ unsafe fn check_cell_closure(
     owner.finish_release_span(span).unwrap();
     DATA_CONSTRUCTION.revoke(cell).unwrap();
     DATA_CONSTRUCTION.release(cell).unwrap();
-    unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) }.unwrap();
+    unsafe { CELL_RETURN.retire(cell, &mut retired, Fast) }.unwrap();
+    assert_eq!(CELL_RETURN.observe(), Ok(None));
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
+    // The independent grant position retains its original identity until
+    // explicitly settled; it did not own the returned physical material.
+    DATA_CONSTRUCTION.forget_retired(cell, Fast).unwrap();
     assert_eq!(DATA_CONSTRUCTION.locate(allocation), Ok(None));
     let mut receipt = None;
     unsafe { retired.take().unwrap().begin_return(&mut receipt) }
@@ -739,7 +861,7 @@ unsafe fn check_cell_closure(
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
     kernel::metal::platform::boot::treaty::write(
-        "PASS closed-cell prepared=1 discovery=1 exact-handoff=1 two-access=1 stale=1 refund=1\n",
+        "PASS closed-cell prepared=1 discovery=1 exact-handoff=1 two-access=1 stale=1 refund=1 flat=1 transfer=1 held-at=1\n",
     );
 }
 

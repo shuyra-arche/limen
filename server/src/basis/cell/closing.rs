@@ -47,17 +47,17 @@ impl CellConstruction {
         let slot = self
             .0
             .acquire(|state| Ok::<_, Error>(Self::original(state, id)?.cell.slot()))??;
-        let cursor = AccessCursor {
-            cell: id,
-            slot,
-            next: 0,
-        };
-        slot.0.acquire(|state| cursor.store(state).map(|_| ()))??;
-        Ok(cursor)
+        AccessCursor::new(id, slot)
     }
 }
 
 impl AccessCursor {
+    pub(super) fn new(cell: CellId, slot: &'static CellSlot) -> Result<Self, Error> {
+        let cursor = Self { cell, slot, next: 0 };
+        slot.0.acquire(|state| cursor.store(state).map(|_| ()))??;
+        Ok(cursor)
+    }
+
     fn store<'a>(&self, state: &'a mut State) -> Result<&'a mut OrdinaryAccesses, Error> {
         if state.generation != Some(self.cell.generation) {
             return Err(Error::Scope);

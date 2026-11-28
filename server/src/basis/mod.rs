@@ -1,4 +1,6 @@
 pub mod cell;
+#[cfg(any(limen_cooperative, test))]
+pub mod flat;
 #[cfg(limen_cooperative)]
 pub mod execution;
 #[cfg(limen_cooperative)]

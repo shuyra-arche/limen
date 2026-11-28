@@ -5,7 +5,9 @@ use core::{cmp::Ordering, ptr};
 use limen_treaty::model::{InternalAddress, InternalRange};
 
 use crate::{
-    basis::cell::{AcceptedAccess, AccessCursor, AccessId, AccessPreparation, MappingInput, Rights},
+    basis::cell::{
+        AcceptedAccess, AccessCursor, AccessId, AccessPreparation, MappingInput, Rights,
+    },
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Insertion, Link, Tree},
@@ -481,7 +483,10 @@ impl LocalNest<'_, '_> {
         plan.acquire(mode, |held| {
             let (state, mut cell) = slot.together(held, binding.state());
             state.record(binding.id())?;
-            if cursor.check_mapping(&mut cell, mapping, access).map_err(Error::Cell)? {
+            if cursor
+                .check_mapping(&mut cell, mapping, access)
+                .map_err(Error::Cell)?
+            {
                 // A live original AccessRecord with no matching Mapping
                 // is an invariant failure, not a Gone completion receipt.
                 let original = state.mappings.original(mapping).map_err(|_| Error::State)?;
@@ -489,7 +494,9 @@ impl LocalNest<'_, '_> {
                     original.id() == access && ptr::eq(original.slot(), slot)
                 };
                 if !owns(&original.access)
-                    && !original.target.as_ref()
+                    && !original
+                        .target
+                        .as_ref()
                         .and_then(|target| target.replacement.as_ref())
                         .is_some_and(owns)
                 {

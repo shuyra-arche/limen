@@ -81,6 +81,20 @@ impl Tree {
         Ok(Insertion(parent))
     }
 
+    /// Find the unique matching original interval using its ordered key.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn find(&self, mut compare: impl FnMut(Slot) -> Ordering) -> Option<Slot> {
+        let mut current = self.root;
+        while let Some(slot) = current {
+            match compare(slot) {
+                Ordering::Less => current = self.child(slot, Side::Left),
+                Ordering::Greater => current = self.child(slot, Side::Right),
+                Ordering::Equal => return Some(slot),
+            }
+        }
+        None
+    }
+
     /// Insert a prepaid original node after checking its membership and
     /// preparing the position under the same owner protection.
     pub(crate) fn insert(&mut self, slot: Slot, plan: Insertion) {

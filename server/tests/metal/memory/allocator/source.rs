@@ -735,14 +735,24 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
 
 #[test]
 fn ordinary_cell_publication_owns_cleared_material_and_an_independent_holding() {
+    check_ordinary_cell_publication(false);
+}
+
+#[test]
+fn flat_transfers_original_disposition_and_preserves_preparations() {
+    check_ordinary_cell_publication(true);
+}
+
+fn check_ordinary_cell_publication(transfer: bool) {
     use crate::{
         basis::cell::{
-            AccessDiscovery, AccessPreparation, AccessStorage, CellConstruction, CellSlot,
-            Error as CellError, Rights,
+            AccessDiscovery, AccessPreparation, AccessStorage, CellConstruction, CellReturn,
+            CellSlot, Error as CellError, Rights,
         },
+        basis::flat::{self, Flat, HoldingStorage, Phase as FlatPhase},
         metal::memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
     };
-    use limen_treaty::model::{ByteOffset, ByteRange};
+    use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize};
 
     let mut original = None;
     let (source, allowance) = source(&mut original, 8 * PAGE);
@@ -872,8 +882,40 @@ fn ordinary_cell_publication_owns_cleared_material_and_an_independent_holding() 
         construction.closed_accesses(published),
         Err(CellError::Access)
     ));
-    construction.shut(published, Fast).unwrap();
-    let mut cursor = construction.closed_accesses(published).unwrap();
+    let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
+    let mut cursor = if transfer {
+        let granule = PageSize::new(PAGE).unwrap();
+        let left = Flat::new(
+            PageCount::new(1 << 40), granule,
+            Box::leak(Box::new(HoldingStorage::<1>::new())),
+        ).unwrap();
+        let right = Flat::new(
+            PageCount::new(2), granule,
+            Box::leak(Box::new(HoldingStorage::<1>::new())),
+        ).unwrap();
+        let at = PageOffset::new((1 << 40) - 1);
+        assert_eq!(left.hold(PageOffset::new(1 << 40), construction, published, Fast),
+            Err(flat::Error::Scope));
+        let held = left.hold(at, construction, published, Fast).unwrap();
+        assert_eq!(left.inspect(at).unwrap().unwrap().physical, physical);
+        assert_eq!(left.inspect(PageOffset::new(0)), Ok(None));
+        assert_eq!(construction.shut(published, Fast), Err(CellError::Access));
+        let next = left.transfer(held, &right, PageOffset::new(0), Fast).unwrap();
+        assert_eq!(left.inspect(at), Ok(None));
+        assert_eq!(right.inspect(PageOffset::new(0)).unwrap().unwrap().cell, published);
+        assert_eq!(first.observe(), Ok(Some(c)));
+        assert_eq!(second.observe(), Ok(Some(b)));
+        assert_eq!(left.release(held, returning, Fast), Err(flat::Error::Gone));
+        right.begin_delete().unwrap();
+        assert_eq!(right.transfer(next, &left, at, Fast), Err(flat::Error::Shut));
+        assert_eq!(right.advance_retirement(returning, Fast), Ok(Some(published)));
+        assert_eq!(right.advance_retirement(returning, Fast), Ok(None));
+        assert_eq!(right.phase(), Ok(FlatPhase::Retired));
+        returning.closed_accesses(published).unwrap()
+    } else {
+        construction.shut(published, Fast).unwrap();
+        construction.closed_accesses(published).unwrap()
+    };
     assert_eq!(
         construction.prepare(published, range, Rights::READ, third, Fast),
         Err(CellError::Shut)
@@ -899,8 +941,16 @@ fn ordinary_cell_publication_owns_cleared_material_and_an_independent_holding() 
         Err(CellError::Pend(PendError::Exhausted))
     );
     let mut retired = None;
+    // Retire through whichever position currently owns the actual Cell.
+    let retire = |retired: &mut Option<_>| {
+        if transfer {
+            unsafe { returning.retire(published, retired, Fast) }
+        } else {
+            unsafe { construction.retire(published, retired, Fast) }
+        }
+    };
     assert_eq!(
-        unsafe { construction.retire(published, &mut retired, Fast) },
+        retire(&mut retired),
         Err(CellError::Access)
     );
     assert!(retired.is_none());
@@ -910,14 +960,18 @@ fn ordinary_cell_publication_owns_cleared_material_and_an_independent_holding() 
     assert_eq!(first.observe(), Ok(None));
     assert_eq!(second.observe(), Ok(Some(b)));
     assert_eq!(
-        unsafe { construction.retire(published, &mut retired, Fast) },
+        retire(&mut retired),
         Err(CellError::Access)
     );
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
     assert_eq!(second.observe(), Ok(None));
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
-    unsafe { construction.retire(published, &mut retired, Fast) }.unwrap();
+    retire(&mut retired).unwrap();
+    if transfer {
+        assert_eq!(returning.observe(), Ok(None));
+        construction.forget_retired(published, Fast).unwrap();
+    }
     assert_eq!(cursor.advance(Fast), Err(CellError::Scope));
     assert_eq!(construction.locate(id), Ok(None));
     assert_eq!(construction.initial_range(published), Err(CellError::Scope));
