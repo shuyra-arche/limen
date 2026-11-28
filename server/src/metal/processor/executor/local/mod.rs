@@ -133,7 +133,13 @@ impl Material {
     /// association, before installing any local register or ordinary operation.
     unsafe fn bind(&self) -> &'static native::Storage {
         let synchronization = unsafe { self.synchronization.bind() };
-        assert!(self.resident.executor.synchronization.set(synchronization).is_ok());
+        assert!(
+            self.resident
+                .executor
+                .synchronization
+                .set(synchronization)
+                .is_ok()
+        );
         self.resident
     }
 
@@ -240,7 +246,8 @@ fn installed() -> Option<&'static native::Storage> {
 /// The native resident storage is accessible only at the verified ordinary
 /// entry. Its ISA-specific resources remain with their actual owners.
 #[cfg(limen_target)]
-pub(in crate::metal::processor::executor) fn ordinary_storage() -> Option<&'static native::Storage> {
+pub(in crate::metal::processor::executor) fn ordinary_storage() -> Option<&'static native::Storage>
+{
     let observed = machine::entry()?;
     let resident = installed()?;
     let local = &resident.executor;
