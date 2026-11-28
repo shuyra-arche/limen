@@ -9,7 +9,9 @@ use super::{
 use crate::{
     basis::cell::CellTurn,
     metal::{
-        memory::mmu::table::{ENTRIES, Exposure, TablePage, branch::Branch, retirement::TableProgress},
+        memory::mmu::table::{
+            ENTRIES, Exposure, TablePage, branch::Branch, retirement::TableProgress,
+        },
         sync::treaty::TurnMode,
     },
 };
@@ -81,9 +83,7 @@ impl LocalRoot<'_, '_> {
         let branch = table.state.acquire(|state| {
             table.check(state, parent.id)?;
             let branch = state.branch(index).ok_or(TableError::State)?.1;
-            if branch.detached
-                || branch.id != child.id
-                || !core::ptr::eq(branch.child, child.store)
+            if branch.detached || branch.id != child.id || !core::ptr::eq(branch.child, child.store)
             {
                 return Err(TableError::Scope);
             }
@@ -111,7 +111,10 @@ impl LocalRoot<'_, '_> {
                 return Ok(None);
             }
             let page = child.page(&mut state.node)?;
-            if !table.format.matches_branch(page.cell.physical().start(), observed) {
+            if !table
+                .format
+                .matches_branch(page.cell.physical().start(), observed)
+            {
                 return Err(TableError::State);
             }
             if !empty(page, &mut locked)? {
@@ -120,7 +123,10 @@ impl LocalRoot<'_, '_> {
 
             // Retain the exact detached position before the first native
             // effect. The child's hardware Cell access remains accepted.
-            let branch = Branch { detached: true, ..branch };
+            let branch = Branch {
+                detached: true,
+                ..branch
+            };
             self.pruning = Some(Pruning {
                 parent,
                 exposure,
@@ -147,51 +153,63 @@ impl LocalRoot<'_, '_> {
         if self.installed().is_none() {
             return Err(TableError::State);
         }
-        let Pruning { parent, exposure, branch, phase } = pruning;
+        let Pruning {
+            parent,
+            exposure,
+            branch,
+            phase,
+        } = pruning;
         match phase {
             Phase::Breaking => {
-                unsafe { self.control.synchronize_tree(self.next) }
-                    .map_err(TableError::Switch)?;
-                parent.store.with_branch(parent.id, branch, mode, |held, parent_slot, child_slot| {
-                    let (state, mut locked) = parent_slot.together(held, &parent.store.state);
-                    let original = state.branch(branch.index).ok_or(TableError::State)?.1;
-                    if original.id != branch.id
-                        || !original.detached
-                        || !core::ptr::eq(original.child, branch.child)
-                    {
-                        return Err(TableError::Scope);
-                    }
-                    let page = parent.page(&mut state.node)?;
-                    if page.exposure != exposure {
-                        return Err(TableError::State);
-                    }
-                    let word = page.cell.retained_word(&mut locked, &page.access, branch.index)?;
-                    if unsafe { word.as_ptr().read_volatile() } != 0 {
-                        return Err(TableError::State);
-                    }
-                    let (state, mut locked) = child_slot.together(held, &branch.child.state);
-                    if state.first_branch().is_some() {
-                        return Err(TableError::State);
-                    }
-                    let child = Position {
-                        store: branch.child,
-                        id: branch.id,
-                        parent: Some((parent.id, branch.index)),
-                    };
-                    let page = child.page(&mut state.node)?;
-                    if !empty(page, &mut locked)? {
-                        return Err(TableError::State);
-                    }
-                    // The original non-leaf path is gone and native
-                    // completion excludes old traversal of this page.
-                    unsafe { page.cell.thaw(&mut locked, &page.access) }?;
-                    page.exposure = Exposure::Retiring(self.id);
-                    Ok(())
-                })?;
+                unsafe { self.control.synchronize_tree(self.next) }.map_err(TableError::Switch)?;
+                parent.store.with_branch(
+                    parent.id,
+                    branch,
+                    mode,
+                    |held, parent_slot, child_slot| {
+                        let (state, mut locked) = parent_slot.together(held, &parent.store.state);
+                        let original = state.branch(branch.index).ok_or(TableError::State)?.1;
+                        if original.id != branch.id
+                            || !original.detached
+                            || !core::ptr::eq(original.child, branch.child)
+                        {
+                            return Err(TableError::Scope);
+                        }
+                        let page = parent.page(&mut state.node)?;
+                        if page.exposure != exposure {
+                            return Err(TableError::State);
+                        }
+                        let word =
+                            page.cell
+                                .retained_word(&mut locked, &page.access, branch.index)?;
+                        if unsafe { word.as_ptr().read_volatile() } != 0 {
+                            return Err(TableError::State);
+                        }
+                        let (state, mut locked) = child_slot.together(held, &branch.child.state);
+                        if state.first_branch().is_some() {
+                            return Err(TableError::State);
+                        }
+                        let child = Position {
+                            store: branch.child,
+                            id: branch.id,
+                            parent: Some((parent.id, branch.index)),
+                        };
+                        let page = child.page(&mut state.node)?;
+                        if !empty(page, &mut locked)? {
+                            return Err(TableError::State);
+                        }
+                        // The original non-leaf path is gone and native
+                        // completion excludes old traversal of this page.
+                        unsafe { page.cell.thaw(&mut locked, &page.access) }?;
+                        page.exposure = Exposure::Retiring(self.id);
+                        Ok(())
+                    },
+                )?;
                 self.pruning.as_mut().expect("original Break").phase = Phase::Detached;
             }
             Phase::Detached => {
-                self.retirement.begin_pruned(parent.store, parent.id, exposure, branch, mode)?;
+                self.retirement
+                    .begin_pruned(parent.store, parent.id, exposure, branch, mode)?;
                 self.pruning.as_mut().expect("original detached page").phase = Phase::Returning;
             }
             Phase::Returning => {

@@ -21,7 +21,8 @@ use kernel::{
     },
 };
 use limen_treaty::model::{
-    Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, InternalRange, PhysicalRange,
+    Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, InternalRange, PhysicalAddress,
+    PhysicalRange,
 };
 
 static DATA_SPENDING: PendSpace = PendSpace::for_cells();
@@ -38,6 +39,15 @@ fn range(start: u64, end: u64) -> InternalRange {
     InternalRange::new(InternalAddress::new(start), InternalAddress::new(end)).unwrap()
 }
 
+// The actual supplied terminal table's original coherent identity mapping
+// stays resident. These diagnostics only read its real hardware descriptor.
+unsafe fn descriptor(table: Table, address: u64) -> u64 {
+    let physical = table.0.cell(table.1).unwrap().1.start();
+    let words = core::ptr::with_exposed_provenance::<u64>(physical.get() as usize);
+    let index = ((address >> 12) & 511) as usize;
+    u64::from_le(unsafe { words.wrapping_add(index).read_volatile() })
+}
+
 /// The fixture retains the original RAM, compatible Normal identity
 /// mapping and exclusive local native scope until all accesses settle.
 #[inline(never)]
@@ -51,6 +61,7 @@ pub(super) unsafe fn check(
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
     load: impl Fn(u64) -> u64,
     store: impl Fn(u64, u64),
+    read_only: impl Fn(u64, PhysicalAddress, u64),
 ) {
     const PAGE: u64 = 4096;
     const LENGTH: u64 = 2 * PAGE;
@@ -242,6 +253,8 @@ pub(super) unsafe fn check(
     assert_eq!(accepted.phase, MappingPhase::Installing);
     assert_eq!(accepted.access, first);
     assert_eq!(accepted.rights, Rights::READ_WRITE);
+    assert_eq!(accepted.revision, 1);
+    assert_eq!(accepted.target, None);
     assert_eq!(accepted.range, range(address, address + LENGTH));
     assert_eq!(
         unsafe { owner.map(span, virtual_address, &SECOND_ACCESS, second, Fast) },
@@ -308,10 +321,81 @@ pub(super) unsafe fn check(
     let adjacent = 0xe84b_9913_1020_321fu64;
     store(address, written);
     store(address + PAGE, adjacent);
-    assert_eq!(unsafe { owner.begin_prune(virtual_address, Fast) }, Ok(None));
     assert_eq!(
-        unsafe { owner.begin_prune(last_address, Fast) },
+        unsafe { owner.begin_prune(virtual_address, Fast) },
         Ok(None)
+    );
+    assert_eq!(unsafe { owner.begin_prune(last_address, Fast) }, Ok(None));
+    assert_eq!(links.len(), 2);
+    let left = links[0].2;
+    let right = links[1].2;
+    let before = owner.observe_mapping(mapping).unwrap();
+    assert_eq!(before.revision, 1);
+    assert_eq!(before.rights, Rights::READ_WRITE);
+    assert_eq!(
+        owner.begin_protect(mapping, before.revision + 1, Rights::READ, Fast),
+        Err(nest::Error::State)
+    );
+    let revision = owner.begin_protect(mapping, before.revision, Rights::READ, Fast).unwrap();
+    assert_eq!(revision, before.revision + 1);
+    let pending = owner.observe_mapping(mapping).unwrap();
+    assert_eq!(pending.phase, MappingPhase::Protecting);
+    assert_eq!(pending.target, Some((revision, Rights::READ)));
+    assert_eq!(pending.revision, before.revision);
+    assert_eq!(pending.access, before.access);
+    assert_eq!(
+        owner.begin_protect(mapping, before.revision, Rights::READ, Fast),
+        Err(nest::Error::Busy)
+    );
+    assert_eq!(
+        unsafe { owner.advance_mapping(mapping, Fast) },
+        Ok(MappingProgress::Pending)
+    );
+    assert_eq!(unsafe { descriptor(left, address) }, 0);
+    assert_ne!(unsafe { descriptor(right, address + PAGE) }, 0);
+    assert_eq!(
+        unsafe { owner.advance_mapping(mapping, Fast) },
+        Ok(MappingProgress::Pending)
+    );
+    // The entire original range is broken before even the first Make.
+    assert_eq!(unsafe { descriptor(left, address) }, 0);
+    assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
+    assert_eq!(
+        unsafe { owner.map(span, virtual_address, &SECOND_ACCESS, second, Fast) },
+        Err(nest::Error::Conflict)
+    );
+    assert_eq!(SECOND_ACCESS.observe(), Ok(Some(second)));
+    assert_eq!(
+        unsafe { owner.begin_prune(virtual_address, Fast) },
+        Err(nest::Error::Busy)
+    );
+    assert_eq!(
+        unsafe { owner.advance_mapping(mapping, Fast) },
+        Ok(MappingProgress::Pending)
+    );
+    read_only(address, physical.start(), unsafe { descriptor(left, address) });
+    assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
+    assert_eq!(
+        unsafe { owner.advance_mapping(mapping, Fast) },
+        Ok(MappingProgress::Active)
+    );
+    let after = owner.observe_mapping(mapping).unwrap();
+    assert_eq!(after.phase, MappingPhase::Active);
+    assert_eq!(after.revision, revision);
+    assert_eq!(after.rights, Rights::READ);
+    assert_eq!(after.access, before.access);
+    assert_eq!(after.target, None);
+    read_only(address, physical.start(), unsafe { descriptor(left, address) });
+    read_only(
+        address + PAGE,
+        physical.start().advance(ByteLength::new(PAGE)).unwrap(),
+        unsafe { descriptor(right, address + PAGE) },
+    );
+    assert_eq!(load(address), written);
+    assert_eq!(load(address + PAGE), adjacent);
+    assert_eq!(
+        owner.begin_protect(mapping, revision, Rights::READ_WRITE, Fast),
+        Err(nest::Error::Scope)
     );
     owner.begin_unmap(mapping).unwrap();
     assert_eq!(
@@ -341,6 +425,37 @@ pub(super) unsafe fn check(
         Ok(MappingProgress::Removed)
     );
     assert_eq!(owner.observe_mapping(mapping), Err(nest::Error::Gone));
+
+    // A second change loses to Unmap after the first target Make.
+    // Both the old and possible target effects must be retired by the
+    // original Mapping; the target revision must never become Active.
+    let fresh = DATA_CONSTRUCTION
+        .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
+        .unwrap();
+    let changed = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, fresh, Fast) }.unwrap();
+    assert_eq!(unsafe { owner.advance_mapping(changed, Fast) }, Ok(MappingProgress::Pending));
+    assert_eq!(unsafe { owner.advance_mapping(changed, Fast) }, Ok(MappingProgress::Active));
+    let old = owner.observe_mapping(changed).unwrap();
+    assert_eq!(owner.begin_protect(changed, old.revision, Rights::READ, Fast), Ok(old.revision + 1));
+    for _ in 0..3 {
+        assert_eq!(unsafe { owner.advance_mapping(changed, Fast) }, Ok(MappingProgress::Pending));
+    }
+    read_only(address, physical.start(), unsafe { descriptor(left, address) });
+    assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
+    owner.begin_unmap(changed).unwrap();
+    assert_eq!(unsafe { owner.advance_mapping(changed, Fast) }, Ok(MappingProgress::Pending));
+    let closing = owner.observe_mapping(changed).unwrap();
+    assert_eq!(closing.phase, MappingPhase::Removing);
+    assert_eq!(closing.revision, old.revision);
+    assert_eq!(closing.access, fresh);
+    assert_eq!(
+        unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) },
+        Err(cell::Error::Access)
+    );
+    assert_eq!(unsafe { owner.advance_mapping(changed, Fast) }, Ok(MappingProgress::Removed));
+    assert_eq!(owner.observe_mapping(changed), Err(nest::Error::Gone));
+    assert_eq!(unsafe { descriptor(left, address) }, 0);
+    assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
 
     let replacement =
         unsafe { owner.map(span, virtual_address, &SECOND_ACCESS, second, Fast) }.unwrap();
@@ -409,7 +524,7 @@ pub(super) unsafe fn check(
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
     kernel::metal::platform::boot::treaty::write(
-        "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1\n",
+        "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1 protect=1 protect-cancel=1\n",
     );
 }
 

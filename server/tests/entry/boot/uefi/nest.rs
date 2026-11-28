@@ -255,6 +255,14 @@ fn construct(boot: &Boot<'_>) -> Prepared {
             |address, value| {
                 asm!("mov [{}], {}", in(reg) address, in(reg) value, options(nostack));
             },
+            |_, physical, observed| {
+                let expected = format.leaf(
+                    physical, 0,
+                    kernel::metal::memory::mmu::treaty::Privilege::Kernel,
+                    LeafAccess::ReadOnly, Memory::Normal,
+                ).unwrap();
+                assert!(format.matches_leaf(expected, observed));
+            },
         )
     };
     unsafe {

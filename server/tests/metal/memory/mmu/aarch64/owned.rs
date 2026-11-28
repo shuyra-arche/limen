@@ -261,6 +261,16 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
                 assert_eq!(write_translation(address) & (OUTPUT | 1), physical);
                 asm!("str {}, [{}]", in(reg) value, in(reg) address, options(nostack));
             },
+            |address, physical, observed| {
+                let expected = profile.leaf(
+                    physical, 0,
+                    kernel::metal::memory::mmu::treaty::Privilege::Kernel,
+                    LeafAccess::ReadOnly, Memory::Normal,
+                ).unwrap();
+                assert_eq!(observed, expected);
+                assert_eq!(translation(address) & (OUTPUT | 1), physical.get());
+                assert_ne!(write_translation(address) & 1, 0);
+            },
         )
     };
     assert_ne!(translation(dynamic_address) & 1, 0);

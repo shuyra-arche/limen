@@ -22,6 +22,14 @@ fn leaf(rights: Rights) -> Result<LeafAccess, Error> {
     }
 }
 
+fn rights(access: LeafAccess) -> Rights {
+    match access {
+        LeafAccess::ReadOnly => Rights::READ,
+        LeafAccess::ReadWrite => Rights::READ_WRITE,
+        LeafAccess::ReadExecute => Rights::READ.union(Rights::EXECUTE),
+    }
+}
+
 fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
     if !range.length().get().is_multiple_of(4096) {
         return Err(Error::Access);
@@ -189,18 +197,12 @@ impl AcceptedAccess {
         self.slot
     }
 
-    /// Complete only this accepted use with the original removed native
-    /// Translation. The Mapping owner keeps its own Turn and acknowledges
-    /// the use in the same commit.
-    pub(in crate::basis) fn finish_locked(
+    fn original_locked<'a>(
         &self,
-        held: &mut super::CellTurn<'_>,
+        held: &'a mut super::CellTurn<'_>,
         owner: MappingId,
         translation: &LocalTranslation,
-    ) -> Result<(), Error> {
-        if translation.phase() != TranslationPhase::Removed {
-            return Err(Error::Access);
-        }
+    ) -> Result<&'a mut super::AccessRecord, Error> {
         if !ptr::eq(held.slot, self.slot) {
             return Err(Error::Scope);
         }
@@ -211,15 +213,68 @@ impl AcceptedAccess {
             return Err(Error::Scope);
         }
         let base = cell.allocation.physical().start();
-        let store = state.accesses.ordinary()?;
-        let record = store.original(id)?;
+        let record = state.accesses.ordinary()?.original(id)?;
         record.accepted(&self.access)?;
         if record.owner != AccessOwner::Mapping(owner)
             || physical(base, record.range)? != translation.physical()
-            || leaf(record.rights)? != translation.access()
+            || !record.rights.covers(rights(translation.access()))
         {
             return Err(Error::Scope);
         }
+        Ok(record)
+    }
+
+    /// Verify the original accepted use before narrowing. No fresh Pend
+    /// admission is manufactured: pure reduction reuses that exact use.
+    pub(in crate::basis) fn check_protection(
+        &self,
+        held: &mut super::CellTurn<'_>,
+        owner: MappingId,
+        translation: &LocalTranslation,
+    ) -> Result<(), Error> {
+        let record = self.original_locked(held, owner, translation)?;
+        if record.rights != Rights::READ_WRITE || translation.access() != LeafAccess::ReadWrite {
+            return Err(Error::Access);
+        }
+        Ok(())
+    }
+
+    /// Target read-only effects and the end of the old revision have both
+    /// completed. Narrow the same AccessRecord in the Nest commit.
+    pub(in crate::basis) fn finish_protection(
+        &self,
+        held: &mut super::CellTurn<'_>,
+        owner: MappingId,
+        translation: &LocalTranslation,
+    ) -> Result<(), Error> {
+        if translation.phase() != TranslationPhase::Active
+            || translation.access() != LeafAccess::ReadOnly
+        {
+            return Err(Error::Access);
+        }
+        let record = self.original_locked(held, owner, translation)?;
+        if record.rights != Rights::READ_WRITE {
+            return Err(Error::Access);
+        }
+        record.rights = Rights::READ;
+        Ok(())
+    }
+
+    /// Complete only this accepted use with the original removed native
+    /// Translation. Removing may have won during narrowing; the original
+    /// access covers every possible old and target effect.
+    pub(in crate::basis) fn finish_locked(
+        &self,
+        held: &mut super::CellTurn<'_>,
+        owner: MappingId,
+        translation: &LocalTranslation,
+    ) -> Result<(), Error> {
+        if translation.phase() != TranslationPhase::Removed {
+            return Err(Error::Access);
+        }
+        self.original_locked(held, owner, translation)?;
+        let id = self.access.id;
+        let store = held.state.accesses.ordinary()?;
         let key = super::Key::new(store.scope, id.0.slot(), id.0.generation());
         store.remove(key);
         Ok(())

@@ -490,6 +490,9 @@ pub fn check(boot: &Boot<'_>) {
             |address, value| {
                 asm!("sd {}, 0({})", in(reg) value, in(reg) address, options(nostack));
             },
+            |_, physical, observed| {
+                assert_eq!(observed, FORMAT.leaf(physical, 0, LeafAccess::ReadOnly).unwrap());
+            },
         )
     };
     assert_eq!(allowance.balance(), Ok(expanded));

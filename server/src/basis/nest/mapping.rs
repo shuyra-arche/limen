@@ -9,7 +9,7 @@ use crate::{
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Insertion, Link, Tree},
-        memory::mmu::treaty::{LocalTranslation, TableError, TranslationPhase},
+        memory::mmu::treaty::{LeafAccess, LocalTranslation, TableError, TranslationPhase},
         sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
     },
 };
@@ -23,6 +23,7 @@ pub struct MappingId(Key<NestId>);
 pub enum MappingPhase {
     Installing,
     Active,
+    Protecting,
     Removing,
 }
 
@@ -39,6 +40,8 @@ pub struct MappingObservation {
     pub range: InternalRange,
     pub rights: Rights,
     pub access: AccessId,
+    pub revision: u64,
+    pub target: Option<(u64, Rights)>,
     pub phase: MappingPhase,
 }
 
@@ -48,6 +51,8 @@ struct Mapping {
     range: InternalRange,
     rights: Rights,
     access: AcceptedAccess,
+    revision: u64,
+    target: Option<(u64, Rights)>,
     phase: MappingPhase,
     // Taken only by the exclusive local owner into its persistent work
     // position while advancing this exact native effect.
@@ -280,6 +285,8 @@ impl LocalNest<'_, '_> {
                         range,
                         rights: input.rights(),
                         access: accepted,
+                        revision: 1,
+                        target: None,
                         phase: MappingPhase::Installing,
                         translation: self.work.prepared.take(),
                     },
@@ -323,8 +330,67 @@ impl LocalNest<'_, '_> {
                 range: original.range,
                 rights: original.rights,
                 access: original.access.id(),
+                revision: original.revision,
+                target: original.target,
                 phase: original.phase,
             })
+        })?
+    }
+
+    /// Admit one pure narrowing of the complete exact Active revision.
+    /// The same accepted use and leaf claims survive the Break/Make gap.
+    /// Expanding permissions needs a separate newly accepted access and
+    /// is deliberately not admitted by this entry.
+    pub fn begin_protect(
+        &mut self,
+        id: MappingId,
+        revision: u64,
+        rights: Rights,
+        mode: TurnMode,
+    ) -> Result<u64, Error> {
+        if self.work.prepared.is_some() || self.work.active.is_some() || self.root.has_pending_edit() {
+            return Err(Error::Busy);
+        }
+        if self.root.installed().is_none() {
+            return Err(Error::Scope);
+        }
+        let binding = self.binding;
+        let slot = binding.state().acquire(|state| {
+            state.record(binding.id())?;
+            Ok::<_, Error>(state.mappings.original(id)?.access.slot())
+        })??;
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        slot.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let (state, mut cell) = slot.together(held, binding.state());
+            if state.record(binding.id())?.phase == Phase::Draining {
+                return Err(Error::Shut);
+            }
+            let original = state.mappings.original(id)?;
+            let (span, range) = (original.span, original.range);
+            state.spans.check_map(span, range)?;
+            let original = state.mappings.original(id)?;
+            if original.phase != MappingPhase::Active {
+                return Err(Error::Busy);
+            }
+            if original.revision != revision || original.target.is_some() {
+                return Err(Error::State);
+            }
+            if original.rights != Rights::READ_WRITE || rights != Rights::READ {
+                return Err(Error::Scope);
+            }
+            let next = revision.checked_add(1).ok_or(Error::Exhausted)?;
+            let translation = original.translation.as_mut().ok_or(Error::State)?;
+            if translation.range() != range {
+                return Err(Error::Scope);
+            }
+            original.access.check_protection(&mut cell, id, translation).map_err(Error::Cell)?;
+            translation.prepare_protection(LeafAccess::ReadOnly).map_err(Error::Table)?;
+            original.target = Some((next, rights));
+            original.phase = MappingPhase::Protecting;
+            Ok(next)
         })?
     }
 
@@ -342,8 +408,9 @@ impl LocalNest<'_, '_> {
     /// its original Mapping. A Busy acknowledgement retains the work.
     ///
     /// # Safety
-    /// All independent software users of a removing mapping have stopped.
-    /// Retain the original local root, backing RAM and native control scope.
+    /// All independent users of a removing or protecting mapping have
+    /// stopped and cannot reenter the old revision. Retain the original
+    /// local root, backing RAM and native control scope.
     pub unsafe fn advance_mapping(
         &mut self,
         id: MappingId,
@@ -408,6 +475,48 @@ impl LocalNest<'_, '_> {
                 } else {
                     Ok(MappingProgress::Pending)
                 }
+            })?;
+        }
+
+        if phase == MappingPhase::Protecting {
+            if let Err(error) = unsafe { self.root.advance_protection(&mut work.translation, mode) } {
+                if error != TableError::Acquire(TurnAcquireError::Busy) {
+                    work.failed_install = true;
+                }
+                return Err(Error::Table(error));
+            }
+            if work.translation.phase() != TranslationPhase::Active {
+                return Ok(MappingProgress::Pending);
+            }
+            let slot = binding.state().acquire(|state| {
+                Ok::<_, Error>(state.mappings.original(id)?.access.slot())
+            })??;
+            let mut workspace = TurnWorkspace::<2>::new();
+            let mut plan = workspace.plan();
+            plan.insert(binding.state()).expect("original Nest");
+            slot.plan(&mut plan);
+            return plan.acquire(mode, |held| {
+                let (state, mut cell) = slot.together(held, binding.state());
+                let original = state.mappings.original(id)?;
+                if original.phase != MappingPhase::Protecting {
+                    return Ok(MappingProgress::Pending);
+                }
+                let (revision, rights) = original.target.ok_or(Error::State)?;
+                let work = self.work.active.as_ref().expect("original protection");
+                if original.range != work.translation.range()
+                    || original.revision.checked_add(1) != Some(revision)
+                    || rights != Rights::READ
+                {
+                    return Err(Error::State);
+                }
+                original.access.finish_protection(&mut cell, id, &work.translation).map_err(Error::Cell)?;
+                let work = self.work.active.take().expect("completed original protection");
+                original.translation = Some(work.translation);
+                original.revision = revision;
+                original.rights = rights;
+                original.target = None;
+                original.phase = MappingPhase::Active;
+                Ok(MappingProgress::Active)
             })?;
         }
 
