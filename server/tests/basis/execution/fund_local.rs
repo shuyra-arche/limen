@@ -164,10 +164,7 @@ pub(super) fn run(
     (scenario.complete)()
 }
 
-pub(super) fn work(
-    current: &mut Current,
-    span: unsafe extern "C" fn(*const u8, u64),
-) -> u64 {
+pub(super) fn work(current: &mut Current, span: unsafe extern "C" fn(*const u8, u64)) -> u64 {
     assert_eq!(ENTRIES.fetch_add(1, Ordering::Relaxed), 0);
     let original = current.occupancy().unwrap();
     unsafe { span(FINISH.as_ptr(), LIMIT.load(Ordering::Relaxed)) };

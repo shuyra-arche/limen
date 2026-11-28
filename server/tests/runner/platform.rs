@@ -6,8 +6,8 @@ use std::{fs, path::Path};
 #[path = "../target/support/platform.rs"]
 mod declaration;
 pub use declaration::{
-    Acceleration, Board, Declaration, Device, DmaMask, Firmware, Interrupt, Iommu, Platform, Purpose,
-    Serial, Setting,
+    Acceleration, Board, Declaration, Device, DmaMask, Firmware, Interrupt, Iommu, Platform,
+    Purpose, Serial, Setting,
 };
 
 #[derive(Debug)]
