@@ -2,31 +2,37 @@
 
 use core::{cmp::Ordering, ptr};
 
-use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize, PhysicalRange};
+use limen_treaty::model::{ByteRange, PageCount, PageOffset, PageRange, PageSize, PhysicalRange};
 
 use super::{
     cell::{
-        self, AccessCursor, AccessId, Cell, CellConstruction, CellId, CellRef, CellReturn,
-        MaintenanceAccess, MaintenanceCopy, MaintenanceId, MaintenanceMode, MaintenancePhase,
-        MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId, MaintenanceSlice,
+        self, AccessCursor, AccessId, AccessPreparation, Cell, CellConstruction, CellId, CellRef,
+        CellReturn, MaintenanceAccess, MaintenanceCopy, MaintenanceId, MaintenanceMode,
+        MaintenancePhase, MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId,
+        MaintenanceSlice, Rights,
     },
     pend::{self, RootHolding, RootRef, RootRevoker, RootSlot},
 };
 use crate::metal::{
-    identity::treaty::{Entry, GenerationTable, Key, ReserveError},
+    identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
     index::{Insertion, Link, Tree},
     memory::access::treaty::ram::synchronize_coherent,
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-/// A permanent Flat namespace backed by the one original HoldingStorage.
-/// Safe construction never reuses that storage; Holding slots have their
-/// own generations. Reusable Flat instance storage is not yet admitted.
+mod retirement;
+
+pub use retirement::{DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn};
+
+/// Exact logical space identity at one generation of its resident slot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FlatId(usize);
+pub struct FlatId {
+    slot: usize,
+    generation: Generation,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HoldingId(Key<FlatId>);
+pub struct HoldingId(Key<FlatId>, Generation);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeldAt {
@@ -47,6 +53,8 @@ pub struct HoldingInfo {
 pub enum FlatRight {
     Maintain,
     Release,
+    Delete,
+    Select,
 }
 
 /// One root's immutable authority on this Flat and window. A byte grant
@@ -74,12 +82,15 @@ impl FlatIssuer {
         right: FlatRight,
         mode: TurnMode,
     ) -> Result<(RootHolding<FlatPermit>, RootRevoker<FlatPermit>), Error> {
-        if self.flat != flat.id || range.end().get() > self.pages.get() {
+        if self.flat != flat.id
+            || range.end().get() > self.pages.get()
+            || right == FlatRight::Delete
+        {
             return Err(Error::Scope);
         }
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
-        plan.insert(&flat.state).expect("original Flat issuer");
+        plan.insert(&flat.slot.state).expect("original Flat issuer");
         receiver.plan(&mut plan);
         let permit = FlatPermit {
             flat: self.flat,
@@ -87,9 +98,7 @@ impl FlatIssuer {
             right,
         };
         plan.acquire(mode, |held| {
-            held.access(&flat.state)
-                .expect("original Flat issuer")
-                .check_open()?;
+            flat.locked(held)?.check_open()?;
             Ok(receiver.publish(held, permit)?)
         })?
     }
@@ -134,6 +143,7 @@ fn reserve_error(error: ReserveError) -> Error {
 }
 
 struct Holding {
+    serial: Generation,
     range: PageRange,
     cell: Cell,
 }
@@ -175,21 +185,39 @@ pub enum Phase {
 }
 
 struct State {
+    id: FlatId,
+    published: bool,
     phase: Phase,
+    last_holding: Option<Generation>,
+    next_retirement: PageOffset,
     entries: GenerationTable<'static, FlatId, Holding>,
     tree: Tree,
 }
 
-/// A trusted kernel reference to one ordinary Flat. Public FlatPermit
-/// admission and reusable Flat instance storage are separate contracts.
+/// Prepaid resident instance and sparse Holding storage. Only a fully
+/// retired generation releases the slot for another publication.
+pub struct FlatSlot {
+    identity: usize,
+    state: TurnLock<State>,
+}
+
+/// A trusted kernel binding to one exact Ordinary Flat generation. It
+/// contains no borrow of mutable instance or Holding storage.
 pub struct Flat {
     id: FlatId,
     pages: PageCount,
     granule: PageSize,
-    state: TurnLock<State>,
+    slot: &'static FlatSlot,
 }
 
 impl State {
+    fn check_instance(&self, id: FlatId) -> Result<(), Error> {
+        if !self.published || self.id != id {
+            return Err(Error::Gone);
+        }
+        Ok(())
+    }
+
     fn check_open(&self) -> Result<(), Error> {
         if self.phase != Phase::Open {
             return Err(Error::Shut);
@@ -198,17 +226,28 @@ impl State {
     }
 
     fn original(&self, expected: HeldAt) -> Result<&Holding, Error> {
-        if expected.flat != expected.holding.0.scope() {
+        if expected.flat != self.id || expected.flat != expected.holding.0.scope() {
             return Err(Error::Scope);
         }
         self.entries
             .get(expected.holding.0)
-            .filter(|holding| holding.range.start() == expected.start)
+            .filter(|holding| {
+                holding.range.start() == expected.start && holding.serial == expected.holding.1
+            })
             .ok_or(Error::Gone)
+    }
+
+    fn held_at(&self, key: Key<FlatId>, holding: &Holding) -> HeldAt {
+        HeldAt {
+            flat: self.id,
+            start: holding.range.start(),
+            holding: HoldingId(key, holding.serial),
+        }
     }
 
     fn prepare(&self, range: PageRange) -> Result<Insertion, Error> {
         self.check_open()?;
+        Generation::next(self.last_holding).ok_or(Error::Exhausted)?;
         let position = self
             .tree
             .prepare(|slot| {
@@ -232,19 +271,19 @@ impl State {
     }
 
     fn publish(&mut self, position: Insertion, range: PageRange, cell: Cell) -> HeldAt {
+        let serial = Generation::next(self.last_holding).expect("preflighted Holding identity");
         let reservation = self.entries.reserve().expect("preflighted Holding slot");
         let key = reservation.key();
-        assert!(
-            self.entries
-                .publish(reservation, Holding { range, cell })
-                .is_ok()
-        );
+        let holding = Holding {
+            serial,
+            range,
+            cell,
+        };
+        let at = self.held_at(key, &holding);
+        assert!(self.entries.publish(reservation, holding).is_ok());
         self.tree.insert(key.slot(), position);
-        HeldAt {
-            flat: key.scope(),
-            start: range.start(),
-            holding: HoldingId(key),
-        }
+        self.last_holding = Some(serial);
+        at
     }
 
     fn remove(&mut self, expected: HeldAt) -> Cell {
@@ -257,37 +296,93 @@ impl State {
     }
 }
 
-impl Flat {
+impl FlatSlot {
     pub fn new<const CAPACITY: usize>(
-        pages: PageCount,
-        granule: PageSize,
         storage: &'static mut HoldingStorage<CAPACITY>,
     ) -> Result<Self, Error> {
-        Self::new_with_issuer(pages, granule, storage).map(|(flat, _)| flat)
-    }
-
-    pub fn new_with_issuer<const CAPACITY: usize>(
-        pages: PageCount,
-        granule: PageSize,
-        storage: &'static mut HoldingStorage<CAPACITY>,
-    ) -> Result<(Self, FlatIssuer), Error> {
-        if CAPACITY == 0 || pages.get() == 0 {
+        if CAPACITY == 0 {
             return Err(Error::Capacity);
         }
-        let id = FlatId(ptr::from_ref(storage).addr());
+        let identity = ptr::from_ref(storage).addr();
+        let id = FlatId {
+            slot: identity,
+            generation: Generation::FIRST,
+        };
         let entries =
             GenerationTable::new(id, &mut storage.entries).map_err(|_| Error::Capacity)?;
-        let flat = Self {
-            id,
-            pages,
-            granule,
+        Ok(Self {
+            identity,
             state: TurnLock::new(State {
-                phase: Phase::Open,
+                id,
+                published: false,
+                phase: Phase::Retired,
+                last_holding: None,
+                next_retirement: PageOffset::new(0),
                 entries,
                 tree: Tree::new(&mut storage.links),
             }),
-        };
-        Ok((flat, FlatIssuer { flat: id, pages }))
+        })
+    }
+
+    /// Publish the new instance and its original independent full-range
+    /// DELETE owner in the same commit.
+    pub fn publish(
+        &'static self,
+        pages: PageCount,
+        granule: PageSize,
+        retirement: &'static FlatRetirement,
+        mode: TurnMode,
+    ) -> Result<(Flat, FlatIssuer, FlatDelete), Error> {
+        let full = PageRange::new(PageOffset::new(0), PageOffset::new(pages.get()))
+            .ok_or(Error::Capacity)?;
+        let mut workspace = TurnWorkspace::<4>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.state).expect("original Flat slot");
+        retirement.plan_publication(&mut plan);
+        plan.acquire(mode, |held| {
+            retirement.preflight_publication(held)?;
+            let state = held.access(&self.state).expect("original Flat slot");
+            if state.phase != Phase::Retired {
+                return Err(Error::Conflict);
+            }
+            assert!(state.tree.is_empty());
+            let id = if state.published {
+                let generation =
+                    Generation::next(Some(state.id.generation)).ok_or(Error::Exhausted)?;
+                let id = FlatId {
+                    slot: self.identity,
+                    generation,
+                };
+                state
+                    .entries
+                    .recycle_empty(id)
+                    .expect("fully retired Holding storage");
+                id
+            } else {
+                state.id
+            };
+            state.id = id;
+            state.published = true;
+            state.phase = Phase::Open;
+            state.last_holding = None;
+            state.next_retirement = PageOffset::new(0);
+            let flat = Flat {
+                id,
+                pages,
+                granule,
+                slot: self,
+            };
+            let delete = retirement.publish(held, &flat, full);
+            Ok((flat, FlatIssuer { flat: id, pages }, delete))
+        })?
+    }
+}
+
+impl Flat {
+    fn locked<'a>(&self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut State, Error> {
+        let state = held.access(&self.slot.state).expect("original Flat slot");
+        state.check_instance(self.id)?;
+        Ok(state)
     }
 
     pub fn id(&self) -> FlatId {
@@ -295,7 +390,10 @@ impl Flat {
     }
 
     pub fn phase(&self) -> Result<Phase, Error> {
-        Ok(self.state.acquire(|state| state.phase)?)
+        self.slot.state.acquire(|state| {
+            state.check_instance(self.id)?;
+            Ok(state.phase)
+        })?
     }
 
     fn range(&self, at: PageOffset, cell: CellRef) -> Result<PageRange, Error> {
@@ -308,15 +406,18 @@ impl Flat {
     }
 
     fn reference(&self, expected: HeldAt) -> Result<CellRef, Error> {
-        self.state
-            .acquire(|state| Ok(state.original(expected)?.cell.reference()))?
+        self.slot.state.acquire(|state| {
+            state.check_instance(self.id)?;
+            Ok(state.original(expected)?.cell.reference())
+        })?
     }
 
     pub fn inspect(&self, at: PageOffset) -> Result<Option<HoldingInfo>, Error> {
         if at.get() >= self.pages.get() {
             return Err(Error::Scope);
         }
-        self.state.acquire(|state| {
+        self.slot.state.acquire(|state| {
+            state.check_instance(self.id)?;
             let Some(slot) = state.tree.find(|slot| {
                 let range = state
                     .entries
@@ -339,11 +440,7 @@ impl Flat {
                 .published_at(slot.index())
                 .expect("indexed Holding");
             Ok(Some(HoldingInfo {
-                held: HeldAt {
-                    flat: self.id,
-                    start: holding.range.start(),
-                    holding: HoldingId(key),
-                },
+                held: state.held_at(key, holding),
                 range: holding.range,
                 cell: holding.cell.id(),
                 physical: holding.cell.physical(),
@@ -364,16 +461,13 @@ impl Flat {
         let range = self.range(at, cell)?;
         let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.state).expect("target Flat");
+        plan.insert(&self.slot.state).expect("target Flat");
         source.plan_disposition(&mut plan);
         cell.slot().plan(&mut plan);
         plan.acquire(mode, |held| {
-            let position = held
-                .access(&self.state)
-                .expect("target Flat")
-                .prepare(range)?;
+            let position = self.locked(held)?.prepare(range)?;
             let disposition = source.take_disposition(held, cell)?;
-            let state = held.access(&self.state).expect("target Flat");
+            let state = self.locked(held)?;
             Ok(state.publish(position, range, disposition))
         })?
     }
@@ -387,28 +481,70 @@ impl Flat {
         at: PageOffset,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
-        if self.id == target.id {
+        if ptr::eq(self.slot, target.slot) {
             return Err(Error::Scope);
         }
         let cell = self.reference(expected)?;
         let range = target.range(at, cell)?;
         let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.state).expect("source Flat");
-        plan.insert(&target.state).expect("target Flat");
+        plan.insert(&self.slot.state).expect("source Flat");
+        plan.insert(&target.slot.state).expect("target Flat");
         cell.slot().plan(&mut plan);
         plan.acquire(mode, |held| {
             cell.check_open(held)?;
             let (source, destination) = held
-                .access_pair(&self.state, &target.state)
-                .expect("original Flats");
-            source.check_open()?;
+                .access_pair(&self.slot.state, &target.slot.state)
+                .expect("distinct Flat slots");
+            source.check_instance(self.id)?;
+            destination.check_instance(target.id)?;
             if source.original(expected)?.cell.id() != cell.id() {
                 return Err(Error::Scope);
             }
             let position = destination.prepare(range)?;
             let original = source.remove(expected);
             Ok(destination.publish(position, range, original))
+        })?
+    }
+
+    /// Match logical scope and exact HeldAt before preparing a byte access
+    /// at the original Cell receiver. A later transfer cannot redirect it.
+    pub fn select_access(
+        &self,
+        expected: HeldAt,
+        select: RootHolding<FlatPermit>,
+        authority: &'static CellConstruction,
+        range: ByteRange,
+        rights: Rights,
+        receiver: &'static AccessPreparation,
+        mode: TurnMode,
+    ) -> Result<AccessId, Error> {
+        let cell = self.reference(expected)?;
+        let logical_page = |offset: u64| {
+            expected
+                .start
+                .get()
+                .checked_add(offset)
+                .map(PageOffset::new)
+                .ok_or(Error::Scope)
+        };
+        let first = logical_page(range.start().get() / self.granule.get())?;
+        let end = logical_page(1 + (range.end().get() - 1) / self.granule.get())?;
+        let pages = PageRange::new(first, end).ok_or(Error::Scope)?;
+        let mut workspace = TurnWorkspace::<5>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.slot.state).expect("source Flat");
+        select.plan(&mut plan);
+        authority.plan_access_preparation(&mut plan, cell, receiver);
+        plan.acquire(mode, |held| {
+            let original = self.locked(held)?.original(expected)?;
+            if original.cell.id() != cell.id() || !original.range.covers(pages) {
+                return Err(Error::Scope);
+            }
+            select
+                .resolve(held)?
+                .verify(expected, pages, FlatRight::Select)?;
+            Ok(authority.prepare_locked(held, cell, range, rights, receiver)?)
         })?
     }
 
@@ -424,18 +560,18 @@ impl Flat {
         let cell = self.reference(expected)?;
         let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.state).expect("source Flat");
+        plan.insert(&self.slot.state).expect("source Flat");
         cell.slot().plan(&mut plan);
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
             receiver.check_empty(held)?;
-            let state = held.access(&self.state).expect("source Flat");
+            let state = self.locked(held)?;
             if state.phase == Phase::Retired || state.original(expected)?.cell.id() != cell.id() {
                 return Err(Error::Scope);
             }
             // Shut only after every other precondition has been checked.
             cell.check_open(held)?;
-            let state = held.access(&self.state).expect("source Flat");
+            let state = self.locked(held)?;
             let original = state.remove(expected);
             original
                 .shut_disposition(held)
@@ -466,11 +602,11 @@ impl Flat {
         let cell = self.reference(expected)?;
         let mut workspace = TurnWorkspace::<N>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.state).expect("original Flat");
+        plan.insert(&self.slot.state).expect("original Flat");
         cell.slot().plan(&mut plan);
         extend(&mut plan);
         plan.acquire(mode, |held| {
-            let state = held.access(&self.state).expect("original Flat");
+            let state = self.locked(held)?;
             if state.original(expected)?.cell.id() != cell.id() {
                 return Err(Error::Scope);
             }
@@ -486,7 +622,7 @@ impl Flat {
         right: FlatRight,
         open: bool,
     ) -> Result<(), Error> {
-        let state = held.access(&self.state).expect("original Flat");
+        let state = self.locked(held)?;
         if open {
             state.check_open()?;
         }
@@ -841,8 +977,9 @@ impl Flat {
         }
         let mut workspace = TurnWorkspace::<9>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.state).expect("source Flat");
-        plan.insert(&destination.state).expect("destination Flat");
+        plan.insert(&self.slot.state).expect("source Flat");
+        plan.insert(&destination.slot.state)
+            .expect("destination Flat");
         source.slot().plan(&mut plan);
         target.slot().plan(&mut plan);
         receiver.plan(&mut plan);
@@ -854,7 +991,7 @@ impl Flat {
         }
         plan.acquire(mode, |held| {
             for (flat, slice, original) in [(self, read, source), (destination, write, target)] {
-                let state = held.access(&flat.state).expect("original Flat");
+                let state = flat.locked(held)?;
                 if state.original(slice.held)?.cell.id() != original.id() {
                     return Err(Error::Scope);
                 }
@@ -1028,85 +1165,11 @@ impl Flat {
                 )?;
                 receiver.check_empty(held)?;
                 cell.finish_maintenance(held, expected, id, after, ticket, current, true)?;
-                let state = held.access(&self.state).expect("original Flat");
+                let state = self.locked(held)?;
                 let disposition = state.remove(expected);
                 receiver.receive(held, disposition);
                 Ok(())
             },
         )
-    }
-
-    /// Close new holding/transfer admission. Actual release of each
-    /// remaining Holding is the same original disposition handoff.
-    pub fn begin_delete(&self) -> Result<(), Error> {
-        self.state.acquire(|state| {
-            match state.phase {
-                Phase::Open => state.phase = Phase::Shutting,
-                Phase::Shutting => {}
-                Phase::Retired => return Err(Error::Gone),
-            }
-            Ok(())
-        })?
-    }
-
-    /// Advance the accepted DELETE by transferring one actual remaining
-    /// Holding into the provided prepaid return position. A maintenance
-    /// round must first reach its original synchronized boundary. A full
-    /// receiver or Busy acquisition leaves the original Holding intact.
-    /// Retired here describes the Flat, not all independent Cell refunds.
-    pub fn advance_retirement(
-        &self,
-        receiver: &'static CellReturn,
-        mode: TurnMode,
-    ) -> Result<Option<CellId>, Error> {
-        let next = self.state.acquire(|state| {
-            if state.phase == Phase::Open {
-                return Err(Error::Scope);
-            }
-            let Some(slot) = state.tree.first() else {
-                state.phase = Phase::Retired;
-                return Ok(None);
-            };
-            let (key, holding) = state
-                .entries
-                .published_at(slot.index())
-                .expect("indexed Holding");
-            let expected = HeldAt {
-                flat: self.id,
-                start: holding.range.start(),
-                holding: HoldingId(key),
-            };
-            Ok(Some((expected, holding.cell.id())))
-        })??;
-        let Some((expected, id)) = next else {
-            return Ok(None);
-        };
-        let maintenance = self.with_holding(expected, mode, |held, cell| {
-            Ok(cell.maintenance_exit_for_delete(held, expected)?)
-        })?;
-        if let Some((ticket, round, after)) = maintenance {
-            self.with_holding_plan::<4, _>(
-                expected,
-                mode,
-                |plan| {
-                    ticket.plan(plan);
-                    receiver.plan(plan);
-                },
-                |held, cell| {
-                    if held.access(&self.state).expect("original Flat").phase != Phase::Shutting {
-                        return Err(Error::Scope);
-                    }
-                    receiver.check_empty(held)?;
-                    cell.finish_maintenance_for_delete(held, expected, round, after, ticket)?;
-                    let state = held.access(&self.state).expect("original Flat");
-                    let disposition = state.remove(expected);
-                    receiver.receive(held, disposition);
-                    Ok(())
-                },
-            )?;
-        } else {
-            self.release(expected, receiver, mode)?;
-        }
-        Ok(Some(id))
     }
 }

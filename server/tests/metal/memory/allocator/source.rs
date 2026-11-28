@@ -26,7 +26,9 @@ use std::{boxed::Box, vec::Vec};
 
 use crate::basis::{
     cell::{MaintenanceId, MaintenanceMode, MaintenanceRequest, MaintenanceRequestId},
-    flat::{Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt},
+    flat::{
+        Flat, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt, HoldingStorage,
+    },
     pend::{RootHolding, RootRevoker, RootSlot},
 };
 
@@ -47,6 +49,15 @@ const CONFIG: Config = Config {
 
 fn pages(first: u64, last: u64) -> PhysicalRange {
     range(BASE + first * PAGE, BASE + last * PAGE)
+}
+
+fn flat_slot<const N: usize>() -> &'static FlatSlot {
+    let storage = Box::leak(Box::new(HoldingStorage::<N>::new()));
+    Box::leak(Box::new(FlatSlot::new(storage).unwrap()))
+}
+
+fn flat_retirement() -> &'static FlatRetirement {
+    Box::leak(Box::new(FlatRetirement::new()))
 }
 
 fn flat_grant(
@@ -801,7 +812,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             MaintenanceReceiver, MaintenanceRequestState, MaintenanceResult, MaintenanceSlice,
             Rights,
         },
-        basis::flat::{self, Flat, HoldingStorage, Phase as FlatPhase},
+        basis::flat::{self, Phase as FlatPhase},
         metal::memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
     };
     use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize};
@@ -935,20 +946,16 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         Err(CellError::Access)
     ));
     let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));
+    let mut closed_flat = None;
     let mut cursor = if transfer {
         let granule = PageSize::new(PAGE).unwrap();
-        let left = Flat::new(
-            PageCount::new(1 << 40),
-            granule,
-            Box::leak(Box::new(HoldingStorage::<1>::new())),
-        )
-        .unwrap();
-        let (right, issuer) = Flat::new_with_issuer(
-            PageCount::new(2),
-            granule,
-            Box::leak(Box::new(HoldingStorage::<1>::new())),
-        )
-        .unwrap();
+        let (left, _, _) = flat_slot::<1>()
+            .publish(PageCount::new(1 << 40), granule, flat_retirement(), Fast)
+            .unwrap();
+        let right_slot = flat_slot::<1>();
+        let (right, issuer, delete) = right_slot
+            .publish(PageCount::new(2), granule, flat_retirement(), Fast)
+            .unwrap();
         let at = PageOffset::new((1 << 40) - 1);
         assert_eq!(
             left.hold(PageOffset::new(1 << 40), construction, published, Fast),
@@ -1311,9 +1318,9 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 right.takeover_maintenance(next, revoked_round, revoked_ticket, reserve, Fast),
                 Err(flat::Error::Cell(CellError::Access))
             );
-            right.begin_delete().unwrap();
+            right.begin_delete(delete, Fast).unwrap();
             assert_eq!(
-                right.advance_retirement(returning, Fast),
+                right.advance_retirement(delete, Fast),
                 Err(flat::Error::Cell(CellError::Access))
             );
             let MaintenanceReceiver::Zero(resident) = right
@@ -1348,10 +1355,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 ),
                 Err(flat::Error::Shut)
             );
-            assert_eq!(
-                right.advance_retirement(returning, Fast),
-                Ok(Some(published))
-            );
+            assert_eq!(right.advance_retirement(delete, Fast), Ok(Some(published)));
             let MaintenanceRequestState::Done(released) = revoked_ticket.observe().unwrap() else {
                 panic!("durable release result after Holding removal");
             };
@@ -1369,19 +1373,52 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             revoked_ticket.acknowledge(released).unwrap();
             assert_eq!(final_cursor.advance(Fast), Err(CellError::Scope));
         } else {
-            right.begin_delete().unwrap();
-            assert_eq!(
-                right.transfer(next, &left, at, Fast),
-                Err(flat::Error::Shut)
+            let (select, _) = flat_grant(
+                &right,
+                &issuer,
+                PageRange::new(PageOffset::new(0), PageOffset::new(1)).unwrap(),
+                FlatRight::Select,
             );
+            right.begin_delete(delete, Fast).unwrap();
+            first.cancel(c, Fast).unwrap();
+            let selected = right
+                .select_access(next, select, construction, half, Rights::READ, first, Fast)
+                .unwrap();
+            let moved = right.transfer(next, &left, at, Fast).unwrap();
+            assert_eq!(first.observe(), Ok(Some(selected)));
             assert_eq!(
-                right.advance_retirement(returning, Fast),
-                Ok(Some(published))
+                right.select_access(next, select, construction, half, Rights::READ, third, Fast),
+                Err(flat::Error::Gone)
             );
+            assert_ne!(moved, held);
+            assert_eq!(left.release(held, returning, Fast), Err(flat::Error::Gone));
+            left.release(moved, returning, Fast).unwrap();
         }
-        assert_eq!(right.advance_retirement(returning, Fast), Ok(None));
+        assert_eq!(right.advance_retirement(delete, Fast), Ok(None));
         assert_eq!(right.phase(), Ok(FlatPhase::Retired));
-        returning.closed_accesses(published).unwrap()
+        let receipt = delete.receipt().unwrap().expect("durable Flat retirement");
+        let (reopened, _, successor_delete) = right_slot
+            .publish(PageCount::new(2), granule, flat_retirement(), Fast)
+            .unwrap();
+        assert_ne!(reopened.id(), right.id());
+        assert_eq!(right.phase(), Err(flat::Error::Gone));
+        assert_eq!(delete.receipt(), Ok(Some(receipt)));
+        assert_eq!(reopened.begin_delete(delete, Fast), Err(flat::Error::Scope));
+        reopened.begin_delete(successor_delete, Fast).unwrap();
+        assert_eq!(
+            reopened.advance_retirement(successor_delete, Fast),
+            Ok(None)
+        );
+        let next_receipt = successor_delete.receipt().unwrap().unwrap();
+        successor_delete.acknowledge(next_receipt, Fast).unwrap();
+        if maintain {
+            let cursor = delete.receiver().closed_accesses(published).unwrap();
+            closed_flat = Some((delete, receipt));
+            cursor
+        } else {
+            delete.acknowledge(receipt, Fast).unwrap();
+            returning.closed_accesses(published).unwrap()
+        }
     } else {
         construction.shut(published, Fast).unwrap();
         construction.closed_accesses(published).unwrap()
@@ -1420,7 +1457,9 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     let mut retired = None;
     // Retire through whichever position currently owns the actual Cell.
     let retire = |retired: &mut Option<_>| {
-        if transfer {
+        if let Some((delete, _)) = closed_flat {
+            unsafe { delete.receiver().retire(published, retired, Fast) }
+        } else if transfer {
             unsafe { returning.retire(published, retired, Fast) }
         } else {
             unsafe { construction.retire(published, retired, Fast) }
@@ -1458,6 +1497,10 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     let receipt = begin_return(retired.take().unwrap());
     assert_eq!(receipt.finish(Fast).unwrap().allocation, id);
     receipt.acknowledge().unwrap();
+    if let Some((delete, close_receipt)) = closed_flat {
+        assert_eq!(delete.receiver().observe(), Ok(None));
+        delete.acknowledge(close_receipt, Fast).unwrap();
+    }
     assert_eq!(allowance.balance(), Ok(before));
     other_closing.revoke().unwrap();
     other.release().unwrap();
@@ -2499,7 +2542,7 @@ fn check_maintenance_copy<const N: usize>() {
             MaintenanceCopy, MaintenanceOutcome, MaintenancePhase, MaintenanceReceiver,
             MaintenanceSlice,
         },
-        flat::{self, Flat, HoldingStorage},
+        flat,
     };
     use crate::metal::memory::allocator::treaty::{
         AllocationConstruction, MappedStorage, RamPurpose,
@@ -2575,18 +2618,12 @@ fn check_maintenance_copy<const N: usize>() {
     let (target_authority, target_cell, target_allocation, target_physical) = publish();
     assert!(!source_physical.overlaps(target_physical));
     let granule = PageSize::new(PAGE).unwrap();
-    let (source_flat, source_issuer) = Flat::new_with_issuer(
-        PageCount::new(1),
-        granule,
-        Box::leak(Box::new(HoldingStorage::<1>::new())),
-    )
-    .unwrap();
-    let (target_flat, target_issuer) = Flat::new_with_issuer(
-        PageCount::new(1),
-        granule,
-        Box::leak(Box::new(HoldingStorage::<1>::new())),
-    )
-    .unwrap();
+    let (source_flat, source_issuer, _) = flat_slot::<1>()
+        .publish(PageCount::new(1), granule, flat_retirement(), Fast)
+        .unwrap();
+    let (target_flat, target_issuer, _) = flat_slot::<1>()
+        .publish(PageCount::new(1), granule, flat_retirement(), Fast)
+        .unwrap();
     let from = source_flat
         .hold(PageOffset::new(0), source_authority, source_cell, Fast)
         .unwrap();

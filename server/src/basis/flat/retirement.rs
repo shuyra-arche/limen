@@ -1,0 +1,428 @@
+//! The resident DELETE owner and bounded retirement of an exact Flat.
+
+use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
+
+use super::{
+    AccessCursor, CellId, CellRef, CellReturn, Error, Flat, FlatId, FlatPermit, FlatRight,
+    FlatSlot, HeldAt, Phase, RootHolding, RootSlot, TurnAccess, TurnLock, TurnMode, TurnPlan,
+    TurnWorkspace, cell,
+};
+use crate::metal::memory::allocator::treaty::Retired;
+
+#[derive(Clone, Copy)]
+struct Binding {
+    id: FlatId,
+    pages: PageCount,
+    granule: PageSize,
+    slot: &'static FlatSlot,
+}
+
+impl Binding {
+    fn new(flat: &Flat) -> Self {
+        Self {
+            id: flat.id,
+            pages: flat.pages,
+            granule: flat.granule,
+            slot: flat.slot,
+        }
+    }
+
+    fn flat(self) -> Flat {
+        Flat {
+            id: self.id,
+            pages: self.pages,
+            granule: self.granule,
+            slot: self.slot,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Record {
+    Vacant,
+    Ready {
+        binding: Binding,
+        holding: RootHolding<FlatPermit>,
+    },
+    Shutting(Binding),
+    Retired(DeleteReceipt),
+}
+
+impl Record {
+    fn belongs_to(self, flat: FlatId) -> bool {
+        match self {
+            Self::Vacant => false,
+            Self::Ready { binding, .. } | Self::Shutting(binding) => binding.id == flat,
+            Self::Retired(receipt) => receipt.flat == flat,
+        }
+    }
+}
+
+/// A prepaid independent DELETE position for a trusted Flat constructor.
+/// Its dedicated Cell receiver supplies one outstanding handoff at a time.
+pub struct FlatRetirement {
+    root: RootSlot<FlatPermit>,
+    record: TurnLock<Record>,
+    returning: CellReturn,
+}
+
+impl FlatRetirement {
+    pub const fn new() -> Self {
+        Self {
+            root: RootSlot::new(),
+            record: TurnLock::new(Record::Vacant),
+            returning: CellReturn::new(),
+        }
+    }
+
+    pub(super) fn plan_publication(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        self.root.plan(plan);
+        plan.insert(&self.record)
+            .expect("original Flat retirement position");
+    }
+
+    pub(super) fn preflight_publication(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(), Error> {
+        if !matches!(
+            held.access(&self.record)
+                .expect("original Flat retirement position"),
+            Record::Vacant
+        ) {
+            return Err(Error::Conflict);
+        }
+        self.root.check_publication(held)?;
+        Ok(())
+    }
+
+    pub(super) fn publish(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        flat: &Flat,
+        range: PageRange,
+    ) -> FlatDelete {
+        let permit = FlatPermit {
+            flat: flat.id,
+            range,
+            right: FlatRight::Delete,
+        };
+        let (holding, _) = self
+            .root
+            .publish(held, permit)
+            .expect("preflighted Flat DELETE root");
+        *held
+            .access(&self.record)
+            .expect("original Flat retirement position") = Record::Ready {
+            binding: Binding::new(flat),
+            holding,
+        };
+        FlatDelete {
+            owner: self,
+            flat: flat.id,
+        }
+    }
+
+    /// Reacquire the exact original closure work without the initiating
+    /// binding. This position is held by the trusted, independent owner.
+    pub fn resume(&'static self) -> Result<Option<(Flat, FlatDelete)>, Error> {
+        let binding = self.record.acquire(|record| match *record {
+            Record::Ready { binding, .. } | Record::Shutting(binding) => Some(binding),
+            _ => None,
+        })?;
+        Ok(binding.map(|binding| {
+            (
+                binding.flat(),
+                FlatDelete {
+                    owner: self,
+                    flat: binding.id,
+                },
+            )
+        }))
+    }
+}
+
+impl Default for FlatRetirement {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The exact original independent DELETE holding. Acceptance consumes its
+/// live root once and leaves the original resident advancement record.
+#[derive(Clone, Copy)]
+pub struct FlatDelete {
+    owner: &'static FlatRetirement,
+    flat: FlatId,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DeleteReceipt {
+    flat: FlatId,
+}
+
+impl DeleteReceipt {
+    pub fn flat(self) -> FlatId {
+        self.flat
+    }
+}
+
+impl FlatDelete {
+    fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+        plan.insert(&self.owner.record)
+            .expect("original Flat retirement record");
+    }
+
+    fn record<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut Record, Error> {
+        let record = held
+            .access(&self.owner.record)
+            .expect("original Flat retirement record");
+        if !record.belongs_to(self.flat) {
+            return Err(Error::Gone);
+        }
+        Ok(record)
+    }
+
+    /// A bound view of the dedicated return position. It exposes no ability
+    /// to insert a disposition or to operate on a later Flat generation.
+    pub fn receiver(self) -> FlatReturn {
+        FlatReturn(self)
+    }
+
+    /// Read the original terminal decision even after a different
+    /// retirement owner receives a new Flat in the same instance slot.
+    pub fn receipt(self) -> Result<Option<DeleteReceipt>, Error> {
+        self.owner.record.acquire(|record| {
+            if !record.belongs_to(self.flat) {
+                return Err(Error::Gone);
+            }
+            Ok(match *record {
+                Record::Retired(receipt) => Some(receipt),
+                _ => None,
+            })
+        })?
+    }
+
+    /// End retention of the original terminal record after the return
+    /// owner has handed off its last Cell to original source retirement.
+    pub fn acknowledge(self, receipt: DeleteReceipt, mode: TurnMode) -> Result<(), Error> {
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        self.plan(&mut plan);
+        self.owner.returning.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            if !matches!(*self.record(held)?, Record::Retired(original) if original == receipt) {
+                return Err(Error::Scope);
+            }
+            self.owner.returning.check_empty(held)?;
+            *self.record(held)? = Record::Vacant;
+            Ok(())
+        })?
+    }
+}
+
+/// The original DELETE's controlled view of its one Cell return position.
+#[derive(Clone, Copy)]
+pub struct FlatReturn(FlatDelete);
+
+impl FlatReturn {
+    pub fn observe(self) -> Result<Option<CellId>, Error> {
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        self.0.plan(&mut plan);
+        let returning = &self.0.owner.returning;
+        returning.plan(&mut plan);
+        plan.acquire(TurnMode::Fast, |held| {
+            self.0.record(held)?;
+            Ok(returning.observe_locked(held))
+        })?
+    }
+
+    pub fn closed_accesses(self, id: CellId) -> Result<AccessCursor, Error> {
+        if self.observe()? != Some(id) {
+            return Err(Error::Scope);
+        }
+        // The exact CellId is never reused, even if the return slot is
+        // settled concurrently before acquiring its Cell discovery cursor.
+        Ok(self.0.owner.returning.closed_accesses(id)?)
+    }
+
+    /// Transfer the original physical return token after accesses settle.
+    /// Source accounting is the separate owner's obligation thereafter.
+    ///
+    /// # Safety
+    /// Preserve the original working mapping through this transfer.
+    pub unsafe fn retire(
+        self,
+        id: CellId,
+        receiver: &mut Option<Retired>,
+        mode: TurnMode,
+    ) -> Result<(), cell::Error> {
+        let returning = &self.0.owner.returning;
+        let slot = returning.slot(id)?;
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        self.0.plan(&mut plan);
+        returning.plan(&mut plan);
+        slot.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            self.0.record(held).map_err(|_| cell::Error::Scope)?;
+            unsafe { returning.retire_locked(held, slot, id, receiver) }
+        })?
+    }
+}
+
+struct Candidate {
+    at: HeldAt,
+    range: PageRange,
+    next: PageOffset,
+    cell: CellRef,
+}
+
+impl Flat {
+    /// Accept DELETE under the resident, full-range original holding.
+    /// The accepted record is sufficient to resume once that root ends.
+    pub fn begin_delete(&self, delete: FlatDelete, mode: TurnMode) -> Result<(), Error> {
+        if delete.flat != self.id {
+            return Err(Error::Scope);
+        }
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.slot.state).expect("original Flat");
+        delete.plan(&mut plan);
+        delete.owner.root.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let (binding, holding) = match *delete.record(held)? {
+                Record::Ready { binding, holding } => (binding, holding),
+                Record::Shutting(_) => return Ok(()),
+                Record::Retired(_) => return Err(Error::Gone),
+                Record::Vacant => unreachable!("validated retirement record"),
+            };
+            self.locked(held)?.check_open()?;
+            let permit = holding.resolve(held)?;
+            let full = PageOffset::new(0)
+                .range(self.pages)
+                .expect("nonempty Flat extent");
+            if permit.flat != self.id || permit.range != full || permit.right != FlatRight::Delete {
+                return Err(Error::Scope);
+            }
+            holding.release_locked(held)?;
+            let state = self.locked(held).expect("preflighted original Flat");
+            state.next_retirement = PageOffset::new(0);
+            state.phase = Phase::Shutting;
+            *delete.record(held).expect("preflighted retirement record") =
+                Record::Shutting(binding);
+            Ok(())
+        })?
+    }
+
+    /// Attempt one original handoff. Busy, a changed candidate, or an
+    /// unsettled maintenance round leaves the current cursor unchanged.
+    /// An empty index ends the Flat while its source refunds may continue.
+    pub fn advance_retirement(
+        &self,
+        delete: FlatDelete,
+        mode: TurnMode,
+    ) -> Result<Option<CellId>, Error> {
+        if delete.flat != self.id {
+            return Err(Error::Scope);
+        }
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.slot.state).expect("original Flat");
+        delete.plan(&mut plan);
+        let next = plan.acquire(mode, |held| {
+            match *delete.record(held)? {
+                Record::Shutting(_) => {}
+                Record::Retired(_) => return Ok(None),
+                _ => return Err(Error::Scope),
+            }
+            let state = self.locked(held)?;
+            if state.phase != Phase::Shutting {
+                return Err(Error::Scope);
+            }
+            let next = state.next_retirement;
+            let slot = state.tree.lower_bound(|slot| {
+                let (_, holding) = state
+                    .entries
+                    .published_at(slot.index())
+                    .expect("indexed Holding");
+                next.cmp(&holding.range.start())
+            });
+            let Some(slot) = slot else {
+                assert!(
+                    state.tree.is_empty(),
+                    "nothing can be inserted behind the closure cursor"
+                );
+                state.phase = Phase::Retired;
+                let receipt = DeleteReceipt { flat: self.id };
+                *delete.record(held).expect("preflighted retirement record") =
+                    Record::Retired(receipt);
+                return Ok(None);
+            };
+            let (key, holding) = state
+                .entries
+                .published_at(slot.index())
+                .expect("indexed Holding");
+            Ok(Some(Candidate {
+                at: state.held_at(key, holding),
+                range: holding.range,
+                next,
+                cell: holding.cell.reference(),
+            }))
+        })??;
+        let Some(candidate) = next else {
+            return Ok(None);
+        };
+
+        let maintenance = self.with_holding(candidate.at, mode, |held, cell| {
+            Ok(cell.maintenance_exit_for_delete(held, candidate.at)?)
+        })?;
+        let mut workspace = TurnWorkspace::<5>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.slot.state).expect("original Flat");
+        candidate.cell.slot().plan(&mut plan);
+        delete.plan(&mut plan);
+        let returning = &delete.owner.returning;
+        returning.plan(&mut plan);
+        if let Some((ticket, _, _)) = maintenance {
+            ticket.plan(&mut plan);
+        }
+        plan.acquire(mode, |held| {
+            if !matches!(*delete.record(held)?, Record::Shutting(_)) {
+                return Err(Error::Gone);
+            }
+            let state = self.locked(held)?;
+            if state.phase != Phase::Shutting || state.next_retirement != candidate.next {
+                return Err(Error::Gone);
+            }
+            let original = state.original(candidate.at)?;
+            if original.cell.id() != candidate.cell.id() || original.range != candidate.range {
+                return Err(Error::Gone);
+            }
+            returning.check_empty(held)?;
+            if let Some((ticket, round, after)) = maintenance {
+                candidate.cell.finish_maintenance_for_delete(
+                    held,
+                    candidate.at,
+                    round,
+                    after,
+                    ticket,
+                )?;
+            } else {
+                candidate.cell.check_open(held)?;
+            }
+            let state = self.locked(held).expect("original Flat still protected");
+            let disposition = state.remove(candidate.at);
+            state.next_retirement = candidate.range.end();
+            if maintenance.is_none() {
+                disposition
+                    .shut_disposition(held)
+                    .expect("preflighted open Cell");
+            }
+            let id = disposition.id();
+            returning.receive(held, disposition);
+            Ok(Some(id))
+        })?
+    }
+}

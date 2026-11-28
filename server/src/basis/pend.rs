@@ -94,6 +94,25 @@ impl<Permit: Copy + 'static> RootSlot<Permit> {
             .expect("original root receive position");
     }
 
+    #[cfg(any(limen_cooperative, test))]
+    fn next_publication(root: &Root<Permit>) -> Result<Generation, Error> {
+        if root
+            .pend
+            .as_ref()
+            .is_some_and(|pend| pend.holding.is_some())
+        {
+            return Err(Error::Installed);
+        }
+        Generation::next(root.generation).ok_or(Error::Exhausted)
+    }
+
+    /// Check the actual receiving position before the owning domain commits.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn check_publication(&'static self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let root = held.access(&self.0).ok_or(Error::Protection)?;
+        Self::next_publication(root).map(|_| ())
+    }
+
     /// The domain owner admits the permit and the recipient in this Turn.
     #[cfg(any(limen_cooperative, test))]
     pub(crate) fn publish(
@@ -102,14 +121,7 @@ impl<Permit: Copy + 'static> RootSlot<Permit> {
         permit: Permit,
     ) -> Result<(RootHolding<Permit>, RootRevoker<Permit>), Error> {
         let root = held.access(&self.0).ok_or(Error::Protection)?;
-        if root
-            .pend
-            .as_ref()
-            .is_some_and(|pend| pend.holding.is_some())
-        {
-            return Err(Error::Installed);
-        }
-        let generation = Generation::next(root.generation).ok_or(Error::Exhausted)?;
+        let generation = Self::next_publication(root)?;
         root.generation = Some(generation);
         root.pend = Some(Pend::held(permit));
         let reference = RootRef {
@@ -202,6 +214,14 @@ impl<Permit: Copy> RootHolding<Permit> {
     #[cfg(any(limen_cooperative, test))]
     pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
         self.0.resolve(held)
+    }
+
+    /// End the held root together with the owning domain's accepted effect.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn release_locked(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let root = held.access(&self.0.slot.0).ok_or(Error::Protection)?;
+        self.0.original(root)?.consume()?;
+        Ok(())
     }
 
     pub fn release(self) -> Result<(), Error> {

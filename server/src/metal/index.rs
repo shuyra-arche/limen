@@ -95,6 +95,24 @@ impl Tree {
         None
     }
 
+    /// Find the least key which is not less than the requested key.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn lower_bound(&self, mut compare: impl FnMut(Slot) -> Ordering) -> Option<Slot> {
+        let mut bound = None;
+        let mut current = self.root;
+        while let Some(slot) = current {
+            match compare(slot) {
+                Ordering::Less => {
+                    bound = Some(slot);
+                    current = self.child(slot, Side::Left);
+                }
+                Ordering::Greater => current = self.child(slot, Side::Right),
+                Ordering::Equal => return Some(slot),
+            }
+        }
+        bound
+    }
+
     /// Insert a prepaid original node after checking its membership and
     /// preparing the position under the same owner protection.
     pub(crate) fn insert(&mut self, slot: Slot, plan: Insertion) {

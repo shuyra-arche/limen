@@ -141,16 +141,19 @@ mod ordinary {
             Ok(self.0.acquire(|state| state.as_ref().map(Cell::id))?)
         }
 
+        pub(in crate::basis) fn observe_locked(&self, held: &mut TurnAccess<'_>) -> Option<CellId> {
+            held.access(&self.0)
+                .expect("original Cell return receiver")
+                .as_ref()
+                .map(Cell::id)
+        }
+
         pub(in crate::basis) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
             plan.insert(&self.0).expect("original Cell return receiver");
         }
 
         pub(in crate::basis) fn check_empty(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-            if held
-                .access(&self.0)
-                .expect("original Cell return receiver")
-                .is_some()
-            {
+            if self.observe_locked(held).is_some() {
                 return Err(Error::Occupied);
             }
             Ok(())
@@ -162,7 +165,7 @@ mod ordinary {
             *receiver = Some(cell);
         }
 
-        fn slot(&self, id: CellId) -> Result<&'static CellSlot, Error> {
+        pub(in crate::basis) fn slot(&self, id: CellId) -> Result<&'static CellSlot, Error> {
             self.0.acquire(|state| {
                 state
                     .as_ref()
@@ -196,17 +199,35 @@ mod ordinary {
             let mut plan = workspace.plan();
             self.plan(&mut plan);
             slot.plan(&mut plan);
-            plan.acquire(mode, |held| {
-                let (state, mut locked) = slot.together(held, &self.0);
-                let cell = state
-                    .as_ref()
-                    .filter(|cell| cell.id() == id)
-                    .ok_or(Error::Scope)?;
-                let retired = unsafe { cell.retire_ordinary(&mut locked) }?;
-                *receiver = Some(retired);
-                *state = None;
-                Ok(())
+            plan.acquire(mode, |held| unsafe {
+                self.retire_locked(held, slot, id, receiver)
             })?
+        }
+
+        /// Check and transfer the original disposition under a caller's
+        /// additional owner protection, with the same exact Cell check.
+        ///
+        /// # Safety
+        /// The original working mapping remains valid through this transfer.
+        pub(in crate::basis) unsafe fn retire_locked(
+            &self,
+            held: &mut TurnAccess<'_>,
+            slot: &'static CellSlot,
+            id: CellId,
+            receiver: &mut Option<Retired>,
+        ) -> Result<(), Error> {
+            if receiver.is_some() {
+                return Err(Error::Occupied);
+            }
+            let (state, mut locked) = slot.together(held, &self.0);
+            let cell = state
+                .as_ref()
+                .filter(|cell| cell.id() == id)
+                .ok_or(Error::Scope)?;
+            let retired = unsafe { cell.retire_ordinary(&mut locked) }?;
+            *receiver = Some(retired);
+            *state = None;
+            Ok(())
         }
     }
 

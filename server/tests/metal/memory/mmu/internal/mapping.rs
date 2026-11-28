@@ -12,8 +12,8 @@ use kernel::{
             MaintenanceRequestState, MaintenanceResult, MaintenanceSlice, Rights,
         },
         flat::{
-            self, Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, HoldingStorage,
-            Phase as FlatPhase,
+            self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot,
+            HeldAt, HoldingStorage, Phase as FlatPhase,
         },
         nest::{self, LocalNest, MappingId, MappingPhase, MappingProgress},
         pend::{self, Initial as InitialPend, PendSpace, RootHolding, RootSlot},
@@ -42,6 +42,8 @@ static CLOSING_ALLOCATION: AllocationConstruction = AllocationConstruction::new(
 static DATA_CONSTRUCTION: CellConstruction = CellConstruction::new();
 static STAGING_SPENDING: PendSpace = PendSpace::for_cells();
 static STAGING_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
+static REISSUE_SPENDING: PendSpace = PendSpace::for_cells();
+static REISSUE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static STAGING_CONSTRUCTION: CellConstruction = CellConstruction::new();
 static mut STAGING_ACCESSES: AccessStorage<1> = AccessStorage::new();
 static mut STAGING_CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
@@ -49,19 +51,33 @@ static mut DATA_ACCESSES: AccessStorage<2> = AccessStorage::new();
 static mut DATA_CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
 static FIRST_ACCESS: AccessPreparation = AccessPreparation::new();
 static SECOND_ACCESS: AccessPreparation = AccessPreparation::new();
-static mut LEFT_HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
+static mut LEFT_HOLDINGS: HoldingStorage<2> = HoldingStorage::new();
 static mut RIGHT_HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
+static mut LEFT_FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
+static mut RIGHT_FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
+static LEFT_RETIREMENT: FlatRetirement = FlatRetirement::new();
+static RIGHT_RETIREMENT: FlatRetirement = FlatRetirement::new();
+static REISSUE_RETIREMENT: FlatRetirement = FlatRetirement::new();
 static CELL_RETURN: CellReturn = CellReturn::new();
 static DATA_CONTROL: RootSlot<FlatPermit> = RootSlot::new();
 static DATA_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
 static DATA_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static STAGING_CONTROL: RootSlot<FlatPermit> = RootSlot::new();
 static STAGING_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
+static STAGING_OLD_PERMIT: RootSlot<FlatPermit> = RootSlot::new();
 static STAGING_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
+static REISSUE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static MAINTENANCE_COPY: MaintenanceCopy = MaintenanceCopy::new();
 static MAINTENANCE_ZERO: MaintenanceAccess = MaintenanceAccess::new();
 
 type Table = (&'static TableStore, TableId);
+
+struct StagingFlat {
+    slot: &'static FlatSlot,
+    flat: Flat,
+    issuer: FlatIssuer,
+    delete: FlatDelete,
+}
 
 fn range(start: u64, end: u64) -> InternalRange {
     InternalRange::new(InternalAddress::new(start), InternalAddress::new(end)).unwrap()
@@ -757,14 +773,25 @@ unsafe fn check_cell_closure(
     assert_eq!(load(address + PAGE), 0xabcd);
     let original = owner.observe_mapping(mapping).unwrap();
     let granule = PageSize::new(PAGE).unwrap();
-    let (left, left_issuer) = Flat::new_with_issuer(PageCount::new(1 << 32), granule, unsafe {
-        &mut *(&raw mut LEFT_HOLDINGS)
-    })
-    .unwrap();
-    let (right, right_issuer) = Flat::new_with_issuer(PageCount::new(8), granule, unsafe {
-        &mut *(&raw mut RIGHT_HOLDINGS)
-    })
-    .unwrap();
+    let left_slot = unsafe {
+        (&mut *(&raw mut LEFT_FLAT)).write(FlatSlot::new(&mut *(&raw mut LEFT_HOLDINGS)).unwrap())
+    };
+    let (left, left_issuer, left_delete) = left_slot
+        .publish(PageCount::new(1 << 32), granule, &LEFT_RETIREMENT, Fast)
+        .unwrap();
+    let right_slot = unsafe {
+        (&mut *(&raw mut RIGHT_FLAT)).write(FlatSlot::new(&mut *(&raw mut RIGHT_HOLDINGS)).unwrap())
+    };
+    let (right, issuer, delete) = right_slot
+        .publish(PageCount::new(8), granule, &RIGHT_RETIREMENT, Fast)
+        .unwrap();
+    let staging_flat = StagingFlat {
+        slot: right_slot,
+        flat: right,
+        issuer,
+        delete,
+    };
+    let right = &staging_flat.flat;
     let start = PageOffset::new((1 << 32) - 2);
     assert_eq!(
         left.hold(
@@ -801,12 +828,12 @@ unsafe fn check_cell_closure(
         Err(cell::Error::Access)
     );
     assert_eq!(
-        left.transfer(holding, &right, PageOffset::new(7), Fast),
+        left.transfer(holding, right, PageOffset::new(7), Fast),
         Err(flat::Error::Scope)
     );
     assert_eq!(left.inspect(start).unwrap().unwrap().held, holding);
     let moved = left
-        .transfer(holding, &right, PageOffset::new(3), Fast)
+        .transfer(holding, right, PageOffset::new(3), Fast)
         .unwrap();
     assert_eq!(left.inspect(start), Ok(None));
     assert_eq!(
@@ -814,7 +841,7 @@ unsafe fn check_cell_closure(
         cell
     );
     assert_eq!(
-        left.transfer(holding, &right, PageOffset::new(0), Fast),
+        left.transfer(holding, right, PageOffset::new(0), Fast),
         Err(flat::Error::Gone)
     );
     // Even transferring back to the same coordinate cannot revive HeldAt.
@@ -843,8 +870,7 @@ unsafe fn check_cell_closure(
             write,
             tables,
             load,
-            &right,
-            &right_issuer,
+            &staging_flat,
             allowance,
             staging,
             mapped,
@@ -870,17 +896,18 @@ unsafe fn check_cell_closure(
     assert_ne!(unsafe { descriptor(tables[0], address) }, 0);
     assert_eq!(unsafe { descriptor(tables[1], address + PAGE) }, 0);
 
-    left.begin_delete().unwrap();
+    left.begin_delete(left_delete, Fast).unwrap();
     assert_eq!(left.phase(), Ok(FlatPhase::Shutting));
-    assert_eq!(
-        left.transfer(back, &right, PageOffset::new(0), Fast),
-        Err(flat::Error::Shut)
-    );
-    assert_eq!(left.advance_retirement(&CELL_RETURN, Fast), Ok(Some(cell)));
+    let cell_return = left_delete.receiver();
+    assert_eq!(cell_return.observe(), Ok(None));
+    assert_eq!(left.advance_retirement(left_delete, Fast), Ok(Some(cell)));
     assert_eq!(left.inspect(start), Ok(None));
-    assert_eq!(left.advance_retirement(&CELL_RETURN, Fast), Ok(None));
+    assert_eq!(left.advance_retirement(left_delete, Fast), Ok(None));
     assert_eq!(left.phase(), Ok(FlatPhase::Retired));
-    assert_eq!(CELL_RETURN.observe(), Ok(Some(cell)));
+    let left_closed = left_delete.receipt().unwrap().unwrap();
+    assert_eq!(left_closed.flat(), left.id());
+    assert_eq!(cell_return.observe(), Ok(Some(cell)));
+    assert!(left_delete.acknowledge(left_closed, Fast).is_err());
     assert_eq!(
         owner.observe_mapping(mapping).unwrap().phase,
         MappingPhase::Protecting
@@ -889,7 +916,7 @@ unsafe fn check_cell_closure(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
         Err(cell::Error::Shut)
     );
-    let mut cursor = CELL_RETURN.closed_accesses(cell).unwrap();
+    let mut cursor = cell_return.closed_accesses(cell).unwrap();
     let mut visited = [None; 2];
     for entry in &mut visited {
         let discovery = cursor.advance(Fast).unwrap();
@@ -929,7 +956,7 @@ unsafe fn check_cell_closure(
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(
-        unsafe { CELL_RETURN.retire(cell, &mut retired, Fast) },
+        unsafe { cell_return.retire(cell, &mut retired, Fast) },
         Err(cell::Error::Access)
     );
     assert_eq!(
@@ -941,7 +968,7 @@ unsafe fn check_cell_closure(
         Ok(MappingProgress::Pending)
     );
     assert_eq!(
-        unsafe { CELL_RETURN.retire(cell, &mut retired, Fast) },
+        unsafe { cell_return.retire(cell, &mut retired, Fast) },
         Err(cell::Error::Access)
     );
     assert_eq!(
@@ -955,8 +982,8 @@ unsafe fn check_cell_closure(
     owner.finish_release_span(span).unwrap();
     DATA_CONSTRUCTION.revoke(cell).unwrap();
     DATA_CONSTRUCTION.release(cell).unwrap();
-    unsafe { CELL_RETURN.retire(cell, &mut retired, Fast) }.unwrap();
-    assert_eq!(CELL_RETURN.observe(), Ok(None));
+    unsafe { cell_return.retire(cell, &mut retired, Fast) }.unwrap();
+    assert_eq!(cell_return.observe(), Ok(None));
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
     // The independent grant position retains its original identity until
     // explicitly settled; it did not own the returned physical material.
@@ -971,6 +998,7 @@ unsafe fn check_cell_closure(
     assert_eq!(returned.allocation, allocation);
     assert_eq!(returned.physical, physical);
     receipt.acknowledge().unwrap();
+    left_delete.acknowledge(left_closed, Fast).unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
     kernel::metal::platform::boot::treaty::write(
         "PASS closed-cell prepared=1 discovery=1 exact-handoff=1 two-access=1 stale=1 refund=1 flat=1 transfer=1 held-at=1 maintenance=1\n",
@@ -992,8 +1020,7 @@ unsafe fn check_maintenance(
     write: AccessId,
     tables: [Table; 2],
     load: &impl Fn(u64) -> u64,
-    staging_flat: &Flat,
-    staging_issuer: &FlatIssuer,
+    staging_flat: &StagingFlat,
     allowance: &Allowance,
     staging: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -1134,7 +1161,6 @@ unsafe fn check_maintenance(
             successor,
             bytes,
             staging_flat,
-            staging_issuer,
             allowance,
             staging,
             mapped,
@@ -1197,12 +1223,18 @@ unsafe fn check_copy_and_zero(
     ticket: MaintenanceRequestId,
     control: RootHolding<FlatPermit>,
     bytes: ByteRange,
-    staging_flat: &Flat,
-    staging_issuer: &FlatIssuer,
+    staging_fixture: &StagingFlat,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
 ) -> AccessId {
+    let StagingFlat {
+        slot: flat_slot,
+        flat: staging_flat,
+        issuer: staging_issuer,
+        delete: staging_delete,
+    } = staging_fixture;
+    let staging_delete = *staging_delete;
     assert_eq!(physical.length(), ByteLength::new(4096));
     let balance = allowance.balance().unwrap();
     kernel::metal::platform::boot::treaty::write("BEGIN maintenance staging publication\n");
@@ -1229,6 +1261,15 @@ unsafe fn check_copy_and_zero(
         .unwrap()
         .unwrap()
         .range;
+    let (old_permit, _) = staging_issuer
+        .issue(
+            staging_flat,
+            &STAGING_OLD_PERMIT,
+            stage_range,
+            FlatRight::Maintain,
+            Fast,
+        )
+        .unwrap();
     let (stage_control, _) = staging_issuer
         .issue(
             staging_flat,
@@ -1507,30 +1548,35 @@ unsafe fn check_copy_and_zero(
         ),
         Err(flat::Error::Scope)
     );
-    staging_flat.begin_delete().unwrap();
+    staging_flat.begin_delete(staging_delete, Fast).unwrap();
     stage_control.release().unwrap();
     stage_successor.release().unwrap();
+    let (closing_flat, closing) = RIGHT_RETIREMENT.resume().unwrap().unwrap();
+    assert_eq!(closing_flat.id(), staging_flat.id());
+    assert_eq!(closing_flat.phase(), Ok(FlatPhase::Shutting));
     assert_eq!(
-        staging_flat.advance_retirement(&CELL_RETURN, Fast),
+        closing_flat.advance_retirement(closing, Fast),
         Ok(Some(staging))
     );
+    assert_eq!(staging_flat.phase(), Ok(FlatPhase::Shutting));
     assert_eq!(
-        staging_flat.advance_retirement(&CELL_RETURN, Fast),
-        Ok(None)
+        flat_slot
+            .publish(
+                PageCount::new(8),
+                PageSize::new(4096).unwrap(),
+                &REISSUE_RETIREMENT,
+                Fast,
+            )
+            .err(),
+        Some(flat::Error::Conflict)
     );
-    let mut retired = None;
-    unsafe { CELL_RETURN.retire(staging, &mut retired, Fast) }.unwrap();
-    STAGING_CONSTRUCTION.forget_retired(staging, Fast).unwrap();
-    let mut receipt = None;
-    unsafe { retired.take().unwrap().begin_return(&mut receipt) }
-        .ok()
-        .unwrap();
-    let receipt = receipt.take().unwrap();
-    let returned = receipt.finish(Fast).unwrap();
-    assert_eq!(returned.allocation, allocation);
-    assert_eq!(returned.physical, physical);
-    receipt.acknowledge().unwrap();
-    assert_eq!(CELL_RETURN.observe(), Ok(None));
+    assert_eq!(closing_flat.advance_retirement(closing, Fast), Ok(None));
+    assert!(RIGHT_RETIREMENT.resume().unwrap().is_none());
+    assert_eq!(staging_flat.phase(), Ok(FlatPhase::Retired));
+    assert_eq!(
+        allowance.balance().unwrap().occupied().get(),
+        balance.occupied().get() + physical.length().get(),
+    );
     let stage_result = MaintenanceReceipt {
         held: staging_held,
         round: stage_round,
@@ -1542,9 +1588,206 @@ unsafe fn check_copy_and_zero(
         stage_ticket.observe(),
         Ok(MaintenanceRequestState::Done(stage_result))
     );
+    unsafe {
+        check_flat_reuse(
+            staging_fixture,
+            staging_held,
+            old_permit,
+            staging,
+            allocation,
+            slot,
+            flat,
+            allowance,
+            physical,
+            mapped,
+        )
+    };
+    assert_eq!(
+        stage_ticket.observe(),
+        Ok(MaintenanceRequestState::Done(stage_result))
+    );
     stage_ticket.acknowledge(stage_result).unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
     restored[1]
+}
+
+/// Republish the logical slot after its original Holding has been handed
+/// off. The original close record still owns the pending physical refund.
+#[inline(never)]
+unsafe fn check_flat_reuse(
+    original: &StagingFlat,
+    old_held: HeldAt,
+    old_permit: RootHolding<FlatPermit>,
+    old_cell: CellId,
+    old_allocation: AllocationId,
+    slot: &'static CellSlot,
+    target: &Flat,
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+) {
+    let original_closed = original.delete.receipt().unwrap().unwrap();
+    assert_eq!(original_closed.flat(), old_held.flat);
+    let (flat, issuer, delete) = original
+        .slot
+        .publish(
+            PageCount::new(8),
+            PageSize::new(4096).unwrap(),
+            &REISSUE_RETIREMENT,
+            Fast,
+        )
+        .unwrap();
+    assert_ne!(flat.id(), old_held.flat);
+    assert_eq!(original.flat.phase(), Err(flat::Error::Gone));
+    assert_eq!(flat.inspect(old_held.start), Ok(None));
+    assert_eq!(original.delete.receipt(), Ok(Some(original_closed)));
+
+    let original_return = original.delete.receiver();
+    assert_eq!(original_return.observe(), Ok(Some(old_cell)));
+    assert!(original.delete.acknowledge(original_closed, Fast).is_err());
+    let charged = allowance.balance().unwrap().occupied().get();
+    let mut retired = None;
+    unsafe { original_return.retire(old_cell, &mut retired, Fast) }.unwrap();
+    STAGING_CONSTRUCTION.forget_retired(old_cell, Fast).unwrap();
+    let mut receipt = None;
+    unsafe { retired.take().unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
+    let receipt = receipt.take().unwrap();
+    let returned = receipt.finish(Fast).unwrap();
+    assert_eq!(returned.allocation, old_allocation);
+    assert_eq!(returned.physical, physical);
+    receipt.acknowledge().unwrap();
+    assert_eq!(original_return.observe(), Ok(None));
+    let balance = allowance.balance().unwrap();
+    assert_eq!(balance.occupied().get() + physical.length().get(), charged);
+
+    let (cell, allocation) = unsafe {
+        publish_data(
+            allowance,
+            physical,
+            mapped,
+            slot,
+            &REISSUE_SPENDING,
+            &REISSUE_ALLOCATION,
+            &STAGING_CONSTRUCTION,
+        )
+    };
+    assert_ne!(cell, old_cell);
+    assert_ne!(allocation, old_allocation);
+    let held = flat
+        .hold(old_held.start, &STAGING_CONSTRUCTION, cell, Fast)
+        .unwrap();
+    assert_ne!(held, old_held);
+    let observed = flat.inspect(held.start).unwrap().unwrap();
+    assert_eq!(observed.held, held);
+    assert_eq!(observed.cell, cell);
+    assert_eq!(observed.physical, physical);
+    assert_eq!(
+        flat.release(old_held, &CELL_RETURN, Fast),
+        Err(flat::Error::Scope)
+    );
+    assert_eq!(
+        flat.begin_delete(original.delete, Fast),
+        Err(flat::Error::Scope)
+    );
+    assert_eq!(flat.phase(), Ok(FlatPhase::Open));
+    assert_eq!(
+        original
+            .issuer
+            .issue(
+                &flat,
+                &STAGING_CONTROL,
+                observed.range,
+                FlatRight::Maintain,
+                Fast
+            )
+            .err(),
+        Some(flat::Error::Scope)
+    );
+    let (control, _) = issuer
+        .issue(
+            &flat,
+            &STAGING_CONTROL,
+            observed.range,
+            FlatRight::Maintain,
+            Fast,
+        )
+        .unwrap();
+    let (successor, _) = issuer
+        .issue(
+            &flat,
+            &STAGING_SUCCESSOR,
+            observed.range,
+            FlatRight::Maintain,
+            Fast,
+        )
+        .unwrap();
+    assert_eq!(
+        flat.prepare_maintenance(
+            held,
+            MaintenanceMode::ReadOnly,
+            old_permit,
+            successor.reference(),
+            &REISSUE_MAINTENANCE,
+            Fast,
+        ),
+        Err(flat::Error::Scope)
+    );
+    let ticket = flat
+        .prepare_maintenance(
+            held,
+            MaintenanceMode::ReadOnly,
+            control,
+            successor.reference(),
+            &REISSUE_MAINTENANCE,
+            Fast,
+        )
+        .unwrap();
+    ticket.cancel_offer(control).unwrap();
+    old_permit.release().unwrap();
+    control.release().unwrap();
+    successor.release().unwrap();
+    assert_eq!(flat.inspect(held.start), Ok(Some(observed)));
+    assert_eq!(CELL_RETURN.observe(), Ok(None));
+    original.delete.acknowledge(original_closed, Fast).unwrap();
+    assert_eq!(flat.phase(), Ok(FlatPhase::Open));
+
+    // Shutting prohibits new holdings, but an existing ordinary Cell
+    // may still move to an Open Flat. Its physical charge follows it.
+    flat.begin_delete(delete, Fast).unwrap();
+    assert_eq!(flat.phase(), Ok(FlatPhase::Shutting));
+    let moved = flat
+        .transfer(held, target, PageOffset::new(0), Fast)
+        .unwrap();
+    assert_eq!(flat.inspect(held.start), Ok(None));
+    assert_eq!(target.inspect(moved.start).unwrap().unwrap().cell, cell);
+    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    let closed = delete.receipt().unwrap().unwrap();
+    assert_eq!(closed.flat(), flat.id());
+    delete.acknowledge(closed, Fast).unwrap();
+    assert_eq!(flat.phase(), Ok(FlatPhase::Retired));
+    assert_eq!(
+        allowance.balance().unwrap().occupied().get(),
+        balance.occupied().get() + physical.length().get(),
+    );
+    target.release(moved, &CELL_RETURN, Fast).unwrap();
+    let mut retired = None;
+    unsafe { CELL_RETURN.retire(cell, &mut retired, Fast) }.unwrap();
+    STAGING_CONSTRUCTION.forget_retired(cell, Fast).unwrap();
+    let mut receipt = None;
+    unsafe { retired.take().unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
+    let receipt = receipt.take().unwrap();
+    let returned = receipt.finish(Fast).unwrap();
+    assert_eq!(returned.allocation, allocation);
+    assert_eq!(returned.physical, physical);
+    receipt.acknowledge().unwrap();
+    assert_eq!(allowance.balance(), Ok(balance));
+    kernel::metal::platform::boot::treaty::write(
+        "PASS flat-generation reuse=1 stale-binding=1 stale-holding=1 stale-permit=1 close-receipt=1 transfer-out=1 refund=1\n",
+    );
 }
 
 /// Widen the exact narrowed revision only by accepting a new full-range

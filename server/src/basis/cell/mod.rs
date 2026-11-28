@@ -891,56 +891,77 @@ impl CellConstruction {
         receiver: &'static AccessPreparation,
         mode: TurnMode,
     ) -> Result<AccessId, Error> {
-        let slot = self
+        let expected = self
             .0
-            .acquire(|state| Ok::<_, Error>(Self::original(state, id)?.cell.slot()))??;
+            .acquire(|state| Ok::<_, Error>(Self::original(state, id)?.cell))??;
         let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.0).expect("original construction");
-        slot.plan(&mut plan);
-        plan.insert(&receiver.0).expect("original access receiver");
+        self.plan_access_preparation(&mut plan, expected, receiver);
         plan.acquire(mode, |held| {
-            if held
-                .access(&receiver.0)
-                .expect("original access receiver")
-                .is_some()
-            {
-                return Err(Error::Occupied);
-            }
-            let (construction, mut locked) = slot.together(held, &self.0);
-            let original = Self::original(construction, id)?;
-            let permit = original.holding.resolve()?;
-            if permit.cell != id
-                || permit.role != Role::Ordinary
-                || !permit.range.covers(range)
-                || !permit.rights.covers(rights)
-            {
-                return Err(Error::Scope);
-            }
-            let state = original.cell.state(&mut locked)?;
-            let record = state.cell.as_ref().expect("live Cell");
-            if record.admission != Admission::Open {
-                return Err(Error::Shut);
-            }
-            if record.role != Role::Ordinary || !matches!(record.storage, Storage::Retained(_)) {
-                return Err(Error::Access);
-            }
-            let access = state.accesses.ordinary()?.prepare(
-                id,
-                range,
-                rights,
-                receiver.owner(),
-                core::ptr::from_ref(self).addr(),
-            )?;
-            let id = access.id;
-            *held.access(&receiver.0).expect("original access receiver") = Some(Preparation {
-                slot,
-                #[cfg(limen_cooperative)]
-                source: self,
-                access,
-            });
-            Ok(id)
+            self.prepare_locked(held, expected, range, rights, receiver)
         })?
+    }
+
+    pub(in crate::basis) fn plan_access_preparation<'a>(
+        &'a self,
+        plan: &mut TurnPlan<'a, '_>,
+        expected: CellRef,
+        receiver: &'static AccessPreparation,
+    ) {
+        plan.insert(&self.0).expect("original construction");
+        expected.slot().plan(plan);
+        plan.insert(&receiver.0).expect("original access receiver");
+    }
+
+    /// Prepare access to the already selected Cell in the same Turn as its
+    /// caller's checks, using only the original live physical authorization.
+    pub(in crate::basis) fn prepare_locked(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        expected: CellRef,
+        range: ByteRange,
+        rights: Rights,
+        receiver: &'static AccessPreparation,
+    ) -> Result<AccessId, Error> {
+        if held.access(&receiver.0).ok_or(Error::Scope)?.is_some() {
+            return Err(Error::Occupied);
+        }
+        let slot = expected.slot();
+        let id = expected.id();
+        let (construction, state) = held.access_pair(&self.0, &slot.0).ok_or(Error::Scope)?;
+        let original = Self::original(construction, id)?;
+        let permit = original.holding.resolve()?;
+        if permit.cell != id
+            || permit.role != Role::Ordinary
+            || !permit.range.covers(range)
+            || !permit.rights.covers(rights)
+        {
+            return Err(Error::Scope);
+        }
+        let mut locked = CellTurn { slot, state };
+        let state = expected.state(&mut locked)?;
+        let record = state.cell.as_ref().expect("live Cell");
+        if record.admission != Admission::Open {
+            return Err(Error::Shut);
+        }
+        if record.role != Role::Ordinary || !matches!(record.storage, Storage::Retained(_)) {
+            return Err(Error::Access);
+        }
+        let access = state.accesses.ordinary()?.prepare(
+            id,
+            range,
+            rights,
+            receiver.owner(),
+            core::ptr::from_ref(self).addr(),
+        )?;
+        let id = access.id;
+        *held.access(&receiver.0).expect("original access receiver") = Some(Preparation {
+            slot,
+            #[cfg(limen_cooperative)]
+            source: self,
+            access,
+        });
+        Ok(id)
     }
 
     /// Permanently close physical admission independently of the first
