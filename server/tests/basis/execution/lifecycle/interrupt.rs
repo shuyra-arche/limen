@@ -35,7 +35,8 @@ static VECTORS: RuntimeTrap = RuntimeTrap::new(RECEPTION.entry(), Sources::Softw
 static FREQUENCY: AtomicU32 = AtomicU32::new(0);
 
 pub(super) fn install(boot: &Boot<'_>) {
-    let timebase = RiscvTimebase::describe(boot.riscv_cpus()).unwrap().unwrap();
+    let tree = boot.device_tree_description().unwrap();
+    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     FREQUENCY.store(timebase.hertz(), Relaxed);
     unsafe { VECTORS.install() }.unwrap();
 }

@@ -183,7 +183,8 @@ pub fn check(boot: Boot<'_>) {
         );
     }
     assert!(boot.riscv_cpus().cpu(PROCESSORS as u64).unwrap().is_none());
-    let timebase = RiscvTimebase::describe(boot.riscv_cpus()).unwrap().unwrap();
+    let tree = boot.device_tree_description().unwrap();
+    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     let counter = unsafe { Counter::admit(timebase, major as u64) }.unwrap();
     let clock = counter.clock();
 

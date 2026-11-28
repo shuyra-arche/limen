@@ -288,5 +288,8 @@ fn timebase_describes_only_the_original_cpu_scope_frequency() {
     }
     let bytes = fixture.finish();
     let tree = DeviceTree::new(&bytes).unwrap();
-    assert!(matches!(RiscvTimebase::describe(&tree), Err(Error::Conflict)));
+    assert!(matches!(
+        RiscvTimebase::describe(&tree),
+        Err(Error::Conflict)
+    ));
 }
