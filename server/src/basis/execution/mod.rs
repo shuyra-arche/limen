@@ -654,7 +654,11 @@ impl Execution {
             if binding.affinity != Some(id) || !unsafe { local.permits_recovery(context, &span) } {
                 return Err(Error::Unsupported);
             }
-            Ok(Some((room.occupy_recoverable(id, unit)?, context, binding.entry)))
+            Ok(Some((
+                room.occupy_recoverable(id, unit)?,
+                context,
+                binding.entry,
+            )))
         })?
         else {
             return Ok(None);

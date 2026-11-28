@@ -168,9 +168,7 @@ pub(in crate::metal::processor) fn request_return(
     retain: Option<&'static Context>,
 ) -> bool {
     let interrupt = receipt.into_interrupt();
-    if !interrupt._native.frame.valid_for(span)
-        || interrupt._native.returning.is_some()
-    {
+    if !interrupt._native.frame.valid_for(span) || interrupt._native.returning.is_some() {
         return false;
     }
     *interrupt._native.returning = Some(Return { dispatcher, retain });

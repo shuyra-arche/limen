@@ -221,8 +221,7 @@ unsafe extern "C" {
 }
 
 fn recovery_span() -> core::ops::Range<usize> {
-    (&raw const limen_test_arm_recover_begin).addr()
-        ..(&raw const limen_test_arm_recover_end).addr()
+    (&raw const limen_test_arm_recover_begin).addr()..(&raw const limen_test_arm_recover_end).addr()
 }
 
 fn check_recovery(
@@ -306,10 +305,7 @@ fn check_recovery(
         previous = Some(leave);
     }
     execution.finish_end(unit).unwrap();
-    assert_eq!(
-        execution.reap(unit),
-        Ok(End::Returned { value: RETURNED })
-    );
+    assert_eq!(execution.reap(unit), Ok(End::Returned { value: RETURNED }));
     assert_eq!(execution.enter(), Ok(None));
     write("PASS arm-native-recovery stopped=2 resumed=2 leaves=3 registers=1\n");
 }
