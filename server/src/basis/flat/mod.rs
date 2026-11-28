@@ -20,9 +20,11 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
+mod conversion;
 mod holding_request;
 mod retirement;
 
+pub use conversion::{ConversionReceipt, FlatConversion};
 pub use holding_request::{
     HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
 };
@@ -61,6 +63,8 @@ pub enum FlatRight {
     Select,
     Hold,
     Transfer,
+    Split,
+    Merge,
 }
 
 /// One root's immutable authority on this Flat and window. A byte grant
@@ -115,6 +119,7 @@ pub enum Error {
     Acquire(TurnAcquireError),
     Cell(cell::Error),
     Pend(pend::Error),
+    Source(crate::metal::memory::allocator::treaty::Error),
     Capacity,
     Exhausted,
     Conflict,
@@ -138,6 +143,12 @@ impl From<cell::Error> for Error {
 impl From<pend::Error> for Error {
     fn from(error: pend::Error) -> Self {
         Self::Pend(error)
+    }
+}
+
+impl From<crate::metal::memory::allocator::treaty::Error> for Error {
+    fn from(error: crate::metal::memory::allocator::treaty::Error) -> Self {
+        Self::Source(error)
     }
 }
 
