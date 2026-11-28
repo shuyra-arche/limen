@@ -6,41 +6,50 @@
 //! current control before committing a plan. An identity, snapshot or plan
 //! returned here confers no authority on its own.
 
-use core::num::NonZeroU64;
+use core::{marker::PhantomData, num::NonZeroU64};
 
 use crate::{
-    basis::cell::{AccessId, MaintenanceId, MaintenancePhase},
-    metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError},
+    basis::{
+        cell::{AccessId, MaintenanceId, MaintenancePhase},
+        pend::{
+            self,
+            first_issue::{self, IssueId},
+        },
+    },
+    metal::{
+        identity::treaty::{Entry, GenerationTable, Key, ReserveError},
+        sync::treaty::TurnAccess,
+    },
 };
 
 use super::{FlatId, HeldAt, Phase};
 
-pub(super) type ContentVersion = NonZeroU64;
+pub type ContentVersion = NonZeroU64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct ContentDecisionId(Key<FlatId>);
+pub struct ContentDecisionId(Key<FlatId>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct ContentPublication {
-    pub(super) decision: ContentDecisionId,
-    pub(super) version: ContentVersion,
+pub struct ContentPublication {
+    pub decision: ContentDecisionId,
+    pub version: ContentVersion,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ContentDisposition {
+pub enum ContentDisposition {
     Candidate,
     Resident(ContentPublication),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct ContentBoundary {
-    pub(super) held: HeldAt,
-    pub(super) maintenance: MaintenanceId,
-    pub(super) after: Option<AccessId>,
+pub struct ContentBoundary {
+    pub held: HeldAt,
+    pub maintenance: MaintenanceId,
+    pub after: Option<AccessId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ContentAction {
+pub enum ContentAction {
     Preserve(ContentVersion),
     Restore(ContentVersion),
     Resume(ContentVersion),
@@ -48,13 +57,87 @@ pub(super) enum ContentAction {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct ContentSpec {
-    pub(super) boundary: ContentBoundary,
-    pub(super) action: ContentAction,
+pub struct ContentSpec {
+    pub boundary: ContentBoundary,
+    pub action: ContentAction,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ContentState {
+pub enum ContentEvidenceRole {
+    Saved,
+    Accepted,
+    Discarded,
+}
+
+/// The source's fixed evidence role. A term may be observed before the
+/// authorized Flat jointly binds an actual issue to a decision.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContentEvidencePermit {
+    spec: ContentSpec,
+    role: ContentEvidenceRole,
+}
+
+impl ContentEvidencePermit {
+    pub(super) fn terms(spec: ContentSpec) -> (FlatId, [Self; 1]) {
+        let role = match spec.action {
+            ContentAction::Preserve(_) => ContentEvidenceRole::Saved,
+            ContentAction::Restore(_) | ContentAction::Resume(_) => ContentEvidenceRole::Accepted,
+            ContentAction::Discard => ContentEvidenceRole::Discarded,
+        };
+        (spec.boundary.held.flat, [Self { spec, role }])
+    }
+
+    pub fn spec(self) -> ContentSpec {
+        self.spec
+    }
+
+    pub fn role(self) -> ContentEvidenceRole {
+        self.role
+    }
+}
+
+pub type ContentEvidenceIssue = first_issue::FirstIssue<FlatId, ContentEvidencePermit, 1>;
+pub type ContentEvidenceIssuer = first_issue::Issuer<FlatId, ContentEvidencePermit, 1>;
+pub type ContentEvidenceOffer = first_issue::Offer<FlatId, ContentEvidencePermit, 1>;
+pub type ContentEvidenceReceiver = first_issue::FirstReceiver<FlatId, ContentEvidencePermit>;
+pub type ContentEvidenceConsent = first_issue::Consent<FlatId, ContentEvidencePermit>;
+pub type ContentEvidence = first_issue::Holding<FlatId, ContentEvidencePermit>;
+
+/// The original decision and its actual independently received evidence.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) struct ContentEvidenceBinding {
+    id: ContentDecisionId,
+    spec: ContentSpec,
+    issue: IssueId,
+}
+
+pub(super) struct ResolvedContentEvidence<'held> {
+    original: ContentEvidenceBinding,
+    turn: PhantomData<&'held mut &'held ()>,
+}
+
+impl ContentEvidenceBinding {
+    pub(super) fn resolve<'held>(
+        self,
+        held: &mut TurnAccess<'held>,
+        evidence: &ContentEvidence,
+    ) -> Result<ResolvedContentEvidence<'held>, ContentError> {
+        let (flat, [expected]) = ContentEvidencePermit::terms(self.spec);
+        let permit = evidence
+            .resolve(held, self.issue, flat)
+            .map_err(ContentError::Pend)?;
+        if permit != expected {
+            return Err(ContentError::Scope);
+        }
+        Ok(ResolvedContentEvidence {
+            original: self,
+            turn: PhantomData,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ContentState {
     Prepared,
     Cancelled,
     Preserved(ContentVersion),
@@ -64,10 +147,10 @@ pub(super) enum ContentState {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct ContentDecision {
-    pub(super) id: ContentDecisionId,
-    pub(super) spec: ContentSpec,
-    pub(super) state: ContentState,
+pub struct ContentDecision {
+    pub id: ContentDecisionId,
+    pub spec: ContentSpec,
+    pub state: ContentState,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,13 +160,14 @@ pub(super) enum ContentExit {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ContentError {
+pub enum ContentError {
     Scope,
     Busy,
     Gone,
     Capacity,
     Exhausted,
     Action,
+    Pend(pend::Error),
 }
 
 /// Companion state of one exact Recoverable Holding. There is at most one
@@ -111,9 +195,18 @@ impl ContentHolding {
 struct Record {
     decision: ContentDecision,
     original: ContentDisposition,
+    issue: IssueId,
 }
 
 impl Record {
+    fn evidence(&self) -> ContentEvidenceBinding {
+        ContentEvidenceBinding {
+            id: self.decision.id,
+            spec: self.decision.spec,
+            issue: self.issue,
+        }
+    }
+
     fn observed(&self, phase: Phase) -> ContentDecision {
         let mut decision = self.decision;
         if decision.state == ContentState::Prepared
@@ -143,6 +236,12 @@ impl<const CAPACITY: usize> ContentStorage<CAPACITY> {
     }
 }
 
+impl<const CAPACITY: usize> Default for ContentStorage<CAPACITY> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub(super) struct ContentIndex {
     flat: FlatId,
     records: GenerationTable<'static, FlatId, Record>,
@@ -158,9 +257,10 @@ pub(super) struct ContentPreparation {
 }
 
 /// The plan must be consumed under the same protection as its checks.
-pub(super) struct ContentCommit {
+pub(super) struct ContentCommit<'held> {
     decision: ContentDecision,
     original: ContentDisposition,
+    evidence: ResolvedContentEvidence<'held>,
 }
 
 /// The plan must be consumed under the same protection as its checks.
@@ -268,6 +368,7 @@ impl ContentIndex {
         &mut self,
         holding: &mut ContentHolding,
         plan: ContentPreparation,
+        issue: IssueId,
     ) -> ContentDecisionId {
         assert_eq!(holding.held, plan.spec.boundary.held);
         assert_eq!(holding.disposition(), plan.original);
@@ -282,6 +383,7 @@ impl ContentIndex {
         let id = ContentDecisionId(reservation.key());
         let record = Record {
             original: plan.original,
+            issue,
             decision: ContentDecision {
                 id,
                 spec: plan.spec,
@@ -295,7 +397,7 @@ impl ContentIndex {
     }
 
     /// Resolve the exact evidence before any real Cell/Open/Release write.
-    pub(super) fn plan_commit(
+    pub(super) fn plan_commit<'held>(
         &self,
         holding: &ContentHolding,
         phase: Phase,
@@ -303,13 +405,15 @@ impl ContentIndex {
         boundary: ContentBoundary,
         id: ContentDecisionId,
         exit: ContentExit,
-    ) -> Result<ContentCommit, ContentError> {
+        evidence: ResolvedContentEvidence<'held>,
+    ) -> Result<ContentCommit<'held>, ContentError> {
         self.check_holding(holding, boundary)?;
         let record = self.original(id)?;
         let mut decision = record.observed(phase);
         if decision.spec.boundary != boundary
             || holding.prepared != Some(id)
             || holding.disposition() != record.original
+            || evidence.original != record.evidence()
         {
             return Err(ContentError::Scope);
         }
@@ -334,16 +438,21 @@ impl ContentIndex {
         Ok(ContentCommit {
             decision,
             original: record.original,
+            evidence,
         })
     }
 
     /// Commit together with the Cell gate, Holding disposition or removal,
     /// return position where applicable, and the original request result.
-    pub(super) fn publish_commit(&mut self, holding: &mut ContentHolding, plan: ContentCommit) {
+    pub(super) fn publish_commit(&mut self, holding: &mut ContentHolding, plan: ContentCommit<'_>) {
         let decision = plan.decision;
         assert_eq!(holding.held, decision.spec.boundary.held);
         assert_eq!(holding.disposition(), plan.original);
         assert_eq!(holding.prepared, Some(decision.id));
+        assert!(
+            self.original(decision.id)
+                .is_ok_and(|record| record.evidence() == plan.evidence.original)
+        );
         self.change_state(decision.id, decision.state);
         holding.prepared = None;
         if let ContentState::Restored(publication) | ContentState::Resumed(publication) =
@@ -394,8 +503,20 @@ impl ContentIndex {
         Ok(self.original(id)?.observed(phase))
     }
 
+    pub(super) fn evidence(
+        &self,
+        id: ContentDecisionId,
+    ) -> Result<ContentEvidenceBinding, ContentError> {
+        let record = self.original(id)?;
+        if record.decision.state != ContentState::Prepared {
+            return Err(ContentError::Action);
+        }
+        Ok(record.evidence())
+    }
+
     /// Read the result of the exact request whose retained outcome supplied
     /// this id. Replaying the result does not reissue evidence or act again.
+    #[cfg(test)]
     pub(super) fn replay(
         &self,
         id: ContentDecisionId,
