@@ -16,7 +16,7 @@ use crate::{
     },
 };
 
-use super::{Error, LocalNest, NestId, Phase, SpanId};
+use super::{Error, LocalNest, MappingRetired, MappingRetirement, NestId, Phase, SpanId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MappingId(Key<NestId>);
@@ -69,6 +69,7 @@ struct Mapping {
     revision: u64,
     target: Option<Protection>,
     phase: MappingPhase,
+    retirement: Option<&'static MappingRetirement>,
     // Taken only by the exclusive local owner into its persistent work
     // position while advancing this exact native effect.
     translation: Option<LocalTranslation>,
@@ -303,6 +304,7 @@ impl LocalNest<'_, '_> {
                         revision: 1,
                         target: None,
                         phase: MappingPhase::Installing,
+                        retirement: None,
                         translation: self.work.prepared.take(),
                     },
                 );
@@ -356,6 +358,45 @@ impl LocalNest<'_, '_> {
                     .and_then(|target| target.replacement.as_ref().map(AcceptedAccess::id)),
                 phase: original.phase,
             })
+        })?
+    }
+
+    /// Register a prepaid observer for the final retirement of the exact
+    /// local Mapping. Registration checks its current revision. The same
+    /// observation follows later accepted revisions of this Mapping.
+    pub fn observe_retirement(
+        &self,
+        id: MappingId,
+        revision: u64,
+        receiver: &'static MappingRetirement,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let binding = self.binding;
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        receiver.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let state = held.access(binding.state()).expect("original Nest");
+            state.record(binding.id())?;
+            let mapping = state.mappings.original(id)?;
+            if mapping.revision != revision {
+                return Err(Error::Scope);
+            }
+            if mapping
+                .retirement
+                .is_some_and(|original| !ptr::eq(original, receiver))
+            {
+                return Err(Error::Busy);
+            }
+            receiver.attach(held, id, revision)?;
+            let state = held.access(binding.state()).expect("original Nest");
+            state
+                .mappings
+                .original(id)
+                .expect("validated original Mapping")
+                .retirement = Some(receiver);
+            Ok(())
         })?
     }
 
@@ -662,39 +703,64 @@ impl LocalNest<'_, '_> {
         if work.translation.phase() != TranslationPhase::Removed {
             return Ok(MappingProgress::Pending);
         }
-        let slot = binding
-            .state()
-            .acquire(|state| Ok::<_, Error>(state.mappings.original(id)?.access.slot()))??;
-        let mut workspace = TurnWorkspace::<2>::new();
+        let (slot, retirement) = binding.state().acquire(|state| {
+            let original = state.mappings.original(id)?;
+            Ok::<_, Error>((original.access.slot(), original.retirement))
+        })??;
+        let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         slot.plan(&mut plan);
+        if let Some(receiver) = retirement {
+            receiver.plan(&mut plan);
+        }
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
             let original = state.mappings.original(id)?;
             if original.phase != MappingPhase::Removing || original.translation.is_some() {
                 return Err(Error::State);
             }
-            // The actual Cell/Nest protection is shared. The exact accepted
-            // use is removed and acknowledged in this same commit.
-            let (state, mut cell_locked) = slot.together(held, binding.state());
-            let original = state.mappings.original(id)?;
-            let work = self.work.active.as_ref().expect("removed original work");
-            if work.translation.range() != original.range {
-                return Err(Error::Scope);
+            if original.retirement.map(ptr::from_ref) != retirement.map(ptr::from_ref) {
+                // An observer attached since the snapshot. Retry with its
+                // actual Turn before changing any of the original records.
+                return Err(Error::Busy);
             }
-            original
-                .access
-                .finish_locked(
-                    &mut cell_locked,
-                    id,
-                    &work.translation,
-                    original
-                        .target
-                        .as_ref()
-                        .and_then(|target| target.replacement.as_ref()),
-                )
-                .map_err(Error::Cell)?;
+            let observed_revision = retirement
+                .map(|receiver| receiver.pending_revision(held, id))
+                .transpose()?;
+            let receipt = {
+                let (state, mut cell_locked) = slot.together(held, binding.state());
+                let original = state
+                    .mappings
+                    .original(id)
+                    .expect("validated original Mapping");
+                let work = self.work.active.as_ref().expect("removed original work");
+                if work.translation.range() != original.range {
+                    return Err(Error::Scope);
+                }
+                let target = original.target.as_ref();
+                let replacement = target.and_then(|change| change.replacement.as_ref());
+                original
+                    .access
+                    .finish_locked(&mut cell_locked, id, &work.translation, replacement)
+                    .map_err(Error::Cell)?;
+                observed_revision.map(|observed_revision| MappingRetired {
+                    mapping: id,
+                    span: original.span,
+                    range: original.range,
+                    observed_revision,
+                    revision: original.revision,
+                    target_revision: target.map(|change| change.revision),
+                    access: original.access.id(),
+                    target_access: replacement.map(AcceptedAccess::id),
+                })
+            };
+            // Completion is retained in the same Turn as both accepted
+            // uses settle and the original Mapping index entry is removed.
+            if let Some((receiver, receipt)) = retirement.zip(receipt) {
+                receiver.complete(held, receipt);
+            }
+            let state = held.access(binding.state()).expect("original Nest");
             state.mappings.settle(id);
             self.work.active = None;
             Ok(MappingProgress::Removed)

@@ -7,9 +7,11 @@ use core::ptr;
 use limen_treaty::model::{ByteLength, InternalAddress, InternalRange};
 
 mod mapping;
+mod retirement;
 mod span;
 pub use mapping::{MappingId, MappingObservation, MappingPhase, MappingProgress, MappingStorage};
 use mapping::{MappingIndex, Work};
+pub use retirement::{MappingRetired, MappingRetirement};
 use span::SpanIndex;
 pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 
