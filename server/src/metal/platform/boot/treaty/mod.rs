@@ -1,8 +1,8 @@
 //! Trusted image entry and early diagnostics.
 
-pub(crate) use super::handoff::Descriptions;
 #[cfg(limen_target)]
 pub(crate) use super::admission::Admission;
+pub(crate) use super::handoff::Descriptions;
 
 #[cfg(limen_target)]
 pub(super) fn deliver(admission: Admission<'_>) -> ! {
@@ -14,12 +14,12 @@ unsafe extern "Rust" {
     fn limen_major_admitted(admission: Admission<'_>) -> !;
 }
 
+#[cfg(limen_target)]
+use crate::metal::processor::treaty::{Console, Terminal};
 #[cfg(limen_firmware = "uefi")]
 use crate::metal::{
     platform::firmware::uefi::Loader, processor::executor::startup::major as startup,
 };
-#[cfg(limen_target)]
-use crate::metal::processor::treaty::{Console, Terminal};
 #[cfg(limen_target)]
 use core::fmt::Write;
 
