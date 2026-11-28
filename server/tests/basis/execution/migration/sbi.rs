@@ -22,7 +22,7 @@ use kernel::{
             riscv64::internal::ipi::{Receiver, SendState, Sender, Target, Wake},
             treaty::{Issuance, NotifyProcessor},
         },
-        processor::treaty::{Minor, RuntimeTrap, SoftwareInterrupt, Startup},
+        processor::treaty::{Interrupt, Minor, RuntimeTrap, Sources, Startup},
     },
 };
 
@@ -40,16 +40,15 @@ static RECEPTION: Binding<Reception> = Binding::new(
         receiver: UnsafeCell::new(None),
         received: AtomicBool::new(false),
     },
-    Some(interrupt),
-    None,
+    interrupt,
 );
-static TRAP: RuntimeTrap = RuntimeTrap::new(RECEPTION.entry());
+static TRAP: RuntimeTrap = RuntimeTrap::new(RECEPTION.entry(), Sources::Software);
 static HERTZ: AtomicU32 = AtomicU32::new(0);
 static WAITING: AtomicBool = AtomicBool::new(false);
 static SETTLED: AtomicBool = AtomicBool::new(false);
 const RESULT: u64 = 37;
 
-fn interrupt(reception: &Reception, interrupt: SoftwareInterrupt<'_>) {
+fn interrupt(reception: &Reception, interrupt: Interrupt<'_>) {
     let receiver = unsafe { (&mut *reception.receiver.get()).as_mut().unwrap() };
     receiver.acknowledge_interrupt(&interrupt).unwrap();
     assert!(!reception.received.swap(true, Relaxed));

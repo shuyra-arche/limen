@@ -7,7 +7,7 @@ use crate::metal::{
     processor::{
         description::x86_64::status,
         executor::x86_64::entry::boot_identity,
-        treaty::{Irq, try_current_processor},
+        treaty::{Interrupt, try_current_processor},
     },
 };
 
@@ -68,7 +68,7 @@ impl Probe {
 impl LocalApic<'_> {
     /// The actual captured interrupt grants the local protected borrow. The
     /// ordinary Probe stays unavailable while the Trap frame is authoritative.
-    pub(super) fn interrupt_context(&self, irq: &Irq<'_>) -> Result<(), Failure> {
+    pub(super) fn interrupt_context(&self, irq: &Interrupt<'_>) -> Result<(), Failure> {
         if !irq.is_current()
             || irq.processor().get() != self.processor
             || base_bits().and_then(Base::decode) != Some(self.base)

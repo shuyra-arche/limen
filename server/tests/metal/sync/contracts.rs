@@ -77,3 +77,7 @@ pub fn raw_entry<E: kernel::metal::processor::treaty::entry::EntryControl>() {}
 
 #[cfg(contract = "local-scope")]
 pub fn raw_local<L: kernel::metal::processor::treaty::local::LocalAddress>() {}
+
+// The same external compiler boundary also checks the Processor capture.
+#[path = "../processor/capture.rs"]
+mod capture;

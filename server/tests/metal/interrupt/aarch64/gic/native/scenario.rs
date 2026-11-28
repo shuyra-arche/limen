@@ -4,7 +4,7 @@
 use kernel::metal::interrupt::treaty::{AbsoluteTimer, ClaimId, Completion, HardwareClaim};
 use kernel::metal::platform::boot::treaty as boot_diagnostic;
 use kernel::metal::processor::treaty::{
-    InstallError, Irq, LocalStorage, Minor, RuntimeTrap, Stack, Startup,
+    InstallError, Interrupt, LocalStorage, Minor, RuntimeTrap, Stack, Startup,
 };
 use kernel::{basis::room::IdleObservation, entry::hook::Binding};
 
@@ -136,7 +136,7 @@ static MINOR_VECTORS: RuntimeTrap = RuntimeTrap::new(MINOR_IRQ.entry());
 static RETURN_READY: AtomicBool = AtomicBool::new(false);
 static IRQ_TURN: TurnLock<()> = TurnLock::new(());
 
-fn handle_irq(owner: &LocalReception, irq: Irq<'_>) {
+fn handle_irq(owner: &LocalReception, irq: Interrupt<'_>) {
     super::occupied::in_interrupt();
     assert_eq!(IRQ_TURN.acquire(|_| ()), Err(TurnAcquireError::Context));
     let original = unsafe { (&mut *owner.0.get()).as_mut().expect("prepared SGI") };

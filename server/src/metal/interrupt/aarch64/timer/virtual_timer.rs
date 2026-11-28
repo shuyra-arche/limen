@@ -15,7 +15,7 @@ use crate::metal::{
         },
         treaty::{AbsoluteTimer, TimerEffect, absolute::Sealed},
     },
-    processor::treaty::Irq,
+    processor::treaty::Interrupt,
 };
 
 const ENABLE: u64 = 1;
@@ -126,7 +126,7 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
     /// owns the GIC claim and must complete it with the resulting stopped PPI.
     pub fn stop_in_interrupt(
         &mut self,
-        interrupt: &Irq<'_>,
+        interrupt: &Interrupt<'_>,
         claim: &Claim<'_, '_>,
     ) -> Result<(), Failure> {
         if !claim.matches_ppi(self.ppi) || !self.ppi.local_to(interrupt.processor().get()) {

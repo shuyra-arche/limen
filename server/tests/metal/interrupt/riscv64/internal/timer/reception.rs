@@ -7,11 +7,11 @@ use core::{
 };
 use kernel::entry::hook::Binding;
 use kernel::metal::{
-    interrupt::riscv64::internal::timer::Timer,
-    processor::treaty::{RuntimeTrap, TimerInterrupt},
+    interrupt::riscv64::internal::{supervisor::Cause, timer::Timer},
+    processor::treaty::{Interrupt, RuntimeTrap, Sources},
 };
 
-type AfterReceipt = for<'frame> fn(TimerInterrupt<'frame>);
+type AfterReceipt = for<'frame> fn(Interrupt<'frame>);
 
 struct Active<'timer> {
     timer: *mut Timer<'timer>,
@@ -28,12 +28,12 @@ static RECEPTION: Binding<TimerReception> = Binding::new(
         active: AtomicPtr::new(ptr::null_mut()),
         captured: AtomicBool::new(false),
     },
-    None,
-    Some(interrupt),
+    interrupt,
 );
-static VECTORS: RuntimeTrap = RuntimeTrap::new(RECEPTION.entry());
+static VECTORS: RuntimeTrap = RuntimeTrap::new(RECEPTION.entry(), Sources::Timer);
 
-fn interrupt(owner: &TimerReception, interrupt: TimerInterrupt<'_>) {
+fn interrupt(owner: &TimerReception, interrupt: Interrupt<'_>) {
+    assert_eq!(interrupt.cause(), Cause::Timer);
     // The dispatcher keeps its original Timer and optional callback live
     // under this one pointer until the caller has masked interrupts again.
     let pointer = owner.active.load(Ordering::Acquire).cast::<Active<'_>>();

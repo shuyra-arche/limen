@@ -12,7 +12,7 @@ use crate::metal::{
             cpu::RiscvCpu,
             isa::{RiscvExtension, RiscvIsa},
         },
-        treaty::TimerInterrupt,
+        treaty::Interrupt,
     },
 };
 use core::arch::asm;
@@ -176,9 +176,12 @@ impl<'a> Timer<'a> {
     /// Masking this line preserves any independent stop or wake obligations.
     pub unsafe fn accept_interrupt(
         &mut self,
-        interrupt: &TimerInterrupt<'_>,
+        interrupt: &Interrupt<'_>,
     ) -> Result<bool, Failure> {
-        if interrupt.processor().get() as u64 != self.local.hart() || !self.local.enabled() {
+        if interrupt.cause() != Cause::Timer
+            || interrupt.processor().get() as u64 != self.local.hart()
+            || !self.local.enabled()
+        {
             return Err(Failure::Context);
         }
         let target = self.state.deadline().ok_or(Failure::Busy)?;

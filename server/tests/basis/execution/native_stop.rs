@@ -16,7 +16,7 @@ use kernel::{
     metal::{
         interrupt::{riscv64::internal::timer::Timer, treaty::AbsoluteTimer},
         platform::boot::treaty::write,
-        processor::treaty::TimerInterrupt,
+        processor::treaty::Interrupt,
     },
 };
 
@@ -93,7 +93,7 @@ pub(super) fn check(execution: &'static Execution, timer: &mut Timer<'_>) {
     write("PASS native-stop outside=2 stale=1 cancelled=1 vacate=4 reused=1\n");
 }
 
-fn after_receipt(interrupt: TimerInterrupt<'_>) {
+fn after_receipt(interrupt: Interrupt<'_>) {
     let execution = execution();
     let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
     assert_eq!(

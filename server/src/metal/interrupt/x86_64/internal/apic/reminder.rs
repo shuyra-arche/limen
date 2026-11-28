@@ -63,7 +63,7 @@ mod native {
         interrupt::treaty::{
             Reminder, ReminderError, ReminderProgress as Progress, reminder::Sealed,
         },
-        processor::treaty::Irq,
+        processor::treaty::Interrupt,
     };
     use core::num::NonZeroU32;
 
@@ -196,7 +196,7 @@ mod native {
         /// # Safety
         /// The original caller durably retains ordinary recheck responsibility
         /// and will not permit a nested borrow of this native owner.
-        pub unsafe fn accept_interrupt(&mut self, irq: &mut Irq<'_>) -> Result<(), Failure> {
+        pub unsafe fn accept_interrupt(&mut self, irq: &mut Interrupt<'_>) -> Result<(), Failure> {
             self.owner.interrupt_context(irq)?;
             if irq.vector() != self.vector() {
                 return Err(Failure::Scope);

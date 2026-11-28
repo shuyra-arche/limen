@@ -15,7 +15,7 @@ use kernel::{
                 Countdown, Divider, Failure, LocalApic, Reception, TimerState,
             },
         },
-        processor::treaty::{Irq, RuntimeTrap},
+        processor::treaty::{Interrupt, RuntimeTrap},
     },
 };
 use uefi_fixture::q35;
@@ -49,7 +49,7 @@ impl TimerReception {
     }
 }
 
-fn interrupt(owner: &TimerReception, mut irq: Irq<'_>) {
+fn interrupt(owner: &TimerReception, mut irq: Interrupt<'_>) {
     assert_eq!(irq.vector(), VECTOR);
     owner.with_controller(|controller| {
         // Timer programming still belongs to the ordinary masked owner.

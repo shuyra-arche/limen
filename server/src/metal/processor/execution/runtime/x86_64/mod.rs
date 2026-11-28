@@ -7,7 +7,6 @@ use core::{
         asm, naked_asm,
         x86_64::{__cpuid, __cpuid_count},
     },
-    marker::PhantomData,
     ops::Range,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -23,7 +22,7 @@ use super::{
         profile::x86_64::{StateControl, base_xcr0},
         terminal::{Terminal, x86_64 as terminal},
     },
-    Capture, Entry, InstallError,
+    Capture, Entry, InstallError, Interrupt,
 };
 use tables::Tables;
 
@@ -189,38 +188,20 @@ fn supervisor_state_empty() -> bool {
     low == 0 && high == 0
 }
 
-/// The current native IRQ. The controller separately establishes actual
-/// hardware reception when it observes the original in-service vector.
-pub struct Irq<'frame> {
-    processor: ProcessorId,
+/// The live original frame and installed vector relation.
+pub(super) struct Native<'frame> {
     runtime: &'static RuntimeTrap,
-    frame: PhantomData<&'frame mut *mut ()>,
+    _frame: &'frame mut Frame,
 }
 
-impl<'frame> Irq<'frame> {
-    fn new(
-        _frame: &'frame mut Frame,
-        processor: ProcessorId,
-        runtime: &'static RuntimeTrap,
-    ) -> Self {
-        Self {
-            processor,
-            runtime,
-            frame: PhantomData,
-        }
-    }
-
-    pub fn processor(&self) -> ProcessorId {
-        self.processor
-    }
-
+impl Interrupt<'_> {
     pub fn vector(&self) -> u8 {
-        self.runtime.vector
+        self._native.runtime.vector
     }
 
     pub(in crate::metal) fn is_current(&self) -> bool {
         local::interrupt_local().is_some_and(|(processor, runtime)| {
-            processor == self.processor && core::ptr::eq(runtime, self.runtime)
+            processor == self.processor() && core::ptr::eq(runtime, self._native.runtime)
         })
     }
 }
@@ -247,9 +228,8 @@ extern "sysv64" fn dispatch(frame: &mut Frame) {
     {
         Terminal::early().reject(format_args!("FAIL Limen IRQ cannot return to this frame\n"));
     }
-    runtime
-        .entry
-        .handle(Capture::Interrupt(Irq::new(frame, processor, runtime)));
+    let native = Native { runtime, _frame: frame };
+    runtime.entry.handle(Capture::Interrupt(Interrupt::new(processor, native)));
 }
 
 #[unsafe(naked)]

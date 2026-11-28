@@ -10,8 +10,8 @@ use kernel::{
     entry::{boot::Boot, hook::Binding},
     metal::{
         chrono::riscv64::description::RiscvTimebase,
-        interrupt::riscv64::internal::ipi::Receiver,
-        processor::treaty::{RuntimeTrap, SoftwareInterrupt},
+        interrupt::riscv64::internal::{ipi::Receiver, supervisor::Cause},
+        processor::treaty::{Interrupt, RuntimeTrap, Sources},
     },
 };
 
@@ -29,10 +29,9 @@ static RECEPTION: Binding<Local> = Binding::new(
         receiver: UnsafeCell::new(None),
         captures: AtomicUsize::new(0),
     },
-    Some(interrupt),
-    None,
+    interrupt,
 );
-static VECTORS: RuntimeTrap = RuntimeTrap::new(RECEPTION.entry());
+static VECTORS: RuntimeTrap = RuntimeTrap::new(RECEPTION.entry(), Sources::Software);
 static FREQUENCY: AtomicU32 = AtomicU32::new(0);
 
 pub(super) fn install(boot: &Boot<'_>) {
@@ -41,7 +40,8 @@ pub(super) fn install(boot: &Boot<'_>) {
     unsafe { VECTORS.install() }.unwrap();
 }
 
-fn interrupt(owner: &Local, capture: SoftwareInterrupt<'_>) {
+fn interrupt(owner: &Local, capture: Interrupt<'_>) {
+    assert_eq!(capture.cause(), Cause::Software);
     assert_eq!(super::execution().pending_leave(), Err(Error::Protection));
     let receiver = unsafe { (&mut *owner.receiver.get()).as_mut().unwrap() };
     receiver.acknowledge_interrupt(&capture).unwrap();

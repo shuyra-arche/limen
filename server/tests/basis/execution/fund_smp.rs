@@ -40,7 +40,7 @@ use kernel::{
         processor::{
             description::riscv64::{cpu::RiscvCpus, isa::RiscvIsa},
             treaty::{
-                Dispatchers, LocalStorage, Minor, RuntimeTrap, Stack, Startup, TimerInterrupt,
+                Dispatchers, Interrupt, LocalStorage, Minor, RuntimeTrap, Sources, Stack, Startup,
             },
         },
         sync::treaty::Supply,
@@ -122,12 +122,12 @@ impl Local {
 
 static LOCALS: [Local; 2] = [const { Local::new() }; 2];
 static HOOKS: [Binding<usize>; 2] = [
-    Binding::new(0, None, Some(interrupt)),
-    Binding::new(1, None, Some(interrupt)),
+    Binding::new(0, interrupt),
+    Binding::new(1, interrupt),
 ];
 static VECTORS: [RuntimeTrap; 2] = [
-    RuntimeTrap::new(HOOKS[0].entry()),
-    RuntimeTrap::new(HOOKS[1].entry()),
+    RuntimeTrap::new(HOOKS[0].entry(), Sources::Timer),
+    RuntimeTrap::new(HOOKS[1].entry(), Sources::Timer),
 ];
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
@@ -396,7 +396,7 @@ fn settle(
     }
 }
 
-fn interrupt(index: &usize, capture: TimerInterrupt<'_>) {
+fn interrupt(index: &usize, capture: Interrupt<'_>) {
     let local = &LOCALS[*index];
     assert_eq!(capture.processor().get(), local.processor.load(Relaxed));
     if local.fund().on_timer(execution(), capture).unwrap() {

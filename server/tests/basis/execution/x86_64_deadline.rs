@@ -24,7 +24,7 @@ use kernel::{
         interrupt::x86_64::internal::apic::{CountdownTimer, LocalApic},
         memory::access::treaty::device::DeviceWindow,
         platform::boot::treaty::write,
-        processor::treaty::{Dispatchers, Irq, RuntimeTrap},
+        processor::treaty::{Dispatchers, Interrupt, RuntimeTrap},
     },
 };
 use limen_treaty::model::InternalAddress;
@@ -76,7 +76,7 @@ impl Receiver {
     }
 }
 
-fn interrupt(receiver: &Receiver, mut irq: Irq<'_>) {
+fn interrupt(receiver: &Receiver, mut irq: Interrupt<'_>) {
     assert_eq!(irq.vector(), VECTOR);
     receiver.with_timer(|timer| unsafe { timer.accept_interrupt(&mut irq) }.unwrap());
     receiver.captured.fetch_add(1, Ordering::Release);

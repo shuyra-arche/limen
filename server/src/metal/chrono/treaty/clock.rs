@@ -4,7 +4,7 @@ use core::time::Duration;
 
 use crate::metal::processor::treaty::ProcessorId;
 #[cfg(limen_target)]
-use crate::metal::processor::treaty::{interrupt::InterruptContext, try_current_processor};
+use crate::metal::processor::treaty::{Interrupt, try_current_processor};
 
 use super::super::counter::{
     Counter,
@@ -68,7 +68,7 @@ impl Clock {
     /// current processor. This does not grant ordinary protection or a Turn.
     pub(in crate::metal) fn sample_on_interrupt(
         &self,
-        interrupt: &impl InterruptContext,
+        interrupt: &Interrupt<'_>,
     ) -> Option<Sample<'_>> {
         Sample::reported(&self.counter, interrupt.processor())
     }

@@ -6,7 +6,7 @@ use kernel::metal::{
 use kernel::entry::hook::Binding;
 use kernel::metal::platform::boot::treaty as boot_diagnostic;
 use kernel::metal::processor::treaty::{
-    InstallError, Minor, RuntimeTrap, SoftwareInterrupt, Startup,
+    InstallError, Interrupt, Minor, RuntimeTrap, Sources, Startup,
 };
 
 use core::{
@@ -38,7 +38,7 @@ static MAILBOX: ipi::Mailbox = ipi::Mailbox::new();
 static FINAL_CHECK: AtomicUsize = AtomicUsize::new(0);
 static CAPTURES: AtomicUsize = AtomicUsize::new(0);
 static ORDINARY: TurnLock<usize> = TurnLock::new(0);
-static TRAP: RuntimeTrap = RuntimeTrap::new(RECEPTION.entry());
+static TRAP: RuntimeTrap = RuntimeTrap::new(RECEPTION.entry(), Sources::Software);
 
 struct ReceiverSlot(UnsafeCell<Option<Receiver>>);
 
@@ -47,9 +47,9 @@ struct ReceiverSlot(UnsafeCell<Option<Receiver>>);
 unsafe impl Sync for ReceiverSlot {}
 
 static RECEPTION: Binding<ReceiverSlot> =
-    Binding::new(ReceiverSlot(UnsafeCell::new(None)), Some(interrupt), None);
+    Binding::new(ReceiverSlot(UnsafeCell::new(None)), interrupt);
 
-fn interrupt(owner: &ReceiverSlot, capture: SoftwareInterrupt<'_>) {
+fn interrupt(owner: &ReceiverSlot, capture: Interrupt<'_>) {
     assert_eq!(ORDINARY.acquire(|_| ()), Err(TurnAcquireError::Context));
     let receiver = unsafe { (&mut *owner.0.get()).as_mut().unwrap() };
     receiver.acknowledge_interrupt(&capture).unwrap();

@@ -29,7 +29,7 @@ use kernel::{
         memory::access::treaty::device::DeviceWindow,
         platform::{boot::treaty::write, description::treaty::acpi::Madt},
         processor::treaty::{
-            Dispatchers, Irq, LocalStorage, Minor, ProcessorId, RuntimeTrap, Stack, Startup,
+            Dispatchers, Interrupt, LocalStorage, Minor, ProcessorId, RuntimeTrap, Stack, Startup,
         },
         sync::treaty::{Supply, TurnAcquireError, TurnLock},
     },
@@ -84,7 +84,7 @@ struct Launch<'a> {
     destination: IpiTarget,
 }
 
-fn interrupt(receiver: &Receiver, mut irq: Irq<'_>) {
+fn interrupt(receiver: &Receiver, mut irq: Interrupt<'_>) {
     assert_eq!(TURN.acquire(|_| ()), Err(TurnAcquireError::Context));
     assert!(receiver.published.load(Acquire));
     let endpoint = unsafe { (&*receiver.endpoint.get()).assume_init_ref() };

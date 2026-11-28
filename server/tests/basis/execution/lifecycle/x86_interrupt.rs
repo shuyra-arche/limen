@@ -15,7 +15,7 @@ use kernel::{
             treaty::{Completion, HardwareClaim},
             x86_64::internal::apic::{Countdown, Divider, LocalApic, Reception, TimerState},
         },
-        processor::treaty::{Irq, RuntimeTrap},
+        processor::treaty::{Interrupt, RuntimeTrap},
     },
 };
 use uefi_fixture::q35;
@@ -73,7 +73,7 @@ pub(super) fn install(boot: &Boot<'_>) {
     unsafe { VECTORS.install() }.unwrap();
 }
 
-fn interrupt(owner: &Local, mut irq: Irq<'_>) {
+fn interrupt(owner: &Local, mut irq: Interrupt<'_>) {
     assert_eq!(super::execution().pending_leave(), Err(Error::Protection));
     assert_eq!(irq.vector(), VECTOR);
     let processor = irq.processor().get();

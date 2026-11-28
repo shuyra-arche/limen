@@ -24,7 +24,7 @@ use kernel::{
         chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
         interrupt::riscv64::internal::timer::Failure,
         platform::boot::treaty::write,
-        processor::treaty::{RuntimeTrap, TimerInterrupt},
+        processor::treaty::{Interrupt, RuntimeTrap, Sources},
     },
 };
 
@@ -55,8 +55,8 @@ static SPAN_ENTRIES: AtomicUsize = AtomicUsize::new(0);
 static INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
 static MAY_FINISH: AtomicBool = AtomicBool::new(false);
 
-static HOOK: Binding<()> = Binding::new((), None, Some(timer_interrupt));
-static VECTORS: RuntimeTrap = RuntimeTrap::new(HOOK.entry());
+static HOOK: Binding<()> = Binding::new((), timer_interrupt);
+static VECTORS: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Timer);
 
 unsafe extern "C" {
     static limen_test_budget_begin: u8;
@@ -554,7 +554,7 @@ fn check_charge(charge: &ChargeSettlement) {
     assert_eq!(charge.spent + charge.free, QUOTA);
 }
 
-fn timer_interrupt(_: &(), capture: TimerInterrupt<'_>) {
+fn timer_interrupt(_: &(), capture: Interrupt<'_>) {
     // The original resident owner is published before installing this entry.
     let owner = unsafe { (&*(&raw const FUND)).assume_init_ref() };
     if owner

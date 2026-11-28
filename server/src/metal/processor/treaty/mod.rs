@@ -8,8 +8,6 @@ pub(in crate::metal) use super::executor::local::Protection;
 
 #[cfg(limen_target)]
 pub(in crate::metal::processor) mod entry;
-#[cfg(limen_target)]
-pub(in crate::metal) mod interrupt;
 #[cfg(any(limen_target, test))]
 pub(in crate::metal::processor) mod local;
 #[cfg(any(limen_target, test))]
@@ -65,14 +63,12 @@ pub(crate) fn can_switch() -> bool {
     protect().is_some_and(|protection| protection.is_outer())
 }
 
-#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "x86_64")))]
-pub use super::execution::runtime::Irq;
 #[cfg(limen_target)]
 pub(crate) use super::execution::runtime::{Capture, Handler};
 #[cfg(limen_target)]
-pub use super::execution::runtime::{Entry, InstallError, RuntimeTrap};
+pub use super::execution::runtime::{Entry, InstallError, Interrupt, RuntimeTrap};
 #[cfg(all(limen_target, target_arch = "riscv64"))]
-pub use super::execution::runtime::{SoftwareInterrupt, TimerInterrupt};
+pub use super::execution::runtime::Sources;
 
 #[cfg(limen_target)]
 pub(in crate::metal) use super::executor::backend::protection::wait_for_interrupt;

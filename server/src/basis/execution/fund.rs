@@ -23,7 +23,7 @@ use crate::{
             riscv64::internal::timer::{Failure, Timer},
             treaty::AbsoluteTimer,
         },
-        processor::treaty::{self, Context, TimerInterrupt},
+        processor::treaty::{self, Context, Interrupt},
     },
 };
 
@@ -282,7 +282,7 @@ impl<'clock> Fund<'clock> {
     pub fn on_timer(
         &self,
         execution: &Execution,
-        interrupt: TimerInterrupt<'_>,
+        interrupt: Interrupt<'_>,
     ) -> Result<bool, FundError> {
         if interrupt.processor().get() != self.timing.clock().processor() {
             return Err(Error::Protection.into());

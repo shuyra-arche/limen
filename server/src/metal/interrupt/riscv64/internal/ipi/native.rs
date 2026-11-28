@@ -5,11 +5,11 @@ use crate::metal::{
     platform::firmware::treaty::sbi::{HartService, IpiService},
     processor::{
         description::riscv64::cpu::RiscvCpus,
-        treaty::{SoftwareInterrupt, can_switch, try_current_processor, wait_for_interrupt},
+        treaty::{Interrupt, can_switch, try_current_processor, wait_for_interrupt},
     },
 };
 
-use super::super::supervisor::Reception;
+use super::super::supervisor::{Cause, Reception};
 use super::{Error, Record, SendState, Source, Target};
 
 /// One source Hart's SBI doorbell endpoint. SBI admission covers only the
@@ -269,9 +269,9 @@ impl Receiver {
     /// Clear the same admitted software line from its actual trap layer.
     pub fn acknowledge_interrupt(
         &mut self,
-        interrupt: &SoftwareInterrupt<'_>,
+        interrupt: &Interrupt<'_>,
     ) -> Result<(), Error> {
-        if interrupt.processor().get() as u64 != self.0.hart() {
+        if interrupt.cause() != Cause::Software || interrupt.processor().get() as u64 != self.0.hart() {
             return Err(Error::Scope);
         }
         self.acknowledge_pending()

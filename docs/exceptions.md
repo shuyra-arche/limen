@@ -28,6 +28,18 @@ Before a runtime IDT is installed on x86, the CPU pushes the early interrupt
 frame on the interrupted stack. All three backends deliver cause, PC, value,
 interrupted SP and native status to the reporter.
 
+## Runtime interrupt capture
+
+All three native runtime entries deliver the same non-copyable, processor-local
+`Interrupt<'frame>` through a single Hook binding. The selected native
+representation retains the original frame for the handler's lifetime. RV64
+keeps its actual supervisor cause and separately configured admitted sources;
+AArch64 keeps the original EL1 frame; x86_64 keeps the installed vector and
+runtime relation. Native receiver operations still establish the actual
+reception and completion. A captured source alone does not grant a stop or
+return request. RV64's existing same-capture timer receipt and stop checks
+remain until the independent reception receipt is established.
+
 ## x86_64 runtime entry
 
 A trusted CPL0 Executor can install permanent descriptor tables with

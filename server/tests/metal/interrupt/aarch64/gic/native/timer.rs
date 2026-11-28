@@ -9,7 +9,7 @@ use kernel::{
     entry::hook::Binding,
     metal::{
         interrupt::aarch64::{gic::cpu_interface::CpuInterface, timer::VirtualTimer},
-        processor::treaty::{Irq, RuntimeTrap},
+        processor::treaty::{Interrupt, RuntimeTrap},
         sync::treaty::{TurnAcquireError, TurnLock},
     },
 };
@@ -39,7 +39,7 @@ pub fn install() {
     unsafe { VECTORS.install() }.expect("permanent virtual timer entry");
 }
 
-fn handle_timer(owner: &LocalTimerRoute, interrupt: Irq<'_>) {
+fn handle_timer(owner: &LocalTimerRoute, interrupt: Interrupt<'_>) {
     assert_eq!(IRQ_TURN.acquire(|_| ()), Err(TurnAcquireError::Context));
     let pointer = owner
         .active

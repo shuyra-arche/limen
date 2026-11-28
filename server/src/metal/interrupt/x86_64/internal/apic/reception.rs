@@ -3,7 +3,7 @@
 use super::{Failure, LocalApic};
 use crate::metal::interrupt::treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim};
 #[cfg(all(limen_target, target_arch = "x86_64"))]
-use crate::metal::processor::treaty::Irq;
+use crate::metal::processor::treaty::Interrupt;
 
 const ISR: usize = 0x100;
 const IRR: usize = 0x200;
@@ -63,7 +63,7 @@ impl VectorLease {
 pub struct Claim<'a, 'map> {
     owner: &'a mut LocalApic<'map>,
     #[cfg(all(limen_target, target_arch = "x86_64"))]
-    irq: Option<&'a Irq<'a>>,
+    irq: Option<&'a Interrupt<'a>>,
     vector: u8,
 }
 
@@ -195,7 +195,7 @@ impl<'map> LocalApic<'map> {
     #[cfg(all(limen_target, target_arch = "x86_64"))]
     pub unsafe fn receive_irq<'claim>(
         &'claim mut self,
-        irq: &'claim mut Irq<'_>,
+        irq: &'claim mut Interrupt<'_>,
     ) -> Result<Claim<'claim, 'map>, Failure> {
         self.interrupt_context(irq)?;
         let vector = irq.vector();

@@ -14,7 +14,7 @@ pub(crate) use crate::metal::processor::execution::cooperative::{
 };
 
 #[cfg(target_arch = "riscv64")]
-use super::TimerInterrupt;
+use super::Interrupt;
 use super::{ProcessorId, can_switch};
 #[cfg(target_arch = "riscv64")]
 use crate::metal::processor::execution::cooperative::{Departure, Stop};
@@ -43,8 +43,11 @@ pub(crate) fn current<Occupancy: 'static>(
 #[cfg(target_arch = "riscv64")]
 pub(crate) fn current_in_interrupt<Occupancy: 'static>(
     records: &'static [Dispatcher<Occupancy>],
-    interrupt: &TimerInterrupt<'_>,
+    interrupt: &Interrupt<'_>,
 ) -> Option<LocalExecution<'static, Occupancy>> {
+    if interrupt.cause() != crate::metal::interrupt::riscv64::internal::supervisor::Cause::Timer {
+        return None;
+    }
     let slot = local::interrupt_cooperative_slot(records.as_ptr().addr(), interrupt.processor())?;
     Some(unsafe { records.get(slot)?.local() })
 }
@@ -284,7 +287,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
         true
     }
 
-    pub(crate) fn request_stop(&self, occupancy: Occupancy, interrupt: TimerInterrupt<'_>) -> bool {
+    pub(crate) fn request_stop(&self, occupancy: Occupancy, interrupt: Interrupt<'_>) -> bool {
         let Stop::Allowed { start, end, retain } = self.record.stop.get() else {
             return false;
         };

@@ -1,47 +1,53 @@
-#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-use super::Irq;
-#[cfg(target_arch = "riscv64")]
-use super::{SoftwareInterrupt, TimerInterrupt};
+//! The common live capture and fixed runtime handler relationship.
+
+use core::marker::PhantomData;
+
+use crate::metal::processor::treaty::ProcessorId;
+
+use super::backend::Native;
+
+/// The actual current interrupt entry, borrowing the original native frame.
+/// Neither a processor identity nor a source number constructs this relation.
+#[must_use]
+pub struct Interrupt<'frame> {
+    processor: ProcessorId,
+    // Retains the original frame even on targets with no further native read.
+    pub(super) _native: Native<'frame>,
+    local: PhantomData<*mut ()>,
+}
+
+impl<'frame> Interrupt<'frame> {
+    pub(super) fn new(processor: ProcessorId, native: Native<'frame>) -> Self {
+        Self {
+            processor,
+            _native: native,
+            local: PhantomData,
+        }
+    }
+
+    pub fn processor(&self) -> ProcessorId {
+        self.processor
+    }
+}
 
 /// A captured native event borrowing this layer of the admitted local entry.
 pub(crate) enum Capture<'frame> {
-    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-    Interrupt(Irq<'frame>),
-    #[cfg(target_arch = "riscv64")]
-    Software(SoftwareInterrupt<'frame>),
-    #[cfg(target_arch = "riscv64")]
-    Timer(TimerInterrupt<'frame>),
+    Interrupt(Interrupt<'frame>),
 }
 
 pub(crate) trait Handler: Sync {
     fn handle(&self, capture: Capture<'_>);
 }
 
-/// A resident handler and the native sources admitted by its fixed binding.
-///
-/// The machine owner keeps the frame and decides the legal return. Completion
-/// of the handler proves only that control reached the end of this callback.
+/// A resident handler for the original fixed entry.
+/// The native runtime separately owns its admitted sources and legal return.
 pub struct Entry {
     handler: &'static dyn Handler,
-    #[cfg(target_arch = "riscv64")]
-    pub(super) software: bool,
-    #[cfg(target_arch = "riscv64")]
-    pub(super) timer: bool,
 }
 
 impl Entry {
-    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
     pub(crate) const fn new(handler: &'static dyn Handler) -> Self {
         Self { handler }
-    }
-
-    #[cfg(target_arch = "riscv64")]
-    pub(crate) const fn new(handler: &'static dyn Handler, software: bool, timer: bool) -> Self {
-        Self {
-            handler,
-            software,
-            timer,
-        }
     }
 
     pub(super) fn handle(&self, capture: Capture<'_>) {

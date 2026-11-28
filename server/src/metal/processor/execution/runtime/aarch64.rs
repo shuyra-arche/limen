@@ -2,7 +2,6 @@
 
 use core::{
     arch::{asm, naked_asm},
-    marker::PhantomData,
     mem::offset_of,
     ops::Range,
     sync::atomic::{AtomicBool, Ordering},
@@ -10,7 +9,7 @@ use core::{
 
 use crate::metal::processor::{
     executor::{aarch64::entry as machine, local},
-    treaty::{ProcessorId, Stack, entry::EntryControl},
+    treaty::{Stack, entry::EntryControl},
 };
 
 use super::{
@@ -18,7 +17,7 @@ use super::{
         profile::aarch64::base_simd,
         terminal::{Terminal, aarch64 as terminal},
     },
-    Capture, Entry, InstallError,
+    Capture, Entry, InstallError, Interrupt,
 };
 
 const STACK_BYTES: usize = 16 * 1024;
@@ -143,23 +142,9 @@ fn profile_ready() -> bool {
     base_simd(access) && control & NMI_CONTROLS == 0
 }
 
-/// This layer of a real same-level IRQ. The handler cannot retain the frame.
-pub struct Irq<'frame> {
-    processor: ProcessorId,
-    frame: PhantomData<&'frame mut *mut ()>,
-}
-
-impl<'frame> Irq<'frame> {
-    fn new(_frame: &'frame mut Frame, processor: ProcessorId) -> Self {
-        Self {
-            processor,
-            frame: PhantomData,
-        }
-    }
-
-    pub fn processor(&self) -> ProcessorId {
-        self.processor
-    }
+/// The live original EL1 frame.
+pub(super) struct Native<'frame> {
+    _frame: &'frame mut Frame,
 }
 
 #[repr(C, align(16))]
@@ -182,7 +167,7 @@ extern "C" fn dispatch(frame: &mut Frame) -> bool {
     };
     runtime
         .entry
-        .handle(Capture::Interrupt(Irq::new(frame, processor)));
+        .handle(Capture::Interrupt(Interrupt::new(processor, Native { _frame: frame })));
     true
 }
 

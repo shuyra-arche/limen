@@ -1,6 +1,6 @@
 use kernel::entry::hook::Binding;
 use kernel::metal::platform::boot::treaty as boot_diagnostic;
-use kernel::metal::processor::treaty::{InstallError, Irq, Minor, RuntimeTrap, Startup};
+use kernel::metal::processor::treaty::{InstallError, Interrupt, Minor, RuntimeTrap, Startup};
 use kernel::metal::{
     processor::treaty::{LocalStorage, Stack},
     sync::treaty::{Supply, TurnAcquireError, TurnLock},
@@ -188,11 +188,11 @@ fn actual_ist(vector: u8) -> (u8, usize) {
     (selector, unsafe { slot.read_unaligned() })
 }
 
-fn unexpected_irq(_: &(), _: Irq<'_>) {
+fn unexpected_irq(_: &(), _: Interrupt<'_>) {
     panic!("the source processor never opens its runtime IRQ gate");
 }
 
-fn interrupt(owner: &LocalReceiver, mut irq: Irq<'_>) {
+fn interrupt(owner: &LocalReceiver, mut irq: Interrupt<'_>) {
     assert_eq!(TURN.acquire(|_| ()), Err(TurnAcquireError::Context));
     let receiver = unsafe { (&mut *owner.0.get()).as_mut().expect("admitted vector") };
     assert_eq!(irq.processor().get(), receiver.processor);

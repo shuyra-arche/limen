@@ -3,14 +3,13 @@
 use core::{
     arch::{asm, naked_asm},
     cell::Cell,
-    marker::PhantomData,
     mem::offset_of,
     ops::Range,
     sync::atomic::{AtomicBool, Ordering},
 };
 
 use crate::metal::{
-    interrupt::riscv64::internal::supervisor,
+    interrupt::riscv64::internal::supervisor::{self, Cause},
     processor::{
         description::riscv64::status::{SIE, Status},
         execution::cooperative::Context,
@@ -24,7 +23,7 @@ use super::{
         cooperative::riscv64::{Saved, switch},
         terminal::{Terminal, riscv64::trap as terminal},
     },
-    Capture, Entry, InstallError,
+    Capture, Entry, InstallError, Interrupt,
 };
 
 const STACK_BYTES: usize = 16 * 1024;
@@ -34,20 +33,40 @@ const INTERRUPT: usize = 1 << (usize::BITS - 1);
 const SOFTWARE_CAUSE: usize = INTERRUPT | 1;
 const TIMER_CAUSE: usize = INTERRUPT | 5;
 
+/// The actual supervisor sources admitted by the installed receiver.
+#[derive(Clone, Copy)]
+pub enum Sources {
+    Software,
+    Timer,
+    Both,
+}
+
+impl Sources {
+    const fn software(self) -> bool {
+        matches!(self, Self::Software | Self::Both)
+    }
+
+    const fn timer(self) -> bool {
+        matches!(self, Self::Timer | Self::Both)
+    }
+}
+
 /// One permanent, non-nesting supervisor trap stack and its fixed IRQ entry.
 /// The entry may run only bounded processing without taking ordinary locks.
 pub struct RuntimeTrap {
     stack: crate::metal::processor::treaty::Stack<STACK_BYTES>,
     occupied: AtomicBool,
     entry: Entry,
+    sources: Sources,
 }
 
 impl RuntimeTrap {
-    pub const fn new(entry: Entry) -> Self {
+    pub const fn new(entry: Entry, sources: Sources) -> Self {
         Self {
             stack: crate::metal::processor::treaty::Stack::new(),
             occupied: AtomicBool::new(false),
             entry,
+            sources,
         }
     }
 
@@ -58,7 +77,8 @@ impl RuntimeTrap {
     /// This static's code and stack must remain mapped and reserved for the
     /// executor's lifetime. The profile must permit `sret`, retain the trusted
     /// supervisor `tp`, leave extension state Off, and never enter User mode.
-    /// Enable only supervisor software and timer lines with live receivers.
+    /// The supplied handler must service every source in `sources`. Enable
+    /// only the declared supervisor software and timer lines with live receivers.
     /// The handler must keep interrupts masked and settle the actual source
     /// or preserve its recheck obligation. A source without a configured
     /// handler takes the terminal path.
@@ -67,11 +87,7 @@ impl RuntimeTrap {
             return Err(InstallError::Context);
         };
         let status = machine::status();
-        if !status.masked()
-            || !status.extensions_off()
-            || !supervisor::all_masked()
-            || !self.entry.software && !self.entry.timer
-        {
+        if !status.masked() || !status.extensions_off() || !supervisor::all_masked() {
             return Err(InstallError::Context);
         }
         let protection = unsafe { local.acquire_protection() };
@@ -115,11 +131,11 @@ impl RuntimeTrap {
     }
 
     pub(in crate::metal::processor) fn covers_enabled(&self) -> bool {
-        supervisor::enabled_covered(self.entry.software, self.entry.timer)
+        supervisor::enabled_covered(self.sources.software(), self.sources.timer())
     }
 
     pub(in crate::metal::processor) fn covers_budget(&self) -> bool {
-        self.entry.timer && supervisor::enabled_covered(false, true)
+        self.sources.timer() && supervisor::enabled_covered(false, true)
     }
 
     pub(in crate::metal::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {
@@ -131,10 +147,10 @@ impl RuntimeTrap {
     }
 }
 
-/// This layer of an actual local supervisor timer interrupt.
-pub struct TimerInterrupt<'frame> {
-    processor: ProcessorId,
-    instruction: usize,
+/// The original live supervisor frame, cause and local return position.
+pub(super) struct Native<'frame> {
+    cause: Cause,
+    frame: &'frame mut Frame,
     received: Cell<bool>,
     returning: &'frame mut Option<Return>,
 }
@@ -144,26 +160,15 @@ struct Return {
     retain: Option<&'static Context>,
 }
 
-impl<'frame> TimerInterrupt<'frame> {
-    fn new(
-        processor: ProcessorId,
-        instruction: usize,
-        returning: &'frame mut Option<Return>,
-    ) -> Self {
-        Self {
-            processor,
-            instruction,
-            received: Cell::new(false),
-            returning,
-        }
-    }
-
-    pub fn processor(&self) -> ProcessorId {
-        self.processor
+impl Interrupt<'_> {
+    /// Observe the original supervisor cause; this grants no reception right.
+    pub fn cause(&self) -> Cause {
+        self._native.cause
     }
 
     pub(in crate::metal) fn confirm_receipt(&self) {
-        self.received.set(true);
+        assert_eq!(self.cause(), Cause::Timer);
+        self._native.received.set(true);
     }
 
     pub(in crate::metal::processor) fn request_return(
@@ -172,30 +177,15 @@ impl<'frame> TimerInterrupt<'frame> {
         dispatcher: &'static Context,
         retain: Option<&'static Context>,
     ) -> bool {
-        if !self.received.get() || !span.contains(&self.instruction) {
+        if self.cause() != Cause::Timer
+            || !self._native.received.get()
+            || !span.contains(&self._native.frame.pc)
+            || self._native.returning.is_some()
+        {
             return false;
         }
-        *self.returning = Some(Return { dispatcher, retain });
+        *self._native.returning = Some(Return { dispatcher, retain });
         true
-    }
-}
-
-/// This layer of an actual local supervisor software interrupt.
-pub struct SoftwareInterrupt<'frame> {
-    processor: ProcessorId,
-    frame: PhantomData<&'frame mut *mut ()>,
-}
-
-impl<'frame> SoftwareInterrupt<'frame> {
-    fn new(_frame: &'frame mut Frame, processor: ProcessorId) -> Self {
-        Self {
-            processor,
-            frame: PhantomData,
-        }
-    }
-
-    pub fn processor(&self) -> ProcessorId {
-        self.processor
     }
 }
 
@@ -255,16 +245,20 @@ extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
         return false;
     };
     let mut returning = None;
-    let capture = match cause {
-        SOFTWARE_CAUSE if runtime.entry.software => {
-            Capture::Software(SoftwareInterrupt::new(frame, processor))
-        }
-        TIMER_CAUSE if runtime.entry.timer => {
-            Capture::Timer(TimerInterrupt::new(processor, frame.pc, &mut returning))
-        }
+    let cause = match cause {
+        SOFTWARE_CAUSE if runtime.sources.software() => Cause::Software,
+        TIMER_CAUSE if runtime.sources.timer() => Cause::Timer,
         _ => return false,
     };
-    runtime.entry.handle(capture);
+    let native = Native {
+        cause,
+        frame,
+        received: Cell::new(false),
+        returning: &mut returning,
+    };
+    runtime
+        .entry
+        .handle(Capture::Interrupt(Interrupt::new(processor, native)));
     if let Some(Return { dispatcher, retain }) = returning {
         // The linear request established an actual suspended local dispatcher.
         // The regular epilogue restores the trap stack before returning there.
