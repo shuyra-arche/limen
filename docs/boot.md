@@ -63,8 +63,9 @@ Refer to Rust-owned entries and storage with `sym`, sizes and offsets with
 `const`, and align the function when required by the CPU. Export a fixed name
 when an external consumer requires it, as the RV64 ELF linker does for `_start`.
 
-Platform Boot admits and retains the initial firmware handoff. Processor's
-shared Executor `startup/major.rs` qualifies the initial stack;
+Platform Handoff interprets SBI and UEFI inputs and retains their original
+descriptions. Boot composes those facts with the verified machine entry.
+Processor's shared Executor `startup/major.rs` qualifies the initial stack;
 `startup/entry.rs` rechecks and installs the local environment for both
 startup paths using `<arch>/entry.rs`. Each selected Executor backend has
 separate `entry.rs`, `local.rs` and `protection.rs` for the native entry

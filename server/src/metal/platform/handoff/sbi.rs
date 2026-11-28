@@ -155,5 +155,5 @@ pub(crate) unsafe fn read<'a>(
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/metal/platform/boot/handoff/sbi.rs"]
+#[path = "../../../../tests/metal/platform/handoff/sbi.rs"]
 mod tests;

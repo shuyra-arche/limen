@@ -1,4 +1,4 @@
-#[path = "../../description/devicetree/fixture.rs"]
+#[path = "../description/devicetree/fixture.rs"]
 mod fixture;
 
 use fixture::Fixture;

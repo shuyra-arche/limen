@@ -2,7 +2,7 @@ use super::acpi::Acpi;
 use super::{DtbMemory, FirmwareMap, FirmwareRegion, devicetree, physical::Exclusions};
 #[cfg(limen_target)]
 use crate::metal::platform::boot::treaty::Admission;
-use crate::metal::platform::boot::treaty::Descriptions;
+use crate::metal::platform::handoff::Descriptions;
 #[cfg(limen_cooperative)]
 use crate::metal::processor::treaty::Major;
 use crate::metal::processor::treaty::ProcessorId;

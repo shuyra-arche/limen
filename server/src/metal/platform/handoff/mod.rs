@@ -8,6 +8,11 @@ pub(crate) mod sbi;
 #[cfg(any(limen_firmware = "uefi", test))]
 pub(crate) mod uefi;
 
+#[cfg(limen_firmware = "sbi")]
+pub(super) use self::sbi as selected;
+#[cfg(limen_firmware = "uefi")]
+pub(super) use self::uefi as selected;
+
 use crate::metal::platform::{
     description::{
         acpi::Acpi,
@@ -117,7 +122,7 @@ impl DescriptionStorage {
 }
 
 #[cfg(test)]
-#[path = "../../../../../tests/metal/platform/boot/handoff/storage.rs"]
+#[path = "../../../../tests/metal/platform/handoff/storage.rs"]
 mod tests;
 
 // The boot protocol's trusted entry mapping establishes the physical

@@ -1,9 +1,8 @@
 //! Compose verified major entry, retained firmware facts and original boot resources.
 use crate::metal::{
-    platform::boot::{
-        self,
-        handoff::{Descriptions, Facts, identity_extent},
-        treaty::{self, MajorMaterial},
+    platform::{
+        boot::treaty::{self, MajorMaterial},
+        handoff::{self, Descriptions, Facts, identity_extent},
     },
     processor::{
         execution::terminal::trap,
@@ -47,7 +46,7 @@ pub(in crate::metal) unsafe extern "C" fn start(
     stack_top: usize,
     material: &'static MajorMaterial,
 ) -> ! {
-    let terminal = boot::firmware::terminal_on_entry();
+    let terminal = handoff::selected::terminal_on_entry();
     let stack = material.stack.range();
     if !major::verify(stack.clone(), stack_top) {
         terminal.reject(format_args!(
@@ -55,8 +54,8 @@ pub(in crate::metal) unsafe extern "C" fn start(
         ));
     }
 
-    #[cfg(target_arch = "riscv64")]
-    if boot::linked_stack() != stack {
+    #[cfg(limen_firmware = "sbi")]
+    if crate::metal::platform::boot::linked_stack() != stack {
         terminal.reject(format_args!(
             "FAIL Limen boot: invalid linked stack bounds\n"
         ));
@@ -64,7 +63,7 @@ pub(in crate::metal) unsafe extern "C" fn start(
 
     let Some((facts, descriptions)) = material
         .descriptions
-        .retain(|descriptions| unsafe { boot::admit(processor, input, descriptions) })
+        .retain(|descriptions| unsafe { handoff::selected::admit(processor, input, descriptions) })
     else {
         terminal.reject(format_args!(
             "FAIL Limen boot: invalid or repeated firmware input\n"

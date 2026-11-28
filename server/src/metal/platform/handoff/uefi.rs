@@ -4,13 +4,15 @@
 use super::identity_extent;
 #[cfg(any(limen_firmware = "uefi", test))]
 use super::{Descriptions, Facts};
+#[cfg(all(limen_firmware = "uefi", target_arch = "x86_64"))]
+use crate::metal::interrupt::x86_64::internal::apic::native::matches_madt;
 #[cfg(any(limen_firmware = "uefi", test))]
 use crate::metal::platform::{
     description::{acpi, devicetree},
     firmware::uefi::{DeviceTree, Loader, map::FirmwareMap},
 };
 #[cfg(limen_firmware = "uefi")]
-use crate::metal::processor::treaty::Terminal;
+use crate::metal::processor::{executor::startup::entry, treaty::Terminal};
 
 #[cfg(any(limen_firmware = "uefi", test))]
 const LOADER_DATA: u32 = 2;
@@ -22,20 +24,27 @@ const ACPI_NVS: u32 = 10;
 #[cfg(limen_firmware = "uefi")]
 pub(crate) unsafe fn admit<'a>(
     processor: usize,
-    observed: usize,
     input: *const (),
     descriptions: &mut Descriptions<'a>,
 ) -> Option<Facts<'a>> {
     // The current loader handoff supplies an identity checked against the
     // physical CPU, rather than the trusted SBI entry's current-processor ABI.
-    if processor != observed {
+    if !entry::matches_identity(processor) {
         Terminal::early().reject(format_args!(
             "FAIL Limen boot: major CPU identity mismatch\n"
         ));
     }
     // Read the loader once. Acpi::new consumes the read function and
     // retains only the original validated byte slices.
-    unsafe { describe(input.cast::<Loader<'a>>().as_ref()?, descriptions) }
+    let facts = unsafe { describe(input.cast::<Loader<'a>>().as_ref()?, descriptions) }?;
+    // MADT is an independent description; the actual xAPIC must corroborate it.
+    #[cfg(target_arch = "x86_64")]
+    if let Some(acpi) = descriptions.acpi.as_ref()
+        && !matches_madt(processor, acpi.madt()?)
+    {
+        return None;
+    }
+    Some(facts)
 }
 
 #[cfg(limen_firmware = "uefi")]

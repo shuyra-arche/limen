@@ -2,7 +2,6 @@
 
 #[cfg(limen_target)]
 pub(crate) use super::admission::Admission;
-pub(crate) use super::handoff::Descriptions;
 
 #[cfg(limen_target)]
 pub(super) fn deliver(admission: Admission<'_>) -> ! {
@@ -14,6 +13,8 @@ unsafe extern "Rust" {
     fn limen_major_admitted(admission: Admission<'_>) -> !;
 }
 
+#[cfg(limen_target)]
+use crate::metal::platform::handoff::DescriptionStorage;
 #[cfg(limen_target)]
 use crate::metal::processor::treaty::{Console, Terminal};
 #[cfg(limen_firmware = "uefi")]
@@ -34,7 +35,7 @@ use crate::metal::processor::executor::local::{
 pub struct MajorMaterial {
     pub(in crate::metal::platform::boot) stack: StackExtent,
     pub(in crate::metal::platform::boot) local: local::Material,
-    pub(in crate::metal::platform::boot) descriptions: super::handoff::DescriptionStorage,
+    pub(in crate::metal::platform::boot) descriptions: DescriptionStorage,
 }
 
 #[cfg(limen_target)]
@@ -46,7 +47,7 @@ impl MajorMaterial {
         Self {
             stack: stack.extent(),
             local: local.material(),
-            descriptions: super::handoff::DescriptionStorage::new(),
+            descriptions: DescriptionStorage::new(),
         }
     }
 }

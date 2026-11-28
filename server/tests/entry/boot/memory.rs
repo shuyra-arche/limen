@@ -9,7 +9,7 @@ use super::{
     image, range,
 };
 use crate::metal::memory::allocator::treaty::RegionOrigin;
-use crate::metal::platform::boot::handoff::sbi::read;
+use crate::metal::platform::handoff::sbi::read;
 use limen_treaty::model::ByteLength;
 use std::vec::Vec;
 
