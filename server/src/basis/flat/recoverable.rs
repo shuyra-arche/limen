@@ -9,7 +9,7 @@ use super::{
 };
 use crate::basis::pend::first_issue::{self, IssueId, ReceiveId};
 
-pub const RECOVERY_ROLE_COUNT: usize = 8;
+pub const RECOVERY_ROLE_COUNT: usize = 9;
 pub(super) const DELETE_POSITION: usize = RECOVERY_ROLE_COUNT - 1;
 
 /// Separate roles of a single exact Recoverable instance. Each initial role
@@ -23,6 +23,7 @@ pub enum RecoveryRole {
     SettlementMaintain,
     SettlementRelease,
     Select,
+    CandidateHold,
     Delete,
 }
 
@@ -34,6 +35,7 @@ const ROLES: [RecoveryRole; RECOVERY_ROLE_COUNT] = [
     RecoveryRole::SettlementMaintain,
     RecoveryRole::SettlementRelease,
     RecoveryRole::Select,
+    RecoveryRole::CandidateHold,
     RecoveryRole::Delete,
 ];
 

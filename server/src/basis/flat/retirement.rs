@@ -4,8 +4,8 @@ use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
 
 use super::{
     AccessCursor, CellId, CellRef, CellReturn, Error, Flat, FlatId, FlatPermit, FlatRight,
-    FlatSlot, HeldAt, Phase, RootHolding, RootSlot, TurnAccess, TurnLock, TurnMode, TurnPlan,
-    TurnWorkspace, cell,
+    FlatSlot, HeldAt, Phase, RootHolding, RootSlot, State, TurnAccess, TurnLock, TurnMode,
+    TurnPlan, TurnWorkspace, cell,
     content::{ContentBoundary, ContentDisposition},
     recoverable::{
         DELETE_POSITION, Disposition, RecoveryConsent, RecoveryHolding, RecoveryOffer,
@@ -399,6 +399,32 @@ struct Candidate {
     next: PageOffset,
     cell: CellRef,
     recoverable: bool,
+}
+
+impl State {
+    pub(super) fn check_retirement_cursor(&self, expected: HeldAt) -> Result<PageRange, Error> {
+        if self.phase != Phase::Shutting {
+            return Err(Error::Scope);
+        }
+        let slot = self
+            .tree
+            .lower_bound(|slot| {
+                let (_, holding) = self
+                    .entries
+                    .published_at(slot.index())
+                    .expect("indexed Holding");
+                self.next_retirement.cmp(&holding.range.start())
+            })
+            .ok_or(Error::Gone)?;
+        let (key, holding) = self
+            .entries
+            .published_at(slot.index())
+            .expect("indexed Holding");
+        if self.held_at(key, holding) != expected {
+            return Err(Error::Scope);
+        }
+        Ok(holding.range)
+    }
 }
 
 impl Flat {

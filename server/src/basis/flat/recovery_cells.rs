@@ -68,6 +68,8 @@ impl Flat {
         slot: &'static CellSlot,
         spending: Handle,
         material: MappedStorage<'static>,
+        hold: &RecoveryHolding,
+        content: &RecoveryHolding,
         current: &RecoveryHolding,
         withdrawal: RecoveryReference,
         request: &'static MaintenanceRequest,
@@ -89,14 +91,23 @@ impl Flat {
         }
         let mut cleared = Some(ClearedCell::new(material));
         let result = (|| -> Result<_, Error> {
-            let mut workspace = TurnWorkspace::<8>::new();
+            let mut workspace = TurnWorkspace::<10>::new();
             let mut plan = workspace.plan();
             plan.insert(&self.slot.state).expect("original Flat");
             construction.plan_initial_cell(&mut plan, slot, spending)?;
+            hold.plan(&mut plan)?;
+            content.plan(&mut plan)?;
             current.plan(&mut plan)?;
             withdrawal.plan(&mut plan)?;
             request.plan(&mut plan);
             plan.acquire(mode, |held| {
+                self.check_recovery_role_locked(held, hold, RecoveryRole::CandidateHold, range)?;
+                self.check_recovery_role_locked(
+                    held,
+                    content,
+                    RecoveryRole::ContentAuthority { discard: false },
+                    range,
+                )?;
                 let issue = self.check_recovery_role_locked(
                     held,
                     current,
@@ -326,6 +337,72 @@ impl Flat {
                     .expect("preflighted original content");
                 content.publish_commit(holding, commit);
                 let disposition = state.remove(boundary.held);
+                returning.receive(held, disposition);
+                Ok(())
+            },
+        )
+    }
+
+    /// Finish the original accepted DELETE's current Resident after its
+    /// exact authorized Preserve/Discard and synchronization. The original
+    /// decision and return still have to be live; only new RELEASE admission
+    /// is unnecessary on this already accepted close path.
+    pub fn release_content_for_delete(
+        &self,
+        boundary: ContentBoundary,
+        ticket: MaintenanceRequestId,
+        delete: FlatDelete,
+        decision: ContentDecisionId,
+        evidence: &ContentEvidence,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let owner = self.recovery_return_owner()?;
+        let returning = owner.recovery_returns();
+        self.with_holding_plan::<6, _>(
+            boundary.held,
+            mode,
+            |plan| {
+                delete.plan(plan);
+                ticket.plan(plan);
+                evidence.plan(plan).expect("prepaid content evidence Turn");
+                returning.plan(plan);
+            },
+            |held, cell| {
+                delete.check_accepted(held, self.id)?;
+                delete.check_recovery_withdrawal(held, self.id, owner)?;
+                let extent = self.locked(held)?.check_retirement_cursor(boundary.held)?;
+                returning.check_empty(held)?;
+                let phase = cell.maintenance_phase(held, boundary.held, boundary.maintenance)?;
+                let binding = self.locked(held)?.content_index()?.evidence(decision)?;
+                let evidence = binding.resolve(held, evidence)?;
+                let state = self.locked(held)?;
+                let (content, holding) = state.content_and_holding(boundary.held)?;
+                if !matches!(holding.disposition(), ContentDisposition::Resident(_)) {
+                    return Err(Error::Scope);
+                }
+                let commit = content.plan_commit(
+                    holding,
+                    state.phase,
+                    phase,
+                    boundary,
+                    decision,
+                    ContentExit::Release,
+                    evidence,
+                )?;
+                cell.finish_maintenance_for_delete(
+                    held,
+                    boundary.held,
+                    boundary.maintenance,
+                    boundary.after,
+                    ticket,
+                )?;
+                let state = self.locked(held).expect("preflighted original Flat");
+                let (content, holding) = state
+                    .content_and_holding_mut(boundary.held)
+                    .expect("preflighted original content");
+                content.publish_commit(holding, commit);
+                let disposition = state.remove(boundary.held);
+                state.next_retirement = extent.end();
                 returning.receive(held, disposition);
                 Ok(())
             },

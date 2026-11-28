@@ -11,7 +11,7 @@ use crate::{
 };
 
 use super::{
-    Error, Flat, FlatDelete, HeldAt, Phase, RecoveryHolding, RecoveryReference, RecoveryRole,
+    Error, Flat, FlatDelete, HeldAt, RecoveryHolding, RecoveryReference, RecoveryRole,
     content::ContentDisposition,
 };
 
@@ -205,27 +205,7 @@ impl Flat {
             |held, cell| {
                 delete.check_accepted(held, self.id)?;
                 let range = self.resident_maintenance_range(held, expected, false)?;
-                let state = self.locked(held)?;
-                if state.phase != Phase::Shutting {
-                    return Err(Error::Scope);
-                }
-                let slot = state
-                    .tree
-                    .lower_bound(|slot| {
-                        let (_, holding) = state
-                            .entries
-                            .published_at(slot.index())
-                            .expect("indexed Holding");
-                        state.next_retirement.cmp(&holding.range.start())
-                    })
-                    .ok_or(Error::Gone)?;
-                let (key, holding) = state
-                    .entries
-                    .published_at(slot.index())
-                    .expect("indexed Holding");
-                if state.held_at(key, holding) != expected {
-                    return Err(Error::Scope);
-                }
+                self.locked(held)?.check_retirement_cursor(expected)?;
                 let issue = self.check_recovery_role_locked(
                     held,
                     settlement,
