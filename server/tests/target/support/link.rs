@@ -12,8 +12,8 @@ pub fn configure(support: &Path) {
     // Each final image package consumes that contract in its own build script.
     let image = env::var("DEP_SHUYRA_KERNEL_IMAGE_FORMAT")
         .expect("Kernel provider must export its image format");
-    let handoff = env::var("DEP_SHUYRA_KERNEL_HANDOFF")
-        .expect("Kernel provider must export its handoff");
+    let handoff =
+        env::var("DEP_SHUYRA_KERNEL_HANDOFF").expect("Kernel provider must export its handoff");
     match (image.as_str(), handoff.as_str()) {
         ("elf", "sbi") => elf(support),
         ("pecoff", "uefi") => {
