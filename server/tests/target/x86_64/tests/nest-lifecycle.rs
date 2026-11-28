@@ -12,10 +12,10 @@ mod native;
 guest::entry! {
     platform: platform::Platform::native(4),
     prepare: native::prepare,
-    // The Debug nest image's actual memory scenario overflowed the
-    // former 64 KiB major stack (original guard diagnostic). Select its
-    // own stack bound and thirteen actual Turn nodes for Recoverable publication.
-    major: (96 * 1024, 13),
+    // The Debug Recoverable scenario reached its native assertions
+    // and then tripped the 96 KiB major-stack guard. Admit its own larger
+    // stack and thirteen actual Turn nodes for Recoverable publication.
+    major: (128 * 1024, 13),
     test: |boot| {
         native::check(boot, guest::finish)
     },

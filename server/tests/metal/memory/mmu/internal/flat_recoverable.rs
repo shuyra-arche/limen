@@ -577,11 +577,12 @@ pub(super) unsafe fn check(
             Fast,
         )
         .unwrap();
-    let resident_view = unsafe { map(owner, address, resident_access) };
-    assert_eq!(load(address + 8), INITIAL_WORD);
-    assert_eq!(load(address + PAGE - 8), FAR_WORD);
-    store(address + 8, UPDATED_WORD);
-    assert_eq!(load(address + 8), UPDATED_WORD);
+    let resident_address = address + PAGE;
+    let resident_view = unsafe { map(owner, resident_address, resident_access) };
+    assert_eq!(load(resident_address + 8), INITIAL_WORD);
+    assert_eq!(load(resident_address + PAGE - 8), FAR_WORD);
+    store(resident_address + 8, UPDATED_WORD);
+    assert_eq!(load(resident_address + 8), UPDATED_WORD);
 
     let residency = flat
         .prepare_resident_maintenance(
