@@ -2,7 +2,7 @@
 
 use core::arch::asm;
 
-use super::{Failure, GenericTimer, State};
+use super::{Failure, GenericTimer, ReceptionFailure, State};
 use crate::metal::{
     chrono::{
         aarch64::counter::VirtualCounter,
@@ -11,7 +11,6 @@ use crate::metal::{
     interrupt::{
         aarch64::gic::{
             cpu_interface::CpuInterface,
-            reception::Failure as GicFailure,
             redistributor::input::{Ppi, StoppedPpi},
         },
         treaty::{AbsoluteTimer, TimerEffect, TimerReceipt, absolute::Sealed},
@@ -22,14 +21,6 @@ use crate::metal::{
 const ENABLE: u64 = 1;
 const MASK: u64 = 2;
 const PENDING: u64 = 4;
-
-/// The native owners retain their respective unfinished effects on failure.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ReceptionFailure {
-    Comparator(Failure),
-    Receiver(GicFailure),
-    Empty,
-}
 
 /// Exclusive programming of one actual virtual comparator.
 #[must_use]
@@ -97,6 +88,18 @@ impl<'scope, 'tree, 'map> VirtualTimer<'scope, 'tree, 'map> {
         receiver
             .check_timer(self.ppi)
             .map_err(ReceptionFailure::Receiver)
+    }
+
+    /// Verify the actual confirmed native comparison, not just its record.
+    pub(super) fn coverage(&self) -> Result<Deadline<'_>, Failure> {
+        let target = self.confirmed_deadline()?.ok_or(Failure::Busy)?;
+        let count = self.clock.count_for(target).ok_or(Failure::Scope)?;
+        let compare: u64;
+        unsafe { asm!("mrs {}, cntv_cval_el0", out(reg) compare, options(nostack, nomem)) };
+        if compare != count || control() & (ENABLE | MASK) != ENABLE {
+            return Err(Failure::Unconfirmed);
+        }
+        Ok(target)
     }
 
     pub fn state(&self) -> State {

@@ -216,6 +216,20 @@ impl StopTimer for Timer<'_> {
         self.counter.clock()
     }
 
+    fn coverage(&mut self) -> Result<Deadline<'_>, Failure> {
+        self.context()?;
+        let count = self.state.deadline().ok_or(Failure::Busy)?;
+        if !self.local.enabled()
+            || self
+                .comparator
+                .read_comparison()
+                .is_some_and(|actual| actual != count)
+        {
+            return Err(Failure::Unconfirmed);
+        }
+        Ok(self.clock().deadline(count))
+    }
+
     /// Record the due original comparison and stop its interrupt delivery.
     /// An early or stale pending hint leaves the confirmed comparison live.
     /// Ordinary execution settles the retained comparison via `stop_due`.

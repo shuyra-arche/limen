@@ -12,17 +12,13 @@ use core::{
 use super::{sign::TockId, unit::UnitId};
 use crate::metal::processor::treaty::{LeaveReceipt, ProcessorId};
 
-#[cfg(target_arch = "riscv64")]
 mod fund;
-#[cfg(target_arch = "riscv64")]
 use fund::Periods;
-#[cfg(target_arch = "riscv64")]
 pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Queue {
     Ordinary,
-    #[cfg(target_arch = "riscv64")]
     Funded(usize),
 }
 
@@ -33,9 +29,7 @@ pub(crate) enum Error {
     Gone,
     State,
     Unsupported,
-    #[cfg(target_arch = "riscv64")]
     Budget,
-    #[cfg(target_arch = "riscv64")]
     Timing,
 }
 
@@ -114,7 +108,6 @@ struct Participant {
     processor: ProcessorId,
     occupied: Option<usize>,
     queue: Queue,
-    #[cfg(target_arch = "riscv64")]
     periods: Option<Periods>,
 }
 
@@ -124,7 +117,6 @@ impl Participant {
             processor,
             occupied: None,
             queue: Queue::Ordinary,
-            #[cfg(target_arch = "riscv64")]
             periods: None,
         }
     }

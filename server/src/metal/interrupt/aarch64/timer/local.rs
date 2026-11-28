@@ -151,6 +151,11 @@ impl StopTimer for LocalTimer<'_, '_, '_> {
         self.timer.clock()
     }
 
+    fn coverage(&mut self) -> Result<Deadline<'_>, Self::Failure> {
+        self.timer.verify_receiver(self.receiver)?;
+        self.timer.coverage().map_err(ReceptionFailure::Comparator)
+    }
+
     unsafe fn accept_interrupt<'frame>(
         &mut self,
         interrupt: Interrupt<'frame>,

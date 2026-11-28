@@ -19,10 +19,7 @@ use crate::{
     },
     metal::{
         chrono::treaty::{Deadline, LocalTiming, Meter, MeterReceipt, PreparedMeter},
-        interrupt::{
-            riscv64::internal::timer::{Failure, Timer},
-            treaty::{AbsoluteTimer, ReminderProgress, StopTimer},
-        },
+        interrupt::treaty::{ReminderProgress, StopFailure, StopTimer},
         processor::treaty::{self, Context, Interrupt},
     },
 };
@@ -42,12 +39,12 @@ pub struct FundConfig<'clock> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FundError {
     Execution(Error),
-    Timer(Failure),
+    Timer(StopFailure),
 }
 
 /// Rejection leaves the original comparator and its effects with the caller.
 pub struct FundEstablishFailure<'clock> {
-    pub timer: Timer<'clock>,
+    pub timer: &'clock mut dyn StopTimer<Failure = StopFailure>,
     pub periods: &'static mut [PeriodRecord],
     pub reason: FundError,
 }
@@ -64,14 +61,14 @@ impl From<Error> for FundError {
     }
 }
 
-impl From<Failure> for FundError {
-    fn from(value: Failure) -> Self {
+impl From<StopFailure> for FundError {
+    fn from(value: StopFailure) -> Self {
         Self::Timer(value)
     }
 }
 
-impl From<DeadlineError<Failure>> for FundError {
-    fn from(value: DeadlineError<Failure>) -> Self {
+impl From<DeadlineError<StopFailure>> for FundError {
+    fn from(value: DeadlineError<StopFailure>) -> Self {
         match value {
             DeadlineError::Execution(error) => Self::Execution(error),
             DeadlineError::Timer(error) => Self::Timer(error),
@@ -105,7 +102,7 @@ pub struct Fund<'clock> {
     windows: NonZeroUsize,
     // Until Attach succeeds, this is the original unconsumed Room supply.
     periods: Cell<Option<&'static mut [PeriodRecord]>>,
-    timer: UnsafeCell<Timer<'clock>>,
+    timer: UnsafeCell<&'clock mut dyn StopTimer<Failure = StopFailure>>,
     // The typed Sign is supplied explicitly by the resident dispatcher.
     // Its storage is borrowed for the original clock lifetime at admission.
     sign: usize,
@@ -123,9 +120,12 @@ impl<'clock> Fund<'clock> {
     ///
     /// # Safety
     /// The trusted platform must reserve this processor's funded execution
-    /// supply and comparator for every supplied window and connect the original Timer
-    /// Hook to this resident Fund. Only this local dispatcher may service the
-    /// bound Sign or program its comparator; the Sign must remain resident.
+    /// supply and comparator for every supplied window and connect the
+    /// original Timer Hook to this resident Fund. The borrowed source and
+    /// Sign must remain resident; only the original dispatcher and its
+    /// non-nested receiver access them. Keep the actual timer routing,
+    /// priority, and interrupt profile qualified for the entire admission.
+    /// No other enabled interrupt may bypass this bounded stop contract.
     /// The caller certifies the whole finite schedule, including its quota
     /// per window and the resources to service Sign across boundaries.
     /// Supply timing bounds for this exact machine, IRQ configuration,
@@ -134,7 +134,7 @@ impl<'clock> Fund<'clock> {
     /// the machine switch, and the final meter read. A nominal frequency
     /// or observed emulator timing does not establish those bounds.
     pub unsafe fn new<const N: usize>(
-        timer: Timer<'clock>,
+        timer: &'clock mut dyn StopTimer<Failure = StopFailure>,
         timing: LocalTiming<'clock>,
         config: FundConfig<'clock>,
         sign: &'clock Sign<'clock, N>,
@@ -209,7 +209,7 @@ impl<'clock> Fund<'clock> {
     }
 
     fn check_local(&self) -> Result<(), Error> {
-        if !treaty::budget_ready()
+        if !treaty::stop_ready()
             || treaty::try_current_processor().map(|id| id.get())
                 != Some(self.timing.clock().processor())
         {
@@ -267,7 +267,7 @@ impl<'clock> Fund<'clock> {
     }
 
     fn confirm_timer(&self) -> Result<(), FundError> {
-        let timer = unsafe { &mut *self.timer.get() };
+        let timer = unsafe { &mut **self.timer.get() };
         if timer.pending_effect()?.is_some() {
             timer.confirm_effect()?;
         }
@@ -291,7 +291,7 @@ impl<'clock> Fund<'clock> {
             State::Idle | State::Closed(_) => None,
             State::Armed(_) => return Err(Error::State.into()),
         };
-        let timer = unsafe { &mut *self.timer.get() };
+        let timer = unsafe { &mut **self.timer.get() };
         let receipt = match unsafe { timer.accept_interrupt(interrupt) } {
             Ok(None) => return Ok(false),
             Ok(Some(receipt)) => receipt,
@@ -436,7 +436,7 @@ impl Execution {
     ///
     /// # Safety
     /// In addition to the fixed-local kernel entry requirements, the entry
-    /// must enable IRQs only within the approved resident integer span,
+    /// must enable IRQs only within the approved resident native span,
     /// with publication ordered before enabling delivery. It must close
     /// that span with IRQs masked. Every live value at an interrupted PC
     /// must permit suspension and later resumption on this same processor.
@@ -484,7 +484,7 @@ impl Execution {
             return Err(Error::Busy.into());
         }
         let (next, due) = self.settle_deadlines(sign, budget.get().min(N))?;
-        let timer = unsafe { &mut *fund.timer.get() };
+        let timer = unsafe { &mut **fund.timer.get() };
         let progress = Self::program_deadlines(sign, timer, next, due)?;
         if next.is_none() && !due && progress == DeadlineProgress::Armed {
             // There is no live Charge or Sign registration left to cover.
@@ -537,7 +537,7 @@ impl Execution {
             .stop(estimate, shuts, config.ceiling, config.stop)
             .ok_or(Error::Timing)?;
         let prepared = (|| {
-            let timer = unsafe { &mut *fund.timer.get() };
+            let timer = unsafe { &mut **fund.timer.get() };
             let clock = fund.timing.clock();
             let target = clock.count_for(planned).ok_or(Error::Timing)?;
             let armed = timer
@@ -549,11 +549,14 @@ impl Execution {
                 Some(old) if old > target => timer.advance_deadline(planned)?,
                 Some(_) => {}
             }
-            let confirmed = timer.confirmed_deadline()?.ok_or(Error::Timing)?;
+            let confirmed = timer.coverage()?;
             Ok(self.with_unit_room(|units, room| {
                 let (binding, context) = units.live(unit)?;
                 let entry = binding.entry;
                 let (begin, end) = binding.span.ok_or(Error::State)?;
+                if !unsafe { local.permits_recovery(context, &(begin..end)) } {
+                    return Err(Error::Unsupported);
+                }
                 let opening = fund.timing.sample().ok_or(Error::Timing)?;
                 if !fund
                     .timing
@@ -587,8 +590,8 @@ impl Execution {
         // all ordinary protection has ended so that latency cannot silently
         // consume the certified final entry margin.
         let opening = {
-            let timer = unsafe { &*fund.timer.get() };
-            let confirmed = timer.confirmed_deadline().ok().flatten();
+            let timer = unsafe { &mut **fund.timer.get() };
+            let confirmed = timer.coverage().ok();
             fund.timing.sample().filter(|sample| {
                 confirmed.is_some_and(|target| {
                     fund.timing

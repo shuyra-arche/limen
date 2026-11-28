@@ -23,12 +23,11 @@ pub(crate) fn cooperative_ready() -> bool {
     native::ready()
 }
 
-#[cfg(target_arch = "riscv64")]
-pub(crate) fn budget_ready() -> bool {
+pub(crate) fn stop_ready() -> bool {
     native::ready()
         && local::ordinary_local()
             .and_then(|executor| executor.runtime())
-            .is_some_and(|runtime| runtime.covers_budget())
+            .is_some_and(|runtime| runtime.stop_ready())
 }
 
 /// Discover the current Executor's bound machine record. The local
@@ -130,7 +129,6 @@ impl<Occupancy> LeaveReceipt<Occupancy> {
         self.departure == Departure::Suspended
     }
 
-    #[cfg(target_arch = "riscv64")]
     pub(crate) fn unused(self) -> bool {
         self.departure == Departure::Unused
     }
@@ -203,7 +201,6 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     }
 }
 
-#[cfg(target_arch = "riscv64")]
 impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     /// Close the one unused native start opportunity from the dispatcher.
     ///

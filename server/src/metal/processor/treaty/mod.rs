@@ -17,12 +17,10 @@ pub(in crate::metal::processor) mod protection;
 mod cooperative;
 #[cfg(limen_cooperative)]
 pub use cooperative::Dispatchers;
-#[cfg(all(limen_cooperative, target_arch = "riscv64"))]
-pub(crate) use cooperative::budget_ready;
 #[cfg(limen_cooperative)]
 pub(crate) use cooperative::{
     Context, Dispatcher, LeaveReceipt, LocalExecution, RuntimeError, cooperative_ready, current,
-    current_in_interrupt, start_runtime,
+    current_in_interrupt, start_runtime, stop_ready,
 };
 
 /// Hardware identity of a logical processor in its original scope.

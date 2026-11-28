@@ -47,3 +47,13 @@ pub fn issue(capture: kernel::metal::processor::treaty::Interrupt<'_>) {
 pub fn extract(receipt: kernel::metal::interrupt::treaty::TimerReceipt<'_>) {
     let _ = receipt.into_interrupt();
 }
+
+#[cfg(contract = "stop-source-unqualified")]
+pub fn unqualified() {
+    let _ = kernel::metal::interrupt::treaty::StopSource::new(());
+}
+
+#[cfg(all(target_arch = "x86_64", contract = "relative-reminder-stop"))]
+pub fn relative(timer: kernel::metal::interrupt::x86_64::internal::apic::CountdownTimer<'_, '_>) {
+    let _ = kernel::metal::interrupt::treaty::StopSource::new(timer);
+}

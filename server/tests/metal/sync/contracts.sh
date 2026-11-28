@@ -57,4 +57,8 @@ reject timer-receipt-escape E0521
 reject timer-receipt-issue-scope E0624
 reject timer-receipt-extract-scope E0624
 reject stop-without-receipt E0308
+reject stop-source-unqualified E0277
+if [[ $target == x86_64-unknown-uefi ]]; then
+    reject relative-reminder-stop E0277
+fi
 printf 'Sync compiler contracts passed on %s\n' "$target"

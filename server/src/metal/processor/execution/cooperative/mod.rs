@@ -55,7 +55,6 @@ pub(in crate::metal::processor) enum Departure {
     Cooperative,
     Discarded,
     Suspended,
-    #[cfg(target_arch = "riscv64")]
     Unused,
 }
 

@@ -1,0 +1,150 @@
+//! Prepare one resident execution and its actual local virtual timer route.
+
+use core::{arch::asm, mem::MaybeUninit, ops::Range};
+
+use kernel::{
+    basis::{
+        execution::{Error, Execution, KernelBinding, RuntimeEntry},
+        room::{Occupancy, Participants},
+        unit::{Stacks, UnitRecord},
+    },
+    entry::boot::Boot,
+    metal::{
+        chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
+        interrupt::aarch64::{
+            gic::{
+                GicV3,
+                cpu_interface::CpuInterface,
+                redistributor::{
+                    Redistributor, Slot,
+                    input::{Ppi, description::PrivateInterrupts},
+                },
+            },
+            timer::GenericTimer,
+        },
+        memory::access::treaty::device::DeviceWindow,
+        platform::description::treaty::devicetree::DeviceTree,
+        processor::treaty::Dispatchers,
+    },
+};
+use limen_treaty::model::{InternalAddress, PhysicalRange};
+
+static mut STACKS: Stacks = Stacks::new();
+static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
+static mut PARTICIPANTS: Participants<1> = Participants::new();
+static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
+static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
+static mut TREE: [u8; 2 * 1024 * 1024] = [0; 2 * 1024 * 1024];
+static mut COUNTER: MaybeUninit<VirtualCounter<'static>> = MaybeUninit::uninit();
+
+struct Initial {
+    processor: usize,
+    major_stack: Range<usize>,
+    tree: DeviceTree<'static>,
+    scenario: fn(Prepared) -> !,
+    complete: fn() -> !,
+}
+
+/// The actual prepared owners, before any Runtime or Room admission.
+pub(super) struct Prepared {
+    pub(super) execution: &'static Execution,
+    pub(super) counter: &'static VirtualCounter<'static>,
+    pub(super) description: GenericTimer<'static>,
+    pub(super) receiver: CpuInterface<'static>,
+    pub(super) ppi: Ppi<'static, 'static>,
+    pub(super) distributor: DeviceWindow<'static>,
+    pub(super) control: u32,
+    pub(super) complete: fn() -> !,
+}
+
+pub(super) fn run(mut boot: Boot<'_>, scenario: fn(Prepared) -> !, complete: fn() -> !) -> ! {
+    let original = boot
+        .device_tree_description()
+        .expect("original checked DTB");
+    let bytes = original.bytes();
+    let storage = unsafe { &mut *(&raw mut TREE) };
+    let retained = storage.get_mut(..bytes.len()).expect("QEMU DTB capacity");
+    retained.copy_from_slice(bytes);
+    let initial = Initial {
+        processor: boot.processor(),
+        major_stack: boot.stack_range(),
+        tree: DeviceTree::new(retained).expect("retained checked DTB"),
+        scenario,
+        complete,
+    };
+    let execution = Execution::new(
+        boot.take_major().expect("original major relation"),
+        boot.terminal(),
+        unsafe { &mut *(&raw mut STACKS) },
+        unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut PARTICIPANTS) },
+        unsafe { &mut *(&raw mut DISPATCHERS) },
+    )
+    .map_err(|failure| failure.reason)
+    .expect("original execution material");
+    let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
+    let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
+    assert_eq!(execution.attach(), Err(Error::Unsupported));
+    unsafe { execution.run(entry) }.expect("resident dispatcher")
+}
+
+fn window(range: PhysicalRange) -> DeviceWindow<'static> {
+    unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() }
+}
+
+fn schedule(initial: &'static Initial) -> ! {
+    let stack: usize;
+    unsafe { asm!("mov {}, sp", out(reg) stack, options(nostack, nomem)) };
+    assert!(!initial.major_stack.contains(&stack));
+
+    let tree = &initial.tree;
+    let controller = GicV3::read(tree).unwrap().expect("physical GIC");
+    let description = GenericCounter::describe(tree)
+        .unwrap()
+        .expect("virtual counter");
+    let counter = unsafe { VirtualCounter::admit(description, initial.processor) }.unwrap();
+    let counter = unsafe { (&mut *(&raw mut COUNTER)).write(counter) };
+    let bindings = PrivateInterrupts::read(tree, counter.source(), controller).unwrap();
+    let description = GenericTimer::describe(tree, &bindings).unwrap();
+    let mut slots = [const { Slot::EMPTY }; 8];
+    let mut frame =
+        unsafe { Redistributor::admit(controller, window(controller.redistributor()), &mut slots) }
+            .unwrap()
+            .find(|frame| frame.affinity() == initial.processor)
+            .expect("original PE redistributor");
+    for _ in 0..4096 {
+        if frame.wake().is_ok() {
+            break;
+        }
+    }
+    assert!(frame.awake());
+    let mut distributor = window(controller.distributor());
+    let control = unsafe { distributor.read_u32(0) }.unwrap();
+    // QEMU virt uses the single security-state distributor with non-secure
+    // affinity routing. Enable its Group 1 forwarding and this PE's receiver.
+    assert_ne!(control & (1 << 6), 0);
+    unsafe {
+        distributor.write_u32(0, control | (1 << 1)).unwrap();
+        asm!(
+            "dsb sy", "isb",
+            "msr ICC_PMR_EL1, {}", "msr ICC_IGRPEN1_EL1, {}", "isb",
+            in(reg) 0x80u64, in(reg) 1u64, options(nostack),
+        );
+    }
+    let ppi = unsafe { frame.reserve_ppi(&bindings, description.virtual_interrupt(), 0x10) }
+        .expect("original virtual timer PPI");
+    let receiver = unsafe { CpuInterface::admit(frame) }
+        .unwrap_or_else(|(_, reason)| panic!("timer GIC interface: {reason:?}"));
+    let execution = unsafe { (&*(&raw const EXECUTION)).assume_init_ref() };
+    (initial.scenario)(Prepared {
+        execution,
+        counter,
+        description,
+        receiver,
+        ppi,
+        distributor,
+        control,
+        complete: initial.complete,
+    })
+}

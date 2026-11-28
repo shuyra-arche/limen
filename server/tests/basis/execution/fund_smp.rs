@@ -34,7 +34,7 @@ use kernel::{
                 supervisor::{Error as ReceptionError, Reception, Supervisor},
                 timer::{Failure, Timer},
             },
-            treaty::{AbsoluteTimer, TimerEffect},
+            treaty::{AbsoluteTimer, StopFailure, StopSource, TimerEffect},
         },
         platform::{boot::treaty::write, description::treaty::devicetree::DeviceTree},
         processor::{
@@ -60,6 +60,7 @@ struct Local {
     line: UnsafeCell<MaybeUninit<Reception>>,
     counter: UnsafeCell<MaybeUninit<Counter<'static>>>,
     sign: UnsafeCell<MaybeUninit<Sign<'static, 1>>>,
+    timer: UnsafeCell<MaybeUninit<StopSource<Timer<'static>>>>,
     fund: UnsafeCell<MaybeUninit<Fund<'static>>>,
     periods: UnsafeCell<[PeriodRecord; 1]>,
     first: UnsafeCell<MaybeUninit<Occupancy>>,
@@ -85,6 +86,7 @@ impl Local {
             line: UnsafeCell::new(MaybeUninit::uninit()),
             counter: UnsafeCell::new(MaybeUninit::uninit()),
             sign: UnsafeCell::new(MaybeUninit::uninit()),
+            timer: UnsafeCell::new(MaybeUninit::uninit()),
             fund: UnsafeCell::new(MaybeUninit::uninit()),
             periods: UnsafeCell::new([PeriodRecord::EMPTY]),
             first: UnsafeCell::new(MaybeUninit::uninit()),
@@ -278,6 +280,7 @@ fn prepare(index: usize) {
     };
     let sign = unsafe { (&mut *local.sign.get()).write(Sign::new(clock)) };
     let periods = unsafe { &mut *local.periods.get() };
+    let timer = unsafe { (&mut *local.timer.get()).write(StopSource::new(timer)) };
     let fund = unsafe { Fund::new(timer, timing, config, sign, periods) }.unwrap();
     let fund = unsafe { (&mut *local.fund.get()).write(fund) };
     unsafe { VECTORS[index].install() }.unwrap();
@@ -386,7 +389,7 @@ fn settle(
     let limit = clock.sample().unwrap().count() + clock.frequency().get();
     loop {
         match execution.vacate_funded(fund, occupancy) {
-            Err(FundError::Timer(Failure::Busy)) => {
+            Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
                 assert!(
                     clock.sample().unwrap().count() < limit,
                     "original timer did not drain"

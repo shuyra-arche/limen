@@ -2,9 +2,7 @@
 
 use core::{marker::PhantomData, num::NonZeroUsize, ops::Range};
 
-#[cfg(target_arch = "riscv64")]
 mod fund;
-#[cfg(target_arch = "riscv64")]
 pub use fund::{
     ChargeSettlement, Fund, FundConfig, FundError, FundEstablishFailure, PeriodKey, PeriodRecord,
     PeriodSettlement,
@@ -47,7 +45,6 @@ pub enum Error {
     State,
     Unsupported,
     Nest(nest::Error),
-    #[cfg(target_arch = "riscv64")]
     Budget,
 }
 
@@ -93,9 +90,7 @@ impl From<room::Error> for Error {
             room::Error::Gone => Self::Gone,
             room::Error::State => Self::State,
             room::Error::Unsupported => Self::Unsupported,
-            #[cfg(target_arch = "riscv64")]
             room::Error::Budget => Self::Budget,
-            #[cfg(target_arch = "riscv64")]
             room::Error::Timing => Self::Timing,
         }
     }
@@ -144,7 +139,6 @@ pub struct KernelBinding {
     affinity: Option<ProcessorId>,
     queue: Queue,
     nest: Option<NestRef>,
-    #[cfg(target_arch = "riscv64")]
     span: Option<(usize, usize)>,
 }
 
@@ -311,7 +305,6 @@ impl Execution {
             affinity,
             queue: Queue::Ordinary,
             nest: None,
-            #[cfg(target_arch = "riscv64")]
             span: None,
         })
     }
@@ -465,7 +458,7 @@ impl Execution {
         Self::program_deadlines(sign, timer, next, due)
     }
 
-    fn program_deadlines<T: Reminder, const N: usize>(
+    fn program_deadlines<T: Reminder + ?Sized, const N: usize>(
         sign: &Sign<'_, N>,
         timer: &mut T,
         next: Option<u64>,
@@ -612,7 +605,6 @@ impl Execution {
         let start = Start {
             execution: self,
             entry,
-            #[cfg(target_arch = "riscv64")]
             fund: None,
         };
         // Room retains this exact occupancy until this processor completes the
@@ -660,7 +652,6 @@ impl Execution {
         let start = Start {
             execution: self,
             entry,
-            #[cfg(target_arch = "riscv64")]
             fund: None,
         };
         unsafe { local.enter_recoverable(occupancy, context, (&raw const start).cast(), span) };
@@ -826,7 +817,6 @@ pub struct Current {
     execution: &'static Execution,
     unit: UnitId,
     local: PhantomData<*mut ()>,
-    #[cfg(target_arch = "riscv64")]
     fund: Option<&'static Fund<'static>>,
 }
 
@@ -866,7 +856,6 @@ impl Current {
     /// example by using an assembly unmask with a compiler memory clobber.
     /// A switch or terminal return closes this permission.
     pub unsafe fn allow_stop_in(&mut self, span: Range<usize>) -> Result<Occupancy, Error> {
-        #[cfg(target_arch = "riscv64")]
         if self.fund.is_some() {
             return Err(Error::Unsupported);
         }
@@ -887,7 +876,6 @@ impl Current {
     /// Yield the processor. Success is returned after a new dispatch resumes this
     /// continuation.
     pub fn yield_now(&mut self) -> Result<(), Error> {
-        #[cfg(target_arch = "riscv64")]
         if self.fund.is_some() {
             return Err(Error::Unsupported);
         }
@@ -913,7 +901,6 @@ impl Current {
         sign: &Sign<'_, N>,
         deadline: Deadline<'_>,
     ) -> Result<(), Error> {
-        #[cfg(target_arch = "riscv64")]
         if let Some(fund) = self.fund {
             fund.check_wait(self, sign, deadline)?;
         }
@@ -924,7 +911,6 @@ impl Current {
 struct Start {
     execution: &'static Execution,
     entry: Entry,
-    #[cfg(target_arch = "riscv64")]
     fund: Option<&'static Fund<'static>>,
 }
 
@@ -940,11 +926,9 @@ extern "C" fn start(argument: *const ()) -> ! {
         execution,
         unit,
         local: PhantomData,
-        #[cfg(target_arch = "riscv64")]
         fund: start.fund,
     };
     let value = entry(&mut current);
-    #[cfg(target_arch = "riscv64")]
     if let Some(fund) = start.fund {
         fund.end(&current, value);
     }

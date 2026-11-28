@@ -119,6 +119,10 @@ impl RuntimeTrap {
         self.tables.entry()
     }
 
+    pub(in crate::metal::processor) fn stop_ready(&self) -> bool {
+        profile_ready() && self.ordinary_context()
+    }
+
     pub(in crate::metal::processor) fn ordinary_context(&self) -> bool {
         self.tables.matches() && !self.tables.on_exception_stack(local::stack_pointer())
     }

@@ -115,6 +115,10 @@ impl RuntimeTrap {
         }
     }
 
+    pub(in crate::metal::processor) fn stop_ready(&self) -> bool {
+        machine::masked_stack() && profile_ready() && self.ordinary_context()
+    }
+
     pub(in crate::metal::processor) fn ordinary_context(&self) -> bool {
         if !uses_sp_el1() {
             return false;

@@ -93,7 +93,15 @@ pub use local::LocalTimer;
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 mod virtual_timer;
 #[cfg(all(limen_target, target_arch = "aarch64"))]
-pub use virtual_timer::{ReceptionFailure, VirtualTimer};
+pub use virtual_timer::VirtualTimer;
+
+/// The native owners retain their respective unfinished effects on failure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReceptionFailure {
+    Comparator(Failure),
+    Receiver(super::gic::reception::Failure),
+    Empty,
+}
 
 mod programming;
 pub use programming::{Failure, State};

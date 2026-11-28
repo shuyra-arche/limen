@@ -162,10 +162,13 @@ masked priority refuses programming. An earlier live Arm comparison is
 retained when no business obligation remains until its actual IRQ is
 received, not converted to a fictitious successful clear. Ordinary native
 execution fixtures and RV64 Fund use these same production contracts.
-This is the native reception prerequisite for common Fund admission; it
-does not qualify a new Arm or x86 funded execution profile.
+A StopTimer additionally revalidates the actual native comparison and
+receive path at covered entry. The resident StopSource preserves its
+original typed native failures while a Fund borrows the sealed operation
+without propagating a native type through Basis. RV64 and Arm supply real
+absolute stop sources; x86's relative reminder cannot supply one.
 
-## RV64 funded execution
+## Funded execution
 
 A trusted platform can attach a resident Fund to an isolated dispatcher.
 The Fund owns the original dedicated timer. Room owns one ordinary

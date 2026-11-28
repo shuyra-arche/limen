@@ -34,9 +34,9 @@ pub trait Reminder: Sealed {
     ) -> Result<ReminderProgress, ReminderError<Self::Failure>>;
 }
 
-impl<T: AbsoluteTimer> Sealed for T {}
+impl<T: AbsoluteTimer + ?Sized> Sealed for T {}
 
-impl<T: AbsoluteTimer> Reminder for T {
+impl<T: AbsoluteTimer + ?Sized> Reminder for T {
     type Failure = T::Failure;
 
     fn recheck(

@@ -22,7 +22,10 @@ use kernel::{
     entry::{boot::Boot, hook::Binding},
     metal::{
         chrono::treaty::{LocalTiming, StopBounds, TimingBounds},
-        interrupt::riscv64::internal::timer::Failure,
+        interrupt::{
+            riscv64::internal::timer::{Failure, Timer},
+            treaty::{StopFailure, StopSource},
+        },
         platform::boot::treaty::write,
         processor::treaty::{Interrupt, RuntimeTrap, Sources},
     },
@@ -40,6 +43,7 @@ const STOP: StopBounds = StopBounds {
 };
 const RETURNED: u64 = 33;
 
+static mut TIMER: MaybeUninit<StopSource<Timer<'static>>> = MaybeUninit::uninit();
 static mut FUND: MaybeUninit<Fund<'static>> = MaybeUninit::uninit();
 static mut PERIODS: [PeriodRecord; 2] = [const { PeriodRecord::EMPTY }; 2];
 static mut SIGN: MaybeUninit<Sign<'static, 2>> = MaybeUninit::uninit();
@@ -105,6 +109,7 @@ fn dispatch(
     let sign: &'static Sign<'static, 2> =
         unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(clock)) };
     let records = unsafe { &mut *(&raw mut PERIODS) };
+    let timer = unsafe { (&mut *(&raw mut TIMER)).write(StopSource::new(timer)) };
     let owner =
         unsafe { Fund::new(timer, timing, configuration, sign, records) }.expect("original Fund");
     let owner = unsafe { (&mut *(&raw mut FUND)).write(owner) };
@@ -325,7 +330,7 @@ fn service(execution: &Execution, owner: &Fund<'_>, sign: &Sign<'_, 2>) -> Deadl
     let limit = clock.sample().unwrap().count() + clock.frequency().get();
     loop {
         match execution.service_funded_deadlines(owner, sign, NonZeroUsize::MIN) {
-            Ok(DeadlineProgress::Recheck) | Err(FundError::Timer(Failure::Busy)) => {
+            Ok(DeadlineProgress::Recheck) | Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
                 assert!(
                     clock.sample().unwrap().count() < limit,
                     "original comparison did not settle"
@@ -534,7 +539,7 @@ fn settle(execution: &Execution, owner: &Fund<'_>, occupancy: Occupancy) -> Char
     let limit = clock.sample().unwrap().count() + clock.frequency().get() / 10;
     loop {
         match execution.vacate_funded(owner, occupancy) {
-            Err(FundError::Timer(Failure::Busy)) => {
+            Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
                 assert_eq!(execution.pending_leave(), Ok(Some(occupancy)));
                 assert!(
                     clock.sample().unwrap().count() < limit,

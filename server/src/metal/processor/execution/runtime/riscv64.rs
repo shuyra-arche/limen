@@ -136,7 +136,7 @@ impl RuntimeTrap {
         supervisor::enabled_covered(self.sources.software(), self.sources.timer())
     }
 
-    pub(in crate::metal::processor) fn covers_budget(&self) -> bool {
+    pub(in crate::metal::processor) fn stop_ready(&self) -> bool {
         self.sources.timer() && supervisor::enabled_covered(false, true)
     }
 

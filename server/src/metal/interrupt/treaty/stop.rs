@@ -1,7 +1,7 @@
 //! A native absolute comparator with its original stop reception path.
 
 use super::{AbsoluteTimer, ReminderProgress, TimerReceipt};
-use crate::metal::{chrono::treaty::Clock, processor::treaty::Interrupt};
+use crate::metal::{chrono::treaty::{Clock, Deadline}, processor::treaty::Interrupt};
 
 /// The original absolute comparison and actual native reception belong to
 /// the same local source. AbsoluteTimer's sealing restricts implementations
@@ -11,6 +11,10 @@ use crate::metal::{chrono::treaty::Clock, processor::treaty::Interrupt};
 /// bound, or exclusive installed execution coverage.
 pub trait StopTimer: AbsoluteTimer {
     fn clock(&self) -> &Clock;
+
+    /// Revalidate the actual native comparison and its receive path before
+    /// entry. This does not by itself certify the remaining time margin.
+    fn coverage(&mut self) -> Result<Deadline<'_>, Self::Failure>;
 
     /// Receive this source's actual live expiry, stopping its delivery.
     /// An early hint may leave the original comparison live.
