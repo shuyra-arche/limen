@@ -506,7 +506,7 @@ impl LocalNest<'_, '_> {
             }
             // The exact owner has accepted retirement or the original
             // record has gone. Only now may the discovery pass advance.
-            cursor.acknowledge();
+            cursor.acknowledge(&mut cell, access);
             Ok(())
         })?
     }

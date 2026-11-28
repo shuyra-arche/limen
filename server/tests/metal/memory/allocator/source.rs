@@ -735,19 +735,24 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
 
 #[test]
 fn ordinary_cell_publication_owns_cleared_material_and_an_independent_holding() {
-    check_ordinary_cell_publication(false);
+    check_ordinary_cell_publication(false, false);
 }
 
 #[test]
 fn flat_transfers_original_disposition_and_preserves_preparations() {
-    check_ordinary_cell_publication(true);
+    check_ordinary_cell_publication(true, false);
 }
 
-fn check_ordinary_cell_publication(transfer: bool) {
+#[test]
+fn flat_maintenance_drains_reopens_and_releases_the_original_round() {
+    check_ordinary_cell_publication(true, true);
+}
+
+fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     use crate::{
         basis::cell::{
             AccessDiscovery, AccessPreparation, AccessStorage, CellConstruction, CellReturn,
-            CellSlot, Error as CellError, Rights,
+            CellSlot, Error as CellError, MaintenancePhase, Rights,
         },
         basis::flat::{self, Flat, HoldingStorage, Phase as FlatPhase},
         metal::memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
@@ -886,29 +891,144 @@ fn check_ordinary_cell_publication(transfer: bool) {
     let mut cursor = if transfer {
         let granule = PageSize::new(PAGE).unwrap();
         let left = Flat::new(
-            PageCount::new(1 << 40), granule,
+            PageCount::new(1 << 40),
+            granule,
             Box::leak(Box::new(HoldingStorage::<1>::new())),
-        ).unwrap();
+        )
+        .unwrap();
         let right = Flat::new(
-            PageCount::new(2), granule,
+            PageCount::new(2),
+            granule,
             Box::leak(Box::new(HoldingStorage::<1>::new())),
-        ).unwrap();
+        )
+        .unwrap();
         let at = PageOffset::new((1 << 40) - 1);
-        assert_eq!(left.hold(PageOffset::new(1 << 40), construction, published, Fast),
-            Err(flat::Error::Scope));
+        assert_eq!(
+            left.hold(PageOffset::new(1 << 40), construction, published, Fast),
+            Err(flat::Error::Scope)
+        );
         let held = left.hold(at, construction, published, Fast).unwrap();
         assert_eq!(left.inspect(at).unwrap().unwrap().physical, physical);
         assert_eq!(left.inspect(PageOffset::new(0)), Ok(None));
         assert_eq!(construction.shut(published, Fast), Err(CellError::Access));
-        let next = left.transfer(held, &right, PageOffset::new(0), Fast).unwrap();
+        let next = left
+            .transfer(held, &right, PageOffset::new(0), Fast)
+            .unwrap();
         assert_eq!(left.inspect(at), Ok(None));
-        assert_eq!(right.inspect(PageOffset::new(0)).unwrap().unwrap().cell, published);
+        assert_eq!(
+            right.inspect(PageOffset::new(0)).unwrap().unwrap().cell,
+            published
+        );
         assert_eq!(first.observe(), Ok(Some(c)));
         assert_eq!(second.observe(), Ok(Some(b)));
         assert_eq!(left.release(held, returning, Fast), Err(flat::Error::Gone));
-        right.begin_delete().unwrap();
-        assert_eq!(right.transfer(next, &left, at, Fast), Err(flat::Error::Shut));
-        assert_eq!(right.advance_retirement(returning, Fast), Ok(Some(published)));
+        if maintain {
+            let round = right.begin_maintenance(next, Fast).unwrap();
+            assert_eq!(
+                right.maintenance_phase(next, round, Fast),
+                Ok(MaintenancePhase::Draining { next: 0 })
+            );
+            assert_eq!(
+                right.begin_maintenance(next, Fast),
+                Err(flat::Error::Cell(CellError::Shut))
+            );
+            assert_eq!(
+                construction.prepare(published, range, Rights::READ, third, Fast),
+                Err(CellError::Shut)
+            );
+            assert_eq!(
+                right.transfer(next, &left, at, Fast),
+                Err(flat::Error::Cell(CellError::Shut))
+            );
+            assert_eq!(
+                right.release(next, returning, Fast),
+                Err(flat::Error::Cell(CellError::Shut))
+            );
+            assert_eq!(
+                right.open_maintained(next, round, Fast),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            assert_eq!(
+                right.release_maintained(next, round, returning, Fast),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            assert_eq!(
+                unsafe { right.advance_maintenance(next, round, Fast) },
+                Ok(MaintenancePhase::Draining { next: 0 })
+            );
+            let mut cursor = right.maintenance_accesses(next, round, Fast).unwrap();
+            assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
+            assert_eq!(first.observe(), Ok(None));
+            assert_eq!(second.observe(), Ok(Some(b)));
+            // Reacquiring the worker cursor does not restart its actual
+            // persistent progress or skip a still-live original access.
+            let mut resumed = right.maintenance_accesses(next, round, Fast).unwrap();
+            assert_eq!(
+                right.maintenance_phase(next, round, Fast),
+                Ok(MaintenancePhase::Draining { next: 1 })
+            );
+            assert_eq!(resumed.advance(Fast), Ok(AccessDiscovery::More));
+            assert_eq!(second.observe(), Ok(None));
+            assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
+            assert_eq!(
+                unsafe { right.advance_maintenance(next, round, Fast) },
+                Ok(MaintenancePhase::Synchronizing)
+            );
+            assert_eq!(
+                right.open_maintained(next, round, Fast),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            assert_eq!(
+                unsafe { right.advance_maintenance(next, round, Fast) },
+                Ok(MaintenancePhase::Quiescent)
+            );
+            assert_eq!(returning.observe(), Ok(None));
+            right.open_maintained(next, round, Fast).unwrap();
+            assert_eq!(right.inspect(PageOffset::new(0)).unwrap().unwrap().held, next);
+            assert_eq!(cursor.advance(Fast), Err(CellError::Scope));
+            let read = construction.prepare(published, half, Rights::READ, first, Fast).unwrap();
+            let write = construction.prepare(published, range, Rights::READ_WRITE, second, Fast).unwrap();
+            assert_ne!(read, c);
+            assert_ne!(write, b);
+
+            let final_round = right.begin_maintenance(next, Fast).unwrap();
+            assert_ne!(round, final_round);
+            assert_eq!(cursor.advance(Fast), Err(CellError::Scope));
+            assert_eq!(
+                right.open_maintained(next, round, Fast),
+                Err(flat::Error::Cell(CellError::Scope))
+            );
+            let mut final_cursor = right.maintenance_accesses(next, final_round, Fast).unwrap();
+            assert_eq!(final_cursor.advance(Fast), Ok(AccessDiscovery::More));
+            assert_eq!(final_cursor.advance(Fast), Ok(AccessDiscovery::More));
+            assert_eq!(final_cursor.advance(Fast), Ok(AccessDiscovery::End));
+            right.begin_delete().unwrap();
+            assert_eq!(
+                right.advance_retirement(returning, Fast),
+                Err(flat::Error::Cell(CellError::Shut))
+            );
+            assert_eq!(
+                unsafe { right.advance_maintenance(next, final_round, Fast) },
+                Ok(MaintenancePhase::Synchronizing)
+            );
+            assert_eq!(
+                unsafe { right.advance_maintenance(next, final_round, Fast) },
+                Ok(MaintenancePhase::Quiescent)
+            );
+            assert_eq!(right.open_maintained(next, final_round, Fast), Err(flat::Error::Shut));
+            right.release_maintained(next, final_round, returning, Fast).unwrap();
+            assert_eq!(final_cursor.advance(Fast), Err(CellError::Scope));
+        } else {
+            right.begin_delete().unwrap();
+            assert_eq!(
+                right.transfer(next, &left, at, Fast),
+                Err(flat::Error::Shut)
+            );
+            assert_eq!(
+                right.advance_retirement(returning, Fast),
+                Ok(Some(published))
+            );
+        }
         assert_eq!(right.advance_retirement(returning, Fast), Ok(None));
         assert_eq!(right.phase(), Ok(FlatPhase::Retired));
         returning.closed_accesses(published).unwrap()
@@ -949,22 +1069,25 @@ fn check_ordinary_cell_publication(transfer: bool) {
             unsafe { construction.retire(published, retired, Fast) }
         }
     };
-    assert_eq!(
-        retire(&mut retired),
-        Err(CellError::Access)
-    );
-    assert!(retired.is_none());
-    // A bounded pass cancels through the original live preparation
-    // receivers even after their source holding was revoked and released.
-    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
-    assert_eq!(first.observe(), Ok(None));
-    assert_eq!(second.observe(), Ok(Some(b)));
-    assert_eq!(
-        retire(&mut retired),
-        Err(CellError::Access)
-    );
-    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
-    assert_eq!(second.observe(), Ok(None));
+    if !maintain {
+        assert_eq!(retire(&mut retired), Err(CellError::Access));
+        assert!(retired.is_none());
+        // A bounded pass cancels through the original live preparation
+        // receivers even after their source holding was revoked and released.
+        assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
+        assert_eq!(first.observe(), Ok(None));
+        assert_eq!(second.observe(), Ok(Some(b)));
+        assert_eq!(retire(&mut retired), Err(CellError::Access));
+        assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
+        assert_eq!(second.observe(), Ok(None));
+    } else {
+        // The exact maintained exit has already drained both original
+        // preparations. Permanent closure has a new empty discovery pass.
+        assert_eq!(first.observe(), Ok(None));
+        assert_eq!(second.observe(), Ok(None));
+        assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
+        assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
+    }
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     retire(&mut retired).unwrap();

@@ -1,9 +1,11 @@
-//! Bounded discovery of the original uses after permanent Cell closure.
+//! Bounded discovery of original uses under a closed ordinary admission gate.
 
 use super::{
     AccessId, AccessOwner, AccessPhase, AccessPreparation, Admission, CellConstruction, CellId,
-    CellSlot, Error, OrdinaryAccesses, Role, State, TurnMode,
+    CellSlot, Error, Role, State, TurnMode,
 };
+#[cfg(any(limen_cooperative, test))]
+use super::maintenance::{MaintenanceId, MaintenancePhase};
 
 /// A single original position is examined per discovery step. End means
 /// the pass has handed off or cancelled its remaining uses, not that
@@ -30,14 +32,21 @@ enum Position {
     End,
 }
 
-/// A restartable pass over the actual permanently closed Cell's AccessStore.
-/// It is tied to the original Cell generation, and does not own any
-/// accepted use. A lost cursor can be restarted; no duty is erased.
+#[derive(Clone, Copy)]
+enum Gate {
+    Shut { next: usize },
+    #[cfg(any(limen_cooperative, test))]
+    Maintenance(MaintenanceId),
+}
+
+/// An exact discovery position over the original Cell's AccessStore.
+/// Permanent closure is restartable; temporary closure keeps its one
+/// persistent cursor in the actual Cell maintenance round.
 #[must_use]
 pub struct AccessCursor {
     cell: CellId,
     slot: &'static CellSlot,
-    next: usize,
+    gate: Gate,
 }
 
 impl CellConstruction {
@@ -53,31 +62,87 @@ impl CellConstruction {
 
 impl AccessCursor {
     pub(super) fn new(cell: CellId, slot: &'static CellSlot) -> Result<Self, Error> {
-        let cursor = Self { cell, slot, next: 0 };
-        slot.0.acquire(|state| cursor.store(state).map(|_| ()))??;
+        let cursor = Self { cell, slot, gate: Gate::Shut { next: 0 } };
+        slot.0.acquire(|state| cursor.next(state).map(|_| ()))??;
         Ok(cursor)
     }
 
-    fn store<'a>(&self, state: &'a mut State) -> Result<&'a mut OrdinaryAccesses, Error> {
-        if state.generation != Some(self.cell.generation) {
+    #[cfg(any(limen_cooperative, test))]
+    pub(in crate::basis) fn maintaining(
+        id: MaintenanceId,
+        slot: &'static CellSlot,
+        held: &mut super::TurnAccess<'_>,
+    ) -> Result<Self, Error> {
+        let cursor = Self {
+            cell: id.cell,
+            slot,
+            gate: Gate::Maintenance(id),
+        };
+        cursor.next(held.access(&slot.0).expect("original Cell"))?;
+        Ok(cursor)
+    }
+
+    fn next(&self, state: &State) -> Result<usize, Error> {
+        if self.cell.slot != core::ptr::from_ref(self.slot).addr()
+            || state.generation != Some(self.cell.generation)
+        {
             return Err(Error::Scope);
         }
         let record = state.cell.as_ref().ok_or(Error::Scope)?;
         if record.role != Role::Ordinary {
             return Err(Error::Scope);
         }
-        if record.admission != Admission::Shut {
-            return Err(Error::Access);
+        match (self.gate, record.admission) {
+            (Gate::Shut { next }, Admission::Shut) => Ok(next),
+            #[cfg(any(limen_cooperative, test))]
+            (Gate::Maintenance(id), Admission::Maintaining(maintenance))
+                if maintenance.id == id =>
+            {
+                match maintenance.phase {
+                    MaintenancePhase::Draining { next } => Ok(next),
+                    _ => Err(Error::Access),
+                }
+            }
+            #[cfg(any(limen_cooperative, test))]
+            (Gate::Maintenance(_), _) => Err(Error::Scope),
+            _ => Err(Error::Access),
         }
-        state.accesses.ordinary()
+    }
+
+    // Every acknowledged maintenance position is updated under the same
+    // Cell Turn. A second cursor that already settled this item cannot
+    // skip the next one, even if a cancellation ran outside this Turn.
+    fn step(&mut self, state: &mut State, position: usize) -> Result<(), Error> {
+        let next = self.next(state)?;
+        if next > position {
+            return Ok(());
+        }
+        if next != position {
+            return Err(Error::Scope);
+        }
+        let next = next.checked_add(1).expect("bounded AccessStore cursor");
+        match &mut self.gate {
+            Gate::Shut { next: current } => *current = next,
+            #[cfg(any(limen_cooperative, test))]
+            Gate::Maintenance(_) => {
+                let Admission::Maintaining(maintenance) =
+                    &mut state.cell.as_mut().expect("live Cell").admission
+                else {
+                    unreachable!("validated maintenance cursor");
+                };
+                maintenance.phase = MaintenancePhase::Draining { next };
+            }
+        }
+        Ok(())
     }
 
     fn position(&self, state: &mut State) -> Result<Position, Error> {
-        let store = self.store(state)?;
-        if self.next >= store.entries.capacity() {
+        let next = self.next(state)?;
+        let store = state.accesses.ordinary()?;
+        if next >= store.entries.capacity() {
             return Ok(Position::End);
         }
-        let Some((key, record)) = store.entries.published_at(self.next) else {
+        let Some((key, record)) = store.entries.published_at(next) else {
             return Ok(Position::Empty);
         };
         if record.id.0.scope() != self.cell
@@ -104,19 +169,24 @@ impl AccessCursor {
     /// until the original Nest jointly takes the retirement responsibility.
     /// Busy or a failed cancellation does not skip the original record.
     pub fn advance(&mut self, mode: TurnMode) -> Result<AccessDiscovery, Error> {
-        let position = self.slot.0.acquire(|state| self.position(state))??;
+        let slot = self.slot;
+        let (index, position) = slot.0.acquire(|state| {
+            let index = self.next(state)?;
+            let position = self.position(state)?;
+            if matches!(position, Position::Empty) {
+                self.step(state, index)?;
+            }
+            Ok::<_, Error>((index, position))
+        })??;
         match position {
             Position::End => Ok(AccessDiscovery::End),
-            Position::Empty => {
-                self.next += 1;
-                Ok(AccessDiscovery::More)
-            }
+            Position::Empty => Ok(AccessDiscovery::More),
             Position::Prepared(receiver, access) => {
                 // No lock crosses into the actual receiving position.
                 // If it was already cancelled, retry the same position;
                 // its absence under the original generation advances it.
                 receiver.cancel(access, mode)?;
-                self.next += 1;
+                slot.0.acquire(|state| self.step(state, index))??;
                 Ok(AccessDiscovery::More)
             }
             #[cfg(limen_cooperative)]
@@ -143,7 +213,7 @@ impl AccessCursor {
     ) -> Result<bool, Error> {
         if !core::ptr::eq(held.slot, self.slot)
             || access.0.scope() != self.cell
-            || access.0.slot().index() != self.next
+            || access.0.slot().index() != self.next(held.state)?
         {
             return Err(Error::Scope);
         }
@@ -160,7 +230,12 @@ impl AccessCursor {
     /// Called only after the original joint Nest/Cell handoff or proof
     /// of absence. Not a public cursor skip.
     #[cfg(limen_cooperative)]
-    pub(in crate::basis) fn acknowledge(&mut self) {
-        self.next += 1;
+    pub(in crate::basis) fn acknowledge(
+        &mut self,
+        held: &mut super::CellTurn<'_>,
+        access: AccessId,
+    ) {
+        self.step(held.state, access.0.slot().index())
+            .expect("original jointly validated discovery position");
     }
 }

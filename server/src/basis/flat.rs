@@ -4,11 +4,15 @@ use core::{cmp::Ordering, ptr};
 
 use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize, PhysicalRange};
 
-use super::cell::{self, Cell, CellConstruction, CellId, CellRef, CellReturn};
+use super::cell::{
+    self, AccessCursor, Cell, CellConstruction, CellId, CellRef, CellReturn,
+    MaintenanceId, MaintenancePhase,
+};
 use crate::metal::{
     identity::treaty::{Entry, GenerationTable, Key, ReserveError},
     index::{Insertion, Link, Tree},
-    sync::treaty::{TurnAcquireError, TurnLock, TurnMode, TurnWorkspace},
+    memory::access::treaty::ram::synchronize_coherent,
+    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnWorkspace},
 };
 
 /// A permanent Flat namespace backed by the one original HoldingStorage.
@@ -133,16 +137,24 @@ impl State {
 
     fn prepare(&self, range: PageRange) -> Result<Insertion, Error> {
         self.check_open()?;
-        let position = self.tree.prepare(|slot| {
-            let existing = self.entries.published_at(slot.index()).expect("indexed Holding").1.range;
-            if range.end() <= existing.start() {
-                Ordering::Less
-            } else if range.start() >= existing.end() {
-                Ordering::Greater
-            } else {
-                Ordering::Equal
-            }
-        }).map_err(|_| Error::Conflict)?;
+        let position = self
+            .tree
+            .prepare(|slot| {
+                let existing = self
+                    .entries
+                    .published_at(slot.index())
+                    .expect("indexed Holding")
+                    .1
+                    .range;
+                if range.end() <= existing.start() {
+                    Ordering::Less
+                } else if range.start() >= existing.end() {
+                    Ordering::Greater
+                } else {
+                    Ordering::Equal
+                }
+            })
+            .map_err(|_| Error::Conflict)?;
         self.entries.check_reserve(1).map_err(reserve_error)?;
         Ok(position)
     }
@@ -150,9 +162,17 @@ impl State {
     fn publish(&mut self, position: Insertion, range: PageRange, cell: Cell) -> HeldAt {
         let reservation = self.entries.reserve().expect("preflighted Holding slot");
         let key = reservation.key();
-        assert!(self.entries.publish(reservation, Holding { range, cell }).is_ok());
+        assert!(
+            self.entries
+                .publish(reservation, Holding { range, cell })
+                .is_ok()
+        );
         self.tree.insert(key.slot(), position);
-        HeldAt { flat: key.scope(), start: range.start(), holding: HoldingId(key) }
+        HeldAt {
+            flat: key.scope(),
+            start: range.start(),
+            holding: HoldingId(key),
+        }
     }
 
     fn remove(&mut self, expected: HeldAt) -> Cell {
@@ -175,7 +195,8 @@ impl Flat {
             return Err(Error::Capacity);
         }
         let id = FlatId(ptr::from_ref(storage).addr());
-        let entries = GenerationTable::new(id, &mut storage.entries).map_err(|_| Error::Capacity)?;
+        let entries =
+            GenerationTable::new(id, &mut storage.entries).map_err(|_| Error::Capacity)?;
         Ok(Self {
             id,
             pages,
@@ -206,9 +227,8 @@ impl Flat {
     }
 
     fn reference(&self, expected: HeldAt) -> Result<CellRef, Error> {
-        self.state.acquire(|state| {
-            Ok(state.original(expected)?.cell.reference())
-        })?
+        self.state
+            .acquire(|state| Ok(state.original(expected)?.cell.reference()))?
     }
 
     pub fn inspect(&self, at: PageOffset) -> Result<Option<HoldingInfo>, Error> {
@@ -217,7 +237,12 @@ impl Flat {
         }
         self.state.acquire(|state| {
             let Some(slot) = state.tree.find(|slot| {
-                let range = state.entries.published_at(slot.index()).expect("indexed Holding").1.range;
+                let range = state
+                    .entries
+                    .published_at(slot.index())
+                    .expect("indexed Holding")
+                    .1
+                    .range;
                 if at < range.start() {
                     Ordering::Less
                 } else if at >= range.end() {
@@ -228,9 +253,16 @@ impl Flat {
             }) else {
                 return Ok(None);
             };
-            let (key, holding) = state.entries.published_at(slot.index()).expect("indexed Holding");
+            let (key, holding) = state
+                .entries
+                .published_at(slot.index())
+                .expect("indexed Holding");
             Ok(Some(HoldingInfo {
-                held: HeldAt { flat: self.id, start: holding.range.start(), holding: HoldingId(key) },
+                held: HeldAt {
+                    flat: self.id,
+                    start: holding.range.start(),
+                    holding: HoldingId(key),
+                },
                 range: holding.range,
                 cell: holding.cell.id(),
                 physical: holding.cell.physical(),
@@ -255,7 +287,10 @@ impl Flat {
         source.plan_disposition(&mut plan);
         cell.slot().plan(&mut plan);
         plan.acquire(mode, |held| {
-            let position = held.access(&self.state).expect("target Flat").prepare(range)?;
+            let position = held
+                .access(&self.state)
+                .expect("target Flat")
+                .prepare(range)?;
             let disposition = source.take_disposition(held, cell)?;
             let state = held.access(&self.state).expect("target Flat");
             Ok(state.publish(position, range, disposition))
@@ -283,7 +318,9 @@ impl Flat {
         cell.slot().plan(&mut plan);
         plan.acquire(mode, |held| {
             cell.check_open(held)?;
-            let (source, destination) = held.access_pair(&self.state, &target.state).expect("original Flats");
+            let (source, destination) = held
+                .access_pair(&self.state, &target.state)
+                .expect("original Flats");
             source.check_open()?;
             if source.original(expected)?.cell.id() != cell.id() {
                 return Err(Error::Scope);
@@ -319,8 +356,149 @@ impl Flat {
             cell.check_open(held)?;
             let state = held.access(&self.state).expect("source Flat");
             let original = state.remove(expected);
-            original.shut_disposition(held).expect("preflighted open Cell");
+            original
+                .shut_disposition(held)
+                .expect("preflighted open Cell");
             receiver.receive(held, original);
+            Ok(())
+        })?
+    }
+
+    // Keep the original Holding identity and the actual Cell protected
+    // together for each bounded maintenance decision.
+    fn with_holding<R>(
+        &self,
+        expected: HeldAt,
+        mode: TurnMode,
+        apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let cell = self.reference(expected)?;
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.state).expect("original Flat");
+        cell.slot().plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let state = held.access(&self.state).expect("original Flat");
+            if state.original(expected)?.cell.id() != cell.id() {
+                return Err(Error::Scope);
+            }
+            apply(held, cell)
+        })?
+    }
+
+    /// Freeze the complete ordinary Holding, without moving its Cell or
+    /// issuing a new physical access. The actual Cell keeps the round
+    /// and discovery progress. Only a trusted Flat owner can call this
+    /// initial direct path; no general MAINTAIN permit is inferred.
+    pub fn begin_maintenance(
+        &self,
+        expected: HeldAt,
+        mode: TurnMode,
+    ) -> Result<MaintenanceId, Error> {
+        self.with_holding(expected, mode, |held, cell| {
+            held.access(&self.state).expect("original Flat").check_open()?;
+            Ok(cell.begin_maintenance(held, expected)?)
+        })
+    }
+
+    pub fn maintenance_phase(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        mode: TurnMode,
+    ) -> Result<MaintenancePhase, Error> {
+        self.with_holding(expected, mode, |held, cell| {
+            Ok(cell.maintenance_phase(held, expected, id)?)
+        })
+    }
+
+    /// Reacquire the single original Draining cursor, including after
+    /// the discovery worker was interrupted. No new access is issued.
+    pub fn maintenance_accesses(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        mode: TurnMode,
+    ) -> Result<AccessCursor, Error> {
+        self.with_holding(expected, mode, |held, cell| {
+            cell.maintenance_phase(held, expected, id)?;
+            Ok(AccessCursor::maintaining(id, cell.slot(), held)?)
+        })
+    }
+
+    /// Advance one original drain or visibility step. The actual empty
+    /// AccessStore admits Synchronizing; a separate qualified coherent
+    /// memory barrier outside Turns admits Quiescent for that same round.
+    ///
+    /// # Safety
+    /// Only coherent Normal CPU RAM is admitted by this local profile.
+    /// The original owner excludes all independent accesses (including
+    /// remote processors, devices and noncoherent aliases) and keeps
+    /// the backing mapping valid. All previously accepted accesses must
+    /// complete their own actual retirement contracts. A fence is not
+    /// a substitute for those contracts or any required cache maintenance.
+    pub unsafe fn advance_maintenance(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        mode: TurnMode,
+    ) -> Result<MaintenancePhase, Error> {
+        let (phase, synchronize) = self.with_holding(expected, mode, |held, cell| {
+            let phase = cell.maintenance_phase(held, expected, id)?;
+            if matches!(phase, MaintenancePhase::Draining { .. }) {
+                return Ok((cell.advance_drain(held, expected, id)?, false));
+            }
+            Ok((phase, phase == MaintenancePhase::Synchronizing))
+        })?;
+        if !synchronize {
+            return Ok(phase);
+        }
+        synchronize_coherent();
+        self.with_holding(expected, mode, |held, cell| {
+            Ok(unsafe { cell.finish_synchronization(held, expected, id) }?)
+        })
+    }
+
+    /// Reopen only the original synchronized round on the exact live
+    /// Holding in an Open Flat. Existing grants are not reissued.
+    pub fn open_maintained(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        self.with_holding(expected, mode, |held, cell| {
+            held.access(&self.state).expect("original Flat").check_open()?;
+            Ok(cell.finish_maintenance(held, expected, id, false)?)
+        })
+    }
+
+    /// Release this exact synchronized round to the original prepaid
+    /// return owner. An already Shutting Flat can use this exit without
+    /// reopening ordinary admission.
+    pub fn release_maintained(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        receiver: &'static CellReturn,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let cell = self.reference(expected)?;
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.state).expect("original Flat");
+        cell.slot().plan(&mut plan);
+        receiver.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            receiver.check_empty(held)?;
+            let state = held.access(&self.state).expect("original Flat");
+            if state.phase == Phase::Retired || state.original(expected)?.cell.id() != cell.id() {
+                return Err(Error::Scope);
+            }
+            cell.finish_maintenance(held, expected, id, true)?;
+            let state = held.access(&self.state).expect("original Flat");
+            let disposition = state.remove(expected);
+            receiver.receive(held, disposition);
             Ok(())
         })?
     }
@@ -355,7 +533,10 @@ impl Flat {
                 state.phase = Phase::Retired;
                 return Ok(None);
             };
-            let (key, holding) = state.entries.published_at(slot.index()).expect("indexed Holding");
+            let (key, holding) = state
+                .entries
+                .published_at(slot.index())
+                .expect("indexed Holding");
             let expected = HeldAt {
                 flat: self.id,
                 start: holding.range.start(),

@@ -7,10 +7,7 @@ impl Cell {
     /// End the original ordinary physical use only after every registered
     /// access has settled. The caller owns this exact disposition and
     /// retains the original Cell Turn until it publishes the return.
-    pub(super) unsafe fn retire_ordinary(
-        &self,
-        held: &mut CellTurn<'_>,
-    ) -> Result<Retired, Error> {
+    pub(super) unsafe fn retire_ordinary(&self, held: &mut CellTurn<'_>) -> Result<Retired, Error> {
         let state = self.state(held)?;
         let record = state.cell.as_ref().expect("live Cell");
         if record.role != Role::Ordinary
@@ -19,7 +16,11 @@ impl Cell {
         {
             return Err(Error::Access);
         }
-        let Record { allocation, storage, .. } = state.cell.take().expect("validated Cell");
+        let Record {
+            allocation,
+            storage,
+            ..
+        } = state.cell.take().expect("validated Cell");
         let Storage::Retained(_ended) = storage else {
             unreachable!("validated retained storage");
         };
@@ -30,8 +31,8 @@ impl Cell {
 #[cfg(any(limen_cooperative, test))]
 mod ordinary {
     use super::super::{
-        AccessCursor, Admission, Cell, CellConstruction, CellId, CellRef, CellSlot, Error,
-        Role, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
+        AccessCursor, Admission, Cell, CellConstruction, CellId, CellRef, CellSlot, Error, Role,
+        TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
     };
     use super::Retired;
 
@@ -100,9 +101,9 @@ mod ordinary {
         /// was retired by its actual new owner. No physical refund occurs
         /// here, and a live original instance is never forgotten.
         pub fn forget_retired(&self, id: CellId, mode: TurnMode) -> Result<(), Error> {
-            let slot = self.0.acquire(|state| {
-                Ok::<_, Error>(Self::original(state, id)?.cell.slot())
-            })??;
+            let slot = self
+                .0
+                .acquire(|state| Ok::<_, Error>(Self::original(state, id)?.cell.slot()))??;
             let mut workspace = TurnWorkspace::<2>::new();
             let mut plan = workspace.plan();
             self.plan_disposition(&mut plan);
@@ -145,7 +146,11 @@ mod ordinary {
         }
 
         pub(in crate::basis) fn check_empty(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-            if held.access(&self.0).expect("original Cell return receiver").is_some() {
+            if held
+                .access(&self.0)
+                .expect("original Cell return receiver")
+                .is_some()
+            {
                 return Err(Error::Occupied);
             }
             Ok(())
@@ -159,7 +164,11 @@ mod ordinary {
 
         fn slot(&self, id: CellId) -> Result<&'static CellSlot, Error> {
             self.0.acquire(|state| {
-                state.as_ref().filter(|cell| cell.id() == id).map(Cell::slot).ok_or(Error::Scope)
+                state
+                    .as_ref()
+                    .filter(|cell| cell.id() == id)
+                    .map(Cell::slot)
+                    .ok_or(Error::Scope)
             })?
         }
 
@@ -189,7 +198,10 @@ mod ordinary {
             slot.plan(&mut plan);
             plan.acquire(mode, |held| {
                 let (state, mut locked) = slot.together(held, &self.0);
-                let cell = state.as_ref().filter(|cell| cell.id() == id).ok_or(Error::Scope)?;
+                let cell = state
+                    .as_ref()
+                    .filter(|cell| cell.id() == id)
+                    .ok_or(Error::Scope)?;
                 let retired = unsafe { cell.retire_ordinary(&mut locked) }?;
                 *receiver = Some(retired);
                 *state = None;

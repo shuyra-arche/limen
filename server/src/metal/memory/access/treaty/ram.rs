@@ -165,3 +165,12 @@ impl<'a> MappedRange<'a> {
         ))
     }
 }
+
+/// Order coherent Normal CPU RAM accesses across an original ownership
+/// boundary. Call outside ordinary Turns. This is only a memory-ordering
+/// operation: the actual owners must independently exclude old accesses,
+/// and noncoherent memory or device users require their own completion.
+#[cfg(any(limen_cooperative, test))]
+pub(crate) fn synchronize_coherent() {
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+}

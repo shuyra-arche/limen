@@ -37,11 +37,15 @@ struct Record {
     storage: Storage,
     role: Role,
     admission: Admission,
+    #[cfg(any(limen_cooperative, test))]
+    last_maintenance: Option<Generation>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Admission {
     Open,
+    #[cfg(any(limen_cooperative, test))]
+    Maintaining(maintenance::Maintenance),
     Shut,
 }
 
@@ -427,6 +431,8 @@ impl CellSlot {
             },
             role,
             admission: Admission::Open,
+            #[cfg(any(limen_cooperative, test))]
+            last_maintenance: None,
         });
         state.generation = Some(generation);
         let id = CellId {
@@ -647,7 +653,8 @@ impl Cell {
     ) -> Result<core::ptr::NonNull<u64>, Error> {
         let state = self.state(held)?;
         let registered = state.accesses.table_accepted(access)?;
-        if registered.range != full_range(self.0.physical) || registered.rights != Rights::READ_WRITE
+        if registered.range != full_range(self.0.physical)
+            || registered.rights != Rights::READ_WRITE
         {
             return Err(Error::Scope);
         }
@@ -1057,7 +1064,11 @@ impl Default for AccessPreparation {
 
 mod closing;
 mod disposition;
+#[cfg(any(limen_cooperative, test))]
+mod maintenance;
 pub use closing::{AccessCursor, AccessDiscovery};
+#[cfg(any(limen_cooperative, test))]
+pub use maintenance::{MaintenanceId, MaintenancePhase};
 #[cfg(any(limen_cooperative, test))]
 pub use disposition::CellReturn;
 
