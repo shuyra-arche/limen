@@ -8,8 +8,9 @@ use crate::{
             RegionOrigin, Request, Retired, ReturnReceipt, Search,
         },
         sync::treaty::{
-            TurnAcquireError,
+            TurnAcquireError, TurnLock,
             TurnMode::{Fast, Slow},
+            TurnWorkspace,
         },
     },
 };
@@ -2049,6 +2050,90 @@ fn a_split_without_two_return_slots_keeps_the_original_material() {
         receipt.acknowledge().unwrap();
     }
     allowance.reclaim(Fast).ok().unwrap();
+}
+
+#[test]
+fn split_commit_joins_the_actual_consumer_and_source_turns() {
+    let mut initial = None;
+    let (source, allowance) = source(&mut initial, 3 * PAGE);
+    let original = initial.unwrap();
+    let id = original.id();
+    let snapshot = original.conversion_input();
+    let boundary = pages(0, 1).end();
+    let conversion = snapshot.plan_split(boundary).unwrap();
+    assert_eq!(conversion.outputs(), [pages(0, 1), pages(1, 3)]);
+    let input = TurnLock::new(Some(original));
+    let outputs = TurnLock::new([None, None]);
+    let before = allowance.balance().unwrap();
+
+    let mut workspace = TurnWorkspace::<2>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&input).unwrap();
+    plan.insert(&outputs).unwrap();
+    plan.acquire(Fast, |held| {
+        let original = held
+            .access(&input)
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .conversion_input();
+        assert!(matches!(
+            conversion.preflight(held, [original]),
+            Err(Error::Protection)
+        ));
+    })
+    .unwrap();
+    assert_eq!(allowance.balance(), Ok(before));
+    assert_eq!(
+        input.acquire(|position| position.as_ref().unwrap().id()),
+        Ok(id)
+    );
+    assert!(
+        outputs
+            .acquire(|positions| positions.iter().all(Option::is_none))
+            .unwrap()
+    );
+
+    let mut workspace = TurnWorkspace::<4>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&input).unwrap();
+    plan.insert(&outputs).unwrap();
+    conversion.plan(&mut plan).unwrap();
+    plan.acquire(Slow, |held| {
+        let input_snapshot = held
+            .access(&input)
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .conversion_input();
+        let checked = conversion.preflight(held, [input_snapshot]).unwrap();
+        let original = held.access(&input).unwrap().take().unwrap();
+        // The original source fixture has never mapped this allocation.
+        let converted = unsafe { checked.commit(held, [original.retire()]) };
+        *held.access(&outputs).unwrap() = converted.map(Some);
+    })
+    .unwrap();
+    assert_eq!(allowance.balance(), Ok(before));
+    assert!(matches!(snapshot.plan_split(boundary), Err(Error::Stale)));
+
+    let converted = outputs
+        .acquire(|positions| positions.each_mut().map(Option::take))
+        .unwrap();
+    let receipts = converted.map(|material| {
+        let material = material.unwrap();
+        assert_ne!(material.id(), id);
+        assert_eq!(material.initial_access(), None);
+        begin_return(unsafe { material.retire() })
+    });
+    assert_ne!(receipts[0].id(), receipts[1].id());
+    for (receipt, range) in receipts.into_iter().zip(conversion.outputs()) {
+        assert_eq!(
+            source.finish_return(receipt.id(), Fast).unwrap().physical,
+            range
+        );
+        receipt.acknowledge().unwrap();
+    }
+    assert_eq!(allowance.balance().unwrap().occupied().get(), 0);
 }
 
 #[test]
