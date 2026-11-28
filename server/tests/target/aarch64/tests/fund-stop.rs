@@ -12,7 +12,9 @@ mod native;
 guest::entry! {
     platform: platform::Platform {
         serial: platform::Serial::Second,
-        ..platform::Platform::native(1)
+        // UEFI virt discovery verifies a separate PSCI minor candidate.
+        // The scenario admits only the major as a Fund participant.
+        ..platform::Platform::native(4)
     },
     test: |boot| {
         native::check(boot, guest::finish)
