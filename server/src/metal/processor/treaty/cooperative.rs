@@ -13,9 +13,9 @@ pub(crate) use crate::metal::processor::execution::cooperative::{
     Context, Dispatcher, LeaveReceipt, LocalExecution,
 };
 
+use super::{ProcessorId, can_switch};
 #[cfg(target_arch = "riscv64")]
 use crate::metal::interrupt::riscv64::internal::timer::TimerReceipt;
-use super::{ProcessorId, can_switch};
 #[cfg(target_arch = "riscv64")]
 use crate::metal::processor::execution::{
     cooperative::{Departure, Stop},
