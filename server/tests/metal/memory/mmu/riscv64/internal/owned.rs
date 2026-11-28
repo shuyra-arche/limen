@@ -6,8 +6,10 @@ use core::{arch::asm, mem::MaybeUninit, ptr};
 use kernel::{
     basis::{
         cell::CellSlot,
-        nest::{MappingStorage, Nest, Progress, SpanStorage},
-        pend::{Handle, Initial, PendSpace},
+        nest::{
+            self, LocalNest, MappingStorage, Nest, NestIssuer, NestReserve, Progress, SpanStorage,
+        },
+        pend::{self, Handle, Initial, PendSpace, RootSlot},
     },
     entry::boot::Boot,
     metal::{
@@ -32,7 +34,9 @@ use kernel::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{Alignment, ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
+use limen_treaty::model::{
+    Alignment, ByteLength, InternalAddress, InternalRange, PhysicalAddress, PhysicalRange,
+};
 
 #[path = "../../../../../entry/boot/material/memory.rs"]
 mod memory;
@@ -64,6 +68,7 @@ static mut WRITABLE: u64 = 0x1234;
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
+static RESERVE_AUTHORITY: RootSlot<NestReserve> = RootSlot::new();
 static SPENDING: PendSpace = PendSpace::for_page_tables();
 static CONSTRUCTION: [AllocationConstruction; CAPACITY] =
     [const { AllocationConstruction::new() }; CAPACITY];
@@ -452,12 +457,13 @@ pub fn check(boot: &Boot<'_>) {
         (&mut *(&raw mut NEST))
             .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap())
     };
-    let mut owner = nest.publish(active).ok().unwrap();
+    let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
     assert!(data_start - PAGE >= BASE + (BACKING + CAPACITY) as u64 * PAGE);
     // Cross the boundary between two absent Sv39 root entries. Both
     // private chains are required by the same two-page Mapping.
     let dynamic_address = ALIAS + (2 << 30) - PAGE;
+    check_reserve_authority(&mut owner, &issuer, dynamic_address);
     let left = tree.node(1, dynamic_address);
     let left_leaf = tree.node(0, dynamic_address);
     let right = tree.node(1, dynamic_address + PAGE);
@@ -541,5 +547,55 @@ pub fn check(boot: &Boot<'_>) {
     handle.release().unwrap();
     kernel::metal::platform::boot::treaty::write(
         "PASS owned sv39 image-rx-ro-rw=1 ram=1 dtb=1 native-root=1 alias=1 restore=1 refund=1\n",
+    );
+}
+
+#[inline(never)]
+fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, start: u64) {
+    let page = |start| {
+        InternalRange::new(
+            InternalAddress::new(start),
+            InternalAddress::new(start + PAGE),
+        )
+        .unwrap()
+    };
+    let window = page(start);
+    let (original, revoker) = issuer
+        .issue_reserve(&RESERVE_AUTHORITY, window, Fast)
+        .unwrap();
+    assert_eq!(
+        owner.reserve_span_authorized(page(start + PAGE), original, Fast),
+        Err(nest::Error::Scope)
+    );
+    let span = owner
+        .reserve_span_authorized(window, original, Fast)
+        .unwrap();
+    revoker.revoke().unwrap();
+    assert_eq!(
+        owner.reserve_span_authorized(window, original, Fast),
+        Err(nest::Error::Pend(pend::Error::Revoked))
+    );
+    assert_eq!(owner.observe_span(span).unwrap().range, window);
+    owner.begin_release_span(span).unwrap();
+    owner.finish_release_span(span).unwrap();
+    original.release().unwrap();
+
+    let (reissued, _) = issuer
+        .issue_reserve(&RESERVE_AUTHORITY, window, Fast)
+        .unwrap();
+    assert_eq!(revoker.revoke(), Err(pend::Error::Receiver));
+    assert_eq!(
+        owner.reserve_span_authorized(window, original, Fast),
+        Err(nest::Error::Pend(pend::Error::Receiver))
+    );
+    let next = owner
+        .reserve_span_authorized(window, reissued, Fast)
+        .unwrap();
+    assert_ne!(next, span);
+    owner.begin_release_span(next).unwrap();
+    owner.finish_release_span(next).unwrap();
+    reissued.release().unwrap();
+    kernel::metal::platform::boot::treaty::write(
+        "PASS nest-reserve-authority scope=1 revoke=1 stale=1 settlement=1\n",
     );
 }

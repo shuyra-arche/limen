@@ -6,9 +6,11 @@ use core::ptr;
 
 use limen_treaty::model::{ByteLength, InternalAddress, InternalRange};
 
+mod authority;
 mod mapping;
 mod retirement;
 mod span;
+pub use authority::{NestIssuer, NestReserve};
 pub use mapping::{MappingId, MappingObservation, MappingPhase, MappingProgress, MappingStorage};
 use mapping::{MappingIndex, Work};
 pub use retirement::{MappingRetired, MappingRetirement};
@@ -52,6 +54,7 @@ pub enum Error {
     Acquire(TurnAcquireError),
     Table(TableError),
     Cell(super::cell::Error),
+    Pend(super::pend::Error),
     Busy,
     Capacity,
     Conflict,
@@ -270,9 +273,18 @@ impl LocalNest<'_, '_> {
     /// root's original unoccupied layout. This trusted owner does not imply
     /// a public NestPermit or a Recoverable Span.
     pub fn reserve_span(&mut self, range: InternalRange) -> Result<SpanId, Error> {
-        if !range.start().get().is_multiple_of(4096) || !range.end().get().is_multiple_of(4096) {
-            return Err(Error::Scope);
-        }
+        self.check_span_reservation(range)?;
+        self.binding.state().acquire(|state| {
+            let record = state.record(self.id())?;
+            if record.phase != Phase::Open {
+                return Err(Error::Shut);
+            }
+            state.spans.reserve(self.id(), range)
+        })?
+    }
+
+    fn check_span_reservation(&self, range: InternalRange) -> Result<(), Error> {
+        check_span_alignment(range)?;
         self.binding.state().acquire(|state| {
             let record = state.record(self.id())?;
             if record.phase != Phase::Open {
@@ -289,13 +301,7 @@ impl LocalNest<'_, '_> {
         {
             return Err(Error::Scope);
         }
-        self.binding.state().acquire(|state| {
-            let record = state.record(self.id())?;
-            if record.phase != Phase::Open {
-                return Err(Error::Shut);
-            }
-            state.spans.reserve(self.id(), range)
-        })?
+        Ok(())
     }
 
     fn check_supply(&self, span: SpanId, range: InternalRange) -> Result<(), Error> {
@@ -517,4 +523,11 @@ impl LocalNest<'_, '_> {
         self.retired = true;
         Ok(Progress::Retired)
     }
+}
+
+fn check_span_alignment(range: InternalRange) -> Result<(), Error> {
+    if !range.start().get().is_multiple_of(4096) || !range.end().get().is_multiple_of(4096) {
+        return Err(Error::Scope);
+    }
+    Ok(())
 }
