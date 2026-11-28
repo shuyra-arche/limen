@@ -289,7 +289,10 @@ fn await_flag(counter: &Counter<'_>, flag: &AtomicUsize) {
     let clock = counter.clock();
     let limit = clock.sample().unwrap().count() + 5 * clock.frequency().get();
     while flag.load(Acquire) == 0 {
-        assert!(clock.sample().unwrap().count() < limit, "peer did not publish");
+        assert!(
+            clock.sample().unwrap().count() < limit,
+            "peer did not publish"
+        );
         spin_loop();
     }
 }
