@@ -42,10 +42,7 @@ pub(in crate::metal::chrono) fn duration(
     rounding: Rounding,
 ) -> Duration {
     let hz = frequency.get();
-    let nanos = rounding.divide(
-        u128::from(ticks % hz) * NANOS_PER_SECOND,
-        u128::from(hz),
-    );
+    let nanos = rounding.divide(u128::from(ticks % hz) * NANOS_PER_SECOND, u128::from(hz));
     // A rounded fractional second can carry one second. At u64::MAX
     // seconds, the rate is one Hertz and the fractional part is zero.
     Duration::new(ticks / hz, nanos as u32)

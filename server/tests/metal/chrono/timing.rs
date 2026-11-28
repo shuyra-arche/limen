@@ -113,10 +113,7 @@ fn count_and_duration_rounding_handle_fractional_ticks_and_overflow() {
     assert_eq!(ticks(Duration::from_nanos(10), hz(1_000), Floor), Some(0));
     assert_eq!(ticks(Duration::from_nanos(10), hz(1_000), Ceil), Some(1));
     assert_eq!(ticks(Duration::MAX, hz(u64::MAX), Ceil), None);
-    assert_eq!(
-        duration(1, hz(3), Ceil),
-        Duration::from_nanos(333_333_334)
-    );
+    assert_eq!(duration(1, hz(3), Ceil), Duration::from_nanos(333_333_334));
     assert_eq!(
         duration(u64::MAX, hz(1), Ceil),
         Duration::from_secs(u64::MAX)
