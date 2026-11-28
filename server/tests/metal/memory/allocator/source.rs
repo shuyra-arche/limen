@@ -56,6 +56,9 @@ const CONFIG: Config = Config {
 #[path = "flat_conversion.rs"]
 mod flat_conversion;
 
+#[path = "../../../basis/flat/recoverable_integration.rs"]
+mod recoverable_integration;
+
 fn pages(first: u64, last: u64) -> PhysicalRange {
     range(BASE + first * PAGE, BASE + last * PAGE)
 }
