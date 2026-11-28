@@ -22,7 +22,7 @@ pub use backend::RuntimeTrap;
 #[cfg(target_arch = "riscv64")]
 pub use riscv64::Sources;
 #[cfg(target_arch = "riscv64")]
-pub(in crate::metal::processor) use riscv64::Suspension;
+pub(in crate::metal::processor) use riscv64::{Suspension, request_return};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InstallError {

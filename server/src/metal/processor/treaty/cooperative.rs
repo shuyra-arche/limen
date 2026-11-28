@@ -14,10 +14,13 @@ pub(crate) use crate::metal::processor::execution::cooperative::{
 };
 
 #[cfg(target_arch = "riscv64")]
-use super::Interrupt;
+use crate::metal::interrupt::riscv64::internal::timer::TimerReceipt;
 use super::{ProcessorId, can_switch};
 #[cfg(target_arch = "riscv64")]
-use crate::metal::processor::execution::cooperative::{Departure, Stop};
+use crate::metal::processor::execution::{
+    cooperative::{Departure, Stop},
+    runtime::request_return,
+};
 
 pub(crate) fn cooperative_ready() -> bool {
     native::ready()
@@ -43,12 +46,9 @@ pub(crate) fn current<Occupancy: 'static>(
 #[cfg(target_arch = "riscv64")]
 pub(crate) fn current_in_interrupt<Occupancy: 'static>(
     records: &'static [Dispatcher<Occupancy>],
-    interrupt: &Interrupt<'_>,
+    receipt: &TimerReceipt<'_>,
 ) -> Option<LocalExecution<'static, Occupancy>> {
-    if interrupt.cause() != crate::metal::interrupt::riscv64::internal::supervisor::Cause::Timer {
-        return None;
-    }
-    let slot = local::interrupt_cooperative_slot(records.as_ptr().addr(), interrupt.processor())?;
+    let slot = local::interrupt_cooperative_slot(records.as_ptr().addr(), receipt.processor())?;
     Some(unsafe { records.get(slot)?.local() })
 }
 
@@ -287,12 +287,12 @@ impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
         true
     }
 
-    pub(crate) fn request_stop(&self, occupancy: Occupancy, interrupt: Interrupt<'_>) -> bool {
+    pub(crate) fn request_stop(&self, occupancy: Occupancy, receipt: TimerReceipt<'_>) -> bool {
         let Stop::Allowed { start, end, retain } = self.record.stop.get() else {
             return false;
         };
         if self.running() != Some(occupancy)
-            || !interrupt.request_return(&(start..end), &self.record.dispatcher, retain)
+            || !request_return(receipt, &(start..end), &self.record.dispatcher, retain)
         {
             return false;
         }

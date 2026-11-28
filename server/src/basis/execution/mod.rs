@@ -1,7 +1,7 @@
 //! Coordinates the existing cooperative Unit, Room and machine handoff.
 
 #[cfg(target_arch = "riscv64")]
-use crate::metal::processor::treaty::Interrupt;
+use crate::metal::interrupt::riscv64::internal::timer::TimerReceipt;
 #[cfg(target_arch = "riscv64")]
 use core::ops::Range;
 use core::{marker::PhantomData, num::NonZeroUsize};
@@ -634,16 +634,16 @@ impl Execution {
     #[cfg(target_arch = "riscv64")]
     pub fn request_stop(
         &self,
-        interrupt: Interrupt<'_>,
+        receipt: TimerReceipt<'_>,
         occupancy: Occupancy,
     ) -> Result<(), Error> {
         let local =
-            treaty::current_in_interrupt(self.dispatchers, &interrupt).ok_or(Error::Protection)?;
+            treaty::current_in_interrupt(self.dispatchers, &receipt).ok_or(Error::Protection)?;
         if local.running() != Some(occupancy) {
             return Err(Error::Gone);
         }
         local
-            .request_stop(occupancy, interrupt)
+            .request_stop(occupancy, receipt)
             .then_some(())
             .ok_or(Error::Unsupported)
     }

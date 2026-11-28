@@ -294,15 +294,15 @@ impl<'clock> Fund<'clock> {
             State::Armed(_) => return Err(Error::State.into()),
         };
         let timer = unsafe { &mut *self.timer.get() };
-        match unsafe { timer.accept_interrupt(&interrupt) } {
-            Ok(false) => return Ok(false),
-            Ok(true) => {}
+        let receipt = match unsafe { timer.accept_interrupt(interrupt) } {
+            Ok(None) => return Ok(false),
+            Ok(Some(receipt)) => receipt,
             Err(error) => execution
                 .terminal
                 .reject(format_args!("FAIL Fund timer {error:?}")),
-        }
+        };
         if let Some(active) = active {
-            if let Err(error) = execution.request_stop(interrupt, active.occupancy) {
+            if let Err(error) = execution.request_stop(receipt, active.occupancy) {
                 // Any accepted comparison can be the only remaining stop
                 // coverage. Leave the original occupancy even when Sign
                 // supplied the earlier trigger. Never resume it uncovered.

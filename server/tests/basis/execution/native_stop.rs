@@ -14,9 +14,11 @@ use kernel::{
         unit::{End, Lifecycle},
     },
     metal::{
-        interrupt::{riscv64::internal::timer::Timer, treaty::AbsoluteTimer},
+        interrupt::{
+            riscv64::internal::timer::{Timer, TimerReceipt},
+            treaty::AbsoluteTimer,
+        },
         platform::boot::treaty::write,
-        processor::treaty::Interrupt,
     },
 };
 
@@ -93,11 +95,11 @@ pub(super) fn check(execution: &'static Execution, timer: &mut Timer<'_>) {
     write("PASS native-stop outside=2 stale=1 cancelled=1 vacate=4 reused=1\n");
 }
 
-fn after_receipt(interrupt: Interrupt<'_>) {
+fn after_receipt(receipt: TimerReceipt<'_>) {
     let execution = execution();
     let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
     assert_eq!(
-        execution.request_stop(interrupt, occupancy),
+        execution.request_stop(receipt, occupancy),
         match MODE.load(Relaxed) {
             OUTSIDE => Err(Error::Unsupported),
             STALE => Err(Error::Gone),

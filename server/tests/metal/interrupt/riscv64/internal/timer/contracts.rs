@@ -1,0 +1,39 @@
+//! External compiler contracts for the accepted native timer capture.
+
+#[cfg(contract = "timer-receipt-send")]
+pub fn send() {
+    fn require<T: Send>() {}
+    require::<kernel::metal::interrupt::riscv64::internal::timer::TimerReceipt<'static>>();
+}
+
+#[cfg(contract = "timer-receipt-sync")]
+pub fn sync() {
+    fn require<T: Sync>() {}
+    require::<kernel::metal::interrupt::riscv64::internal::timer::TimerReceipt<'static>>();
+}
+
+#[cfg(contract = "timer-receipt-copy")]
+pub fn copy() {
+    fn require<T: Copy>() {}
+    require::<kernel::metal::interrupt::riscv64::internal::timer::TimerReceipt<'static>>();
+}
+
+#[cfg(contract = "timer-receipt-forge")]
+pub fn forge(capture: kernel::metal::processor::treaty::Interrupt<'_>) {
+    let _ = kernel::metal::interrupt::riscv64::internal::timer::TimerReceipt { capture };
+}
+
+#[cfg(contract = "timer-receipt-escape")]
+pub fn escape(receipt: kernel::metal::interrupt::riscv64::internal::timer::TimerReceipt<'_>) {
+    fn require_static<T: 'static>(_: T) {}
+    require_static(receipt);
+}
+
+#[cfg(contract = "stop-without-receipt")]
+pub fn stop(
+    execution: &kernel::basis::execution::Execution,
+    capture: kernel::metal::processor::treaty::Interrupt<'_>,
+    occupancy: kernel::basis::room::Occupancy,
+) {
+    let _ = execution.request_stop(capture, occupancy);
+}

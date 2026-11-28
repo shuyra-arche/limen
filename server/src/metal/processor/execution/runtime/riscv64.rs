@@ -2,14 +2,16 @@
 
 use core::{
     arch::{asm, naked_asm},
-    cell::Cell,
     mem::offset_of,
     ops::Range,
     sync::atomic::{AtomicBool, Ordering},
 };
 
 use crate::metal::{
-    interrupt::riscv64::internal::supervisor::{self, Cause},
+    interrupt::riscv64::internal::{
+        supervisor::{self, Cause},
+        timer::TimerReceipt,
+    },
     processor::{
         description::riscv64::status::{SIE, Status},
         execution::cooperative::Context,
@@ -151,7 +153,6 @@ impl RuntimeTrap {
 pub(super) struct Native<'frame> {
     cause: Cause,
     frame: &'frame mut Frame,
-    received: Cell<bool>,
     returning: &'frame mut Option<Return>,
 }
 
@@ -165,28 +166,25 @@ impl Interrupt<'_> {
     pub fn cause(&self) -> Cause {
         self._native.cause
     }
+}
 
-    pub(in crate::metal) fn confirm_receipt(&self) {
-        assert_eq!(self.cause(), Cause::Timer);
-        self._native.received.set(true);
+/// Consume the accepted capture to request one native return redirection.
+/// The original occupancy and stop permission are checked by Execution.
+pub(in crate::metal::processor) fn request_return(
+    receipt: TimerReceipt<'_>,
+    span: &Range<usize>,
+    dispatcher: &'static Context,
+    retain: Option<&'static Context>,
+) -> bool {
+    let interrupt = receipt.into_interrupt();
+    if interrupt.cause() != Cause::Timer
+        || !span.contains(&interrupt._native.frame.pc)
+        || interrupt._native.returning.is_some()
+    {
+        return false;
     }
-
-    pub(in crate::metal::processor) fn request_return(
-        self,
-        span: &Range<usize>,
-        dispatcher: &'static Context,
-        retain: Option<&'static Context>,
-    ) -> bool {
-        if self.cause() != Cause::Timer
-            || !self._native.received.get()
-            || !span.contains(&self._native.frame.pc)
-            || self._native.returning.is_some()
-        {
-            return false;
-        }
-        *self._native.returning = Some(Return { dispatcher, retain });
-        true
-    }
+    *interrupt._native.returning = Some(Return { dispatcher, retain });
+    true
 }
 
 // Indexed by RISC-V register number. x0 has no saved value.
@@ -253,7 +251,6 @@ extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
     let native = Native {
         cause,
         frame,
-        received: Cell::new(false),
         returning: &mut returning,
     };
     runtime

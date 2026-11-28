@@ -12,7 +12,7 @@ use crate::metal::{
             cpu::RiscvCpu,
             isa::{RiscvExtension, RiscvIsa},
         },
-        treaty::Interrupt,
+        treaty::{Interrupt, ProcessorId},
     },
 };
 use core::arch::asm;
@@ -53,6 +53,23 @@ fn compare() -> u64 {
     let count;
     unsafe { asm!("csrr {}, 0x14d", out(reg) count, options(nostack)) };
     count
+}
+
+/// The original due timer capture after its delivery was confirmed masked.
+/// The comparator's remaining clearing responsibility stays with Timer.
+/// Consuming or dropping this receipt does not settle that responsibility.
+pub struct TimerReceipt<'frame> {
+    capture: Interrupt<'frame>,
+}
+
+impl<'frame> TimerReceipt<'frame> {
+    pub(in crate::metal) fn processor(&self) -> ProcessorId {
+        self.capture.processor()
+    }
+
+    pub(in crate::metal) fn into_interrupt(self) -> Interrupt<'frame> {
+        self.capture
+    }
 }
 
 /// One actual Hart's exclusive timer programming responsibility.
@@ -174,7 +191,10 @@ impl<'a> Timer<'a> {
     /// # Safety
     /// The caller can make ordinary progress on this owner after IRQ return.
     /// Masking this line preserves any independent stop or wake obligations.
-    pub unsafe fn accept_interrupt(&mut self, interrupt: &Interrupt<'_>) -> Result<bool, Failure> {
+    pub unsafe fn accept_interrupt<'frame>(
+        &mut self,
+        interrupt: Interrupt<'frame>,
+    ) -> Result<Option<TimerReceipt<'frame>>, Failure> {
         if interrupt.cause() != Cause::Timer
             || interrupt.processor().get() as u64 != self.local.hart()
             || !self.local.enabled()
@@ -185,17 +205,16 @@ impl<'a> Timer<'a> {
         let now = self
             .counter
             .clock()
-            .sample_on_interrupt(interrupt)
+            .sample_on_interrupt(&interrupt)
             .map(|sample| sample.count())
             .ok_or(Failure::Context)?;
         if now < target || !self.local.pending() {
-            return Ok(false);
+            return Ok(None);
         }
         self.state.advance(Event::Shut)?;
         self.local.set(false);
         self.state.advance(Event::Masked(!self.local.enabled()))?;
-        interrupt.confirm_receipt();
-        Ok(true)
+        Ok(Some(TimerReceipt { capture: interrupt }))
     }
 
     fn drive(&mut self) -> Result<(), Failure> {

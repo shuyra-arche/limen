@@ -44,4 +44,12 @@ reject interrupt-sync E0277
 reject interrupt-copy E0277
 reject interrupt-forge E0624
 reject interrupt-escape E0521
+if [[ $target == riscv64gc-unknown-none-elf ]]; then
+    reject timer-receipt-send E0277
+    reject timer-receipt-sync E0277
+    reject timer-receipt-copy E0277
+    reject timer-receipt-forge E0451
+    reject timer-receipt-escape E0521
+    reject stop-without-receipt E0308
+fi
 printf 'Sync compiler contracts passed on %s\n' "$target"

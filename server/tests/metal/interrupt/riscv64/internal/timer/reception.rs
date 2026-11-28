@@ -7,11 +7,14 @@ use core::{
 };
 use kernel::entry::hook::Binding;
 use kernel::metal::{
-    interrupt::riscv64::internal::{supervisor::Cause, timer::Timer},
+    interrupt::riscv64::internal::{
+        supervisor::Cause,
+        timer::{Timer, TimerReceipt},
+    },
     processor::treaty::{Interrupt, RuntimeTrap, Sources},
 };
 
-type AfterReceipt = for<'frame> fn(Interrupt<'frame>);
+type AfterReceipt = for<'frame> fn(TimerReceipt<'frame>);
 
 struct Active<'timer> {
     timer: *mut Timer<'timer>,
@@ -38,10 +41,10 @@ fn interrupt(owner: &TimerReception, interrupt: Interrupt<'_>) {
     // under this one pointer until the caller has masked interrupts again.
     let pointer = owner.active.load(Ordering::Acquire).cast::<Active<'_>>();
     let active = unsafe { pointer.as_ref() }.expect("live local timer");
-    if unsafe { (&mut *active.timer).accept_interrupt(&interrupt) }.unwrap() {
+    if let Some(receipt) = unsafe { (&mut *active.timer).accept_interrupt(interrupt) }.unwrap() {
         owner.captured.store(true, Ordering::Release);
         if let Some(after) = active.after {
-            after(interrupt);
+            after(receipt);
         }
     }
 }

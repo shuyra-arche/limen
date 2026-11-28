@@ -37,8 +37,12 @@ keeps its actual supervisor cause and separately configured admitted sources;
 AArch64 keeps the original EL1 frame; x86_64 keeps the installed vector and
 runtime relation. Native receiver operations still establish the actual
 reception and completion. A captured source alone does not grant a stop or
-return request. RV64's existing same-capture timer receipt and stop checks
-remain until the independent reception receipt is established.
+return request. RV64 Timer issues a single TimerReceipt owning the original
+capture only after verifying the due comparison, pending cause, and masked
+line. The Processor independently consumes this evidence to authorize a
+native return change after the original occupancy and stop checks. Dropping
+the receipt leaves any unfinished comparator clearing with Timer; reception
+is neither complete hardware clearing nor evidence of actual Unit departure.
 
 ## x86_64 runtime entry
 

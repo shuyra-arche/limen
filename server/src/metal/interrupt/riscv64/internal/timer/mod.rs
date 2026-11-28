@@ -3,7 +3,7 @@
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 mod native;
 #[cfg(all(limen_target, target_arch = "riscv64"))]
-pub use native::Timer;
+pub use native::{Timer, TimerReceipt};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Failure {

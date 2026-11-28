@@ -81,3 +81,7 @@ pub fn raw_local<L: kernel::metal::processor::treaty::local::LocalAddress>() {}
 // The same external compiler boundary also checks the Processor capture.
 #[path = "../processor/capture.rs"]
 mod capture;
+
+#[cfg(target_arch = "riscv64")]
+#[path = "../interrupt/riscv64/internal/timer/contracts.rs"]
+mod timer_receipt;
