@@ -1,0 +1,389 @@
+use super::{
+    ATTRIBUTES, Alignment, Allocation, Allocator, Box, ByteLength, Error, Fast, InitialPend,
+    LookupObservation, Mapped, MappedRange, MaybeUninit, PAGE, PendSpace, PhysicalRange, Request,
+    Search, TurnAcquireError, begin_flat_maintenance, begin_return, flat_grant, flat_retirement,
+    flat_slot, holding_request, pages, place_cell, source,
+};
+use crate::{
+    basis::{
+        cell::{
+            AccessPreparation, AccessStorage, CellConstruction, CellReturn, CellSlot,
+            ConversionSource, Error as CellError, MaintenanceMode, MaintenancePhase,
+            MaintenanceRequest, MaintenanceRequestState, MaintenanceResult, Rights,
+        },
+        flat::{
+            self, ConversionReceipt, Flat, FlatConversion, FlatRight, HeldAt, HoldingOperation,
+        },
+        pend::RootHolding,
+    },
+    metal::{
+        memory::allocator::treaty::{
+            AllocationConstruction, AllocationId, MappedStorage, RamPurpose, ReturnId,
+        },
+        processor::executor::local,
+    },
+};
+use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize};
+
+fn cell_slot() -> &'static CellSlot {
+    let accesses = Box::leak(Box::new(AccessStorage::<1>::new()));
+    Box::leak(Box::new(CellSlot::for_cells(accesses).unwrap()))
+}
+
+fn quiesce(
+    flat: &Flat,
+    held: HeldAt,
+    control: RootHolding<flat::FlatPermit>,
+    successor: RootHolding<flat::FlatPermit>,
+) -> ConversionSource {
+    let (request, round) = begin_flat_maintenance(
+        flat,
+        held,
+        MaintenanceMode::ReadOnly,
+        control,
+        successor,
+        Box::leak(Box::new(MaintenanceRequest::new())),
+    );
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Synchronizing { after: None })
+    );
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Quiescent { after: None })
+    );
+    ConversionSource {
+        held,
+        round,
+        after: None,
+        request,
+        control,
+    }
+}
+
+fn assert_converted(boundary: ConversionSource) {
+    let MaintenanceRequestState::Done(receipt) = boundary.request.observe().unwrap() else {
+        panic!("original maintenance receipt");
+    };
+    assert_eq!(receipt.held, boundary.held);
+    assert_eq!(receipt.round, boundary.round);
+    assert_eq!(receipt.after, boundary.after);
+    assert_eq!(receipt.result, MaintenanceResult::Converted);
+    boundary.request.acknowledge(receipt).unwrap();
+}
+
+fn allocation_at(
+    source: &Allocator,
+    original: AllocationId,
+    physical: PhysicalRange,
+) -> Option<(AllocationId, ReturnId)> {
+    let region = source.region(original.region()).unwrap();
+    region
+        .state
+        .acquire(|state| {
+            let mut matches = (0..state.allocations.capacity())
+                .filter_map(|slot| state.allocations.published_at(slot))
+                .filter(|(_, record)| record.physical == physical);
+            let result = matches
+                .next()
+                .map(|(key, record)| (AllocationId { key }, record.retirement));
+            assert!(matches.next().is_none());
+            result
+        })
+        .unwrap()
+}
+
+fn allocate(
+    source: &'static Allocator,
+    allowance: &super::Allowance,
+) -> (Allocation, super::Handle, super::Revoker) {
+    let space = Box::leak(Box::new(PendSpace::for_cells()));
+    let mut spending = None;
+    let mut closing = None;
+    let alignment = Alignment::new(PAGE).unwrap();
+    let length = ByteLength::new(2 * PAGE);
+    unsafe {
+        space.publish_initial(
+            allowance,
+            length,
+            alignment,
+            InitialPend {
+                spending: &mut spending,
+                closing: &mut closing,
+            },
+            Fast,
+        )
+    }
+    .unwrap();
+    let spending = spending.unwrap();
+    let request = Request::new(
+        length,
+        alignment,
+        pages(6, 13),
+        Some(ATTRIBUTES),
+        RamPurpose::Cell,
+    )
+    .unwrap();
+    let mut observations = [LookupObservation::EMPTY; 3];
+    let mut lookup = source.lookup(request, None, &mut observations).unwrap();
+    let candidate = loop {
+        match lookup.step().unwrap() {
+            Search::Pending => {}
+            Search::Candidate(candidate) => break candidate,
+            Search::NoRange => panic!("two consecutive pages for conversion"),
+        }
+    };
+    let position = Box::leak(Box::new(AllocationConstruction::new()));
+    let id = spending.reserve(candidate, position, Fast).unwrap();
+    assert_eq!(spending.issue(position, Fast), Ok(id));
+    let mut material = None;
+    unsafe { position.take(&mut material) }.unwrap();
+    (material.unwrap(), spending, closing.unwrap())
+}
+
+fn refund(
+    receiver: &'static CellReturn,
+    expected: flat::HoldingInfo,
+    (allocation, id): (AllocationId, ReturnId),
+) {
+    let mut retired = None;
+    unsafe { receiver.retire(expected.cell, &mut retired, Fast) }.unwrap();
+    let receipt = begin_return(retired.unwrap());
+    assert_eq!(receipt.id(), id);
+    let completed = receipt.finish(Fast).unwrap();
+    assert_eq!(completed.physical, expected.physical);
+    assert_eq!(completed.allocation, allocation);
+    receipt.acknowledge().unwrap();
+    assert_eq!(receiver.observe(), Ok(None));
+}
+
+fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
+    local::supply::<NODES>();
+    let (source, allowance) = source(&mut None, 8 * PAGE);
+    let initial_balance = allowance.balance().unwrap();
+    let (allocation, spending, close_spending) = allocate(source, &allowance);
+    let id = allocation.id();
+    let physical = allocation.physical();
+    let initial_key = allocation_at(source, id, physical).unwrap();
+    let mapped = Box::leak(Box::new(Mapped([MaybeUninit::uninit(); 2 * PAGE as usize])));
+    let mapping = unsafe { MappedRange::new(physical, &mut mapped.0) }.unwrap();
+    let material = unsafe { MappedStorage::prepare(allocation, mapping) }
+        .ok()
+        .unwrap();
+    let initial_slot = cell_slot();
+    let bytes = Box::leak(Box::new(CellConstruction::new()));
+    let original_cell = bytes
+        .publish(initial_slot, spending, material, Fast)
+        .ok()
+        .unwrap();
+    close_spending.revoke().unwrap();
+    spending.release().unwrap();
+    let occupied = allowance.balance().unwrap();
+    let (flat, issuer, delete) = flat_slot::<HOLDINGS>()
+        .publish(
+            PageCount::new(2),
+            PageSize::new(PAGE).unwrap(),
+            flat_retirement(),
+            Fast,
+        )
+        .unwrap();
+    let [start, cut, end] = [0, 1, 2].map(PageOffset::new);
+    let window = PageRange::new(start, end).unwrap();
+    let (split_permit, _) = flat_grant(&flat, &issuer, window, FlatRight::Split);
+    let (merge_permit, _) = flat_grant(&flat, &issuer, window, FlatRight::Merge);
+    let (release, _) = flat_grant(&flat, &issuer, window, FlatRight::Release);
+    let (hold, _) = flat_grant(&flat, &issuer, window, FlatRight::Hold);
+    let (select, _) = flat_grant(&flat, &issuer, window, FlatRight::Select);
+    let (left_control, _) = flat_grant(&flat, &issuer, window, FlatRight::Maintain);
+    let (right_control, _) = flat_grant(&flat, &issuer, window, FlatRight::Maintain);
+    let (successor, _) = flat_grant(&flat, &issuer, window, FlatRight::Maintain);
+    let held = place_cell(&flat, start, bytes, original_cell, hold).unwrap();
+    let original_info = flat.inspect(start).unwrap().unwrap();
+    let boundary = quiesce(&flat, held, left_control, successor);
+    let outputs = [cell_slot(), cell_slot()];
+    let split_receipt = Box::leak(Box::new(FlatConversion::new()));
+    let returning = Box::leak(Box::new(CellReturn::new()));
+
+    let outcome = flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast);
+    if NODES < 10 || HOLDINGS < 2 {
+        let expected = if NODES < 10 {
+            flat::Error::Acquire(TurnAcquireError::Capacity)
+        } else {
+            flat::Error::Capacity
+        };
+        assert_eq!(outcome, Err(expected));
+        assert_eq!(split_receipt.observe(), Ok(None));
+        assert_eq!(flat.inspect(start), Ok(Some(original_info)));
+        assert_eq!(allocation_at(source, id, physical), Some(initial_key));
+        assert_eq!(allowance.balance(), Ok(occupied));
+        flat.release_maintained(
+            held,
+            boundary.round,
+            None,
+            boundary.request,
+            left_control,
+            release,
+            returning,
+            Fast,
+        )
+        .unwrap();
+        refund(returning, original_info, initial_key);
+    } else {
+        let split = outcome.unwrap();
+        let ConversionReceipt::Split {
+            original,
+            outputs: split_outputs,
+        } = split
+        else {
+            panic!("original split result");
+        };
+        assert_eq!(original, held);
+        assert_converted(boundary);
+        let mut previous_end = physical.start();
+        let identities = split_outputs.map(|part| {
+            assert_eq!(part.physical.start(), previous_end);
+            previous_end = part.physical.end();
+            assert_eq!(part.physical.length(), ByteLength::new(PAGE));
+            assert_ne!(part.cell, original_cell);
+            assert_ne!(part.held, held);
+            assert_eq!(flat.inspect(part.held.start), Ok(Some(part)));
+            let allocated = allocation_at(source, id, part.physical).unwrap();
+            assert_ne!(allocated.0, id);
+            assert_ne!(allocated.1, initial_key.1);
+            allocated
+        });
+        assert_eq!(previous_end, physical.end());
+        assert_eq!(allocation_at(source, id, physical), None);
+        assert_ne!(identities[0].0, identities[1].0);
+        assert_ne!(identities[0].1, identities[1].1);
+        assert_eq!(allowance.balance(), Ok(occupied));
+
+        let request = Box::leak(Box::new(AccessPreparation::new()));
+        let byte_range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(1)).unwrap();
+        assert_eq!(
+            flat.select_access(
+                split_outputs[0].held,
+                select,
+                bytes,
+                byte_range,
+                Rights::READ,
+                request,
+                Fast
+            ),
+            Err(flat::Error::Cell(CellError::Scope))
+        );
+        assert_eq!(request.observe(), Ok(None));
+
+        let left = quiesce(&flat, split_outputs[0].held, left_control, successor);
+        let right = quiesce(&flat, split_outputs[1].held, right_control, successor);
+        let merge_receipt = Box::leak(Box::new(FlatConversion::new()));
+        let outcome = flat.merge(
+            [left, right],
+            initial_slot,
+            merge_permit,
+            merge_receipt,
+            Fast,
+        );
+        if NODES < 12 {
+            assert_eq!(
+                outcome,
+                Err(flat::Error::Acquire(TurnAcquireError::Capacity))
+            );
+            assert_eq!(merge_receipt.observe(), Ok(None));
+            for ((part, boundary), key) in
+                split_outputs.into_iter().zip([left, right]).zip(identities)
+            {
+                assert_eq!(flat.inspect(part.held.start), Ok(Some(part)));
+                assert_eq!(allocation_at(source, id, part.physical), Some(key));
+                flat.release_maintained(
+                    boundary.held,
+                    boundary.round,
+                    None,
+                    boundary.request,
+                    boundary.control,
+                    release,
+                    returning,
+                    Fast,
+                )
+                .unwrap();
+                refund(returning, part, key);
+            }
+        } else {
+            let merged = outcome.unwrap();
+            let ConversionReceipt::Merge { originals, output } = merged else {
+                panic!("original merge result");
+            };
+            assert_eq!(originals, split_outputs.map(|part| part.held));
+            assert_eq!(output.physical, physical);
+            assert_eq!(output.range, window);
+            assert_eq!(flat.inspect(cut), Ok(Some(output)));
+            assert_ne!(output.cell, original_cell);
+            assert_ne!(output.held, held);
+            assert_ne!(output.held, split_outputs[0].held);
+            assert_converted(left);
+            assert_converted(right);
+            assert_eq!(allowance.balance(), Ok(occupied));
+            let key = allocation_at(source, id, physical).unwrap();
+            assert_ne!(key.0, initial_key.0);
+            assert_ne!(key.1, initial_key.1);
+            for (part, previous) in split_outputs.into_iter().zip(identities) {
+                assert_ne!(key.0, previous.0);
+                assert_ne!(key.1, previous.1);
+                assert_eq!(allocation_at(source, id, part.physical), None);
+            }
+            assert_eq!(merge_receipt.acknowledge(split), Err(flat::Error::Scope));
+            assert_eq!(merge_receipt.observe(), Ok(Some(merged)));
+            assert_eq!(
+                flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast),
+                Ok(split)
+            );
+            let release_ticket = holding_request()
+                .prepare(
+                    HoldingOperation::Release {
+                        source: output.held,
+                        release: release.reference(),
+                        receiver: returning,
+                    },
+                    Fast,
+                )
+                .unwrap();
+            flat.release(output.held, returning, release, release_ticket, Fast)
+                .unwrap();
+            refund(returning, output, key);
+            release_ticket
+                .acknowledge(release_ticket.receipt().unwrap().unwrap())
+                .unwrap();
+            assert_eq!(merge_receipt.observe(), Ok(Some(merged)));
+            merge_receipt.acknowledge(merged).unwrap();
+        }
+        assert_eq!(split_receipt.observe(), Ok(Some(split)));
+        split_receipt.acknowledge(split).unwrap();
+        assert_eq!(
+            flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast),
+            Err(flat::Error::Gone)
+        );
+    }
+    assert_eq!(allowance.balance(), Ok(initial_balance));
+    assert!(matches!(
+        source.finish_return(initial_key.1, Fast),
+        Err(Error::Stale)
+    ));
+    bytes.forget_retired(original_cell, Fast).unwrap();
+    flat.begin_delete(delete, Fast).unwrap();
+    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    delete
+        .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+        .unwrap();
+}
+
+#[test]
+fn split_rejects_insufficient_turns_or_holding_capacity_before_mutation() {
+    std::thread::spawn(round_trip::<9, 2>).join().unwrap();
+    std::thread::spawn(round_trip::<12, 1>).join().unwrap();
+}
+
+#[test]
+fn flat_conversion_retains_original_results_and_exact_refunds() {
+    std::thread::spawn(round_trip::<10, 2>).join().unwrap();
+    std::thread::spawn(round_trip::<12, 2>).join().unwrap();
+}
