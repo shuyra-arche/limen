@@ -1,14 +1,18 @@
-//! Resident consent and results of an ordinary Holding's maintenance round.
+//! Resident consent and results of a Holding's maintenance round.
 
-use core::{fmt, ptr};
+use core::{fmt, marker::PhantomData, ptr};
 
 use crate::{
-    basis::flat::HeldAt,
+    basis::{
+        flat::{FlatPermit, HeldAt},
+        pend::RootRef,
+    },
     metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
 use super::{
-    AccessId, CellId, Control, ControlRef, Error, Generation, MaintenanceId, MaintenanceMode,
+    AccessId, CellId, Control, ControlRef, Error, Generation, Maintenance, MaintenanceId,
+    MaintenanceMode, MaintenancePhase,
 };
 
 /// Caller-supplied resident storage for one offer, accepted round or
@@ -26,7 +30,7 @@ pub(super) struct Offer {
     pub(super) cell: CellId,
     pub(super) mode: MaintenanceMode,
     current: ControlRef,
-    pub(super) successor: ControlRef,
+    pub(super) successor: Option<ControlRef>,
 }
 
 #[derive(Clone, Copy)]
@@ -110,9 +114,11 @@ impl MaintenanceRequest {
         at: HeldAt,
         cell: CellId,
         mode: MaintenanceMode,
-        current: Control,
-        successor: ControlRef,
+        current: impl Into<Control>,
+        successor: impl Into<ControlRef>,
     ) -> Result<MaintenanceRequestId, Error> {
+        let current = current.into();
+        let successor = successor.into();
         if current.reference() == successor {
             return Err(Error::Scope);
         }
@@ -121,7 +127,7 @@ impl MaintenanceRequest {
             cell,
             mode,
             current: current.reference(),
-            successor,
+            successor: Some(successor),
         };
         let request = held.access(&self.0).expect("original maintenance request");
         let generation = match request.phase {
@@ -140,6 +146,87 @@ impl MaintenanceRequest {
             request: self,
             generation,
         })
+    }
+
+    /// Reserve the exact first Quiescent round for a future Candidate. The
+    /// Flat's already verified independent withdrawal is part of the same
+    /// publication. This path cannot manufacture a per-round takeover.
+    pub(in crate::basis) fn preflight_initial<'held>(
+        &'static self,
+        held: &mut TurnAccess<'held>,
+        at: HeldAt,
+        cell: CellId,
+        current: Control,
+    ) -> Result<PreparedInitialMaintenance<'held>, Error> {
+        current.validate_initial(held, at.flat)?;
+        let request = held.access(&self.0).ok_or(Error::Scope)?;
+        if !matches!(request.phase, Phase::Empty) {
+            return Err(Error::Occupied);
+        }
+        let generation = Generation::next(request.generation).ok_or(Error::Exhausted)?;
+        Ok(PreparedInitialMaintenance {
+            ticket: MaintenanceRequestId {
+                request: self,
+                generation,
+            },
+            offer: Offer {
+                held: at,
+                cell,
+                mode: MaintenanceMode::ReadWrite,
+                current: current.reference(),
+                successor: None,
+            },
+            round: MaintenanceId {
+                cell,
+                round: Generation::FIRST,
+            },
+            turn: PhantomData,
+        })
+    }
+}
+
+/// Preflight of one exact Candidate publication, bounded to the joint Turn.
+/// The actual Cell constructor consumes it when publishing its closed gate.
+pub struct PreparedInitialMaintenance<'held> {
+    ticket: MaintenanceRequestId,
+    offer: Offer,
+    round: MaintenanceId,
+    turn: PhantomData<fn(&mut TurnAccess<'held>) -> &mut TurnAccess<'held>>,
+}
+
+impl<'held> PreparedInitialMaintenance<'held> {
+    pub fn ticket(&self) -> MaintenanceRequestId {
+        self.ticket
+    }
+
+    pub fn id(&self) -> MaintenanceId {
+        self.round
+    }
+
+    pub(in crate::basis::cell) fn commit(self, held: &mut TurnAccess<'held>) -> Maintenance {
+        let request = held
+            .access(&self.ticket.request.0)
+            .expect("preflighted Candidate request");
+        assert!(matches!(request.phase, Phase::Empty));
+        assert_eq!(
+            Generation::next(request.generation),
+            Some(self.ticket.generation)
+        );
+        request.generation = Some(self.ticket.generation);
+        request.phase = Phase::Active {
+            offer: self.offer,
+            round: self.round,
+            taken_over: false,
+        };
+        Maintenance {
+            id: self.round,
+            at: self.offer.held,
+            mode: self.offer.mode,
+            phase: MaintenancePhase::Quiescent { after: None },
+            request: self.ticket,
+            current: self.offer.current,
+            successor: None,
+        }
     }
 }
 
@@ -174,14 +261,17 @@ impl MaintenanceRequestId {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         cell: CellId,
-        successor: Control,
+        successor: impl Into<Control>,
     ) -> Result<(), Error> {
+        let successor = successor.into();
+        successor.validate(held, at.flat)?;
         let request = self.original(held)?;
         let offer = match request.phase {
             Phase::Offered(offer) | Phase::Ready(offer) => offer,
             _ => return Err(Error::Access),
         };
-        if offer.held != at || offer.cell != cell || offer.successor != successor.reference() {
+        if offer.held != at || offer.cell != cell || offer.successor != Some(successor.reference())
+        {
             return Err(Error::Scope);
         }
         request.phase = Phase::Ready(offer);
@@ -203,16 +293,23 @@ impl MaintenanceRequestId {
         if offer.held != at || offer.cell != cell || offer.current != current.reference() {
             return Err(Error::Scope);
         }
-        current.resolve(held)?;
-        offer.successor.resolve(held)?;
+        current.validate(held, at.flat)?;
+        offer
+            .successor
+            .ok_or(Error::Scope)?
+            .validate(held, at.flat)?;
         Ok(offer)
     }
 
-    pub(in crate::basis) fn successor(self) -> Result<ControlRef, Error> {
+    pub(in crate::basis) fn successor(self) -> Result<RootRef<FlatPermit>, Error> {
+        self.control_successor()?.ordinary()
+    }
+
+    pub fn control_successor(self) -> Result<ControlRef, Error> {
         self.request.0.acquire(|request| {
             self.check(request)?;
             match request.phase {
-                Phase::Ready(offer) => Ok(offer.successor),
+                Phase::Ready(offer) => offer.successor.ok_or(Error::Scope),
                 _ => Err(Error::Access),
             }
         })?
@@ -235,13 +332,13 @@ impl MaintenanceRequestId {
         at: HeldAt,
         cell: CellId,
         id: MaintenanceId,
-    ) -> Result<(), Error> {
+    ) -> Result<bool, Error> {
         match self.original(held)?.phase {
-            Phase::Active { offer, round, .. }
-                if offer.held == at && offer.cell == cell && round == id =>
-            {
-                Ok(())
-            }
+            Phase::Active {
+                offer,
+                round,
+                taken_over,
+            } if offer.held == at && offer.cell == cell && round == id => Ok(taken_over),
             _ => Err(Error::Scope),
         }
     }
@@ -292,7 +389,8 @@ impl MaintenanceRequestId {
 
     /// An unbegun offer carries no accepted obligation and can be withdrawn
     /// by the original offerer even when the Holding or its grant is gone.
-    pub fn cancel_offer(self, current: Control) -> Result<(), Error> {
+    pub fn cancel_offer(self, current: impl Into<Control>) -> Result<(), Error> {
+        let current = current.into();
         self.request.0.acquire(|request| {
             self.check(request)?;
             match request.phase {

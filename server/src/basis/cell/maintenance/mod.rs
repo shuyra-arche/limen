@@ -5,21 +5,20 @@ use super::{
     conversion::ConversionSource,
 };
 pub(super) mod access;
+mod control;
 mod copy;
 mod request;
-use crate::basis::{
-    flat::{FlatPermit, HeldAt},
-    pend::{RootHolding, RootRef},
-};
+use crate::basis::flat::HeldAt;
 pub use access::{MaintenanceAccess, MaintenanceOutcome, MaintenanceReceiver, MaintenanceSlice};
+pub use control::{MaintenanceControl, MaintenanceControlRef};
 pub use copy::MaintenanceCopy;
 pub use request::{
     MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
-    MaintenanceResult,
+    MaintenanceResult, PreparedInitialMaintenance,
 };
 
-type Control = RootHolding<FlatPermit>;
-type ControlRef = RootRef<FlatPermit>;
+type Control = MaintenanceControl;
+type ControlRef = MaintenanceControlRef;
 
 /// Never reused within a Cell instance. A later Holding or maintenance
 /// round cannot consume an earlier drain or synchronization decision.
@@ -79,8 +78,9 @@ impl CellRef {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         request: MaintenanceRequestId,
-        current: Control,
+        current: impl Into<Control>,
     ) -> Result<MaintenanceId, Error> {
+        let current = current.into();
         let offer = request.ready(held, at, self.id, current)?;
         self.check_open(held)?;
         let state = held.access(&self.slot.0).expect("original Cell");
@@ -108,7 +108,7 @@ impl CellRef {
             phase: MaintenancePhase::Draining { next: 0 },
             request,
             current: current.reference(),
-            successor: Some(offer.successor),
+            successor: offer.successor,
         });
         request.start(held, offer, id);
         Ok(id)
@@ -119,8 +119,9 @@ impl CellRef {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         id: MaintenanceId,
-        current: Control,
+        current: impl Into<Control>,
     ) -> Result<(), Error> {
+        let current = current.into();
         let state = self.maintained(held, at, id)?;
         let Admission::Maintaining(maintenance) = state.cell.as_ref().expect("live Cell").admission
         else {
@@ -129,7 +130,7 @@ impl CellRef {
         if maintenance.current != current.reference() {
             return Err(Error::Scope);
         }
-        current.resolve(held)?;
+        current.validate(held, at.flat)?;
         Ok(())
     }
 
@@ -139,9 +140,10 @@ impl CellRef {
         at: HeldAt,
         id: MaintenanceId,
         request: MaintenanceRequestId,
-        successor: Control,
+        successor: impl Into<Control>,
     ) -> Result<(), Error> {
-        successor.resolve(held)?;
+        let successor = successor.into();
+        successor.validate(held, at.flat)?;
         request.check_active(held, at, self.id, id)?;
         let state = self.maintained(held, at, id)?;
         let Admission::Maintaining(maintenance) =
@@ -246,7 +248,7 @@ impl CellRef {
         id: MaintenanceId,
         after: Option<AccessId>,
         request: MaintenanceRequestId,
-        current: Control,
+        current: impl Into<Control>,
         release: bool,
     ) -> Result<(), Error> {
         self.check_maintenance_control(held, at, id, current)?;
@@ -314,7 +316,7 @@ impl CellRef {
         request: MaintenanceRequestId,
         result: MaintenanceResult,
     ) -> Result<(), Error> {
-        let maintenance = self.check_exit(held, at, id, after, request)?;
+        let taken_over = self.check_exit(held, at, id, after, request)?;
         let state = held.access(&self.slot.0).expect("original Cell");
         state.cell.as_mut().expect("live Cell").admission = match result {
             MaintenanceResult::Opened => Admission::Open,
@@ -327,7 +329,7 @@ impl CellRef {
                 round: id,
                 after,
                 result,
-                taken_over: maintenance.successor.is_none(),
+                taken_over,
             },
         );
         Ok(())
@@ -340,8 +342,8 @@ impl CellRef {
         id: MaintenanceId,
         after: Option<AccessId>,
         request: MaintenanceRequestId,
-    ) -> Result<Maintenance, Error> {
-        request.check_active(held, at, self.id, id)?;
+    ) -> Result<bool, Error> {
+        let taken_over = request.check_active(held, at, self.id, id)?;
         let state = self.maintained(held, at, id)?;
         let Admission::Maintaining(maintenance) = state.cell.as_ref().expect("live Cell").admission
         else {
@@ -359,7 +361,7 @@ impl CellRef {
         {
             return Err(Error::Access);
         }
-        Ok(maintenance)
+        Ok(taken_over)
     }
 
     pub(super) fn check_conversion(

@@ -1124,9 +1124,10 @@ pub use conversion::ConversionSource;
 pub use disposition::CellReturn;
 #[cfg(any(limen_cooperative, test))]
 pub use maintenance::{
-    MaintenanceAccess, MaintenanceCopy, MaintenanceId, MaintenanceMode, MaintenanceOutcome,
-    MaintenancePhase, MaintenanceReceipt, MaintenanceReceiver, MaintenanceRequest,
-    MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult, MaintenanceSlice,
+    MaintenanceAccess, MaintenanceControl, MaintenanceControlRef, MaintenanceCopy, MaintenanceId,
+    MaintenanceMode, MaintenanceOutcome, MaintenancePhase, MaintenanceReceipt, MaintenanceReceiver,
+    MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
+    MaintenanceSlice, PreparedInitialMaintenance,
 };
 
 #[cfg(limen_cooperative)]
