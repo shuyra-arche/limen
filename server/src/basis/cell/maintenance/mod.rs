@@ -1,6 +1,10 @@
 //! Temporary ordinary admission closure of the exact held physical instance.
 
-use super::{Admission, CellId, CellRef, Error, Generation, Role, State, Storage, TurnAccess};
+use super::{
+    AccessId, Admission, CellId, CellRef, Error, Generation, Role, State, Storage, TurnAccess,
+};
+mod access;
+pub use access::MaintenanceAccess;
 use crate::basis::flat::HeldAt;
 
 /// Never reused within a Cell instance. A later Holding or maintenance
@@ -11,25 +15,32 @@ pub struct MaintenanceId {
     round: Generation,
 }
 
-/// This initial coherent-RAM profile has no maintenance byte exceptions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MaintenanceMode {
+    ReadOnly,
+    ReadWrite,
+}
+
 /// The cursor is actual discovery progress, not the number of live uses.
+/// After identifies the exact last canceled or completed exception.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MaintenancePhase {
     Draining { next: usize },
-    Synchronizing,
-    Quiescent,
+    Synchronizing { after: Option<AccessId> },
+    Quiescent { after: Option<AccessId> },
+    Accessing { access: AccessId },
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct Maintenance {
     pub(super) id: MaintenanceId,
     at: HeldAt,
+    mode: MaintenanceMode,
     pub(super) phase: MaintenancePhase,
 }
 
 fn phase(state: &State) -> MaintenancePhase {
-    let Admission::Maintaining(maintenance) =
-        state.cell.as_ref().expect("original Cell").admission
+    let Admission::Maintaining(maintenance) = state.cell.as_ref().expect("original Cell").admission
     else {
         unreachable!("validated maintenance");
     };
@@ -50,19 +61,33 @@ impl CellRef {
         self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
+        mode: MaintenanceMode,
     ) -> Result<MaintenanceId, Error> {
         self.check_open(held)?;
         let state = held.access(&self.slot.0).expect("original Cell");
+        let accesses = state.accesses.ordinary()?;
+        if accesses.exception.is_some() {
+            return Err(Error::Access);
+        }
+        if mode == MaintenanceMode::ReadWrite
+            && Generation::next(accesses.exception_generation).is_none()
+        {
+            return Err(Error::Exhausted);
+        }
         let record = state.cell.as_mut().expect("live Cell");
         if !matches!(record.storage, Storage::Retained(_)) {
             return Err(Error::Access);
         }
         let round = Generation::next(record.last_maintenance).ok_or(Error::Exhausted)?;
-        let id = MaintenanceId { cell: self.id, round };
+        let id = MaintenanceId {
+            cell: self.id,
+            round,
+        };
         record.last_maintenance = Some(round);
         record.admission = Admission::Maintaining(Maintenance {
             id,
             at,
+            mode,
             phase: MaintenancePhase::Draining { next: 0 },
         });
         Ok(id)
@@ -108,10 +133,8 @@ impl CellRef {
         id: MaintenanceId,
     ) -> Result<MaintenancePhase, Error> {
         let state = self.maintained(held, at, id)?;
-        if matches!(phase(state), MaintenancePhase::Draining { .. })
-            && state.accesses.is_empty()
-        {
-            set_phase(state, MaintenancePhase::Synchronizing);
+        if matches!(phase(state), MaintenancePhase::Draining { .. }) && state.accesses.is_empty() {
+            set_phase(state, MaintenancePhase::Synchronizing { after: None });
         }
         Ok(phase(state))
     }
@@ -128,18 +151,21 @@ impl CellRef {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         id: MaintenanceId,
+        after: Option<AccessId>,
     ) -> Result<MaintenancePhase, Error> {
         let state = self.maintained(held, at, id)?;
         if !state.accesses.is_empty() {
             return Err(Error::Access);
         }
         match phase(state) {
-            MaintenancePhase::Synchronizing => {
-                set_phase(state, MaintenancePhase::Quiescent);
-                Ok(MaintenancePhase::Quiescent)
+            MaintenancePhase::Synchronizing { after: original } if original == after => {
+                set_phase(state, MaintenancePhase::Quiescent { after });
+                Ok(MaintenancePhase::Quiescent { after })
             }
-            MaintenancePhase::Quiescent => Ok(MaintenancePhase::Quiescent),
-            MaintenancePhase::Draining { .. } => Err(Error::Access),
+            MaintenancePhase::Quiescent { after: original } if original == after => {
+                Ok(MaintenancePhase::Quiescent { after })
+            }
+            _ => Err(Error::Access),
         }
     }
 
@@ -150,14 +176,21 @@ impl CellRef {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         id: MaintenanceId,
+        after: Option<AccessId>,
         release: bool,
     ) -> Result<(), Error> {
         let state = self.maintained(held, at, id)?;
-        if phase(state) != MaintenancePhase::Quiescent || !state.accesses.is_empty() {
+        if phase(state) != (MaintenancePhase::Quiescent { after })
+            || !state.accesses.is_empty()
+            || !matches!(state.cell.as_ref().expect("live Cell").storage, Storage::Retained(_))
+        {
             return Err(Error::Access);
         }
-        state.cell.as_mut().expect("live Cell").admission =
-            if release { Admission::Shut } else { Admission::Open };
+        state.cell.as_mut().expect("live Cell").admission = if release {
+            Admission::Shut
+        } else {
+            Admission::Open
+        };
         Ok(())
     }
 }

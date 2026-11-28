@@ -752,7 +752,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     use crate::{
         basis::cell::{
             AccessDiscovery, AccessPreparation, AccessStorage, CellConstruction, CellReturn,
-            CellSlot, Error as CellError, MaintenancePhase, Rights,
+            CellSlot, Error as CellError, MaintenanceAccess, MaintenanceMode, MaintenancePhase, Rights,
         },
         basis::flat::{self, Flat, HoldingStorage, Phase as FlatPhase},
         metal::memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
@@ -923,13 +923,13 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         assert_eq!(second.observe(), Ok(Some(b)));
         assert_eq!(left.release(held, returning, Fast), Err(flat::Error::Gone));
         if maintain {
-            let round = right.begin_maintenance(next, Fast).unwrap();
+            let round = right.begin_maintenance(next, MaintenanceMode::ReadWrite, Fast).unwrap();
             assert_eq!(
                 right.maintenance_phase(next, round, Fast),
                 Ok(MaintenancePhase::Draining { next: 0 })
             );
             assert_eq!(
-                right.begin_maintenance(next, Fast),
+                right.begin_maintenance(next, MaintenanceMode::ReadWrite, Fast),
                 Err(flat::Error::Cell(CellError::Shut))
             );
             assert_eq!(
@@ -945,11 +945,11 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 Err(flat::Error::Cell(CellError::Shut))
             );
             assert_eq!(
-                right.open_maintained(next, round, Fast),
+                right.open_maintained(next, round, None, Fast),
                 Err(flat::Error::Cell(CellError::Access))
             );
             assert_eq!(
-                right.release_maintained(next, round, returning, Fast),
+                right.release_maintained(next, round, None, returning, Fast),
                 Err(flat::Error::Cell(CellError::Access))
             );
             assert_eq!(
@@ -972,51 +972,163 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
             assert_eq!(
                 unsafe { right.advance_maintenance(next, round, Fast) },
-                Ok(MaintenancePhase::Synchronizing)
+                Ok(MaintenancePhase::Synchronizing { after: None })
             );
             assert_eq!(
-                right.open_maintained(next, round, Fast),
+                right.open_maintained(next, round, None, Fast),
                 Err(flat::Error::Cell(CellError::Access))
             );
             assert_eq!(
                 unsafe { right.advance_maintenance(next, round, Fast) },
-                Ok(MaintenancePhase::Quiescent)
+                Ok(MaintenancePhase::Quiescent { after: None })
             );
             assert_eq!(returning.observe(), Ok(None));
-            right.open_maintained(next, round, Fast).unwrap();
-            assert_eq!(right.inspect(PageOffset::new(0)).unwrap().unwrap().held, next);
+            let mut work = MaintenanceAccess::new();
+            let mut other_work = MaintenanceAccess::new();
+            let outside = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(PAGE + 1)).unwrap();
+            assert_eq!(
+                right.prepare_zero(next, round, None, construction, outside, &mut work, Fast),
+                Err(flat::Error::Cell(CellError::Scope))
+            );
+            assert_eq!(work.observe(), None);
+            let canceled = right.prepare_zero(next, round, None, construction, half, &mut work, Fast).unwrap();
+            assert_eq!(work.observe(), Some(canceled));
+            assert_eq!(
+                right.maintenance_phase(next, round, Fast),
+                Ok(MaintenancePhase::Accessing { access: canceled })
+            );
+            assert_eq!(
+                right.prepare_zero(next, round, None, construction, half, &mut other_work, Fast),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            assert_eq!(unsafe { work.clear(canceled) }, Err(CellError::Access));
+            assert_eq!(
+                right.finish_zero(next, round, canceled, &mut work, Fast),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            right.cancel_zero(next, round, canceled, &mut work, Fast).unwrap();
+            assert_eq!(work.observe(), None);
+            assert_eq!(
+                right.maintenance_phase(next, round, Fast),
+                Ok(MaintenancePhase::Synchronizing { after: Some(canceled) })
+            );
+            assert_eq!(
+                right.open_maintained(next, round, Some(canceled), Fast),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            assert_eq!(
+                unsafe { right.advance_maintenance(next, round, Fast) },
+                Ok(MaintenancePhase::Quiescent { after: Some(canceled) })
+            );
+            assert_eq!(
+                right.prepare_zero(next, round, None, construction, half, &mut work, Fast),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            let cleared = right.prepare_zero(
+                next, round, Some(canceled), construction, half, &mut work, Fast,
+            ).unwrap();
+            assert_ne!(cleared, canceled);
+            assert_eq!(
+                right.accept_zero(next, round, canceled, &mut work, Fast),
+                Err(flat::Error::Cell(CellError::Scope))
+            );
+            right.accept_zero(next, round, cleared, &mut work, Fast).unwrap();
+            assert_eq!(
+                right.cancel_zero(next, round, cleared, &mut work, Fast),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            assert_eq!(
+                right.finish_zero(next, round, cleared, &mut work, Fast),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            assert_eq!(
+                unsafe { right.advance_maintenance(next, round, Fast) },
+                Ok(MaintenancePhase::Accessing { access: cleared })
+            );
+            unsafe { work.clear(cleared) }.unwrap();
+            unsafe { work.clear(cleared) }.unwrap();
+            right.finish_zero(next, round, cleared, &mut work, Fast).unwrap();
+            assert_eq!(work.observe(), None);
+            assert_eq!(
+                unsafe { right.advance_maintenance(next, round, Fast) },
+                Ok(MaintenancePhase::Quiescent { after: Some(cleared) })
+            );
+            assert_eq!(
+                right.open_maintained(next, round, Some(canceled), Fast),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            right.open_maintained(next, round, Some(cleared), Fast).unwrap();
+            assert_eq!(
+                right.inspect(PageOffset::new(0)).unwrap().unwrap().held,
+                next
+            );
             assert_eq!(cursor.advance(Fast), Err(CellError::Scope));
-            let read = construction.prepare(published, half, Rights::READ, first, Fast).unwrap();
-            let write = construction.prepare(published, range, Rights::READ_WRITE, second, Fast).unwrap();
+            let read = construction
+                .prepare(published, half, Rights::READ, first, Fast)
+                .unwrap();
+            let write = construction
+                .prepare(published, range, Rights::READ_WRITE, second, Fast)
+                .unwrap();
             assert_ne!(read, c);
             assert_ne!(write, b);
 
-            let final_round = right.begin_maintenance(next, Fast).unwrap();
+            let final_round = right.begin_maintenance(next, MaintenanceMode::ReadOnly, Fast).unwrap();
             assert_ne!(round, final_round);
             assert_eq!(cursor.advance(Fast), Err(CellError::Scope));
             assert_eq!(
-                right.open_maintained(next, round, Fast),
+                right.open_maintained(next, round, None, Fast),
                 Err(flat::Error::Cell(CellError::Scope))
             );
             let mut final_cursor = right.maintenance_accesses(next, final_round, Fast).unwrap();
             assert_eq!(final_cursor.advance(Fast), Ok(AccessDiscovery::More));
             assert_eq!(final_cursor.advance(Fast), Ok(AccessDiscovery::More));
             assert_eq!(final_cursor.advance(Fast), Ok(AccessDiscovery::End));
+            assert_eq!(
+                unsafe { right.advance_maintenance(next, final_round, Fast) },
+                Ok(MaintenancePhase::Synchronizing { after: None })
+            );
+            assert_eq!(
+                unsafe { right.advance_maintenance(next, final_round, Fast) },
+                Ok(MaintenancePhase::Quiescent { after: None })
+            );
+            assert_eq!(
+                right.prepare_zero(next, final_round, None, construction, half, &mut work, Fast),
+                Err(flat::Error::Cell(CellError::Access))
+            );
+            assert_eq!(work.observe(), None);
+            right.open_maintained(next, final_round, None, Fast).unwrap();
+            // The original direct grant must still be live at acceptance,
+            // not just at preparation. Revocation cannot erase the
+            // maintenance receiver or its original pending boundary.
+            let revoked_round = right.begin_maintenance(next, MaintenanceMode::ReadWrite, Fast).unwrap();
+            assert_eq!(unsafe { right.advance_maintenance(next, revoked_round, Fast) },
+                Ok(MaintenancePhase::Synchronizing { after: None }));
+            assert_eq!(unsafe { right.advance_maintenance(next, revoked_round, Fast) },
+                Ok(MaintenancePhase::Quiescent { after: None }));
+            let revoked = right.prepare_zero(
+                next, revoked_round, None, construction, half, &mut work, Fast,
+            ).unwrap();
+            construction.revoke(published).unwrap();
+            assert_eq!(
+                right.accept_zero(next, revoked_round, revoked, &mut work, Fast),
+                Err(flat::Error::Cell(CellError::Pend(PendError::Revoked)))
+            );
+            assert_eq!(work.observe(), Some(revoked));
+            right.cancel_zero(next, revoked_round, revoked, &mut work, Fast).unwrap();
+            assert_eq!(unsafe { right.advance_maintenance(next, revoked_round, Fast) },
+                Ok(MaintenancePhase::Quiescent { after: Some(revoked) }));
             right.begin_delete().unwrap();
             assert_eq!(
                 right.advance_retirement(returning, Fast),
                 Err(flat::Error::Cell(CellError::Shut))
             );
             assert_eq!(
-                unsafe { right.advance_maintenance(next, final_round, Fast) },
-                Ok(MaintenancePhase::Synchronizing)
+                right.open_maintained(next, revoked_round, Some(revoked), Fast),
+                Err(flat::Error::Shut)
             );
-            assert_eq!(
-                unsafe { right.advance_maintenance(next, final_round, Fast) },
-                Ok(MaintenancePhase::Quiescent)
-            );
-            assert_eq!(right.open_maintained(next, final_round, Fast), Err(flat::Error::Shut));
-            right.release_maintained(next, final_round, returning, Fast).unwrap();
+            right
+                .release_maintained(next, revoked_round, Some(revoked), returning, Fast)
+                .unwrap();
             assert_eq!(final_cursor.advance(Fast), Err(CellError::Scope));
         } else {
             right.begin_delete().unwrap();
@@ -1036,12 +1148,19 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         construction.shut(published, Fast).unwrap();
         construction.closed_accesses(published).unwrap()
     };
-    assert_eq!(
-        construction.prepare(published, range, Rights::READ, third, Fast),
-        Err(CellError::Shut)
-    );
-    assert_eq!(construction.initial_range(published), Ok(range));
-    construction.revoke(published).unwrap();
+    if maintain {
+        assert_eq!(
+            construction.prepare(published, range, Rights::READ, third, Fast),
+            Err(CellError::Pend(PendError::Revoked))
+        );
+    } else {
+        assert_eq!(
+            construction.prepare(published, range, Rights::READ, third, Fast),
+            Err(CellError::Shut)
+        );
+        assert_eq!(construction.initial_range(published), Ok(range));
+        construction.revoke(published).unwrap();
+    }
     assert_eq!(
         construction.initial_range(published),
         Err(CellError::Pend(PendError::Revoked))

@@ -59,6 +59,8 @@ enum Role {
 enum Storage {
     Exclusive(MappedRange<'static>),
     Retained(RetainedRange<'static>),
+    #[cfg(any(limen_cooperative, test))]
+    Maintaining(AccessId),
 }
 
 /// Identifies one registered use in an exact Cell instance, not a permit
@@ -89,6 +91,8 @@ impl Rights {
 enum AccessOwner {
     Table(TableId),
     Preparation(&'static AccessPreparation),
+    #[cfg(any(limen_cooperative, test))]
+    Maintenance(MaintenanceId),
     #[cfg(limen_cooperative)]
     Mapping(super::nest::MappingId),
 }
@@ -98,6 +102,8 @@ impl PartialEq for AccessOwner {
         match (*self, *other) {
             (Self::Table(left), Self::Table(right)) => left == right,
             (Self::Preparation(left), Self::Preparation(right)) => ptr::eq(left, right),
+            #[cfg(any(limen_cooperative, test))]
+            (Self::Maintenance(left), Self::Maintenance(right)) => left == right,
             #[cfg(limen_cooperative)]
             (Self::Mapping(left), Self::Mapping(right)) => left == right,
             _ => false,
@@ -115,6 +121,8 @@ impl fmt::Debug for AccessOwner {
                 .debug_tuple("Preparation")
                 .field(&ptr::from_ref(receiver))
                 .finish(),
+            #[cfg(any(limen_cooperative, test))]
+            Self::Maintenance(id) => formatter.debug_tuple("Maintenance").field(&id).finish(),
             #[cfg(limen_cooperative)]
             Self::Mapping(id) => formatter.debug_tuple("Mapping").field(&id).finish(),
         }
@@ -228,6 +236,12 @@ struct OrdinaryAccesses {
     scope: usize,
     entries: GenerationTable<'static, usize, AccessRecord>,
     active: usize,
+    // The exclusive maintenance exception is prepaid independently of
+    // ordinary access capacity, including a completely full ordinary store.
+    #[cfg(any(limen_cooperative, test))]
+    exception: Option<AccessRecord>,
+    #[cfg(any(limen_cooperative, test))]
+    exception_generation: Option<Generation>,
 }
 
 impl OrdinaryAccesses {
@@ -237,6 +251,10 @@ impl OrdinaryAccesses {
         if CAPACITY == 0 {
             return Err(Error::Capacity);
         }
+        #[cfg(any(limen_cooperative, test))]
+        if Slot::new(CAPACITY).is_none() {
+            return Err(Error::Capacity);
+        }
         let scope = core::ptr::from_ref(storage).addr();
         let entries =
             GenerationTable::new(scope, &mut storage.entries).map_err(|_| Error::Capacity)?;
@@ -244,6 +262,10 @@ impl OrdinaryAccesses {
             scope,
             entries,
             active: 0,
+            #[cfg(any(limen_cooperative, test))]
+            exception: None,
+            #[cfg(any(limen_cooperative, test))]
+            exception_generation: None,
         })
     }
 
@@ -311,7 +333,13 @@ impl AccessStore {
     fn is_empty(&self) -> bool {
         match self {
             Self::Table(record) => record.is_none(),
-            Self::Ordinary(store) => store.active == 0,
+            Self::Ordinary(store) => {
+                #[cfg(any(limen_cooperative, test))]
+                if store.exception.is_some() {
+                    return false;
+                }
+                store.active == 0
+            }
         }
     }
 
@@ -1068,9 +1096,9 @@ mod disposition;
 mod maintenance;
 pub use closing::{AccessCursor, AccessDiscovery};
 #[cfg(any(limen_cooperative, test))]
-pub use maintenance::{MaintenanceId, MaintenancePhase};
-#[cfg(any(limen_cooperative, test))]
 pub use disposition::CellReturn;
+#[cfg(any(limen_cooperative, test))]
+pub use maintenance::{MaintenanceId, MaintenanceMode, MaintenancePhase, MaintenanceAccess};
 
 #[cfg(limen_cooperative)]
 mod mapping;

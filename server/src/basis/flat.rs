@@ -2,11 +2,11 @@
 
 use core::{cmp::Ordering, ptr};
 
-use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize, PhysicalRange};
+use limen_treaty::model::{ByteRange, PageCount, PageOffset, PageRange, PageSize, PhysicalRange};
 
 use super::cell::{
-    self, AccessCursor, Cell, CellConstruction, CellId, CellRef, CellReturn,
-    MaintenanceId, MaintenancePhase,
+    self, AccessCursor, AccessId, Cell, CellConstruction, CellId, CellRef, CellReturn,
+    MaintenanceAccess, MaintenanceId, MaintenanceMode, MaintenancePhase,
 };
 use crate::metal::{
     identity::treaty::{Entry, GenerationTable, Key, ReserveError},
@@ -393,11 +393,14 @@ impl Flat {
     pub fn begin_maintenance(
         &self,
         expected: HeldAt,
+        maintenance: MaintenanceMode,
         mode: TurnMode,
     ) -> Result<MaintenanceId, Error> {
         self.with_holding(expected, mode, |held, cell| {
-            held.access(&self.state).expect("original Flat").check_open()?;
-            Ok(cell.begin_maintenance(held, expected)?)
+            held.access(&self.state)
+                .expect("original Flat")
+                .check_open()?;
+            Ok(cell.begin_maintenance(held, expected, maintenance)?)
         })
     }
 
@@ -448,14 +451,103 @@ impl Flat {
             if matches!(phase, MaintenancePhase::Draining { .. }) {
                 return Ok((cell.advance_drain(held, expected, id)?, false));
             }
-            Ok((phase, phase == MaintenancePhase::Synchronizing))
+            Ok((phase, matches!(phase, MaintenancePhase::Synchronizing { .. })))
         })?;
         if !synchronize {
             return Ok(phase);
         }
+        let MaintenancePhase::Synchronizing { after } = phase else {
+            unreachable!("original visibility boundary");
+        };
         synchronize_coherent();
         self.with_holding(expected, mode, |held, cell| {
-            Ok(unsafe { cell.finish_synchronization(held, expected, id) }?)
+            Ok(unsafe { cell.finish_synchronization(held, expected, id, after) }?)
+        })
+    }
+
+    fn with_maintenance_authority<R>(
+        &self,
+        expected: HeldAt,
+        authority: &CellConstruction,
+        mode: TurnMode,
+        apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let cell = self.reference(expected)?;
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.state).expect("original Flat");
+        cell.slot().plan(&mut plan);
+        authority.plan_disposition(&mut plan);
+        plan.acquire(mode, |held| {
+            let state = held.access(&self.state).expect("original Flat");
+            state.check_open()?;
+            if state.original(expected)?.cell.id() != cell.id() {
+                return Err(Error::Scope);
+            }
+            apply(held, cell)
+        })?
+    }
+
+    /// Prepare one bounded zero operation under the real current direct
+    /// byte grant. It consumes the old stable boundary and reserves the
+    /// original exception slot, without exposing any storage.
+    pub fn prepare_zero(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        after: Option<AccessId>,
+        authority: &'static CellConstruction,
+        range: ByteRange,
+        receiver: &mut MaintenanceAccess,
+        mode: TurnMode,
+    ) -> Result<AccessId, Error> {
+        self.with_maintenance_authority(expected, authority, mode, |held, cell| {
+            Ok(cell.prepare_zero(held, expected, id, after, authority, range, receiver)?)
+        })
+    }
+
+    /// Accept the exact prepared zero only while the original direct
+    /// byte grant is still live. The receiver retains the actual mapping.
+    pub fn accept_zero(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        access: AccessId,
+        receiver: &mut MaintenanceAccess,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let authority = receiver.authority(access)?;
+        self.with_maintenance_authority(expected, authority, mode, |held, cell| {
+            Ok(cell.accept_zero(held, expected, id, access, receiver)?)
+        })
+    }
+
+    pub fn cancel_zero(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        access: AccessId,
+        receiver: &mut MaintenanceAccess,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        self.with_holding(expected, mode, |held, cell| {
+            Ok(cell.settle_zero(held, expected, id, access, receiver, true)?)
+        })
+    }
+
+    /// Finish the original completed operation even when its grant or
+    /// Flat ordinary admission has closed. The next synchronization
+    /// must match this exact AccessId.
+    pub fn finish_zero(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        access: AccessId,
+        receiver: &mut MaintenanceAccess,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        self.with_holding(expected, mode, |held, cell| {
+            Ok(cell.settle_zero(held, expected, id, access, receiver, false)?)
         })
     }
 
@@ -465,11 +557,14 @@ impl Flat {
         &self,
         expected: HeldAt,
         id: MaintenanceId,
+        after: Option<AccessId>,
         mode: TurnMode,
     ) -> Result<(), Error> {
         self.with_holding(expected, mode, |held, cell| {
-            held.access(&self.state).expect("original Flat").check_open()?;
-            Ok(cell.finish_maintenance(held, expected, id, false)?)
+            held.access(&self.state)
+                .expect("original Flat")
+                .check_open()?;
+            Ok(cell.finish_maintenance(held, expected, id, after, false)?)
         })
     }
 
@@ -480,6 +575,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         id: MaintenanceId,
+        after: Option<AccessId>,
         receiver: &'static CellReturn,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -495,7 +591,7 @@ impl Flat {
             if state.phase == Phase::Retired || state.original(expected)?.cell.id() != cell.id() {
                 return Err(Error::Scope);
             }
-            cell.finish_maintenance(held, expected, id, true)?;
+            cell.finish_maintenance(held, expected, id, after, true)?;
             let state = held.access(&self.state).expect("original Flat");
             let disposition = state.remove(expected);
             receiver.receive(held, disposition);

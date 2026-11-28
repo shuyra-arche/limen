@@ -6,7 +6,7 @@ use kernel::{
     basis::{
         cell::{
             self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
-            CellConstruction, CellId, CellReturn, CellSlot, MaintenancePhase, Rights,
+            CellConstruction, CellId, CellReturn, CellSlot, MaintenanceAccess, MaintenanceMode, MaintenancePhase, Rights,
         },
         flat::{self, Flat, HeldAt, HoldingStorage, Phase as FlatPhase},
         nest::{self, LocalNest, MappingId, MappingPhase, MappingProgress},
@@ -629,6 +629,8 @@ pub(super) unsafe fn check(
             cell,
             [left, right],
             address,
+            &load,
+            &store,
         )
     };
     assert_eq!(allowance.balance(), Ok(balance));
@@ -652,6 +654,8 @@ unsafe fn check_cell_closure(
     previous: CellId,
     tables: [Table; 2],
     address: u64,
+    load: &impl Fn(u64) -> u64,
+    store: &impl Fn(u64, u64),
 ) {
     const PAGE: u64 = 4096;
     let balance = allowance.balance().unwrap();
@@ -676,7 +680,7 @@ unsafe fn check_cell_closure(
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let read = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast)
+        .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
         .unwrap();
     let write = DATA_CONSTRUCTION
         .prepare(cell, bytes, Rights::READ_WRITE, &SECOND_ACCESS, Fast)
@@ -699,6 +703,26 @@ unsafe fn check_cell_closure(
         unsafe { owner.advance_mapping(mapping, Fast) },
         Ok(MappingProgress::Active)
     );
+    // Populate real bytes through the admitted hardware translation.
+    // Narrow it before the independent Flat transfer and drain scenario.
+    store(address, 0x5678);
+    store(address + 8, 0x1234);
+    store(address + PAGE, 0xabcd);
+    let revision = owner.observe_mapping(mapping).unwrap().revision;
+    owner.begin_protect(mapping, revision, Rights::READ, None, Fast).unwrap();
+    for _ in 0..3 {
+        assert_eq!(
+            unsafe { owner.advance_mapping(mapping, Fast) },
+            Ok(MappingProgress::Pending)
+        );
+    }
+    assert_eq!(
+        unsafe { owner.advance_mapping(mapping, Fast) },
+        Ok(MappingProgress::Active)
+    );
+    assert_eq!(load(address), 0x5678);
+    assert_eq!(load(address + 8), 0x1234);
+    assert_eq!(load(address + PAGE), 0xabcd);
     let original = owner.observe_mapping(mapping).unwrap();
     let granule = PageSize::new(PAGE).unwrap();
     let left = Flat::new(PageCount::new(1 << 32), granule, unsafe {
@@ -774,9 +798,8 @@ unsafe fn check_cell_closure(
 
     // A maintenance round keeps this Holding and original physical
     // source, but retires both its accepted and unaccepted uses.
-    let (mapping, read, write) = unsafe {
-        check_maintenance(owner, &left, back, cell, bytes, mapping, write, tables)
-    };
+    let (mapping, read, write) =
+        unsafe { check_maintenance(owner, &left, back, cell, bytes, mapping, write, tables, load) };
     let original = owner.observe_mapping(mapping).unwrap();
     assert_eq!(
         owner.begin_protect(
@@ -917,12 +940,13 @@ unsafe fn check_maintenance(
     mapping: MappingId,
     write: AccessId,
     tables: [Table; 2],
+    load: &impl Fn(u64) -> u64,
 ) -> (MappingId, AccessId, AccessId) {
     let original = owner.observe_mapping(mapping).unwrap();
     let address = original.range.start();
     let last = address.get() + 4096;
     let before = flat.inspect(held.start).unwrap().unwrap();
-    let round = flat.begin_maintenance(held, Fast).unwrap();
+    let round = flat.begin_maintenance(held, MaintenanceMode::ReadWrite, Fast).unwrap();
     assert_eq!(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
         Err(cell::Error::Shut)
@@ -940,7 +964,7 @@ unsafe fn check_maintenance(
     assert_eq!(owner.observe_mapping(mapping), Ok(original));
     assert_eq!(SECOND_ACCESS.observe(), Ok(Some(write)));
     assert_eq!(
-        flat.open_maintained(held, round, Fast),
+        flat.open_maintained(held, round, None, Fast),
         Err(flat::Error::Cell(cell::Error::Access))
     );
 
@@ -950,10 +974,15 @@ unsafe fn check_maintenance(
     let mut handed = false;
     for work in [&mut cursor, &mut resumed] {
         match work.advance(Fast).unwrap() {
-            AccessDiscovery::Mapping { mapping: found, access } => {
+            AccessDiscovery::Mapping {
+                mapping: found,
+                access,
+            } => {
                 assert_eq!(found, mapping);
                 assert_eq!(access, original.access);
-                owner.accept_closed_access(work, found, access, Fast).unwrap();
+                owner
+                    .accept_closed_access(work, found, access, Fast)
+                    .unwrap();
                 handed = true;
             }
             AccessDiscovery::More => {}
@@ -963,50 +992,112 @@ unsafe fn check_maintenance(
     assert!(handed);
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(SECOND_ACCESS.observe(), Ok(None));
-    assert_eq!(owner.observe_mapping(mapping).unwrap().phase, MappingPhase::Removing);
+    assert_eq!(
+        owner.observe_mapping(mapping).unwrap().phase,
+        MappingPhase::Removing
+    );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
         Ok(MaintenancePhase::Draining { next: 2 })
     );
-    assert_eq!(unsafe { owner.advance_mapping(mapping, Fast) }, Ok(MappingProgress::Pending));
+    assert_eq!(
+        unsafe { owner.advance_mapping(mapping, Fast) },
+        Ok(MappingProgress::Pending)
+    );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
         Ok(MaintenancePhase::Draining { next: 2 })
     );
-    assert_eq!(unsafe { owner.advance_mapping(mapping, Fast) }, Ok(MappingProgress::Removed));
+    assert_eq!(
+        unsafe { owner.advance_mapping(mapping, Fast) },
+        Ok(MappingProgress::Removed)
+    );
     assert_eq!(owner.observe_mapping(mapping), Err(nest::Error::Gone));
     assert_eq!(unsafe { descriptor(tables[0], address.get()) }, 0);
     assert_eq!(unsafe { descriptor(tables[1], last) }, 0);
 
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Synchronizing)
+        Ok(MaintenancePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        flat.open_maintained(held, round, Fast),
+        flat.open_maintained(held, round, None, Fast),
         Err(flat::Error::Cell(cell::Error::Access))
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
-        Ok(MaintenancePhase::Quiescent)
+        Ok(MaintenancePhase::Quiescent { after: None })
     );
     assert_eq!(flat.inspect(held.start), Ok(Some(before)));
-    flat.open_maintained(held, round, Fast).unwrap();
+    let mut work = MaintenanceAccess::new();
+    assert_eq!(
+        flat.prepare_zero(held, round, None, &DATA_CONSTRUCTION, bytes, &mut work, Fast),
+        Err(flat::Error::Cell(cell::Error::Scope))
+    );
+    assert_eq!(work.observe(), None);
+    let zero = ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap();
+    let access = flat.prepare_zero(
+        held, round, None, &DATA_CONSTRUCTION, zero, &mut work, Fast,
+    ).unwrap();
+    assert_eq!(work.observe(), Some(access));
+    assert_eq!(
+        flat.open_maintained(held, round, None, Fast),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
+    // No ordinary Mapping may be created from the reserved exception.
+    assert_eq!(
+        DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
+        Err(cell::Error::Shut)
+    );
+    flat.accept_zero(held, round, access, &mut work, Fast).unwrap();
+    unsafe { work.clear(access) }.unwrap();
+    flat.finish_zero(held, round, access, &mut work, Fast).unwrap();
+    assert_eq!(work.observe(), None);
+    assert_eq!(
+        flat.maintenance_phase(held, round, Fast),
+        Ok(MaintenancePhase::Synchronizing { after: Some(access) })
+    );
+    assert_eq!(
+        flat.open_maintained(held, round, Some(access), Fast),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
+    assert_eq!(
+        unsafe { flat.advance_maintenance(held, round, Fast) },
+        Ok(MaintenancePhase::Quiescent { after: Some(access) })
+    );
+    assert_eq!(
+        flat.open_maintained(held, round, None, Fast),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
+    flat.open_maintained(held, round, Some(access), Fast).unwrap();
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
     assert_eq!(resumed.advance(Fast), Err(cell::Error::Scope));
-    let read = DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast).unwrap();
-    let next_write = DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ_WRITE, &SECOND_ACCESS, Fast).unwrap();
+    let read = DATA_CONSTRUCTION
+        .prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast)
+        .unwrap();
+    let next_write = DATA_CONSTRUCTION
+        .prepare(cell, bytes, Rights::READ_WRITE, &SECOND_ACCESS, Fast)
+        .unwrap();
     assert_ne!(read, original.access);
     assert_ne!(next_write, write);
     // Same physical instance, same logical Holding, different Mapping
     // and Access identities; no new allocator material was needed.
     let next = unsafe { owner.map(original.span, address, &FIRST_ACCESS, read, Fast) }.unwrap();
     assert_ne!(next, mapping);
-    assert_eq!(unsafe { owner.advance_mapping(next, Fast) }, Ok(MappingProgress::Pending));
-    assert_eq!(unsafe { owner.advance_mapping(next, Fast) }, Ok(MappingProgress::Active));
+    assert_eq!(
+        unsafe { owner.advance_mapping(next, Fast) },
+        Ok(MappingProgress::Pending)
+    );
+    assert_eq!(
+        unsafe { owner.advance_mapping(next, Fast) },
+        Ok(MappingProgress::Active)
+    );
     assert_eq!(flat.inspect(held.start), Ok(Some(before)));
+    assert_eq!(load(address.get()), 0);
+    assert_eq!(load(address.get() + 8), 0x1234);
+    assert_eq!(load(last), 0xabcd);
     kernel::metal::platform::boot::treaty::write(
-        "PASS cell-maintenance drain=1 sync=1 reopen=1 retained-holding=1 stale-round=1\n",
+        "PASS cell-maintenance drain=1 sync=1 reopen=1 retained-holding=1 stale-round=1 zero=1 bounded=1 after=1\n",
     );
     (next, read, next_write)
 }

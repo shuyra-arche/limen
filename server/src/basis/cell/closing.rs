@@ -1,11 +1,11 @@
 //! Bounded discovery of original uses under a closed ordinary admission gate.
 
+#[cfg(any(limen_cooperative, test))]
+use super::maintenance::{MaintenanceId, MaintenancePhase};
 use super::{
     AccessId, AccessOwner, AccessPhase, AccessPreparation, Admission, CellConstruction, CellId,
     CellSlot, Error, Role, State, TurnMode,
 };
-#[cfg(any(limen_cooperative, test))]
-use super::maintenance::{MaintenanceId, MaintenancePhase};
 
 /// A single original position is examined per discovery step. End means
 /// the pass has handed off or cancelled its remaining uses, not that
@@ -34,7 +34,9 @@ enum Position {
 
 #[derive(Clone, Copy)]
 enum Gate {
-    Shut { next: usize },
+    Shut {
+        next: usize,
+    },
     #[cfg(any(limen_cooperative, test))]
     Maintenance(MaintenanceId),
 }
@@ -62,7 +64,11 @@ impl CellConstruction {
 
 impl AccessCursor {
     pub(super) fn new(cell: CellId, slot: &'static CellSlot) -> Result<Self, Error> {
-        let cursor = Self { cell, slot, gate: Gate::Shut { next: 0 } };
+        let cursor = Self {
+            cell,
+            slot,
+            gate: Gate::Shut { next: 0 },
+        };
         slot.0.acquire(|state| cursor.next(state).map(|_| ()))??;
         Ok(cursor)
     }

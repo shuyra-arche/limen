@@ -3,6 +3,8 @@
 use core::{marker::PhantomData, mem::MaybeUninit, ptr::NonNull, slice};
 
 use limen_treaty::model::{ByteLength, PhysicalRange};
+#[cfg(any(limen_cooperative, test))]
+use limen_treaty::model::ByteRange;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -47,6 +49,20 @@ impl<'a> RetainedRange<'a> {
             return None;
         }
         NonNull::new(pointer.cast())
+    }
+
+    /// Zero the already admitted bounded extent of this original RAM.
+    /// No exclusive reference escapes the actual retained owner.
+    ///
+    /// # Safety
+    /// All conflicting access to the original retained storage must be
+    /// excluded. The caller has checked the complete byte extent.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) unsafe fn clear_range(&mut self, range: ByteRange) {
+        let start = usize::try_from(range.start().get()).expect("admitted start");
+        let length = range.length().as_usize().expect("admitted length");
+        assert!(start.checked_add(length).is_some_and(|end| end <= self.bytes.len()));
+        unsafe { self.bytes.as_ptr().cast::<u8>().add(start).write_bytes(0, length) };
     }
 
     /// Recover exclusive access through the original pointer and mapping.
