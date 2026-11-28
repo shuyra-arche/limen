@@ -330,7 +330,8 @@ fn service(execution: &Execution, owner: &Fund<'_>, sign: &Sign<'_, 2>) -> Deadl
     let limit = clock.sample().unwrap().count() + clock.frequency().get();
     loop {
         match execution.service_funded_deadlines(owner, sign, NonZeroUsize::MIN) {
-            Ok(DeadlineProgress::Recheck) | Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
+            Ok(DeadlineProgress::Recheck)
+            | Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
                 assert!(
                     clock.sample().unwrap().count() < limit,
                     "original comparison did not settle"

@@ -1,7 +1,10 @@
 //! A native absolute comparator with its original stop reception path.
 
 use super::{AbsoluteTimer, ReminderProgress, TimerReceipt};
-use crate::metal::{chrono::treaty::{Clock, Deadline}, processor::treaty::Interrupt};
+use crate::metal::{
+    chrono::treaty::{Clock, Deadline},
+    processor::treaty::Interrupt,
+};
 
 /// The original absolute comparison and actual native reception belong to
 /// the same local source. AbsoluteTimer's sealing restricts implementations
