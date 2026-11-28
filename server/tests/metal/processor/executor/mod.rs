@@ -25,7 +25,10 @@ fn material<const N: usize>() -> &'static Executor {
 
 pub(crate) fn supply<const N: usize>() {
     LOCAL.with(|local| {
-        assert!(local.get().is_none(), "test supply must precede local admission");
+        assert!(
+            local.get().is_none(),
+            "test supply must precede local admission"
+        );
         assert!(local.set(material::<N>()).is_ok());
     });
 }
