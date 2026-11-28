@@ -11,6 +11,9 @@ use super::super::{
 };
 use super::{Allocation, AllocationId, Allocator, AllowanceId, Error, Retired};
 
+/// The maximum number of output parts in a split or input parts in a merge.
+pub const MAX_CONVERSION_PARTS: usize = 32;
+
 /// An exact observation made from the original linear Allocation. It lets
 /// the consumer plan the actual locks without taking the original material.
 #[derive(Clone, Copy)]
@@ -43,41 +46,86 @@ impl ConversionInput {
     /// Call before acquiring the joint Turn and revalidate the current inputs
     /// in `Conversion::preflight` before consuming their retirement proofs.
     pub fn plan_split(self, boundary: PhysicalAddress) -> Result<Conversion<1, 2>, Error> {
-        let outputs = split_ranges(self.source, self, boundary)?;
-        Conversion::discover(self.source, [self], outputs)
+        self.plan_split_many(&[boundary])
     }
 
     /// Locate the actual source for two consecutive input ranges. The final
     /// preflight checks the independently tracked funding of both originals.
     pub fn plan_merge(self, right: Self) -> Result<Conversion<2, 1>, Error> {
-        let outputs = merge_ranges(self, right)?;
-        Conversion::discover(self.source, [self, right], outputs)
+        Self::plan_merge_many([self, right])
+    }
+
+    /// Plan an exact split at strictly increasing interior source-granule
+    /// boundaries. The output count is one more than the number of cuts.
+    pub fn plan_split_many<const OUTPUTS: usize>(
+        self,
+        boundaries: &[PhysicalAddress],
+    ) -> Result<Conversion<1, OUTPUTS>, Error> {
+        let outputs = split_ranges(self.source, self, boundaries)?;
+        Conversion::discover(self.source, [self], outputs)
+    }
+
+    /// Plan a merge of strictly ordered, contiguous originals in one Region.
+    /// Joint preflight checks the live original allowances and Return records.
+    pub fn plan_merge_many<const INPUTS: usize>(
+        inputs: [Self; INPUTS],
+    ) -> Result<Conversion<INPUTS, 1>, Error> {
+        let outputs = merge_ranges(&inputs)?;
+        Conversion::discover(inputs[0].source, inputs, outputs)
     }
 }
 
-fn split_ranges(
-    source: &Allocator,
-    input: ConversionInput,
-    boundary: PhysicalAddress,
-) -> Result<[PhysicalRange; 2], Error> {
-    if !boundary.is_aligned(source.config.granule_alignment()) {
+fn check_part_count(count: usize) -> Result<(), Error> {
+    if count > MAX_CONVERSION_PARTS {
+        return Err(Error::Capacity);
+    }
+    if count < 2 {
         return Err(Error::Layout);
     }
-    let (left, right) = input.physical.split(boundary).ok_or(Error::Layout)?;
-    Ok([left, right])
+    Ok(())
 }
 
-fn merge_ranges(
-    left: ConversionInput,
-    right: ConversionInput,
-) -> Result<[PhysicalRange; 1], Error> {
-    if left.physical.end() != right.physical.start() || left.id.region() != right.id.region() {
-        return Err(Error::Range);
+fn split_ranges<const OUTPUTS: usize>(
+    source: &Allocator,
+    input: ConversionInput,
+    boundaries: &[PhysicalAddress],
+) -> Result<[PhysicalRange; OUTPUTS], Error> {
+    check_part_count(OUTPUTS)?;
+    if boundaries.len() != OUTPUTS - 1 {
+        return Err(Error::Layout);
     }
-    Ok([left
-        .physical
-        .merge(right.physical)
-        .expect("consecutive allocation ranges")])
+    let alignment = source.config.granule_alignment();
+    let mut remaining = input.physical;
+    let mut outputs = [input.physical; OUTPUTS];
+    for (output, &boundary) in outputs.iter_mut().zip(boundaries) {
+        if !boundary.is_aligned(alignment) {
+            return Err(Error::Layout);
+        }
+        let (first, rest) = remaining.split(boundary).ok_or(Error::Layout)?;
+        *output = first;
+        remaining = rest;
+    }
+    outputs[OUTPUTS - 1] = remaining;
+    Ok(outputs)
+}
+
+fn merge_ranges<const INPUTS: usize>(
+    inputs: &[ConversionInput; INPUTS],
+) -> Result<[PhysicalRange; 1], Error> {
+    check_part_count(INPUTS)?;
+    for (left, right) in inputs.iter().zip(inputs.iter().skip(1)) {
+        if left.id == right.id
+            || left.id.region() != right.id.region()
+            || left.physical.end() != right.physical.start()
+        {
+            return Err(Error::Range);
+        }
+    }
+    Ok([PhysicalRange::new(
+        inputs[0].physical.start(),
+        inputs[INPUTS - 1].physical.end(),
+    )
+    .expect("ordered consecutive allocation ranges")])
 }
 
 /// The actual Allocator members of a proposed physical conversion. The
@@ -246,7 +294,7 @@ impl Allocator {
         mode: TurnMode,
     ) -> Result<(), (Retired, Error)> {
         let snapshot = input.0.conversion_input();
-        let outputs = match split_ranges(self, snapshot, boundary) {
+        let outputs = match split_ranges(self, snapshot, &[boundary]) {
             Ok(outputs) => outputs,
             Err(error) => return Err((input, error)),
         };
@@ -271,7 +319,7 @@ impl Allocator {
         mode: TurnMode,
     ) -> Result<(), (Retired, Retired, Error)> {
         let snapshots = [left.0.conversion_input(), right.0.conversion_input()];
-        let outputs = match merge_ranges(snapshots[0], snapshots[1]) {
+        let outputs = match merge_ranges(&snapshots) {
             Ok(outputs) => outputs,
             Err(error) => return Err((left, right, error)),
         };

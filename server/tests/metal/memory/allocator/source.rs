@@ -3,9 +3,10 @@ use crate::{
     metal::{
         memory::access::treaty::ram::MappedRange,
         memory::allocator::treaty::{
-            Allocation, Allocator, Allowance, BudgetObservation, BudgetProgress, Config, Error,
-            Initial, LookupObservation, Pending, RamPurpose::Metadata, RegionDescription,
-            RegionOrigin, Request, Retired, ReturnReceipt, Search,
+            Allocation, Allocator, Allowance, BudgetObservation, BudgetProgress, Config,
+            ConversionInput, Error, Initial, LookupObservation, MAX_CONVERSION_PARTS, Pending,
+            RamPurpose::Metadata, RegionDescription, RegionOrigin, Request, Retired, ReturnReceipt,
+            Search,
         },
         sync::treaty::{
             TurnAcquireError, TurnLock,
@@ -2137,6 +2138,129 @@ fn split_commit_joins_the_actual_consumer_and_source_turns() {
         receipt.acknowledge().unwrap();
     }
     assert_eq!(allowance.balance().unwrap().occupied().get(), 0);
+}
+
+#[test]
+fn three_way_conversion_keeps_exact_ranges_and_original_funding() {
+    let mut initial = None;
+    let (source, allowance) = source(&mut initial, 3 * PAGE);
+    let original = initial.unwrap();
+    let id = original.id();
+    let snapshot = original.conversion_input();
+    let cuts = [pages(0, 1).end(), pages(1, 2).end()];
+    assert!(matches!(
+        snapshot.plan_split_many::<3>(&[cuts[1], cuts[0]]),
+        Err(Error::Layout)
+    ));
+    assert!(matches!(
+        snapshot.plan_split_many::<3>(&[cuts[0], cuts[0]]),
+        Err(Error::Layout)
+    ));
+    assert!(matches!(
+        snapshot.plan_split_many::<3>(&[cuts[0].retreat(ByteLength::new(1)).unwrap(), cuts[1]]),
+        Err(Error::Layout)
+    ));
+    assert!(matches!(
+        snapshot.plan_split_many::<3>(&cuts[..1]),
+        Err(Error::Layout)
+    ));
+    assert!(matches!(
+        snapshot.plan_split_many::<{ MAX_CONVERSION_PARTS + 1 }>(&cuts),
+        Err(Error::Capacity)
+    ));
+
+    let split = snapshot.plan_split_many::<3>(&cuts).unwrap();
+    let ranges = [pages(0, 1), pages(1, 2), pages(2, 3)];
+    assert_eq!(split.outputs(), ranges);
+    let before = allowance.balance().unwrap();
+    let precise = TurnLock::new(Some(original));
+    let parts = TurnLock::new([const { None }; 3]);
+    let mut workspace = TurnWorkspace::<4>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&precise).unwrap();
+    plan.insert(&parts).unwrap();
+    split.plan(&mut plan).unwrap();
+    plan.acquire(Fast, |held| {
+        let input = held
+            .access(&precise)
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .conversion_input();
+        let checked = split.preflight(held, [input]).unwrap();
+        let original = held.access(&precise).unwrap().take().unwrap();
+        // No original or output was mapped by this source fixture.
+        let outputs = unsafe { checked.commit(held, [original.retire()]) };
+        assert_eq!(outputs.each_ref().map(Allocation::physical), ranges);
+        assert!(outputs.iter().all(|part| part.id() != id));
+        *held.access(&parts).unwrap() = outputs.map(Some);
+    })
+    .unwrap();
+    assert_eq!(allowance.balance(), Ok(before));
+    assert!(matches!(
+        snapshot.plan_split_many::<3>(&cuts),
+        Err(Error::Stale)
+    ));
+
+    let inputs = parts
+        .acquire(|parts| {
+            parts
+                .each_ref()
+                .map(|part| part.as_ref().unwrap().conversion_input())
+        })
+        .unwrap();
+    assert!(matches!(
+        ConversionInput::plan_merge_many([inputs[1], inputs[0], inputs[2]]),
+        Err(Error::Range)
+    ));
+    assert!(matches!(
+        ConversionInput::plan_merge_many([inputs[0], inputs[0], inputs[2]]),
+        Err(Error::Range)
+    ));
+    assert!(matches!(
+        ConversionInput::plan_merge_many([inputs[0], inputs[2]]),
+        Err(Error::Range)
+    ));
+    assert!(matches!(
+        ConversionInput::plan_merge_many([inputs[0]; MAX_CONVERSION_PARTS + 1]),
+        Err(Error::Capacity)
+    ));
+    let merge = ConversionInput::plan_merge_many(inputs).unwrap();
+    assert_eq!(merge.outputs(), [pages(0, 3)]);
+    let mut workspace = TurnWorkspace::<4>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&precise).unwrap();
+    plan.insert(&parts).unwrap();
+    merge.plan(&mut plan).unwrap();
+    plan.acquire(Slow, |held| {
+        let inputs = held
+            .access(&parts)
+            .unwrap()
+            .each_ref()
+            .map(|part| part.as_ref().unwrap().conversion_input());
+        let checked = merge.preflight(held, inputs).unwrap();
+        let originals = held
+            .access(&parts)
+            .unwrap()
+            .each_mut()
+            .map(|part| unsafe { part.take().unwrap().retire() });
+        let [merged] = unsafe { checked.commit(held, originals) };
+        *held.access(&precise).unwrap() = Some(merged);
+    })
+    .unwrap();
+    assert_eq!(allowance.balance(), Ok(before));
+    assert!(matches!(
+        ConversionInput::plan_merge_many(inputs),
+        Err(Error::Stale)
+    ));
+    let merged = precise.acquire(Option::take).unwrap().unwrap();
+    assert_ne!(merged.id(), id);
+    assert_eq!(merged.initial_access(), None);
+    let receipt = begin_return(unsafe { merged.retire() });
+    assert_eq!(receipt.finish(Fast).unwrap().physical, pages(0, 3));
+    receipt.acknowledge().unwrap();
+    assert_eq!(allowance.balance().unwrap().occupied().get(), 0);
+    assert_eq!(source.finish_return(receipt.id(), Fast), Err(Error::Stale));
 }
 
 #[test]

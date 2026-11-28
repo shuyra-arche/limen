@@ -25,7 +25,7 @@ pub(crate) use super::bootstrap::{InitialRegions, RootInitialization, RootReserv
 pub use super::returns::{Pending, Retired, ReturnId, Returned};
 pub use super::search::{Lookup, LookupObservation};
 pub use super::source::{Allocator, RegionId};
-pub use conversion::{Conversion, ConversionInput, PreparedConversion};
+pub use conversion::{Conversion, ConversionInput, MAX_CONVERSION_PARTS, PreparedConversion};
 pub use region::{Grant, RegionDescription, RegionOrigin};
 pub use retirement::ReturnReceipt;
 pub use search::{Candidate, RamPurpose, Request, Search};
