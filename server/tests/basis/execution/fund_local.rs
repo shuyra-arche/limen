@@ -80,11 +80,17 @@ pub(super) fn run(
             clock,
             TimingBounds {
                 minimum_hertz: NonZeroU64::new(
-                    frequency.get().checked_sub(scenario.rate_error_hertz).unwrap(),
+                    frequency
+                        .get()
+                        .checked_sub(scenario.rate_error_hertz)
+                        .unwrap(),
                 )
                 .unwrap(),
                 maximum_hertz: NonZeroU64::new(
-                    frequency.get().checked_add(scenario.rate_error_hertz).unwrap(),
+                    frequency
+                        .get()
+                        .checked_add(scenario.rate_error_hertz)
+                        .unwrap(),
                 )
                 .unwrap(),
                 count_error: 1,
