@@ -4,8 +4,8 @@ use core::mem::MaybeUninit;
 
 use kernel::{
     basis::{
-        cell::{self, AccessPreparation, AccessStorage, CellConstruction, CellSlot, Rights},
-        nest::{self, LocalNest, MappingPhase, MappingProgress},
+        cell::{self, AccessId, AccessPreparation, AccessStorage, CellConstruction, CellId, CellSlot, Rights},
+        nest::{self, LocalNest, MappingId, MappingPhase, MappingProgress},
         pend::{self, Initial as InitialPend, PendSpace},
     },
     metal::{
@@ -333,18 +333,21 @@ pub(super) unsafe fn check(
     assert_eq!(before.revision, 1);
     assert_eq!(before.rights, Rights::READ_WRITE);
     assert_eq!(
-        owner.begin_protect(mapping, before.revision + 1, Rights::READ, Fast),
+        owner.begin_protect(mapping, before.revision + 1, Rights::READ, None, Fast),
         Err(nest::Error::State)
     );
-    let revision = owner.begin_protect(mapping, before.revision, Rights::READ, Fast).unwrap();
+    let revision = owner
+        .begin_protect(mapping, before.revision, Rights::READ, None, Fast)
+        .unwrap();
     assert_eq!(revision, before.revision + 1);
     let pending = owner.observe_mapping(mapping).unwrap();
     assert_eq!(pending.phase, MappingPhase::Protecting);
     assert_eq!(pending.target, Some((revision, Rights::READ)));
+    assert_eq!(pending.target_access, None);
     assert_eq!(pending.revision, before.revision);
     assert_eq!(pending.access, before.access);
     assert_eq!(
-        owner.begin_protect(mapping, before.revision, Rights::READ, Fast),
+        owner.begin_protect(mapping, before.revision, Rights::READ, None, Fast),
         Err(nest::Error::Busy)
     );
     assert_eq!(
@@ -373,7 +376,9 @@ pub(super) unsafe fn check(
         unsafe { owner.advance_mapping(mapping, Fast) },
         Ok(MappingProgress::Pending)
     );
-    read_only(address, physical.start(), unsafe { descriptor(left, address) });
+    read_only(address, physical.start(), unsafe {
+        descriptor(left, address)
+    });
     assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
     assert_eq!(
         unsafe { owner.advance_mapping(mapping, Fast) },
@@ -385,7 +390,10 @@ pub(super) unsafe fn check(
     assert_eq!(after.rights, Rights::READ);
     assert_eq!(after.access, before.access);
     assert_eq!(after.target, None);
-    read_only(address, physical.start(), unsafe { descriptor(left, address) });
+    assert_eq!(after.target_access, None);
+    read_only(address, physical.start(), unsafe {
+        descriptor(left, address)
+    });
     read_only(
         address + PAGE,
         physical.start().advance(ByteLength::new(PAGE)).unwrap(),
@@ -393,10 +401,13 @@ pub(super) unsafe fn check(
     );
     assert_eq!(load(address), written);
     assert_eq!(load(address + PAGE), adjacent);
-    assert_eq!(
-        owner.begin_protect(mapping, revision, Rights::READ_WRITE, Fast),
-        Err(nest::Error::Scope)
-    );
+    let second = unsafe {
+        check_expansion(owner, cell, bytes, mapping, second, [left, right], address)
+    };
+    store(address, written);
+    store(address + PAGE, adjacent);
+    assert_eq!(load(address), written);
+    assert_eq!(load(address + PAGE), adjacent);
     owner.begin_unmap(mapping).unwrap();
     assert_eq!(
         owner.observe_mapping(mapping).unwrap().phase,
@@ -433,17 +444,34 @@ pub(super) unsafe fn check(
         .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
         .unwrap();
     let changed = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, fresh, Fast) }.unwrap();
-    assert_eq!(unsafe { owner.advance_mapping(changed, Fast) }, Ok(MappingProgress::Pending));
-    assert_eq!(unsafe { owner.advance_mapping(changed, Fast) }, Ok(MappingProgress::Active));
+    assert_eq!(
+        unsafe { owner.advance_mapping(changed, Fast) },
+        Ok(MappingProgress::Pending)
+    );
+    assert_eq!(
+        unsafe { owner.advance_mapping(changed, Fast) },
+        Ok(MappingProgress::Active)
+    );
     let old = owner.observe_mapping(changed).unwrap();
-    assert_eq!(owner.begin_protect(changed, old.revision, Rights::READ, Fast), Ok(old.revision + 1));
+    assert_eq!(
+        owner.begin_protect(changed, old.revision, Rights::READ, None, Fast),
+        Ok(old.revision + 1)
+    );
     for _ in 0..3 {
-        assert_eq!(unsafe { owner.advance_mapping(changed, Fast) }, Ok(MappingProgress::Pending));
+        assert_eq!(
+            unsafe { owner.advance_mapping(changed, Fast) },
+            Ok(MappingProgress::Pending)
+        );
     }
-    read_only(address, physical.start(), unsafe { descriptor(left, address) });
+    read_only(address, physical.start(), unsafe {
+        descriptor(left, address)
+    });
     assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
     owner.begin_unmap(changed).unwrap();
-    assert_eq!(unsafe { owner.advance_mapping(changed, Fast) }, Ok(MappingProgress::Pending));
+    assert_eq!(
+        unsafe { owner.advance_mapping(changed, Fast) },
+        Ok(MappingProgress::Pending)
+    );
     let closing = owner.observe_mapping(changed).unwrap();
     assert_eq!(closing.phase, MappingPhase::Removing);
     assert_eq!(closing.revision, old.revision);
@@ -452,7 +480,10 @@ pub(super) unsafe fn check(
         unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) },
         Err(cell::Error::Access)
     );
-    assert_eq!(unsafe { owner.advance_mapping(changed, Fast) }, Ok(MappingProgress::Removed));
+    assert_eq!(
+        unsafe { owner.advance_mapping(changed, Fast) },
+        Ok(MappingProgress::Removed)
+    );
     assert_eq!(owner.observe_mapping(changed), Err(nest::Error::Gone));
     assert_eq!(unsafe { descriptor(left, address) }, 0);
     assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
@@ -471,10 +502,25 @@ pub(super) unsafe fn check(
     );
     assert_eq!(load(address), written);
     assert_eq!(load(address + PAGE), adjacent);
+    // Cancel expansion in each of the two actual native stages. No
+    // subsequent Make is allowed, and both accepted records must settle.
+    let replacement = unsafe {
+        check_expansion_retirement(owner, cell, bytes, span, replacement, [left, right], address)
+    };
     let late = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast)
+        .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
         .unwrap();
     DATA_CONSTRUCTION.revoke(cell).unwrap();
+    let before = owner.observe_mapping(replacement).unwrap();
+    assert_eq!(
+        owner.begin_protect(
+            replacement, before.revision, Rights::READ_WRITE,
+            Some((&FIRST_ACCESS, late)), Fast,
+        ),
+        Err(nest::Error::Cell(cell::Error::Pend(pend::Error::Revoked)))
+    );
+    assert_eq!(owner.observe_mapping(replacement), Ok(before));
+    assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
     // The direct grant governs admission, not ongoing one-time accepted use.
     assert_eq!(
         owner.observe_mapping(replacement).unwrap().phase,
@@ -524,8 +570,178 @@ pub(super) unsafe fn check(
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
     kernel::metal::platform::boot::treaty::write(
-        "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1 protect=1 protect-cancel=1\n",
+        "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1 protect=1 protect-cancel=1 expand=1 expand-cancel=1\n",
     );
+}
+
+/// Widen the exact narrowed revision only by accepting a new full-range
+/// read/write preparation. Return another ordinary RO preparation so the
+/// original shared lifecycle still exercises conflict and capacity.
+#[inline(never)]
+unsafe fn check_expansion(
+    owner: &mut LocalNest<'_, '_>,
+    cell: CellId,
+    bytes: ByteRange,
+    mapping: MappingId,
+    second: AccessId,
+    tables: [Table; 2],
+    address: u64,
+) -> AccessId {
+    let before = owner.observe_mapping(mapping).unwrap();
+    assert_eq!(before.rights, Rights::READ);
+    assert_eq!(
+        owner.begin_protect(mapping, before.revision, Rights::READ_WRITE, None, Fast),
+        Err(nest::Error::Scope)
+    );
+    assert_eq!(
+        owner.begin_protect(
+            mapping, before.revision, Rights::READ_WRITE,
+            Some((&SECOND_ACCESS, second)), Fast,
+        ),
+        Err(nest::Error::Scope)
+    );
+    assert_eq!(SECOND_ACCESS.observe(), Ok(Some(second)));
+    SECOND_ACCESS.cancel(second, Fast).unwrap();
+
+    let short = ByteRange::new(bytes.start(), ByteOffset::new(4096)).unwrap();
+    let wrong = DATA_CONSTRUCTION.prepare(
+        cell, short, Rights::READ_WRITE, &SECOND_ACCESS, Fast,
+    ).unwrap();
+    assert_eq!(
+        owner.begin_protect(
+            mapping, before.revision, Rights::READ_WRITE,
+            Some((&SECOND_ACCESS, wrong)), Fast,
+        ),
+        Err(nest::Error::Cell(cell::Error::Scope))
+    );
+    assert_eq!(owner.observe_mapping(mapping), Ok(before));
+    SECOND_ACCESS.cancel(wrong, Fast).unwrap();
+
+    let new = DATA_CONSTRUCTION.prepare(
+        cell, bytes, Rights::READ_WRITE, &SECOND_ACCESS, Fast,
+    ).unwrap();
+    let revision = owner.begin_protect(
+        mapping, before.revision, Rights::READ_WRITE,
+        Some((&SECOND_ACCESS, new)), Fast,
+    ).unwrap();
+    assert_eq!(revision, before.revision + 1);
+    let pending = owner.observe_mapping(mapping).unwrap();
+    assert_eq!(pending.phase, MappingPhase::Protecting);
+    assert_eq!(pending.revision, before.revision);
+    assert_eq!(pending.access, before.access);
+    assert_eq!(pending.target_access, Some(new));
+    assert_eq!(SECOND_ACCESS.observe(), Ok(None));
+    for step in 0..4 {
+        // Both accepted records occupy real Cell access slots until the
+        // last target leaf and original joint revision commit settle.
+        assert_eq!(
+            DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
+            Err(cell::Error::Capacity)
+        );
+        let progress = unsafe { owner.advance_mapping(mapping, Fast) }.unwrap();
+        assert_eq!(progress, if step == 3 { MappingProgress::Active } else { MappingProgress::Pending });
+        if step == 1 {
+            assert_eq!(unsafe { descriptor(tables[0], address) }, 0);
+            assert_eq!(unsafe { descriptor(tables[1], address + 4096) }, 0);
+        }
+    }
+    let after = owner.observe_mapping(mapping).unwrap();
+    assert_eq!(after.phase, MappingPhase::Active);
+    assert_eq!(after.revision, revision);
+    assert_eq!(after.rights, Rights::READ_WRITE);
+    assert_eq!(after.access, new);
+    assert_eq!(after.target, None);
+    assert_eq!(after.target_access, None);
+    // The original old slot is actually free, not just absent from an
+    // observation. The new accepted use still occupies its own slot.
+    let next = DATA_CONSTRUCTION.prepare(
+        cell, bytes, Rights::READ, &SECOND_ACCESS, Fast,
+    ).unwrap();
+    assert_ne!(next, before.access);
+    assert_eq!(
+        DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
+        Err(cell::Error::Capacity)
+    );
+    next
+}
+
+#[inline(never)]
+unsafe fn check_expansion_retirement(
+    owner: &mut LocalNest<'_, '_>,
+    cell: CellId,
+    bytes: ByteRange,
+    span: nest::SpanId,
+    mut mapping: MappingId,
+    tables: [Table; 2],
+    address: u64,
+) -> MappingId {
+    let mut retired = None;
+    for steps in [1, 3] {
+        let before = owner.observe_mapping(mapping).unwrap();
+        let target = DATA_CONSTRUCTION.prepare(
+            cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast,
+        ).unwrap();
+        assert_eq!(
+            owner.begin_protect(
+                mapping, before.revision, Rights::READ_WRITE,
+                Some((&FIRST_ACCESS, target)), Fast,
+            ),
+            Ok(before.revision + 1)
+        );
+        for _ in 0..steps {
+            assert_eq!(
+                unsafe { owner.advance_mapping(mapping, Fast) },
+                Ok(MappingProgress::Pending)
+            );
+        }
+        owner.begin_unmap(mapping).unwrap();
+        assert_eq!(
+            unsafe { owner.advance_mapping(mapping, Fast) },
+            Ok(MappingProgress::Pending)
+        );
+        let closing = owner.observe_mapping(mapping).unwrap();
+        assert_eq!(closing.phase, MappingPhase::Removing);
+        assert_eq!(closing.revision, before.revision);
+        assert_eq!(closing.access, before.access);
+        assert_eq!(closing.target_access, Some(target));
+        assert_eq!(
+            DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &SECOND_ACCESS, Fast),
+            Err(cell::Error::Capacity)
+        );
+        assert_eq!(
+            unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) },
+            Err(cell::Error::Access)
+        );
+        assert_eq!(
+            unsafe { owner.advance_mapping(mapping, Fast) },
+            Ok(MappingProgress::Removed)
+        );
+        assert_eq!(owner.observe_mapping(mapping), Err(nest::Error::Gone));
+        assert_eq!(unsafe { descriptor(tables[0], address) }, 0);
+        assert_eq!(unsafe { descriptor(tables[1], address + 4096) }, 0);
+        // Both original access slots must be reclaimed. Occupy both
+        // again before remapping the next ordinary read-only revision.
+        let read = DATA_CONSTRUCTION.prepare(
+            cell, bytes, Rights::READ, &SECOND_ACCESS, Fast,
+        ).unwrap();
+        let other = DATA_CONSTRUCTION.prepare(
+            cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast,
+        ).unwrap();
+        FIRST_ACCESS.cancel(other, Fast).unwrap();
+        mapping = unsafe {
+            owner.map(span, InternalAddress::new(address), &SECOND_ACCESS, read, Fast)
+        }.unwrap();
+        assert_eq!(
+            unsafe { owner.advance_mapping(mapping, Fast) },
+            Ok(MappingProgress::Pending)
+        );
+        assert_eq!(
+            unsafe { owner.advance_mapping(mapping, Fast) },
+            Ok(MappingProgress::Active)
+        );
+    }
+    assert!(retired.is_none());
+    mapping
 }
 
 /// Retire the supplied empty forest while keeping its original root installed.

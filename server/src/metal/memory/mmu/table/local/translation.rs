@@ -38,7 +38,7 @@ enum ProtectionPhase {
     Making,
 }
 
-struct Protection {
+pub(crate) struct Protection {
     target: LeafAccess,
     descriptors: [u64; LEAVES],
     phase: ProtectionPhase,
@@ -82,14 +82,17 @@ impl LocalTranslation {
         self.access
     }
 
-    /// Reserve the actual next descriptor set without changing any PTE or
-    /// releasing an original leaf claim. This first profile only narrows
-    /// an accepted read/write use to read-only.
-    pub(crate) fn prepare_protection(&mut self, target: LeafAccess) -> Result<(), TableError> {
+    /// Compute the complete target descriptor set before any joint
+    /// admission writes. Existing claims already provide all edit capacity.
+    pub(crate) fn prepare_protection(&self, target: LeafAccess) -> Result<Protection, TableError> {
         if self.phase != TranslationPhase::Active || self.protection.is_some() {
             return Err(TableError::State);
         }
-        if self.access != LeafAccess::ReadWrite || target != LeafAccess::ReadOnly {
+        if !matches!(
+            (self.access, target),
+            (LeafAccess::ReadWrite, LeafAccess::ReadOnly)
+                | (LeafAccess::ReadOnly, LeafAccess::ReadWrite)
+        ) {
             return Err(TableError::Scope);
         }
         let mut descriptors = [0; LEAVES];
@@ -103,17 +106,27 @@ impl LocalTranslation {
                 .start()
                 .advance(ByteLength::new(offset as u64 * PAGE))
                 .ok_or(TableError::Layout)?;
-            descriptors[offset] = leaf.position.store.format
+            descriptors[offset] = leaf
+                .position
+                .store
+                .format
                 .leaf(physical, 0, target, Memory::Normal)
                 .ok_or(TableError::Layout)?;
         }
-        self.protection = Some(Protection {
+        Ok(Protection {
             target,
             descriptors,
             phase: ProtectionPhase::Breaking,
-        });
+        })
+    }
+
+    /// Commit only the plan computed for this exact original Translation
+    /// under the same uninterrupted Nest protection. No PTE is written.
+    pub(crate) fn begin_protection(&mut self, protection: Protection) {
+        assert_eq!(self.phase, TranslationPhase::Active);
+        assert!(self.protection.is_none());
+        self.protection = Some(protection);
         self.phase = TranslationPhase::Protecting;
-        Ok(())
     }
 
     fn address(&self, index: usize) -> InternalAddress {
@@ -327,7 +340,11 @@ impl LocalRoot<'_, '_> {
             Ok(())
         })?;
         leaf.phase = TranslationPhase::Active;
-        Ok(translation.leaves.iter().flatten().all(|leaf| leaf.phase == TranslationPhase::Active))
+        Ok(translation
+            .leaves
+            .iter()
+            .flatten()
+            .all(|leaf| leaf.phase == TranslationPhase::Active))
     }
 
     /// Break every original leaf before claiming any target Make. Claims
@@ -351,16 +368,26 @@ impl LocalRoot<'_, '_> {
         }
         let protection = translation.protection.as_ref().ok_or(TableError::State)?;
         if protection.phase == ProtectionPhase::Breaking {
-            let offset = translation.leaves.iter().position(|leaf| {
-                leaf.as_ref().is_some_and(|leaf| leaf.phase != TranslationPhase::Prepared)
-            }).ok_or(TableError::State)?;
+            let offset = translation
+                .leaves
+                .iter()
+                .position(|leaf| {
+                    leaf.as_ref()
+                        .is_some_and(|leaf| leaf.phase != TranslationPhase::Prepared)
+                })
+                .ok_or(TableError::State)?;
             let address = translation.address(offset);
             let leaf = translation.leaves[offset].as_mut().expect("original leaf");
             unsafe { self.break_leaf(leaf, address, mode) }?;
             // The old descriptor cannot grant access any more. Keep the
             // exact same claim rather than releasing and reserving a hole.
             leaf.phase = TranslationPhase::Prepared;
-            if translation.leaves.iter().flatten().all(|leaf| leaf.phase == TranslationPhase::Prepared) {
+            if translation
+                .leaves
+                .iter()
+                .flatten()
+                .all(|leaf| leaf.phase == TranslationPhase::Prepared)
+            {
                 let protection = translation.protection.as_mut().expect("original change");
                 for (index, leaf) in translation.leaves.iter_mut().enumerate() {
                     if let Some(leaf) = leaf {
@@ -388,7 +415,10 @@ impl LocalRoot<'_, '_> {
         mode: TurnMode,
     ) -> Result<(), TableError> {
         let position = leaf.position;
-        if matches!(leaf.phase, TranslationPhase::Installing | TranslationPhase::Active) {
+        if matches!(
+            leaf.phase,
+            TranslationPhase::Installing | TranslationPhase::Active
+        ) {
             position.store.with_node(position.id, mode, |node, held| {
                 let page = position.page(node)?;
                 let word = page.cell.retained_word(held, &page.access, leaf.index)?;
@@ -404,7 +434,8 @@ impl LocalRoot<'_, '_> {
             })?;
         }
         if leaf.phase == TranslationPhase::Removing {
-            unsafe { self.control.synchronize_leaf(self.next, address) }.map_err(TableError::Switch)?;
+            unsafe { self.control.synchronize_leaf(self.next, address) }
+                .map_err(TableError::Switch)?;
         } else if leaf.phase != TranslationPhase::Prepared {
             return Err(TableError::State);
         }

@@ -104,6 +104,10 @@ impl MappingInput {
         self.rights
     }
 
+    pub(in crate::basis) fn slot(&self) -> &'static CellSlot {
+        self.slot
+    }
+
     pub(in crate::basis) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
         plan.insert(&self.source.0).expect("original Cell holding");
         self.slot.plan(plan);
@@ -121,7 +125,6 @@ impl MappingInput {
         range: InternalRange,
         translation: &LocalTranslation,
     ) -> Result<AcceptedAccess, Error> {
-        let cell_id = self.id.0.scope();
         if translation.phase() != TranslationPhase::Prepared
             || translation.physical() != self.physical
             || translation.range() != range
@@ -129,6 +132,18 @@ impl MappingInput {
         {
             return Err(Error::Scope);
         }
+        self.accept_replacement(held, owner)
+    }
+
+    /// Accept the exact discovered preparation under the complete plan.
+    /// The caller must first check the target descriptor plan, exact
+    /// original Mapping and extent under this same protection.
+    pub(in crate::basis) fn accept_replacement(
+        &self,
+        held: &mut TurnAccess<'_>,
+        owner: MappingId,
+    ) -> Result<AcceptedAccess, Error> {
+        let cell_id = self.id.0.scope();
         let source = held.access(&self.source.0).expect("original Cell holding");
         let original = CellConstruction::original(source, cell_id)?;
         let permit = original.holding.resolve()?;
@@ -201,7 +216,7 @@ impl AcceptedAccess {
         &self,
         held: &'a mut super::CellTurn<'_>,
         owner: MappingId,
-        translation: &LocalTranslation,
+        extent: PhysicalRange,
     ) -> Result<&'a mut super::AccessRecord, Error> {
         if !ptr::eq(held.slot, self.slot) {
             return Err(Error::Scope);
@@ -216,25 +231,36 @@ impl AcceptedAccess {
         let record = state.accesses.ordinary()?.original(id)?;
         record.accepted(&self.access)?;
         if record.owner != AccessOwner::Mapping(owner)
-            || physical(base, record.range)? != translation.physical()
-            || !record.rights.covers(rights(translation.access()))
+            || physical(base, record.range)? != extent
         {
             return Err(Error::Scope);
         }
         Ok(record)
     }
 
-    /// Verify the original accepted use before narrowing. No fresh Pend
-    /// admission is manufactured: pure reduction reuses that exact use.
+    /// Validate the original accepted use and, for widening, match the
+    /// new preparation to precisely the same Cell instance and byte range.
+    /// The target holding is revalidated by accept_replacement.
     pub(in crate::basis) fn check_protection(
         &self,
         held: &mut super::CellTurn<'_>,
         owner: MappingId,
         translation: &LocalTranslation,
+        old: Rights,
+        replacement: Option<&MappingInput>,
     ) -> Result<(), Error> {
-        let record = self.original_locked(held, owner, translation)?;
-        if record.rights != Rights::READ_WRITE || translation.access() != LeafAccess::ReadWrite {
+        let record = self.original_locked(held, owner, translation.physical())?;
+        if record.rights != old || rights(translation.access()) != old {
             return Err(Error::Access);
+        }
+        if let Some(input) = replacement
+            && (!ptr::eq(self.slot, input.slot)
+                || self.id().0.scope() != input.id.0.scope()
+                || self.id() == input.id
+                || record.range != input.range
+                || input.physical != translation.physical())
+        {
+            return Err(Error::Scope);
         }
         Ok(())
     }
@@ -252,7 +278,7 @@ impl AcceptedAccess {
         {
             return Err(Error::Access);
         }
-        let record = self.original_locked(held, owner, translation)?;
+        let record = self.original_locked(held, owner, translation.physical())?;
         if record.rights != Rights::READ_WRITE {
             return Err(Error::Access);
         }
@@ -260,23 +286,84 @@ impl AcceptedAccess {
         Ok(())
     }
 
-    /// Complete only this accepted use with the original removed native
-    /// Translation. Removing may have won during narrowing; the original
-    /// access covers every possible old and target effect.
+    fn check_pair(
+        &self,
+        held: &mut super::CellTurn<'_>,
+        owner: MappingId,
+        replacement: &Self,
+        extent: PhysicalRange,
+    ) -> Result<(), Error> {
+        if !ptr::eq(self.slot, replacement.slot)
+            || self.id().0.scope() != replacement.id().0.scope()
+            || self.id() == replacement.id()
+        {
+            return Err(Error::Scope);
+        }
+        let old = self.original_locked(held, owner, extent)?;
+        if old.rights != Rights::READ {
+            return Err(Error::Access);
+        }
+        let range = old.range;
+        let new = replacement.original_locked(held, owner, extent)?;
+        if new.rights != Rights::READ_WRITE || new.range != range {
+            return Err(Error::Access);
+        }
+        Ok(())
+    }
+
+    fn settle(&self, held: &mut super::CellTurn<'_>) {
+        let id = self.access.id;
+        let store = held.state.accesses.ordinary().expect("validated ordinary access store");
+        let key = super::Key::new(store.scope, id.0.slot(), id.0.generation());
+        store.remove(key);
+    }
+
+    /// The original old read permission has ended before any target Make;
+    /// the target read/write revision is now entirely installed. End only
+    /// the replaced access, keeping the new accepted record for Active.
+    pub(in crate::basis) fn replace_locked(
+        &self,
+        held: &mut super::CellTurn<'_>,
+        owner: MappingId,
+        replacement: &Self,
+        translation: &LocalTranslation,
+    ) -> Result<(), Error> {
+        if translation.phase() != TranslationPhase::Active
+            || translation.access() != LeafAccess::ReadWrite
+        {
+            return Err(Error::Access);
+        }
+        self.check_pair(held, owner, replacement, translation.physical())?;
+        self.settle(held);
+        Ok(())
+    }
+
+    /// Complete only the accepted uses of this exact Mapping. Removed
+    /// covers all possible old/target effects, including a partial Make.
+    /// Check both original access records before removing either.
     pub(in crate::basis) fn finish_locked(
         &self,
         held: &mut super::CellTurn<'_>,
         owner: MappingId,
         translation: &LocalTranslation,
+        replacement: Option<&Self>,
     ) -> Result<(), Error> {
         if translation.phase() != TranslationPhase::Removed {
             return Err(Error::Access);
         }
-        self.original_locked(held, owner, translation)?;
-        let id = self.access.id;
-        let store = held.state.accesses.ordinary()?;
-        let key = super::Key::new(store.scope, id.0.slot(), id.0.generation());
-        store.remove(key);
+        if let Some(replacement) = replacement {
+            self.check_pair(held, owner, replacement, translation.physical())?;
+            if !matches!(translation.access(), LeafAccess::ReadOnly | LeafAccess::ReadWrite) {
+                return Err(Error::Access);
+            }
+            replacement.settle(held);
+        } else {
+            let record = self.original_locked(held, owner, translation.physical())?;
+            if !record.rights.covers(rights(translation.access())) {
+                return Err(Error::Scope);
+            }
+        }
+        self.settle(held);
         Ok(())
     }
 }
