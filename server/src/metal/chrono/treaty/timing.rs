@@ -299,7 +299,6 @@ impl<'clock> LocalTiming<'clock> {
             .is_some()
     }
 
-
     /// Bound the elapsed occupancy interval using its two actual readings.
     pub fn measure(&self, start: Sample<'_>, end: Sample<'_>) -> Option<DurationBounds> {
         self.bounds
