@@ -62,6 +62,20 @@ impl MaintenanceControl {
         Self(Authority::Recovery(holding, issue))
     }
 
+    pub(in crate::basis) fn ordinary_holding(self) -> Option<RootHolding<FlatPermit>> {
+        match self.0 {
+            Authority::Ordinary(holding) => Some(holding),
+            Authority::Recovery(..) => None,
+        }
+    }
+
+    pub(in crate::basis) fn recovery_holding(self) -> Option<(RecoveryHolding, IssueId)> {
+        match self.0 {
+            Authority::Ordinary(_) => None,
+            Authority::Recovery(holding, issue) => Some((holding, issue)),
+        }
+    }
+
     pub fn reference(self) -> MaintenanceControlRef {
         match self.0 {
             Authority::Ordinary(holding) => holding.reference().into(),

@@ -9,6 +9,7 @@ mod control;
 mod copy;
 mod request;
 use crate::basis::flat::HeldAt;
+pub(in crate::basis) use access::ObservedSlice;
 pub use access::{MaintenanceAccess, MaintenanceOutcome, MaintenanceReceiver, MaintenanceSlice};
 pub use control::{MaintenanceControl, MaintenanceControlRef};
 pub use copy::MaintenanceCopy;

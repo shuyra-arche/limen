@@ -7,9 +7,9 @@ use limen_treaty::model::{ByteRange, PageCount, PageOffset, PageRange, PageSize,
 use super::{
     cell::{
         self, AccessCursor, AccessId, AccessPreparation, Cell, CellConstruction, CellId, CellRef,
-        CellReturn, MaintenanceAccess, MaintenanceCopy, MaintenanceId, MaintenanceMode,
-        MaintenancePhase, MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId,
-        MaintenanceSlice, Rights,
+        CellReturn, MaintenanceAccess, MaintenanceControl, MaintenanceCopy, MaintenanceId,
+        MaintenanceMode, MaintenancePhase, MaintenanceReceiver, MaintenanceRequest,
+        MaintenanceRequestId, MaintenanceSlice, ObservedSlice, Rights,
     },
     pend::{self, RootHolding, RootRef, RootRevoker, RootSlot},
 };
@@ -993,11 +993,31 @@ impl Flat {
         })
     }
 
+    fn check_maintenance_access_locked(
+        &self,
+        held: &mut TurnAccess<'_>,
+        expected: HeldAt,
+        control: MaintenanceControl,
+    ) -> Result<(), Error> {
+        if let Some(ordinary) = control.ordinary_holding() {
+            return self.check_right(
+                held,
+                expected,
+                ordinary.reference(),
+                FlatRight::Maintain,
+                true,
+            );
+        }
+        let (holding, issue) = control
+            .recovery_holding()
+            .expect("grouped maintenance role");
+        self.check_recovery_maintenance_access_locked(held, expected, &holding, issue)
+    }
+
     fn with_maintenance_authority<R>(
         &self,
         expected: HeldAt,
-        id: MaintenanceId,
-        control: RootHolding<FlatPermit>,
+        control: MaintenanceControl,
         authority: &CellConstruction,
         receiver: &'static MaintenanceAccess,
         mode: TurnMode,
@@ -1007,19 +1027,14 @@ impl Flat {
             expected,
             mode,
             |plan| {
-                control.plan(plan);
+                control
+                    .plan(plan)
+                    .expect("prepaid maintenance authority Turn");
                 authority.plan_disposition(plan);
                 receiver.plan(plan);
             },
             |held, cell| {
-                self.check_right(
-                    held,
-                    expected,
-                    control.reference(),
-                    FlatRight::Maintain,
-                    true,
-                )?;
-                cell.check_maintenance_control(held, expected, id, control)?;
+                self.check_maintenance_access_locked(held, expected, control)?;
                 apply(held, cell)
             },
         )
@@ -1030,18 +1045,18 @@ impl Flat {
     /// original exception slot, without exposing any storage.
     pub fn prepare_zero(
         &self,
-        slice: MaintenanceSlice,
+        slice: MaintenanceSlice<impl Into<MaintenanceControl>>,
         receiver: &'static MaintenanceAccess,
         mode: TurnMode,
     ) -> Result<AccessId, Error> {
+        let (slice, control) = slice.observe_control();
         self.with_maintenance_authority(
             slice.held,
-            slice.round,
-            slice.control,
+            control,
             slice.authority,
             receiver,
             mode,
-            |held, cell| Ok(cell.prepare_zero(held, slice, receiver)?),
+            |held, cell| Ok(cell.prepare_zero(held, slice, control, receiver)?),
         )
     }
 
@@ -1052,22 +1067,25 @@ impl Flat {
         expected: HeldAt,
         id: MaintenanceId,
         access: AccessId,
-        control: RootHolding<FlatPermit>,
+        control: impl Into<MaintenanceControl>,
         receiver: &'static MaintenanceAccess,
         mode: TurnMode,
     ) -> Result<(), Error> {
+        let control = control.into();
         let original = receiver.slice(access)?;
-        if original.held != expected || original.round != id || original.control != control {
+        if original.held != expected
+            || original.round != id
+            || original.control != control.reference()
+        {
             return Err(Error::Scope);
         }
         self.with_maintenance_authority(
             expected,
-            id,
             control,
             original.authority,
             receiver,
             mode,
-            |held, cell| Ok(cell.accept_zero(held, expected, id, access, receiver)?),
+            |held, cell| Ok(cell.accept_zero(held, expected, id, access, control, receiver)?),
         )
     }
 
@@ -1125,9 +1143,9 @@ impl Flat {
     fn with_copy<R>(
         &self,
         destination: &Self,
-        slices: [MaintenanceSlice; 2],
+        slices: [ObservedSlice; 2],
         receiver: &'static MaintenanceCopy,
-        admit: bool,
+        controls: Option<[MaintenanceControl; 2]>,
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, [CellRef; 2]) -> Result<R, Error>,
     ) -> Result<R, Error> {
@@ -1145,32 +1163,24 @@ impl Flat {
         source.slot().plan(&mut plan);
         target.slot().plan(&mut plan);
         receiver.plan(&mut plan);
-        if admit {
+        if let Some([read_control, write_control]) = controls {
             read.authority.plan_disposition(&mut plan);
             write.authority.plan_disposition(&mut plan);
-            read.control.plan(&mut plan);
-            write.control.plan(&mut plan);
+            read_control.plan(&mut plan)?;
+            write_control.plan(&mut plan)?;
         }
         plan.acquire(mode, |held| {
-            for (flat, slice, original) in [(self, read, source), (destination, write, target)] {
+            for (side, (flat, slice, original)) in
+                [(self, read, source), (destination, write, target)]
+                    .into_iter()
+                    .enumerate()
+            {
                 let state = flat.locked(held)?;
                 if state.original(slice.held)?.cell.id() != original.id() {
                     return Err(Error::Scope);
                 }
-                if admit {
-                    flat.check_right(
-                        held,
-                        slice.held,
-                        slice.control.reference(),
-                        FlatRight::Maintain,
-                        true,
-                    )?;
-                    original.check_maintenance_control(
-                        held,
-                        slice.held,
-                        slice.round,
-                        slice.control,
-                    )?;
+                if let Some(controls) = controls {
+                    flat.check_maintenance_access_locked(held, slice.held, controls[side])?;
                 }
             }
             apply(held, [source, target])
@@ -1181,19 +1191,22 @@ impl Flat {
     /// quiescent maintained Cells. Neither side is published on rejection.
     pub fn prepare_copy(
         &self,
-        read: MaintenanceSlice,
+        read: MaintenanceSlice<impl Into<MaintenanceControl>>,
         destination: &Self,
-        write: MaintenanceSlice,
+        write: MaintenanceSlice<impl Into<MaintenanceControl>>,
         receiver: &'static MaintenanceCopy,
         mode: TurnMode,
     ) -> Result<[AccessId; 2], Error> {
+        let (read, read_control) = read.observe_control();
+        let (write, write_control) = write.observe_control();
+        let controls = [read_control, write_control];
         self.with_copy(
             destination,
             [read, write],
             receiver,
-            true,
+            Some(controls),
             mode,
-            |held, cells| Ok(receiver.prepare(held, cells, [read, write])?),
+            |held, cells| Ok(receiver.prepare(held, cells, [read, write], controls)?),
         )
     }
 
@@ -1203,17 +1216,23 @@ impl Flat {
         &self,
         destination: &Self,
         accesses: [AccessId; 2],
-        controls: [RootHolding<FlatPermit>; 2],
+        controls: [impl Into<MaintenanceControl>; 2],
         receiver: &'static MaintenanceCopy,
         mode: TurnMode,
     ) -> Result<(), Error> {
+        let controls = controls.map(Into::into);
         let slices = receiver.slices(accesses)?;
-        if slices.map(|slice| slice.control) != controls {
+        if slices.map(|slice| slice.control) != controls.map(MaintenanceControl::reference) {
             return Err(Error::Scope);
         }
-        self.with_copy(destination, slices, receiver, true, mode, |held, cells| {
-            Ok(receiver.accept(held, cells, accesses)?)
-        })
+        self.with_copy(
+            destination,
+            slices,
+            receiver,
+            Some(controls),
+            mode,
+            |held, cells| Ok(receiver.accept(held, cells, accesses, controls)?),
+        )
     }
 
     pub fn cancel_copy(
@@ -1251,7 +1270,7 @@ impl Flat {
             return Ok(());
         }
         let slices = receiver.slices(accesses)?;
-        self.with_copy(destination, slices, receiver, false, mode, |held, cells| {
+        self.with_copy(destination, slices, receiver, None, mode, |held, cells| {
             Ok(receiver.settle(held, cells, accesses, cancel)?)
         })
     }

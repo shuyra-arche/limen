@@ -1,7 +1,10 @@
 //! Two original maintenance exceptions cooperate in one bounded byte copy.
 //! Both Cells are independently drained, synchronized and authorized.
 
-use super::access::{MaintenanceOutcome, MaintenanceReceiver, MaintenanceSlice, Resident};
+use super::{
+    MaintenanceControl,
+    access::{MaintenanceOutcome, MaintenanceReceiver, ObservedSlice, Resident},
+};
 use crate::{
     basis::{
         cell::{AccessId, CellRef, Error, Rights, TurnAccess},
@@ -44,7 +47,7 @@ impl MaintenanceCopy {
     pub(in crate::basis) fn slices(
         &self,
         accesses: [AccessId; 2],
-    ) -> Result<[MaintenanceSlice; 2], Error> {
+    ) -> Result<[ObservedSlice; 2], Error> {
         self.0.slices(accesses)
     }
 
@@ -63,7 +66,8 @@ impl MaintenanceCopy {
         &'static self,
         held: &mut TurnAccess<'_>,
         [source, destination]: [CellRef; 2],
-        [read, write]: [MaintenanceSlice; 2],
+        [read, write]: [ObservedSlice; 2],
+        [read_control, write_control]: [MaintenanceControl; 2],
     ) -> Result<[AccessId; 2], Error> {
         self.0.check_empty(held)?;
         if source.id() == destination.id()
@@ -74,8 +78,8 @@ impl MaintenanceCopy {
         }
         // Preflight both real exception slots and original grants before
         // publishing either. The original Cells stay jointly protected.
-        let read = source.plan_access(held, read, Rights::READ)?;
-        let write = destination.plan_access(held, write, Rights::WRITE)?;
+        let read = source.plan_access(held, read, read_control, Rights::READ)?;
+        let write = destination.plan_access(held, write, write_control, Rights::WRITE)?;
         let receiver = MaintenanceReceiver::Copy(self);
         let read = source.publish_access(held, read, receiver);
         let write = destination.publish_access(held, write, receiver);
@@ -87,9 +91,15 @@ impl MaintenanceCopy {
         held: &mut TurnAccess<'_>,
         cells: [CellRef; 2],
         accesses: [AccessId; 2],
+        controls: [MaintenanceControl; 2],
     ) -> Result<(), Error> {
-        self.0
-            .accept(held, cells, accesses, MaintenanceReceiver::Copy(self))
+        self.0.accept(
+            held,
+            cells,
+            accesses,
+            controls,
+            MaintenanceReceiver::Copy(self),
+        )
     }
 
     /// Execute the accepted copy outside all ordinary Turns. The resident

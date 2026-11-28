@@ -1123,6 +1123,8 @@ pub use conversion::ConversionSource;
 #[cfg(any(limen_cooperative, test))]
 pub use disposition::CellReturn;
 #[cfg(any(limen_cooperative, test))]
+pub(in crate::basis) use maintenance::ObservedSlice;
+#[cfg(any(limen_cooperative, test))]
 pub use maintenance::{
     MaintenanceAccess, MaintenanceControl, MaintenanceControlRef, MaintenanceCopy, MaintenanceId,
     MaintenanceMode, MaintenanceOutcome, MaintenancePhase, MaintenanceReceipt, MaintenanceReceiver,

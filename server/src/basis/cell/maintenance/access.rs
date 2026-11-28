@@ -7,7 +7,10 @@ use core::{
 };
 use limen_treaty::model::ByteRange;
 
-use super::{MaintenanceCopy, MaintenanceId, MaintenanceMode, MaintenancePhase, phase, set_phase};
+use super::{
+    MaintenanceControl, MaintenanceControlRef, MaintenanceCopy, MaintenanceId, MaintenanceMode,
+    MaintenancePhase, phase, set_phase,
+};
 use crate::{
     basis::{
         cell::{
@@ -29,13 +32,30 @@ const MAX_BYTES: u64 = 4096;
 /// An exact stable boundary and independently authorized byte range.
 /// This is an input to joint admission, not itself byte authority.
 #[derive(Clone, Copy)]
-pub struct MaintenanceSlice {
+pub struct MaintenanceSlice<C = RootHolding<FlatPermit>> {
     pub held: HeldAt,
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
-    pub control: RootHolding<FlatPermit>,
+    pub control: C,
     pub authority: &'static CellConstruction,
     pub range: ByteRange,
+}
+
+pub(in crate::basis) type ObservedSlice = MaintenanceSlice<MaintenanceControlRef>;
+
+impl<C: Into<MaintenanceControl>> MaintenanceSlice<C> {
+    pub(in crate::basis) fn observe_control(self) -> (ObservedSlice, MaintenanceControl) {
+        let control = self.control.into();
+        let observed = ObservedSlice {
+            held: self.held,
+            round: self.round,
+            after: self.after,
+            control: control.reference(),
+            authority: self.authority,
+            range: self.range,
+        };
+        (observed, control)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,7 +101,7 @@ pub(in crate::basis::cell) struct Exception {
 
 #[derive(Clone, Copy)]
 struct Original {
-    slice: MaintenanceSlice,
+    slice: ObservedSlice,
     access: AccessId,
     rights: Rights,
 }
@@ -208,7 +228,7 @@ impl<const SIDES: usize> Resident<SIDES> {
     pub(super) fn slices(
         &self,
         accesses: [AccessId; SIDES],
-    ) -> Result<[MaintenanceSlice; SIDES], Error> {
+    ) -> Result<[ObservedSlice; SIDES], Error> {
         self.position
             .acquire(|position| Ok(position.originals(accesses)?.map(|original| original.slice)))?
     }
@@ -234,7 +254,7 @@ impl<const SIDES: usize> Resident<SIDES> {
         &self,
         accesses: [AccessId; SIDES],
         cancel: bool,
-        matches: impl FnOnce([MaintenanceSlice; SIDES]) -> bool,
+        matches: impl FnOnce([ObservedSlice; SIDES]) -> bool,
     ) -> Result<bool, Error> {
         self.position.acquire(|position| {
             let Some(receipt) = position.receipt(accesses) else {
@@ -255,6 +275,7 @@ impl<const SIDES: usize> Resident<SIDES> {
         held: &mut TurnAccess<'_>,
         cells: [CellRef; SIDES],
         accesses: [AccessId; SIDES],
+        controls: [MaintenanceControl; SIDES],
         receiver: MaintenanceReceiver,
     ) -> Result<(), Error> {
         let originals = {
@@ -264,8 +285,8 @@ impl<const SIDES: usize> Resident<SIDES> {
             }
             work.each_ref().map(|side| side.original)
         };
-        for (cell, original) in cells.into_iter().zip(originals) {
-            cell.check_acceptance(held, original, receiver)?;
+        for ((cell, original), control) in cells.into_iter().zip(originals).zip(controls) {
+            cell.check_acceptance(held, original, control, receiver)?;
         }
         // Transfer both actual mappings only after every fallible check.
         let storage = core::array::from_fn::<_, SIDES, _>(|side| {
@@ -387,7 +408,7 @@ impl MaintenanceAccess {
         self.0.acknowledge([access])
     }
 
-    pub(in crate::basis) fn slice(&self, access: AccessId) -> Result<MaintenanceSlice, Error> {
+    pub(in crate::basis) fn slice(&self, access: AccessId) -> Result<ObservedSlice, Error> {
         Ok(self.0.slices([access])?[0])
     }
 
@@ -427,7 +448,7 @@ impl Default for MaintenanceAccess {
 fn check_authority(
     held: &mut TurnAccess<'_>,
     cell: CellRef,
-    slice: MaintenanceSlice,
+    slice: ObservedSlice,
     rights: Rights,
 ) -> Result<(), Error> {
     let source = held
@@ -488,14 +509,17 @@ impl CellRef {
     pub(super) fn plan_access(
         self,
         held: &mut TurnAccess<'_>,
-        slice: MaintenanceSlice,
+        slice: ObservedSlice,
+        control: MaintenanceControl,
         rights: Rights,
     ) -> Result<Plan, Error> {
-        if !full_range(self.physical()).covers(slice.range)
+        if slice.control != control.reference()
+            || !full_range(self.physical()).covers(slice.range)
             || slice.range.length().get() > MAX_BYTES
         {
             return Err(Error::Scope);
         }
+        self.check_maintenance_control(held, slice.held, slice.round, control)?;
         check_authority(held, self, slice, rights)?;
         let state = self.maintained(held, slice.held, slice.round)?;
         if phase(state) != (MaintenancePhase::Quiescent { after: slice.after })
@@ -554,8 +578,13 @@ impl CellRef {
         self,
         held: &mut TurnAccess<'_>,
         original: Original,
+        control: MaintenanceControl,
         receiver: MaintenanceReceiver,
     ) -> Result<(), Error> {
+        if original.slice.control != control.reference() {
+            return Err(Error::Scope);
+        }
+        self.check_maintenance_control(held, original.slice.held, original.slice.round, control)?;
         check_authority(held, self, original.slice, original.rights)?;
         let state = self.maintained(held, original.slice.held, original.slice.round)?;
         if phase(state)
@@ -654,11 +683,12 @@ impl CellRef {
     pub(in crate::basis) fn prepare_zero(
         self,
         held: &mut TurnAccess<'_>,
-        slice: MaintenanceSlice,
+        slice: ObservedSlice,
+        control: MaintenanceControl,
         receiver: &'static MaintenanceAccess,
     ) -> Result<AccessId, Error> {
         receiver.0.check_empty(held)?;
-        let plan = self.plan_access(held, slice, Rights::WRITE)?;
+        let plan = self.plan_access(held, slice, control, Rights::WRITE)?;
         let work = self.publish_access(held, plan, MaintenanceReceiver::Zero(receiver));
         Ok(receiver.0.publish(held, [work])[0])
     }
@@ -669,15 +699,20 @@ impl CellRef {
         at: HeldAt,
         id: MaintenanceId,
         access: AccessId,
+        control: MaintenanceControl,
         receiver: &'static MaintenanceAccess,
     ) -> Result<(), Error> {
         let original = receiver.0.position(held).active([access])?[0].original;
         if original.slice.held != at || original.slice.round != id {
             return Err(Error::Scope);
         }
-        receiver
-            .0
-            .accept(held, [self], [access], MaintenanceReceiver::Zero(receiver))
+        receiver.0.accept(
+            held,
+            [self],
+            [access],
+            [control],
+            MaintenanceReceiver::Zero(receiver),
+        )
     }
 
     pub(in crate::basis) fn settle_zero(
