@@ -17,7 +17,7 @@ use kernel::{
             },
             internal::{
                 aclint,
-                supervisor::Reception,
+                supervisor::{Error as ReceptionError, Reception, Supervisor},
                 timer::{self, State, Timer},
             },
         },
@@ -375,15 +375,42 @@ fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) 
     );
 }
 
-pub fn check(mut boot: Boot<'_>) {
+pub fn check(boot: Boot<'_>) {
     assert_eq!(boot.processor(), 0);
-    let mut reception = boot.take_reception().expect("major reception handoff");
-    assert!(boot.take_reception().is_none());
-    timer_test(&boot, &mut reception.timer, &mut reception.external);
-    external_test(&boot, &mut reception.external, &mut reception.timer);
+
+    // An enabled original line must reject admission without consuming it.
+    // Global SIE stays masked throughout this actual CSR test.
+    let status: usize;
+    unsafe {
+        core::arch::asm!("csrr {}, sstatus", out(reg) status, options(nostack, nomem));
+    }
+    assert_eq!(status & (1 << 1), 0);
+    let original: usize;
+    unsafe {
+        core::arch::asm!("csrrs {}, sie, {}", out(reg) original, in(reg) 1_usize << 9, options(nostack));
+    }
+    assert_eq!(original & ((1 << 5) | (1 << 9)), 0);
+    let rejected = matches!(Supervisor::take(), Err(ReceptionError::Context));
+    let enabled: usize;
+    unsafe {
+        core::arch::asm!("csrrc {}, sie, {}", out(reg) enabled, in(reg) 1_usize << 9, options(nostack));
+    }
+    assert_ne!(enabled & (1 << 9), 0);
+    assert!(rejected);
+
+    {
+        let mut reception = Supervisor::take().expect("original local reception");
+        assert_eq!(reception.timer.hart(), boot.processor() as u64);
+        assert_eq!(reception.external.hart(), boot.processor() as u64);
+        assert!(matches!(Supervisor::take(), Err(ReceptionError::Busy)));
+        timer_test(&boot, &mut reception.timer, &mut reception.external);
+        external_test(&boot, &mut reception.external, &mut reception.timer);
+    }
     let enabled: usize;
     unsafe {
         core::arch::asm!("csrr {}, sie", out(reg) enabled, options(nostack, nomem));
     }
     assert_eq!(enabled & ((1 << 5) | (1 << 9)), 0);
+    assert!(matches!(Supervisor::take(), Err(ReceptionError::Busy)));
+    boot_diagnostic::write("\nPASS supervisor-delivery preflight=1 busy=1 dropped=1\n");
 }

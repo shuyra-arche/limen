@@ -169,10 +169,8 @@ pub(crate) fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let retained = DeviceTree::new(retained).unwrap();
     unsafe { (&mut *(&raw mut DESCRIPTION)).write(retained) };
 
-    let line = boot
-        .take_reception()
-        .expect("original major delivery")
-        .timer;
+    let line = Supervisor::take().expect("original major delivery").timer;
+    assert_eq!(line.hart(), major as u64);
     assert!(matches!(Supervisor::take(), Err(ReceptionError::Busy)));
     unsafe { (&mut *LOCALS[0].line.get()).write(line) };
     let execution = Execution::new(

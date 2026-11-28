@@ -37,6 +37,22 @@ The UEFI ACPI reader is used during parsing and is gone before delivery.
 The backing DTB, ACPI and memory-map ranges retain their own retirement
 conditions.
 
+## Original local interrupt reception
+
+The native local register addresses the whole supplied resident storage, not
+an inferred address of a particular field. Every backend includes the shared
+Executor there. RV64 additionally has the original interrupt-owned delivery
+record for that processor; no other processor can consume it. Both Major and
+Minor install this same kind of native storage.
+
+Boot does not own or transport interrupt reception lines. RV64 consumers call
+`Supervisor::take()` directly from their admitted ordinary local context.
+The actual processor and global mask must match; both timer and external lines
+must be disabled. Rejected preflight leaves the original record available.
+Successful admission consumes it once; repeated admission rejects, even after
+the returned lines are dropped. Line disposal does not establish retirement
+of the original controller, comparator or pending effects.
+
 ## Minor launch
 
 Through the Processor Treaty, the launch owner selects a known inactive CPU

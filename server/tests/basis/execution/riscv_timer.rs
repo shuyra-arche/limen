@@ -13,7 +13,7 @@ use kernel::{
         chrono::riscv64::{description::RiscvTimebase, time::Counter},
         interrupt::{
             riscv64::internal::{
-                supervisor::Reception,
+                supervisor::{Reception, Supervisor},
                 timer::{Failure, State, Timer},
             },
             treaty::{AbsoluteTimer, TimerEffect},
@@ -73,10 +73,8 @@ pub(super) fn run(
     retained.copy_from_slice(bytes);
     let tree = DeviceTree::new(retained).expect("retained checked DTB");
     let major = boot.take_major().expect("original major relation");
-    let timer_line = boot
-        .take_reception()
-        .expect("original supervisor lines")
-        .timer;
+    let timer_line = Supervisor::take().expect("original supervisor lines").timer;
+    assert_eq!(timer_line.hart(), boot.processor() as u64);
     let execution = Execution::new(
         major,
         boot.terminal(),

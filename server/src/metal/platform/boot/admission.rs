@@ -13,9 +13,6 @@ use crate::metal::{
 use core::ops::Range;
 use limen_treaty::model::PhysicalRange;
 
-#[cfg(target_arch = "riscv64")]
-use crate::metal::interrupt::treaty::Supervisor;
-
 /// Original firmware facts alongside the hardware use admitted by Metal.
 pub(crate) struct Admission<'a> {
     pub(crate) processor: ProcessorId,
@@ -26,8 +23,6 @@ pub(crate) struct Admission<'a> {
     physical_stacks: [PhysicalRange; 2],
     #[cfg(limen_cooperative)]
     pub(crate) major: crate::metal::processor::treaty::Major,
-    #[cfg(target_arch = "riscv64")]
-    pub(crate) reception: Supervisor,
 }
 
 impl Admission<'_> {
@@ -97,10 +92,6 @@ pub(in crate::metal) unsafe extern "C" fn start(
             "FAIL Limen boot: local protection is not idle\n"
         )),
     };
-    #[cfg(target_arch = "riscv64")]
-    // The actual hart and its ordinary stack are installed before using CSRs.
-    let reception = Supervisor::take()
-        .unwrap_or_else(|_| terminal.reject(format_args!("FAIL Limen boot: local reception\n")));
     treaty::deliver(Admission {
         processor: ProcessorId::new(processor),
         terminal,
@@ -110,7 +101,5 @@ pub(in crate::metal) unsafe extern "C" fn start(
         physical_stacks,
         #[cfg(limen_cooperative)]
         major: unsafe { local.major() },
-        #[cfg(target_arch = "riscv64")]
-        reception,
     })
 }

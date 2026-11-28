@@ -2,6 +2,21 @@
 
 use core::arch::asm;
 
+use crate::metal::processor::executor::local::Executor;
+
+/// Original resident storage addressed by the native local register.
+pub(in crate::metal::processor::executor) struct Storage {
+    pub(in crate::metal::processor::executor) executor: Executor,
+}
+
+impl Storage {
+    pub(in crate::metal::processor::executor) const fn new() -> Self {
+        Self {
+            executor: Executor::new(),
+        }
+    }
+}
+
 const GS_BASE: u32 = 0xc000_0101;
 
 pub(in crate::metal::processor::executor) fn local_address() -> usize {

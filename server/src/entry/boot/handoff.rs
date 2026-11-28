@@ -24,8 +24,6 @@ pub struct Boot<'a> {
     stack: Range<usize>,
     #[cfg(limen_cooperative)]
     major: Option<Major>,
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
-    reception: Option<crate::metal::interrupt::treaty::Supervisor>,
 }
 
 impl<'a> Boot<'a> {
@@ -105,12 +103,6 @@ impl<'a> Boot<'a> {
         self.descriptions.sbi.expect("admitted SBI services")
     }
 
-    /// Move the major hart's exclusive RISC-V reception lines out of the handoff.
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
-    pub fn take_reception(&mut self) -> Option<crate::metal::interrupt::treaty::Supervisor> {
-        self.reception.take()
-    }
-
     pub fn acpi(&self) -> Option<&'a Acpi<'a>> {
         self.descriptions.acpi.as_ref()
     }
@@ -152,8 +144,6 @@ impl<'a> Boot<'a> {
             physical_stacks,
             #[cfg(limen_cooperative)]
             major: Some(admission.major),
-            #[cfg(target_arch = "riscv64")]
-            reception: Some(admission.reception),
         }
     }
 

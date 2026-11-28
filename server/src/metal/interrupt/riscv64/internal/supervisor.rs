@@ -65,7 +65,7 @@ impl Reception {
     }
 }
 
-/// The two independently borrowable reception lines handed off by Entry.
+/// The two independently borrowable reception lines of the original local CPU.
 /// Their ownership is not duplicated by controller admission.
 #[must_use]
 pub struct Supervisor {
@@ -77,10 +77,23 @@ pub struct Supervisor {
 mod native {
     use super::{Cause, Error, Operations, Reception, Supervisor};
     use crate::metal::processor::{
-        executor::riscv64::entry::status,
-        treaty::{claim_supervisor_reception, try_current_processor},
+        executor::riscv64::{current_delivery, entry::status},
+        treaty::try_current_processor,
     };
-    use core::{arch::asm, marker::PhantomData};
+    use core::{arch::asm, cell::Cell, marker::PhantomData};
+
+    /// One prepaid interrupt-owned delivery record in the native local storage.
+    pub(in crate::metal) struct Delivery {
+        claimed: Cell<bool>,
+    }
+
+    impl Delivery {
+        pub(in crate::metal) const fn new() -> Self {
+            Self {
+                claimed: Cell::new(false),
+            }
+        }
+    }
 
     fn valid(hart: u64) -> bool {
         try_current_processor().is_some_and(|current| current.get() as u64 == hart)
@@ -146,20 +159,23 @@ mod native {
         /// A failed check does not consume it; dropping a delivered line
         /// does not permit a second delivery or prove hardware retirement.
         pub fn take() -> Result<Self, Error> {
-            let processor = try_current_processor().ok_or(Error::Context)?;
+            let (processor, delivery) = current_delivery().ok_or(Error::Context)?;
             let hart = processor.get() as u64;
             let timer = Reception::new(hart, Cause::Timer);
             let external = Reception::new(hart, Cause::External);
             if !timer.valid() || timer.enabled() || external.enabled() {
                 return Err(Error::Context);
             }
-            if !claim_supervisor_reception(processor) {
+            if delivery.claimed.replace(true) {
                 return Err(Error::Busy);
             }
             Ok(Self { timer, external })
         }
     }
 }
+
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+pub(in crate::metal) use native::Delivery;
 
 /// Observe the actual full supervisor enable register; no control is granted.
 #[cfg(all(limen_target, target_arch = "riscv64"))]

@@ -35,8 +35,7 @@ pub(in crate::metal) unsafe fn install(
     material: &local::Material,
 ) -> Result<&'static local::Executor, Failure> {
     let entry = admit(stack).ok_or(Failure::Entry)?;
-    let local = unsafe { material.bind() };
-    unsafe { local.install(processor, entry) };
+    let local = unsafe { material.install(processor, entry) };
     if !can_switch() {
         return Err(Failure::Protection);
     }

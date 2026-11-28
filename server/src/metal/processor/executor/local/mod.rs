@@ -93,7 +93,7 @@ impl Major {
 /// Resident storage supplied by one actual CPU's construction path.
 #[cfg(any(limen_target, test))]
 pub struct LocalStorage<const N: usize> {
-    local: Executor,
+    resident: native::Storage,
     synchronization: Supply<N>,
 }
 
@@ -106,14 +106,14 @@ unsafe impl<const N: usize> Sync for LocalStorage<N> {}
 impl<const N: usize> LocalStorage<N> {
     pub const fn new(synchronization: Supply<N>) -> Self {
         Self {
-            local: Executor::new(),
+            resident: native::Storage::new(),
             synchronization,
         }
     }
 
     pub(in crate::metal) const fn material(&'static self) -> Material {
         Material {
-            local: &self.local,
+            resident: &self.resident,
             synchronization: self.synchronization.material(),
         }
     }
@@ -122,7 +122,7 @@ impl<const N: usize> LocalStorage<N> {
 /// Fixed local material passed from the construction site to native startup.
 #[cfg(any(limen_target, test))]
 pub(in crate::metal) struct Material {
-    local: &'static Executor,
+    resident: &'static native::Storage,
     synchronization: synchronization::Material,
 }
 
@@ -131,10 +131,32 @@ impl Material {
     /// # Safety
     /// Only the entering CPU may establish the fixed synchronization
     /// association, before installing any local register or ordinary operation.
-    pub(in crate::metal) unsafe fn bind(&self) -> &'static Executor {
+    unsafe fn bind(&self) -> &'static native::Storage {
         let synchronization = unsafe { self.synchronization.bind() };
-        assert!(self.local.synchronization.set(synchronization).is_ok());
-        self.local
+        assert!(self.resident.executor.synchronization.set(synchronization).is_ok());
+        self.resident
+    }
+
+    /// Install the original resident native storage, including the shared
+    /// Executor, on the entering CPU. Its fixed material must be exclusive.
+    ///
+    /// # Safety
+    /// The actual entry owner retains the vectors, terminal and ordinary
+    /// stacks. No ordinary interrupt or continuation may enter during install.
+    #[cfg(limen_target)]
+    pub(in crate::metal::processor::executor) unsafe fn install(
+        &self,
+        identity: usize,
+        entry: Entry,
+    ) -> &'static Executor {
+        let resident = unsafe { self.bind() };
+        let local = &resident.executor;
+        assert!(machine::entry().is_some_and(|observed| entry.permits(observed)));
+        assert!(local.entry.get().is_none());
+        local.entry.set(Some(entry));
+        local.identity.set(ProcessorId::new(identity));
+        unsafe { native::install_local(ptr::from_ref(resident).expose_provenance()) };
+        local
     }
 }
 
@@ -148,8 +170,6 @@ pub(in crate::metal) struct Executor {
     cooperative: Cell<Option<CooperativeBinding>>,
     #[cfg(limen_target)]
     runtime: Cell<Option<&'static RuntimeTrap>>,
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
-    supervisor_reception: Cell<bool>,
     protection: protection::LocalProtection,
     synchronization: OnceCell<&'static LocalSync>,
 }
@@ -170,8 +190,6 @@ impl Executor {
             cooperative: Cell::new(None),
             #[cfg(limen_target)]
             runtime: Cell::new(None),
-            #[cfg(all(limen_target, target_arch = "riscv64"))]
-            supervisor_reception: Cell::new(false),
             protection: protection::LocalProtection::new(),
             synchronization: OnceCell::new(),
         }
@@ -180,25 +198,6 @@ impl Executor {
     #[cfg(limen_target)]
     pub(in crate::metal::processor) fn identity(&self) -> ProcessorId {
         self.identity.get()
-    }
-
-    /// Consume the one original supervisor reception delivery. Only the
-    /// verified local ordinary entry may reach this field.
-    #[cfg(all(limen_target, target_arch = "riscv64"))]
-    pub(in crate::metal::processor) fn claim_supervisor_reception(&self) -> bool {
-        !self.supervisor_reception.replace(true)
-    }
-
-    /// The caller owns this freshly initialized CPU and permanent local storage.
-    /// The actual entry owner keeps the verified vectors and terminal stack
-    /// alive. No ordinary interrupt or continuation may enter during install.
-    #[cfg(limen_target)]
-    pub(in crate::metal) unsafe fn install(&'static self, identity: usize, entry: Entry) {
-        assert!(machine::entry().is_some_and(|observed| entry.permits(observed)));
-        assert!(self.entry.get().is_none());
-        self.entry.set(Some(entry));
-        self.identity.set(ProcessorId::new(identity));
-        unsafe { native::install_local(ptr::from_ref(self).expose_provenance()) };
     }
 
     #[cfg(limen_target)]
@@ -230,26 +229,34 @@ impl Executor {
 }
 
 #[cfg(any(limen_target, test))]
-fn installed() -> Option<&'static Executor> {
+fn installed() -> Option<&'static native::Storage> {
     // The trusted machine entry clears the local register before any ordinary
     // Rust call. Until another trusted entry takes over, it is either zero or
     // the exact installed permanent local address. This is not a mechanism
     // for interpreting an arbitrary inherited or user-controlled register.
-    unsafe { ptr::with_exposed_provenance::<Executor>(native::local_address()).as_ref() }
+    unsafe { ptr::with_exposed_provenance::<native::Storage>(native::local_address()).as_ref() }
 }
 
-/// Only a trusted current kernel entry can acquire ordinary local protection.
+/// The native resident storage is accessible only at the verified ordinary
+/// entry. Its ISA-specific resources remain with their actual owners.
 #[cfg(limen_target)]
-pub(in crate::metal::processor) fn ordinary_local() -> Option<&'static Executor> {
+pub(in crate::metal::processor::executor) fn ordinary_storage() -> Option<&'static native::Storage> {
     let observed = machine::entry()?;
-    let local = installed()?;
+    let resident = installed()?;
+    let local = &resident.executor;
     if local
         .runtime()
         .is_some_and(|runtime| !runtime.ordinary_context())
     {
         return None;
     }
-    local.entry.get()?.permits(observed).then_some(local)
+    local.entry.get()?.permits(observed).then_some(resident)
+}
+
+/// Only a trusted current kernel entry can acquire ordinary local protection.
+#[cfg(limen_target)]
+pub(in crate::metal::processor) fn ordinary_local() -> Option<&'static Executor> {
+    Some(&ordinary_storage()?.executor)
 }
 
 /// Called from the recovering IRQ vector after saving the interrupted frame.
@@ -263,7 +270,7 @@ pub(in crate::metal::processor) fn interrupt_local() -> Option<(ProcessorId, &'s
 #[cfg(limen_target)]
 fn interrupt_executor() -> Option<(&'static Executor, &'static RuntimeTrap)> {
     let observed = machine::entry()?;
-    let local = installed()?;
+    let local = &installed()?.executor;
     let runtime = local.runtime()?;
     (runtime.interrupt_context(observed) && runtime.stack().contains(&native::stack_pointer()))
         .then_some((local, runtime))
@@ -271,7 +278,7 @@ fn interrupt_executor() -> Option<(&'static Executor, &'static RuntimeTrap)> {
 
 #[cfg(all(test, not(limen_target)))]
 pub(in crate::metal::processor) fn ordinary_local() -> Option<&'static Executor> {
-    installed()
+    Some(&installed()?.executor)
 }
 
 #[cfg(limen_cooperative)]

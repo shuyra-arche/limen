@@ -8,12 +8,24 @@ use core::{
 };
 use std::boxed::Box;
 
+pub(super) struct Storage {
+    pub(super) executor: Executor,
+}
+
+impl Storage {
+    pub(super) const fn new() -> Self {
+        Self {
+            executor: Executor::new(),
+        }
+    }
+}
+
 std::thread_local! {
-    static LOCAL: OnceCell<&'static Executor> = const { OnceCell::new() };
+    static LOCAL: OnceCell<&'static Storage> = const { OnceCell::new() };
     static MASKED: Cell<bool> = const { Cell::new(false) };
 }
 
-fn material<const N: usize>() -> &'static Executor {
+fn material<const N: usize>() -> &'static Storage {
     // This fixture owns the leaked local record and its original fixed
     // nodes for the entire test thread. No rebinding is allowed.
     unsafe {
