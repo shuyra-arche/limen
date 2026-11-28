@@ -31,6 +31,8 @@ scope server/src/metal/chrono/riscv64/counter.rs '.host and .riscv64 and (.runne
 scope server/src/metal/chrono/aarch64/counter.rs '((.host or .runner or .riscv64) | not)'
 scope server/src/metal/chrono/x86_64/counter.rs '((.host or .runner or .riscv64) | not)'
 scope server/src/metal/chrono/x86_64/description.rs '.host and ((.runner or .riscv64) | not)'
+scope server/src/metal/chrono/hpet/counter.rs '.host and .riscv64 and (.runner | not)'
+scope server/src/metal/chrono/hpet/mod.rs '.host and .riscv64 and (.runner | not)'
 scope server/src/metal/processor/executor/x86_64/major.rs '((.host or .runner or .riscv64) | not)'
 scope server/src/metal/processor/executor/x86_64/entry.rs '((.host or .runner or .riscv64) | not)'
 scope server/src/metal/processor/executor/aarch64/minor.rs '((.host or .runner or .riscv64) | not)'

@@ -127,9 +127,13 @@ separate the portable description and frequency interpretation
 (`description.rs`) from actual counter admission and reading
 (`counter.rs`). They retain their real RISC-V time, Arm virtual counter
 and x86 TSC qualifications. All use the original common Clock and
-Counter implementation. HPET remains a distinct device-backed counter
-with its original mapping, configuration and effect ownership; this
-does not extend it to unverified target profiles.
+Counter implementation. Register reads and mapped reads are common access
+forms, independent of the selected ISA. The HPET device protocol lives in
+`metal/chrono/hpet/`, with its original mapping, configuration and effect
+ownership. Its admission requires a matching ACPI description and actual
+ordered, exclusive device access; compilation on another ISA does not establish
+that a platform supplies an HPET or a valid mapping. Native HPET observation
+is verified on the existing x86_64 q35 fixture.
 
 ## Interrupt and translation profiles
 

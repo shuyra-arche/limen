@@ -40,7 +40,6 @@ impl Clock {
         })
     }
 
-    #[cfg(target_arch = "x86_64")]
     pub(in crate::metal::chrono) fn bind_mapped(
         processor: ProcessorId,
         frequency: core::num::NonZeroU64,
