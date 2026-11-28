@@ -131,12 +131,12 @@ impl Record {
     }
 }
 
-pub(super) struct ContentStorage<const CAPACITY: usize> {
+pub struct ContentStorage<const CAPACITY: usize> {
     records: [Entry<Record>; CAPACITY],
 }
 
 impl<const CAPACITY: usize> ContentStorage<CAPACITY> {
-    pub(super) const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             records: [const { Entry::EMPTY }; CAPACITY],
         }

@@ -20,15 +20,25 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
+mod content;
 mod conversion;
 mod holding_request;
+mod recoverable;
 mod retirement;
 
+pub use content::ContentStorage;
 pub use conversion::{ConversionReceipt, FlatConversion};
 pub use holding_request::{
     HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
 };
-pub use retirement::{DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn};
+use recoverable::Disposition;
+pub use recoverable::{
+    RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoveryConsent, RecoveryHolding, RecoveryIssue,
+    RecoveryIssuer, RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryRole,
+};
+pub use retirement::{
+    DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn, RecoveryDeleteReceiver,
+};
 
 /// Exact logical space identity at one generation of its resident slot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -108,7 +118,9 @@ impl FlatIssuer {
             right,
         };
         plan.acquire(mode, |held| {
-            flat.locked(held)?.check_open()?;
+            let state = flat.locked(held)?;
+            state.check_open()?;
+            state.check_ordinary()?;
             Ok(receiver.publish(held, permit)?)
         })?
     }
@@ -163,6 +175,7 @@ struct Holding {
     serial: Generation,
     range: PageRange,
     cell: Cell,
+    content: Option<content::ContentHolding>,
 }
 
 impl FlatPermit {
@@ -227,6 +240,7 @@ struct State {
     phase: Phase,
     last_holding: Option<Generation>,
     next_retirement: PageOffset,
+    disposition: Disposition,
     entries: GenerationTable<'static, FlatId, Holding>,
     tree: Tree,
 }
@@ -248,6 +262,13 @@ pub struct Flat {
 }
 
 impl State {
+    fn check_ordinary(&self) -> Result<(), Error> {
+        if !matches!(self.disposition, Disposition::Ordinary) {
+            return Err(Error::Scope);
+        }
+        Ok(())
+    }
+
     fn check_instance(&self, id: FlatId) -> Result<(), Error> {
         if !self.published || self.id != id {
             return Err(Error::Gone);
@@ -283,6 +304,11 @@ impl State {
     }
 
     fn prepare(&self, range: PageRange) -> Result<Insertion, Error> {
+        self.check_ordinary()?;
+        self.prepare_interval(range)
+    }
+
+    fn prepare_interval(&self, range: PageRange) -> Result<Insertion, Error> {
         self.check_open()?;
         Generation::next(self.last_holding).ok_or(Error::Exhausted)?;
         let position = self
@@ -315,6 +341,7 @@ impl State {
             serial,
             range,
             cell,
+            content: None,
         };
         let at = self.held_at(key, &holding);
         assert!(self.entries.publish(reservation, holding).is_ok());
@@ -355,6 +382,7 @@ impl FlatSlot {
                 phase: Phase::Retired,
                 last_holding: None,
                 next_retirement: PageOffset::new(0),
+                disposition: Disposition::Ordinary,
                 entries,
                 tree: Tree::new(&mut storage.links),
             }),
@@ -379,30 +407,8 @@ impl FlatSlot {
         plan.acquire(mode, |held| {
             retirement.preflight_publication(held)?;
             let state = held.access(&self.state).expect("original Flat slot");
-            if state.phase != Phase::Retired {
-                return Err(Error::Conflict);
-            }
-            assert!(state.tree.is_empty());
-            let id = if state.published {
-                let generation =
-                    Generation::next(Some(state.id.generation)).ok_or(Error::Exhausted)?;
-                let id = FlatId {
-                    slot: self.identity,
-                    generation,
-                };
-                state
-                    .entries
-                    .recycle_empty(id)
-                    .expect("fully retired Holding storage");
-                id
-            } else {
-                state.id
-            };
-            state.id = id;
-            state.published = true;
-            state.phase = Phase::Open;
-            state.last_holding = None;
-            state.next_retirement = PageOffset::new(0);
+            let id = self.next_identity(state)?;
+            self.install(state, id, Disposition::Ordinary);
             let flat = Flat {
                 id,
                 pages,
@@ -412,6 +418,36 @@ impl FlatSlot {
             let delete = retirement.publish(held, &flat, full);
             Ok((flat, FlatIssuer { flat: id, pages }, delete))
         })?
+    }
+
+    fn next_identity(&self, state: &State) -> Result<FlatId, Error> {
+        if state.phase != Phase::Retired {
+            return Err(Error::Conflict);
+        }
+        if !state.published {
+            return Ok(state.id);
+        }
+        let generation = Generation::next(Some(state.id.generation)).ok_or(Error::Exhausted)?;
+        Ok(FlatId {
+            slot: self.identity,
+            generation,
+        })
+    }
+
+    fn install(&self, state: &mut State, id: FlatId, disposition: Disposition) {
+        assert!(state.tree.is_empty());
+        if state.published {
+            state
+                .entries
+                .recycle_empty(id)
+                .expect("fully retired Holding storage");
+        }
+        state.id = id;
+        state.published = true;
+        state.phase = Phase::Open;
+        state.last_holding = None;
+        state.next_retirement = PageOffset::new(0);
+        state.disposition = disposition;
     }
 }
 
@@ -634,7 +670,9 @@ impl Flat {
         select.plan(&mut plan);
         authority.plan_access_preparation(&mut plan, cell, receiver);
         plan.acquire(mode, |held| {
-            let original = self.locked(held)?.original(expected)?;
+            let state = self.locked(held)?;
+            state.check_ordinary()?;
+            let original = state.original(expected)?;
             if original.cell.id() != cell.id() || !original.range.covers(pages) {
                 return Err(Error::Scope);
             }
@@ -746,6 +784,7 @@ impl Flat {
         open: bool,
     ) -> Result<(), Error> {
         let state = self.locked(held)?;
+        state.check_ordinary()?;
         if open {
             state.check_open()?;
         }

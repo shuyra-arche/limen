@@ -6,8 +6,12 @@ use super::{
     AccessCursor, CellId, CellRef, CellReturn, Error, Flat, FlatId, FlatPermit, FlatRight,
     FlatSlot, HeldAt, Phase, RootHolding, RootSlot, TurnAccess, TurnLock, TurnMode, TurnPlan,
     TurnWorkspace, cell,
+    recoverable::{
+        DELETE_POSITION, Disposition, RecoveryConsent, RecoveryHolding, RecoveryOffer,
+        RecoveryPermit, RecoveryReceiver, RecoveryRole,
+    },
 };
-use crate::metal::memory::allocator::treaty::Retired;
+use crate::{basis::pend::first_issue, metal::memory::allocator::treaty::Retired};
 
 #[derive(Clone, Copy)]
 struct Binding {
@@ -42,10 +46,16 @@ enum Record {
     Vacant,
     Ready {
         binding: Binding,
-        holding: RootHolding<FlatPermit>,
+        holding: DeleteHolding,
     },
     Shutting(Binding),
     Retired(DeleteReceipt),
+}
+
+#[derive(Clone, Copy)]
+enum DeleteHolding {
+    Ordinary(RootHolding<FlatPermit>),
+    Recoverable(RecoveryHolding),
 }
 
 impl Record {
@@ -62,6 +72,7 @@ impl Record {
 /// Its dedicated Cell receiver supplies one outstanding handoff at a time.
 pub struct FlatRetirement {
     root: RootSlot<FlatPermit>,
+    recoverable: RecoveryReceiver,
     record: TurnLock<Record>,
     returning: CellReturn,
 }
@@ -70,6 +81,7 @@ impl FlatRetirement {
     pub const fn new() -> Self {
         Self {
             root: RootSlot::new(),
+            recoverable: RecoveryReceiver::new(),
             record: TurnLock::new(Record::Vacant),
             returning: CellReturn::new(),
         }
@@ -115,7 +127,58 @@ impl FlatRetirement {
             .access(&self.record)
             .expect("original Flat retirement position") = Record::Ready {
             binding: Binding::new(flat),
-            holding,
+            holding: DeleteHolding::Ordinary(holding),
+        };
+        FlatDelete {
+            owner: self,
+            flat: flat.id,
+        }
+    }
+
+    /// Claim the resident original DELETE receiver through its real owner.
+    /// The role cannot be released by a caller before DELETE acceptance.
+    pub fn claim_recoverable(&'static self) -> Result<RecoveryDeleteReceiver, Error> {
+        Ok(RecoveryDeleteReceiver(self.recoverable.claim()?))
+    }
+
+    pub(super) fn plan_recovery(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        plan.insert(&self.record)
+            .expect("original Flat retirement position");
+    }
+
+    pub(super) fn preflight_recovery(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        delete: &RecoveryConsent,
+    ) -> Result<(), Error> {
+        if !self.recoverable.matches_consent(delete) {
+            return Err(Error::Scope);
+        }
+        if !matches!(
+            held.access(&self.record)
+                .expect("original Flat retirement position"),
+            Record::Vacant
+        ) {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
+    pub(super) fn publish_recovery(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        flat: &Flat,
+        delete: RecoveryConsent,
+    ) -> FlatDelete {
+        let holding = self
+            .recoverable
+            .installed(held, delete)
+            .expect("jointly published DELETE");
+        *held
+            .access(&self.record)
+            .expect("original Flat retirement position") = Record::Ready {
+            binding: Binding::new(flat),
+            holding: DeleteHolding::Recoverable(holding),
         };
         FlatDelete {
             owner: self,
@@ -139,6 +202,29 @@ impl FlatRetirement {
                 },
             )
         }))
+    }
+}
+
+/// The real resident DELETE recipient's consent-only side. The publication
+/// installs its operative holding into the retirement owner itself.
+pub struct RecoveryDeleteReceiver(first_issue::Receiver<FlatId, RecoveryPermit>);
+
+impl RecoveryDeleteReceiver {
+    pub fn consent(
+        &self,
+        offer: RecoveryOffer,
+        flat: FlatId,
+        permit: RecoveryPermit,
+        mode: TurnMode,
+    ) -> Result<RecoveryConsent, Error> {
+        if permit.role() != RecoveryRole::Delete {
+            return Err(Error::Scope);
+        }
+        Ok(self.0.consent(offer, DELETE_POSITION, flat, permit, mode)?)
+    }
+
+    pub fn withdraw(&self, consent: RecoveryConsent) -> Result<(), Error> {
+        Ok(self.0.withdraw(consent)?)
     }
 }
 
@@ -290,7 +376,21 @@ impl Flat {
         let mut plan = workspace.plan();
         plan.insert(&self.slot.state).expect("original Flat");
         delete.plan(&mut plan);
-        delete.owner.root.plan(&mut plan);
+        let original = delete.owner.record.acquire(|record| {
+            if !record.belongs_to(delete.flat) {
+                return Err(Error::Gone);
+            }
+            match *record {
+                Record::Ready { holding, .. } => Ok(Some(holding)),
+                Record::Shutting(_) => Ok(None),
+                _ => Err(Error::Gone),
+            }
+        })??;
+        match original {
+            Some(DeleteHolding::Ordinary(holding)) => holding.plan(&mut plan),
+            Some(DeleteHolding::Recoverable(holding)) => holding.plan(&mut plan)?,
+            None => {}
+        }
         plan.acquire(mode, |held| {
             let (binding, holding) = match *delete.record(held)? {
                 Record::Ready { binding, holding } => (binding, holding),
@@ -299,14 +399,26 @@ impl Flat {
                 Record::Vacant => unreachable!("validated retirement record"),
             };
             self.locked(held)?.check_open()?;
-            let permit = holding.resolve(held)?;
             let full = PageOffset::new(0)
                 .range(self.pages)
                 .expect("nonempty Flat extent");
-            if permit.flat != self.id || permit.range != full || permit.right != FlatRight::Delete {
-                return Err(Error::Scope);
+            match holding {
+                DeleteHolding::Ordinary(holding) => {
+                    self.locked(held)?.check_ordinary()?;
+                    let permit = holding.resolve(held)?;
+                    if permit.flat != self.id
+                        || permit.range != full
+                        || permit.right != FlatRight::Delete
+                    {
+                        return Err(Error::Scope);
+                    }
+                    holding.release_locked(held)?;
+                }
+                DeleteHolding::Recoverable(holding) => {
+                    self.check_recovery_role_locked(held, &holding, RecoveryRole::Delete, full)?;
+                    holding.release_and_acknowledge_locked(held)?;
+                }
             }
-            holding.release_locked(held)?;
             let state = self.locked(held).expect("preflighted original Flat");
             state.next_retirement = PageOffset::new(0);
             state.phase = Phase::Shutting;
@@ -354,12 +466,18 @@ impl Flat {
                     state.tree.is_empty(),
                     "nothing can be inserted behind the closure cursor"
                 );
+                if matches!(&state.disposition, Disposition::Recoverable { content, .. } if !content.is_empty()) {
+                    return Err(Error::Conflict);
+                }
                 state.phase = Phase::Retired;
                 let receipt = DeleteReceipt { flat: self.id };
                 *delete.record(held).expect("preflighted retirement record") =
                     Record::Retired(receipt);
                 return Ok(None);
             };
+            // Recoverable holdings leave only via their exact content
+            // settlement or independent Candidate withdrawal transaction.
+            state.check_ordinary()?;
             let (key, holding) = state
                 .entries
                 .published_at(slot.index())

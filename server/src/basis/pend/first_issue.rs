@@ -399,6 +399,38 @@ impl<Source, Permit> FirstReceiver<Source, Permit> {
             Ok(Receiver(self))
         })?
     }
+
+    /// Check the actual resident owner's appointed position independently
+    /// of the issuer's otherwise valid group consent.
+    pub(crate) fn matches_consent(&self, consent: &Consent<Source, Permit>) -> bool {
+        ptr::eq(self, consent.position)
+    }
+
+    /// A domain's own embedded recipient may retain its genuine published
+    /// holding with its resource record in the original publication Turn.
+    pub(crate) fn installed(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        consent: Consent<Source, Permit>,
+    ) -> Result<Holding<Source, Permit>, Error> {
+        if !self.matches_consent(&consent) {
+            return Err(Error::Receiver);
+        }
+        let state = held.access(&self.0).ok_or(Error::Protection)?;
+        consent.check(state)?;
+        match &state.record {
+            ReceiveRecord::Held { reserved, pend }
+                if reserved.issue == consent.issue && pend.holding.is_some() =>
+            {
+                Ok(Holding {
+                    position: self,
+                    id: consent.id,
+                    issued_by: reserved.issue,
+                })
+            }
+            _ => Err(Error::Receiver),
+        }
+    }
 }
 
 impl<Source, Permit> Default for FirstReceiver<Source, Permit> {
@@ -631,6 +663,18 @@ impl<Source: Copy + Eq, Permit: Copy> Holding<Source, Permit> {
             self.original(state)?.1.consume()?;
             Ok(())
         })?
+    }
+
+    /// A resident domain can jointly record the last use of an installed
+    /// role, consume its holding, and acknowledge its exact local receipt.
+    pub(crate) fn release_and_acknowledge_locked(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(), Error> {
+        let state = held.access(&self.position.0).ok_or(Error::Protection)?;
+        self.original(state)?.1.consume()?;
+        state.record = ReceiveRecord::Vacant;
+        Ok(())
     }
 }
 

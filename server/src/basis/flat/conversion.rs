@@ -146,6 +146,7 @@ impl<const N: usize> Default for FlatConversion<N> {
 
 impl State {
     fn check_replacement<const INPUTS: usize, const OUTPUTS: usize>(&self) -> Result<(), Error> {
+        self.check_ordinary()?;
         self.check_open()?;
         let mut last = self.last_holding;
         for _ in 0..OUTPUTS {

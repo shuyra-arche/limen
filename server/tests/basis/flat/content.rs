@@ -11,7 +11,9 @@ use crate::{
             AccessStorage, CellConstruction, CellSlot, MaintenanceAccess, MaintenanceMode,
             MaintenanceRequest, MaintenanceSlice,
         },
-        flat::{FlatRetirement, FlatRight, FlatSlot, HoldingStorage},
+        flat::{
+            FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingStorage,
+        },
         pend::{Initial as InitialPend, PendSpace, RootSlot},
     },
     entry::boot::{
@@ -157,10 +159,34 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
             Fast,
         )
         .unwrap();
-    let held = flat
-        .hold(PageOffset::new(0), construction, cell, Fast)
+    let at = PageOffset::new(0);
+    let window = PageRange::new(at, PageOffset::new(1)).unwrap();
+    let hold = issuer
+        .issue(
+            &flat,
+            Box::leak(Box::new(RootSlot::new())),
+            window,
+            FlatRight::Hold,
+            Fast,
+        )
+        .unwrap()
+        .0;
+    let holding_request = Box::leak(Box::new(HoldingRequest::new()));
+    let holding_ticket = holding_request
+        .prepare(
+            HoldingOperation::Hold {
+                target: flat.id(),
+                at,
+                hold: hold.reference(),
+                construction,
+                cell,
+            },
+            Fast,
+        )
         .unwrap();
-    let window = PageRange::new(PageOffset::new(0), PageOffset::new(1)).unwrap();
+    let held = flat
+        .hold(at, construction, cell, hold, holding_ticket, Fast)
+        .unwrap();
     let control = || {
         let receiver = Box::leak(Box::new(RootSlot::new()));
         issuer
