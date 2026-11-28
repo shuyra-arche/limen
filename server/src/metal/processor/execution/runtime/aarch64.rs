@@ -165,9 +165,10 @@ extern "C" fn dispatch(frame: &mut Frame) -> bool {
     let Some((processor, runtime)) = local::interrupt_local() else {
         return false;
     };
-    runtime
-        .entry
-        .handle(Capture::Interrupt(Interrupt::new(processor, Native { _frame: frame })));
+    runtime.entry.handle(Capture::Interrupt(Interrupt::new(
+        processor,
+        Native { _frame: frame },
+    )));
     true
 }
 

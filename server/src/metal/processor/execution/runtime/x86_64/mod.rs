@@ -228,8 +228,13 @@ extern "sysv64" fn dispatch(frame: &mut Frame) {
     {
         Terminal::early().reject(format_args!("FAIL Limen IRQ cannot return to this frame\n"));
     }
-    let native = Native { runtime, _frame: frame };
-    runtime.entry.handle(Capture::Interrupt(Interrupt::new(processor, native)));
+    let native = Native {
+        runtime,
+        _frame: frame,
+    };
+    runtime
+        .entry
+        .handle(Capture::Interrupt(Interrupt::new(processor, native)));
 }
 
 #[unsafe(naked)]

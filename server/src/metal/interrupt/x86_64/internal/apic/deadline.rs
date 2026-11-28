@@ -294,7 +294,10 @@ mod native {
         /// # Safety
         /// The caller durably retains the ordinary deadline recheck for
         /// every accepted IRQ, even if EOI confirmation must be retried.
-        pub unsafe fn accept_interrupt(&mut self, irq: &mut Interrupt<'_>) -> Result<bool, Failure> {
+        pub unsafe fn accept_interrupt(
+            &mut self,
+            irq: &mut Interrupt<'_>,
+        ) -> Result<bool, Failure> {
             self.owner.interrupt_context(irq)?;
             if irq.vector() != self.vector() || !supported() {
                 return Err(Failure::Scope);

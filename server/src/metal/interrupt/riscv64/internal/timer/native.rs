@@ -174,10 +174,7 @@ impl<'a> Timer<'a> {
     /// # Safety
     /// The caller can make ordinary progress on this owner after IRQ return.
     /// Masking this line preserves any independent stop or wake obligations.
-    pub unsafe fn accept_interrupt(
-        &mut self,
-        interrupt: &Interrupt<'_>,
-    ) -> Result<bool, Failure> {
+    pub unsafe fn accept_interrupt(&mut self, interrupt: &Interrupt<'_>) -> Result<bool, Failure> {
         if interrupt.cause() != Cause::Timer
             || interrupt.processor().get() as u64 != self.local.hart()
             || !self.local.enabled()

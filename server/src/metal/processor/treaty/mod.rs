@@ -63,12 +63,12 @@ pub(crate) fn can_switch() -> bool {
     protect().is_some_and(|protection| protection.is_outer())
 }
 
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+pub use super::execution::runtime::Sources;
 #[cfg(limen_target)]
 pub(crate) use super::execution::runtime::{Capture, Handler};
 #[cfg(limen_target)]
 pub use super::execution::runtime::{Entry, InstallError, Interrupt, RuntimeTrap};
-#[cfg(all(limen_target, target_arch = "riscv64"))]
-pub use super::execution::runtime::Sources;
 
 #[cfg(limen_target)]
 pub(in crate::metal) use super::executor::backend::protection::wait_for_interrupt;

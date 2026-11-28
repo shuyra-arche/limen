@@ -1,8 +1,8 @@
 //! Installed same-level runtime entries, with an ISA-owned save shape.
 
 mod capture;
-pub use capture::{Entry, Interrupt};
 pub(crate) use capture::{Capture, Handler};
+pub use capture::{Entry, Interrupt};
 
 #[cfg(target_arch = "aarch64")]
 mod aarch64;

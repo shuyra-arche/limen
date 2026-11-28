@@ -267,11 +267,10 @@ impl Receiver {
     }
 
     /// Clear the same admitted software line from its actual trap layer.
-    pub fn acknowledge_interrupt(
-        &mut self,
-        interrupt: &Interrupt<'_>,
-    ) -> Result<(), Error> {
-        if interrupt.cause() != Cause::Software || interrupt.processor().get() as u64 != self.0.hart() {
+    pub fn acknowledge_interrupt(&mut self, interrupt: &Interrupt<'_>) -> Result<(), Error> {
+        if interrupt.cause() != Cause::Software
+            || interrupt.processor().get() as u64 != self.0.hart()
+        {
             return Err(Error::Scope);
         }
         self.acknowledge_pending()

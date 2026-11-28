@@ -121,10 +121,7 @@ impl Local {
 }
 
 static LOCALS: [Local; 2] = [const { Local::new() }; 2];
-static HOOKS: [Binding<usize>; 2] = [
-    Binding::new(0, interrupt),
-    Binding::new(1, interrupt),
-];
+static HOOKS: [Binding<usize>; 2] = [Binding::new(0, interrupt), Binding::new(1, interrupt)];
 static VECTORS: [RuntimeTrap; 2] = [
     RuntimeTrap::new(HOOKS[0].entry(), Sources::Timer),
     RuntimeTrap::new(HOOKS[1].entry(), Sources::Timer),
