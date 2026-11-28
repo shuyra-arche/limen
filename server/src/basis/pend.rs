@@ -1,8 +1,10 @@
-//! Root allocation authority installed in the kernel's initial PendSpace.
+//! Held authorization and trusted kernel root installation.
 
+use core::ptr;
 use limen_treaty::model::{Alignment, ByteLength};
 
 use crate::metal::{
+    identity::treaty::Generation,
     memory::allocator::treaty::{
         self as allocator, AllocationConstruction, AllocationId, AllocationPermit,
         AllocationPermitSlot, Allowance, Candidate, InitialAccess, LayoutLimit, MappedStorage,
@@ -66,6 +68,123 @@ impl<Permit: Copy> Pend<Permit> {
 
     pub(crate) fn shut(&mut self) {
         self.branch = Admission::Shut;
+    }
+}
+
+struct Root<Permit> {
+    generation: Option<Generation>,
+    pend: Option<Pend<Permit>>,
+}
+
+/// A resident, prepaid receive position for a domain-issued kernel root.
+/// Distinct roots are independent, with no derivation in this kernel path.
+pub struct RootSlot<Permit>(TurnLock<Root<Permit>>);
+
+impl<Permit: Copy + 'static> RootSlot<Permit> {
+    pub const fn new() -> Self {
+        Self(TurnLock::new(Root {
+            generation: None,
+            pend: None,
+        }))
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        plan.insert(&self.0)
+            .expect("original root receive position");
+    }
+
+    /// The domain owner admits the permit and the recipient in this Turn.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn publish(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        permit: Permit,
+    ) -> Result<(RootHolding<Permit>, RootRevoker<Permit>), Error> {
+        let root = held.access(&self.0).ok_or(Error::Protection)?;
+        if root
+            .pend
+            .as_ref()
+            .is_some_and(|pend| pend.holding.is_some())
+        {
+            return Err(Error::Installed);
+        }
+        let generation = Generation::next(root.generation).ok_or(Error::Exhausted)?;
+        root.generation = Some(generation);
+        root.pend = Some(Pend::held(permit));
+        let holding = RootHolding {
+            slot: self,
+            generation,
+        };
+        Ok((holding, RootRevoker(holding)))
+    }
+}
+
+impl<Permit: Copy + 'static> Default for RootSlot<Permit> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The exact original holding. Copies refer to the same independently
+/// revocable root and all lose operation authority when the holder releases.
+pub struct RootHolding<Permit: 'static> {
+    slot: &'static RootSlot<Permit>,
+    generation: Generation,
+}
+
+impl<Permit> Clone for RootHolding<Permit> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Permit> Copy for RootHolding<Permit> {}
+
+impl<Permit> PartialEq for RootHolding<Permit> {
+    fn eq(&self, other: &Self) -> bool {
+        ptr::eq(self.slot, other.slot) && self.generation == other.generation
+    }
+}
+
+impl<Permit> Eq for RootHolding<Permit> {}
+
+impl<Permit: Copy> RootHolding<Permit> {
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+        self.slot.plan(plan);
+    }
+
+    fn original(self, root: &mut Root<Permit>) -> Result<&mut Pend<Permit>, Error> {
+        if root.generation != Some(self.generation) {
+            return Err(Error::Receiver);
+        }
+        root.pend.as_mut().ok_or(Error::Receiver)
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
+        let root = held.access(&self.slot.0).ok_or(Error::Protection)?;
+        self.original(root)?.resolve()
+    }
+
+    pub fn release(self) -> Result<(), Error> {
+        self.slot.0.acquire(|root| {
+            self.original(root)?.consume()?;
+            Ok(())
+        })?
+    }
+}
+
+/// Authority to close one original root independently of the actual holder.
+pub struct RootRevoker<Permit: 'static>(RootHolding<Permit>);
+
+impl<Permit: Copy> RootRevoker<Permit> {
+    pub fn revoke(&self) -> Result<(), Error> {
+        self.0.slot.0.acquire(|root| {
+            self.0.original(root)?.shut();
+            Ok(())
+        })?
     }
 }
 

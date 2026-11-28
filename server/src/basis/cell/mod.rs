@@ -239,7 +239,7 @@ struct OrdinaryAccesses {
     // The exclusive maintenance exception is prepaid independently of
     // ordinary access capacity, including a completely full ordinary store.
     #[cfg(any(limen_cooperative, test))]
-    exception: Option<AccessRecord>,
+    exception: Option<maintenance::access::Exception>,
     #[cfg(any(limen_cooperative, test))]
     exception_generation: Option<Generation>,
 }
@@ -1099,8 +1099,9 @@ pub use closing::{AccessCursor, AccessDiscovery};
 pub use disposition::CellReturn;
 #[cfg(any(limen_cooperative, test))]
 pub use maintenance::{
-    MaintenanceAccess, MaintenanceCopy, MaintenanceId, MaintenanceMode, MaintenancePhase,
-    MaintenanceSlice,
+    MaintenanceAccess, MaintenanceCopy, MaintenanceId, MaintenanceMode, MaintenanceOutcome,
+    MaintenancePhase, MaintenanceReceipt, MaintenanceReceiver, MaintenanceRequest,
+    MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult, MaintenanceSlice,
 };
 
 #[cfg(limen_cooperative)]

@@ -15,8 +15,8 @@ guest::entry! {
     // nested maintenance-copy fixture. Its previous 64 KiB image stack
     // timed out during ordinary Mapping. Provision a separate larger
     // bound and retain phase diagnostics; the timeout's cause is not
-    // established. Neither production nor other guest bounds change.
-    major: (128 * 1024, 6),
+    // established. Cross-Flat copy needs nine actual Turn nodes.
+    major: (128 * 1024, 9),
     test: |boot| {
         native::check(&boot);
     },

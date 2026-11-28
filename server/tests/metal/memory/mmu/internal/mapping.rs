@@ -7,11 +7,16 @@ use kernel::{
         cell::{
             self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
             CellConstruction, CellId, CellReturn, CellSlot, MaintenanceAccess, MaintenanceCopy,
-            MaintenanceId, MaintenanceMode, MaintenancePhase, MaintenanceSlice, Rights,
+            MaintenanceId, MaintenanceMode, MaintenanceOutcome, MaintenancePhase,
+            MaintenanceReceipt, MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId,
+            MaintenanceRequestState, MaintenanceResult, MaintenanceSlice, Rights,
         },
-        flat::{self, Flat, HeldAt, HoldingStorage, Phase as FlatPhase},
+        flat::{
+            self, Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, HoldingStorage,
+            Phase as FlatPhase,
+        },
         nest::{self, LocalNest, MappingId, MappingPhase, MappingProgress},
-        pend::{self, Initial as InitialPend, PendSpace},
+        pend::{self, Initial as InitialPend, PendSpace, RootHolding, RootSlot},
     },
     metal::{
         memory::{
@@ -47,6 +52,15 @@ static SECOND_ACCESS: AccessPreparation = AccessPreparation::new();
 static mut LEFT_HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
 static mut RIGHT_HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
 static CELL_RETURN: CellReturn = CellReturn::new();
+static DATA_CONTROL: RootSlot<FlatPermit> = RootSlot::new();
+static DATA_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
+static DATA_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
+static STAGING_CONTROL: RootSlot<FlatPermit> = RootSlot::new();
+static STAGING_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
+static STAGING_RELEASE: RootSlot<FlatPermit> = RootSlot::new();
+static STAGING_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
+static MAINTENANCE_COPY: MaintenanceCopy = MaintenanceCopy::new();
+static MAINTENANCE_ZERO: MaintenanceAccess = MaintenanceAccess::new();
 
 type Table = (&'static TableStore, TableId);
 
@@ -744,11 +758,11 @@ unsafe fn check_cell_closure(
     assert_eq!(load(address + PAGE), 0xabcd);
     let original = owner.observe_mapping(mapping).unwrap();
     let granule = PageSize::new(PAGE).unwrap();
-    let left = Flat::new(PageCount::new(1 << 32), granule, unsafe {
+    let (left, left_issuer) = Flat::new_with_issuer(PageCount::new(1 << 32), granule, unsafe {
         &mut *(&raw mut LEFT_HOLDINGS)
     })
     .unwrap();
-    let right = Flat::new(PageCount::new(8), granule, unsafe {
+    let (right, right_issuer) = Flat::new_with_issuer(PageCount::new(8), granule, unsafe {
         &mut *(&raw mut RIGHT_HOLDINGS)
     })
     .unwrap();
@@ -820,8 +834,21 @@ unsafe fn check_cell_closure(
     kernel::metal::platform::boot::treaty::write("BEGIN cell maintenance\n");
     let (mapping, read, write) = unsafe {
         check_maintenance(
-            owner, &left, back, cell, bytes, mapping, write, tables, load, &right, allowance,
-            staging, mapped,
+            owner,
+            &left,
+            &left_issuer,
+            back,
+            cell,
+            bytes,
+            mapping,
+            write,
+            tables,
+            load,
+            &right,
+            &right_issuer,
+            allowance,
+            staging,
+            mapped,
         )
     };
     let original = owner.observe_mapping(mapping).unwrap();
@@ -958,6 +985,7 @@ unsafe fn check_cell_closure(
 unsafe fn check_maintenance(
     owner: &mut LocalNest<'_, '_>,
     flat: &Flat,
+    issuer: &FlatIssuer,
     held: HeldAt,
     cell: CellId,
     bytes: ByteRange,
@@ -966,6 +994,7 @@ unsafe fn check_maintenance(
     tables: [Table; 2],
     load: &impl Fn(u64) -> u64,
     staging_flat: &Flat,
+    staging_issuer: &FlatIssuer,
     allowance: &Allowance,
     staging: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -974,9 +1003,35 @@ unsafe fn check_maintenance(
     let address = original.range.start();
     let last = address.get() + 4096;
     let before = flat.inspect(held.start).unwrap().unwrap();
-    let round = flat
-        .begin_maintenance(held, MaintenanceMode::ReadWrite, Fast)
+    let (current, original_revoker) = issuer
+        .issue(flat, &DATA_CONTROL, before.range, FlatRight::Maintain, Fast)
         .unwrap();
+    let (successor, _) = issuer
+        .issue(
+            flat,
+            &DATA_SUCCESSOR,
+            before.range,
+            FlatRight::Maintain,
+            Fast,
+        )
+        .unwrap();
+    let ticket = flat
+        .prepare_maintenance(
+            held,
+            MaintenanceMode::ReadWrite,
+            current,
+            successor,
+            &DATA_MAINTENANCE,
+            Fast,
+        )
+        .unwrap();
+    assert_eq!(
+        flat.begin_maintenance(held, ticket, current, Fast),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
+    flat.accept_maintenance(held, ticket, successor, Fast)
+        .unwrap();
+    let round = flat.begin_maintenance(held, ticket, current, Fast).unwrap();
     assert_eq!(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
         Err(cell::Error::Shut)
@@ -994,8 +1049,15 @@ unsafe fn check_maintenance(
     assert_eq!(owner.observe_mapping(mapping), Ok(original));
     assert_eq!(SECOND_ACCESS.observe(), Ok(Some(write)));
     assert_eq!(
-        flat.open_maintained(held, round, None, Fast),
+        flat.open_maintained(held, round, None, ticket, current, Fast),
         Err(flat::Error::Cell(cell::Error::Access))
+    );
+
+    flat.takeover_maintenance(held, round, ticket, successor, Fast)
+        .unwrap();
+    assert_eq!(
+        flat.takeover_maintenance(held, round, ticket, successor, Fast),
+        Err(flat::Error::Cell(cell::Error::Scope))
     );
 
     // Both receivers refer to the one persisted drain cursor.
@@ -1051,7 +1113,7 @@ unsafe fn check_maintenance(
         Ok(MaintenancePhase::Synchronizing { after: None })
     );
     assert_eq!(
-        flat.open_maintained(held, round, None, Fast),
+        flat.open_maintained(held, round, None, ticket, successor, Fast),
         Err(flat::Error::Cell(cell::Error::Access))
     );
     assert_eq!(
@@ -1059,20 +1121,39 @@ unsafe fn check_maintenance(
         Ok(MaintenancePhase::Quiescent { after: None })
     );
     assert_eq!(flat.inspect(held.start), Ok(Some(before)));
+    assert_eq!(
+        flat.open_maintained(held, round, None, ticket, current, Fast),
+        Err(flat::Error::Cell(cell::Error::Scope))
+    );
+    original_revoker.revoke().unwrap();
     let after = unsafe {
         check_copy_and_zero(
             flat,
             held,
             round,
+            ticket,
+            successor,
             bytes,
             staging_flat,
+            staging_issuer,
             allowance,
             staging,
             mapped,
         )
     };
-    flat.open_maintained(held, round, Some(after), Fast)
+    flat.open_maintained(held, round, Some(after), ticket, successor, Fast)
         .unwrap();
+    let receipt = MaintenanceReceipt {
+        held,
+        round,
+        after: Some(after),
+        result: MaintenanceResult::Opened,
+        taken_over: true,
+    };
+    assert_eq!(ticket.observe(), Ok(MaintenanceRequestState::Done(receipt)));
+    ticket.acknowledge(receipt).unwrap();
+    current.release().unwrap();
+    successor.release().unwrap();
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
     assert_eq!(resumed.advance(Fast), Err(cell::Error::Scope));
     let read = DATA_CONSTRUCTION
@@ -1101,7 +1182,7 @@ unsafe fn check_maintenance(
     assert_eq!(load(address.get() + 16), 0x5678);
     assert_eq!(load(last), 0xabcd);
     kernel::metal::platform::boot::treaty::write(
-        "PASS cell-maintenance drain=1 sync=1 reopen=1 retained-holding=1 stale-round=1 zero=1 bounded=1 after=1 copy=1 staging=1\n",
+        "PASS cell-maintenance drain=1 sync=1 reopen=1 retained-holding=1 stale-round=1 zero=1 bounded=1 after=1 copy=1 staging=1 takeover=1 receipts=1\n",
     );
     (next, read, next_write)
 }
@@ -1114,8 +1195,11 @@ unsafe fn check_copy_and_zero(
     flat: &Flat,
     held: HeldAt,
     round: MaintenanceId,
+    ticket: MaintenanceRequestId,
+    control: RootHolding<FlatPermit>,
     bytes: ByteRange,
     staging_flat: &Flat,
+    staging_issuer: &FlatIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -1141,8 +1225,53 @@ unsafe fn check_copy_and_zero(
     let staging_held = staging_flat
         .hold(PageOffset::new(0), &STAGING_CONSTRUCTION, staging, Fast)
         .unwrap();
+    let stage_range = staging_flat
+        .inspect(staging_held.start)
+        .unwrap()
+        .unwrap()
+        .range;
+    let (stage_control, _) = staging_issuer
+        .issue(
+            staging_flat,
+            &STAGING_CONTROL,
+            stage_range,
+            FlatRight::Maintain,
+            Fast,
+        )
+        .unwrap();
+    let (stage_successor, _) = staging_issuer
+        .issue(
+            staging_flat,
+            &STAGING_SUCCESSOR,
+            stage_range,
+            FlatRight::Maintain,
+            Fast,
+        )
+        .unwrap();
+    let (release, _) = staging_issuer
+        .issue(
+            staging_flat,
+            &STAGING_RELEASE,
+            stage_range,
+            FlatRight::Release,
+            Fast,
+        )
+        .unwrap();
+    let stage_ticket = staging_flat
+        .prepare_maintenance(
+            staging_held,
+            MaintenanceMode::ReadWrite,
+            stage_control,
+            stage_successor,
+            &STAGING_MAINTENANCE,
+            Fast,
+        )
+        .unwrap();
+    staging_flat
+        .accept_maintenance(staging_held, stage_ticket, stage_successor, Fast)
+        .unwrap();
     let stage_round = staging_flat
-        .begin_maintenance(staging_held, MaintenanceMode::ReadWrite, Fast)
+        .begin_maintenance(staging_held, stage_ticket, stage_control, Fast)
         .unwrap();
     assert_eq!(
         unsafe { staging_flat.advance_maintenance(staging_held, stage_round, Fast) },
@@ -1156,6 +1285,7 @@ unsafe fn check_copy_and_zero(
         held,
         round,
         after: None,
+        control,
         authority: &DATA_CONSTRUCTION,
         range: ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap(),
     };
@@ -1163,13 +1293,14 @@ unsafe fn check_copy_and_zero(
         held: staging_held,
         round: stage_round,
         after: None,
+        control: stage_control,
         authority: &STAGING_CONSTRUCTION,
         range: ByteRange::new(ByteOffset::new(32), ByteOffset::new(40)).unwrap(),
     };
     kernel::metal::platform::boot::treaty::write("PASS maintenance staging publication\n");
-    let mut copy = MaintenanceCopy::new();
+    let copy = &MAINTENANCE_COPY;
     assert_eq!(
-        flat.prepare_copy(source, flat, source, &mut copy, Fast),
+        flat.prepare_copy(source, flat, source, copy, Fast),
         Err(flat::Error::Scope)
     );
     let wrong = MaintenanceSlice {
@@ -1177,10 +1308,10 @@ unsafe fn check_copy_and_zero(
         ..destination
     };
     assert_eq!(
-        flat.prepare_copy(source, staging_flat, wrong, &mut copy, Fast),
+        flat.prepare_copy(source, staging_flat, wrong, copy, Fast),
         Err(flat::Error::Cell(cell::Error::Scope))
     );
-    assert_eq!(copy.observe(), None);
+    assert_eq!(copy.observe(), Ok(None));
     assert_eq!(
         flat.maintenance_phase(held, round, Fast),
         Ok(MaintenancePhase::Quiescent { after: None })
@@ -1191,12 +1322,23 @@ unsafe fn check_copy_and_zero(
     );
 
     let canceled = flat
-        .prepare_copy(source, staging_flat, destination, &mut copy, Fast)
+        .prepare_copy(source, staging_flat, destination, copy, Fast)
         .unwrap();
     assert_eq!(unsafe { copy.copy(canceled) }, Err(cell::Error::Access));
-    flat.cancel_copy(staging_flat, canceled, &mut copy, Fast)
+    let MaintenanceReceiver::Copy(recovered) = flat
+        .maintenance_receiver(held, round, canceled[0], Fast)
+        .unwrap()
+    else {
+        panic!("original prepared copy receiver must remain discoverable");
+    };
+    flat.cancel_copy(staging_flat, canceled, recovered, Fast)
         .unwrap();
-    assert_eq!(copy.observe(), None);
+    assert_eq!(copy.observe(), Ok(None));
+    assert_eq!(
+        copy.receipt(canceled),
+        Ok(Some(MaintenanceOutcome::Cancelled))
+    );
+    copy.acknowledge(canceled).unwrap();
     source.after = Some(canceled[0]);
     destination.after = Some(canceled[1]);
     assert_eq!(
@@ -1213,38 +1355,66 @@ unsafe fn check_copy_and_zero(
     );
 
     let saved = flat
-        .prepare_copy(source, staging_flat, destination, &mut copy, Fast)
+        .prepare_copy(source, staging_flat, destination, copy, Fast)
         .unwrap();
     assert_ne!(saved[0], canceled[0]);
     assert_ne!(saved[1], canceled[1]);
-    assert_eq!(copy.observe(), Some(saved));
+    assert_eq!(copy.observe(), Ok(Some(saved)));
+    assert_eq!(copy.acknowledge(canceled), Err(cell::Error::Scope));
     assert_eq!(
-        flat.accept_copy(staging_flat, [saved[1], saved[0]], &mut copy, Fast),
+        flat.accept_copy(
+            staging_flat,
+            [saved[1], saved[0]],
+            [source.control, destination.control],
+            copy,
+            Fast
+        ),
         Err(flat::Error::Cell(cell::Error::Scope))
     );
-    flat.accept_copy(staging_flat, saved, &mut copy, Fast)
+    flat.accept_copy(
+        staging_flat,
+        saved,
+        [source.control, destination.control],
+        copy,
+        Fast,
+    )
+    .unwrap();
+    assert_eq!(
+        flat.finish_copy(staging_flat, saved, copy, Fast),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
+    assert_eq!(
+        flat.cancel_copy(staging_flat, saved, copy, Fast),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
+    assert_eq!(
+        flat.open_maintained(held, round, source.after, ticket, control, Fast),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
+    assert_eq!(
+        staging_flat.open_maintained(
+            staging_held,
+            stage_round,
+            destination.after,
+            stage_ticket,
+            stage_control,
+            Fast,
+        ),
+        Err(flat::Error::Cell(cell::Error::Access))
+    );
+    let MaintenanceReceiver::Copy(recovered) = staging_flat
+        .maintenance_receiver(staging_held, stage_round, saved[1], Fast)
+        .unwrap()
+    else {
+        panic!("the second Cell must also discover the accepted copy receiver");
+    };
+    unsafe { recovered.copy(saved) }.unwrap();
+    unsafe { recovered.copy(saved) }.unwrap();
+    flat.finish_copy(staging_flat, saved, recovered, Fast)
         .unwrap();
-    assert_eq!(
-        flat.finish_copy(staging_flat, saved, &mut copy, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
-    );
-    assert_eq!(
-        flat.cancel_copy(staging_flat, saved, &mut copy, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
-    );
-    assert_eq!(
-        flat.open_maintained(held, round, source.after, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
-    );
-    assert_eq!(
-        staging_flat.open_maintained(staging_held, stage_round, destination.after, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
-    );
-    unsafe { copy.copy(saved) }.unwrap();
-    unsafe { copy.copy(saved) }.unwrap();
-    flat.finish_copy(staging_flat, saved, &mut copy, Fast)
-        .unwrap();
-    assert_eq!(copy.observe(), None);
+    assert_eq!(copy.observe(), Ok(None));
+    assert_eq!(copy.receipt(saved), Ok(Some(MaintenanceOutcome::Completed)));
+    copy.acknowledge(saved).unwrap();
     source.after = Some(saved[0]);
     destination.after = Some(saved[1]);
     assert_eq!(
@@ -1261,37 +1431,30 @@ unsafe fn check_copy_and_zero(
     );
 
     // Keep the original zero regression and the stage's accepted content.
-    let mut zero = MaintenanceAccess::new();
+    let zero = &MAINTENANCE_ZERO;
     assert_eq!(
         flat.prepare_zero(
-            held,
-            round,
-            source.after,
-            &DATA_CONSTRUCTION,
-            bytes,
-            &mut zero,
+            MaintenanceSlice {
+                range: bytes,
+                ..source
+            },
+            zero,
             Fast
         ),
         Err(flat::Error::Cell(cell::Error::Scope))
     );
-    let cleared = flat
-        .prepare_zero(
-            held,
-            round,
-            source.after,
-            &DATA_CONSTRUCTION,
-            source.range,
-            &mut zero,
-            Fast,
-        )
-        .unwrap();
-    flat.accept_zero(held, round, cleared, &mut zero, Fast)
+    let cleared = flat.prepare_zero(source, zero, Fast).unwrap();
+    flat.accept_zero(held, round, cleared, control, zero, Fast)
         .unwrap();
     unsafe { zero.clear(cleared) }.unwrap();
-    flat.finish_zero(held, round, cleared, &mut zero, Fast)
-        .unwrap();
+    flat.finish_zero(held, round, cleared, zero, Fast).unwrap();
     assert_eq!(
-        flat.open_maintained(held, round, Some(cleared), Fast),
+        zero.receipt(cleared),
+        Ok(Some(MaintenanceOutcome::Completed))
+    );
+    zero.acknowledge(cleared).unwrap();
+    assert_eq!(
+        flat.open_maintained(held, round, Some(cleared), ticket, control, Fast),
         Err(flat::Error::Cell(cell::Error::Access))
     );
     assert_eq!(
@@ -1301,22 +1464,33 @@ unsafe fn check_copy_and_zero(
         })
     );
     assert_eq!(
-        flat.open_maintained(held, round, source.after, Fast),
+        flat.open_maintained(held, round, source.after, ticket, control, Fast),
         Err(flat::Error::Cell(cell::Error::Access))
     );
 
     source.after = Some(cleared);
     source.range = ByteRange::new(ByteOffset::new(16), ByteOffset::new(24)).unwrap();
     let restored = staging_flat
-        .prepare_copy(destination, flat, source, &mut copy, Fast)
+        .prepare_copy(destination, flat, source, copy, Fast)
         .unwrap();
     staging_flat
-        .accept_copy(flat, restored, &mut copy, Fast)
+        .accept_copy(
+            flat,
+            restored,
+            [destination.control, source.control],
+            copy,
+            Fast,
+        )
         .unwrap();
     unsafe { copy.copy(restored) }.unwrap();
     staging_flat
-        .finish_copy(flat, restored, &mut copy, Fast)
+        .finish_copy(flat, restored, copy, Fast)
         .unwrap();
+    assert_eq!(
+        copy.receipt(restored),
+        Ok(Some(MaintenanceOutcome::Completed))
+    );
+    copy.acknowledge(restored).unwrap();
     assert_eq!(
         unsafe { staging_flat.advance_maintenance(staging_held, stage_round, Fast) },
         Ok(MaintenancePhase::Quiescent {
@@ -1330,11 +1504,27 @@ unsafe fn check_copy_and_zero(
         })
     );
 
+    assert_eq!(
+        staging_flat.release_maintained(
+            staging_held,
+            stage_round,
+            Some(restored[0]),
+            stage_ticket,
+            stage_control,
+            stage_control,
+            &CELL_RETURN,
+            Fast,
+        ),
+        Err(flat::Error::Scope)
+    );
     staging_flat
         .release_maintained(
             staging_held,
             stage_round,
             Some(restored[0]),
+            stage_ticket,
+            stage_control,
+            release,
             &CELL_RETURN,
             Fast,
         )
@@ -1352,6 +1542,21 @@ unsafe fn check_copy_and_zero(
     assert_eq!(returned.physical, physical);
     receipt.acknowledge().unwrap();
     assert_eq!(CELL_RETURN.observe(), Ok(None));
+    let stage_result = MaintenanceReceipt {
+        held: staging_held,
+        round: stage_round,
+        after: Some(restored[0]),
+        result: MaintenanceResult::Released,
+        taken_over: false,
+    };
+    assert_eq!(
+        stage_ticket.observe(),
+        Ok(MaintenanceRequestState::Done(stage_result))
+    );
+    stage_ticket.acknowledge(stage_result).unwrap();
+    stage_control.release().unwrap();
+    stage_successor.release().unwrap();
+    release.release().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
     restored[1]
 }

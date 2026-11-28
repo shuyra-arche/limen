@@ -30,6 +30,41 @@ pub(crate) struct RetainedRange<'a> {
     lifetime: PhantomData<&'a mut [MaybeUninit<u8>]>,
 }
 
+/// One checked byte span of a retained mapping. The caller must keep its
+/// original retention and exclusive access claim until this span is consumed.
+#[cfg(any(limen_cooperative, test))]
+pub(crate) struct RetainedBytes {
+    bytes: NonNull<[MaybeUninit<u8>]>,
+}
+
+#[cfg(any(limen_cooperative, test))]
+impl RetainedBytes {
+    /// # Safety
+    /// The original mapping is retained and every conflicting access is excluded.
+    pub(crate) unsafe fn clear(self) {
+        unsafe {
+            self.bytes
+                .as_ptr()
+                .cast::<u8>()
+                .write_bytes(0, self.bytes.len())
+        };
+    }
+
+    /// # Safety
+    /// Both original mappings are retained, all conflicting access is excluded
+    /// and the two spans cannot overlap.
+    pub(crate) unsafe fn copy_to(self, destination: Self) {
+        assert_eq!(self.bytes.len(), destination.bytes.len());
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                self.bytes.as_ptr().cast::<MaybeUninit<u8>>(),
+                destination.bytes.as_ptr().cast::<MaybeUninit<u8>>(),
+                self.bytes.len(),
+            )
+        };
+    }
+}
+
 // Moving this unique retention does not access the mapped bytes or change
 // their virtual address. The original owner retains every hardware duty.
 unsafe impl Send for RetainedRange<'_> {}
@@ -51,70 +86,19 @@ impl<'a> RetainedRange<'a> {
         NonNull::new(pointer.cast())
     }
 
-    /// Zero the already admitted bounded extent of this original RAM.
-    /// No exclusive reference escapes the actual retained owner.
-    ///
-    /// # Safety
-    /// All conflicting access to the original retained storage must be
-    /// excluded. The caller has checked the complete byte extent.
+    /// Locate a checked byte span without borrowing the underlying bytes.
     #[cfg(any(limen_cooperative, test))]
-    pub(crate) unsafe fn clear_range(&mut self, range: ByteRange) {
-        let start = usize::try_from(range.start().get()).expect("admitted start");
-        let length = range.length().as_usize().expect("admitted length");
-        assert!(
-            start
-                .checked_add(length)
-                .is_some_and(|end| end <= self.bytes.len())
-        );
-        unsafe {
-            self.bytes
-                .as_ptr()
-                .cast::<u8>()
-                .add(start)
-                .write_bytes(0, length)
-        };
-    }
-
-    /// Copy the exact bounded byte ranges of two independently admitted
-    /// retained mappings. No software byte reference escapes.
-    ///
-    /// # Safety
-    /// The caller has excluded conflicting software/hardware access,
-    /// checked both physical ranges and preserved both actual mappings.
-    /// The source and destination are nonoverlapping ordinary RAM.
-    #[cfg(any(limen_cooperative, test))]
-    pub(crate) unsafe fn copy_range(
-        &self,
-        range: ByteRange,
-        destination: &mut RetainedRange<'_>,
-        target: ByteRange,
-    ) {
-        assert!(!self.physical.overlaps(destination.physical));
-        assert_eq!(range.length(), target.length());
-        let source = usize::try_from(range.start().get()).expect("admitted source");
-        let output = usize::try_from(target.start().get()).expect("admitted destination");
-        let length = range.length().as_usize().expect("admitted length");
-        assert!(
-            source
-                .checked_add(length)
-                .is_some_and(|end| end <= self.bytes.len())
-        );
-        assert!(
-            output
-                .checked_add(length)
-                .is_some_and(|end| end <= destination.bytes.len())
-        );
-        unsafe {
-            core::ptr::copy_nonoverlapping(
-                self.bytes.as_ptr().cast::<MaybeUninit<u8>>().add(source),
-                destination
-                    .bytes
-                    .as_ptr()
-                    .cast::<MaybeUninit<u8>>()
-                    .add(output),
-                length,
-            )
-        };
+    pub(crate) fn bytes_in(&self, range: ByteRange) -> Option<RetainedBytes> {
+        let start = usize::try_from(range.start().get()).ok()?;
+        let length = range.length().as_usize()?;
+        if start.checked_add(length)? > self.bytes.len() {
+            return None;
+        }
+        // The checked extent is within the original non-null byte slice.
+        let bytes = unsafe { self.bytes.cast::<MaybeUninit<u8>>().add(start) };
+        Some(RetainedBytes {
+            bytes: NonNull::slice_from_raw_parts(bytes, length),
+        })
     }
 
     /// Recover exclusive access through the original pointer and mapping.

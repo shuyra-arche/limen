@@ -3,11 +3,21 @@
 use super::{
     AccessId, Admission, CellId, CellRef, Error, Generation, Role, State, Storage, TurnAccess,
 };
-mod access;
+pub(super) mod access;
 mod copy;
-use crate::basis::flat::HeldAt;
-pub use access::{MaintenanceAccess, MaintenanceSlice};
+mod request;
+use crate::basis::{
+    flat::{FlatPermit, HeldAt},
+    pend::RootHolding,
+};
+pub use access::{MaintenanceAccess, MaintenanceOutcome, MaintenanceReceiver, MaintenanceSlice};
 pub use copy::MaintenanceCopy;
+pub use request::{
+    MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
+    MaintenanceResult,
+};
+
+type Control = RootHolding<FlatPermit>;
 
 /// Never reused within a Cell instance. A later Holding or maintenance
 /// round cannot consume an earlier drain or synchronization decision.
@@ -39,6 +49,9 @@ pub(super) struct Maintenance {
     at: HeldAt,
     mode: MaintenanceMode,
     pub(super) phase: MaintenancePhase,
+    request: MaintenanceRequestId,
+    current: Control,
+    successor: Option<Control>,
 }
 
 fn phase(state: &State) -> MaintenancePhase {
@@ -63,8 +76,10 @@ impl CellRef {
         self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
-        mode: MaintenanceMode,
+        request: MaintenanceRequestId,
+        current: Control,
     ) -> Result<MaintenanceId, Error> {
+        let offer = request.ready(held, at, self.id, current)?;
         self.check_open(held)?;
         let state = held.access(&self.slot.0).expect("original Cell");
         let accesses = state.accesses.ordinary()?;
@@ -87,10 +102,61 @@ impl CellRef {
         record.admission = Admission::Maintaining(Maintenance {
             id,
             at,
-            mode,
+            mode: offer.mode,
             phase: MaintenancePhase::Draining { next: 0 },
+            request,
+            current,
+            successor: Some(offer.successor),
         });
+        request.start(held, offer, id);
         Ok(id)
+    }
+
+    pub(in crate::basis) fn check_maintenance_control(
+        self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        id: MaintenanceId,
+        current: Control,
+    ) -> Result<(), Error> {
+        let state = self.maintained(held, at, id)?;
+        let Admission::Maintaining(maintenance) = state.cell.as_ref().expect("live Cell").admission
+        else {
+            unreachable!("validated maintenance round");
+        };
+        if maintenance.current != current {
+            return Err(Error::Scope);
+        }
+        current.resolve(held)?;
+        Ok(())
+    }
+
+    pub(in crate::basis) fn takeover_maintenance(
+        self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        id: MaintenanceId,
+        request: MaintenanceRequestId,
+        successor: Control,
+    ) -> Result<(), Error> {
+        successor.resolve(held)?;
+        request.check_active(held, at, self.id, id)?;
+        let state = self.maintained(held, at, id)?;
+        let Admission::Maintaining(maintenance) =
+            &mut state.cell.as_mut().expect("live Cell").admission
+        else {
+            unreachable!("validated maintenance round");
+        };
+        if maintenance.request != request || maintenance.successor != Some(successor) {
+            return Err(Error::Scope);
+        }
+        if matches!(maintenance.phase, MaintenancePhase::Accessing { .. }) {
+            return Err(Error::Access);
+        }
+        maintenance.current = successor;
+        maintenance.successor = None;
+        request.record_takeover(held);
+        Ok(())
     }
 
     fn maintained<'a>(
@@ -177,9 +243,20 @@ impl CellRef {
         at: HeldAt,
         id: MaintenanceId,
         after: Option<AccessId>,
+        request: MaintenanceRequestId,
+        current: Control,
         release: bool,
     ) -> Result<(), Error> {
+        self.check_maintenance_control(held, at, id, current)?;
+        request.check_active(held, at, self.id, id)?;
         let state = self.maintained(held, at, id)?;
+        let Admission::Maintaining(maintenance) = state.cell.as_ref().expect("live Cell").admission
+        else {
+            unreachable!("validated maintenance round");
+        };
+        if maintenance.request != request {
+            return Err(Error::Scope);
+        }
         if phase(state) != (MaintenancePhase::Quiescent { after })
             || !state.accesses.is_empty()
             || !matches!(
@@ -194,6 +271,20 @@ impl CellRef {
         } else {
             Admission::Open
         };
+        request.finish(
+            held,
+            MaintenanceReceipt {
+                held: at,
+                round: id,
+                after,
+                result: if release {
+                    MaintenanceResult::Released
+                } else {
+                    MaintenanceResult::Opened
+                },
+                taken_over: maintenance.successor.is_none(),
+            },
+        );
         Ok(())
     }
 }

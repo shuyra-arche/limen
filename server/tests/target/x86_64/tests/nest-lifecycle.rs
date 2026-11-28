@@ -14,8 +14,8 @@ guest::entry! {
     prepare: native::prepare,
     // The Debug nest image's actual memory scenario overflowed the
     // former 64 KiB major stack (original guard diagnostic). Select its
-    // bound here rather than changing unrelated images or production.
-    major: (96 * 1024, 6),
+    // own stack bound and nine actual Turn nodes for cross-Flat copy.
+    major: (96 * 1024, 9),
     test: |boot| {
         native::check(boot, guest::finish)
     },
