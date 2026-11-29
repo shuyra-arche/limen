@@ -8,6 +8,7 @@ use crate::metal::processor::{
     description::riscv64::{
         cpu::RiscvCpus,
         isa::{RiscvExtension, RiscvIsa},
+        status::{FS_MASK, VS_MASK},
     },
     executor::riscv64::entry as machine,
     treaty::{
@@ -21,7 +22,7 @@ use super::profile;
 
 pub use floating::Floating;
 pub use segment::{Body, Image, Pause, Segment};
-pub(super) use segment::{IRQ_END, IRQ_START, install_all, preserve_all};
+pub(super) use segment::{IRQ_END, IRQ_START, first_use, install_all, preserve_all};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Group {
@@ -29,12 +30,24 @@ enum Group {
     Vector,
 }
 
+impl Group {
+    const fn mask(self) -> usize {
+        match self {
+            Self::Floating => FS_MASK,
+            Self::Vector => VS_MASK,
+        }
+    }
+}
+
+type Initialize = unsafe extern "C" fn(usize) -> usize;
+
 /// The native save layout and operations, not a Unit admission. The
 /// word count includes all control fields.
 pub struct Component {
     group: Group,
     processor: ProcessorId,
     words: usize,
+    initialize: Initialize,
     install: Install,
     preserve: Preserve,
 }

@@ -22,6 +22,21 @@ pub(super) enum Queue {
     Funded(usize),
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Processors {
+    Any,
+    Qualified(ProcessorId, Option<ProcessorId>),
+}
+
+impl Processors {
+    fn permits(self, processor: ProcessorId) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Qualified(original, peer) => processor == original || peer == Some(processor),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Error {
     Busy,
@@ -99,7 +114,7 @@ enum Placement {
 struct UnitEntry {
     unit: UnitId,
     admission: AdmissionId,
-    affinity: Option<ProcessorId>,
+    processors: Processors,
     queue: Queue,
     placement: Placement,
 }
@@ -210,13 +225,13 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
     pub(super) fn submit(
         &mut self,
         unit: UnitId,
-        affinity: Option<ProcessorId>,
+        processors: Processors,
         queue: Queue,
     ) -> Result<AdmissionId, Error> {
         if self.admitted(unit) {
             return Err(Error::Busy);
         }
-        // Ready preserves affinity even before its target participates.
+        // Ready preserves placement even before a target participates.
         let slot = self
             .units
             .iter()
@@ -227,7 +242,7 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
         self.units[slot] = Some(UnitEntry {
             unit,
             admission,
-            affinity,
+            processors,
             queue,
             placement: Placement::Ready(OccupancyId(NonZeroU64::MIN)),
         });
@@ -281,7 +296,7 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
             .enumerate()
             .find(|&(_, slot)| {
                 let entry = self.units[slot].as_ref().expect("ready Unit");
-                entry.queue == queue && entry.affinity.is_none_or(|target| target == processor)
+                entry.queue == queue && entry.processors.permits(processor)
             })
     }
 

@@ -15,8 +15,8 @@ use crate::metal::{
 };
 
 use super::super::{
-    continuation::{Frame, enter_frame},
-    extension::{IRQ_END, IRQ_START, preserve_all},
+    continuation::{Frame, enter_frame, resume_frame},
+    extension::{IRQ_END, IRQ_START, Segment, first_use, preserve_all},
     profile,
     terminal::trap as terminal,
 };
@@ -24,6 +24,7 @@ use super::super::{
 const INTERRUPT: usize = 1 << (usize::BITS - 1);
 const SOFTWARE_CAUSE: usize = INTERRUPT | 1;
 const TIMER_CAUSE: usize = INTERRUPT | 5;
+const ILLEGAL_INSTRUCTION: usize = 2;
 
 /// The original live supervisor frame, cause and local return position.
 pub(in crate::metal::processor::execution) struct Native<'frame> {
@@ -36,6 +37,20 @@ impl Interrupt<'_> {
     /// Observe the original supervisor cause; this grants no reception right.
     pub fn cause(&self) -> Cause {
         self._native.cause
+    }
+
+    /// Run an independent native scratch segment within this live handler.
+    ///
+    /// # Safety
+    /// The eager segment belongs exclusively to this handler. Its complete
+    /// scratch image and calls fit the remaining IRQ stack. The body keeps
+    /// interrupts masked and does not pause, fault, or unwind.
+    pub unsafe fn run_segment(&mut self, segment: &mut Segment<'_>) -> Option<usize> {
+        let (processor, _) = local::interrupt_local()?;
+        if processor != self.processor() {
+            return None;
+        }
+        unsafe { segment.run_interrupt(processor) }
     }
 }
 
@@ -50,7 +65,6 @@ pub(in crate::metal::processor) fn request_return(
     let interrupt = receipt.into_interrupt();
     if interrupt.cause() != Cause::Timer
         || !span.contains(&interrupt._native.frame.pc)
-        || (interrupt._native.frame.extension != 0 && retain.is_none())
         || interrupt._native.returning.is_some()
     {
         return false;
@@ -135,20 +149,19 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         "beqz t0, 3f",
         "csrr t0, sepc",
         "sd t0, {pc}(sp)",
-        "csrr a1, scause",
-        "bgez a1, 3f",
         // Only an actual admitted local Window may account for live
         // extensions. Save through native code before any Rust handler.
         "sd zero, {extension}(sp)",
         "sd zero, {reserved}(sp)",
         "beqz tp, 3f",
         "ld a0, {resident}(tp)",
+        "csrr a1, scause",
+        "bgez a1, 7f",
         "ld t0, {status}(sp)",
         "li t1, {extensions}",
         "and t0, t0, t1",
         "beqz a0, 5f",
-        "beqz t0, 3f",
-        // Only a live window with an explicitly admitted PC may enter
+        // Only a resident window with an explicitly admitted PC may enter
         // an ordinary handler. A masked-only segment has an empty span.
         "ld t0, {pc}(sp)",
         "ld t1, {irq_start}(a0)",
@@ -175,6 +188,18 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         "csrw sscratch, t0",
         "mv a0, sp",
         "tail {enter_frame}",
+        // Synchronous first use stays in the native frame. Neither the
+        // original instruction nor any other extension is re-executed here.
+        "7: li t0, {illegal}",
+        "bne a1, t0, 3f",
+        "beqz a0, 3f",
+        "ld a1, {pc}(sp)",
+        "call {first_use}",
+        "beqz a0, 3f",
+        "addi t0, sp, {size}",
+        "csrw sscratch, t0",
+        "mv a0, sp",
+        "tail {resume_frame}",
         "3: ld sp, 2*8(sp)",
         "tail {terminal}",
         "4: csrrw sp, sscratch, zero",
@@ -189,9 +214,12 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         reserved = const offset_of!(Frame, reserved),
         resident = const EXTENSION_WINDOW,
         extensions = const EXTENSION_MASK,
+        illegal = const ILLEGAL_INSTRUCTION,
         preserve = sym preserve_all,
+        first_use = sym first_use,
         dispatch = sym dispatch,
         enter_frame = sym enter_frame,
+        resume_frame = sym resume_frame,
         terminal = sym terminal,
     );
 }

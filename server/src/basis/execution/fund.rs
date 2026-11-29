@@ -20,6 +20,7 @@ use crate::{
     metal::{
         chrono::treaty::{Deadline, LocalTiming, Meter, MeterReceipt, PreparedMeter},
         interrupt::treaty::{ReminderProgress, StopFailure, StopTimer},
+        processor::treaty::extension::{ClaimError, Supply},
         processor::treaty::{self, Continuation, Interrupt},
     },
 };
@@ -204,7 +205,7 @@ impl<'clock> Fund<'clock> {
         Self::window_for(&self.timing, &self.config, key.window()).ok_or(Error::Timing)
     }
 
-    fn id(&self) -> usize {
+    pub(super) fn id(&self) -> usize {
         ptr::from_ref(self).addr()
     }
 
@@ -223,6 +224,21 @@ impl<'clock> Fund<'clock> {
             return Err(Error::Gone);
         }
         Ok(())
+    }
+
+    pub(super) fn check_segment(
+        &self,
+        execution: &Execution,
+        occupancy: Occupancy,
+    ) -> Result<(), Error> {
+        self.check_local()?;
+        self.check_execution(execution)?;
+        if matches!(&*self.state.borrow(), State::Measuring(active) if active.meter.occupancy() == occupancy)
+        {
+            Ok(())
+        } else {
+            Err(Error::State)
+        }
     }
 
     fn check_sign<const N: usize>(&self, sign: &Sign<'_, N>) -> Result<(), Error> {
@@ -448,17 +464,10 @@ impl Execution {
         entry: Entry,
         span: Range<usize>,
     ) -> Result<UnitId, Error> {
-        fund.check_local()?;
-        fund.check_execution(self)?;
-        // The initial local Nest has not qualified the funded native
-        // entry and stop profile with its new translation environment.
-        if self.nest.is_some() {
-            return Err(Error::Unsupported);
-        }
+        let affinity = self.funded_processor(fund)?;
         if span.is_empty() {
             return Err(Error::State);
         }
-        let affinity = treaty::try_current_processor().ok_or(Error::Protection)?;
         self.publish_unit(KernelBinding {
             entry,
             affinity: Some(affinity),
@@ -467,6 +476,50 @@ impl Execution {
             span: Some((span.start, span.end)),
             extension: None,
         })
+    }
+
+    /// Admit the original native segment under this Fund's recoverable span.
+    ///
+    /// # Safety
+    /// In addition to `create_funded` and `create_segment`, the certified
+    /// bounds cover the Unit's whole masked prefix and tail, all possible
+    /// first-use initialization, and complete native save and restore. The
+    /// body does not invoke Pause. The certified IRQ range is exactly the
+    /// range on the supplied native segment.
+    pub unsafe fn create_funded_segment(
+        &self,
+        fund: &'static Fund<'static>,
+        entry: Entry,
+        supply: &'static Supply,
+    ) -> Result<UnitId, Error> {
+        let processor = self.funded_processor(fund)?;
+        let span = supply.recovery().ok_or(Error::Unsupported)?;
+        let lease = supply.claim(processor).map_err(|error| match error {
+            ClaimError::Busy => Error::Busy,
+            ClaimError::Processor => Error::Unsupported,
+        })?;
+        self.publish_unit(KernelBinding {
+            entry,
+            affinity: Some(processor),
+            queue: Queue::Funded(fund.id()),
+            nest: None,
+            span: Some(span),
+            extension: Some(lease),
+        })
+    }
+
+    fn funded_processor(
+        &self,
+        fund: &Fund<'_>,
+    ) -> Result<crate::metal::processor::treaty::ProcessorId, Error> {
+        fund.check_local()?;
+        fund.check_execution(self)?;
+        // The initial local Nest has not qualified the funded native
+        // entry and stop profile with its new translation environment.
+        if self.nest.is_some() {
+            return Err(Error::Unsupported);
+        }
+        treaty::try_current_processor().ok_or(Error::Protection)
     }
 
     /// Recheck the bound Sign on the original comparator, without a live
@@ -571,10 +624,16 @@ impl Execution {
                 // Armed together. Dispatch can still be safely cancelled.
                 *fund.state.borrow_mut() =
                     State::Armed(PreparedMeter::new(&fund.timing, occupancy));
-                Ok((occupancy, context, entry, begin..end))
+                Ok((
+                    occupancy,
+                    context,
+                    entry,
+                    begin..end,
+                    binding.extension.is_some(),
+                ))
             })?)
         })();
-        let (occupancy, context, entry, span) = match prepared {
+        let (occupancy, context, entry, span, segment) = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
                 // No Charge or Start committed. Keep any native effect and
@@ -586,7 +645,7 @@ impl Execution {
             execution: self,
             entry,
             fund: Some(fund),
-            segment: false,
+            segment,
         };
         // A queued Turn release can wait on a remote successor. Recheck after
         // all ordinary protection has ended so that latency cannot silently

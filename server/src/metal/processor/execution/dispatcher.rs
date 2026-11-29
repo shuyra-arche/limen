@@ -278,6 +278,25 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
             }
         });
     }
+
+    /// The actual owner qualified abandoning the entire incoming stack.
+    /// The caller has confirmed original native stop coverage and excluded
+    /// an already retained asynchronous frame.
+    pub(crate) unsafe fn enter_discardable(
+        &self,
+        occupancy: Occupancy,
+        context: &Continuation,
+        argument: *const (),
+        span: Range<usize>,
+    ) {
+        assert!(unsafe { self.permits_recovery(context, &span) && !context.suspended() });
+        self.record.stop.set(Stop::Allowed {
+            start: span.start,
+            end: span.end,
+            retain: None,
+        });
+        unsafe { self.enter(occupancy, context, argument) };
+    }
 }
 
 impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {

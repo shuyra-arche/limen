@@ -28,6 +28,7 @@ use limen_server::{
         },
         platform::boot::treaty::write,
         processor::treaty::{InstallError, Interrupt, RuntimeTrap, Sources},
+        processor::treaty::extension::{Component, Floating, Image, Pause, Segment, Supply},
     },
 };
 
@@ -58,6 +59,13 @@ static ENTRIES: AtomicUsize = AtomicUsize::new(0);
 static SPAN_ENTRIES: AtomicUsize = AtomicUsize::new(0);
 static INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
 static MAY_FINISH: AtomicBool = AtomicBool::new(false);
+static EXTENSION_FINISH: AtomicBool = AtomicBool::new(false);
+static EXTENSION_ENTRIES: AtomicUsize = AtomicUsize::new(0);
+static mut EXTENSION_MATERIAL: [u64; 33] = [0; 33];
+static mut EXTENSION_SEGMENT: MaybeUninit<Segment<'static>> = MaybeUninit::uninit();
+static mut EXTENSION_SUPPLY: MaybeUninit<Supply> = MaybeUninit::uninit();
+static mut HANDLER_MATERIAL: [u64; 33] = [0; 33];
+static mut HANDLER_SEGMENT: MaybeUninit<Segment<'static>> = MaybeUninit::uninit();
 
 static HOOK: Binding<()> = Binding::new((), timer_interrupt);
 static VECTORS: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Timer);
@@ -65,9 +73,34 @@ static VECTORS: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Timer);
 unsafe extern "C" {
     static limen_test_budget_begin: u8;
     static limen_test_budget_end: u8;
+    static limen_test_funded_extension_begin: u8;
+    static limen_test_funded_extension_end: u8;
+    static limen_test_funded_extension_first_use: u8;
 }
 
 pub(crate) fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
+    let (shape, component) = unsafe { Component::floating(boot.riscv_cpus()) }.unwrap();
+    assert_eq!(shape, Floating::Double);
+    let supply = unsafe {
+        let image = Image::new(component, &mut *(&raw mut EXTENSION_MATERIAL))
+            .unwrap()
+            .with_first_use((&raw const limen_test_funded_extension_first_use).addr())
+            .unwrap();
+        let span = (&raw const limen_test_funded_extension_begin).addr()
+            ..(&raw const limen_test_funded_extension_end).addr();
+        let segment = Segment::new(image, None, extension_work, 0)
+            .unwrap()
+            .with_recovery(span)
+            .unwrap();
+        Supply::new((&mut *(&raw mut EXTENSION_SEGMENT)).write(segment))
+    };
+    unsafe { (&mut *(&raw mut EXTENSION_SUPPLY)).write(supply) };
+    let (_, component) = unsafe { Component::floating(boot.riscv_cpus()) }.unwrap();
+    unsafe {
+        let image = Image::new(component, &mut *(&raw mut HANDLER_MATERIAL)).unwrap();
+        let segment = Segment::new(image, None, handler_work, 0).unwrap();
+        (&mut *(&raw mut HANDLER_SEGMENT)).write(segment);
+    }
     setup::run(boot, None, dispatch, complete)
 }
 
@@ -202,6 +235,7 @@ fn dispatch(
     assert_eq!(execution.reap(unit), Ok(End::Returned { value: RETURNED }));
 
     shared_deadline(execution, owner, sign, span.clone(), second_charge);
+    extension_budget(execution, owner, sign, first_period);
     cross_period(execution, owner, sign, span.clone(), first_period, shuts);
 
     let blocked = unsafe { execution.create_funded(owner, work, span) }.unwrap();
@@ -241,6 +275,74 @@ fn dispatch(
         "PASS rv64-fund budget-stop=1 shared-stop=1 sign-resume=1 idle-sign=1 cross-period=1 late-settlement=1 denied-start=1 exhausted=1\n",
     );
     complete()
+}
+
+fn extension_budget(
+    execution: &'static Execution,
+    owner: &'static Fund<'static>,
+    sign: &'static Sign<'static, 2>,
+    period: PeriodKey,
+) {
+    let supply = unsafe { (&*(&raw const EXTENSION_SUPPLY)).assume_init_ref() };
+    let unit = unsafe { execution.create_funded_segment(owner, run_extension, supply) }.unwrap();
+    let admission = execution.submit(unit).unwrap();
+    let interrupts = INTERRUPTS.load(Ordering::Relaxed);
+    let stopped = execution.enter_funded(owner, sign).unwrap().unwrap();
+    assert_eq!(stopped.unit(), unit);
+    assert_eq!(stopped.admission(), admission);
+    assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(INTERRUPTS.load(Ordering::Relaxed), interrupts + 1);
+    let first = settle(execution, owner, stopped);
+    assert_eq!(first.period, period);
+    check_charge(&first);
+
+    EXTENSION_FINISH.store(true, Ordering::Release);
+    let returned = execution.enter_funded(owner, sign).unwrap().unwrap();
+    assert_eq!(returned.unit(), unit);
+    assert_eq!(returned.admission(), admission);
+    assert_eq!(returned.processor(), stopped.processor());
+    assert_ne!(returned, stopped);
+    assert_eq!(EXTENSION_ENTRIES.load(Ordering::Relaxed), 1);
+    let second = settle(execution, owner, returned);
+    assert_eq!(second.period, period);
+    assert_eq!(second.spent, first.spent + second.evidence.maximum);
+    check_charge(&second);
+    execution.finish_end(unit).unwrap();
+    assert_eq!(execution.reap(unit), Ok(End::Returned { value: RETURNED }));
+    assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
+    write("PASS rv64-fund-extension first-use=1 budget-stop=1 restore=1 separate-charges=1\n");
+}
+
+fn run_extension(current: &mut Current) -> u64 {
+    assert_eq!(EXTENSION_ENTRIES.fetch_add(1, Ordering::Relaxed), 0);
+    unsafe { current.run_segment() }.unwrap() as u64
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn extension_work(_window: *mut (), _pause: Pause, _argument: usize) -> usize {
+    naked_asm!(
+        ".global limen_test_funded_extension_first_use",
+        "limen_test_funded_extension_first_use:",
+        "csrr t0, fcsr",
+        "bnez t0, 4f",
+        "li t0, {value}",
+        "fmv.d.x f20, t0",
+        ".global limen_test_funded_extension_begin",
+        "limen_test_funded_extension_begin:",
+        "csrsi sstatus, 2",
+        "2: la t0, {finish}",
+        "lbu t0, 0(t0)",
+        "beqz t0, 2b",
+        "csrci sstatus, 2",
+        ".global limen_test_funded_extension_end",
+        "limen_test_funded_extension_end:",
+        "fmv.x.d a0, f20",
+        "ret",
+        "4: li a0, 0",
+        "ret",
+        value = const RETURNED,
+        finish = sym EXTENSION_FINISH,
+    );
 }
 
 fn cross_period(
@@ -562,7 +664,11 @@ fn check_charge(charge: &ChargeSettlement) {
     assert_eq!(charge.spent + charge.free, QUOTA);
 }
 
-fn timer_interrupt(_: &(), capture: Interrupt<'_>) {
+fn timer_interrupt(_: &(), mut capture: Interrupt<'_>) {
+    // The IRQ owns independent material while the interrupted Window is
+    // fully saved. Deliberately overwrite the same register as its Unit.
+    let scratch = unsafe { (&mut *(&raw mut HANDLER_SEGMENT)).assume_init_mut() };
+    assert_eq!(unsafe { capture.run_segment(scratch) }, Some(0));
     // The original resident owner is published before installing this entry.
     let owner = unsafe { (&*(&raw const FUND)).assume_init_ref() };
     if owner
@@ -571,6 +677,16 @@ fn timer_interrupt(_: &(), capture: Interrupt<'_>) {
     {
         INTERRUPTS.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn handler_work(_window: *mut (), _pause: Pause, _argument: usize) -> usize {
+    naked_asm!(
+        "fmv.x.d a0, f20",
+        "li t0, 99",
+        "fmv.d.x f20, t0",
+        "ret",
+    );
 }
 
 fn work(_: &mut Current) -> u64 {

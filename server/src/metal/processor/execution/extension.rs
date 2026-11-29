@@ -14,6 +14,8 @@ pub struct Supply {
     segment: UnsafeCell<&'static mut dyn NativeSegment>,
     claimed: AtomicBool,
     recovery: Option<(usize, usize)>,
+    processor: ProcessorId,
+    peer: Option<ProcessorId>,
 }
 
 // The unique claim spans construction, every occupancy, and retirement.
@@ -32,11 +34,15 @@ impl Supply {
     pub(in crate::metal::processor) const fn from_segment(
         segment: &'static mut dyn NativeSegment,
         recovery: Option<(usize, usize)>,
+        processor: ProcessorId,
+        peer: Option<ProcessorId>,
     ) -> Self {
         Self {
             segment: UnsafeCell::new(segment),
             claimed: AtomicBool::new(false),
             recovery,
+            processor,
+            peer,
         }
     }
 
@@ -44,12 +50,24 @@ impl Supply {
         self.recovery
     }
 
+    pub(crate) fn affinity(&self) -> Option<ProcessorId> {
+        self.peer.is_none().then_some(self.processor)
+    }
+
+    pub(crate) fn processors(&self) -> (ProcessorId, Option<ProcessorId>) {
+        (self.processor, self.peer)
+    }
+
+    pub(crate) fn permits(&self, processor: ProcessorId) -> bool {
+        self.processor == processor || self.peer == Some(processor)
+    }
+
     pub(crate) fn claim(&'static self, processor: ProcessorId) -> Result<Lease, ClaimError> {
         self.claimed
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .map_err(|_| ClaimError::Busy)?;
         let segment = unsafe { &mut **self.segment.get() };
-        if segment.processor() != processor {
+        if !self.permits(processor) {
             self.claimed.store(false, Ordering::Release);
             return Err(ClaimError::Processor);
         }

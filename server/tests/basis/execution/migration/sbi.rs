@@ -1,11 +1,13 @@
 //! SBI admission and native wake for the shared cross-processor migration.
 
 use core::{
-    arch::asm,
+    arch::{asm, naked_asm},
     cell::UnsafeCell,
     hint::spin_loop,
+    mem::MaybeUninit,
+    ptr,
     sync::atomic::{
-        AtomicBool, AtomicU32,
+        AtomicBool, AtomicPtr, AtomicU32,
         Ordering::{Acquire, Relaxed, Release},
     },
 };
@@ -13,7 +15,7 @@ use limen_server::{
     basis::{
         execution::{Current, Error, Execution},
         room::IdleObservation,
-        unit::{End, Lifecycle},
+        unit::{End, Lifecycle, UnitId},
     },
     entry::{boot::Boot, hook::Binding},
     metal::{
@@ -22,7 +24,10 @@ use limen_server::{
             riscv64::internal::ipi::{Receiver, SendState, Sender, Target, Wake},
             treaty::{Issuance, NotifyProcessor},
         },
-        processor::treaty::{Interrupt, Minor, RuntimeTrap, Sources, Startup},
+        processor::treaty::{
+            Interrupt, Minor, RiscvCpus, RuntimeTrap, Sources, Startup,
+            extension::{Component, Floating, Image, Pause, Segment, Supply},
+        },
     },
 };
 
@@ -47,6 +52,18 @@ static HERTZ: AtomicU32 = AtomicU32::new(0);
 static WAITING: AtomicBool = AtomicBool::new(false);
 static SETTLED: AtomicBool = AtomicBool::new(false);
 const RESULT: u64 = 37;
+pub(super) const EXTENSION_RESULT: u64 = 81;
+static CPUS: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
+static mut PEER_COMPONENT: MaybeUninit<Component> = MaybeUninit::uninit();
+static mut EXTENSION_MATERIAL: [u64; 33] = [0; 33];
+static mut EXTENSION_SEGMENT: MaybeUninit<Segment<'static>> = MaybeUninit::uninit();
+static mut EXTENSION_SUPPLY: MaybeUninit<Supply> = MaybeUninit::uninit();
+
+fn cpu_scope() -> &'static RiscvCpus<'static> {
+    // The guest retains its original CPU description through both native
+    // dispatchers and exits without returning from the original Boot entry.
+    unsafe { CPUS.load(Acquire).cast::<RiscvCpus<'static>>().as_ref() }.unwrap()
+}
 
 fn interrupt(reception: &Reception, interrupt: Interrupt<'_>) {
     let receiver = unsafe { (&mut *reception.receiver.get()).as_mut().unwrap() };
@@ -179,9 +196,13 @@ fn observe(minor: &Minor, _: usize) {
     let sp: usize;
     unsafe { core::arch::asm!("mv {}, sp", out(reg) sp, options(nomem, nostack)) };
     assert!(minor.ready() && minor.stack_range().contains(&sp));
+    let (shape, component) = unsafe { Component::floating(cpu_scope()) }.unwrap();
+    assert_eq!(shape, Floating::Double);
+    unsafe { (&mut *(&raw mut PEER_COMPONENT)).write(component) };
 }
 
 pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
+    CPUS.store(ptr::from_ref(boot.riscv_cpus()).cast_mut().cast(), Release);
     let tree = boot.device_tree_description().unwrap();
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     HERTZ.store(timebase.hertz(), Relaxed);
@@ -206,4 +227,69 @@ pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
         |_| {},
         complete,
     )
+}
+
+pub(super) fn extension_unit(execution: &Execution) -> UnitId {
+    let (shape, component) = unsafe { Component::floating(cpu_scope()) }.unwrap();
+    assert_eq!(shape, Floating::Double);
+    // The minor published its exact admitted shape before announcing Ready.
+    let supply = unsafe {
+        let peer = (&raw const PEER_COMPONENT).read().assume_init();
+        let image = Image::new(component, &mut *(&raw mut EXTENSION_MATERIAL)).unwrap();
+        let segment = Segment::new(image, None, migrate_float, 0)
+            .unwrap()
+            .with_floating_peer(peer)
+            .unwrap();
+        Supply::new((&mut *(&raw mut EXTENSION_SEGMENT)).write(segment))
+    };
+    let supply = unsafe { (&mut *(&raw mut EXTENSION_SUPPLY)).write(supply) };
+    unsafe { execution.create_segment(run_extension, supply) }.unwrap()
+}
+
+fn run_extension(current: &mut Current) -> u64 {
+    assert_eq!(current.processor(), super::MAJOR.load(Relaxed));
+    let result = unsafe { current.run_segment() }.unwrap();
+    assert_eq!(current.processor(), super::MAJOR.load(Relaxed));
+    result as u64
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn migrate_float(_window: *mut (), _pause: Pause, _argument: usize) -> usize {
+    naked_asm!(
+        "addi sp, sp, -32",
+        "sd ra, 0(sp)",
+        "sd s0, 8(sp)",
+        "sd s1, 16(sp)",
+        "mv s0, a0",
+        "mv s1, a1",
+        "li t0, 51",
+        "fmv.d.x f20, t0",
+        "li t0, 0x21",
+        "csrw fcsr, t0",
+        "jalr s1",
+        "fmv.x.d t0, f20",
+        "li t1, 51",
+        "bne t0, t1, 3f",
+        "csrr t0, fcsr",
+        "li t1, 0x21",
+        "bne t0, t1, 3f",
+        "li t0, {result}",
+        "fmv.d.x f20, t0",
+        "li t0, 0x40",
+        "csrw fcsr, t0",
+        "mv a0, s0",
+        "jalr s1",
+        "csrr t0, fcsr",
+        "li t1, 0x40",
+        "bne t0, t1, 3f",
+        "fmv.x.d a0, f20",
+        "j 4f",
+        "3: li a0, 0",
+        "4: ld s1, 16(sp)",
+        "ld s0, 8(sp)",
+        "ld ra, 0(sp)",
+        "addi sp, sp, 32",
+        "ret",
+        result = const EXTENSION_RESULT,
+    );
 }

@@ -32,12 +32,14 @@ pub(super) fn component(processor: ProcessorId, bytes: usize) -> Option<Componen
         processor,
         // vl, vtype, vstart, vcsr, then all 32 registers.
         words: 4 + 4 * bytes,
+        initialize: limen_vector_initialize,
         install: limen_vector_install,
         preserve: limen_vector_preserve,
     })
 }
 
 unsafe extern "C" {
+    fn limen_vector_initialize(words: usize) -> usize;
     fn limen_vector_install(material: *const u64, words: usize) -> usize;
     fn limen_vector_preserve(material: *mut u64, words: usize) -> usize;
 }
@@ -50,6 +52,40 @@ global_asm!(
 .section .text.execution,"ax"
 .option push
 .option arch, +v
+.balign 4
+.globl limen_vector_initialize
+.type limen_vector_initialize, @function
+limen_vector_initialize:
+    csrr t0, sstatus
+    li t1, 0x602
+    and t0, t0, t1
+    bnez t0, 9f
+    li t0, 0x600
+    csrs sstatus, t0
+    csrr t0, vlenb
+    slli t0, t0, 2
+    addi t0, t0, 4
+    bne a0, t0, 8f
+    csrw vstart, zero
+    vsetvli t0, zero, e8, m8, ta, ma
+    vmv.v.i v0, 0
+    vmv.v.i v8, 0
+    vmv.v.i v16, 0
+    vmv.v.i v24, 0
+    vsetivli zero, 0, e8, m1, tu, mu
+    csrw vcsr, zero
+    li t0, 0x600
+    csrc sstatus, t0
+    li t0, 0x400
+    csrs sstatus, t0
+    li a0, 1
+    ret
+8:  li t0, 0x600
+    csrc sstatus, t0
+9:  li a0, 0
+    ret
+.size limen_vector_initialize, .-limen_vector_initialize
+
 .balign 4
 .globl limen_vector_install
 .type limen_vector_install, @function

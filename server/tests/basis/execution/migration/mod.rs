@@ -185,6 +185,15 @@ fn schedule_minor(_: &'static ()) -> ! {
     assert_eq!(registers::control(), control);
     execution.vacate(receipt).expect("minor departure");
     PHASE.store(4, Release);
+    #[cfg(target_arch = "riscv64")]
+    {
+        wait(5);
+        let receipt = dispatch(execution);
+        assert_eq!(receipt.processor(), PEER.load(Relaxed));
+        assert_eq!(registers::control(), control);
+        execution.vacate(receipt).expect("minor extension departure");
+        PHASE.store(6, Release);
+    }
     loop {
         spin_loop();
     }
@@ -314,6 +323,23 @@ fn schedule_major(initial: &'static Initial) -> ! {
     execution.submit(reused).unwrap();
     let receipt = dispatch(execution);
     finish(execution, reused, receipt, 41);
+    #[cfg(target_arch = "riscv64")]
+    {
+        let extended = sbi::extension_unit(execution);
+        let admission = execution.submit(extended).unwrap();
+        let original = dispatch(execution);
+        assert_eq!(original.unit(), extended);
+        assert_eq!(original.processor(), major);
+        execution.vacate(original).unwrap();
+        PHASE.store(5, Release);
+        wait(6);
+        let returned = dispatch(execution);
+        assert_eq!(returned.admission(), admission);
+        assert_ne!(returned, original);
+        assert_eq!(returned.processor(), major);
+        finish(execution, extended, returned, sbi::EXTENSION_RESULT);
+        boot_diagnostic::write("PASS rv64-floating-migration harts=2 original-image=1 fcsr=1\n");
+    }
     assert_eq!(execution.enter(), Ok(None));
     let idle = execution.observe_idle().unwrap().expect("queue drained");
     assert!(!idle.changed());

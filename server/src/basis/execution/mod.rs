@@ -13,8 +13,8 @@ use crate::{
     basis::{
         nest::{self, Binding as NestBinding, LocalNest, NestId, NestRef},
         room::{
-            self, AdmissionId, IdleObservation, LeaveDestination, Occupancy, Participants, Queue,
-            Room,
+            self, AdmissionId, IdleObservation, LeaveDestination, Occupancy, Participants,
+            Processors, Queue, Room,
         },
         sign::{Deadlines, Sign},
         unit::{self, End, Lifecycle, STACK_CAPACITY, Stacks, UnitId, UnitRecord, Units},
@@ -357,7 +357,15 @@ impl Execution {
     pub fn submit(&self, unit: UnitId) -> Result<AdmissionId, Error> {
         self.with_unit_room(|units, room| {
             let binding = units.live(unit)?.0;
-            room.submit(unit, binding.affinity, binding.queue)
+            let processors = match (&binding.extension, binding.affinity) {
+                (Some(lease), _) => {
+                    let (original, peer) = lease.supply().processors();
+                    Processors::Qualified(original, peer)
+                }
+                (None, Some(original)) => Processors::Qualified(original, None),
+                (None, None) => Processors::Any,
+            };
+            room.submit(unit, processors, binding.queue)
                 .map_err(Error::from)
         })
     }
@@ -597,10 +605,10 @@ impl Execution {
             };
             let (binding, context) = units.live(unit)?;
             if unsafe { context.suspended() }
-                || binding
-                    .extension
-                    .as_ref()
-                    .is_some_and(|lease| lease.supply().recovery().is_some())
+                || binding.extension.as_ref().is_some_and(|lease| {
+                    let supply = lease.supply();
+                    supply.recovery().is_some() || !supply.permits(id)
+                })
             {
                 return Err(Error::Unsupported);
             }
@@ -643,6 +651,30 @@ impl Execution {
         &'static self,
         span: Range<usize>,
     ) -> Result<Option<Occupancy>, Error> {
+        unsafe { self.enter_with_stop(span, false) }
+    }
+
+    /// Run a fixed-local native segment whose original timer can end it.
+    /// After an accepted stop the original Unit leaves without a continuation.
+    ///
+    /// # Safety
+    /// In addition to `enter_recoverable`, every dynamic execution in this
+    /// exact segment span permits abandoning the whole Unit stack. No part
+    /// of the entry or body may leave live external borrows, guards or any
+    /// other cleanup obligation pending there. Keep the original receiver
+    /// and the segment's full native image qualified until the leave.
+    pub unsafe fn enter_discardable_segment(
+        &'static self,
+        span: Range<usize>,
+    ) -> Result<Option<Occupancy>, Error> {
+        unsafe { self.enter_with_stop(span, true) }
+    }
+
+    unsafe fn enter_with_stop(
+        &'static self,
+        span: Range<usize>,
+        discard: bool,
+    ) -> Result<Option<Occupancy>, Error> {
         let (id, local) = self.dispatcher()?;
         if self.nest.is_some() || span.is_empty() {
             return Err(Error::Unsupported);
@@ -652,10 +684,9 @@ impl Execution {
                 return Ok(None);
             };
             let (binding, context) = units.live(unit)?;
-            if binding
-                .extension
-                .as_ref()
-                .is_some_and(|lease| lease.supply().recovery() != Some((span.start, span.end)))
+            let segment = binding.extension.as_ref().map(|lease| lease.supply());
+            if segment.is_some_and(|supply| supply.recovery() != Some((span.start, span.end)))
+                || (discard && (segment.is_none() || unsafe { context.suspended() }))
                 || binding.affinity != Some(id)
                 || !unsafe { local.permits_recovery(context, &span) }
             {
@@ -665,7 +696,7 @@ impl Execution {
                 room.occupy_recoverable(id, unit)?,
                 context,
                 binding.entry,
-                binding.extension.is_some(),
+                segment.is_some(),
             )))
         })?
         else {
@@ -677,7 +708,13 @@ impl Execution {
             fund: None,
             segment,
         };
-        unsafe { local.enter_recoverable(occupancy, context, (&raw const start).cast(), span) };
+        unsafe {
+            if discard {
+                local.enter_discardable(occupancy, context, (&raw const start).cast(), span);
+            } else {
+                local.enter_recoverable(occupancy, context, (&raw const start).cast(), span);
+            }
+        }
         Ok(Some(occupancy))
     }
 

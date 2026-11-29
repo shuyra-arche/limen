@@ -119,13 +119,31 @@ pub(super) extern "C" fn enter_frame(_frame: *const ()) -> ! {
         "beqz a0, 2f",
         "call {install}",
         "beqz a0, 3f",
-        "2: mv sp, s0",
+        "2: mv a0, s0",
+        "tail {resume}",
+        "3: unimp",
+        "4: j 4b",
+        extension = const offset_of!(Frame, extension),
+        resident = const EXTENSION_WINDOW,
+        install = sym install_all,
+        resume = sym resume_frame,
+    );
+}
+
+/// Return to an exact native capture with the live extension access bits.
+/// The first-use trap calls this with its original Window still resident.
+#[unsafe(naked)]
+pub(super) extern "C" fn resume_frame(_frame: *const ()) -> ! {
+    naked_asm!(
+        "mv sp, a0",
         "ld t0, {pc}(sp)",
         "csrw sepc, t0",
         "ld t0, {status}(sp)",
         "csrr t1, sstatus",
         "li t2, {extensions}",
         "and t1, t1, t2",
+        "not t2, t2",
+        "and t0, t0, t2",
         "or t0, t0, t1",
         "csrw sstatus, t0",
         "ld x1, 1*8(sp)",
@@ -160,13 +178,8 @@ pub(super) extern "C" fn enter_frame(_frame: *const ()) -> ! {
         "ld x5, 5*8(sp)",
         "ld sp, 2*8(sp)",
         "sret",
-        "3: unimp",
-        "4: j 4b",
         status = const offset_of!(Frame, status),
         pc = const offset_of!(Frame, pc),
-        extension = const offset_of!(Frame, extension),
-        resident = const EXTENSION_WINDOW,
         extensions = const EXTENSION_MASK,
-        install = sym install_all,
     );
 }

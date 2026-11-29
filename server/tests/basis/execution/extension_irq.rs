@@ -52,14 +52,14 @@ impl Material {
         let (actual, component) = unsafe { Component::floating(boot.riscv_cpus()) }.unwrap();
         assert_eq!(actual, shape);
         let words = component.words();
-        let floating = unsafe {
+        let mut floating = unsafe {
             Image::new(
                 component,
                 &mut (&mut *(&raw mut (*material).floating))[..words],
             )
         }
         .unwrap();
-        let vector = bytes.map(|bytes| {
+        let mut vector = bytes.map(|bytes| {
             let component = unsafe { Component::vector(boot.riscv_cpus()) }.unwrap();
             let words = component.words();
             assert_eq!(words, 4 + 4 * bytes);
@@ -71,11 +71,24 @@ impl Material {
             }
             .unwrap()
         });
-        let body: Body = if vector.is_some() { combined } else { single };
+        let body: Body = if seed == 3 {
+            floating = unsafe {
+                floating.with_first_use((&raw const limen_test_first_float).addr()).unwrap()
+            };
+            vector = vector.map(|image| unsafe {
+                image.with_first_use((&raw const limen_test_first_vector).addr()).unwrap()
+            });
+            lazy
+        } else if vector.is_some() {
+            combined
+        } else {
+            single
+        };
+        let recovery = if seed == 3 { lazy_span() } else { span() };
         let segment = unsafe {
             Segment::new(floating, vector, body, seed)
                 .unwrap()
-                .with_recovery(span())
+                .with_recovery(recovery)
         }
         .unwrap();
         let stored = unsafe { (&mut *(&raw mut (*material).segment)).write(segment) };
@@ -85,6 +98,8 @@ impl Material {
 
 static mut FIRST: Material = Material::new();
 static mut SECOND: Material = Material::new();
+static mut LAZY: Material = Material::new();
+static mut DISCARD: Material = Material::new();
 static mut EXPECTED: Option<Occupancy> = None;
 static STOP: AtomicBool = AtomicBool::new(false);
 static OBSERVED: AtomicUsize = AtomicUsize::new(0);
@@ -95,6 +110,14 @@ unsafe extern "C" {
     static limen_test_extension_single_end: u8;
     static limen_test_extension_combined_begin: u8;
     static limen_test_extension_combined_end: u8;
+    static limen_test_lazy_irq_begin: u8;
+    static limen_test_lazy_irq_end: u8;
+    static limen_test_first_float: u8;
+    static limen_test_first_vector: u8;
+}
+
+fn lazy_span() -> core::ops::Range<usize> {
+    (&raw const limen_test_lazy_irq_begin).addr()..(&raw const limen_test_lazy_irq_end).addr()
 }
 
 fn span() -> core::ops::Range<usize> {
@@ -111,6 +134,8 @@ pub fn check(boot: Boot<'_>, shape: Floating, bytes: Option<usize>, complete: fn
     VECTOR.store(bytes.is_some(), Ordering::Relaxed);
     unsafe { Material::prepare(&raw mut FIRST, &boot, shape, bytes, 1) };
     unsafe { Material::prepare(&raw mut SECOND, &boot, shape, bytes, 2) };
+    unsafe { Material::prepare(&raw mut LAZY, &boot, shape, bytes, 3) };
+    unsafe { Material::prepare(&raw mut DISCARD, &boot, shape, bytes, 4) };
     setup::run(boot, None, schedule, complete)
 }
 
@@ -215,7 +240,11 @@ fn schedule(
     // Resume the original interrupted PC, stack and extension snapshot,
     // not a new invocation of the native body or the other Unit's image.
     assert_eq!(execution.enter(), Err(Error::Unsupported));
-    let resumed = unsafe { execution.enter_recoverable(span) }
+    assert_eq!(
+        unsafe { execution.enter_discardable_segment(span.clone()) },
+        Err(Error::Unsupported)
+    );
+    let resumed = unsafe { execution.enter_recoverable(span.clone()) }
         .unwrap()
         .unwrap();
     assert_eq!(resumed.unit(), first);
@@ -228,6 +257,88 @@ fn schedule(
     execution.finish_end(first).unwrap();
     assert_eq!(execution.reap(first), Ok(End::Returned { value: 1 }));
     assert_eq!(execution.enter(), Ok(None));
+
+    let lazy = unsafe {
+        execution.create_segment(work, (&*(&raw const LAZY.supply)).assume_init_ref())
+    }
+    .unwrap();
+    execution.submit(lazy).unwrap();
+    STOP.store(true, Ordering::Relaxed);
+    let range = lazy_span();
+    let target = setup::counter()
+        .clock()
+        .sample()
+        .unwrap()
+        .after(Duration::from_millis(20))
+        .unwrap();
+    timer.arm_at(target).unwrap();
+    // The physical IRQ preserves a resident Window with every group Off.
+    // Then the Unit cooperatively checks Absent, Initial and restoration.
+    let stopped_lazy = reception::capture(&mut timer, Some(after), |_| unsafe {
+        execution.enter_recoverable(range.clone()).unwrap().unwrap()
+    });
+    assert_eq!(stopped_lazy.unit(), lazy);
+    assert_eq!(OBSERVED.load(Ordering::Acquire), 3);
+    assert_eq!(execution.lifecycle(lazy), Ok(Lifecycle::Live));
+    execution.vacate(stopped_lazy).unwrap();
+    setup::clear_inherited(setup::counter(), &mut timer);
+
+    let paused = unsafe { execution.enter_recoverable(range.clone()).unwrap().unwrap() };
+    assert_eq!(paused.unit(), lazy);
+    assert_ne!(paused, stopped_lazy);
+    assert_eq!(execution.lifecycle(lazy), Ok(Lifecycle::Live));
+    execution.vacate(paused).unwrap();
+
+    let initialized = unsafe { execution.enter_recoverable(range.clone()).unwrap().unwrap() };
+    assert_eq!(initialized.unit(), lazy);
+    assert_ne!(paused, initialized);
+    assert_eq!(execution.lifecycle(lazy), Ok(Lifecycle::Live));
+    execution.vacate(initialized).unwrap();
+
+    let ended = unsafe { execution.enter_recoverable(range).unwrap().unwrap() };
+    assert_eq!(ended.unit(), lazy);
+    assert_eq!(execution.lifecycle(lazy), Ok(Lifecycle::Ending));
+    extensions_off();
+    execution.vacate(ended).unwrap();
+    execution.finish_end(lazy).unwrap();
+    assert_eq!(execution.reap(lazy), Ok(End::Returned { value: 3 }));
+
+    let supply = unsafe { (&*(&raw const DISCARD.supply)).assume_init_ref() };
+    let discard = unsafe { execution.create_segment(work, supply) }.unwrap();
+    execution.submit(discard).unwrap();
+    STOP.store(true, Ordering::Relaxed);
+    let clock = setup::counter().clock();
+    let target = clock
+        .sample()
+        .unwrap()
+        .after(Duration::from_millis(20))
+        .unwrap();
+    timer.arm_at(target).unwrap();
+    let discarded = reception::capture(&mut timer, Some(after), |_| unsafe {
+        execution.enter_discardable_segment(span.clone()).unwrap().unwrap()
+    });
+    assert_eq!(discarded.unit(), discard);
+    assert_eq!(OBSERVED.load(Ordering::Acquire), 4);
+    assert_eq!(execution.finish_end(discard), Err(Error::Busy));
+    extensions_off();
+    execution.vacate(discarded).unwrap();
+    assert_eq!(execution.lifecycle(discard), Ok(Lifecycle::Ending));
+    assert_eq!(unsafe { execution.create_segment(work, supply) }, Err(Error::Busy));
+    execution.finish_end(discard).unwrap();
+    assert_eq!(execution.reap(discard), Ok(End::Cancelled));
+    setup::clear_inherited(setup::counter(), &mut timer);
+
+    // The new Unit inherits neither the old suspended stack nor dirty data.
+    STOP.store(false, Ordering::Relaxed);
+    let fresh = unsafe { execution.create_segment(work, supply) }.unwrap();
+    execution.submit(fresh).unwrap();
+    let returned = unsafe { execution.enter_recoverable(span).unwrap().unwrap() };
+    assert_eq!(returned.unit(), fresh);
+    assert_eq!(execution.lifecycle(fresh), Ok(Lifecycle::Ending));
+    execution.vacate(returned).unwrap();
+    execution.finish_end(fresh).unwrap();
+    assert_eq!(execution.reap(fresh), Ok(End::Returned { value: 4 }));
+    extensions_off();
 
     // A subsequent integer-only IRQ must not recover either retired
     // segment's Window. The ordinary receiver still works on the dispatcher.
@@ -248,8 +359,94 @@ fn schedule(
 }
 
 #[unsafe(naked)]
+unsafe extern "C" fn lazy(_window: *mut (), _pause: Pause, _seed: usize) -> usize {
+    naked_asm!(
+        ".option push",
+        ".option arch, +v",
+        "addi sp, sp, -32",
+        "sd ra, 0(sp)",
+        "sd s0, 8(sp)",
+        "sd s1, 16(sp)",
+        "sd s2, 24(sp)",
+        "mv s0, a0",
+        "mv s1, a1",
+        "la t0, {vector}",
+        "lbu s2, 0(t0)",
+        ".global limen_test_lazy_irq_begin",
+        "limen_test_lazy_irq_begin:",
+        "csrsi sstatus, 2",
+        "2: la t0, {observed}",
+        "ld t1, 0(t0)",
+        "li t2, 3",
+        "bltu t1, t2, 2b",
+        "csrci sstatus, 2",
+        ".global limen_test_lazy_irq_end",
+        "limen_test_lazy_irq_end:",
+        "mv a0, s0",
+        "jalr s1",
+        "li t0, 1",
+        "beqz s2, 3f",
+        "li t0, 0x11",
+        "3: bne a0, t0, 7f",
+        "csrr t0, sstatus",
+        "li t1, 0x6600",
+        "and t0, t0, t1",
+        "bnez t0, 7f",
+        ".global limen_test_first_float",
+        "limen_test_first_float:",
+        "csrr t0, fcsr",
+        "bnez t0, 7f",
+        "beqz s2, 4f",
+        ".global limen_test_first_vector",
+        "limen_test_first_vector:",
+        "csrr t0, vcsr",
+        "bnez t0, 7f",
+        "csrr t0, vl",
+        "bnez t0, 7f",
+        "csrr t0, vtype",
+        "bnez t0, 7f",
+        "csrr t0, vstart",
+        "bnez t0, 7f",
+        "4: mv a0, s0",
+        "jalr s1",
+        "li t0, 2",
+        "beqz s2, 5f",
+        "li t0, 0x22",
+        "5: bne a0, t0, 7f",
+        "csrr t0, fcsr",
+        "bnez t0, 7f",
+        "bnez s2, 6f",
+        "fmv.x.w t0, f8",
+        "j 8f",
+        "6: fmv.x.d t0, f8",
+        "bnez t0, 7f",
+        "vsetvli t0, zero, e8, m1, ta, ma",
+        "vmv.x.s t0, v0",
+        "bnez t0, 7f",
+        "vmv.x.s t0, v8",
+        "bnez t0, 7f",
+        "vmv.x.s t0, v31",
+        "8: bnez t0, 7f",
+        "li a0, 3",
+        "j 9f",
+        "7: li a0, 0",
+        "9: ld s2, 24(sp)",
+        "ld s1, 16(sp)",
+        "ld s0, 8(sp)",
+        "ld ra, 0(sp)",
+        "addi sp, sp, 32",
+        "ret",
+        ".option pop",
+        vector = sym VECTOR,
+        observed = sym OBSERVED,
+    );
+}
+
+#[unsafe(naked)]
 unsafe extern "C" fn single(_window: *mut (), _pause: Pause, _seed: usize) -> usize {
     naked_asm!(
+        "fmv.x.w t0, f8",
+        "bnez t0, 3f",
         "fmv.w.x f0, a2",
         "addi t0, a2, 8",
         "fmv.w.x f8, t0",
@@ -290,6 +487,11 @@ unsafe extern "C" fn combined(_window: *mut (), _pause: Pause, _seed: usize) -> 
     naked_asm!(
         ".option push",
         ".option arch, +v",
+        "fmv.x.d t0, f8",
+        "bnez t0, 3f",
+        "vsetvli t0, zero, e8, m1, ta, ma",
+        "vmv.x.s t0, v8",
+        "bnez t0, 3f",
         "fmv.d.x f0, a2",
         "addi t0, a2, 8",
         "fmv.d.x f8, t0",

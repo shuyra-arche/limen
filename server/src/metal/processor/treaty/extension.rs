@@ -3,8 +3,6 @@
 //! This is an internal hardware contract, not a public Unit ABI or an
 //! admission to execute an extension in an ordinary Rust continuation.
 
-use super::ProcessorId;
-
 pub use crate::metal::processor::execution::extension::Supply;
 pub(crate) use crate::metal::processor::execution::extension::{ClaimError, Lease};
 
@@ -13,8 +11,7 @@ pub use crate::metal::processor::execution::riscv64::extension::{
     Body, Component, Floating, Image, Pause, Segment,
 };
 
-/// One exact component group's preservation obligation. The native
-/// initialized-snapshot path currently returns Retained or Required.
+/// One exact component group's preservation obligation.
 /// Zero is a rejected native operation, not a preservation outcome.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(usize)]
@@ -40,19 +37,20 @@ pub type Preserve = unsafe extern "C" fn(*mut u64, usize) -> usize;
 /// A bounded native segment and its independently supplied material.
 ///
 /// # Safety
-/// The segment is tied to its qualified processor and exclusive material.
+/// The segment is tied to its qualified processors and exclusive material.
 /// Reset establishes all defined initial values, without hardware access.
 /// Run starts and returns in the ordinary profile; every pause happens only
 /// after preservation and access closure of ALL admitted groups. Before
 /// returning into the body, restore its exact snapshots. No ordinary error
 /// may abandon live state or leave an unclosed component. The body keeps
 /// interrupts masked except in its explicitly admitted recoverable span;
-/// it cannot unwind, migrate or be abandoned. The native capture must
-/// settle all resident groups before ordinary handlers.
+/// it cannot unwind. An admitted migration is possible only after fully
+/// closing the original processor's Window. The native capture must settle
+/// all resident groups before ordinary handlers. Only a separately authorized
+/// terminal return may discard the old stack after this settlement.
 pub(in crate::metal::processor) unsafe trait NativeSegment:
     Send
 {
-    fn processor(&self) -> ProcessorId;
     fn reset(&mut self);
 
     /// # Safety

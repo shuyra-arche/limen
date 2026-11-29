@@ -8,7 +8,9 @@ const XS_SHIFT: u32 = 15;
 const FIELD: usize = 3;
 
 /// FS and VS may be cleared; XS is a read-only summary of other extensions.
-pub(in crate::metal) const WRITABLE_EXTENSIONS: usize = (FIELD << FS_SHIFT) | (FIELD << VS_SHIFT);
+pub(in crate::metal::processor) const FS_MASK: usize = FIELD << FS_SHIFT;
+pub(in crate::metal::processor) const VS_MASK: usize = FIELD << VS_SHIFT;
+pub(in crate::metal) const WRITABLE_EXTENSIONS: usize = FS_MASK | VS_MASK;
 pub(in crate::metal::processor) const EXTENSION_MASK: usize =
     WRITABLE_EXTENSIONS | (FIELD << XS_SHIFT);
 

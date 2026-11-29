@@ -256,7 +256,7 @@ uses the regular Execution and Room path.
 
 ### Native extended state
 
-RV64 resident segments admit an exclusive, preinitialized image per group.
+RV64 resident segments reserve an exclusive save image per group.
 F and D share one floating image at the actual register width. Full V
 requires F and D and has a separate image sized by the local VLENB. A
 Clean group retains its exact image. A Dirty group writes back its full
@@ -264,6 +264,18 @@ state. Both operations close access before ordinary Rust resumes. An IRQ
 with live extended state must match the resident segment's half-open PC
 range before preservation and handler entry. Recoverable return keeps the
 original image and resumes on the same Executor.
+
+A trusted RV64 image can declare one immutable first-use instruction per
+group. It reserves full writable capacity before publication and leaves
+the group disabled on entry. The installed supervisor trap accepts only
+the original illegal-instruction trap at the declared PC of the
+never-opened group in the current Window. Native code establishes the
+complete initial values and retries the same instruction. Other
+exceptions take the terminal path. An unopened group preserves Absent
+without touching its private image. A group still matching the installed
+initial values preserves Initial and rebuilds them on return. Dirty state
+uses the original reserved material; this optimization reduces private
+image accesses while retaining the capacity required for a future write.
 
 AArch64 uses the base FP/SIMD save shape with SVE and SME access closed.
 x86_64 uses the base FXSAVE shape. Cooperative entry and IRQ admission
@@ -273,9 +285,29 @@ Builds that enable RV64 vector, AArch64 SVE/SME, or x86_64 AVX code
 generation are rejected. RV64 vector instructions are supplied by the
 resident segment's qualified assembly.
 
-Lazy first-use faults, material-free Absent/Initial preservation, migration
-or Fund accounting for resident segments, and wider AArch64 and x86_64
-save shapes require separate admission and preservation contracts.
+The fixed-local Fund can admit a resident segment using its exact native IRQ
+range. Its certified stop bounds include the masked Unit entry and exit, any
+native first-use initialization, and full save and restore. Each timer stop
+preserves the original Window and publishes Leave on the dispatcher stack.
+Vacate settles that Leave with the original Meter receipt. A later charged
+occupancy restores the Window and native PC.
+
+A separate ordinary entry admits terminal timer return from an exact native
+span certified safe to abandon. The capture closes all register access before
+the handler. The terminal return restores only the dispatcher, and Vacate
+ends the Unit. The Unit's exclusive supply is released after its original
+continuation retires. Its next owner starts from defined initial values.
+
+An RV64 handler may run an eager, masked native scratch segment against
+its own image after the interrupted Window is fully saved. The scratch
+segment settles and closes its own access before the handler returns.
+
+Two Harts with the same observed FLEN can share an ordinary floating
+segment across a cooperative Pause. It closes the original resident
+Window before leaving and restores from the Unit's exclusive image on
+the admitted destination. This profile uses a masked native body and
+preserves the new Hart's local registers. Asynchronous and vector
+migration and wider AArch64 and x86_64 save shapes remain unadmitted.
 
 ## Cancellation
 

@@ -1,6 +1,6 @@
 //! Full FLEN-dependent floating register file and FCSR.
 
-use core::arch::global_asm;
+use core::arch::{global_asm, naked_asm};
 
 use crate::metal::processor::treaty::{ProcessorId, extension::Preservation};
 
@@ -20,6 +20,7 @@ impl Floating {
                 group: Group::Floating,
                 processor,
                 words: 17,
+                initialize: initialize_single,
                 install: limen_single_install,
                 preserve: limen_single_preserve,
             },
@@ -27,11 +28,38 @@ impl Floating {
                 group: Group::Floating,
                 processor,
                 words: 33,
+                initialize: initialize_double,
                 install: limen_double_install,
                 preserve: limen_double_preserve,
             },
         }
     }
+}
+
+// Both layouts have zero data and zero FCSR, with the actual FLEN used
+// by the existing installer. This is shared read-only initial data.
+static INITIAL: [u64; 33] = [0; 33];
+
+#[unsafe(naked)]
+unsafe extern "C" fn initialize_single(_words: usize) -> usize {
+    naked_asm!(
+        "mv a1, a0",
+        "lla a0, {initial}",
+        "tail {install}",
+        initial = sym INITIAL,
+        install = sym limen_single_install,
+    );
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn initialize_double(_words: usize) -> usize {
+    naked_asm!(
+        "mv a1, a0",
+        "lla a0, {initial}",
+        "tail {install}",
+        initial = sym INITIAL,
+        install = sym limen_double_install,
+    );
 }
 
 unsafe extern "C" {
