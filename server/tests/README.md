@@ -9,7 +9,7 @@ Run from the repository root to select the pinned toolchain.
 
 ```sh
 RUSTFLAGS=-Dwarnings cargo test --locked --workspace
-cargo test --locked --manifest-path server/tests/runner/Cargo.toml --target x86_64-unknown-linux-gnu
+cargo test --locked --manifest-path server/verify/Cargo.toml --target x86_64-unknown-linux-gnu
 ```
 
 Use Cargo's module-path filters for Host contracts:
@@ -21,6 +21,11 @@ cargo test --locked -p kernel --test contracts -- metal::firmware::devicetree
 
 The Identity compiler fixture and independent Module ELF Host package retain
 their own compilation boundaries. They are not QEMU scenarios.
+
+The verification runner and machine observers live in the separate
+`server/verify/` workspace. Its default member is the Host runner; observers
+are selected explicitly. Guest packages remain in their existing workspace
+until their build and image contracts migrate together.
 
 ## Native guests
 
@@ -98,7 +103,7 @@ missing, malformed or unsupported declaration, including a mismatch between
 the requested purpose and the compiled callback, before starting QEMU. The kernel still discovers real hardware
 through the original firmware inputs. Debug and Release use the same rules.
 
-Install the exact QEMU version from [qemu.version](qemu.version), the required
+Install the exact QEMU version from [qemu.version](../verify/qemu.version), the required
 firmware, and the selected Rust guest target. Only `module-guest` needs the
 additional bare target for its independent AArch64 or x86_64 ELF images;
 ordinary UEFI guests can compile without it.
@@ -107,9 +112,9 @@ ordinary UEFI guests can compile without it.
 rustup target add riscv64gc-unknown-none-elf aarch64-unknown-uefi x86_64-unknown-uefi
 # Only for Module guests on the corresponding UEFI architecture:
 rustup target add aarch64-unknown-none x86_64-unknown-none
-cargo build --locked --manifest-path server/tests/runner/Cargo.toml \
+cargo build --locked --manifest-path server/verify/Cargo.toml \
     -p kernel-verification --target x86_64-unknown-linux-gnu
-runner="$PWD/server/tests/runner/target/x86_64-unknown-linux-gnu/debug/verify"
+runner="$PWD/server/verify/target/x86_64-unknown-linux-gnu/debug/verify"
 ```
 
 Run a single test with native Cargo selection and a fresh evidence root:
@@ -202,7 +207,7 @@ its own native terminal evidence and process settlement.
 
 ## Host-assisted observations
 
-The `machine-observer` package in `runner/observe/` uses ordinary Host
+The `machine-observer` package in `../verify/runner/observe/` uses ordinary Host
 libtest and the shared runner library. Its tests require a selected guest
 architecture, profile and machine tools. The default runner Host tests do
 not select this package. Cargo discovers all its integration targets with
@@ -233,7 +238,7 @@ Install `gdb-multiarch` (or set `GDB_MULTIARCH`) for this test.
 
 ```sh
 LIMEN_TEST_TARGET=riscv64gc-unknown-none-elf LIMEN_TEST_PROFILE=debug \
-    cargo test --locked --manifest-path server/tests/runner/Cargo.toml \
+    cargo test --locked --manifest-path server/verify/Cargo.toml \
     -p machine-observer --target x86_64-unknown-linux-gnu \
     --test boot-fault -- --test-threads=1
 ```
@@ -387,7 +392,7 @@ and execution facilities. Ordinary kernel changes and pushes do not
 automatically run measurements; select a revision
 with workflow dispatch once the workflow is on the default branch.
 Target CI runs correctness tests only. Both workflows
-share the pinned QEMU and Rust preparation scripts in `runner/ci/`, but
+share the pinned QEMU and Rust preparation scripts in `../verify/runner/ci/`, but
 neither workflow depends on the other's verdict. Check still validates
 shared infrastructure, including Host tests of measurement parsing.
 Other architecture measurements require their own admitted or explicitly
@@ -424,4 +429,4 @@ recorded conditions do not establish identical host scheduling or CPU
 frequency. These are descriptive observations, not statistical significance
 or a performance gate.
 
-See [Runner](runner/README.md) for the execution and evidence boundary.
+See [Runner](../verify/runner/README.md) for the execution and evidence boundary.

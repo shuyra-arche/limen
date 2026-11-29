@@ -80,8 +80,8 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-            server/tests/runner/target
-          key: kernel-host-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Cargo.lock', 'server/tests/runner/Cargo.lock', '**/Cargo.toml', '.github/workflows/check.yml') }}
+            server/verify/target
+          key: kernel-host-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-${{ hashFiles('Cargo.lock', 'server/verify/Cargo.lock', '**/Cargo.toml', '.github/workflows/check.yml') }}
           restore-keys: |
             kernel-host-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.compiler.outputs.hash }}-
       # Formatting and static checks remain required, but do not gate
@@ -91,7 +91,7 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Check runner formatting
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo fmt --manifest-path server/tests/runner/Cargo.toml --all -- --check
+        run: cargo fmt --manifest-path server/verify/Cargo.toml --all -- --check
       - name: Check target formatting
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo fmt --manifest-path server/tests/target/Cargo.toml --all -- --check
@@ -106,7 +106,7 @@ jobs:
               [.packages[] | select(any(.targets[]; .kind == ["test"])) | .name]
               | sort == ["aarch64-guest", "kernel-guest", "module-guest", "riscv64-guest", "x86_64-guest"]'
           cargo metadata --locked --no-deps --format-version 1 \
-            --manifest-path server/tests/runner/Cargo.toml |
+            --manifest-path server/verify/Cargo.toml |
             jq -e '
               [.packages[] | select(any(.targets[]; .kind == ["test"])) | .name]
               | sort == ["kernel-verification", "machine-observer"]'
@@ -115,7 +115,7 @@ jobs:
         env:
           LIMEN_TEST_TARGET: riscv64gc-unknown-none-elf
         run: |
-          cargo clippy --locked --manifest-path server/tests/runner/Cargo.toml --workspace --all-targets --target x86_64-unknown-linux-gnu -- -Dwarnings
+          cargo clippy --locked --manifest-path server/verify/Cargo.toml --workspace --all-targets --target x86_64-unknown-linux-gnu -- -Dwarnings
       - name: Test workspace Host contracts
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.scope.outcome == 'success' && fromJSON(steps.scope.outputs.plan).host }}
         env:
@@ -128,7 +128,7 @@ jobs:
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.scope.outcome == 'success' && fromJSON(steps.scope.outputs.plan).runner }}
         env:
           RUSTFLAGS: "-Dwarnings"
-        run: cargo test --locked --manifest-path server/tests/runner/Cargo.toml --target x86_64-unknown-linux-gnu --no-fail-fast
+        run: cargo test --locked --manifest-path server/verify/Cargo.toml --target x86_64-unknown-linux-gnu --no-fail-fast
       - name: Install riscv64 target
         id: riscv64
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.scope.outcome == 'success' && fromJSON(steps.scope.outputs.plan).riscv64 }}

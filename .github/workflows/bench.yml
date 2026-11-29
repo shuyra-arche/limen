@@ -13,10 +13,12 @@ on:
       - 'server/Cargo.toml'
       - 'server/build.rs'
       - 'server/src/metal/platform/image/**/linker.ld'
-      - 'server/tests/qemu.version'
-      - 'server/tests/runner/**'
-      - '!server/tests/runner/observe/**'
-      - '!server/tests/runner/tests/**'
+      - 'server/verify/qemu.version'
+      - 'server/verify/Cargo.toml'
+      - 'server/verify/Cargo.lock'
+      - 'server/verify/runner/**'
+      - '!server/verify/runner/observe/**'
+      - '!server/verify/runner/tests/**'
       - 'server/tests/target/Cargo.toml'
       - 'server/tests/target/Cargo.lock'
       - 'server/tests/target/build.rs'
@@ -60,11 +62,11 @@ jobs:
       - name: Install QEMU and firmware
         id: tools
         shell: bash
-        run: bash server/tests/runner/ci/qemu.sh "$LIMEN_TEST_ARCH"
+        run: bash server/verify/runner/ci/qemu.sh "$LIMEN_TEST_ARCH"
       - name: Install pinned toolchain
         id: toolchain
         shell: bash
-        run: bash server/tests/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
+        run: bash server/verify/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
       - name: Record source
         id: source
         run: |
@@ -79,15 +81,15 @@ jobs:
           set -euo pipefail
           mkdir -p .integration/stages
           host=x86_64-unknown-linux-gnu
-          cargo build --locked --manifest-path server/tests/runner/Cargo.toml \
+          cargo build --locked --manifest-path server/verify/Cargo.toml \
             -p kernel-verification --target "$host" 2>&1 | tee .integration/stages/runner.log
-          runner="$PWD/server/tests/runner/target/$host/debug/verify"
+          runner="$PWD/server/verify/target/$host/debug/verify"
           echo "LIMEN_TEST_RUNNER=$runner" >> "$GITHUB_ENV"
 
       - name: Record benchmark context
         id: context
         shell: bash
-        run: bash server/tests/runner/ci/benchmark-context.sh
+        run: bash server/verify/runner/ci/benchmark-context.sh
 
       - name: Build candidate guest images
         id: build

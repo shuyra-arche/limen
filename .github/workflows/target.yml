@@ -49,11 +49,11 @@ jobs:
       - name: Install QEMU and firmware
         id: tools
         shell: bash
-        run: bash server/tests/runner/ci/qemu.sh "$LIMEN_TEST_ARCH"
+        run: bash server/verify/runner/ci/qemu.sh "$LIMEN_TEST_ARCH"
       - name: Install pinned toolchain
         id: toolchain
         shell: bash
-        run: bash server/tests/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
+        run: bash server/verify/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
       - name: Record source
         id: source
         run: |
@@ -68,9 +68,9 @@ jobs:
           set -euo pipefail
           mkdir -p .integration/stages
           host=x86_64-unknown-linux-gnu
-          cargo build --locked --manifest-path server/tests/runner/Cargo.toml \
+          cargo build --locked --manifest-path server/verify/Cargo.toml \
             -p kernel-verification --target "$host" 2>&1 | tee .integration/stages/runner.log
-          runner="$PWD/server/tests/runner/target/$host/debug/verify"
+          runner="$PWD/server/verify/target/$host/debug/verify"
           echo "LIMEN_TEST_RUNNER=$runner" >> "$GITHUB_ENV"
 
       # Each stage depends on the prepared runner, not the verdict of another
@@ -81,7 +81,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked --manifest-path server/tests/runner/Cargo.toml \
+          cargo test --locked --manifest-path server/verify/Cargo.toml \
             -p machine-observer --target x86_64-unknown-linux-gnu \
             --tests --no-fail-fast -- --test-threads=1 \
             2>&1 | tee .integration/stages/observers.log

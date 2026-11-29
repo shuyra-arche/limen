@@ -1,4 +1,5 @@
 [package]
+workspace = "../.."
 name = "machine-observer"
 version = "0.0.0"
 edition = "2024"
