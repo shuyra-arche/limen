@@ -59,7 +59,11 @@ impl Context {
 
     /// # Safety
     /// The caller owns the inactive Unit context.
-    pub(super) unsafe fn permits_recovery(&self, processor: ProcessorId, span: &Range<usize>) -> bool {
+    pub(super) unsafe fn permits_recovery(
+        &self,
+        processor: ProcessorId,
+        span: &Range<usize>,
+    ) -> bool {
         unsafe {
             (*self.suspension.get())
                 .as_ref()

@@ -23,8 +23,7 @@ use crate::metal::{
 
 use super::{
     super::{
-        cooperative::riscv64::Saved,
-        profile::riscv64 as profile,
+        cooperative::riscv64::Saved, profile::riscv64 as profile,
         terminal::riscv64::trap as terminal,
     },
     Capture, Entry, InstallError, Interrupt,
@@ -222,9 +221,7 @@ impl Suspension {
     /// instruction context and its interrupt mask effective together.
     pub(in crate::metal::processor) unsafe fn resume(&self, dispatcher: &Context) {
         let incoming = Saved::initial(self.frame.registers[2], enter_frame);
-        unsafe {
-            dispatcher.switch_to(&incoming, core::ptr::from_ref(&self.frame).cast())
-        };
+        unsafe { dispatcher.switch_to(&incoming, core::ptr::from_ref(&self.frame).cast()) };
     }
 }
 

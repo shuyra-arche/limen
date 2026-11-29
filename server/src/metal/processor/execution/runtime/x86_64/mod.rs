@@ -278,9 +278,7 @@ impl Suspension {
     /// suspended Unit's stack.
     pub(in crate::metal::processor) unsafe fn resume(&self, dispatcher: &Context) {
         let incoming = Saved::frame_entry(self.frame.rsp, enter_frame);
-        unsafe {
-            dispatcher.switch_to(&incoming, core::ptr::from_ref(&self.frame).cast())
-        };
+        unsafe { dispatcher.switch_to(&incoming, core::ptr::from_ref(&self.frame).cast()) };
     }
 }
 

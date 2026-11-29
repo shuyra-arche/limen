@@ -1,9 +1,6 @@
 //! Cooperative construction, original continuations and departure receipts.
 
-use crate::metal::{
-    interrupt::treaty::TimerReceipt,
-    processor::executor::local,
-};
+use crate::metal::{interrupt::treaty::TimerReceipt, processor::executor::local};
 
 pub(crate) use crate::metal::processor::execution::cooperative::{
     Context, Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready, start_runtime,
@@ -62,4 +59,3 @@ pub(crate) enum RuntimeError {
     Bound,
     Capacity,
 }
-

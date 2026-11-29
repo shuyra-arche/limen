@@ -217,9 +217,7 @@ impl Suspension {
     /// EL1h instruction. The pointer remains on its live dispatcher stack.
     pub(in crate::metal::processor) unsafe fn resume(&self, dispatcher: &Context) {
         let incoming = Saved::initial(self.frame.stack, enter_frame);
-        unsafe {
-            dispatcher.switch_to(&incoming, core::ptr::from_ref(&self.frame).cast())
-        };
+        unsafe { dispatcher.switch_to(&incoming, core::ptr::from_ref(&self.frame).cast()) };
     }
 }
 
