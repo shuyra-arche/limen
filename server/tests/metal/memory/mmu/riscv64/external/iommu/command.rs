@@ -59,7 +59,8 @@ fn a_faulted_second_fence_keeps_the_original_effect() {
         )
     }
     .unwrap();
-    let (mut registers, _) = unsafe { Registers::admit(&mut window, DeviceOrder::simulated()) }.unwrap();
+    let (mut registers, _) =
+        unsafe { Registers::admit(&mut window, DeviceOrder::simulated()) }.unwrap();
     let mut sequence = Sequence::FRESH;
     let generation = sequence.next().unwrap();
     let page = Box::leak(Box::new(Page::EMPTY));
