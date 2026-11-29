@@ -5,7 +5,6 @@ use limen_treaty::model::PhysicalAddress;
 
 mod binding;
 mod command;
-mod contract;
 mod description;
 pub mod directory;
 pub mod queue;

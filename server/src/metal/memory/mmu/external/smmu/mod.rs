@@ -319,7 +319,6 @@ impl<'a> Controller<'a> {
 
 mod binding;
 mod command;
-mod contract;
 mod description;
 pub mod directory;
 pub mod queue;
