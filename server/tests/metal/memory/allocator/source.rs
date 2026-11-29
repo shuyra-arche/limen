@@ -717,7 +717,7 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
                     AllocationConstruction, InitialAccess, MappedStorage, RamPurpose,
                 },
                 mmu::{
-                    riscv64::internal::format::Format,
+                    internal::riscv64::format::Format,
                     treaty::{TableError, TableFormat, TableStore},
                 },
             },
@@ -1709,7 +1709,7 @@ fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocati
         metal::memory::{
             allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose::PageTable},
             mmu::{
-                riscv64::internal::format::Format,
+                internal::riscv64::format::Format,
                 treaty::{TableError, TableFormat, TableStore},
             },
         },

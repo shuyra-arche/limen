@@ -3,7 +3,7 @@ use kernel::entry::boot::Boot;
 use kernel::metal::platform::boot::treaty::write;
 use kernel::metal::{
     chrono::riscv64::description::RiscvTimebase,
-    memory::mmu::riscv64::internal::description::{MaximumMode, RiscvMmu},
+    memory::mmu::internal::riscv64::description::{MaximumMode, RiscvMmu},
     platform::description::treaty::devicetree::memory::Source,
     processor::description::riscv64::isa::RiscvExtension,
     processor::description::riscv64::isa::RiscvIsa,
