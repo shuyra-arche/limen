@@ -8,7 +8,7 @@ use kernel::metal::{
     },
     platform::{
         description::treaty::devicetree::{DeviceTree, Error},
-        firmware::treaty::psci::{Conduit, PsciDescription, PsciVersion},
+        firmware::treaty::psci::{Conduit, PsciDescription, PsciVersion, starts_with_psci},
     },
     processor::description::aarch64::cpu::Aarch64Cpus,
 };
@@ -40,17 +40,49 @@ fn affinity_descriptions_keep_their_original_scope() {
     let scope = Aarch64Cpus::read(&tree).unwrap().unwrap();
     let candidates: Vec<_> = scope.candidates().collect();
     assert_eq!(candidates.len(), 2);
-    assert_eq!(candidates[0].affinity, 0);
-    assert!(candidates[0].enabled);
-    assert!(candidates[0].starts_with_psci);
-    assert_eq!(candidates[1].affinity, 0x1_0000_0001);
-    assert!(!candidates[1].enabled);
-    assert_ne!(candidates[0].source, candidates[1].source);
+    assert_eq!(candidates[0].id(), 0);
+    assert!(candidates[0].enabled());
+    assert!(starts_with_psci(candidates[0].node()).unwrap());
+    assert_eq!(candidates[1].id(), 0x1_0000_0001);
+    assert!(!candidates[1].enabled());
+    assert_ne!(candidates[0].source(), candidates[1].source());
 
     for (affinities, error) in [([0, 0], Error::Conflict), ([0, 1 << 24], Error::Range)] {
         let bytes = cpus(&affinities);
         let tree = DeviceTree::new(&bytes).unwrap();
         assert_eq!(Aarch64Cpus::read(&tree).err(), Some(error));
+    }
+}
+
+#[test]
+fn cpu_identity_is_independent_of_firmware_start_method() {
+    for method in [
+        None,
+        Some(b"psci\0".as_slice()),
+        Some(b"spin-table\0".as_slice()),
+    ] {
+        let mut fixture = Fixture::root();
+        fixture.node(b"cpus");
+        fixture.cells(b"#address-cells", &[1]);
+        fixture.cells(b"#size-cells", &[0]);
+        fixture.node(b"cpu@7");
+        fixture.property(b"device_type", b"cpu\0");
+        fixture.cells(b"reg", &[7]);
+        if let Some(method) = method {
+            fixture.property(b"enable-method", method);
+        }
+        fixture.end();
+        fixture.end();
+        let bytes = fixture.finish();
+        let tree = DeviceTree::new(&bytes).unwrap();
+        let scope = Aarch64Cpus::read(&tree).unwrap().unwrap();
+        let cpu = scope.cpu(7).unwrap();
+        assert_eq!(cpu.id(), 7);
+        assert!(cpu.enabled());
+        assert_eq!(
+            starts_with_psci(cpu.node()).unwrap(),
+            method == Some(b"psci\0")
+        );
     }
 }
 

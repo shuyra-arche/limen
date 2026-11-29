@@ -14,7 +14,7 @@ use kernel::metal::{
 };
 use kernel::metal::{
     platform::description::treaty::devicetree::{DeviceTree, Error as TreeError},
-    platform::firmware::treaty::psci::{Conduit, PsciDescription},
+    platform::firmware::treaty::psci::{Conduit, PsciDescription, starts_with_psci},
     processor::description::aarch64::cpu::Aarch64Cpus,
 };
 use uefi::Status;
@@ -60,18 +60,24 @@ fn discover(bytes: &[u8]) -> Result<(), Status> {
     let tree = checked(DeviceTree::new(bytes))?;
     let psci = checked(PsciDescription::read(&tree))?.ok_or(Status::NOT_FOUND)?;
     let cpus = checked(Aarch64Cpus::read(&tree))?.ok_or(Status::NOT_FOUND)?;
-    let major = checked(unsafe { cpus.current() })?;
-    let target = cpus
-        .candidates()
-        .find(|cpu| cpu.enabled && cpu.starts_with_psci && cpu.affinity != major.affinity)
-        .ok_or(Status::NOT_FOUND)?;
+    let major = checked(unsafe { cpus.current() })?.id();
+    let mut target = None;
+    for cpu in cpus.candidates() {
+        let psci = checked(starts_with_psci(cpu.node()))?;
+        if psci && cpu.enabled() && cpu.id() != major && target.is_none() {
+            target = Some(cpu.id());
+        }
+    }
+    let target = usize::try_from(target.ok_or(Status::NOT_FOUND)?)
+        .map_err(|_| Status::COMPROMISED_DATA)?;
+    let major = usize::try_from(major).map_err(|_| Status::COMPROMISED_DATA)?;
     // AAVMF's retained native tree describes the conduit of this running VM.
     // Probe the calls before installing PSCI as a startup and shutdown service.
     unsafe {
         let psci = psci.verify().map_err(|_| Status::UNSUPPORTED)?;
-        psci.verify_affinity(major.affinity, true)
+        psci.verify_affinity(major, true)
             .map_err(|_| Status::COMPROMISED_DATA)?;
-        psci.verify_affinity(target.affinity, false)
+        psci.verify_affinity(target, false)
             .map_err(|_| Status::COMPROMISED_DATA)?;
     }
 
@@ -102,7 +108,7 @@ fn discover(bytes: &[u8]) -> Result<(), Status> {
         usize::try_from(start).map_err(|_| Status::COMPROMISED_DATA)?,
         Ordering::Release,
     );
-    crate::TARGET.store(target.affinity, Ordering::Release);
+    crate::TARGET.store(target, Ordering::Release);
     Ok(())
 }
 
@@ -183,14 +189,14 @@ pub fn inspect(boot: &boot::Boot<'_>, map: &impl MemoryMap) -> Startup {
 fn inspect_firmware(tree: &DeviceTree<'_>, major: usize) -> Psci {
     let cpus = Aarch64Cpus::read(tree).unwrap().expect("CPU declarations");
     let current = unsafe { cpus.current() }.expect("MPIDR matches an enabled CPU node");
-    assert_eq!(current.affinity, major);
+    assert_eq!(current.id(), major as u64);
     let target = crate::TARGET.load(Ordering::Acquire);
     let minor = cpus
-        .candidates()
-        .find(|cpu| cpu.affinity == target && cpu.enabled && cpu.starts_with_psci)
-        .expect("minor's original PSCI CPU declaration");
-    assert_ne!(current.source, minor.source);
-    assert!(tree.node(minor.source).is_some());
+        .cpu(target as u64)
+        .expect("minor's original CPU declaration");
+    assert!(minor.enabled() && starts_with_psci(minor.node()).unwrap());
+    assert_ne!(current.source(), minor.source());
+    assert!(tree.node(minor.source()).is_some());
 
     let psci = PsciDescription::read(tree)
         .unwrap()

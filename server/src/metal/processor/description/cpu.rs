@@ -4,6 +4,33 @@ use crate::metal::platform::description::treaty::devicetree::{
     DeviceTree, Error, Node, NodeId, Nodes,
 };
 
+/// One CPU described by an original, validated device tree. The identity
+/// is the binding's physical CPU coordinate, not an installed Processor.
+#[derive(Debug)]
+pub struct Cpu<'tree, 'a> {
+    node: Node<'tree, 'a>,
+    identity: u64,
+    enabled: bool,
+}
+
+impl<'tree, 'a> Cpu<'tree, 'a> {
+    pub fn id(&self) -> u64 {
+        self.identity
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn source(&self) -> NodeId<'a> {
+        self.node.id()
+    }
+
+    pub fn node(&self) -> &Node<'tree, 'a> {
+        &self.node
+    }
+}
+
 /// Original CPU parent and the scalar coordinate geometry it declares.
 pub(super) struct Scope<'a> {
     tree: DeviceTree<'a>,
@@ -12,15 +39,15 @@ pub(super) struct Scope<'a> {
 }
 
 /// Scalar facts of one direct CPU child before ISA interpretation.
-pub(super) struct Candidate {
-    pub(super) id: u64,
-    pub(super) enabled: bool,
+struct Candidate {
+    id: u64,
+    enabled: bool,
 }
 
 impl<'a> Scope<'a> {
     pub(super) fn read<const LIMIT: usize>(
         tree: &DeviceTree<'a>,
-        validate: impl FnMut(&Node<'_, 'a>, Candidate) -> Result<(), Error>,
+        validate: impl FnMut(u64) -> Result<(), Error>,
     ) -> Result<Option<Self>, Error> {
         let Some(parent) = tree.find_path(b"/cpus")? else {
             return Ok(None);
@@ -42,24 +69,35 @@ impl<'a> Scope<'a> {
         self.source
     }
 
-    pub(super) fn nodes(&self) -> Nodes<'_, 'a> {
-        self.tree.nodes()
-    }
-
     /// Only original, immutable CPU children can belong to this scope.
-    pub(super) fn candidate(&self, node: &Node<'_, 'a>) -> Option<Candidate> {
+    fn candidate(&self, node: &Node<'_, 'a>) -> Option<Candidate> {
         self.decode(node).expect("validated CPU scope")
     }
 
-    pub(super) fn find(&self, id: u64) -> Option<(Node<'_, 'a>, Candidate)> {
-        for node in self.nodes() {
+    pub(super) fn identify(&self, node: &Node<'_, 'a>) -> Option<u64> {
+        self.candidate(node).map(|entry| entry.id)
+    }
+
+    pub(super) fn find(&self, id: u64) -> Option<Cpu<'_, 'a>> {
+        for node in self.tree.nodes() {
             if let Some(entry) = self.candidate(&node)
                 && entry.id == id
             {
-                return Some((node, entry));
+                return Some(Cpu {
+                    node,
+                    identity: entry.id,
+                    enabled: entry.enabled,
+                });
             }
         }
         None
+    }
+
+    pub(super) fn candidates(&self) -> impl Iterator<Item = Cpu<'_, 'a>> + '_ {
+        Candidates {
+            scope: self,
+            nodes: self.tree.nodes(),
+        }
     }
 
     fn decode(&self, node: &Node<'_, 'a>) -> Result<Option<Candidate>, Error> {
@@ -92,14 +130,14 @@ impl<'a> Scope<'a> {
     /// The ISA owner supplies its existing capacity and native constraints.
     fn scan<const LIMIT: usize>(
         &self,
-        mut visit: impl FnMut(&Node<'_, 'a>, Candidate) -> Result<(), Error>,
+        mut visit: impl FnMut(u64) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let mut ids = [0; LIMIT];
         let mut count = 0;
         // Keep one tree iterator and borrow its current node. In unoptimized
         // boot images, moving Nodes and full Node values through stacked
         // iterator adapters consumes the caller's finite machine stack.
-        for node in self.nodes() {
+        for node in self.tree.nodes() {
             let Some(entry) = self.decode(&node)? else {
                 continue;
             };
@@ -111,8 +149,31 @@ impl<'a> Scope<'a> {
             }
             ids[count] = entry.id;
             count += 1;
-            visit(&node, entry)?;
+            visit(entry.id)?;
         }
         Ok(())
+    }
+}
+
+// Keep one original cursor; do not build a chain of Node-valued adapters.
+struct Candidates<'tree, 'a> {
+    scope: &'tree Scope<'a>,
+    nodes: Nodes<'tree, 'a>,
+}
+
+impl<'tree, 'a> Iterator for Candidates<'tree, 'a> {
+    type Item = Cpu<'tree, 'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        for node in self.nodes.by_ref() {
+            if let Some(entry) = self.scope.candidate(&node) {
+                return Some(Cpu {
+                    node,
+                    identity: entry.id,
+                    enabled: entry.enabled,
+                });
+            }
+        }
+        None
     }
 }

@@ -1,6 +1,6 @@
 //! Described RISC-V execution extensions and their exact Hart scope.
 
-use super::cpu::RiscvCpu;
+use super::super::cpu::Cpu;
 use crate::metal::platform::description::treaty::devicetree::{Error, NodeId};
 
 const EXTENSION_LIMIT: usize = 192;
@@ -49,7 +49,7 @@ pub struct RiscvIsa<'a> {
 impl<'a> RiscvIsa<'a> {
     /// Decode the RV64I base and execution extensions from a described Hart.
     /// Unknown extension names stay available in the original CPU node.
-    pub fn describe(cpu: &RiscvCpu<'_, 'a>) -> Result<Option<Self>, Error> {
+    pub fn describe(cpu: &Cpu<'_, 'a>) -> Result<Option<Self>, Error> {
         let cpu = cpu.node();
         let base = cpu.string(b"riscv,isa-base")?;
         let list = cpu.property(b"riscv,isa-extensions")?;

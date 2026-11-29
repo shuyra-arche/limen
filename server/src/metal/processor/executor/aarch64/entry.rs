@@ -3,9 +3,12 @@ use core::arch::asm;
 use crate::metal::{
     platform::description::treaty::devicetree::Error,
     processor::{
-        description::aarch64::{
-            cpu::{AFFINITY_MASK, Aarch64Cpus, CpuCandidate},
-            status,
+        description::{
+            aarch64::{
+                cpu::{AFFINITY_MASK, Aarch64Cpus},
+                status,
+            },
+            cpu::Cpu,
         },
         execution::terminal::aarch64::vectors,
         treaty::entry::EntryControl,
@@ -17,9 +20,9 @@ impl<'a> Aarch64Cpus<'a> {
     ///
     /// # Safety
     /// Run in a privileged AArch64 context that can read MPIDR_EL1.
-    pub unsafe fn current(&self) -> Result<CpuCandidate<'a>, Error> {
-        self.cpu(boot_identity())
-            .filter(|candidate| candidate.enabled)
+    pub unsafe fn current(&self) -> Result<Cpu<'_, 'a>, Error> {
+        self.cpu(boot_identity() as u64)
+            .filter(Cpu::enabled)
             .ok_or(Error::Missing)
     }
 }

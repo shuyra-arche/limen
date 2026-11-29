@@ -1,7 +1,9 @@
 //! Common CPU binding regressions through both actual ISA consumers.
 
 use super::{DeviceTree, Error, Fixture};
-use kernel::metal::processor::description::{aarch64::cpu::Aarch64Cpus, riscv64::cpu::RiscvCpus};
+use kernel::metal::processor::description::{
+    aarch64::cpu::Aarch64Cpus, cpu::Cpu, riscv64::cpu::RiscvCpus,
+};
 
 fn scope(cells: u32, sizes: u32) -> Fixture {
     let mut fixture = Fixture::root();
@@ -37,15 +39,18 @@ fn cpu_binding_preserves_sparse_identity_and_direct_child_scope() {
         let tree = DeviceTree::new(&bytes).unwrap();
         let arm = Aarch64Cpus::read(&tree).unwrap().unwrap();
         let riscv = RiscvCpus::read(&tree).unwrap().unwrap();
-        let candidate = arm.candidates().next().unwrap();
-        let hart = riscv.cpu(id).unwrap();
+        let candidate: Cpu<'_, '_> = arm.candidates().next().unwrap();
+        let hart: Cpu<'_, '_> = riscv.candidates().next().unwrap();
         assert_eq!(arm.candidates().count(), 1);
-        assert_eq!(candidate.affinity as u64, id);
+        assert_eq!(riscv.candidates().count(), 1);
+        assert_eq!(candidate.id(), id);
+        assert_eq!(candidate.id(), hart.id());
         assert_eq!(arm.source(), riscv.source());
-        assert_eq!(arm.cpu(id as usize).unwrap().source, candidate.source);
+        assert_eq!(arm.cpu(id).unwrap().source(), candidate.source());
+        assert_eq!(riscv.cpu(id).unwrap().source(), hart.source());
         assert!(arm.cpu(0).is_none());
-        assert_eq!(candidate.source, hart.node().id());
-        assert_eq!(candidate.enabled, hart.enabled());
+        assert_eq!(candidate.source(), hart.source());
+        assert_eq!(candidate.enabled(), hart.enabled());
         assert!(riscv.cpu(0).is_none());
     }
 }
@@ -111,6 +116,7 @@ fn cpu_binding_counts_only_direct_cpus_and_preserves_native_capacity() {
             Ok(Some(scope)) => {
                 assert!(count <= 256);
                 assert_eq!(scope.cpu(0).unwrap().id(), 0);
+                assert_eq!(scope.candidates().count(), count as usize);
             }
             Err(Error::Capacity) => assert!(count > 256),
             _ => panic!("unexpected RISC-V CPU description result"),

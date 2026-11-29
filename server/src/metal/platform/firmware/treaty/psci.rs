@@ -3,7 +3,13 @@
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 use super::super::psci::native::{AFFINITY_INFO, CPU_ON, FEATURES, SYSTEM_OFF, VERSION};
 pub use super::super::psci::{Conduit, Psci, PsciDescription, PsciError, PsciVersion};
-use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, NodeId};
+use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId};
+
+/// Interpret the original CPU node's firmware start method. This is only
+/// a binding declaration, not proof of a live conduit or startup authority.
+pub fn starts_with_psci(node: &Node<'_, '_>) -> Result<bool, Error> {
+    Ok(node.property(b"enable-method")? == Some(b"psci\0"))
+}
 
 impl<'a> PsciDescription<'a> {
     pub fn read(tree: &DeviceTree<'a>) -> Result<Option<Self>, Error> {
