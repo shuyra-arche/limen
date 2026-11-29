@@ -41,11 +41,16 @@ macro_rules! queued_binding {
                 scope: Self::Refresh,
             ) -> BindingSubmission<Self> {
                 unsafe { $backend::Controller::begin_refresh(self, binding, scope) }
-                    .map(|command| BindingCommand::new(command, BindingEffect::Refreshed(binding, scope)))
+                    .map(|command| {
+                        BindingCommand::new(command, BindingEffect::Refreshed(binding, scope))
+                    })
                     .map_err(BindingRejection::Rejected)
             }
 
-            unsafe fn begin_retirement(&mut self, binding: Self::Binding) -> BindingSubmission<Self> {
+            unsafe fn begin_retirement(
+                &mut self,
+                binding: Self::Binding,
+            ) -> BindingSubmission<Self> {
                 unsafe { self.begin_unbind(binding) }
                     .map(|command| BindingCommand::new(command, BindingEffect::Unbound(binding)))
                     .map_err(BindingRejection::Rejected)
