@@ -101,7 +101,7 @@ impl Layout {
         let flags: usize;
         unsafe { asm!("pushfq", "pop {}", out(reg) flags) };
         let code = current_code();
-        if !status::interrupts_masked(flags) || code < 8 || code & 7 != 0 {
+        if !status::Flags::from_bits(flags).interrupts_masked() || code < 8 || code & 7 != 0 {
             return None;
         }
 

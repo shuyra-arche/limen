@@ -81,7 +81,7 @@ impl NativeRoot {
         use crate::metal::processor::description::x86_64::status;
         let flags: usize;
         unsafe { asm!("pushfq", "pop {}", out(reg) flags) };
-        if !status::interrupts_masked(flags)
+        if !status::Flags::from_bits(flags).interrupts_masked()
             || try_current_processor().is_none_or(|here| here.get() != processor)
         {
             return Err(SwitchError::Context);
