@@ -1,0 +1,371 @@
+//! Confirmed installation of the original local CPU translation context.
+
+use crate::metal::memory::mmu::treaty::SwitchError;
+
+#[cfg(limen_target)]
+pub use bound::{Context, LocalContext, LocalInstall};
+
+#[cfg(limen_target)]
+mod bound {
+    use super::{Installation, SwitchError};
+    use crate::metal::memory::mmu::{
+        internal::Native, table::TableFormat, treaty::NativeInstallation,
+    };
+    use core::marker::PhantomData;
+    use limen_treaty::model::PhysicalAddress;
+
+    type Controls = <Native<'static> as NativeInstallation>::Controls;
+    type Profile = <Native<'static> as NativeInstallation>::Profile;
+    type Preparation = <Native<'static> as NativeInstallation>::Preparation;
+
+    /// Copyable description of the native state of one admitted local scope.
+    /// Installation requires the original authority, table trees and continuity.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct Context {
+        processor: usize,
+        profile: Profile,
+        controls: Controls,
+        root: Option<PhysicalAddress>,
+    }
+
+    impl Context {
+        pub fn root(self) -> Option<PhysicalAddress> {
+            self.root
+        }
+
+        /// Verify the actual local controls, not merely the last recorded write.
+        #[cfg(limen_cooperative)]
+        pub(crate) fn is_current(self) -> bool {
+            Native::check(self.processor).is_ok() && unsafe { Native::observe() } == self.controls
+        }
+
+        #[cfg(limen_cooperative)]
+        pub(crate) fn processor(self) -> usize {
+            self.processor
+        }
+    }
+
+    /// Hardware readback of this local installation and its original context.
+    /// Storage, mapping and residency retirement require separate evidence.
+    #[derive(Debug, Eq, PartialEq)]
+    pub struct LocalInstall {
+        processor: usize,
+        previous: Context,
+        installed: Context,
+    }
+
+    impl LocalInstall {
+        pub fn processor(&self) -> usize {
+            self.processor
+        }
+
+        pub fn previous(&self) -> Context {
+            self.previous
+        }
+
+        pub fn installed(&self) -> Context {
+            self.installed
+        }
+    }
+
+    /// Bound access to the original processor's supported translation controls.
+    /// Only its native admission may establish this local installation scope.
+    #[must_use]
+    pub struct LocalContext<'scope> {
+        native: Native<'scope>,
+        installation: Installation<Controls>,
+        local: PhantomData<(&'scope (), *mut ())>,
+    }
+
+    impl<'scope> LocalContext<'scope> {
+        pub(in crate::metal::memory::mmu) fn bind(
+            processor: usize,
+            native: Native<'scope>,
+            initial: Controls,
+        ) -> Self {
+            Self {
+                native,
+                installation: Installation::new(processor, initial),
+                local: PhantomData,
+            }
+        }
+
+        fn describe(&self, controls: Controls) -> Context {
+            Context {
+                processor: self.installation.processor(),
+                profile: self.native.profile(),
+                controls,
+                root: self.native.physical_root(controls),
+            }
+        }
+
+        /// Last confirmed context, absent while the original write is unsettled.
+        pub fn current(&self) -> Option<Context> {
+            self.installation
+                .current()
+                .map(|value| self.describe(value))
+        }
+
+        /// Both exact contexts retained during an uncertain installation.
+        pub fn pending(&self) -> Option<(Context, Context)> {
+            self.installation
+                .pending()
+                .map(|(previous, requested)| (self.describe(previous), self.describe(requested)))
+        }
+
+        /// Install the prepared context and complete its local native maintenance.
+        ///
+        /// # Safety
+        /// The original owners keep both actual table trees and all code,
+        /// stacks, handlers and data used across the transition live and
+        /// coherent. Retain the native admission obligations for both contexts
+        /// through any unconfirmed effect, including other roots or tag users.
+        /// Instruction visibility and remote synchronization remain with their
+        /// respective owners.
+        pub unsafe fn install(
+            &mut self,
+            expected: Context,
+            requested: Context,
+        ) -> Result<LocalInstall, SwitchError> {
+            Native::check(self.installation.processor())?;
+            let previous = self
+                .installation
+                .current()
+                .ok_or(SwitchError::Unconfirmed)?;
+            if self.describe(previous) != expected {
+                return Err(SwitchError::Current);
+            }
+            if self.describe(requested.controls) != requested
+                || !self.native.supports(previous, requested.controls)
+            {
+                return Err(SwitchError::Scope);
+            }
+            let observed = unsafe { Native::observe() };
+            self.installation
+                .issue(previous, observed, requested.controls)?;
+            unsafe { self.apply(requested.controls) }
+        }
+
+        /// Confirm the installed controls of the original pending operation.
+        /// Observation does not issue another native write or prove retirement.
+        pub fn confirm(&mut self) -> Result<LocalInstall, SwitchError> {
+            Native::check(self.installation.processor())?;
+            self.installation.pending().ok_or(SwitchError::Current)?;
+            self.settle(unsafe { Native::observe() })
+        }
+
+        /// Retry only the exact retained installation on its original processor.
+        /// If its target is already observed, settle the original operation.
+        ///
+        /// # Safety
+        /// Keep the original switch's ownership, mappings and ordering live.
+        /// No unrelated operation may have used its controls.
+        pub unsafe fn retry(&mut self) -> Result<LocalInstall, SwitchError> {
+            Native::check(self.installation.processor())?;
+            let observed = unsafe { Native::observe() };
+            if let Some(next) = self.installation.retry(observed)? {
+                unsafe { self.apply(next) }
+            } else {
+                self.settle(observed)
+            }
+        }
+
+        unsafe fn apply(&mut self, requested: Controls) -> Result<LocalInstall, SwitchError> {
+            unsafe { self.native.install(requested) };
+            self.settle(unsafe { Native::observe() })
+        }
+
+        /// Synchronize one actual leaf under the same confirmed local scope.
+        /// A context change is not a substitute for this completion.
+        #[cfg(limen_cooperative)]
+        pub(in crate::metal::memory::mmu) unsafe fn synchronize_leaf(
+            &self,
+            expected: Context,
+            address: limen_treaty::model::InternalAddress,
+        ) -> Result<(), SwitchError> {
+            let (_, observed) = self.confirmed_native().map_err(|error| match error {
+                SwitchError::Unconfirmed => SwitchError::Current,
+                other => other,
+            })?;
+            if self.describe(observed) != expected {
+                return Err(SwitchError::Current);
+            }
+            unsafe { Native::synchronize_leaf(address) };
+            if !expected.is_current() {
+                return Err(SwitchError::Unconfirmed);
+            }
+            Ok(())
+        }
+
+        /// Order the initialized private child before its non-leaf Make.
+        #[cfg(limen_cooperative)]
+        pub(in crate::metal::memory::mmu) unsafe fn order_table(&self) {
+            unsafe { Native::order_table() };
+        }
+
+        /// Complete non-leaf publication over the original local tree.
+        #[cfg(limen_cooperative)]
+        pub(in crate::metal::memory::mmu) unsafe fn synchronize_tree(
+            &self,
+            expected: Context,
+        ) -> Result<(), SwitchError> {
+            let (_, observed) = self.confirmed_native().map_err(|error| match error {
+                SwitchError::Unconfirmed => SwitchError::Current,
+                other => other,
+            })?;
+            if self.describe(observed) != expected {
+                return Err(SwitchError::Current);
+            }
+            unsafe { Native::synchronize_tree() };
+            if !expected.is_current() {
+                return Err(SwitchError::Unconfirmed);
+            }
+            Ok(())
+        }
+
+        /// Qualify the supplied owned table using the selected native scope.
+        ///
+        /// # Safety
+        /// The original owner retains the exact root and establishes access
+        /// continuity, table visibility and the native admission conditions.
+        pub(in crate::metal::memory::mmu) unsafe fn prepare_table(
+            &self,
+            table: TableFormat,
+            root: PhysicalAddress,
+        ) -> Result<Context, SwitchError> {
+            let previous = self
+                .installation
+                .current()
+                .ok_or(SwitchError::Unconfirmed)?;
+            let next = self
+                .native
+                .prepare_table(previous, table, root)
+                .ok_or(SwitchError::Scope)?;
+            Ok(self.describe(next))
+        }
+
+        /// Pure preparation using the real native input shape. The public
+        /// native operation retains its own safety contract.
+        pub(in crate::metal::memory::mmu::internal) fn prepare_native(
+            &self,
+            input: Preparation,
+        ) -> Result<Context, SwitchError> {
+            let previous = self
+                .installation
+                .current()
+                .ok_or(SwitchError::Unconfirmed)?;
+            let next = self
+                .native
+                .prepare(previous, input)
+                .ok_or(SwitchError::Scope)?;
+            Ok(self.describe(next))
+        }
+
+        /// Observe exactly the retained local controls, or reject. Neither
+        /// observing nor borrowing the native scope grants another installation.
+        pub(in crate::metal::memory::mmu::internal) fn confirmed_native(
+            &self,
+        ) -> Result<(&Native<'scope>, Controls), SwitchError> {
+            Native::check(self.installation.processor())?;
+            let previous = self
+                .installation
+                .current()
+                .ok_or(SwitchError::Unconfirmed)?;
+            let observed = unsafe { Native::observe() };
+            if observed != previous {
+                return Err(SwitchError::Current);
+            }
+            Ok((&self.native, observed))
+        }
+
+        fn settle(&mut self, observed: Controls) -> Result<LocalInstall, SwitchError> {
+            let (previous, installed) = self.installation.complete(observed)?;
+            Ok(LocalInstall {
+                processor: self.installation.processor(),
+                previous: self.describe(previous),
+                installed: self.describe(installed),
+            })
+        }
+    }
+}
+
+enum State<C> {
+    Current(C),
+    Issued { previous: C, requested: C },
+}
+
+/// Tracks a local installation and the observations needed to confirm it.
+/// Constructing the record grants no access to native controls.
+pub struct Installation<C> {
+    processor: usize,
+    state: State<C>,
+}
+
+impl<C: Copy + Eq> Installation<C> {
+    pub fn new(processor: usize, current: C) -> Self {
+        Self {
+            processor,
+            state: State::Current(current),
+        }
+    }
+
+    pub fn processor(&self) -> usize {
+        self.processor
+    }
+
+    pub fn current(&self) -> Option<C> {
+        match self.state {
+            State::Current(current) => Some(current),
+            State::Issued { .. } => None,
+        }
+    }
+
+    pub fn pending(&self) -> Option<(C, C)> {
+        match self.state {
+            State::Current(_) => None,
+            State::Issued {
+                previous,
+                requested,
+            } => Some((previous, requested)),
+        }
+    }
+
+    pub fn issue(&mut self, expected: C, observed: C, requested: C) -> Result<(), SwitchError> {
+        let previous = self.current().ok_or(SwitchError::Unconfirmed)?;
+        if previous != expected || previous != observed {
+            return Err(SwitchError::Current);
+        }
+        self.state = State::Issued {
+            previous,
+            requested,
+        };
+        Ok(())
+    }
+
+    /// Return the original requested controls only if they still need reapplying.
+    /// An exact observation of the requested controls can settle without a write.
+    pub fn retry(&self, observed: C) -> Result<Option<C>, SwitchError> {
+        let (previous, requested) = self.pending().ok_or(SwitchError::Current)?;
+        if observed == requested {
+            Ok(None)
+        } else if observed == previous {
+            Ok(Some(requested))
+        } else {
+            Err(SwitchError::Unconfirmed)
+        }
+    }
+
+    /// Called after the original native write and maintenance have finished.
+    pub fn complete(&mut self, observed: C) -> Result<(C, C), SwitchError> {
+        let (previous, requested) = self.pending().ok_or(SwitchError::Current)?;
+        if observed != requested {
+            return Err(SwitchError::Unconfirmed);
+        }
+        self.state = State::Current(requested);
+        Ok((previous, requested))
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/metal/memory/mmu/installation.rs"]
+mod tests;

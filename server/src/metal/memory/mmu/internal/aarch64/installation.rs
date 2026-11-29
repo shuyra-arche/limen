@@ -5,7 +5,7 @@ use super::{
     description::Aarch64Mmu,
     format::{Format, Root},
 };
-use crate::metal::memory::mmu::treaty::{LocalContext, SwitchError};
+use crate::metal::memory::mmu::treaty::{Context, LocalContext, NativeInstallation, SwitchError, TableFormat};
 use crate::metal::processor::treaty::try_current_processor;
 use core::arch::asm;
 use limen_treaty::model::PhysicalAddress;
@@ -117,51 +117,6 @@ pub(in crate::metal::memory::mmu) struct NativeRoot {
 }
 
 impl NativeRoot {
-    pub(in crate::metal::memory::mmu) fn check(processor: usize) -> Result<(), SwitchError> {
-        if !crate::metal::processor::executor::aarch64::entry::masked_stack()
-            || try_current_processor().is_none_or(|here| here.get() != processor)
-        {
-            return Err(SwitchError::Context);
-        }
-        Ok(())
-    }
-
-    pub(in crate::metal::memory::mmu) fn profile(&self) -> Format {
-        self.format
-    }
-
-    pub(in crate::metal::memory::mmu) unsafe fn observe() -> Controls {
-        unsafe { Controls::current() }
-    }
-
-    pub(in crate::metal::memory::mmu) fn physical_root(
-        &self,
-        controls: Controls,
-    ) -> Option<PhysicalAddress> {
-        if self
-            .upper
-            .as_ref()
-            .is_some_and(|upper| controls == upper.original)
-        {
-            None
-        } else {
-            Some(self.root(controls))
-        }
-    }
-
-    pub(in crate::metal::memory::mmu) fn supports(
-        &self,
-        previous: Controls,
-        requested: Controls,
-    ) -> bool {
-        if let Some(upper) = &self.upper {
-            if requested == upper.original {
-                return true;
-            }
-        }
-        self.with_root(previous, self.root(requested)) == Some(requested)
-    }
-
     fn root(&self, controls: Controls) -> PhysicalAddress {
         PhysicalAddress::new(match self.format.root {
             Root::Lower => controls.ttbr0,
@@ -169,11 +124,7 @@ impl NativeRoot {
         })
     }
 
-    pub(in crate::metal::memory::mmu) fn with_root(
-        &self,
-        controls: Controls,
-        root: PhysicalAddress,
-    ) -> Option<Controls> {
+    fn with_root(&self, controls: Controls, root: PhysicalAddress) -> Option<Controls> {
         if !root.get().is_multiple_of(4096) || root.get() >= 1 << self.format.physical_bits {
             return None;
         }
@@ -195,14 +146,77 @@ impl NativeRoot {
             },
         })
     }
+}
+
+unsafe impl NativeInstallation for NativeRoot {
+    type Controls = Controls;
+    type Profile = Format;
+    type Preparation = PhysicalAddress;
+
+    fn check(processor: usize) -> Result<(), SwitchError> {
+        if !crate::metal::processor::executor::aarch64::entry::masked_stack()
+            || try_current_processor().is_none_or(|here| here.get() != processor)
+        {
+            return Err(SwitchError::Context);
+        }
+        Ok(())
+    }
+
+    fn profile(&self) -> Format {
+        self.format
+    }
+
+    unsafe fn observe() -> Controls {
+        unsafe { Controls::current() }
+    }
+
+    fn physical_root(&self, controls: Controls) -> Option<PhysicalAddress> {
+        if self
+            .upper
+            .as_ref()
+            .is_some_and(|upper| controls == upper.original)
+        {
+            None
+        } else {
+            Some(self.root(controls))
+        }
+    }
+
+    fn supports(&self, previous: Controls, requested: Controls) -> bool {
+        if let Some(upper) = &self.upper {
+            if requested == upper.original {
+                return true;
+            }
+        }
+        self.with_root(previous, self.root(requested)) == Some(requested)
+    }
+
+    fn prepare(&self, previous: Controls, root: PhysicalAddress) -> Option<Controls> {
+        self.with_root(previous, root)
+    }
+
+    fn prepare_table(
+        &self,
+        previous: Controls,
+        table: TableFormat,
+        root: PhysicalAddress,
+    ) -> Option<Controls> {
+        if self.physical_root(previous).is_some()
+            || self.format.root() != Root::Upper
+            || table != TableFormat::Aarch64(self.format)
+        {
+            return None;
+        }
+        self.prepare(previous, root)
+    }
 
     #[cfg(limen_cooperative)]
-    pub(in crate::metal::memory::mmu) unsafe fn order_table() {
+    unsafe fn order_table() {
         unsafe { asm!("dsb ishst", options(nostack, preserves_flags)) };
     }
 
     #[cfg(limen_cooperative)]
-    pub(in crate::metal::memory::mmu) unsafe fn synchronize_tree() {
+    unsafe fn synchronize_tree() {
         unsafe {
             asm!(
                 "dsb ishst",
@@ -215,9 +229,7 @@ impl NativeRoot {
     }
 
     #[cfg(limen_cooperative)]
-    pub(in crate::metal::memory::mmu) unsafe fn synchronize_leaf(
-        address: limen_treaty::model::InternalAddress,
-    ) {
+    unsafe fn synchronize_leaf(address: limen_treaty::model::InternalAddress) {
         let operand = (address.get() >> 12) & ((1u64 << 44) - 1);
         unsafe {
             asm!("dsb ish", "tlbi vaae1is, {operand}", "dsb ish", "isb",
@@ -225,7 +237,7 @@ impl NativeRoot {
         }
     }
 
-    pub(in crate::metal::memory::mmu) unsafe fn install(&self, next: Controls) {
+    unsafe fn install(&self, next: Controls) {
         let disable_walk = match self.format.root {
             Root::Lower => LOWER_WALK_DISABLED,
             Root::Upper => UPPER_WALK_DISABLED,
@@ -244,5 +256,16 @@ impl NativeRoot {
             }
             asm!("isb", "msr tcr_el1, {}", "isb", in(reg) next.tcr, options(nostack, preserves_flags));
         }
+    }
+}
+
+impl LocalContext<'_> {
+    /// Qualify a retained root for the original native controls and format.
+    ///
+    /// # Safety
+    /// The original owner supplies this exact live root and has checked
+    /// access continuity, table visibility and the native scope conditions.
+    pub unsafe fn prepare_root(&self, root: PhysicalAddress) -> Result<Context, SwitchError> {
+        self.prepare_native(root)
     }
 }

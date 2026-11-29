@@ -1,7 +1,7 @@
 //! Local root installation and native translation maintenance.
 
 use super::{context::Controls, description::X86Mmu, format::Format};
-use crate::metal::memory::mmu::treaty::{LocalContext, SwitchError};
+use crate::metal::memory::mmu::treaty::{Context, LocalContext, NativeInstallation, SwitchError, TableFormat};
 use crate::metal::processor::{
     description::x86_64::isa::{Cpuid, X86Extension, X86Isa},
     treaty::try_current_processor,
@@ -76,7 +76,26 @@ pub(in crate::metal::memory::mmu) struct NativeRoot {
 }
 
 impl NativeRoot {
-    pub(in crate::metal::memory::mmu) fn check(processor: usize) -> Result<(), SwitchError> {
+    fn root(&self, controls: Controls) -> PhysicalAddress {
+        PhysicalAddress::new(controls.cr3 as u64)
+    }
+
+    fn with_root(&self, controls: Controls, root: PhysicalAddress) -> Option<Controls> {
+        (root.get().is_multiple_of(4096) && root.get() < 1 << self.format.physical_bits).then_some(
+            Controls {
+                cr3: root.get() as usize,
+                ..controls
+            },
+        )
+    }
+}
+
+unsafe impl NativeInstallation for NativeRoot {
+    type Controls = Controls;
+    type Profile = Format;
+    type Preparation = PhysicalAddress;
+
+    fn check(processor: usize) -> Result<(), SwitchError> {
         use crate::metal::processor::description::x86_64::status;
         let flags: usize;
         unsafe { asm!("pushfq", "pop {}", out(reg) flags) };
@@ -88,53 +107,45 @@ impl NativeRoot {
         Ok(())
     }
 
-    pub(in crate::metal::memory::mmu) fn profile(&self) -> Format {
+    fn profile(&self) -> Format {
         self.format
     }
 
-    pub(in crate::metal::memory::mmu) unsafe fn observe() -> Controls {
+    unsafe fn observe() -> Controls {
         unsafe { Controls::current() }
     }
 
-    pub(in crate::metal::memory::mmu) fn physical_root(
-        &self,
-        controls: Controls,
-    ) -> Option<PhysicalAddress> {
+    fn physical_root(&self, controls: Controls) -> Option<PhysicalAddress> {
         Some(self.root(controls))
     }
 
-    pub(in crate::metal::memory::mmu) fn supports(
-        &self,
-        previous: Controls,
-        requested: Controls,
-    ) -> bool {
+    fn supports(&self, previous: Controls, requested: Controls) -> bool {
         self.with_root(previous, self.root(requested)) == Some(requested)
     }
 
-    fn root(&self, controls: Controls) -> PhysicalAddress {
-        PhysicalAddress::new(controls.cr3 as u64)
+    fn prepare(&self, previous: Controls, root: PhysicalAddress) -> Option<Controls> {
+        self.with_root(previous, root)
     }
 
-    pub(in crate::metal::memory::mmu) fn with_root(
+    fn prepare_table(
         &self,
-        controls: Controls,
+        previous: Controls,
+        table: TableFormat,
         root: PhysicalAddress,
     ) -> Option<Controls> {
-        (root.get().is_multiple_of(4096) && root.get() < 1 << self.format.physical_bits).then_some(
-            Controls {
-                cr3: root.get() as usize,
-                ..controls
-            },
-        )
+        if table != TableFormat::X86_64(self.format) || self.physical_root(previous) == Some(root) {
+            return None;
+        }
+        self.prepare(previous, root)
     }
 
     #[cfg(limen_cooperative)]
-    pub(in crate::metal::memory::mmu) unsafe fn order_table() {
+    unsafe fn order_table() {
         unsafe { asm!("mfence", options(nostack, preserves_flags)) };
     }
 
     #[cfg(limen_cooperative)]
-    pub(in crate::metal::memory::mmu) unsafe fn synchronize_tree() {
+    unsafe fn synchronize_tree() {
         unsafe {
             asm!(
                 "mfence", "mov {root}, cr3", "mov cr3, {root}", "mfence",
@@ -144,18 +155,52 @@ impl NativeRoot {
     }
 
     #[cfg(limen_cooperative)]
-    pub(in crate::metal::memory::mmu) unsafe fn synchronize_leaf(
-        address: limen_treaty::model::InternalAddress,
-    ) {
+    unsafe fn synchronize_leaf(address: limen_treaty::model::InternalAddress) {
         unsafe {
             asm!("mfence", "invlpg [{address}]", "mfence",
                 address = in(reg) address.get(), options(nostack, preserves_flags));
         }
     }
 
-    pub(in crate::metal::memory::mmu) unsafe fn install(&self, next: Controls) {
+    unsafe fn install(&self, next: Controls) {
         unsafe {
             asm!("mov cr3, {next}", next = in(reg) next.cr3, options(nostack, preserves_flags));
         }
+    }
+}
+
+impl LocalContext<'_> {
+    /// Qualify a retained root for the original native controls and format.
+    ///
+    /// # Safety
+    /// The original owner supplies this exact live root and has checked
+    /// access continuity, table visibility and the native scope conditions.
+    pub unsafe fn prepare_root(&self, root: PhysicalAddress) -> Result<Context, SwitchError> {
+        self.prepare_native(root)
+    }
+
+    /// Observe one original PML4 entry through its retained identity view.
+    /// The caller holds the real original subtree and its stable structure.
+    pub(in crate::metal::memory::mmu) unsafe fn original_branch(
+        &self,
+        original: core::ptr::NonNull<u64>,
+        index: usize,
+    ) -> Result<u64, SwitchError> {
+        let (native, previous) = self.confirmed_native()?;
+        if index >= 512 || original.as_ptr().addr() != previous.cr3 || previous.cr3 == 0 {
+            return Err(SwitchError::Scope);
+        }
+        // A volatile scalar observation, not an exclusive byte reference:
+        // hardware may update Accessed on the retained original root.
+        let entry = unsafe { original.as_ptr().add(index).read_volatile() };
+        const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
+        if entry & ADDRESS == previous.cr3 as u64 {
+            // Recursive roots are not independent retained subtrees.
+            return Err(SwitchError::Scope);
+        }
+        native
+            .profile()
+            .inherited_branch(entry)
+            .ok_or(SwitchError::Scope)
     }
 }
