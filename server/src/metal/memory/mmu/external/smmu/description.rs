@@ -38,8 +38,9 @@ impl Description {
         [self.idr0, self.idr1, self.idr5]
     }
 
-    pub const fn linear_stream_table(self) -> bool {
-        self.idr1 & (1 << 30) == 0
+    /// Firmware-preset tables are outside the current installation contract.
+    pub const fn tables_preset(self) -> bool {
+        self.idr1 & (1 << 30) != 0
     }
 
     pub const fn stream_bits(self) -> u32 {

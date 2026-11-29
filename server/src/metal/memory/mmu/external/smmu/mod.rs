@@ -92,7 +92,7 @@ impl<'a> Controller<'a> {
         }
         let idr1 = registers.read(IDR1)?;
         let description = Description::describe(idr0, idr1, idr5);
-        if !description.linear_stream_table() {
+        if description.tables_preset() {
             return Err(Error::Rejected);
         }
         let directory = Directory::new(storage.entries, storage.physical, description.stream_bits())?;

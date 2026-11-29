@@ -42,13 +42,13 @@ fn description_preserves_id_registers_independent_of_enabled_state() {
 
     for idr0 in 0..16 {
         for stream_bits in 0..64 {
-            for linear in [false, true] {
+            for preset in [false, true] {
                 for granule in [false, true] {
-                    let idr1 = (u32::from(!linear) << 30) | stream_bits;
+                    let idr1 = (u32::from(preset) << 30) | stream_bits;
                     let idr5 = u32::from(granule) << 4;
                     let description = Description::describe(idr0, idr1, idr5);
                     assert_eq!(description.source(), [idr0, idr1, idr5]);
-                    assert_eq!(description.linear_stream_table(), linear);
+                    assert_eq!(description.tables_preset(), preset);
                     assert_eq!(description.stream_bits(), stream_bits);
                     for enabled in [false, true] {
                         let profile = description.profile(enabled);
