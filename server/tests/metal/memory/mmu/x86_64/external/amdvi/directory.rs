@@ -17,7 +17,11 @@ fn directory_publishes_and_denies_only_the_selected_requester() {
     let entry = context.device_entry().unwrap();
     assert_eq!(entry.0, [0x1000 | (1 << 9) | 3 | (3 << 61), 9, 0, 0]);
     assert!(matches!(
-        Context { domain: 0, ..context }.device_entry(),
+        Context {
+            domain: 0,
+            ..context
+        }
+        .device_entry(),
         Err(Error::Address)
     ));
     table.publish(context.requester, entry);

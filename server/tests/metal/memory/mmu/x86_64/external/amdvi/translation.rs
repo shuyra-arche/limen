@@ -14,7 +14,10 @@ fn existing_modes_and_leaf_encoding_reject_invalid_addresses() {
             format.root(physical),
             Some(0x1000 | (u64::from(levels) << 9) | 3 | (3 << 61))
         );
-        assert_eq!(format.read_write_leaf(physical), Some(0x1000 | (3 << 61) | 1));
+        assert_eq!(
+            format.read_write_leaf(physical),
+            Some(0x1000 | (3 << 61) | 1)
+        );
         for address in [0, 1, 0x1001, 1 << 52, u64::MAX] {
             let address = PhysicalAddress::new(address);
             assert_eq!(format.root(address), None);

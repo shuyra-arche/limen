@@ -207,11 +207,10 @@ impl Controller<'_> {
             .format
             .context_entry(expected.context.root, expected.context.domain);
         self.pending = Some((command, Operation::Unbind(slot)));
-        if !self.storage.withdraw_context(
-            expected.context.requester,
-            original,
-            &self.visibility,
-        ) {
+        if !self
+            .storage
+            .withdraw_context(expected.context.requester, original, &self.visibility)
+        {
             return Err(self.unconfirmed());
         }
         self.invalidate_contexts();

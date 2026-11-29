@@ -37,11 +37,7 @@ fn directory_admission_and_changed_entry_preserve_the_original_pages() {
     storage.contexts.0.0[0x30] = [0xb001, 0x101];
     assert_eq!(storage.validate(format), Err(Error::Occupied));
     assert!(!storage.context_vacant(0x30));
-    assert!(!storage.withdraw_context(
-        0x30,
-        Some([0xa001, 0x101]),
-        &Visibility { line: 64 },
-    ));
+    assert!(!storage.withdraw_context(0x30, Some([0xa001, 0x101]), &Visibility { line: 64 },));
     assert_eq!(storage.contexts.0.0[0x30], [0xb001, 0x101]);
     assert_eq!(storage.contexts.0.0[0x31], [0; 2]);
     assert_eq!(size_of::<Table>(), 4096);
