@@ -1,10 +1,7 @@
-//! Physical register access and IOMMU feature discovery.
+//! Physical register access and original directory-pointer readback.
 
-use super::{Directory, Error};
-use crate::metal::{
-    memory::access::treaty::device::DeviceWindow,
-    platform::description::devicetree::{Error as TreeError, Node},
-};
+use super::{Description, Directory, Error, Profile};
+use crate::metal::memory::access::treaty::device::DeviceWindow;
 use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 const CAPABILITIES: usize = 0;
@@ -13,26 +10,6 @@ const DDTP: usize = 0x10;
 const MODE: u64 = 0xf;
 const BUSY: u64 = 1 << 4;
 const PPN: u64 = ((1 << 44) - 1) << 10;
-
-pub fn registers(node: Node<'_, '_>) -> Result<Option<PhysicalRange>, TreeError> {
-    if !node.enabled()? || !node.compatible(b"riscv,iommu")? {
-        return Ok(None);
-    }
-    if node.property(b"#iommu-cells")? != Some(&1u32.to_be_bytes()) {
-        return Err(TreeError::Unsupported);
-    }
-    Ok(Some(node.register(0)?))
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Profile {
-    pub sv39: bool,
-    pub debug_translation: bool,
-    pub(super) extended_context: bool,
-    pub little_endian_tables: bool,
-    pub address_bits: u32,
-    pub directory: Directory,
-}
 
 /// Device and coherent-memory ordering supplied by the native Hart.
 pub struct DeviceOrder(pub(super) fn());
@@ -101,8 +78,7 @@ impl Directory {
 pub(super) struct Registers<'a> {
     window: DeviceWindow<'a>,
     order: DeviceOrder,
-    capabilities: u64,
-    little_endian_tables: bool,
+    description: Description,
 }
 
 impl<'a> Registers<'a> {
@@ -115,36 +91,29 @@ impl<'a> Registers<'a> {
     ) -> Result<(Self, DirectoryWord), Error> {
         let caps =
             u64::from_le(unsafe { window.read_u64(CAPABILITIES) }.map_err(|_| Error::Window)?);
-        if caps as u8 != 0x10 {
+        // Preserve the original version rejection before accessing control.
+        if !Description::version_supported(caps) {
             return Err(Error::Version);
         }
         let control = u32::from_le(unsafe { window.read_u32(CONTROL) }.map_err(|_| Error::Window)?);
+        let description = Description::describe(caps, control)?;
         let initial = unsafe { read_directory(window)? };
         Ok((
             Self {
                 window: window.reborrow(),
                 order,
-                capabilities: caps,
-                little_endian_tables: control & 1 == 0,
+                description,
             },
             initial,
         ))
     }
 
     pub(super) fn profile(&self, directory: Directory) -> Profile {
-        let caps = self.capabilities;
-        Profile {
-            extended_context: caps & (1 << 22) != 0,
-            debug_translation: caps & (1 << 31) != 0,
-            little_endian_tables: self.little_endian_tables,
-            address_bits: self.address_bits(),
-            sv39: caps & (1 << 9) != 0,
-            directory,
-        }
+        self.description.profile(directory)
     }
 
     pub(super) fn address_bits(&self) -> u32 {
-        ((self.capabilities >> 32) & 0x3f) as u32
+        self.description.address_bits()
     }
 
     pub(super) fn scope(&self) -> PhysicalRange {
@@ -166,7 +135,7 @@ impl<'a> Registers<'a> {
     }
 
     pub(super) fn debug_window(&mut self) -> Result<DeviceWindow<'_>, Error> {
-        if self.capabilities & (1 << 31) == 0 {
+        if !self.description.debug_translation() {
             return Err(Error::Mode);
         }
         let physical = self

@@ -6,6 +6,7 @@ use limen_treaty::model::PhysicalAddress;
 mod binding;
 mod command;
 mod contract;
+mod description;
 pub mod directory;
 pub mod queue;
 mod registers;
@@ -13,8 +14,9 @@ pub mod translation;
 
 pub use binding::{Binding, Sequence};
 pub use command::{Command, Effect, Refresh};
+pub use description::{Description, Profile, registers};
 pub use directory::{Context, Directory, Storage};
-pub use registers::{DeviceOrder, Profile, registers};
+pub use registers::DeviceOrder;
 
 use command::Commands;
 use directory::Table;

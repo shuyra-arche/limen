@@ -37,3 +37,31 @@ fn directory_rejects_unaligned_and_out_of_range_roots() {
         Err(Error::Address)
     ));
 }
+
+#[test]
+fn description_keeps_the_original_capability_and_control_words() {
+    use super::Description;
+
+    assert!(matches!(Description::describe(0x11, 0), Err(Error::Version)));
+    for bits in 0..64u64 {
+        for features in 0..8 {
+            for control in [0x100, 0x101] {
+                let caps = (1 << 63)
+                    | (bits << 32)
+                    | ((features & 1) << 9)
+                    | ((features & 2) << 21)
+                    | ((features & 4) << 29)
+                    | 0x10;
+                let description = Description::describe(caps, control).unwrap();
+                assert_eq!(description.source(), (caps, control));
+                let profile = description.profile(Directory::One);
+                assert_eq!(profile.sv39, features & 1 != 0);
+                assert_eq!(profile.extended_context, features & 2 != 0);
+                assert_eq!(profile.debug_translation, features & 4 != 0);
+                assert_eq!(profile.address_bits, bits as u32);
+                assert_eq!(profile.little_endian_tables, control & 1 == 0);
+                assert_eq!(description.profile(Directory::Off).directory, Directory::Off);
+            }
+        }
+    }
+}

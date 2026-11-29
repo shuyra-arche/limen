@@ -67,3 +67,17 @@ impl<'a> Registers<'a> {
         unsafe { self.0.write_u64(register.0, value.to_le()) }.map_err(|_| Error::Window)
     }
 }
+
+/// Device and coherent-memory ordering supplied by the native processing element.
+pub struct DeviceOrder(pub(super) fn());
+
+impl DeviceOrder {
+    #[cfg(all(limen_target, target_arch = "aarch64"))]
+    pub fn native() -> Self {
+        Self(|| unsafe { core::arch::asm!("dsb sy", options(nostack, preserves_flags)) })
+    }
+
+    pub(super) fn fence(&self) {
+        (self.0)();
+    }
+}

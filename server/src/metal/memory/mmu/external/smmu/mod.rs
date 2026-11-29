@@ -1,32 +1,21 @@
 //! Arm SMMUv3 non-secure stage-two control for one physical interface.
 
-use crate::metal::{
-    memory::access::treaty::device::DeviceWindow,
-    platform::description::devicetree::{Error as TreeError, Node},
-};
+use crate::metal::memory::access::treaty::device::DeviceWindow;
 use binding::Bindings;
 pub use binding::{Binding, Context};
 use command::Commands;
 pub use command::{Command, Effect, Refresh, Sequence};
+pub use description::{Description, Profile, registers};
 pub use directory::StreamTable;
 use directory::{Directory, Entry};
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use limen_treaty::model::PhysicalAddress;
 use queue::Queue;
 
 use registers::{
     ABORT, CR0, CR0_ACK, GBPA, IDR0, IDR1, IDR5, Registers, SMMU_ENABLE, STREAM_CONFIG,
     STREAM_TABLE, UPDATE,
 };
-
-pub fn registers(node: Node<'_, '_>) -> Result<Option<PhysicalRange>, TreeError> {
-    if !node.enabled()? || !node.compatible(b"arm,smmu-v3")? {
-        return Ok(None);
-    }
-    if node.property(b"#iommu-cells")? != Some(&1u32.to_be_bytes()) {
-        return Err(TreeError::Unsupported);
-    }
-    Ok(Some(node.register(0)?))
-}
+pub use registers::DeviceOrder;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -38,28 +27,6 @@ pub enum Error {
     Capacity,
     Exhausted,
     Stale,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Profile {
-    pub stage_two: bool,
-    pub granule_4k: bool,
-    pub enabled: bool,
-    aarch64_tables: bool,
-}
-
-/// Device and coherent-memory ordering supplied by the native processing element.
-pub struct DeviceOrder(fn());
-
-impl DeviceOrder {
-    #[cfg(all(limen_target, target_arch = "aarch64"))]
-    pub fn native() -> Self {
-        Self(|| unsafe { core::arch::asm!("dsb sy", options(nostack, preserves_flags)) })
-    }
-
-    fn fence(&self) {
-        (self.0)();
-    }
 }
 
 pub struct Storage<'a> {
@@ -91,7 +58,9 @@ pub struct Controller<'a> {
     sequence: &'a mut Sequence,
     commands: Commands,
     order: DeviceOrder,
-    profile: Profile,
+    description: Description,
+    // The last confirmed enable state survives uncertain table transitions.
+    enabled: bool,
     state: State,
     queue: Option<Queue>,
 }
@@ -122,18 +91,13 @@ impl<'a> Controller<'a> {
             return Err(Error::Active);
         }
         let idr1 = registers.read(IDR1)?;
-        if idr1 & (1 << 30) != 0 {
+        let description = Description::describe(idr0, idr1, idr5);
+        if !description.linear_stream_table() {
             return Err(Error::Rejected);
         }
-        let directory = Directory::new(storage.entries, storage.physical, idr1 & 63)?;
+        let directory = Directory::new(storage.entries, storage.physical, description.stream_bits())?;
         let bindings = Bindings::new(directory, storage.bindings)?;
-        let profile = Profile {
-            stage_two: idr0 & 1 != 0,
-            granule_4k: idr5 & (1 << 4) != 0,
-            enabled: false,
-            aarch64_tables: (idr0 >> 2) & 2 != 0,
-        };
-        translation::Format::new(profile)?;
+        translation::Format::new(description.profile(false))?;
         storage.sequence.claim(registers.physical())?;
         Ok(Self {
             registers,
@@ -141,18 +105,19 @@ impl<'a> Controller<'a> {
             sequence: storage.sequence,
             commands: Commands::new(),
             order,
-            profile,
+            description,
+            enabled: false,
             state: State::Disabled,
             queue: None,
         })
     }
 
     pub fn profile(&self) -> Profile {
-        self.profile
+        self.description.profile(self.enabled)
     }
 
     pub fn format(&self) -> Result<translation::Format, Error> {
-        translation::Format::new(self.profile)
+        translation::Format::new(self.profile())
     }
 
     /// The selected or potentially selected stream table remains retained.
@@ -251,7 +216,7 @@ impl<'a> Controller<'a> {
         if self.registers.read(CR0_ACK)? != SMMU_ENABLE {
             return Err(Error::Busy);
         }
-        self.profile.enabled = true;
+        self.enabled = true;
         self.state = State::Enabled;
         Ok(())
     }
@@ -289,7 +254,7 @@ impl<'a> Controller<'a> {
         if self.registers.read(CR0_ACK)? != 0 {
             return Err(Error::Busy);
         }
-        self.profile.enabled = false;
+        self.enabled = false;
         self.state = State::Stopped;
         Ok(())
     }
@@ -354,6 +319,7 @@ impl<'a> Controller<'a> {
 mod binding;
 mod command;
 mod contract;
+mod description;
 pub mod directory;
 pub mod queue;
 mod registers;
