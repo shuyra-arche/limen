@@ -100,16 +100,11 @@ impl<'state, 'tree> Sender<'state, 'tree> {
         if try_current_processor().is_none_or(|current| current.get() != hart) {
             return Err(Error::Scope);
         }
-        if !cpus
-            .cpu(hart as u64)
-            .ok()
-            .flatten()
-            .is_some_and(|cpu| cpu.enabled())
-        {
+        if !cpus.cpu(hart as u64).is_some_and(|cpu| cpu.enabled()) {
             return Err(Error::Scope);
         }
         let source = Source {
-            scope: cpus.node().id(),
+            scope: cpus.source(),
             hart,
         };
         state.admit(source)?;

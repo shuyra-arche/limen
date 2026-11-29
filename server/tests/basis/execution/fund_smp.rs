@@ -154,7 +154,6 @@ pub(crate) fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         .find(|processor| {
             boot.riscv_cpus()
                 .cpu(*processor as u64)
-                .unwrap()
                 .is_some_and(|cpu| cpu.enabled())
         })
         .expect("actual second processor");
@@ -234,8 +233,8 @@ fn prepare(index: usize) {
     let local = &LOCALS[index];
     let hart = local.processor.load(Relaxed) as u64;
     let tree = unsafe { *(&*(&raw const DESCRIPTION)).assume_init_ref() };
-    let cpus = RiscvCpus::new(tree).unwrap().unwrap();
-    let cpu = cpus.cpu(hart).unwrap().unwrap();
+    let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
+    let cpu = cpus.cpu(hart).unwrap();
     let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     let counter = unsafe { Counter::admit(timebase, hart) }.unwrap();

@@ -1,7 +1,8 @@
 //! ACLINT machine timer description. The registers do not grant supervisor access.
 
 use crate::metal::{
-    platform::description::devicetree::{DeviceTree, Error, NodeId},
+    interrupt::riscv64::description::target_index,
+    platform::description::treaty::devicetree::{DeviceTree, Error, NodeId},
     processor::description::riscv64::cpu::RiscvCpus,
 };
 use limen_treaty::model::{ByteLength, PhysicalRange};
@@ -23,10 +24,10 @@ impl<'a> Description<'a> {
         cpus: &RiscvCpus<'a>,
         hart: u64,
     ) -> Result<Option<Self>, Error> {
-        if tree.node(cpus.node().id()).is_none() {
+        if tree.node(cpus.source()).is_none() {
             return Err(Error::Conflict);
         }
-        if !cpus.cpu(hart)?.is_some_and(|cpu| cpu.enabled()) {
+        if !cpus.cpu(hart).is_some_and(|cpu| cpu.enabled()) {
             return Err(Error::Missing);
         }
         let mut found = None;
@@ -39,7 +40,7 @@ impl<'a> Description<'a> {
             let Some(bytes) = node.property(b"interrupts-extended")? else {
                 continue;
             };
-            let Some((index, count)) = cpus.interrupt_index(bytes, 7, hart)? else {
+            let Some((index, count)) = target_index(tree, cpus, bytes, 7, hart)? else {
                 continue;
             };
             let mut registers = node.registers()?;
@@ -74,7 +75,7 @@ impl<'a> Description<'a> {
             }
             found = Some(Self {
                 source: node.id(),
-                clock_scope: cpus.node().id(),
+                clock_scope: cpus.source(),
                 hart,
                 counter,
                 comparator,

@@ -322,11 +322,7 @@ fn check_leaf(active: &mut LocalRoot<'_, '_>, witness: u64, read_only: u64, writ
 pub fn check(boot: &Boot<'_>) {
     kernel::metal::platform::boot::treaty::write("BEGIN owned root construction\n");
     assert_eq!(Context::current(), Some(Context::BARE));
-    let cpu = boot
-        .riscv_cpus()
-        .cpu(boot.processor() as u64)
-        .unwrap()
-        .unwrap();
+    let cpu = boot.riscv_cpus().cpu(boot.processor() as u64).unwrap();
     let mmu = RiscvMmu::describe(&cpu).unwrap().unwrap();
     assert!(matches!(mmu.maximum(), MaximumMode::Paged(mode) if mode >= FORMAT));
     let mut control = unsafe { admit_context(mmu) }.unwrap();

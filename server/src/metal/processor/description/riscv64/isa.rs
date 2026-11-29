@@ -1,9 +1,7 @@
 //! Described RISC-V execution extensions and their exact Hart scope.
 
-use crate::metal::{
-    platform::description::devicetree::{Error, NodeId},
-    processor::description::riscv64::cpu::RiscvCpu,
-};
+use super::cpu::RiscvCpu;
+use crate::metal::platform::description::treaty::devicetree::{Error, NodeId};
 
 const EXTENSION_LIMIT: usize = 192;
 const NAME_LIMIT: usize = 63;

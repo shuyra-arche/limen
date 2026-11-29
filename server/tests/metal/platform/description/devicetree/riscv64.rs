@@ -25,7 +25,7 @@ fn start_cpu(fixture: &mut Fixture, name: &[u8], reg: &[u32]) {
 }
 
 fn read_scope(bytes: &[u8]) -> RiscvCpus<'_> {
-    RiscvCpus::new(DeviceTree::new(bytes).unwrap())
+    RiscvCpus::read(&DeviceTree::new(bytes).unwrap())
         .unwrap()
         .unwrap()
 }
@@ -57,7 +57,7 @@ fn riscv64_mmu_description_bounds_the_supported_paged_modes() {
         fixture.end();
         let bytes = fixture.finish();
         let scope = read_scope(&bytes);
-        let cpu = scope.cpu(0).unwrap().unwrap();
+        let cpu = scope.cpu(0).unwrap();
         let mmu = RiscvMmu::describe(&cpu).unwrap().unwrap();
         assert_eq!(mmu.maximum(), maximum);
         assert_eq!(
@@ -83,7 +83,7 @@ fn rejects_contradictory_sstc_declarations_for_the_same_hart() {
         fixture.end();
         let bytes = fixture.finish();
         let scope = read_scope(&bytes);
-        let cpu = scope.cpu(0).unwrap().unwrap();
+        let cpu = scope.cpu(0).unwrap();
         RiscvIsa::describe(&cpu).map(|isa| isa.map(|isa| isa.has(RiscvExtension::SupervisorTimer)))
     });
     assert_eq!(results, [Err(Error::Conflict), Err(Error::Conflict)]);
@@ -105,11 +105,11 @@ fn preserves_sparse_hart_ids_and_allocates_no_identity_from_description() {
     let bytes = fixture.finish();
     let scope = read_scope(&bytes);
     let sparse = 0x1_9000_0001;
-    let cpu = scope.cpu(sparse).unwrap().unwrap();
+    let cpu = scope.cpu(sparse).unwrap();
     assert_eq!(cpu.id(), sparse);
     assert!(!cpu.enabled());
-    assert!(scope.cpu(0).unwrap().unwrap().enabled());
-    assert!(scope.cpu(sparse as u32 as u64).unwrap().is_none());
+    assert!(scope.cpu(0).unwrap().enabled());
+    assert!(scope.cpu(sparse as u32 as u64).is_none());
     let mmu = RiscvMmu::describe(&cpu).unwrap().unwrap();
     assert_eq!(mmu.maximum(), MaximumMode::Paged(Format::Sv48));
     assert_eq!(mmu.source(), cpu.node().id());
@@ -121,7 +121,7 @@ fn preserves_sparse_hart_ids_and_allocates_no_identity_from_description() {
     let tree = DeviceTree::new(&bytes).unwrap();
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     assert_eq!(timebase.hertz(), 10_000_000);
-    assert_eq!(timebase.source(), scope.node().id());
+    assert_eq!(timebase.source(), scope.source());
 }
 
 #[test]
@@ -139,7 +139,10 @@ fn rejects_unrelated_duplicate_harts_and_malformed_hart_registers() {
         fixture.end();
         fixture.end();
         let bytes = fixture.finish();
-        assert!(matches!(read_scope(&bytes).cpu(0), Err(error) if error == result));
+        assert_eq!(
+            RiscvCpus::read(&DeviceTree::new(&bytes).unwrap()).err(),
+            Some(result)
+        );
     }
 }
 
@@ -179,12 +182,12 @@ fn distinguishes_absent_hart_capabilities_from_invalid_and_conflicting_values() 
     fixture.end();
     let bytes = fixture.finish();
     let scope = read_scope(&bytes);
-    let only_hart = scope.cpu(0).unwrap().unwrap();
+    let only_hart = scope.cpu(0).unwrap();
     assert!(RiscvMmu::describe(&only_hart).unwrap().is_none());
     assert!(RiscvIsa::describe(&only_hart).unwrap().is_none());
     let tree = DeviceTree::new(&bytes).unwrap();
     assert!(matches!(RiscvTimebase::describe(&tree), Err(Error::Range)));
-    let conflicting = scope.cpu(1).unwrap().unwrap();
+    let conflicting = scope.cpu(1).unwrap();
     assert!(matches!(
         RiscvMmu::describe(&conflicting),
         Err(Error::Format)
@@ -193,7 +196,7 @@ fn distinguishes_absent_hart_capabilities_from_invalid_and_conflicting_values() 
         RiscvIsa::describe(&conflicting),
         Err(Error::Conflict)
     ));
-    let legacy = scope.cpu(2).unwrap().unwrap();
+    let legacy = scope.cpu(2).unwrap();
     assert!(matches!(
         RiscvMmu::describe(&legacy),
         Err(Error::Unsupported)
@@ -204,24 +207,24 @@ fn distinguishes_absent_hart_capabilities_from_invalid_and_conflicting_values() 
     assert!(isa.has(RiscvExtension::Vector));
     assert!(isa.has(RiscvExtension::SupervisorTimer));
     assert!(matches!(
-        RiscvIsa::describe(&scope.cpu(3).unwrap().unwrap()),
+        RiscvIsa::describe(&scope.cpu(3).unwrap()),
         Err(Error::Conflict)
     ));
     assert!(matches!(
-        RiscvIsa::describe(&scope.cpu(4).unwrap().unwrap()),
+        RiscvIsa::describe(&scope.cpu(4).unwrap()),
         Err(Error::Missing)
     ));
-    let legacy = RiscvIsa::describe(&scope.cpu(5).unwrap().unwrap())
+    let legacy = RiscvIsa::describe(&scope.cpu(5).unwrap())
         .unwrap()
         .unwrap();
     assert!(legacy.has(RiscvExtension::Csr));
     assert!(legacy.has(RiscvExtension::InstructionFence));
-    let modern = RiscvIsa::describe(&scope.cpu(6).unwrap().unwrap())
+    let modern = RiscvIsa::describe(&scope.cpu(6).unwrap())
         .unwrap()
         .unwrap();
     assert!(!modern.has(RiscvExtension::Csr));
     assert!(!modern.has(RiscvExtension::InstructionFence));
-    let legacy = RiscvIsa::describe(&scope.cpu(7).unwrap().unwrap())
+    let legacy = RiscvIsa::describe(&scope.cpu(7).unwrap())
         .unwrap()
         .unwrap();
     assert!(legacy.has(RiscvExtension::Compressed));
@@ -246,7 +249,7 @@ fn timebase_describes_only_the_original_cpu_scope_frequency() {
     let other_bytes = bytes.clone();
     let tree = DeviceTree::new(&bytes).unwrap();
     let other = DeviceTree::new(&other_bytes).unwrap();
-    assert!(matches!(RiscvCpus::new(tree), Err(Error::Unsupported)));
+    assert!(matches!(RiscvCpus::read(&tree), Err(Error::Unsupported)));
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     assert_eq!(timebase.hertz(), 10_000_000);
     assert_eq!(

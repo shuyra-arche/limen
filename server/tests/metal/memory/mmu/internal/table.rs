@@ -45,11 +45,7 @@ fn format(boot: &Boot<'_>) -> TableFormat {
         description::{MaximumMode, RiscvMmu},
         format::Format,
     };
-    let cpu = boot
-        .riscv_cpus()
-        .cpu(boot.processor() as u64)
-        .unwrap()
-        .unwrap();
+    let cpu = boot.riscv_cpus().cpu(boot.processor() as u64).unwrap();
     let MaximumMode::Paged(mode) = RiscvMmu::describe(&cpu).unwrap().unwrap().maximum() else {
         panic!("no physical table format on the original Hart");
     };

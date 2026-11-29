@@ -107,11 +107,8 @@ fn prepare(initial: &'static Initial) -> ! {
     // exact exclusive reception line before any timer can be armed.
     let line = unsafe { (&mut *initial.timer_line.get()).take() }.expect("original timer line");
     let line = unsafe { (&mut *(&raw mut TIMER_LINE)).write(line) };
-    let cpus = RiscvCpus::new(initial.tree).unwrap().unwrap();
-    let cpu = cpus
-        .cpu(line.hart())
-        .unwrap()
-        .expect("original major processor");
+    let cpus = RiscvCpus::read(&initial.tree).unwrap().unwrap();
+    let cpu = cpus.cpu(line.hart()).expect("original major processor");
     let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
     let timebase = RiscvTimebase::describe(&initial.tree).unwrap().unwrap();
     let counter = unsafe { Counter::admit(timebase, line.hart()) }.expect("local time counter");

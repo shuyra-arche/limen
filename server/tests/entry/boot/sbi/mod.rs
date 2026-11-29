@@ -58,10 +58,10 @@ global_asm!(
 fn check_discovery(boot: &Boot<'_>) {
     let cpus = boot.riscv_cpus();
     let hart = boot.processor() as u64;
-    let cpu = cpus.cpu(hart).unwrap().expect("actual Hart description");
+    let cpu = cpus.cpu(hart).expect("actual Hart description");
     assert_eq!(cpu.id(), hart);
     assert!(cpu.enabled());
-    assert!(cpus.cpu(u64::MAX).unwrap().is_none());
+    assert!(cpus.cpu(u64::MAX).is_none());
 
     let mmu = RiscvMmu::describe(&cpu)
         .unwrap()
@@ -84,7 +84,7 @@ fn check_discovery(boot: &Boot<'_>) {
     let timebase = RiscvTimebase::describe(&tree)
         .unwrap()
         .expect("QEMU timebase");
-    assert_eq!(timebase.source(), cpus.node().id());
+    assert_eq!(timebase.source(), cpus.source());
     assert_eq!(timebase.hertz(), 10_000_000);
     assert!(boot.acpi().is_none(), "SBI supplied a DTB, not ACPI");
     let sbi = boot.sbi_services();

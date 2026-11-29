@@ -1,7 +1,7 @@
 use core::arch::asm;
 
 use crate::metal::{
-    platform::description::devicetree::Error,
+    platform::description::treaty::devicetree::Error,
     processor::{
         description::aarch64::{
             cpu::{AFFINITY_MASK, Aarch64Cpus, CpuCandidate},
@@ -12,15 +12,14 @@ use crate::metal::{
     },
 };
 
-impl<'tree, 'a> Aarch64Cpus<'tree, 'a> {
+impl<'a> Aarch64Cpus<'a> {
     /// Find the enabled declaration belonging to the executing PE.
     ///
     /// # Safety
     /// Run in a privileged AArch64 context that can read MPIDR_EL1.
     pub unsafe fn current(&self) -> Result<CpuCandidate<'a>, Error> {
-        let current = boot_identity();
-        self.candidates()
-            .find(|candidate| candidate.affinity == current && candidate.enabled)
+        self.cpu(boot_identity())
+            .filter(|candidate| candidate.enabled)
             .ok_or(Error::Missing)
     }
 }

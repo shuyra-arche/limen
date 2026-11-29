@@ -309,9 +309,9 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let major = boot.processor();
     assert!(major < 4, "unexpected QEMU Boot processor");
     for processor in 0..4 {
-        assert!(boot.riscv_cpus().cpu(processor).unwrap().unwrap().enabled());
+        assert!(boot.riscv_cpus().cpu(processor).unwrap().enabled());
     }
-    assert!(boot.riscv_cpus().cpu(4).unwrap().is_none());
+    assert!(boot.riscv_cpus().cpu(4).is_none());
     let mut others = (0..4).filter(|&processor| processor != major);
     let minor_processor = others.next().unwrap();
     let third = others.next().unwrap();

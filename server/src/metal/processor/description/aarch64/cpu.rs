@@ -17,34 +17,34 @@ pub struct CpuCandidate<'a> {
 }
 
 /// The validated CPU affinity declarations from one device tree.
-pub struct Aarch64Cpus<'tree, 'a> {
-    tree: &'tree DeviceTree<'a>,
+pub struct Aarch64Cpus<'a> {
     scope: Scope<'a>,
 }
 
-impl<'tree, 'a> Aarch64Cpus<'tree, 'a> {
-    pub fn read(tree: &'tree DeviceTree<'a>) -> Result<Option<Self>, Error> {
-        let Some(scope) = Scope::read(tree)? else {
+impl<'a> Aarch64Cpus<'a> {
+    pub fn read(tree: &DeviceTree<'a>) -> Result<Option<Self>, Error> {
+        let Some(scope) =
+            Scope::read::<CPU_LIMIT>(tree, |node, entry| candidate(node, entry).map(|_| ()))?
+        else {
             return Ok(None);
         };
-        scope.scan::<CPU_LIMIT>(tree, |node, entry| candidate(node, entry).map(|_| ()))?;
-        let cpus = Self { tree, scope };
-        Ok(Some(cpus))
+        Ok(Some(Self { scope }))
     }
 
-    fn entries(&self) -> impl Iterator<Item = Result<CpuCandidate<'a>, Error>> + '_ {
-        self.tree
-            .nodes()
-            .filter_map(|node| match self.scope.candidate(&node) {
-                Ok(Some(entry)) => Some(candidate(&node, entry)),
-                Ok(None) => None,
-                Err(error) => Some(Err(error)),
-            })
+    pub fn source(&self) -> NodeId<'a> {
+        self.scope.source()
+    }
+
+    pub fn cpu(&self, affinity: usize) -> Option<CpuCandidate<'a>> {
+        let (node, entry) = self.scope.find(affinity as u64)?;
+        Some(candidate(&node, entry).expect("validated Arm CPU candidate"))
     }
 
     pub fn candidates(&self) -> impl Iterator<Item = CpuCandidate<'a>> + '_ {
-        self.entries()
-            .map(|entry| entry.expect("validated Arm CPU candidate"))
+        self.scope.nodes().filter_map(|node| {
+            let entry = self.scope.candidate(&node)?;
+            Some(candidate(&node, entry).expect("validated Arm CPU candidate"))
+        })
     }
 }
 

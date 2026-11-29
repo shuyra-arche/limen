@@ -56,21 +56,17 @@ pub(crate) unsafe fn admit<'a>(
         Ok(tree) => tree,
         Err(error) => Terminal::early().reject(format_args!("FAIL Limen boot: DTB {error:?}\n")),
     };
-    let cpus = match RiscvCpus::new(tree) {
+    let cpus = match RiscvCpus::read(&tree) {
         Ok(Some(cpus)) => cpus,
-        _ => Terminal::early().reject(format_args!("FAIL Limen boot: missing CPU scope\n")),
-    };
-    match cpus
-        .cpu(hart as u64)
-        .map(|cpu| cpu.is_some_and(|cpu| cpu.enabled()))
-    {
-        Ok(true) => {}
-        Ok(false) => Terminal::early().reject(format_args!(
-            "FAIL Limen boot: firmware Hart missing or disabled in DTB\n"
-        )),
+        Ok(None) => Terminal::early().reject(format_args!("FAIL Limen boot: missing CPU scope\n")),
         Err(error) => {
             Terminal::early().reject(format_args!("FAIL Limen boot: DTB CPU {error:?}\n"))
         }
+    };
+    if !cpus.cpu(hart as u64).is_some_and(|cpu| cpu.enabled()) {
+        Terminal::early().reject(format_args!(
+            "FAIL Limen boot: firmware Hart missing or disabled in DTB\n"
+        ));
     }
     // The entry ABI supplies the current Hart identity in a0. HSM can also
     // report the state of that named Hart when the extension is available.

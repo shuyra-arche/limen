@@ -145,7 +145,7 @@ pub(super) fn submit_and_notify(boot: &Boot<'_>, execution: &Execution, processo
     let unit = unsafe { execution.create_migratable(notified) }.unwrap();
     let cpus = boot.riscv_cpus();
     let services = boot.sbi_services();
-    let target = Target::describe(&cpus.cpu(processor as u64).unwrap().unwrap()).unwrap();
+    let target = Target::describe(&cpus.cpu(processor as u64).unwrap()).unwrap();
     // This scenario's only sender uses the original CPU description and
     // retains the issuance state until the peer has dispatched and left.
     let mut state = SendState::FRESH;
@@ -190,7 +190,6 @@ pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
         .find(|hart| {
             boot.riscv_cpus()
                 .cpu(*hart as u64)
-                .unwrap()
                 .is_some_and(|cpu| cpu.enabled())
         })
         .expect("another enabled Hart");

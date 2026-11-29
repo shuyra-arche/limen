@@ -188,9 +188,9 @@ pub fn check(boot: Boot<'_>) {
     assert_eq!(READY.load(Acquire), 0);
 
     let cpus = boot.riscv_cpus();
-    assert!(cpus.cpu(0).unwrap().unwrap().enabled());
-    assert!(cpus.cpu(1).unwrap().unwrap().enabled());
-    assert!(cpus.cpu(2).unwrap().is_none());
+    assert!(cpus.cpu(0).unwrap().enabled());
+    assert!(cpus.cpu(1).unwrap().enabled());
+    assert!(cpus.cpu(2).is_none());
     let source = boot.processor();
     let peer = (0..2).find(|hart| *hart != source).unwrap();
     let tree = boot.device_tree_description().unwrap();
@@ -201,8 +201,8 @@ pub fn check(boot: Boot<'_>) {
     let harts = sbi.hart_state_management().unwrap().unwrap();
     let ipi = sbi.ipi().unwrap().unwrap();
     let mut send_state = SendState::FRESH;
-    let local = Target::describe(&cpus.cpu(source as u64).unwrap().unwrap()).unwrap();
-    let target = Target::describe(&cpus.cpu(peer as u64).unwrap().unwrap()).unwrap();
+    let local = Target::describe(&cpus.cpu(source as u64).unwrap()).unwrap();
+    let target = Target::describe(&cpus.cpu(peer as u64).unwrap()).unwrap();
     {
         let mut sender =
             unsafe { Sender::bind(cpus, source, &mut send_state, harts, ipi) }.unwrap();

@@ -71,7 +71,7 @@ fn fixture(
 fn sparse_hart_ids_follow_the_actual_controller_order() {
     let bytes = fixture(&[2, 9, 1, 9], &[2, 7, 1, 7], 10, 5, 0x8000);
     let tree = DeviceTree::new(&bytes).unwrap();
-    let cpus = RiscvCpus::new(tree).unwrap().unwrap();
+    let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
     let aplic = aplic::Description::read(&tree, &cpus, 3).unwrap().unwrap();
     assert_eq!(aplic.destination().hart(), 3);
     assert_eq!(aplic.destination().index(), 1);
@@ -102,7 +102,7 @@ fn malformed_or_mixed_targets_are_not_admitted() {
     ] {
         let bytes = fixture(targets, &[2, 7, 1, 7], 10, 5, 0x8000);
         let tree = DeviceTree::new(&bytes).unwrap();
-        let cpus = RiscvCpus::new(tree).unwrap().unwrap();
+        let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
         assert_eq!(aplic::Description::read(&tree, &cpus, 3).err(), Some(error));
     }
     for (targets, error) in [
@@ -112,7 +112,7 @@ fn malformed_or_mixed_targets_are_not_admitted() {
     ] {
         let bytes = fixture(&[2, 9, 1, 9], targets, 10, 5, 0x8000);
         let tree = DeviceTree::new(&bytes).unwrap();
-        let cpus = RiscvCpus::new(tree).unwrap().unwrap();
+        let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
         assert_eq!(
             aclint::Description::read(&tree, &cpus, 3).err(),
             Some(error)
@@ -129,14 +129,14 @@ fn routes_and_windows_are_checked_before_native_access() {
     ] {
         let bytes = fixture(&[2, 9, 1, 9], &[2, 7, 1, 7], source, parent, 0x8000);
         let tree = DeviceTree::new(&bytes).unwrap();
-        let cpus = RiscvCpus::new(tree).unwrap().unwrap();
+        let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
         let description = aplic::Description::read(&tree, &cpus, 3).unwrap().unwrap();
         let device = tree.find_path(b"/device").unwrap().unwrap();
         assert_eq!(description.domain().route(&tree, device).err(), Some(error));
     }
     let bytes = fixture(&[2, 9, 1, 9], &[2, 7, 1, 7], 10, 5, 0x4000);
     let tree = DeviceTree::new(&bytes).unwrap();
-    let cpus = RiscvCpus::new(tree).unwrap().unwrap();
+    let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
     assert_eq!(
         aplic::Description::read(&tree, &cpus, 3).err(),
         Some(Error::Range)
@@ -148,7 +148,7 @@ fn controller_discovery_rejects_foreign_cpu_scope() {
     let bytes = fixture(&[2, 9, 1, 9], &[2, 7, 1, 7], 10, 5, 0x8000);
     let other = bytes.clone();
     let tree = DeviceTree::new(&bytes).unwrap();
-    let cpus = RiscvCpus::new(DeviceTree::new(&other).unwrap())
+    let cpus = RiscvCpus::read(&DeviceTree::new(&other).unwrap())
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -201,7 +201,7 @@ fn plic_supervisor_route_preserves_holes_and_rejects_ambiguous_contexts() {
         fixture.end();
         let bytes = fixture.finish();
         let tree = DeviceTree::new(&bytes).unwrap();
-        let cpus = RiscvCpus::new(tree).unwrap().unwrap();
+        let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
         let device = tree.find_path(b"/uart").unwrap().unwrap();
         assert_eq!(
             Source::read(&tree, device).and_then(|source| {

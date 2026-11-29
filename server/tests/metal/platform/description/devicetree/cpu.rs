@@ -36,14 +36,17 @@ fn cpu_binding_preserves_sparse_identity_and_direct_child_scope() {
         let bytes = fixture.finish();
         let tree = DeviceTree::new(&bytes).unwrap();
         let arm = Aarch64Cpus::read(&tree).unwrap().unwrap();
-        let riscv = RiscvCpus::new(tree).unwrap().unwrap();
+        let riscv = RiscvCpus::read(&tree).unwrap().unwrap();
         let candidate = arm.candidates().next().unwrap();
-        let hart = riscv.cpu(id).unwrap().unwrap();
+        let hart = riscv.cpu(id).unwrap();
         assert_eq!(arm.candidates().count(), 1);
         assert_eq!(candidate.affinity as u64, id);
+        assert_eq!(arm.source(), riscv.source());
+        assert_eq!(arm.cpu(id as usize).unwrap().source, candidate.source);
+        assert!(arm.cpu(0).is_none());
         assert_eq!(candidate.source, hart.node().id());
         assert_eq!(candidate.enabled, hart.enabled());
-        assert!(riscv.cpu(0).unwrap().is_none());
+        assert!(riscv.cpu(0).is_none());
     }
 }
 
@@ -55,7 +58,7 @@ fn cpu_binding_rejects_the_same_invalid_geometry_and_siblings() {
         let bytes = fixture.finish();
         let tree = DeviceTree::new(&bytes).unwrap();
         assert_eq!(Aarch64Cpus::read(&tree).err(), Some(Error::Unsupported));
-        assert_eq!(RiscvCpus::new(tree).err(), Some(Error::Unsupported));
+        assert_eq!(RiscvCpus::read(&tree).err(), Some(Error::Unsupported));
     }
 
     for error in [Error::Format, Error::Missing, Error::Conflict] {
@@ -77,8 +80,7 @@ fn cpu_binding_rejects_the_same_invalid_geometry_and_siblings() {
         let bytes = fixture.finish();
         let tree = DeviceTree::new(&bytes).unwrap();
         assert_eq!(Aarch64Cpus::read(&tree).err(), Some(error));
-        let riscv = RiscvCpus::new(tree).unwrap().unwrap();
-        assert_eq!(riscv.cpu(0).err(), Some(error));
+        assert_eq!(RiscvCpus::read(&tree).err(), Some(error));
     }
 }
 
@@ -105,11 +107,10 @@ fn cpu_binding_counts_only_direct_cpus_and_preserves_native_capacity() {
             Err(Error::Capacity) => assert!(count > 64),
             _ => panic!("unexpected Arm CPU description result"),
         }
-        let riscv = RiscvCpus::new(tree).unwrap().unwrap();
-        match riscv.cpu(0) {
-            Ok(Some(cpu)) => {
+        match RiscvCpus::read(&tree) {
+            Ok(Some(scope)) => {
                 assert!(count <= 256);
-                assert_eq!(cpu.id(), 0);
+                assert_eq!(scope.cpu(0).unwrap().id(), 0);
             }
             Err(Error::Capacity) => assert!(count > 256),
             _ => panic!("unexpected RISC-V CPU description result"),

@@ -143,6 +143,13 @@ switching and runtime IRQ admission; asynchronous return still checks the
 additional NMI or CET, return flags and supervisor-state conditions in
 its own runtime path. These pure descriptions do not grant native authority.
 
+Both DTB CPU descriptions retain the original validated scope. `read` rejects
+invalid or duplicate CPU identities before exposing any candidate. Later
+CPU lookup does not repeat the whole-scope duplicate check. The original
+physical CPU identity is separate from a controller's target index;
+PLIC, APLIC and ACLINT interpret their interrupt bindings in Interrupt,
+using Processor Description only to identify the original CPU node.
+
 ## Interrupt ownership
 
 AArch64's architectural Generic Timer belongs to

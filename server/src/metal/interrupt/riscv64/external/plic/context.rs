@@ -6,10 +6,13 @@ use super::{
 };
 use crate::metal::{
     interrupt::{
-        riscv64::internal::supervisor::{Cause, Reception},
+        riscv64::{
+            description::target_hart,
+            internal::supervisor::{Cause, Reception},
+        },
         treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive, claim::Sealed},
     },
-    platform::description::devicetree::{DeviceTree, Error},
+    platform::description::treaty::devicetree::{DeviceTree, Error},
     processor::description::riscv64::cpu::RiscvCpus,
 };
 
@@ -29,10 +32,10 @@ impl<'a> Destination<'a> {
         hart: u64,
     ) -> Result<Self, Error> {
         let node = tree.node(domain.node).ok_or(Error::Conflict)?;
-        if tree.node(cpus.node().id()).is_none() {
+        if tree.node(cpus.source()).is_none() {
             return Err(Error::Conflict);
         }
-        if !cpus.cpu(hart)?.is_some_and(|cpu| cpu.enabled()) {
+        if !cpus.cpu(hart).is_some_and(|cpu| cpu.enabled()) {
             return Err(Error::Missing);
         }
         let bytes = node
@@ -50,7 +53,7 @@ impl<'a> Destination<'a> {
                 return Err(Error::Unsupported);
             }
             let handle = u32::from_be_bytes(pair[..4].try_into().unwrap());
-            if cpus.interrupt_hart(handle)? == hart && found.replace(index).is_some() {
+            if target_hart(tree, cpus, handle)? == hart && found.replace(index).is_some() {
                 return Err(Error::Conflict);
             }
         }

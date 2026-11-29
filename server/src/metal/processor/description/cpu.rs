@@ -1,9 +1,10 @@
 //! The shared Device Tree CPU identity scope, without native authority.
 
-use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId};
+use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId, Nodes};
 
 /// Original CPU parent and the scalar coordinate geometry it declares.
 pub(super) struct Scope<'a> {
+    tree: DeviceTree<'a>,
     source: NodeId<'a>,
     address_cells: usize,
 }
@@ -15,7 +16,10 @@ pub(super) struct Candidate {
 }
 
 impl<'a> Scope<'a> {
-    pub(super) fn read(tree: &DeviceTree<'a>) -> Result<Option<Self>, Error> {
+    pub(super) fn read<const LIMIT: usize>(
+        tree: &DeviceTree<'a>,
+        validate: impl FnMut(&Node<'_, 'a>, Candidate) -> Result<(), Error>,
+    ) -> Result<Option<Self>, Error> {
         let Some(parent) = tree.find_path(b"/cpus")? else {
             return Ok(None);
         };
@@ -23,17 +27,40 @@ impl<'a> Scope<'a> {
         if !matches!(address_cells, 1 | 2) || parent.size_cells()? != 0 {
             return Err(Error::Unsupported);
         }
-        Ok(Some(Self {
+        let scope = Self {
+            tree: *tree,
             source: parent.id(),
             address_cells,
-        }))
+        };
+        scope.scan::<LIMIT>(validate)?;
+        Ok(Some(scope))
     }
 
-    pub(super) fn node<'tree>(&self, tree: &'tree DeviceTree<'a>) -> Option<Node<'tree, 'a>> {
-        tree.node(self.source)
+    pub(super) fn source(&self) -> NodeId<'a> {
+        self.source
     }
 
-    pub(super) fn candidate(&self, node: &Node<'_, 'a>) -> Result<Option<Candidate>, Error> {
+    pub(super) fn nodes(&self) -> Nodes<'_, 'a> {
+        self.tree.nodes()
+    }
+
+    /// Only original, immutable CPU children can belong to this scope.
+    pub(super) fn candidate(&self, node: &Node<'_, 'a>) -> Option<Candidate> {
+        self.decode(node).expect("validated CPU scope")
+    }
+
+    pub(super) fn find(&self, id: u64) -> Option<(Node<'_, 'a>, Candidate)> {
+        for node in self.nodes() {
+            if let Some(entry) = self.candidate(&node)
+                && entry.id == id
+            {
+                return Some((node, entry));
+            }
+        }
+        None
+    }
+
+    fn decode(&self, node: &Node<'_, 'a>) -> Result<Option<Candidate>, Error> {
         if node.parent_id() != Some(self.source) {
             return Ok(None);
         }
@@ -61,19 +88,17 @@ impl<'a> Scope<'a> {
 
     /// Validate every direct CPU sibling and its unique scalar identity.
     /// The ISA owner supplies its existing capacity and native constraints.
-    pub(super) fn scan<'tree, const LIMIT: usize>(
+    fn scan<const LIMIT: usize>(
         &self,
-        tree: &'tree DeviceTree<'a>,
-        mut visit: impl FnMut(&Node<'tree, 'a>, Candidate) -> Result<(), Error>,
+        mut visit: impl FnMut(&Node<'_, 'a>, Candidate) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.node(tree).ok_or(Error::Conflict)?;
         let mut ids = [0; LIMIT];
         let mut count = 0;
         // Keep one tree iterator and borrow its current node. In unoptimized
         // boot images, moving Nodes and full Node values through stacked
         // iterator adapters consumes the caller's finite machine stack.
-        for node in tree.nodes() {
-            let Some(entry) = self.candidate(&node)? else {
+        for node in self.nodes() {
+            let Some(entry) = self.decode(&node)? else {
                 continue;
             };
             if count == LIMIT {
