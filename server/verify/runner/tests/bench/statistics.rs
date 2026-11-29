@@ -31,3 +31,13 @@ fn even_median_does_not_truncate_or_overflow_integer_counts() {
     let extreme = measured(&[u64::MAX - 1, u64::MAX]);
     assert!(statistics::series(&extreme).median_batch_ns.is_finite());
 }
+
+#[test]
+fn serialized_summary_matches_recomputed_floats() {
+    let mut series = measured(&[78_541_200]);
+    series.iterations = 8_192;
+    let summary = statistics::series(&series);
+    let serialized = serde_json::to_string_pretty(&summary).unwrap();
+    let recorded: serde_json::Value = serde_json::from_str(&serialized).unwrap();
+    assert_eq!(recorded, serde_json::to_value(summary).unwrap());
+}

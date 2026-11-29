@@ -55,6 +55,12 @@ Keep the unlinked-file diagnostic enabled to detect genuine orphan files.
 For actual checks use the Package/target commands below rather than
 compiling the whole verification workspace for one hardware target.
 
+On the Host analysis target, rust-analyzer may report a build-script warning
+for the native image packages. Their linker scripts require image metadata
+from an admitted bare-metal or UEFI build of `limen-server`. Cargo still
+registers those Test and Bench roots in the crate graph. Select an actual
+target when inspecting its native modules.
+
 ## Native guests
 
 The verification workspace preserves three genuine guest build
