@@ -140,6 +140,15 @@ impl MaintenanceControl {
 }
 
 impl MaintenanceControlRef {
+    pub(super) fn same_authority(self, other: Self) -> bool {
+        match (self.0, other.0) {
+            (Observation::Ordinary(left), Observation::Ordinary(right)) => {
+                left.pend_id() == right.pend_id()
+            }
+            _ => self == other,
+        }
+    }
+
     pub(in crate::basis) fn recovery(
         reference: Reference<FlatId, RecoveryPermit>,
         issue: IssueId,

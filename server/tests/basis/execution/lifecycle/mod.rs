@@ -1,4 +1,3 @@
-#[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
 use limen_server::metal::platform::boot::treaty::write;
 #[cfg(target_arch = "riscv64")]
 mod admission;
@@ -31,10 +30,12 @@ use core::{
 use limen_server::{
     basis::{
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
+        pend::{self, CloseProgress, PendSpaceStorage, SpaceOwner},
         room::{AdmissionId, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
     entry::boot::Boot,
+    metal::sync::treaty::TurnMode::Fast,
 };
 
 static mut STACKS: Stacks = Stacks::new();
@@ -47,6 +48,7 @@ static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 static FIRST_STACK: AtomicUsize = AtomicUsize::new(0);
 static SECOND_STACK: AtomicUsize = AtomicUsize::new(0);
+static PEND_SPACE: PendSpaceStorage = PendSpaceStorage::new();
 
 fn execution() -> &'static Execution {
     // The trusted platform initializes this once before entering any Unit.
@@ -64,6 +66,7 @@ fn first(current: &mut Current) -> u64 {
     let local = black_box(0x1234_5678usize);
     assert_eq!(SEQUENCE.fetch_add(1, Relaxed), 0);
     FIRST_STACK.store(stack_address(&local), Relaxed);
+    assert_eq!(current.pend_space().unwrap().unwrap().counts(), Ok((2, 0)));
     #[cfg(target_arch = "riscv64")]
     {
         buddy::check();
@@ -79,13 +82,15 @@ fn first(current: &mut Current) -> u64 {
         assert_eq!(black_box(local), 0x1234_5678);
     }
     current.yield_now().expect("cooperative leave and reentry");
+    assert_eq!(current.pend_space().unwrap().unwrap().counts(), Ok((1, 1)));
     assert_eq!(SEQUENCE.fetch_add(1, Relaxed), 2);
     assert_eq!(stack_address(&local), FIRST_STACK.load(Relaxed));
     assert_eq!(black_box(local), 0x1234_5678);
     local as u64
 }
 
-fn second(_: &mut Current) -> u64 {
+fn second(current: &mut Current) -> u64 {
+    assert_eq!(current.pend_space().unwrap().unwrap().counts(), Ok((2, 0)));
     let turn = SEQUENCE.fetch_add(1, Relaxed);
     assert_eq!(turn, 1);
     let stack = stack_address(&turn);
@@ -177,7 +182,19 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let execution = execution();
     assert_eq!(execution.attach(), Err(Error::Unsupported));
     assert_eq!(execution.enter(), Err(Error::Unsupported));
-    let a = unsafe { execution.create(first) }.expect("first unit");
+    let empty = PEND_SPACE.create().unwrap();
+    let old = empty.reference();
+    assert_eq!(old.counts(), Ok((0, 0)));
+    empty.begin_close().unwrap();
+    for _ in 0..8 {
+        assert_eq!(empty.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(empty.advance_close(Fast), Ok(CloseProgress::Retired));
+    let space = PEND_SPACE.create().unwrap();
+    let space_ref = space.reference();
+    assert_ne!(space_ref.id(), old.id());
+    assert_eq!(old.counts(), Err(pend::Error::Receiver));
+    let a = unsafe { execution.create_in_pend_space(first, space_ref) }.expect("first unit");
     let dormant = unsafe { execution.create(abandoned) }.expect("dormant unit");
     assert_eq!(unsafe { execution.create(second) }, Err(Error::Capacity));
     assert_eq!(execution.enter(), Err(Error::Unsupported));
@@ -199,7 +216,9 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         Ok(Lifecycle::Ended(End::Cancelled))
     );
     // The original result remains live, but its stack is already reusable.
-    let b = unsafe { execution.create(second) }.expect("reuse stack before Reap");
+    let b = unsafe { execution.create_in_pend_space(second, space_ref) }
+        .expect("reuse stack before Reap");
+    assert_eq!(space_ref.counts(), Ok((2, 0)));
     assert_eq!(
         execution.lifecycle(dormant),
         Ok(Lifecycle::Ended(End::Cancelled))
@@ -224,6 +243,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         a_admission,
         b,
         b_admission,
+        space,
         complete,
     };
     let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
@@ -239,6 +259,7 @@ struct Initial {
     a_admission: AdmissionId,
     b: UnitId,
     b_admission: AdmissionId,
+    space: SpaceOwner,
     complete: fn() -> !,
 }
 
@@ -264,6 +285,7 @@ fn schedule(initial: &'static Initial) -> ! {
         complete,
         ..
     } = *initial;
+    let space = &initial.space;
     #[cfg(target_arch = "riscv64")]
     admission::reject_dispatch(execution);
 
@@ -277,12 +299,30 @@ fn schedule(initial: &'static Initial) -> ! {
     assert_eq!(execution.vacate(initial), Err(Error::Gone));
     assert_eq!(execution.pending_leave(), Ok(Some(leaving)));
     finish(b, leaving, 41);
+    let space_ref = space.reference();
+    assert_eq!(space_ref.counts(), Ok((1, 0)));
+    let borrow = space_ref.borrow().unwrap();
+    space.begin_close().unwrap();
+    let successor = PEND_SPACE.resume_close().unwrap().unwrap();
+    for _ in 0..9 {
+        assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(
+        unsafe { execution.create_in_pend_space(run_replacement, space_ref) },
+        Err(Error::Pend(pend::Error::Revoked)),
+    );
 
     let resumed = dispatch(a);
     assert_ne!(resumed, initial);
     assert_eq!(resumed.admission(), a_admission);
     assert_eq!(execution.vacate(initial), Err(Error::Gone));
     finish(a, resumed, 0x1234_5678);
+    assert_eq!(space_ref.counts(), Ok((0, 1)));
+    assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
+    assert!(borrow.release().is_ok());
+    assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Retired));
+    assert_eq!(space_ref.counts(), Err(pend::Error::Receiver));
+    write("PASS pendspace-binding zero=1 shared=2 one-exit=1 closing=1 last-borrow=1 stale=1\n");
     assert_eq!(execution.reap(b), Ok(End::Returned { value: 41 }));
     assert_eq!(execution.reap(b), Err(Error::Gone));
     assert_eq!(execution.submit(b), Err(Error::Gone));

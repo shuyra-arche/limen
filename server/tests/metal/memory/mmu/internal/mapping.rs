@@ -16,8 +16,14 @@ use limen_server::{
             HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
             HoldingStorage, Phase as FlatPhase,
         },
-        nest::{self, LocalNest, MappingId, MappingPhase, MappingProgress},
-        pend::{self, Initial as InitialPend, PendSpace, RootHolding, RootSlot},
+        nest::{
+            self, LocalNest, MappingId, MappingPhase, MappingProgress, NestIssuer, NestReserve,
+            RevocationProgress,
+        },
+        pend::{
+            self, CloseProgress, Initial as InitialPend, PendSpace, PendSpaceStorage, RootHolding,
+            RootSlot,
+        },
         table::{TableError, TableId, TableProgress, TableStore},
     },
     metal::{
@@ -73,6 +79,9 @@ static TRANSFER_REPLAY: HoldingRequest = HoldingRequest::new();
 static DATA_CONTROL: RootSlot<FlatPermit> = RootSlot::new();
 static DATA_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
 static DATA_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
+static MAPPING_ROOT: RootSlot<NestReserve> = RootSlot::new();
+static MAPPING_CHILD: RootSlot<NestReserve> = RootSlot::new();
+static MAINTENANCE_SPACE: PendSpaceStorage = PendSpaceStorage::new();
 static STAGING_CONTROL: RootSlot<FlatPermit> = RootSlot::new();
 static STAGING_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
 static STAGING_OLD_PERMIT: RootSlot<FlatPermit> = RootSlot::new();
@@ -281,6 +290,7 @@ unsafe fn publish_data(
 #[inline(never)]
 pub(super) unsafe fn check(
     owner: &mut LocalNest<'_, '_>,
+    issuer: &NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
     staging: PhysicalRange,
@@ -316,7 +326,15 @@ pub(super) unsafe fn check(
     limen_server::metal::platform::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
     let virtual_range = range(address, address + 2 * LENGTH);
-    let span = owner.reserve_span(virtual_range).unwrap();
+    let (parent, revoker) = issuer
+        .issue_reserve(&MAPPING_ROOT, virtual_range, Fast)
+        .unwrap();
+    let (authorization, _) = issuer
+        .derive_reserve(parent, &MAPPING_CHILD, virtual_range, Fast)
+        .unwrap();
+    let span = owner
+        .reserve_span_authorized(virtual_range, authorization, Fast)
+        .unwrap();
     let first = DATA_CONSTRUCTION
         .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
         .unwrap();
@@ -730,7 +748,44 @@ pub(super) unsafe fn check(
         owner.observe_mapping(replacement).unwrap().phase,
         MappingPhase::Active
     );
-    owner.begin_release_span(span).unwrap();
+    revoker.revoke().unwrap();
+    assert_eq!(
+        owner.begin_protect(
+            replacement,
+            before.revision,
+            Rights::READ_WRITE,
+            Some((&FIRST_ACCESS, late)),
+            Fast,
+        ),
+        Err(nest::Error::Pend(pend::Error::Revoked)),
+    );
+    assert_eq!(owner.observe_mapping(replacement), Ok(before));
+    assert_eq!(
+        owner.advance_authorization_revoke(&MAPPING_ROOT, Fast),
+        Ok(RevocationProgress::Pending),
+    );
+    assert_eq!(
+        owner.advance_authorization_revoke(&MAPPING_CHILD, Fast),
+        Ok(RevocationProgress::Pending),
+    );
+    assert_eq!(
+        owner.advance_authorization_revoke(&MAPPING_CHILD, Fast),
+        Ok(RevocationProgress::Pending),
+    );
+    assert_eq!(
+        owner.advance_authorization_revoke(&MAPPING_CHILD, Fast),
+        Ok(RevocationProgress::Discovered),
+    );
+    assert_eq!(
+        owner.observe_mapping(replacement).unwrap().phase,
+        MappingPhase::Removing
+    );
+    assert_eq!(MAPPING_CHILD.reclaim(Fast), Err(pend::Error::Installed));
+    authorization.release().unwrap();
+    assert_eq!(MAPPING_CHILD.reclaim(Fast), Err(pend::Error::References));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS pend-revoke ancestor=1 span-handoff=1 mapping-handoff=1 retained=1\n",
+    );
     assert_eq!(owner.finish_release_span(span), Err(nest::Error::Busy));
     assert_eq!(
         unsafe { owner.map(span, other_address, &FIRST_ACCESS, late, Fast) },
@@ -747,6 +802,9 @@ pub(super) unsafe fn check(
         Ok(MappingProgress::Removed)
     );
     owner.finish_release_span(span).unwrap();
+    MAPPING_CHILD.reclaim(Fast).unwrap();
+    parent.release().unwrap();
+    MAPPING_ROOT.reclaim(Fast).unwrap();
     let next_span = owner.reserve_span(virtual_range).unwrap();
     assert_ne!(next_span, span);
     assert_eq!(
@@ -796,6 +854,9 @@ pub(super) unsafe fn check(
     unsafe { flat_conversion::check(owner, allowance, physical, mapped, address, &load, &store) };
     unsafe { flat_recoverable::check(owner, allowance, physical, mapped, address, &load, &store) };
     assert_eq!(allowance.balance(), Ok(balance));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS pend-revoke native-retirement=1 deregistered=1 source-refunded=1\n",
+    );
     limen_server::metal::platform::boot::treaty::write(
         "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1 protect=1 protect-cancel=1 expand=1 expand-cancel=1 cell-close=1\n",
     );
@@ -1272,23 +1333,43 @@ unsafe fn check_maintenance(
             Fast,
         )
         .unwrap();
-    let ticket = flat
-        .prepare_maintenance(
+    let space = MAINTENANCE_SPACE.create().unwrap();
+    let receive = space.reserve().unwrap();
+    let handle = issuer
+        .share_maintenance_to_space(flat, current, &space, receive, Fast)
+        .unwrap();
+    let reference = space.reference();
+    let source = (reference, handle);
+    assert_eq!(
+        flat.prepare_maintenance_in_space(
             held,
             MaintenanceMode::ReadWrite,
-            current,
+            source,
+            current.reference(),
+            &DATA_MAINTENANCE,
+            Fast,
+        ),
+        Err(flat::Error::Cell(cell::Error::Scope)),
+    );
+    let ticket = flat
+        .prepare_maintenance_in_space(
+            held,
+            MaintenanceMode::ReadWrite,
+            source,
             successor.reference(),
             &DATA_MAINTENANCE,
             Fast,
         )
         .unwrap();
     assert_eq!(
-        flat.begin_maintenance(held, ticket, current, Fast),
+        flat.begin_maintenance_in_space(held, ticket, source, Fast),
         Err(flat::Error::Cell(cell::Error::Access))
     );
     flat.accept_maintenance(held, ticket, successor, Fast)
         .unwrap();
-    let round = flat.begin_maintenance(held, ticket, current, Fast).unwrap();
+    let round = flat
+        .begin_maintenance_in_space(held, ticket, source, Fast)
+        .unwrap();
     assert_eq!(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
         Err(cell::Error::Shut)
@@ -1305,17 +1386,20 @@ unsafe fn check_maintenance(
     );
     assert_eq!(owner.observe_mapping(mapping), Ok(original));
     assert_eq!(SECOND_ACCESS.observe(), Ok(Some(write)));
-    assert_eq!(
-        flat.open_maintained(held, round, None, ticket, current, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
-    );
-
     flat.takeover_maintenance(held, round, ticket, successor, Fast)
         .unwrap();
     assert_eq!(
         flat.takeover_maintenance(held, round, ticket, successor, Fast),
         Err(flat::Error::Cell(cell::Error::Scope))
     );
+    original_revoker.revoke().unwrap();
+    current.release().unwrap();
+    reference.release(handle, Fast).unwrap();
+    space.begin_close().unwrap();
+    for _ in 0..8 {
+        assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Retired));
 
     // Both receivers refer to the one persisted drain cursor.
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
@@ -1378,11 +1462,6 @@ unsafe fn check_maintenance(
         Ok(MaintenancePhase::Quiescent { after: None })
     );
     assert_eq!(flat.inspect(held.start), Ok(Some(before)));
-    assert_eq!(
-        flat.open_maintained(held, round, None, ticket, current, Fast),
-        Err(flat::Error::Cell(cell::Error::Scope))
-    );
-    original_revoker.revoke().unwrap();
     let after = unsafe {
         check_copy_and_zero(
             flat,
@@ -1409,7 +1488,6 @@ unsafe fn check_maintenance(
     };
     assert_eq!(ticket.observe(), Ok(MaintenanceRequestState::Done(receipt)));
     ticket.acknowledge(receipt).unwrap();
-    current.release().unwrap();
     successor.release().unwrap();
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
     assert_eq!(resumed.advance(Fast), Err(cell::Error::Scope));

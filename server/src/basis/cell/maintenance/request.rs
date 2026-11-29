@@ -119,7 +119,7 @@ impl MaintenanceRequest {
     ) -> Result<MaintenanceRequestId, Error> {
         let current = current.into();
         let successor = successor.into();
-        if current.reference() == successor {
+        if current.reference().same_authority(successor) {
             return Err(Error::Scope);
         }
         let offer = Offer {

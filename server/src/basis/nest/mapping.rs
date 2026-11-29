@@ -7,6 +7,7 @@ use limen_treaty::model::{InternalAddress, InternalRange};
 use crate::{
     basis::{
         cell::{AcceptedAccess, AccessCursor, AccessId, AccessPreparation, MappingInput, Rights},
+        pend::{MAX_DEPTH, Registration, UseTarget},
         table::{LocalTranslation, TableError, TranslationPhase},
     },
     metal::{
@@ -17,7 +18,10 @@ use crate::{
     },
 };
 
-use super::{Error, LocalNest, MappingRetired, MappingRetirement, NestId, Phase, SpanId};
+use super::{
+    Error, LocalNest, MappingRetired, MappingRetirement, NestId, NestReserve, Phase, Progress,
+    SpanId, SpanPhase,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MappingId(Key<NestId>);
@@ -71,6 +75,7 @@ struct Mapping {
     target: Option<Protection>,
     phase: MappingPhase,
     retirement: Option<&'static MappingRetirement>,
+    authorization: Option<Registration<NestReserve>>,
     // Taken only by the exclusive local owner into its persistent work
     // position while advancing this exact native effect.
     translation: Option<LocalTranslation>,
@@ -142,6 +147,36 @@ impl MappingIndex {
                 .1
                 .id,
         )
+    }
+
+    fn first_in(&self, span: SpanId, range: InternalRange) -> Option<MappingId> {
+        let slot = self.tree.lower_bound(|slot| {
+            let mapping = self
+                .entries
+                .published_at(slot.index())
+                .expect("indexed Mapping")
+                .1;
+            range.start().cmp(&mapping.range.start())
+        })?;
+        let mapping = self
+            .entries
+            .published_at(slot.index())
+            .expect("indexed Mapping")
+            .1;
+        (mapping.span == span && range.covers(mapping.range)).then_some(mapping.id)
+    }
+
+    pub(super) fn revoke(
+        &mut self,
+        id: MappingId,
+        authorization: Registration<NestReserve>,
+    ) -> Result<(), Error> {
+        let mapping = self.original(id)?;
+        if mapping.authorization != Some(authorization) {
+            return Err(Error::Scope);
+        }
+        mapping.phase = MappingPhase::Removing;
+        Ok(())
     }
 
     fn position(&self, range: InternalRange) -> Result<Insertion, Error> {
@@ -250,13 +285,13 @@ impl LocalNest<'_, '_> {
         let physical = input.physical();
         let range = address.range(physical.length()).ok_or(Error::Scope)?;
         let binding = self.binding;
-        binding.state().acquire(|state| {
+        let authorization = binding.state().acquire(|state| {
             if state.record(binding.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
             }
             state.spans.check_map(span, range)?;
             state.mappings.prepare(binding.id(), range)?;
-            Ok(())
+            state.spans.authorization(span)
         })??;
         let translation = self
             .root
@@ -270,10 +305,13 @@ impl LocalNest<'_, '_> {
             .map_err(Error::Table)?;
         self.work.prepared = Some(translation);
 
-        let mut workspace = TurnWorkspace::<4>::new();
+        let mut workspace = TurnWorkspace::<{ 4 + MAX_DEPTH }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         input.plan(&mut plan);
+        if let Some(authorization) = authorization {
+            authorization.plan_admission(&mut plan);
+        }
         let committed = plan
             .acquire(mode, |held| {
                 let state = held.access(binding.state()).expect("original Nest");
@@ -282,6 +320,10 @@ impl LocalNest<'_, '_> {
                 }
                 state.spans.check_map(span, range)?;
                 let (position, id) = state.mappings.prepare(binding.id(), range)?;
+                let prepared_authorization = authorization
+                    .map(|source| source.prepare_use(held, UseTarget::Mapping(id)))
+                    .transpose()
+                    .map_err(Error::Pend)?;
                 let accepted = input
                     .accept(
                         held,
@@ -293,6 +335,7 @@ impl LocalNest<'_, '_> {
                             .expect("original leaf preparation"),
                     )
                     .map_err(Error::Cell)?;
+                let authorization = prepared_authorization.map(|prepared| prepared.publish(held));
                 let state = held.access(binding.state()).expect("original Nest");
                 state.mappings.publish(
                     position,
@@ -306,6 +349,7 @@ impl LocalNest<'_, '_> {
                         target: None,
                         phase: MappingPhase::Installing,
                         retirement: None,
+                        authorization,
                         translation: self.work.prepared.take(),
                     },
                 );
@@ -423,9 +467,10 @@ impl LocalNest<'_, '_> {
             return Err(Error::Scope);
         }
         let binding = self.binding;
-        let slot = binding.state().acquire(|state| {
+        let (slot, authorization) = binding.state().acquire(|state| {
             state.record(binding.id())?;
-            Ok::<_, Error>(state.mappings.original(id)?.access.slot())
+            let original = state.mappings.original(id)?;
+            Ok::<_, Error>((original.access.slot(), original.authorization))
         })??;
         let input = replacement
             .map(|(receiver, id)| receiver.mapping(id))
@@ -437,14 +482,20 @@ impl LocalNest<'_, '_> {
         {
             return Err(Error::Scope);
         }
-        let mut workspace = TurnWorkspace::<4>::new();
+        let mut workspace = TurnWorkspace::<{ 4 + MAX_DEPTH }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         slot.plan(&mut plan);
         if let Some(input) = input.as_ref() {
             input.plan(&mut plan);
         }
+        if let Some(authorization) = authorization {
+            authorization.plan_admission(&mut plan);
+        }
         plan.acquire(mode, |held| {
+            if let Some(authorization) = authorization {
+                authorization.check_admission(held).map_err(Error::Pend)?;
+            }
             let (next, protection) = {
                 let (state, mut cell) = slot.together(held, binding.state());
                 if state.record(binding.id())?.phase == Phase::Draining {
@@ -561,6 +612,33 @@ impl LocalNest<'_, '_> {
             state.mappings.original(id)?.phase = MappingPhase::Removing;
             Ok(())
         })?
+    }
+
+    /// Resume the original shutdown after a revoke handoff or a lost hint.
+    ///
+    /// # Safety
+    /// All independent users of this Span have stopped and cannot reenter
+    /// the original revision. Retain the exclusive local translation scope.
+    pub unsafe fn advance_revoked_span(
+        &mut self,
+        id: SpanId,
+        mode: TurnMode,
+    ) -> Result<Progress, Error> {
+        let mapping = self.binding.state().acquire(|state| {
+            state.record(self.id())?;
+            let span = state.spans.observe(id)?;
+            if span.phase != SpanPhase::Shutting {
+                return Err(Error::State);
+            }
+            Ok(state.mappings.first_in(id, span.range))
+        })??;
+        if let Some(mapping) = mapping {
+            self.begin_unmap(mapping)?;
+            unsafe { self.advance_mapping(mapping, mode) }?;
+            return Ok(Progress::Pending);
+        }
+        self.finish_release_span(id)?;
+        Ok(Progress::Retired)
     }
 
     /// Drive the actual native effect outside Nest/Cell Turns, then settle
@@ -704,16 +782,23 @@ impl LocalNest<'_, '_> {
         if work.translation.phase() != TranslationPhase::Removed {
             return Ok(MappingProgress::Pending);
         }
-        let (slot, retirement) = binding.state().acquire(|state| {
+        let (slot, retirement, authorization) = binding.state().acquire(|state| {
             let original = state.mappings.original(id)?;
-            Ok::<_, Error>((original.access.slot(), original.retirement))
+            Ok::<_, Error>((
+                original.access.slot(),
+                original.retirement,
+                original.authorization,
+            ))
         })??;
-        let mut workspace = TurnWorkspace::<3>::new();
+        let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         slot.plan(&mut plan);
         if let Some(receiver) = retirement {
             receiver.plan(&mut plan);
+        }
+        if let Some(authorization) = authorization {
+            authorization.plan_branch(&mut plan);
         }
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
@@ -760,6 +845,11 @@ impl LocalNest<'_, '_> {
             // uses settle and the original Mapping index entry is removed.
             if let Some((receiver, receipt)) = retirement.zip(receipt) {
                 receiver.complete(held, receipt);
+            }
+            if let Some(authorization) = authorization {
+                authorization
+                    .unregister(held)
+                    .expect("original Mapping registration");
             }
             let state = held.access(binding.state()).expect("original Nest");
             state.mappings.settle(id);

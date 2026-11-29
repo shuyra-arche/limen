@@ -1,10 +1,25 @@
 //! Held authorization and trusted kernel root installation.
 
-use core::ptr;
+use core::num::NonZeroUsize;
 use limen_treaty::model::{Alignment, ByteLength};
 
 #[cfg(any(limen_cooperative, test))]
 pub mod first_issue;
+mod root;
+pub use root::{
+    BranchId, PendId, RootBorrow, RootHolding, RootObservation, RootRef, RootRevoker, RootSlot,
+};
+#[cfg(limen_cooperative)]
+pub(crate) use root::{Discovery, MAX_DEPTH, Registration, UseTarget};
+#[cfg(limen_cooperative)]
+mod space;
+#[cfg(limen_cooperative)]
+pub(crate) use space::SpaceBinding;
+#[cfg(limen_cooperative)]
+pub use space::{
+    CloseProgress, LocalHandle, LocalReceive, PendSpaceRef, PendSpaceStorage, SpaceBorrow, SpaceId,
+    SpaceOwner,
+};
 
 use crate::metal::{
     identity::treaty::Generation,
@@ -22,6 +37,8 @@ pub enum Error {
     Installed,
     Revoked,
     Exhausted,
+    Capacity,
+    References,
     Protection,
     Source(allocator::Error),
     Acquire(TurnAcquireError),
@@ -45,7 +62,7 @@ enum Admission {
 }
 
 enum HoldingState {
-    Held,
+    Held(NonZeroUsize),
     Exhausted,
 }
 
@@ -70,7 +87,7 @@ impl<Permit: Copy> Root<Permit> {
         Self {
             pend: Pend {
                 permit,
-                holding: HoldingState::Held,
+                holding: HoldingState::Held(NonZeroUsize::MIN),
             },
             branch: Branch {
                 admission: Admission::Open,
@@ -79,24 +96,48 @@ impl<Permit: Copy> Root<Permit> {
     }
 
     fn is_held(&self) -> bool {
-        matches!(self.pend.holding, HoldingState::Held)
+        self.holding_count() != 0
+    }
+
+    fn holding_count(&self) -> usize {
+        match self.pend.holding {
+            HoldingState::Held(count) => count.get(),
+            HoldingState::Exhausted => 0,
+        }
     }
 
     pub(crate) fn resolve(&self) -> Result<Permit, Error> {
         if !self.is_held() {
             return Err(Error::Exhausted);
         }
+        self.check_open()?;
+        Ok(self.pend.permit)
+    }
+
+    fn check_open(&self) -> Result<(), Error> {
         match self.branch.admission {
-            Admission::Open => Ok(self.pend.permit),
+            Admission::Open => Ok(()),
             Admission::Shut => Err(Error::Revoked),
         }
     }
 
-    pub(crate) fn consume(&mut self) -> Result<Permit, Error> {
-        if !self.is_held() {
+    #[cfg(any(limen_cooperative, test))]
+    fn share(&mut self) -> Result<(), Error> {
+        let HoldingState::Held(count) = self.pend.holding else {
             return Err(Error::Exhausted);
-        }
-        self.pend.holding = HoldingState::Exhausted;
+        };
+        self.pend.holding = HoldingState::Held(count.checked_add(1).ok_or(Error::Capacity)?);
+        Ok(())
+    }
+
+    pub(crate) fn consume(&mut self) -> Result<Permit, Error> {
+        let HoldingState::Held(count) = self.pend.holding else {
+            return Err(Error::Exhausted);
+        };
+        self.pend.holding = match NonZeroUsize::new(count.get() - 1) {
+            Some(remaining) => HoldingState::Held(remaining),
+            None => HoldingState::Exhausted,
+        };
         Ok(self.pend.permit)
     }
 
@@ -155,151 +196,6 @@ impl<Permit: Copy> ResidentRoot<Permit> {
         }
         self.record = None;
         Ok(())
-    }
-}
-
-/// A resident, prepaid receive position for a domain-issued kernel root.
-/// Distinct roots are independent, with no derivation in this kernel path.
-pub struct RootSlot<Permit>(TurnLock<ResidentRoot<Permit>>);
-
-impl<Permit: Copy + 'static> RootSlot<Permit> {
-    pub const fn new() -> Self {
-        Self(TurnLock::new(ResidentRoot::EMPTY))
-    }
-
-    #[cfg(any(limen_cooperative, test))]
-    pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
-        plan.insert(&self.0)
-            .expect("original root receive position");
-    }
-
-    /// Check the actual receiving position before the owning domain commits.
-    #[cfg(any(limen_cooperative, test))]
-    pub(crate) fn check_publication(&'static self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let root = held.access(&self.0).ok_or(Error::Protection)?;
-        root.next_publication().map(|_| ())
-    }
-
-    /// The domain owner admits the permit and the recipient in this Turn.
-    #[cfg(any(limen_cooperative, test))]
-    pub(crate) fn publish(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        permit: Permit,
-    ) -> Result<(RootHolding<Permit>, RootRevoker<Permit>), Error> {
-        let root = held.access(&self.0).ok_or(Error::Protection)?;
-        let generation = root.next_publication()?;
-        root.publish(generation, permit);
-        let reference = RootRef {
-            slot: self,
-            generation,
-        };
-        Ok((RootHolding(reference), RootRevoker(reference)))
-    }
-}
-
-impl<Permit: Copy + 'static> Default for RootSlot<Permit> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Reference to the original root for coordination and liveness checks.
-/// It carries no holding or revocation authority.
-pub struct RootRef<Permit: 'static> {
-    slot: &'static RootSlot<Permit>,
-    generation: Generation,
-}
-
-impl<Permit> Clone for RootRef<Permit> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<Permit> Copy for RootRef<Permit> {}
-
-impl<Permit> PartialEq for RootRef<Permit> {
-    fn eq(&self, other: &Self) -> bool {
-        ptr::eq(self.slot, other.slot) && self.generation == other.generation
-    }
-}
-
-impl<Permit> Eq for RootRef<Permit> {}
-
-impl<Permit: Copy> RootRef<Permit> {
-    #[cfg(any(limen_cooperative, test))]
-    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.slot.plan(plan);
-    }
-
-    #[cfg(any(limen_cooperative, test))]
-    pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
-        let root = held.access(&self.slot.0).ok_or(Error::Protection)?;
-        root.get(self.generation)?.resolve()
-    }
-}
-
-/// The exact original holding. Copies refer to the same independently
-/// revocable root and all lose operation authority when the holder releases.
-pub struct RootHolding<Permit: 'static>(RootRef<Permit>);
-
-impl<Permit> Clone for RootHolding<Permit> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<Permit> Copy for RootHolding<Permit> {}
-
-impl<Permit> PartialEq for RootHolding<Permit> {
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-    }
-}
-
-impl<Permit> Eq for RootHolding<Permit> {}
-
-impl<Permit: Copy> RootHolding<Permit> {
-    pub fn reference(self) -> RootRef<Permit> {
-        self.0
-    }
-
-    #[cfg(any(limen_cooperative, test))]
-    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.0.plan(plan);
-    }
-
-    #[cfg(any(limen_cooperative, test))]
-    pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
-        self.0.resolve(held)
-    }
-
-    /// End the held root together with the owning domain's accepted effect.
-    #[cfg(any(limen_cooperative, test))]
-    pub(crate) fn release_locked(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let root = held.access(&self.0.slot.0).ok_or(Error::Protection)?;
-        root.get_mut(self.0.generation)?.consume()?;
-        Ok(())
-    }
-
-    pub fn release(self) -> Result<(), Error> {
-        self.0.slot.0.acquire(|root| {
-            root.get_mut(self.0.generation)?.consume()?;
-            Ok(())
-        })?
-    }
-}
-
-/// Authority to close one original root independently of the actual holder.
-pub struct RootRevoker<Permit: 'static>(RootRef<Permit>);
-
-impl<Permit: Copy> RootRevoker<Permit> {
-    pub fn revoke(&self) -> Result<(), Error> {
-        self.0.slot.0.acquire(|root| {
-            root.get_mut(self.0.generation)?.shut();
-            Ok(())
-        })?
     }
 }
 

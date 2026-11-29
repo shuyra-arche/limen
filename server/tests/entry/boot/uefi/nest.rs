@@ -173,7 +173,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     let (mut prepared, failure) = nest().publish(prepared).err().unwrap();
     assert_eq!(failure, nest::Error::State);
     unsafe { prepared.install() }.unwrap();
-    let mut owner = nest().publish(prepared).ok().unwrap();
+    let (mut owner, issuer) = nest().publish_with_issuer(prepared).ok().unwrap();
     let id = owner.id();
     assert_eq!(nest().observe(id).unwrap().root, root.id);
     check_refs(id, Phase::Open, 0);
@@ -240,6 +240,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     unsafe {
         mapping::check(
             &mut owner,
+            &issuer,
             tree.allowance,
             data,
             staging,

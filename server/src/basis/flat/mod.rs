@@ -24,6 +24,8 @@ mod content;
 mod content_operations;
 mod conversion;
 mod holding_request;
+#[cfg(limen_cooperative)]
+mod maintenance_space;
 mod recoverable;
 mod recovery_cells;
 mod recovery_maintenance;

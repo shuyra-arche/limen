@@ -5,14 +5,14 @@ use core::{cmp::Ordering, ptr};
 use limen_treaty::model::InternalRange;
 
 use crate::{
-    basis::pend::Root,
+    basis::pend::{Registration, Root},
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
-        index::{Link, Tree},
+        index::{Insertion, Link, Tree},
     },
 };
 
-use super::{Error, NestId};
+use super::{Error, NestId, NestReserve};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpanId(Key<NestId>);
@@ -34,6 +34,7 @@ struct Span {
     range: InternalRange,
     phase: SpanPhase,
     root: Root<SpanId>,
+    authorization: Option<Registration<NestReserve>>,
 }
 
 pub struct SpanStorage<const CAPACITY: usize> {
@@ -83,7 +84,11 @@ impl SpanIndex {
         self.tree.is_empty()
     }
 
-    pub(super) fn reserve(&mut self, nest: NestId, range: InternalRange) -> Result<SpanId, Error> {
+    pub(super) fn prepare(
+        &self,
+        nest: NestId,
+        range: InternalRange,
+    ) -> Result<(Insertion, SpanId), Error> {
         let position = self
             .tree
             .prepare(|slot| {
@@ -100,20 +105,39 @@ impl SpanIndex {
                 }
             })
             .map_err(|_| Error::Conflict)?;
-        let reservation = self.entries.reserve().map_err(|error| match error {
+        let key = self.entries.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
         })?;
-        let key = reservation.key();
         let id = SpanId(Key::new(nest, key.slot(), key.generation()));
+        Ok((position, id))
+    }
+
+    pub(super) fn publish(
+        &mut self,
+        position: Insertion,
+        id: SpanId,
+        range: InternalRange,
+        authorization: Option<Registration<NestReserve>>,
+    ) {
+        let reservation = self.entries.reserve().expect("preflighted Span");
+        let key = reservation.key();
+        assert_eq!(id.0.slot(), key.slot());
+        assert_eq!(id.0.generation(), key.generation());
         let span = Span {
             id,
             range,
             phase: SpanPhase::Open,
             root: Root::held(id),
+            authorization,
         };
         assert!(self.entries.publish(reservation, span).is_ok());
         self.tree.insert(key.slot(), position);
+    }
+
+    pub(super) fn reserve(&mut self, nest: NestId, range: InternalRange) -> Result<SpanId, Error> {
+        let (position, id) = self.prepare(nest, range)?;
+        self.publish(position, id, range, None);
         Ok(id)
     }
 
@@ -137,6 +161,13 @@ impl SpanIndex {
         })
     }
 
+    pub(super) fn authorization(
+        &mut self,
+        id: SpanId,
+    ) -> Result<Option<Registration<NestReserve>>, Error> {
+        Ok(self.original(id)?.authorization)
+    }
+
     pub(super) fn check_map(&mut self, id: SpanId, range: InternalRange) -> Result<(), Error> {
         let span = self.original(id)?;
         if span.phase != SpanPhase::Open || span.root.resolve().ok() != Some(id) {
@@ -158,8 +189,6 @@ impl SpanIndex {
         Ok(())
     }
 
-    // Only ordinary empty reservations exist so far. Future Mapping/Memo
-    // ownership must settle before this exact root and address are removed.
     pub(super) fn settle(&mut self, id: SpanId) -> Result<(), Error> {
         let span = self.original(id)?;
         if span.phase != SpanPhase::Shutting {
@@ -175,20 +204,13 @@ impl SpanIndex {
         Ok(())
     }
 
-    /// Close or settle one actual address-index member, never a full scan.
-    pub(super) fn advance(&mut self) -> bool {
-        let Some(slot) = self.tree.first() else {
-            return false;
-        };
+    /// Select one actual address-index member, never a full scan.
+    pub(super) fn first(&self) -> Option<(SpanId, SpanPhase)> {
+        let slot = self.tree.first()?;
         let (_, span) = self
             .entries
             .published_at(slot.index())
             .expect("indexed Span");
-        let id = span.id;
-        match span.phase {
-            SpanPhase::Open => self.close(id).expect("original open Span"),
-            SpanPhase::Shutting => self.settle(id).expect("original closing Span"),
-        }
-        true
+        Some((span.id, span.phase))
     }
 }

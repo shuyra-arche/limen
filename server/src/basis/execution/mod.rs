@@ -12,6 +12,7 @@ pub use fund::{
 use crate::{
     basis::{
         nest::{self, Binding as NestBinding, LocalNest, NestId, NestRef},
+        pend::{self, PendSpaceRef, SpaceBinding},
         room::{
             self, AdmissionId, IdleObservation, LeaveDestination, Occupancy, Participants,
             Processors, Queue, Room,
@@ -46,6 +47,7 @@ pub enum Error {
     State,
     Unsupported,
     Nest(nest::Error),
+    Pend(pend::Error),
     Budget,
 }
 
@@ -140,6 +142,7 @@ pub struct KernelBinding {
     affinity: Option<ProcessorId>,
     queue: Queue,
     nest: Option<NestRef>,
+    pend_space: Option<SpaceBinding>,
     span: Option<(usize, usize)>,
     extension: Option<treaty::extension::Lease>,
 }
@@ -286,7 +289,7 @@ impl Execution {
     /// `yield_now`. The Unit stays on the constructing processor.
     pub unsafe fn create(&self, entry: Entry) -> Result<UnitId, Error> {
         let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
-        self.create_unit(entry, Some(processor))
+        self.create_unit(entry, Some(processor), None)
     }
 
     /// Construct a Unit eligible to resume on any attached compatible processor.
@@ -298,50 +301,96 @@ impl Execution {
     /// processor-local borrows and protection before Yield and reacquire local state
     /// on the destination processor.
     pub unsafe fn create_migratable(&self, entry: Entry) -> Result<UnitId, Error> {
-        self.create_unit(entry, None)
+        self.create_unit(entry, None, None)
     }
 
-    fn create_unit(&self, entry: Entry, affinity: Option<ProcessorId>) -> Result<UnitId, Error> {
-        self.publish_unit(KernelBinding {
-            entry,
-            affinity,
-            queue: Queue::Ordinary,
-            nest: None,
-            span: None,
-            extension: None,
-        })
+    /// Bind a new trusted Kernel Unit to this exact live PendSpace.
+    ///
+    /// # Safety
+    /// The entry must satisfy the requirements of `create`. The supplied
+    /// space must have been appointed by the trusted constructor.
+    pub unsafe fn create_in_pend_space(
+        &self,
+        entry: Entry,
+        space: PendSpaceRef,
+    ) -> Result<UnitId, Error> {
+        let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+        self.create_unit(entry, Some(processor), Some(space))
     }
 
-    fn publish_unit(&self, mut binding: KernelBinding) -> Result<UnitId, Error> {
-        let Some(nest) = self.nest else {
-            return self.units.acquire(|units| {
-                let unit = units.vacant()?;
-                units.publish(unit, binding, start)?;
-                Ok(unit)
-            })?;
-        };
-        let mut workspace = TurnWorkspace::<2>::new();
+    fn create_unit(
+        &self,
+        entry: Entry,
+        affinity: Option<ProcessorId>,
+        space: Option<PendSpaceRef>,
+    ) -> Result<UnitId, Error> {
+        self.publish_unit_with_space(
+            KernelBinding {
+                entry,
+                affinity,
+                queue: Queue::Ordinary,
+                nest: None,
+                pend_space: None,
+                span: None,
+                extension: None,
+            },
+            space,
+        )
+    }
+
+    fn publish_unit(&self, binding: KernelBinding) -> Result<UnitId, Error> {
+        self.publish_unit_with_space(binding, None)
+    }
+
+    fn publish_unit_with_space(
+        &self,
+        mut binding: KernelBinding,
+        space: Option<PendSpaceRef>,
+    ) -> Result<UnitId, Error> {
+        let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.units).expect("Unit owner");
-        plan.insert(nest.state()).expect("original Nest owner");
+        if let Some(nest) = self.nest {
+            plan.insert(nest.state()).expect("original Nest owner");
+        }
+        if let Some(space) = space {
+            space.plan(&mut plan);
+        }
         plan.acquire(TurnMode::Slow, |held| {
-            let (units, state) = held
-                .access_pair(&self.units, nest.state())
-                .expect("joint creation");
-            let unit = units.vacant()?;
-            let affinity = binding.affinity.ok_or(Error::Unsupported)?;
-            // The initial Nest is local. No remote or migratable admission
-            // is inferred from one actual processor's root installation.
-            let reference = state.retain(nest.id(), affinity.get())?;
-            binding.nest = Some(reference);
-            if let Err(error) = units.publish(unit, binding, start) {
-                // The attempted binding was never published or observable.
-                state
-                    .release(nest.id())
-                    .expect("original unpublished reference");
-                return Err(error.into());
+            let unit = held.access(&self.units).expect("Unit owner").vacant()?;
+            if let Some(nest) = self.nest {
+                let affinity = binding.affinity.ok_or(Error::Unsupported)?;
+                binding.nest = Some(
+                    held.access(nest.state())
+                        .expect("original Nest owner")
+                        .retain(nest.id(), affinity.get())?,
+                );
             }
-            Ok(unit)
+            let result = (|| {
+                if let Some(space) = space {
+                    binding.pend_space = Some(space.bind(held).map_err(Error::Pend)?);
+                }
+                if let Err(error) = held
+                    .access(&self.units)
+                    .expect("Unit owner")
+                    .publish(unit, binding, start)
+                {
+                    if let Some(space) = space {
+                        space.unbind(held);
+                    }
+                    return Err(error.into());
+                }
+                Ok(unit)
+            })();
+            if result.is_err()
+                && let Some(nest) = self.nest
+            {
+                held.access(nest.state())
+                    .expect("original Nest owner")
+                    .release(nest.id())
+                    .expect("original unpublished Nest reference");
+            }
+            result
         })?
     }
 
@@ -351,6 +400,15 @@ impl Execution {
             Ok(units
                 .binding(unit)?
                 .and_then(|binding| binding.nest.as_ref().map(NestRef::id)))
+        })?
+    }
+
+    /// Observe the space while the original execution binding is retained.
+    pub fn unit_pend_space(&self, unit: UnitId) -> Result<Option<PendSpaceRef>, Error> {
+        self.units.acquire(|units| {
+            Ok(units
+                .binding(unit)?
+                .and_then(|binding| binding.pend_space.as_ref().map(SpaceBinding::reference)))
         })?
     }
 
@@ -786,22 +844,17 @@ impl Execution {
     }
 
     pub fn finish_end(&self, unit: UnitId) -> Result<(), Error> {
-        let Some(nest) = self.nest else {
-            return self.with_unit_room(|units, room| {
-                units.lifecycle(unit)?;
-                if room.admitted(unit) {
-                    return Err(Error::Busy);
-                }
-                // Released admission proves no native continuation remains.
-                let _ = unsafe { units.finish_end(unit) }?;
-                Ok(())
-            });
-        };
-        let mut workspace = TurnWorkspace::<3>::new();
+        let space = self.unit_pend_space(unit)?;
+        let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.units).expect("Unit owner");
         plan.insert(&self.room).expect("Room owner");
-        plan.insert(nest.state()).expect("original Nest owner");
+        if let Some(nest) = self.nest {
+            plan.insert(nest.state()).expect("original Nest owner");
+        }
+        if let Some(space) = space {
+            space.plan(&mut plan);
+        }
         plan.acquire(TurnMode::Slow, |held| {
             let (units, room) = held
                 .access_pair(&self.units, &self.room)
@@ -814,12 +867,18 @@ impl Execution {
             // continuation, and releases its one recoverable NestRef.
             let binding = unsafe { units.finish_end(unit) }?;
             if let Some(binding) = binding {
-                let reference = binding.nest.expect("bound Unit retains its original Nest");
-                assert_eq!(reference.id(), nest.id());
-                held.access(nest.state())
-                    .expect("original Nest protection")
-                    .release(reference.id())
-                    .expect("original retained reference");
+                if let Some(reference) = binding.nest {
+                    let nest = self.nest.expect("bound Unit retains its original Nest");
+                    assert_eq!(reference.id(), nest.id());
+                    held.access(nest.state())
+                        .expect("original Nest protection")
+                        .release(reference.id())
+                        .expect("original retained reference");
+                }
+                if let Some(binding) = binding.pend_space {
+                    assert!(Some(binding.reference()) == space);
+                    binding.release(held);
+                }
             }
             Ok(())
         })?
@@ -884,6 +943,14 @@ pub struct Current {
 impl Current {
     pub fn id(&self) -> UnitId {
         self.unit
+    }
+
+    pub fn pend_space(&self) -> Result<Option<PendSpaceRef>, Error> {
+        self.occupancy()?;
+        self.execution.units.acquire(|units| {
+            let (binding, _) = units.live(self.unit)?;
+            Ok(binding.pend_space.as_ref().map(SpaceBinding::reference))
+        })?
     }
 
     /// Observe the exact current dispatch, not the previous suspended one.

@@ -33,6 +33,7 @@ impl Execution {
             affinity: supply.affinity(),
             queue: Queue::Ordinary,
             nest: None,
+            pend_space: None,
             span: None,
             extension: Some(lease),
         })
