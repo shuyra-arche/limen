@@ -13,12 +13,7 @@ use crate::metal::{
     memory::mmu::internal::x86_64::context::Controls,
     processor::execution::x86_64::terminal,
 };
-use core::{
-    arch::naked_asm,
-    mem::offset_of,
-    ptr,
-    sync::atomic::Ordering,
-};
+use core::{arch::naked_asm, mem::offset_of, ptr, sync::atomic::Ordering};
 use limen_treaty::model::PhysicalAddress;
 
 /// The original GDT and selector observed before any Runtime replacement.

@@ -55,7 +55,11 @@ pub(in crate::metal::processor) struct Gate {
 }
 
 impl Gate {
-    pub(in crate::metal::processor) const fn interrupt(address: usize, selector: u16, ist: u8) -> Self {
+    pub(in crate::metal::processor) const fn interrupt(
+        address: usize,
+        selector: u16,
+        ist: u8,
+    ) -> Self {
         Self {
             offset_low: address as u16,
             selector,
