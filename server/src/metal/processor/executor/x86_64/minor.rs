@@ -7,7 +7,7 @@ use crate::metal::processor::executor::{
 };
 use crate::metal::{
     interrupt::x86_64::internal::apic::{Failure, LocalApic},
-    memory::mmu::x86_64::internal::context::Controls,
+    memory::mmu::internal::x86_64::context::Controls,
     processor::execution::terminal::x86_64 as terminal,
 };
 use core::{

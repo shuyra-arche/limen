@@ -3,8 +3,8 @@ mod pages;
 use core::{arch::asm, ptr};
 use kernel::metal::memory::access::treaty::device::DeviceMapping;
 use kernel::metal::memory::mmu::{
+    internal::x86_64::{context::Controls, installation::admit_root},
     treaty::{LeafAccess, Memory, Privilege, SwitchError},
-    x86_64::internal::{context::Controls, installation::admit_root},
 };
 use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 use pages::{DATA, LAST, MIDDLE, NEXT, Page, TOP, physical};

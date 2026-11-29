@@ -22,9 +22,8 @@ use crate::{
 };
 
 use super::{
-    aarch64, riscv64,
+    internal::{aarch64, riscv64, x86_64},
     treaty::{LeafAccess, Memory, Privilege},
-    x86_64,
 };
 
 const ENTRIES: usize = 512;
@@ -45,9 +44,9 @@ pub use retirement::TableProgress;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TableFormat {
-    Riscv64(riscv64::internal::format::Format),
-    Aarch64(aarch64::internal::format::Format),
-    X86_64(x86_64::internal::format::Format),
+    Riscv64(riscv64::format::Format),
+    Aarch64(aarch64::format::Format),
+    X86_64(x86_64::format::Format),
 }
 
 impl TableFormat {
@@ -60,7 +59,7 @@ impl TableFormat {
 
     fn branch(self, address: PhysicalAddress) -> Option<u64> {
         match self {
-            Self::Riscv64(_) => riscv64::internal::format::Format::branch(address),
+            Self::Riscv64(_) => riscv64::format::Format::branch(address),
             Self::Aarch64(format) => format.branch(address),
             Self::X86_64(format) => format.branch(address, Privilege::Kernel),
         }

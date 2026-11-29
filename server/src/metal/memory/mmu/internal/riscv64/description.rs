@@ -1,6 +1,6 @@
 //! Firmware's description of a Hart's maximum translation mode.
 
-use crate::metal::memory::mmu::riscv64::internal::format::Format;
+use crate::metal::memory::mmu::internal::riscv64::format::Format;
 use crate::metal::{
     platform::description::treaty::devicetree::{Error, Node, NodeId},
     processor::description::cpu::Cpu,

@@ -8,7 +8,7 @@ use kernel::{
     metal::{
         memory::access::treaty::ram::MappedRange,
         memory::mmu::{
-            riscv64::internal::{
+            internal::riscv64::{
                 context::Context, description::RiscvMmu, encoder, format::Format,
                 installation::admit_context,
             },

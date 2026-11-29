@@ -13,7 +13,7 @@ use kernel::metal::processor::treaty::{LocalStorage, Minor, Stack, Startup};
 use kernel::{
     entry::boot::Boot,
     metal::{
-        memory::mmu::riscv64::internal::{
+        memory::mmu::internal::riscv64::{
             context::Context, description::RiscvMmu, encoder::Encoder, format::Format,
             installation::admit_context,
         },

@@ -4,7 +4,7 @@ use core::mem;
 
 use super::{Format, contract, geometry};
 use crate::metal::{
-    memory::mmu::{riscv64::internal::context::Context, treaty::LeafAccess},
+    memory::mmu::{internal::riscv64::context::Context, treaty::LeafAccess},
     module::treaty::{Machine, Module, ModuleUse, UseError},
 };
 use limen_treaty::model::PhysicalAddress;

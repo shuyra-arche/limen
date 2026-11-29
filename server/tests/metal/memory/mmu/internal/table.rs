@@ -41,7 +41,7 @@ static mut OTHER_CLOSE: Option<Revoker> = None;
 
 #[cfg(target_arch = "riscv64")]
 fn format(boot: &Boot<'_>) -> TableFormat {
-    use kernel::metal::memory::mmu::riscv64::internal::{
+    use kernel::metal::memory::mmu::internal::riscv64::{
         description::{MaximumMode, RiscvMmu},
         format::Format,
     };
@@ -56,7 +56,7 @@ fn format(boot: &Boot<'_>) -> TableFormat {
 #[cfg(target_arch = "aarch64")]
 fn format(_: &Boot<'_>) -> TableFormat {
     use core::arch::asm;
-    use kernel::metal::memory::mmu::aarch64::internal::{context::Controls, format::Root};
+    use kernel::metal::memory::mmu::internal::aarch64::{context::Controls, format::Root};
     let original = unsafe { Controls::current() };
     // Qualify the prospective 4 KiB upper root against this PE's actual
     // capabilities without switching the firmware's retained lower root.
@@ -77,7 +77,7 @@ fn format(_: &Boot<'_>) -> TableFormat {
 
 #[cfg(target_arch = "x86_64")]
 fn format(boot: &Boot<'_>) -> TableFormat {
-    use kernel::metal::memory::mmu::x86_64::internal::installation::admit_root;
+    use kernel::metal::memory::mmu::internal::x86_64::installation::admit_root;
     let (_, format) =
         unsafe { admit_root(boot.processor()) }.expect("original IA-32e table format");
     TableFormat::X86_64(format)

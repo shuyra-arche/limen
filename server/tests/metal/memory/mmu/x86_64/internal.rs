@@ -1,10 +1,10 @@
 use kernel::metal::memory::mmu::{
+    internal::x86_64::context::Controls,
     treaty::{
         LeafAccess::{ReadExecute, ReadOnly, ReadWrite},
         Memory::{Device, Normal},
         Privilege::{Kernel, User},
     },
-    x86_64::internal::context::Controls,
 };
 use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
 

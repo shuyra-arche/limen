@@ -2,7 +2,7 @@
 mod pages;
 use core::arch::asm;
 use kernel::metal::memory::mmu::{
-    aarch64::internal::{context::Controls, installation::admit_inactive_upper},
+    internal::aarch64::{context::Controls, installation::admit_inactive_upper},
     treaty::{LeafAccess, Memory, Privilege, SwitchError},
 };
 use limen_treaty::model::PhysicalAddress;

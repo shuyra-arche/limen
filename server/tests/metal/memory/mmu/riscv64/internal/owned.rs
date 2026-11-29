@@ -19,7 +19,7 @@ use kernel::{
                 MappedStorage, RamPurpose, Request, Search,
             },
             mmu::{
-                riscv64::internal::{
+                internal::riscv64::{
                     context::Context,
                     description::{MaximumMode, RiscvMmu},
                     format::Format,

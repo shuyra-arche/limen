@@ -7,7 +7,7 @@ use kernel::{
     entry::boot::{Boot, Retirement},
     metal::{
         memory::mmu::{
-            aarch64::internal::{context::Controls, installation::admit_inactive_upper},
+            internal::aarch64::{context::Controls, installation::admit_inactive_upper},
             treaty::{LeafAccess, Memory, TableFormat},
         },
         sync::treaty::TurnMode::Fast,

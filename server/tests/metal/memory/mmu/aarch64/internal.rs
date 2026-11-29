@@ -1,5 +1,5 @@
 use kernel::metal::memory::mmu::{
-    aarch64::internal::{context::Controls, format::Root},
+    internal::aarch64::{context::Controls, format::Root},
     treaty::{
         LeafAccess::{ReadExecute, ReadOnly, ReadWrite},
         Memory::{Device, Normal},

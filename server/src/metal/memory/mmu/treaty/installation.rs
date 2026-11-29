@@ -23,16 +23,16 @@ pub use bound::{Context, LocalContext, LocalInstall};
 mod bound {
     use super::{Installation, SwitchError};
     #[cfg(target_arch = "aarch64")]
-    use crate::metal::memory::mmu::aarch64::internal::{
+    use crate::metal::memory::mmu::internal::aarch64::{
         context::Controls, format::Format as Profile, installation::NativeRoot,
     };
     #[cfg(target_arch = "riscv64")]
-    use crate::metal::memory::mmu::riscv64::internal::{
+    use crate::metal::memory::mmu::internal::riscv64::{
         context::Context as Controls, description::MaximumMode as Profile,
         installation::NativeRoot as Native,
     };
     #[cfg(target_arch = "x86_64")]
-    use crate::metal::memory::mmu::x86_64::internal::{
+    use crate::metal::memory::mmu::internal::x86_64::{
         context::Controls, format::Format as Profile, installation::NativeRoot,
     };
     use core::marker::PhantomData;
@@ -278,7 +278,7 @@ mod bound {
             table: crate::metal::memory::mmu::table::TableFormat,
             root: PhysicalAddress,
         ) -> Result<Context, SwitchError> {
-            use crate::metal::memory::mmu::{aarch64::internal::format::Root, table::TableFormat};
+            use crate::metal::memory::mmu::{internal::aarch64::format::Root, table::TableFormat};
             let previous = self.current().ok_or(SwitchError::Unconfirmed)?;
             let format = self.native.profile();
             if previous.root().is_some()

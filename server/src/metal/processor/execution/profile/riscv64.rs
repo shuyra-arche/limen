@@ -13,7 +13,7 @@ pub(in crate::metal::processor::execution) const fn integer(status: Status) -> b
 #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
 pub(in crate::metal::processor::execution) fn ready() -> bool {
     use crate::metal::{
-        memory::mmu::riscv64::internal::context::Context,
+        memory::mmu::internal::riscv64::context::Context,
         processor::executor::riscv64::entry::status,
     };
 

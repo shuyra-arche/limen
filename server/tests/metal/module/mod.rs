@@ -2,7 +2,7 @@ mod lifecycle;
 
 use kernel::metal::memory::access::treaty::ram::MappedRange;
 use kernel::metal::memory::mmu::{
-    riscv64::internal::{encoder, format::Format},
+    internal::riscv64::{encoder, format::Format},
     treaty::GEOMETRY,
 };
 use kernel::metal::module::treaty::{Contract, Error, Machine, ModuleImage, SegmentPermissions};

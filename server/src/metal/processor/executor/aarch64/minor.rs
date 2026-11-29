@@ -10,7 +10,7 @@ use core::{
 };
 
 use crate::metal::{
-    memory::mmu::aarch64::internal::context::Controls, platform::firmware::treaty::psci::Psci,
+    memory::mmu::internal::aarch64::context::Controls, platform::firmware::treaty::psci::Psci,
     processor::description::aarch64::cpu::AFFINITY_MASK,
 };
 #[derive(Clone, Copy)]

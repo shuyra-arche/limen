@@ -2,7 +2,7 @@ use core::arch::asm;
 
 use crate::metal::{
     interrupt::riscv64::internal::supervisor,
-    memory::mmu::riscv64::internal::context::Context,
+    memory::mmu::internal::riscv64::context::Context,
     processor::{
         description::riscv64::status::Status,
         execution::terminal::{riscv64::trap, trap as diagnostic},

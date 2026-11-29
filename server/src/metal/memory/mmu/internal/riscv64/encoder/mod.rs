@@ -6,7 +6,7 @@ mod binding;
 pub use binding::{Encoder, bind};
 
 use crate::metal::{
-    memory::mmu::{riscv64::internal::format::Format, treaty::GEOMETRY},
+    memory::mmu::{internal::riscv64::format::Format, treaty::GEOMETRY},
     module::treaty::{Contract, Layout, Machine, ModuleUse, UseError},
 };
 

@@ -9,8 +9,8 @@ use kernel::{
     entry::boot::{Boot, Retirement},
     metal::{
         memory::mmu::{
+            internal::x86_64::{context::Controls, installation::admit_root},
             treaty::{LeafAccess, Memory, TableError, TableFormat, TableProgress},
-            x86_64::internal::{context::Controls, installation::admit_root},
         },
         sync::treaty::TurnMode::Fast,
     },

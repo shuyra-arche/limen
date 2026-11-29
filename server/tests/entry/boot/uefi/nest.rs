@@ -19,8 +19,8 @@ use kernel::{
     entry::boot::{Boot, Condition, Retirement},
     metal::{
         memory::mmu::{
+            internal::x86_64::{context::Controls, installation::admit_root},
             treaty::{LeafAccess, LocalContext, Memory, TableError, TableFormat},
-            x86_64::internal::{context::Controls, installation::admit_root},
         },
         processor::treaty::Dispatchers,
         sync::treaty::TurnMode::Fast,

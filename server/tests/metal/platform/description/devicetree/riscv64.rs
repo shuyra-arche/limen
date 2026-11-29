@@ -2,7 +2,7 @@ use super::{DeviceTree, Error, Fixture};
 
 use kernel::metal::{
     chrono::riscv64::description::RiscvTimebase,
-    memory::mmu::riscv64::internal::{
+    memory::mmu::internal::riscv64::{
         description::{MaximumMode, RiscvMmu},
         format::Format,
     },

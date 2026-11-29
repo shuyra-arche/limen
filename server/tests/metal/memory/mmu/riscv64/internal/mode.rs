@@ -1,5 +1,5 @@
 use kernel::metal::memory::mmu::{
-    riscv64::internal::{context::Context, format::Format},
+    internal::riscv64::{context::Context, format::Format},
     treaty::LeafAccess,
 };
 use limen_treaty::model::{InternalAddress, InternalRange, PageSize, PhysicalAddress};
