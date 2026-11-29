@@ -269,6 +269,9 @@ AArch64 uses the base FP/SIMD save shape with SVE and SME access closed.
 x86_64 uses the base FXSAVE shape. Cooperative entry and IRQ admission
 require CET disabled, the exact base XCR0 set when OSXSAVE is active, and
 an empty IA32_XSS set when the processor supports XSAVES.
+Builds that enable RV64 vector, AArch64 SVE/SME, or x86_64 AVX code
+generation are rejected. RV64 vector instructions are supplied by the
+resident segment's qualified assembly.
 
 Lazy first-use faults, material-free Absent/Initial preservation, migration
 or Fund accounting for resident segments, and wider AArch64 and x86_64

@@ -6,7 +6,7 @@ use crate::metal::processor::executor::aarch64::entry::masked_stack;
 
 use super::{continuation::Saved, profile};
 
-#[cfg(target_feature = "sve")]
+#[cfg(any(target_feature = "sve", target_feature = "sme"))]
 compile_error!("cooperative AArch64 requires the base FP/SIMD execution profile");
 
 pub(in crate::metal::processor::execution) fn ready() -> bool {

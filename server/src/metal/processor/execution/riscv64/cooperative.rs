@@ -6,6 +6,9 @@ use crate::metal::{interrupt::riscv64::internal::supervisor, processor::executor
 
 use super::{continuation::Saved, profile};
 
+#[cfg(any(target_feature = "v", target_feature = "zve32x"))]
+compile_error!("cooperative RV64 requires ordinary code generation without vector instructions");
+
 /// The native integer-only switch is valid in the verified Bare environment.
 pub(in crate::metal::processor::execution) fn ready() -> bool {
     profile::ready()
