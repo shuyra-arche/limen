@@ -1,7 +1,7 @@
 //! Admission of the basic x87/SSE save shape.
 
 use crate::metal::processor::description::x86_64::{
-    isa::{Cpuid, X86Extension, X86Isa},
+    isa::{X86Extension, X86Isa},
     status::FloatingControl,
 };
 
@@ -50,7 +50,7 @@ pub(in crate::metal::processor::execution) struct Observation {
 #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
 impl Observation {
     pub(in crate::metal::processor::execution) fn read() -> Option<Self> {
-        use crate::metal::processor::description::x86_64::status;
+        use crate::metal::processor::description::x86_64::{isa::Cpuid, status};
         use core::arch::{asm, x86_64::__cpuid};
 
         if __cpuid(0).eax < 1 {

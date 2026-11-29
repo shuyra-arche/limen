@@ -1,4 +1,5 @@
-use super::{Cpuid, FloatingControl, StateControl, X86Isa, base_xcr0};
+use super::{FloatingControl, StateControl, X86Isa, base_xcr0};
+use crate::metal::processor::description::x86_64::isa::Cpuid;
 
 fn control(edx: u32, ecx: u32, cr0: usize, cr4: usize) -> Option<StateControl> {
     StateControl::select(

@@ -66,9 +66,7 @@ pub struct TscDescription {
 #[cfg(all(limen_target, target_arch = "x86_64"))]
 impl TscDescription {
     pub fn describe() -> Result<Self, Failure> {
-        use crate::metal::processor::description::x86_64::isa::{
-            Cpuid, X86Extension, X86Isa,
-        };
+        use crate::metal::processor::description::x86_64::isa::{Cpuid, X86Extension, X86Isa};
         use core::arch::x86_64::__cpuid;
 
         let processor = try_current_processor().ok_or(Failure::Context)?;

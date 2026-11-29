@@ -158,7 +158,10 @@ fn x86_identity_features_and_state_controls_are_distinct_facts() {
             Some(bit == 26)
         );
         assert_eq!(power.supports(X86Extension::InvariantTsc), Some(bit == 8));
-        assert_eq!(xsave.supports(X86Extension::SupervisorState), Some(bit == 3));
+        assert_eq!(
+            xsave.supports(X86Extension::SupervisorState),
+            Some(bit == 3)
+        );
         assert_eq!(extended.supports(X86Extension::InvariantTsc), None);
         assert_eq!(power.supports(X86Extension::SupervisorState), None);
         assert_eq!(xsave.supports(X86Extension::GigabytePages), None);

@@ -150,7 +150,8 @@ mod native {
             return false;
         }
         let features = __cpuid(1);
-        X86Isa::describe(Cpuid::LeafOne([features.ecx, features.edx])).has(X86Extension::TscDeadline)
+        X86Isa::describe(Cpuid::LeafOne([features.ecx, features.edx]))
+            .has(X86Extension::TscDeadline)
     }
 
     fn read() -> u64 {

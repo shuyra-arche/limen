@@ -72,7 +72,10 @@ impl X86Isa {
                 Some(ecx & (1 << 31) != 0)
             }
             Cpuid::Extended(edx) => {
-                extensions.record(X86Extension::GigabytePages as u16, Some(edx & (1 << 26) != 0));
+                extensions.record(
+                    X86Extension::GigabytePages as u16,
+                    Some(edx & (1 << 26) != 0),
+                );
                 None
             }
             Cpuid::Power(edx) => {
@@ -80,7 +83,10 @@ impl X86Isa {
                 None
             }
             Cpuid::Xsave(eax) => {
-                extensions.record(X86Extension::SupervisorState as u16, Some(eax & (1 << 3) != 0));
+                extensions.record(
+                    X86Extension::SupervisorState as u16,
+                    Some(eax & (1 << 3) != 0),
+                );
                 None
             }
         };

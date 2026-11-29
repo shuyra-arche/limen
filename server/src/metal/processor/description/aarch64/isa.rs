@@ -25,12 +25,18 @@ impl Aarch64Isa {
     pub const fn describe(source: u64) -> Self {
         let mut extensions = Extensions::new(0, 0);
         let fields = [
-            (Aarch64Extension::Float, floating_support(source >> 16, false)),
+            (
+                Aarch64Extension::Float,
+                floating_support(source >> 16, false),
+            ),
             (
                 Aarch64Extension::HalfPrecision,
                 floating_support(source >> 16, true),
             ),
-            (Aarch64Extension::AdvSimd, floating_support(source >> 20, false)),
+            (
+                Aarch64Extension::AdvSimd,
+                floating_support(source >> 20, false),
+            ),
             (
                 Aarch64Extension::SimdHalfPrecision,
                 floating_support(source >> 20, true),
