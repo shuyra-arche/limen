@@ -3,11 +3,11 @@
 use limen_treaty::model::InternalRange;
 
 use crate::{
-    basis::pend::{RootHolding, RootRevoker, RootSlot},
-    metal::{
-        memory::mmu::treaty::LocalRoot,
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    basis::{
+        pend::{RootHolding, RootRevoker, RootSlot},
+        table::LocalRoot,
     },
+    metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
 use super::{Binding, Error, LocalNest, Nest, NestId, Phase, SpanId, check_span_alignment};

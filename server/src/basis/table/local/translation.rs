@@ -4,16 +4,14 @@ use limen_treaty::model::{
     ByteLength, InternalAddress, InternalRange, PhysicalAddress, PhysicalRange,
 };
 
+use super::super::ENTRIES;
 use super::{
     LocalRoot, TableError, TableId, TablePage,
-    path::{Path, Position, coordinate},
+    path::{Path, Position},
 };
 use crate::basis::cell::CellSlot;
 use crate::metal::{
-    memory::mmu::{
-        table::{ENTRIES, TableFormat},
-        treaty::{LeafAccess, Memory},
-    },
+    memory::mmu::treaty::{LeafAccess, Memory},
     sync::treaty::{TurnMode, TurnWorkspace},
 };
 
@@ -150,15 +148,6 @@ fn set_claim(page: &mut TablePage, index: usize, value: bool) {
     }
 }
 
-fn matches_leaf(format: TableFormat, expected: u64, observed: u64) -> bool {
-    match format {
-        // Only native Accessed/Dirty changes are allowed in this IA-32e
-        // profile. RISC-V sets A/D eagerly; Arm excludes hardware updates.
-        TableFormat::X86_64(format) => format.matches_leaf(expected, observed),
-        _ => observed == expected,
-    }
-}
-
 impl LocalRoot<'_, '_> {
     /// Prepare the complete contiguous base-page range. The original
     /// caller supplies all actual intermediate table paths before this
@@ -200,7 +189,11 @@ impl LocalRoot<'_, '_> {
             let Path::Leaf(position) = self.path(address, mode)? else {
                 return Err(TableError::Scope);
             };
-            let index = coordinate(position.store.format, address, 0).ok_or(TableError::Layout)?;
+            let index = position
+                .store
+                .format
+                .index(address, 0)
+                .ok_or(TableError::Layout)?;
             assert!(index < ENTRIES);
             let descriptor = position
                 .store
@@ -333,7 +326,10 @@ impl LocalRoot<'_, '_> {
             let word = page.cell.retained_word(held, &page.access, leaf.index)?;
             let observed = u64::from_le(unsafe { word.as_ptr().read_volatile() });
             if !claim(page, leaf.index)
-                || !matches_leaf(position.store.format, leaf.descriptor, observed)
+                || !position
+                    .store
+                    .format
+                    .matches_leaf(leaf.descriptor, observed)
             {
                 return Err(TableError::State);
             }
@@ -424,7 +420,10 @@ impl LocalRoot<'_, '_> {
                 let word = page.cell.retained_word(held, &page.access, leaf.index)?;
                 let observed = u64::from_le(unsafe { word.as_ptr().read_volatile() });
                 if !claim(page, leaf.index)
-                    || !matches_leaf(position.store.format, leaf.descriptor, observed)
+                    || !position
+                        .store
+                        .format
+                        .matches_leaf(leaf.descriptor, observed)
                 {
                     return Err(TableError::State);
                 }

@@ -2,11 +2,9 @@
 
 use limen_treaty::model::InternalAddress;
 
+use super::super::{Exposure, Node};
 use super::{LocalRoot, TableError, TableId, TablePage, TableStore, translation::claim};
-use crate::metal::{
-    memory::mmu::table::{Exposure, Node, TableFormat},
-    sync::treaty::TurnMode,
-};
+use crate::metal::sync::treaty::TurnMode;
 
 #[derive(Clone, Copy)]
 pub(super) struct Position {
@@ -34,18 +32,6 @@ impl Position {
 pub(super) enum Path {
     Missing { parent: Position, index: usize },
     Leaf(Position),
-}
-
-pub(super) fn coordinate(
-    format: TableFormat,
-    address: InternalAddress,
-    level: usize,
-) -> Option<usize> {
-    match format {
-        TableFormat::Riscv64(format) => format.index(address, level),
-        TableFormat::Aarch64(format) => format.index(address, level),
-        TableFormat::X86_64(format) => format.index(address, level),
-    }
 }
 
 impl LocalRoot<'_, '_> {
@@ -79,7 +65,10 @@ impl LocalRoot<'_, '_> {
         };
         for _ in 0..self.table.format.levels() {
             let table = position.store;
-            let index = coordinate(table.format, address, table.level).ok_or(TableError::Layout)?;
+            let index = table
+                .format
+                .index(address, table.level)
+                .ok_or(TableError::Layout)?;
             if table.level == 0 {
                 return Ok((Path::Leaf(position), previous));
             }
@@ -168,9 +157,16 @@ impl LocalRoot<'_, '_> {
                 if first.get() >> 21 != last.get() >> 21 {
                     return Ok(false);
                 }
-                let start =
-                    coordinate(position.store.format, first, 0).ok_or(TableError::Layout)?;
-                let end = coordinate(position.store.format, last, 0).ok_or(TableError::Layout)?;
+                let start = position
+                    .store
+                    .format
+                    .index(first, 0)
+                    .ok_or(TableError::Layout)?;
+                let end = position
+                    .store
+                    .format
+                    .index(last, 0)
+                    .ok_or(TableError::Layout)?;
                 position.store.with_node(position.id, mode, |node, held| {
                     let page = position.page(node)?;
                     for index in start..=end {

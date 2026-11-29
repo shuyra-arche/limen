@@ -710,16 +710,16 @@ fn table_page_spending_retains_its_origin_and_bounds() {
 #[test]
 fn ordinary_cell_spending_cannot_publish_a_table_page() {
     use crate::{
-        basis::cell::CellSlot,
+        basis::{
+            cell::CellSlot,
+            table::{TableError, TableStore},
+        },
         metal::{
             memory::{
                 allocator::treaty::{
                     AllocationConstruction, InitialAccess, MappedStorage, RamPurpose,
                 },
-                mmu::{
-                    internal::riscv64::format::Format,
-                    treaty::{TableError, TableFormat, TableStore},
-                },
+                mmu::{internal::riscv64::format::Format, treaty::TableFormat},
             },
             sync::treaty::TurnWorkspace,
         },
@@ -1705,13 +1705,13 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
 #[test]
 fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocation() {
     use crate::{
-        basis::cell::CellSlot,
+        basis::{
+            cell::CellSlot,
+            table::{TableError, TableStore},
+        },
         metal::memory::{
             allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose::PageTable},
-            mmu::{
-                internal::riscv64::format::Format,
-                treaty::{TableError, TableFormat, TableStore},
-            },
+            mmu::{internal::riscv64::format::Format, treaty::TableFormat},
         },
     };
 

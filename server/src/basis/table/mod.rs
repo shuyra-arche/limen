@@ -1,4 +1,4 @@
-//! Owned Internal table pages and their native branch relationships.
+//! Cell-backed table custody and joint publication and retirement.
 
 use core::{
     mem::{self, MaybeUninit},
@@ -17,13 +17,9 @@ use crate::{
         memory::allocator::treaty::{
             AllocationId, InitialAccess, MappedStorage, RamPurpose, Retired,
         },
+        memory::mmu::treaty::{LeafAccess, Memory, SwitchError, TableFormat},
         sync::treaty::{TurnAcquireError, TurnLock, TurnMode, TurnWorkspace},
     },
-};
-
-use super::{
-    internal::{aarch64, riscv64, x86_64},
-    treaty::{LeafAccess, Memory, Privilege},
 };
 
 const ENTRIES: usize = 512;
@@ -42,65 +38,6 @@ mod retirement;
 #[cfg(limen_cooperative)]
 pub use retirement::TableProgress;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TableFormat {
-    Riscv64(riscv64::format::Format),
-    Aarch64(aarch64::format::Format),
-    X86_64(x86_64::format::Format),
-}
-
-impl TableFormat {
-    const fn levels(self) -> usize {
-        match self {
-            Self::Riscv64(format) => format.levels(),
-            Self::Aarch64(_) | Self::X86_64(_) => 4,
-        }
-    }
-
-    fn branch(self, address: PhysicalAddress) -> Option<u64> {
-        match self {
-            Self::Riscv64(_) => riscv64::format::Format::branch(address),
-            Self::Aarch64(format) => format.branch(address),
-            Self::X86_64(format) => format.branch(address, Privilege::Kernel),
-        }
-    }
-
-    fn matches_branch(self, address: PhysicalAddress, observed: u64) -> bool {
-        match self {
-            Self::X86_64(format) => format.matches_branch(address, observed),
-            _ => self.branch(address) == Some(observed),
-        }
-    }
-
-    fn leaf(
-        self,
-        address: PhysicalAddress,
-        level: usize,
-        access: LeafAccess,
-        memory: Memory,
-    ) -> Option<u64> {
-        match self {
-            Self::Riscv64(format) if memory == Memory::Normal => {
-                format.leaf(address, level, access)
-            }
-            Self::Aarch64(format) => format.leaf(address, level, Privilege::Kernel, access, memory),
-            Self::X86_64(format) => format.leaf(address, level, Privilege::Kernel, access, memory),
-            _ => None,
-        }
-    }
-
-    fn accepts(self, material: &MappedStorage<'_>) -> bool {
-        // All three admitted formats use one 4 KiB table of 64-bit entries.
-        let range = material.physical();
-        if range.length() != ByteLength::new(4096)
-            || !material.mapped_address().is_multiple_of(4096)
-        {
-            return false;
-        }
-        self.branch(range.start()).is_some()
-    }
-}
-
 /// Stable scope and generation of the original table page.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TableId {
@@ -113,7 +50,7 @@ pub enum TableError {
     Acquire(TurnAcquireError),
     Pend(pend::Error),
     Cell(cell::Error),
-    Switch(super::treaty::SwitchError),
+    Switch(SwitchError),
     Return(crate::metal::memory::allocator::treaty::Error),
     Layout,
     Scope,
@@ -293,7 +230,12 @@ impl TableStore {
         material: MappedStorage<'static>,
         mode: TurnMode,
     ) -> Result<TableId, (MappedStorage<'static>, TableError)> {
-        if !self.format.accepts(&material) {
+        let physical = material.physical();
+        // The admitted table formats use a 4 KiB array of 64-bit entries.
+        if physical.length() != ByteLength::new(4096)
+            || !material.mapped_address().is_multiple_of(4096)
+            || self.format.branch(physical.start()).is_none()
+        {
             return Err((material, TableError::Layout));
         }
         let mut original = Some(material);

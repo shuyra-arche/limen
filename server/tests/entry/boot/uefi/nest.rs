@@ -14,13 +14,14 @@ use limen_server::{
             self, LocalNest, MappingStorage, Nest, NestId, Phase, Progress, SpanPhase, SpanStorage,
         },
         room::{Occupancy, Participants},
+        table::TableError,
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
     entry::boot::{Boot, Condition, Retirement},
     metal::{
         memory::mmu::{
             internal::x86_64::{context::Controls, installation::admit_root},
-            treaty::{LeafAccess, LocalContext, Memory, TableError, TableFormat},
+            treaty::{LeafAccess, LocalContext, Memory, TableFormat},
         },
         processor::treaty::Dispatchers,
         sync::treaty::TurnMode::Fast,

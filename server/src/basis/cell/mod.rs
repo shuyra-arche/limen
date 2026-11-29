@@ -11,12 +11,14 @@ use crate::metal::{
     memory::{
         access::treaty::ram::{MappedRange, RetainedRange},
         allocator::treaty::{Allocation, AllocationId, MappedStorage, Retired},
-        mmu::treaty::TableId,
     },
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::pend::{self, Handle, Pend};
+use super::{
+    pend::{self, Handle, Pend},
+    table::TableId,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CellId {

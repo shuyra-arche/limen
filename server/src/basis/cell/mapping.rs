@@ -5,8 +5,11 @@ use core::ptr;
 use limen_treaty::model::{ByteLength, ByteRange, InternalRange, PhysicalAddress, PhysicalRange};
 
 use crate::{
-    basis::nest::MappingId,
-    metal::memory::mmu::treaty::{LeafAccess, LocalTranslation, TranslationPhase},
+    basis::{
+        nest::MappingId,
+        table::{LocalTranslation, TranslationPhase},
+    },
+    metal::memory::mmu::treaty::LeafAccess,
 };
 
 use super::{

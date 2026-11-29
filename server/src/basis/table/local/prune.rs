@@ -2,19 +2,12 @@
 
 use limen_treaty::model::InternalAddress;
 
+use super::super::{ENTRIES, Exposure, TablePage, branch::Branch, retirement::TableProgress};
 use super::{
     LocalRoot, TableError, TableId,
     path::{Path, Position},
 };
-use crate::{
-    basis::cell::CellTurn,
-    metal::{
-        memory::mmu::table::{
-            ENTRIES, Exposure, TablePage, branch::Branch, retirement::TableProgress,
-        },
-        sync::treaty::TurnMode,
-    },
-};
+use crate::{basis::cell::CellTurn, metal::sync::treaty::TurnMode};
 
 #[derive(Clone, Copy)]
 enum Phase {

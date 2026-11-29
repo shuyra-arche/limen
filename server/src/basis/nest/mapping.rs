@@ -5,13 +5,14 @@ use core::{cmp::Ordering, ptr};
 use limen_treaty::model::{InternalAddress, InternalRange};
 
 use crate::{
-    basis::cell::{
-        AcceptedAccess, AccessCursor, AccessId, AccessPreparation, MappingInput, Rights,
+    basis::{
+        cell::{AcceptedAccess, AccessCursor, AccessId, AccessPreparation, MappingInput, Rights},
+        table::{LocalTranslation, TableError, TranslationPhase},
     },
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Insertion, Link, Tree},
-        memory::mmu::treaty::{LeafAccess, LocalTranslation, TableError, TranslationPhase},
+        memory::mmu::treaty::LeafAccess,
         sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
     },
 };

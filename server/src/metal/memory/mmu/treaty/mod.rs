@@ -1,11 +1,6 @@
 //! Shared CPU translation and I/O binding contracts.
 
-#[cfg(limen_target)]
-pub use super::table::LocalRoot;
-#[cfg(limen_cooperative)]
-pub use super::table::{LocalTranslation, TableProgress, TranslationPhase};
-pub use super::table::{TableBranch, TableError, TableFormat, TableId, TableStore};
-
+pub use super::internal::format::TableFormat;
 pub use super::internal::installation::Installation;
 #[cfg(limen_target)]
 pub use super::internal::installation::{Context, LocalContext, LocalInstall};

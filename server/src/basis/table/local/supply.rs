@@ -3,17 +3,15 @@
 use core::ptr::NonNull;
 use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
 
+use super::super::{ENTRIES, Exposure, State, TablePage, branch::Branch};
 use super::{
     LocalRoot, TableError, TableId, TableStore,
-    path::{Path, Position, coordinate},
+    path::{Path, Position},
     translation::LEAVES,
 };
 use crate::{
     basis::cell::{CellSlot, CellTurn},
-    metal::{
-        memory::mmu::table::{ENTRIES, Exposure, State, TablePage, branch::Branch},
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
-    },
+    metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
 // The admitted contiguous range has at most two base-page table prefixes.
@@ -136,7 +134,10 @@ fn inspect_private(
         for _ in 0..=root.level {
             let store = position.store;
             let level = store.level;
-            let index = coordinate(store.format, address, level).ok_or(TableError::Layout)?;
+            let index = store
+                .format
+                .index(address, level)
+                .ok_or(TableError::Layout)?;
             let shift = 12 + 9 * (level + 1);
             let other = if address == anchor.first {
                 anchor.last
@@ -144,7 +145,10 @@ fn inspect_private(
                 anchor.first
             };
             let second = if level != 0 && address.get() >> shift == other.get() >> shift {
-                coordinate(store.format, other, level).filter(|&other| other != index)
+                store
+                    .format
+                    .index(other, level)
+                    .filter(|&other| other != index)
             } else {
                 None
             };
@@ -357,8 +361,11 @@ impl LocalRoot<'_, '_> {
             let address = InternalAddress::new(range.start().get() + page * 4096);
             match self.path(address, mode)? {
                 Path::Leaf(position) => {
-                    let index =
-                        coordinate(position.store.format, address, 0).ok_or(TableError::Layout)?;
+                    let index = position
+                        .store
+                        .format
+                        .index(address, 0)
+                        .ok_or(TableError::Layout)?;
                     position.store.with_node(position.id, mode, |node, held| {
                         let page = position.page(node)?;
                         let word = page.cell.retained_word(held, &page.access, index)?;

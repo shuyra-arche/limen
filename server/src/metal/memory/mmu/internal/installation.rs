@@ -9,7 +9,8 @@ pub use bound::{Context, LocalContext, LocalInstall};
 mod bound {
     use super::{Installation, SwitchError};
     use crate::metal::memory::mmu::{
-        internal::Native, table::TableFormat, treaty::NativeInstallation,
+        internal::Native,
+        treaty::{NativeInstallation, TableFormat},
     };
     use core::marker::PhantomData;
     use limen_treaty::model::PhysicalAddress;
@@ -178,7 +179,7 @@ mod bound {
         /// Synchronize one actual leaf under the same confirmed local scope.
         /// A context change is not a substitute for this completion.
         #[cfg(limen_cooperative)]
-        pub(in crate::metal::memory::mmu) unsafe fn synchronize_leaf(
+        pub(crate) unsafe fn synchronize_leaf(
             &self,
             expected: Context,
             address: limen_treaty::model::InternalAddress,
@@ -199,16 +200,13 @@ mod bound {
 
         /// Order the initialized private child before its non-leaf Make.
         #[cfg(limen_cooperative)]
-        pub(in crate::metal::memory::mmu) unsafe fn order_table(&self) {
+        pub(crate) unsafe fn order_table(&self) {
             unsafe { Native::order_table() };
         }
 
         /// Complete non-leaf publication over the original local tree.
         #[cfg(limen_cooperative)]
-        pub(in crate::metal::memory::mmu) unsafe fn synchronize_tree(
-            &self,
-            expected: Context,
-        ) -> Result<(), SwitchError> {
+        pub(crate) unsafe fn synchronize_tree(&self, expected: Context) -> Result<(), SwitchError> {
             let (_, observed) = self.confirmed_native().map_err(|error| match error {
                 SwitchError::Unconfirmed => SwitchError::Current,
                 other => other,
@@ -228,7 +226,7 @@ mod bound {
         /// # Safety
         /// The original owner retains the exact root and establishes access
         /// continuity, table visibility and the native admission conditions.
-        pub(in crate::metal::memory::mmu) unsafe fn prepare_table(
+        pub(crate) unsafe fn prepare_table(
             &self,
             table: TableFormat,
             root: PhysicalAddress,

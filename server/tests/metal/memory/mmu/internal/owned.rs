@@ -6,6 +6,7 @@ use limen_server::{
     basis::{
         cell::CellSlot,
         pend::{self, Initial, PendSpace, Revoker},
+        table::{TableBranch, TableId, TableStore},
     },
     entry::boot::{Boot, Retirement},
     metal::{
@@ -14,7 +15,7 @@ use limen_server::{
                 Allocation, AllocationConstruction, AllocationId, Allowance, Balance, Config,
                 LookupObservation, MappedStorage, RamPurpose, Request, Search,
             },
-            mmu::treaty::{TableBranch, TableFormat, TableId, TableStore},
+            mmu::treaty::TableFormat,
         },
         sync::treaty::TurnMode::Fast,
     },

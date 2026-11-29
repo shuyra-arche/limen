@@ -17,9 +17,11 @@ pub use retirement::{MappingRetired, MappingRetirement};
 use span::SpanIndex;
 pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 
+use super::table::{LocalRoot, TableError, TableId, TableProgress, TableStore};
+
 use crate::metal::{
     identity::treaty::Generation,
-    memory::mmu::treaty::{Context, LocalRoot, TableError, TableId, TableProgress, TableStore},
+    memory::mmu::treaty::Context,
     sync::treaty::{TurnAcquireError, TurnLock, TurnMode},
 };
 

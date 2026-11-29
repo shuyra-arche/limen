@@ -10,5 +10,6 @@ pub mod pend;
 pub mod room;
 #[cfg(any(limen_cooperative, test))]
 pub mod sign;
+pub mod table;
 #[cfg(limen_cooperative)]
 pub mod unit;

@@ -10,6 +10,7 @@ use limen_server::{
             self, LocalNest, MappingStorage, Nest, NestIssuer, NestReserve, Progress, SpanStorage,
         },
         pend::{self, Handle, Initial, PendSpace, RootSlot},
+        table::{LocalRoot, TableBranch, TableError, TableId, TableStore},
     },
     entry::boot::Boot,
     metal::{
@@ -25,10 +26,7 @@ use limen_server::{
                     format::Format,
                     installation::admit_context,
                 },
-                treaty::{
-                    LeafAccess, LocalRoot, Memory, TableBranch, TableError, TableFormat, TableId,
-                    TableStore,
-                },
+                treaty::{LeafAccess, Memory, TableFormat},
             },
         },
         sync::treaty::TurnMode::Fast,
@@ -249,7 +247,7 @@ impl Tree<'_> {
 #[inline(never)]
 fn check_leaf(active: &mut LocalRoot<'_, '_>, witness: u64, read_only: u64, writable: u64) {
     // Retain the actual live leaf slot, not a second private byte borrow.
-    use limen_server::metal::memory::mmu::treaty::{SwitchError, TranslationPhase};
+    use limen_server::{basis::table::TranslationPhase, metal::memory::mmu::treaty::SwitchError};
     let address = InternalAddress::new(ALIAS + PAGE);
     let target = PhysicalAddress::new(witness);
     let mut edit = active
@@ -270,7 +268,7 @@ fn check_leaf(active: &mut LocalRoot<'_, '_>, witness: u64, read_only: u64, writ
             LeafAccess::ReadOnly,
             Fast
         ),
-        Err(limen_server::metal::memory::mmu::treaty::TableError::Occupied)
+        Err(limen_server::basis::table::TableError::Occupied)
     ));
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
     unsafe { active.install_translation(&mut edit, Fast) }.unwrap();

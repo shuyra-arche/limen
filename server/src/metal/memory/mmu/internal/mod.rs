@@ -4,6 +4,7 @@ pub mod aarch64;
 pub mod riscv64;
 pub mod x86_64;
 
+pub(super) mod format;
 pub(super) mod installation;
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]

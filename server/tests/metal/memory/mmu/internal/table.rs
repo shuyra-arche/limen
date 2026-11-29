@@ -9,6 +9,7 @@ use limen_server::{
     basis::{
         cell::CellSlot,
         pend::{self, Initial, PendSpace, Revoker},
+        table::{TableError, TableStore},
     },
     entry::boot::Boot,
     metal::{
@@ -18,7 +19,7 @@ use limen_server::{
                 Allocation, AllocationConstruction, Allowance, Error, LookupObservation,
                 MappedStorage, RamPurpose, Request, Retired, ReturnReceipt, Search,
             },
-            mmu::treaty::{TableError, TableFormat, TableStore},
+            mmu::treaty::TableFormat,
         },
         sync::treaty::TurnMode::Fast,
     },

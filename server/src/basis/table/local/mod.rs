@@ -219,26 +219,17 @@ impl LocalRoot<'_, '_> {
         range: InternalRange,
         mode: TurnMode,
     ) -> Result<bool, TableError> {
-        use super::TableFormat;
-
         if self.installed().is_none() || self.has_pending_edit() {
             return Ok(false);
         }
         let first = range.start();
         let last = InternalAddress::new(range.end().get() - 1);
         let level = self.table.level;
-        let indices = match self.table.format {
-            TableFormat::Riscv64(format) if format.is_canonical_range(range) => {
-                (format.index(first, level), format.index(last, level))
-            }
-            TableFormat::Aarch64(format) if format.is_canonical_range(range) => {
-                (format.index(first, level), format.index(last, level))
-            }
-            TableFormat::X86_64(format) if format.is_canonical_range(range) => {
-                (format.index(first, level), format.index(last, level))
-            }
-            _ => return Ok(false),
-        };
+        let format = self.table.format;
+        if !format.is_canonical_range(range) {
+            return Ok(false);
+        }
+        let indices = (format.index(first, level), format.index(last, level));
         let (Some(start), Some(end)) = indices else {
             return Ok(false);
         };

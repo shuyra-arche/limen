@@ -18,6 +18,7 @@ use limen_server::{
         },
         nest::{self, LocalNest, MappingId, MappingPhase, MappingProgress},
         pend::{self, Initial as InitialPend, PendSpace, RootHolding, RootSlot},
+        table::{TableError, TableId, TableProgress, TableStore},
     },
     metal::{
         memory::{
@@ -26,7 +27,6 @@ use limen_server::{
                 AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
                 RamPurpose, Request, Search,
             },
-            mmu::treaty::{TableError, TableId, TableProgress, TableStore},
         },
         sync::treaty::TurnMode::Fast,
     },

@@ -6,11 +6,12 @@ use core::{
 };
 
 use limen_server::{
+    basis::table::{TableError, TableProgress},
     entry::boot::{Boot, Retirement},
     metal::{
         memory::mmu::{
             internal::x86_64::{context::Controls, installation::admit_root},
-            treaty::{LeafAccess, Memory, TableError, TableFormat, TableProgress},
+            treaty::{LeafAccess, Memory, TableFormat},
         },
         sync::treaty::TurnMode::Fast,
     },
@@ -129,7 +130,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(value, WITNESS.0[0]);
 
     // Retain the actual live leaf slot, not a second private byte borrow.
-    use limen_server::metal::memory::mmu::treaty::{SwitchError, TranslationPhase};
+    use limen_server::{basis::table::TranslationPhase, metal::memory::mmu::treaty::SwitchError};
     let address = InternalAddress::new(alias + PAGE);
     let target = PhysicalAddress::new(witness);
     let mut edit = active
@@ -150,7 +151,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             LeafAccess::ReadOnly,
             Fast
         ),
-        Err(limen_server::metal::memory::mmu::treaty::TableError::Occupied)
+        Err(limen_server::basis::table::TableError::Occupied)
     ));
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
     unsafe { active.install_translation(&mut edit, Fast) }.unwrap();

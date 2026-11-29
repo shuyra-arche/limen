@@ -3,5 +3,4 @@
 pub mod external;
 pub mod internal;
 mod sv;
-mod table;
 pub mod treaty;

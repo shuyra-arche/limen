@@ -183,7 +183,7 @@ impl LocalContext<'_> {
 
     /// Observe one original PML4 entry through its retained identity view.
     /// The caller holds the real original subtree and its stable structure.
-    pub(in crate::metal::memory::mmu) unsafe fn original_branch(
+    pub(crate) unsafe fn original_branch(
         &self,
         original: core::ptr::NonNull<u64>,
         index: usize,
