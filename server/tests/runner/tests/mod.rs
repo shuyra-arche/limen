@@ -1,5 +1,5 @@
 use kernel_verification::{platform, utilities};
-use platform::{Acceleration, Declaration, Platform, Purpose};
+use platform::{Declaration, Platform, Purpose};
 
 fn declaration(platform: Platform) -> Declaration {
     Declaration::new(platform, Purpose::Test)
@@ -46,7 +46,6 @@ fn platform_record_is_bounded_and_rejects_unsupported_combinations() {
         sstc: Setting::Off,
         iommu: Iommu::None,
         serial: Serial::Default,
-        acceleration: Acceleration::Tcg,
         devices: [None; 4],
     };
     let bytes = declaration(original).encode();
@@ -57,7 +56,7 @@ fn platform_record_is_bounded_and_rejects_unsupported_combinations() {
     assert!(Declaration::decode(&bytes[..15]).is_none());
     for (index, value) in [
         (0, 0),
-        (8, 3),
+        (8, 2),
         (9, 0),
         (10, 0),
         (11, 0),
@@ -66,8 +65,7 @@ fn platform_record_is_bounded_and_rejects_unsupported_combinations() {
         (15, 5),
         (16, 3),
         (17, 0),
-        (18, 2),
-        (19, 1),
+        (18, 1),
         (20, 2),
     ] {
         let mut invalid = bytes;
@@ -128,7 +126,6 @@ fn platform_device_topology_is_composed_without_test_identity() {
         sstc: Setting::Default,
         iommu: Iommu::Riscv,
         serial: Serial::Default,
-        acceleration: Acceleration::Tcg,
         devices: [None; 4],
     }
     .device(device(6))
@@ -211,7 +208,6 @@ fn strict_nx_firmware_is_selected_by_the_guest() {
         sstc: Setting::Default,
         iommu: Iommu::None,
         serial: Serial::Default,
-        acceleration: Acceleration::Tcg,
         devices: [None; 4],
     };
     assert_eq!(
@@ -233,55 +229,4 @@ fn strict_nx_firmware_is_selected_by_the_guest() {
     let machine = Machine::admit(Architecture::X86_64, BinaryFormat::Pe, x86).unwrap();
     assert_eq!(machine.board, "q35,smm=on");
     assert!(Machine::admit(Architecture::Aarch64, BinaryFormat::Pe, x86).is_err());
-}
-
-#[test]
-fn accelerated_x86_profile_never_falls_back_to_emulation() {
-    use object::{Architecture, BinaryFormat};
-    use platform::{Board, Firmware, Interrupt, Iommu, Machine, Serial, Setting};
-
-    let original = Platform {
-        board: Board::Q35,
-        firmware: Firmware::Ovmf,
-        interrupt: Interrupt::Apic,
-        processors: 4,
-        aclint: false,
-        sstc: Setting::Default,
-        iommu: Iommu::None,
-        serial: Serial::Default,
-        acceleration: Acceleration::Kvm,
-        devices: [None; 4],
-    };
-    assert_eq!(
-        Declaration::decode(&declaration(original).encode()),
-        Some(declaration(original))
-    );
-    let accelerated = Machine::admit(Architecture::X86_64, BinaryFormat::Pe, original).unwrap();
-    assert_eq!(accelerated.accelerator, "kvm");
-    assert_eq!(
-        accelerated.cpu,
-        Some("host,migratable=off,x2apic=off,xsave=off,vmware-cpuid-freq=on")
-    );
-    assert_eq!(accelerated.board, "q35,kernel-irqchip=on");
-    let ordinary = Platform {
-        acceleration: Acceleration::Tcg,
-        ..original
-    };
-    let emulated = Machine::admit(Architecture::X86_64, BinaryFormat::Pe, ordinary).unwrap();
-    assert_eq!(emulated.accelerator, "tcg");
-    assert_eq!(emulated.cpu, None);
-    let arm = Platform {
-        board: Board::Virt,
-        firmware: Firmware::Aavmf,
-        interrupt: Interrupt::GicV3,
-        ..original
-    };
-    assert!(Machine::admit(Architecture::Aarch64, BinaryFormat::Pe, arm).is_err());
-    let riscv = Platform {
-        board: Board::Virt,
-        firmware: Firmware::OpenSbi,
-        interrupt: Interrupt::Plic,
-        ..original
-    };
-    assert!(Machine::admit(Architecture::Riscv64, BinaryFormat::Elf, riscv).is_err());
 }

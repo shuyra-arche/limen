@@ -6,8 +6,8 @@ use std::{fs, path::Path};
 #[path = "../target/support/platform.rs"]
 mod declaration;
 pub use declaration::{
-    Acceleration, Board, Declaration, Device, DmaMask, Firmware, Interrupt, Iommu, Platform,
-    Purpose, Serial, Setting,
+    Board, Declaration, Device, DmaMask, Firmware, Interrupt, Iommu, Platform, Purpose, Serial,
+    Setting,
 };
 
 #[derive(Debug)]
@@ -16,7 +16,6 @@ pub struct Machine {
     pub platform: Platform,
     pub board: String,
     pub cpu: Option<&'static str>,
-    pub accelerator: &'static str,
     pub devices: Vec<String>,
     pub secondary_serial: bool,
 }
@@ -90,18 +89,6 @@ impl Machine {
                 return Err(format!("unsupported image/platform combination: {platform:?}").into());
             }
         };
-        let (accelerator, cpu) = match (architecture, platform.acceleration) {
-            ("riscv64", Acceleration::Tcg) => ("tcg,thread=multi", cpu),
-            (_, Acceleration::Tcg) => ("tcg", cpu),
-            ("x86_64", Acceleration::Kvm) => {
-                board.push_str(",kernel-irqchip=on");
-                (
-                    "kvm",
-                    Some("host,migratable=off,x2apic=off,xsave=off,vmware-cpuid-freq=on"),
-                )
-            }
-            _ => return Err("unsupported acceleration for this machine".into()),
-        };
         let mut devices = Vec::new();
         match (architecture, platform.iommu) {
             (_, Iommu::None) => {}
@@ -159,7 +146,6 @@ impl Machine {
             platform,
             board,
             cpu,
-            accelerator,
             devices,
             secondary_serial,
         })
