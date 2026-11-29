@@ -31,7 +31,11 @@ fn rejects_extensions_disabled_walks_and_unsupported_widths() {
             .is_none()
         );
     }
-    assert!(active.format(Root::Upper, Aarch64Mmu::describe(4)).is_none());
+    assert!(
+        active
+            .format(Root::Upper, Aarch64Mmu::describe(4))
+            .is_none()
+    );
     assert!(
         active
             .format(Root::Upper, Aarch64Mmu::describe((15 << 28) | 5))
@@ -46,7 +50,9 @@ fn rejects_extensions_disabled_walks_and_unsupported_widths() {
 
 #[test]
 fn distinct_upper_root_and_exact_descriptor_rights() {
-    let format = controls().format(Root::Upper, Aarch64Mmu::describe(5)).unwrap();
+    let format = controls()
+        .format(Root::Upper, Aarch64Mmu::describe(5))
+        .unwrap();
     let zero = PhysicalAddress::new(0);
     assert_eq!(
         format.index(InternalAddress::new(0xffff_0000_0000_0000), 3),
@@ -76,8 +82,12 @@ fn range_rejects_a_canonical_hole_between_endpoints() {
     let range = |first, end| {
         InternalRange::new(InternalAddress::new(first), InternalAddress::new(end)).unwrap()
     };
-    let lower = controls().format(Root::Lower, Aarch64Mmu::describe(5)).unwrap();
-    let upper = controls().format(Root::Upper, Aarch64Mmu::describe(5)).unwrap();
+    let lower = controls()
+        .format(Root::Lower, Aarch64Mmu::describe(5))
+        .unwrap();
+    let upper = controls()
+        .format(Root::Upper, Aarch64Mmu::describe(5))
+        .unwrap();
     let high = 0xffff_0000_0000_0000;
     assert!(lower.is_canonical_range(range(0, 1 << 48)));
     assert!(upper.is_canonical_range(range(high, high + 1)));
