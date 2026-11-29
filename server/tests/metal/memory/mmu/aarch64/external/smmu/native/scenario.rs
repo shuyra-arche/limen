@@ -6,9 +6,7 @@ use kernel::metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingR
 use kernel::metal::{
     memory::{
         access::treaty::device::DeviceWindow,
-        mmu::external::smmu::{
-            self, Controller, DeviceOrder, Effect, Refresh, queue::Ring,
-        },
+        mmu::external::smmu::{self, Controller, DeviceOrder, Effect, Refresh, queue::Ring},
     },
     platform::description::treaty::devicetree::DeviceTree,
 };
