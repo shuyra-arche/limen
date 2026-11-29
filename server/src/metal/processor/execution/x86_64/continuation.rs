@@ -53,10 +53,7 @@ impl Saved {
 
     /// Jump directly from the ordinary switch to a call-free native frame
     /// restore. No call frame is written below an asynchronously saved RSP.
-    fn frame_entry(
-        stack: usize,
-        entry: extern "win64" fn(*const ()) -> !,
-    ) -> Self {
+    fn frame_entry(stack: usize, entry: extern "win64" fn(*const ()) -> !) -> Self {
         Self {
             resume: (entry as *const ()).addr(),
             stack,
@@ -97,7 +94,10 @@ unsafe extern "win64" fn first() -> ! {
     )
 }
 
-pub(super) extern "win64" fn launch(argument: *const (), entry: extern "C" fn(*const ()) -> !) -> ! {
+pub(super) extern "win64" fn launch(
+    argument: *const (),
+    entry: extern "C" fn(*const ()) -> !,
+) -> ! {
     entry(argument)
 }
 

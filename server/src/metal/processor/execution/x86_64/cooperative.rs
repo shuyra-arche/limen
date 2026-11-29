@@ -2,7 +2,10 @@
 
 use core::{arch::naked_asm, mem::offset_of};
 
-use super::{continuation::{Saved, launch}, profile::Observation};
+use super::{
+    continuation::{Saved, launch},
+    profile::Observation,
+};
 
 // The base save shape does not own AVX or other extended components.
 #[cfg(target_feature = "avx")]

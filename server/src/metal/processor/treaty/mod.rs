@@ -19,8 +19,8 @@ mod execution;
 pub use execution::Dispatchers;
 #[cfg(limen_cooperative)]
 pub(crate) use execution::{
-    Continuation, Dispatcher, LeaveReceipt, LocalExecution, DispatchError, cooperative_ready, current,
-    current_in_interrupt, start_dispatcher, stop_ready,
+    Continuation, DispatchError, Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready,
+    current, current_in_interrupt, start_dispatcher, stop_ready,
 };
 
 /// Hardware identity of a logical processor in its original scope.

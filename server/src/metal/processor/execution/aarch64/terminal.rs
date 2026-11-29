@@ -1,5 +1,5 @@
-use crate::metal::processor::execution::terminal::trap as diagnostic;
 use crate::metal::processor::description::aarch64::status;
+use crate::metal::processor::execution::terminal::trap as diagnostic;
 use core::arch::{asm, naked_asm};
 
 #[unsafe(naked)]

@@ -4,9 +4,9 @@ mod capture;
 pub(crate) use capture::{Capture, Handler};
 pub use capture::{Entry, Interrupt};
 
+pub use super::backend::runtime::RuntimeTrap;
 #[cfg(target_arch = "riscv64")]
 pub use super::backend::runtime::Sources;
-pub use super::backend::runtime::RuntimeTrap;
 pub(in crate::metal::processor) use super::backend::runtime::request_return;
 
 use crate::metal::processor::treaty::ProcessorId;

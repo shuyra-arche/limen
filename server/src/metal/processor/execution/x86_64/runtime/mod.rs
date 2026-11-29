@@ -289,4 +289,3 @@ unsafe extern "sysv64" fn vector() -> ! {
         enter_frame = sym enter_frame,
     );
 }
-

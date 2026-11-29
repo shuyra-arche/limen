@@ -23,9 +23,12 @@ use crate::metal::{
 
 use super::{
     continuation::{Frame, enter_frame},
-    profile, terminal::trap as terminal,
+    profile,
+    terminal::trap as terminal,
 };
-use crate::metal::processor::execution::runtime::{Capture, Entry, InstallError, Interrupt, Return};
+use crate::metal::processor::execution::runtime::{
+    Capture, Entry, InstallError, Interrupt, Return,
+};
 
 const STACK_BYTES: usize = 16 * 1024;
 const INTERRUPT: usize = 1 << (usize::BITS - 1);
@@ -278,4 +281,3 @@ unsafe extern "C" fn vector() -> ! {
         terminal = sym terminal,
     );
 }
-

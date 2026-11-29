@@ -287,4 +287,3 @@ unsafe extern "C" fn capture() -> ! {
         terminal = sym terminal::accept,
     );
 }
-

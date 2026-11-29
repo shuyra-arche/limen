@@ -62,9 +62,7 @@ const _: () = assert!(size_of::<Frame>().is_multiple_of(16));
 impl Frame {
     pub(in crate::metal::processor::execution) fn valid_for(&self, span: &Range<usize>) -> bool {
         let status = Status::from_bits(self.status);
-        span.contains(&self.pc)
-            && status.previous_supervisor()
-            && profile::integer(status)
+        span.contains(&self.pc) && status.previous_supervisor() && profile::integer(status)
     }
 
     pub(in crate::metal::processor::execution) fn return_to(&mut self, saved: &Saved) {

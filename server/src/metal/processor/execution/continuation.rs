@@ -16,7 +16,10 @@ pub(in crate::metal::processor::execution) struct Suspension {
 }
 
 impl Suspension {
-    pub(in crate::metal::processor::execution) fn new(processor: ProcessorId, frame: Frame) -> Self {
+    pub(in crate::metal::processor::execution) fn new(
+        processor: ProcessorId,
+        frame: Frame,
+    ) -> Self {
         Self { processor, frame }
     }
 

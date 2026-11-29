@@ -17,7 +17,10 @@ pub struct Interrupt<'frame> {
 }
 
 impl<'frame> Interrupt<'frame> {
-    pub(in crate::metal::processor::execution) fn new(processor: ProcessorId, native: Native<'frame>) -> Self {
+    pub(in crate::metal::processor::execution) fn new(
+        processor: ProcessorId,
+        native: Native<'frame>,
+    ) -> Self {
         Self {
             processor,
             _native: native,

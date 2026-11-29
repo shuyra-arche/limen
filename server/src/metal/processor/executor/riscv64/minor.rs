@@ -1,6 +1,6 @@
 use crate::metal::platform::firmware::treaty::sbi::HartService;
 use crate::metal::processor::{
-    execution::terminal::{riscv64::trap, trap as diagnostic},
+    execution::{riscv64::terminal::trap, terminal::trap as diagnostic},
     executor::{
         riscv64::entry::establish_supervisor,
         startup::minor::{self as launch, Minor, StartError},

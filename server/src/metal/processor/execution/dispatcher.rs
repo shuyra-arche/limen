@@ -227,7 +227,11 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     ///
     /// # Safety
     /// The caller owns the inactive context and the current local dispatcher.
-    pub(crate) unsafe fn permits_recovery(&self, context: &Continuation, span: &Range<usize>) -> bool {
+    pub(crate) unsafe fn permits_recovery(
+        &self,
+        context: &Continuation,
+        span: &Range<usize>,
+    ) -> bool {
         if span.is_empty()
             || !matches!(self.record.state.get(), State::Idle)
             || !matches!(self.record.stop.get(), Stop::Closed)

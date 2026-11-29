@@ -129,6 +129,6 @@ unsafe extern "sysv64" fn capture(frame: *const Frame) -> ! {
 
 /// Park this processor when the supplied platform reset is absent or returns.
 #[unsafe(naked)]
-pub(super) extern "sysv64" fn park() -> ! {
+pub(in crate::metal::processor::execution) extern "sysv64" fn park() -> ! {
     naked_asm!("cli", "2: hlt", "jmp 2b");
 }
