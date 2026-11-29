@@ -11,7 +11,10 @@ use crate::metal::processor::{
     treaty::execution::{NativeFrame, NativeSwitch},
 };
 
-use super::cooperative;
+use super::{
+    cooperative,
+    profile::{AVX_XCR0, AVX_XSAVE_BYTES},
+};
 
 pub(super) const FXSAVE_BYTES: usize = 512;
 const DISPATCHER_FLAGS: usize = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 16);
@@ -82,14 +85,14 @@ impl Saved {
     fn return_address(
         &self,
         registers: &mut [usize; 15],
-        floating: &mut [u8; 512],
+        floating: &mut [u8],
         stack: &mut usize,
     ) -> usize {
         *registers = [0; 15];
         for (slot, value) in [11, 10, 8, 9, 3, 2, 1, 0].into_iter().zip(self.preserved) {
             registers[slot] = value;
         }
-        *floating = self.floating;
+        floating.copy_from_slice(&self.floating);
         *stack = self.stack;
         self.resume
     }
@@ -120,23 +123,26 @@ pub(super) extern "win64" fn launch(
     entry(argument)
 }
 
-// The original aligned FXSAVE image, pushed integer slots and five machine
-// words share the same layout in the IRQ stack and retained suspension.
-#[repr(C, align(16))]
+// A standard XSAVE area requires 64-byte alignment. The legacy profile
+// uses its first 512 bytes. The rest supports exactly YMM_Hi128 and the
+// standard header; no other xstate component has space or access here.
+#[repr(C, align(64))]
 #[derive(Clone, Copy)]
 pub(in crate::metal::processor::execution) struct Frame {
-    pub(super) floating: [u8; FXSAVE_BYTES],
+    pub(super) floating: [u8; AVX_XSAVE_BYTES],
     pub(super) registers: [usize; 15],
     pub(super) rip: usize,
     pub(super) cs: usize,
     pub(super) flags: usize,
     pub(super) rsp: usize,
     pub(super) ss: usize,
+    pub(super) wide: usize,
 }
 
 const _: () = {
-    assert!(offset_of!(Frame, registers) == FXSAVE_BYTES);
-    assert!(size_of::<Frame>() == FXSAVE_BYTES + 20 * size_of::<usize>());
+    assert!(offset_of!(Frame, registers) == AVX_XSAVE_BYTES);
+    assert!(offset_of!(Frame, wide) == AVX_XSAVE_BYTES + 20 * size_of::<usize>());
+    assert!(size_of::<Frame>().is_multiple_of(64));
 };
 
 unsafe impl NativeFrame for Frame {
@@ -153,7 +159,17 @@ unsafe impl NativeFrame for Frame {
     }
 
     unsafe fn return_to(&mut self, saved: &Self::Saved) {
-        self.rip = saved.return_address(&mut self.registers, &mut self.floating, &mut self.rsp);
+        self.rip = saved.return_address(
+            &mut self.registers,
+            &mut self.floating[..FXSAVE_BYTES],
+            &mut self.rsp,
+        );
+        if self.wide != 0 {
+            self.floating[FXSAVE_BYTES..].fill(0);
+            // The dispatcher came through the ordinary ABI. Its base
+            // FXSAVE is valid and all upper vector lanes start anew.
+            self.floating[FXSAVE_BYTES] = 0b11;
+        }
         self.flags &= !DISPATCHER_FLAGS;
     }
 
@@ -169,8 +185,14 @@ unsafe impl NativeFrame for Frame {
 pub(super) extern "win64" fn enter_frame(_frame: *const ()) -> ! {
     naked_asm!(
         "mov rsp, rcx",
-        "fxrstor64 [rsp]",
-        "add rsp, {fxsave}",
+        "cmp qword ptr [rsp + {wide}], 0",
+        "je 2f",
+        "mov eax, {avx_xcr0}",
+        "xor edx, edx",
+        "xrstor64 [rsp]",
+        "jmp 3f",
+        "2: fxrstor64 [rsp]",
+        "3: add rsp, {xstate}",
         "pop r15",
         "pop r14",
         "pop r13",
@@ -187,6 +209,8 @@ pub(super) extern "win64" fn enter_frame(_frame: *const ()) -> ! {
         "pop rcx",
         "pop rax",
         "iretq",
-        fxsave = const FXSAVE_BYTES,
+        xstate = const AVX_XSAVE_BYTES,
+        wide = const offset_of!(Frame, wide),
+        avx_xcr0 = const AVX_XCR0,
     );
 }

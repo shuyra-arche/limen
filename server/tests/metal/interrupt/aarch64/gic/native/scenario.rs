@@ -503,6 +503,7 @@ fn check_virtual_timer(
     domain: GicV3<'_>,
     major: usize,
     mut frame: Frame<'static>,
+    scalable: bool,
 ) -> Frame<'static> {
     let counter = GenericCounter::describe(tree)
         .unwrap()
@@ -524,8 +525,16 @@ fn check_virtual_timer(
             let mut bound = LocalTimer::bind(timer, &mut receiver)
                 .unwrap_or_else(|(_, _, reason)| panic!("original timer route: {reason:?}"));
             timer_consumer::arm(clock, &mut bound, delay);
-            super::timer::install();
-            super::timer::receive(&mut bound, time_count() + clock.frequency().get() * 3);
+            let until = time_count() + clock.frequency().get() * 3;
+            if scalable {
+                super::sve::install();
+                super::timer::capture(&mut bound, Some(super::sve::after), |returned| {
+                    super::sve::wait(returned, until)
+                });
+            } else {
+                super::timer::install();
+                super::timer::receive(&mut bound, until);
+            }
             assert!(bound.confirmed_deadline().unwrap().is_none());
             assert!(bound.pending_effect().unwrap().is_none());
             drop(bound);
@@ -587,7 +596,7 @@ fn check_virtual_timer(
     panic!("virtual timer PPI could not retire");
 }
 
-pub(super) fn check(tree: &DeviceTree<'_>, controller: GicV3<'_>, major: usize) {
+pub(super) fn check(tree: &DeviceTree<'_>, controller: GicV3<'_>, major: usize, scalable: bool) {
     let device = tree
         .find_path(b"/pl011@9000000")
         .unwrap()
@@ -761,7 +770,7 @@ pub(super) fn check(tree: &DeviceTree<'_>, controller: GicV3<'_>, major: usize) 
             .release()
             .unwrap_or_else(|_| panic!("original GIC reception remains live"));
     }
-    local_frame = check_virtual_timer(tree, controller, major, local_frame);
+    local_frame = check_virtual_timer(tree, controller, major, local_frame, scalable);
     local_frame = check_signal(local_frame);
     assert!(local_frame.awake());
     let remote = unsafe { CpuInterface::admit(local_frame) }

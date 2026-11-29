@@ -4,7 +4,7 @@ use core::{arch::naked_asm, mem::offset_of};
 
 use crate::metal::processor::executor::aarch64::entry::masked_stack;
 
-use super::{continuation::Saved, profile};
+use super::{continuation::Saved, profile, sve::clear_predicates};
 
 #[cfg(any(target_feature = "sve", target_feature = "sme"))]
 compile_error!("cooperative AArch64 requires the base FP/SIMD execution profile");
@@ -40,6 +40,12 @@ pub(super) unsafe extern "C" fn switch(
         "stp q10, q11, [x0, #{vectors} + 32]",
         "stp q12, q13, [x0, #{vectors} + 64]",
         "stp q14, q15, [x0, #{vectors} + 96]",
+        // Ordinary AAPCS64 code does not use the SVE vector PCS. P and
+        // FFR are volatile at this boundary and begin isolated.
+        "mrs x9, CPACR_EL1",
+        "tbz x9, #16, 2f",
+        "bl {clear_predicates}",
+        "2:",
         "ldr x30, [x1, #{resume}]",
         "ldr x9, [x1, #{stack}]",
         "mov sp, x9",
@@ -65,6 +71,7 @@ pub(super) unsafe extern "C" fn switch(
         fpcr = const offset_of!(Saved, fpcr),
         fpsr = const offset_of!(Saved, fpsr),
         vectors = const offset_of!(Saved, vectors),
+        clear_predicates = sym clear_predicates,
     )
 }
 

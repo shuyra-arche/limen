@@ -73,10 +73,14 @@ impl Material {
         });
         let body: Body = if seed == 3 {
             floating = unsafe {
-                floating.with_first_use((&raw const limen_test_first_float).addr()).unwrap()
+                floating
+                    .with_first_use((&raw const limen_test_first_float).addr())
+                    .unwrap()
             };
             vector = vector.map(|image| unsafe {
-                image.with_first_use((&raw const limen_test_first_vector).addr()).unwrap()
+                image
+                    .with_first_use((&raw const limen_test_first_vector).addr())
+                    .unwrap()
             });
             lazy
         } else if vector.is_some() {
@@ -258,10 +262,9 @@ fn schedule(
     assert_eq!(execution.reap(first), Ok(End::Returned { value: 1 }));
     assert_eq!(execution.enter(), Ok(None));
 
-    let lazy = unsafe {
-        execution.create_segment(work, (&*(&raw const LAZY.supply)).assume_init_ref())
-    }
-    .unwrap();
+    let lazy =
+        unsafe { execution.create_segment(work, (&*(&raw const LAZY.supply)).assume_init_ref()) }
+            .unwrap();
     execution.submit(lazy).unwrap();
     STOP.store(true, Ordering::Relaxed);
     let range = lazy_span();
@@ -315,7 +318,10 @@ fn schedule(
         .unwrap();
     timer.arm_at(target).unwrap();
     let discarded = reception::capture(&mut timer, Some(after), |_| unsafe {
-        execution.enter_discardable_segment(span.clone()).unwrap().unwrap()
+        execution
+            .enter_discardable_segment(span.clone())
+            .unwrap()
+            .unwrap()
     });
     assert_eq!(discarded.unit(), discard);
     assert_eq!(OBSERVED.load(Ordering::Acquire), 4);
@@ -323,7 +329,10 @@ fn schedule(
     extensions_off();
     execution.vacate(discarded).unwrap();
     assert_eq!(execution.lifecycle(discard), Ok(Lifecycle::Ending));
-    assert_eq!(unsafe { execution.create_segment(work, supply) }, Err(Error::Busy));
+    assert_eq!(
+        unsafe { execution.create_segment(work, supply) },
+        Err(Error::Busy)
+    );
     execution.finish_end(discard).unwrap();
     assert_eq!(execution.reap(discard), Ok(End::Cancelled));
     setup::clear_inherited(setup::counter(), &mut timer);

@@ -7,7 +7,10 @@ use crate::metal::processor::{
     treaty::execution::{NativeFrame, NativeSwitch},
 };
 
-use super::cooperative;
+use super::{
+    cooperative,
+    sve::{PREDICATES, restore_predicates},
+};
 
 const MASKED: usize = 0b1111 << 6;
 
@@ -96,11 +99,13 @@ pub(in crate::metal::processor::execution) struct Frame {
     pub(super) fpcr: u64,
     pub(super) fpsr: u64,
     pub(super) simd: [u128; 32],
+    pub(super) predicates: [u16; PREDICATES],
+    pub(super) scalable: u16,
 }
 
 const _: () = {
     assert!(size_of::<Saved>() == 256);
-    assert!(size_of::<Frame>() == 800);
+    assert!(size_of::<Frame>() == 848);
 };
 
 unsafe impl NativeFrame for Frame {
@@ -122,6 +127,7 @@ unsafe impl NativeFrame for Frame {
             &mut self.fpsr,
         );
         self.state |= MASKED;
+        self.predicates.fill(0);
     }
 
     unsafe fn resume(&self, outgoing: *mut Self::Saved) {
@@ -158,6 +164,11 @@ pub(super) extern "C" fn enter_frame(_frame: *const ()) -> ! {
         "ldp q26, q27, [x0, #{simd} + 416]",
         "ldp q28, q29, [x0, #{simd} + 448]",
         "ldp q30, q31, [x0, #{simd} + 480]",
+        "ldrh w1, [x0, #{scalable}]",
+        "cbz w1, 2f",
+        "add x1, x0, #{predicates}",
+        "bl {restore_predicates}",
+        "2:",
         "ldr x1, [x0, #{stack}]",
         "mov sp, x1",
         "ldp x2, x3, [x0, #16]",
@@ -182,5 +193,8 @@ pub(super) extern "C" fn enter_frame(_frame: *const ()) -> ! {
         stack = const offset_of!(Frame, stack),
         fpcr = const offset_of!(Frame, fpcr),
         simd = const offset_of!(Frame, simd),
+        predicates = const offset_of!(Frame, predicates),
+        scalable = const offset_of!(Frame, scalable),
+        restore_predicates = sym restore_predicates,
     );
 }

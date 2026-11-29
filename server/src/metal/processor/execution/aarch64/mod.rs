@@ -9,4 +9,6 @@ pub(super) mod profile;
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 pub(super) mod runtime;
 #[cfg(all(limen_target, target_arch = "aarch64"))]
+mod sve;
+#[cfg(all(limen_target, target_arch = "aarch64"))]
 pub(in crate::metal) mod terminal;

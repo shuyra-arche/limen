@@ -277,13 +277,23 @@ initial values preserves Initial and rebuilds them on return. Dirty state
 uses the original reserved material; this optimization reduces private
 image accesses while retaining the capacity required for a future write.
 
-AArch64 uses the base FP/SIMD save shape with SVE and SME access closed.
-x86_64 uses the base FXSAVE shape. Cooperative entry and IRQ admission
-require CET disabled, the exact base XCR0 set when OSXSAVE is active, and
-an empty IA32_XSS set when the processor supports XSAVES.
-Builds that enable RV64 vector, AArch64 SVE/SME, or x86_64 AVX code
-generation are rejected. RV64 vector instructions are supplied by the
-resident segment's qualified assembly.
+AArch64 uses base FP/SIMD for the ordinary ABI. The asynchronous profile
+also admits non-streaming SVE with actual VL=128 and SME unavailable.
+The existing Q image covers the full overlapping Z registers at this VL.
+The complete IRQ Frame adds 48 bytes for predicates, FFR and the shape.
+It clears the live predicate state before the handler and restores it
+with the original native return.
+
+x86_64 uses FXSAVE for its ordinary ABI. Asynchronous capture additionally
+admits the standard 832-byte XSAVE image for exactly x87, SSE and AVX when
+CPUID confirms the YMM high-lane location and current image size.
+Both profiles require CET disabled and an empty IA32_XSS set when the
+processor supports XSAVES. The 64-byte-aligned IRQ Frame accommodates this
+exact standard image. The handler enters with initialized xstate and the
+original hardware IRQ return restores the saved image.
+
+Ordinary builds reject RV64 vector, AArch64 SVE/SME, and x86_64 AVX code
+generation. Qualified assembly owns the additional instructions.
 
 The fixed-local Fund can admit a resident segment using its exact native IRQ
 range. Its certified stop bounds include the masked Unit entry and exit, any
@@ -307,7 +317,8 @@ segment across a cooperative Pause. It closes the original resident
 Window before leaving and restores from the Unit's exclusive image on
 the admitted destination. This profile uses a masked native body and
 preserves the new Hart's local registers. Asynchronous and vector
-migration and wider AArch64 and x86_64 save shapes remain unadmitted.
+migration, Arm SME or larger VL, and XSAVE components beyond AVX require
+their own native admission.
 
 ## Cancellation
 

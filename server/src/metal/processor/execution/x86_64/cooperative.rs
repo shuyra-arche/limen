@@ -4,10 +4,11 @@ use core::{arch::naked_asm, mem::offset_of};
 
 use super::{
     continuation::{Saved, launch},
-    profile::Observation,
+    profile::{AVX_XCR0, Observation},
 };
 
-// The base save shape does not own AVX or other extended components.
+// Ordinary compiler-generated code uses the base ABI. AVX is admitted only
+// for trusted asynchronous native spans with the complete xstate Frame.
 #[cfg(target_feature = "avx")]
 compile_error!("cooperative x86_64 requires the base x87/SSE execution profile");
 
@@ -38,6 +39,17 @@ pub(super) unsafe extern "win64" fn switch(
         "mov [rcx + {preserved} + 48], r14",
         "mov [rcx + {preserved} + 56], r15",
         "fxsave64 [rcx + {floating}]",
+        "mov r11, rdx",
+        "mov rax, cr4",
+        "bt rax, 18",
+        "jnc 2f",
+        "xor ecx, ecx",
+        "xgetbv",
+        "cmp eax, {avx_xcr0}",
+        "jne 2f",
+        // Under the base x64 call ABI every upper lane is volatile.
+        "vzeroupper",
+        "2: mov rdx, r11",
         "fxrstor64 [rdx + {floating}]",
         "mov rbx, [rdx + {preserved} + 0]",
         "mov rbp, [rdx + {preserved} + 8]",
@@ -56,6 +68,7 @@ pub(super) unsafe extern "win64" fn switch(
         stack = const offset_of!(Saved, stack),
         preserved = const offset_of!(Saved, preserved),
         floating = const offset_of!(Saved, floating),
+        avx_xcr0 = const AVX_XCR0,
     )
 }
 

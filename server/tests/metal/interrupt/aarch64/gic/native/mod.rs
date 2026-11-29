@@ -12,9 +12,10 @@ mod clock;
 
 mod occupied;
 mod scenario;
+mod sve;
 mod timer;
 
-pub fn check(mut boot: boot::Boot<'_>) {
+pub fn check(mut boot: boot::Boot<'_>, scalable: bool) {
     fixture::check_handoff(&boot, None);
     occupied::admit(&mut boot);
     let tree = boot.device_tree_description().unwrap();
@@ -34,5 +35,5 @@ pub fn check(mut boot: boot::Boot<'_>) {
     );
     clock::observe(local.clock());
     let controller = GicV3::read(&tree).unwrap().expect("GIC description");
-    scenario::check(&tree, controller, boot.processor());
+    scenario::check(&tree, controller, boot.processor(), scalable);
 }

@@ -53,13 +53,15 @@ pub enum Floating {
     Single = 1,
 }
 
-/// Explicit vector register width for an RV64 verification machine.
+/// Exact optional vector state offered by the verification CPU.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum Vector {
     Default = 0,
     V128 = 1,
     V256 = 2,
+    Avx = 3,
+    Sve128 = 4,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -318,6 +320,8 @@ impl Declaration {
                 0 => Vector::Default,
                 1 => Vector::V128,
                 2 => Vector::V256,
+                3 => Vector::Avx,
+                4 => Vector::Sve128,
                 _ => return None,
             },
             iommu: match bytes[15] {

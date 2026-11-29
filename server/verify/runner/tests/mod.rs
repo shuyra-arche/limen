@@ -67,7 +67,7 @@ fn platform_record_is_bounded_and_rejects_unsupported_combinations() {
         (15, 5),
         (16, 3),
         (17, 0),
-        (18, 3),
+        (18, 0xff),
         (19, 2),
         (20, 2),
     ] {

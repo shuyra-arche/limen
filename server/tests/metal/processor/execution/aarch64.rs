@@ -17,3 +17,17 @@ fn base_save_shape_requires_real_capabilities_and_strict_access_fields() {
         }
     }
 }
+
+#[test]
+fn scalable_save_shape_requires_sve_and_excludes_sme() {
+    let isa = Aarch64Isa::describe(1 << 32);
+    let access = Cpacr::from_bits((3 << 20) | (3 << 16));
+    assert!(sve_128_allowed(isa, access, 0));
+    assert!(!sve_128_allowed(Aarch64Isa::describe(0), access, 0));
+    assert!(!sve_128_allowed(isa, access, 1 << 24));
+    assert!(!sve_128_allowed(
+        isa,
+        Cpacr::from_bits(access.bits() | (1 << 24)),
+        0,
+    ));
+}

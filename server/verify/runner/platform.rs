@@ -72,6 +72,9 @@ impl Machine {
                     (Setting::On, Floating::Single, Vector::Default) => "rv64,sstc=true,d=false",
                     (Setting::Off, Floating::Single, Vector::Default) => "rv64,sstc=false,d=false",
                     (_, Floating::Single, _) => return Err("full V requires D".into()),
+                    (_, _, Vector::Avx | Vector::Sve128) => {
+                        return Err("unsupported vector profile for RV64".into());
+                    }
                 };
                 (
                     "riscv64",
@@ -87,13 +90,17 @@ impl Machine {
                 Interrupt::GicV3,
             ) if !platform.aclint
                 && platform.sstc == Setting::Default
-                && platform.vector == Vector::Default
+                && matches!(platform.vector, Vector::Default | Vector::Sve128)
                 && platform.floating == Floating::Default =>
             {
+                let cpu = match platform.vector {
+                    Vector::Sve128 => "max,sme=off,sve-max-vq=2",
+                    _ => "cortex-a57",
+                };
                 (
                     "aarch64",
                     "virt,gic-version=3,secure=off,virtualization=off,acpi=off".into(),
-                    Some("cortex-a57"),
+                    Some(cpu),
                 )
             }
             (
@@ -104,14 +111,15 @@ impl Machine {
                 Interrupt::Apic,
             ) if !platform.aclint
                 && platform.sstc == Setting::Default
-                && platform.vector == Vector::Default
+                && matches!(platform.vector, Vector::Default | Vector::Avx)
                 && platform.floating == Floating::Default =>
             {
                 let board = match platform.firmware {
                     Firmware::OvmfStrictNx => "q35,smm=on",
                     _ => "q35",
                 };
-                ("x86_64", board.into(), None)
+                let cpu = (platform.vector == Vector::Avx).then_some("max");
+                ("x86_64", board.into(), cpu)
             }
             _ => {
                 return Err(format!("unsupported image/platform combination: {platform:?}").into());

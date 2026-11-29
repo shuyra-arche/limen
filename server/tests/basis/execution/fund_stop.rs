@@ -27,8 +27,8 @@ use limen_server::{
             treaty::{StopFailure, StopSource},
         },
         platform::boot::treaty::write,
-        processor::treaty::{InstallError, Interrupt, RuntimeTrap, Sources},
         processor::treaty::extension::{Component, Floating, Image, Pause, Segment, Supply},
+        processor::treaty::{InstallError, Interrupt, RuntimeTrap, Sources},
     },
 };
 
@@ -681,12 +681,7 @@ fn timer_interrupt(_: &(), mut capture: Interrupt<'_>) {
 
 #[unsafe(naked)]
 unsafe extern "C" fn handler_work(_window: *mut (), _pause: Pause, _argument: usize) -> usize {
-    naked_asm!(
-        "fmv.x.d a0, f20",
-        "li t0, 99",
-        "fmv.d.x f20, t0",
-        "ret",
-    );
+    naked_asm!("fmv.x.d a0, f20", "li t0, 99", "fmv.d.x f20, t0", "ret",);
 }
 
 fn work(_: &mut Current) -> u64 {

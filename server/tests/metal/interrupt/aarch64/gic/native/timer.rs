@@ -12,7 +12,7 @@ use limen_server::{
             aarch64::internal::timer::LocalTimer,
             treaty::{StopTimer, TimerReceipt},
         },
-        processor::treaty::{Interrupt, RuntimeTrap},
+        processor::treaty::{InstallError, Interrupt, RuntimeTrap},
         sync::treaty::{TurnAcquireError, TurnLock},
     },
 };
@@ -41,7 +41,11 @@ static TIMER_ROUTE: Binding<LocalTimerRoute> = Binding::new(
 static VECTORS: RuntimeTrap = RuntimeTrap::new(TIMER_ROUTE.entry());
 
 pub fn install() {
-    unsafe { VECTORS.install() }.expect("permanent virtual timer entry");
+    try_install().expect("permanent virtual timer entry");
+}
+
+pub fn try_install() -> Result<(), InstallError> {
+    unsafe { VECTORS.install() }
 }
 
 fn handle_timer(owner: &LocalTimerRoute, interrupt: Interrupt<'_>) {

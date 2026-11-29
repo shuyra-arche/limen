@@ -191,7 +191,9 @@ fn schedule_minor(_: &'static ()) -> ! {
         let receipt = dispatch(execution);
         assert_eq!(receipt.processor(), PEER.load(Relaxed));
         assert_eq!(registers::control(), control);
-        execution.vacate(receipt).expect("minor extension departure");
+        execution
+            .vacate(receipt)
+            .expect("minor extension departure");
         PHASE.store(6, Release);
     }
     loop {

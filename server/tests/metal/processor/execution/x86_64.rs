@@ -1,4 +1,4 @@
-use super::{Cr0, Cr4, StateControl, X86Isa, XsaveReport, base_xcr0};
+use super::{Cr0, Cr4, StateControl, X86Isa, XsaveReport, avx_xstate, base_xcr0};
 use crate::metal::processor::description::x86_64::isa::Cpuid;
 
 fn control(edx: u32, ecx: u32, cr0: usize, cr4: usize) -> Option<StateControl> {
@@ -33,4 +33,13 @@ fn x86_cooperative_profile_checks_each_enabled_component() {
     for bits in [0, 1, 2, 7, (1 << 32) | 3] {
         assert!(!base_xcr0(bits));
     }
+    let ymm = [256, 576, 0, 0];
+    assert!(avx_xstate(7, true, 832, ymm));
+    for mask in [3, 0x27, (1 << 32) | 7] {
+        assert!(!avx_xstate(mask, true, 832, ymm));
+    }
+    assert!(!avx_xstate(7, false, 832, ymm));
+    assert!(!avx_xstate(7, true, 960, ymm));
+    assert!(!avx_xstate(7, true, 832, [256, 640, 0, 0]));
+    assert!(!avx_xstate(7, true, 832, [256, 576, 1, 0]));
 }

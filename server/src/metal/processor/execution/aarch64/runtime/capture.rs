@@ -17,6 +17,7 @@ use crate::metal::{
 
 use super::super::{
     continuation::{Frame, enter_frame},
+    sve::save_predicates,
     terminal,
 };
 
@@ -88,6 +89,7 @@ pub(super) unsafe extern "C" fn vectors() -> ! {
 #[unsafe(naked)]
 unsafe extern "C" fn capture() -> ! {
     naked_asm!(
+        ".arch_extension sve",
         // The hardware masks exceptions before the first instruction. Other
         // vector slots cannot reenter this frame. SP_EL1 is left untouched.
         "msr SPSel, #0",
@@ -134,6 +136,19 @@ unsafe extern "C" fn capture() -> ! {
         "stp q26, q27, [sp, #{simd} + 416]",
         "stp q28, q29, [sp, #{simd} + 448]",
         "stp q30, q31, [sp, #{simd} + 480]",
+        "add x0, sp, #{predicates}",
+        "stp xzr, xzr, [x0]",
+        "stp xzr, xzr, [x0, #16]",
+        "stp xzr, xzr, [x0, #32]",
+        "mrs x1, CPACR_EL1",
+        "tbz x1, #16, 3f",
+        "rdvl x1, #1",
+        "cmp x1, #16",
+        "b.ne 2f",
+        "mov w1, #1",
+        "strh w1, [sp, #{scalable}]",
+        "bl {save_predicates}",
+        "3:",
         "mov x0, sp",
         "bl {dispatch}",
         "cbz w0, 2f",
@@ -152,6 +167,9 @@ unsafe extern "C" fn capture() -> ! {
         stack = const offset_of!(Frame, stack),
         fpcr = const offset_of!(Frame, fpcr),
         simd = const offset_of!(Frame, simd),
+        predicates = const offset_of!(Frame, predicates),
+        scalable = const offset_of!(Frame, scalable),
+        save_predicates = sym save_predicates,
         irq = const IRQ_SLOT,
         dispatch = sym dispatch,
         enter_frame = sym enter_frame,

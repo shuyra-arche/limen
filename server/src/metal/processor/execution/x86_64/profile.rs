@@ -1,4 +1,4 @@
-//! Admission of the basic x87/SSE save shape.
+//! Admission of the base ABI and exact native asynchronous xstate shapes.
 
 #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
 use crate::metal::processor::description::x86_64::status::Flags;
@@ -41,6 +41,21 @@ const fn base_xcr0(bits: u64) -> bool {
     bits == (X87 | SSE)
 }
 
+pub(super) const AVX_XCR0: u32 = 0b111;
+pub(super) const AVX_XSAVE_BYTES: usize = 832;
+
+fn avx_xstate(bits: u64, avx: bool, bytes: u32, ymm: [u32; 4]) -> bool {
+    // Standard-format YMM_Hi128 is XCR0-controlled. Its exact position
+    // and size are part of the native Frame, not inferred from AVX alone.
+    bits == u64::from(AVX_XCR0)
+        && avx
+        && bytes == AVX_XSAVE_BYTES as u32
+        && ymm[0] == 256
+        && ymm[1] == 576
+        && ymm[2] & 1 == 0
+        && ymm[3] == 0
+}
+
 /// One local observation of the common native execution profile.
 /// It stays within the immediate masked admission check.
 #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
@@ -48,6 +63,7 @@ pub(in crate::metal::processor::execution) struct Observation {
     pub(in crate::metal::processor::execution) flags: Flags,
     control: StateControl,
     maximum_basic_leaf: u32,
+    avx: bool,
 }
 
 #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
@@ -72,16 +88,13 @@ impl Observation {
         if !cr0.paging() || !flags.interrupts_masked() {
             return None;
         }
-        let control = StateControl::select(
-            X86Isa::describe(Cpuid::LeafOne([features.ecx, features.edx])),
-            cr0,
-            cr4,
-            XsaveReport::from_ecx(features.ecx),
-        )?;
+        let isa = X86Isa::describe(Cpuid::LeafOne([features.ecx, features.edx]));
+        let control = StateControl::select(isa, cr0, cr4, XsaveReport::from_ecx(features.ecx))?;
         Some(Self {
             flags,
             control,
             maximum_basic_leaf,
+            avx: isa.has(X86Extension::Avx),
         })
     }
 
@@ -101,12 +114,20 @@ impl Observation {
                     asm!("xgetbv", in("ecx") 0u32, out("eax") low, out("edx") high,
                         options(nomem, nostack, preserves_flags));
                 }
-                if !base_xcr0(u64::from(high) << 32 | u64::from(low)) {
-                    return false;
+                let bits = u64::from(high) << 32 | u64::from(low);
+                if !base_xcr0(bits) {
+                    let ymm = __cpuid_count(0x0d, 2);
+                    if !avx_xstate(
+                        bits,
+                        self.avx,
+                        __cpuid_count(0x0d, 0).ebx,
+                        [ymm.eax, ymm.ebx, ymm.ecx, ymm.edx],
+                    ) {
+                        return false;
+                    }
                 }
                 let xsave = X86Isa::describe(Cpuid::Xsave(__cpuid_count(0x0d, 1).eax));
-                // FXSAVE owns only the base state. Both switch and capture
-                // require an empty supervisor set when XSAVES is available.
+                // Both profiles require an empty supervisor set.
                 !xsave.has(X86Extension::SupervisorState) || supervisor_state_empty()
             }
         }
