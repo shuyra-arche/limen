@@ -38,7 +38,8 @@ impl Base {
 
     pub(super) fn matches(self, processor: usize, madt: Madt<'_>) -> bool {
         madt.local_controller_address() == Some(self.physical.start())
-            && Destination::new(processor).is_some_and(|id| X86Cpus::read(madt).enabled_local_apic(id.0))
+            && Destination::new(processor)
+                .is_some_and(|id| X86Cpus::read(madt).enabled_local_apic(id.0))
     }
 }
 
