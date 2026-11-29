@@ -1,22 +1,13 @@
-use crate::metal::processor::execution::terminal::trap as diagnostic;
-use crate::metal::processor::executor::x86_64::entry::Descriptor;
+use crate::metal::processor::{
+    description::x86_64::descriptor::{Descriptor, Gate, IDT_ENTRIES},
+    execution::terminal::trap as diagnostic,
+    executor::x86_64::entry::current_code,
+};
 use core::arch::{asm, naked_asm};
-
-#[repr(C, packed)]
-#[derive(Clone, Copy)]
-struct Gate {
-    low: u16,
-    selector: u16,
-    ist: u8,
-    attributes: u8,
-    middle: u16,
-    high: u32,
-    reserved: u32,
-}
 
 pub(in crate::metal) fn idt() -> Descriptor {
     Descriptor {
-        limit: (size_of::<[Gate; 256]>() - 1) as u16,
+        limit: (size_of::<[Gate; IDT_ENTRIES]>() - 1) as u16,
         base: (&raw const IDT).addr(),
     }
 }
@@ -26,7 +17,7 @@ pub(in crate::metal) fn load_idt() {
     unsafe { asm!("lidt [{}]", in(reg) &idtr, options(nostack, preserves_flags)) };
 }
 
-static mut IDT: core::mem::MaybeUninit<[Gate; 256]> = core::mem::MaybeUninit::uninit();
+static mut IDT: core::mem::MaybeUninit<[Gate; IDT_ENTRIES]> = core::mem::MaybeUninit::uninit();
 
 /// Initialize the terminal gates once, on the major CPU before any launch.
 ///
@@ -34,20 +25,11 @@ static mut IDT: core::mem::MaybeUninit<[Gate; 256]> = core::mem::MaybeUninit::un
 /// No CPU may use the diagnostic IDT until its initialization completes.
 /// The current code selector and gates must remain usable by all entries.
 pub(in crate::metal) unsafe fn initialize() {
-    let selector: u16;
-    unsafe { asm!("mov {:x}, cs", out(reg) selector, options(nomem, nostack, preserves_flags)) };
+    let selector = current_code();
     let slots = (&raw mut IDT).cast::<Gate>();
-    for index in 0..256 {
+    for index in 0..IDT_ENTRIES {
         let addr = vector_address(index as u8);
-        let gate = Gate {
-            low: addr as u16,
-            selector,
-            ist: 0,
-            attributes: 0x8e,
-            middle: (addr >> 16) as u16,
-            high: (addr >> 32) as u32,
-            reserved: 0,
-        };
+        let gate = Gate::interrupt(addr, selector, 0);
         unsafe { slots.add(index).write(gate) };
     }
     load_idt();

@@ -9,7 +9,11 @@ only the native frame knows how to restore or project machine registers.
 `start_dispatcher` binds the permanent dispatcher stack, independently of
 runtime Trap installation. The common RuntimeTrap owns the fixed handler and
 exclusive claim; its scoped native installation contract supplies original
-qualification, writes and actual readback before local publication.
+qualification, writes and actual readback before local publication. Each ISA
+owns runtime material, installation and native capture in the same subtree.
+x86 uses the common descriptor encoders for terminal and runtime gates, and
+its original SIPI launch GDT/selector stays with the local Executor startup
+record instead of the replacement runtime tables.
 
 ## Provisioning
 

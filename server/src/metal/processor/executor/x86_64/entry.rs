@@ -3,6 +3,7 @@ use crate::metal::processor::{
         cpu::{
             Error, ExtendedIdentity, IdentitySource, TopologyLeaf, initial_apic_id, legacy_apic_id,
         },
+        descriptor::Descriptor,
         status,
     },
     execution::x86_64::terminal::idt,
@@ -76,13 +77,6 @@ pub(in crate::metal) struct Entry {
     pub(in crate::metal) limit: u16,
 }
 
-/// The machine's packed descriptor-table register layout (GDTR/IDTR).
-#[repr(C, packed)]
-pub(in crate::metal) struct Descriptor {
-    pub(in crate::metal) limit: u16,
-    pub(in crate::metal) base: usize,
-}
-
 /// The selected native entry-control implementation.
 pub(in crate::metal::processor) struct Native;
 
@@ -91,8 +85,7 @@ unsafe impl EntryControl for Native {
     type Controls = Entry;
 
     fn observe() -> Option<Self::Controls> {
-        let cs: u16;
-        unsafe { asm!("mov {:x}, cs", out(reg) cs, options(nomem, nostack, preserves_flags)) };
+        let cs = current_code();
         if !status::CodeSelector::from_bits(cs).ring_zero() {
             return None;
         }
@@ -120,4 +113,16 @@ unsafe impl EntryControl for Native {
             limit: descriptor.limit,
         })
     }
+}
+
+pub(in crate::metal::processor) fn current_code() -> u16 {
+    let code: u16;
+    unsafe { asm!("mov {:x}, cs", out(reg) code, options(nostack, nomem, preserves_flags)) };
+    code
+}
+
+pub(in crate::metal::processor) fn current_gdt() -> Descriptor {
+    let mut descriptor = Descriptor { base: 0, limit: 0 };
+    unsafe { asm!("sgdt [{}]", in(reg) &mut descriptor, options(nostack, preserves_flags)) };
+    descriptor
 }

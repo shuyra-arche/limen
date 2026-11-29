@@ -109,6 +109,8 @@ impl Minor {
     /// Use the firmware-verified startup method for this target. On x86, keep
     /// the SIPI page exclusive, executable and identity-mapped, and supply a
     /// delay that waits at least the requested microseconds after firmware exit.
+    /// Retain the original admitted startup GDT and its code descriptor; a
+    /// later Runtime installation does not replace that launch material.
     pub unsafe fn start(
         &'static self,
         processor: usize,

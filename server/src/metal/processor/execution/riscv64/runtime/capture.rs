@@ -1,133 +1,28 @@
-//! Permanent supervisor traps for the RISC-V integer execution profile.
+//! Original native IRQ capture and exact return.
 
-use core::{
-    arch::{asm, naked_asm},
-    mem::offset_of,
-    ops::Range,
-};
+use core::{arch::naked_asm, mem::offset_of, ops::Range};
 
 use crate::metal::{
-    interrupt::{
-        riscv64::internal::supervisor::{self, Cause},
-        treaty::TimerReceipt,
-    },
+    interrupt::{riscv64::internal::supervisor::Cause, treaty::TimerReceipt},
     processor::{
         description::riscv64::status::{SUPERVISOR_PREVIOUS, Status},
-        execution::continuation::Continuation,
-        executor::{local, riscv64::entry as machine},
-        treaty::entry::{EntryControl, RuntimeInstallation},
+        execution::{
+            continuation::Continuation,
+            runtime::{Capture, Interrupt, Return},
+        },
+        executor::local,
     },
 };
 
-use super::{
+use super::super::{
     continuation::{Frame, enter_frame},
     profile,
     terminal::trap as terminal,
 };
-use crate::metal::processor::execution::runtime::{
-    Capture, Entry, InstallError, Interrupt, Return, RuntimeTrap,
-};
 
-const STACK_BYTES: usize = 16 * 1024;
 const INTERRUPT: usize = 1 << (usize::BITS - 1);
 const SOFTWARE_CAUSE: usize = INTERRUPT | 1;
 const TIMER_CAUSE: usize = INTERRUPT | 5;
-
-/// The actual supervisor sources admitted by the installed receiver.
-#[derive(Clone, Copy)]
-pub enum Sources {
-    Software,
-    Timer,
-    Both,
-}
-
-impl Sources {
-    const fn software(self) -> bool {
-        matches!(self, Self::Software | Self::Both)
-    }
-
-    const fn timer(self) -> bool {
-        matches!(self, Self::Timer | Self::Both)
-    }
-}
-
-/// Permanent supervisor trap stack and its original configured sources.
-pub(in crate::metal::processor::execution) struct Material {
-    stack: crate::metal::processor::treaty::Stack<STACK_BYTES>,
-    sources: Sources,
-}
-
-impl RuntimeTrap {
-    pub const fn new(entry: Entry, sources: Sources) -> Self {
-        Self::from_material(
-            Material {
-                stack: crate::metal::processor::treaty::Stack::new(),
-                sources,
-            },
-            entry,
-        )
-    }
-
-    pub(in crate::metal::processor) fn ordinary_context(&self) -> bool {
-        !self.stack().contains(&local::stack_pointer())
-    }
-
-    pub(in crate::metal::processor) fn covers_enabled(&self) -> bool {
-        supervisor::enabled_covered(
-            self.material.sources.software(),
-            self.material.sources.timer(),
-        )
-    }
-
-    pub(in crate::metal::processor) fn stop_ready(&self) -> bool {
-        self.material.sources.timer() && supervisor::enabled_covered(false, true)
-    }
-
-    pub(in crate::metal::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {
-        observed.vector == self.ordinary_entry().vector && observed.scratch == 0
-    }
-
-    pub(in crate::metal::processor) fn stack(&self) -> Range<usize> {
-        self.material.stack.range()
-    }
-}
-
-// The original terminal vector remains independent of sscratch.
-// The integer save shape and actual supervisor line masks must hold.
-unsafe impl RuntimeInstallation for RuntimeTrap {
-    type Controls = machine::Entry;
-
-    fn qualified(&self) -> bool {
-        profile::integer(machine::status()) && supervisor::all_masked()
-    }
-
-    fn required(&self) -> Self::Controls {
-        machine::Entry {
-            vector: vector as *const () as usize,
-            scratch: self.material.stack.top(),
-        }
-    }
-
-    unsafe fn apply(&'static self) -> Result<(), InstallError> {
-        let entry = self.required();
-        // The old vector uses its independent terminal stack without consulting
-        // sscratch. After stvec changes, the new vector has its full stack.
-        unsafe {
-            asm!(
-                "csrw sscratch, {stack}",
-                "csrw stvec, {vector}",
-                stack = in(reg) entry.scratch,
-                vector = in(reg) entry.vector,
-                options(nostack),
-            );
-        }
-        Ok(())
-    }
-
-    fn observe(&self) -> Option<Self::Controls> {
-        machine::Native::observe()
-    }
-}
 
 /// The original live supervisor frame, cause and local return position.
 pub(in crate::metal::processor::execution) struct Native<'frame> {
@@ -190,7 +85,7 @@ extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
 
 #[unsafe(naked)]
 #[rustc_align(4)]
-unsafe extern "C" fn vector() -> ! {
+pub(super) unsafe extern "C" fn vector() -> ! {
     naked_asm!(
         // Before stores can occur, sp names either the admitted mapped stack or
         // zero. The short swap/store prefix uses no recoverable instructions.

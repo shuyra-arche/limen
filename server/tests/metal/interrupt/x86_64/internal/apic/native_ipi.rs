@@ -158,6 +158,21 @@ struct Gdtr {
     base: usize,
 }
 
+struct LaunchFacts<'a> {
+    madt: Madt<'a>,
+    original: (usize, u16, u16),
+}
+
+fn actual_launch() -> (usize, u16, u16) {
+    let mut gdtr = Gdtr { limit: 0, base: 0 };
+    let code: u16;
+    unsafe {
+        asm!("sgdt [{}]", "mov {:x}, cs", in(reg) &mut gdtr, out(reg) code,
+            options(nostack, preserves_flags));
+    }
+    (gdtr.base, gdtr.limit, code)
+}
+
 fn actual_ist(vector: u8) -> (u8, usize) {
     let idtr = q35::Idtr::read();
     assert_eq!({ idtr.limit }, 4095);
@@ -299,7 +314,9 @@ fn minor(processor: usize, argument: usize) -> ! {
     fixture::check_minor(&MINOR, processor);
     // The nonreturning major retains the immutable, ACPI-backed launch
     // descriptor until this processor has fully retired its receive lease.
-    let madt = unsafe { core::ptr::with_exposed_provenance::<Madt<'_>>(argument).read() };
+    let launch = unsafe { core::ptr::with_exposed_provenance::<LaunchFacts<'_>>(argument).read() };
+    assert_eq!(actual_launch(), launch.original);
+    let madt = launch.madt;
     let address = madt.local_controller_address().unwrap();
     let physical = address.range(ByteLength::new(4096)).unwrap();
     // Both QEMU CPUs inherit the UC identity range. Local APIC access to
@@ -445,11 +462,17 @@ pub fn check(boot: boot::Boot<'_>) {
     let destination = fixture::target();
     let target = IpiTarget::describe(madt, destination, VECTOR).unwrap();
     let original = IpiTarget::describe(madt, boot.processor(), VECTOR).unwrap();
-    let launch = core::ptr::from_ref(&madt).expose_provenance();
+    let facts = LaunchFacts {
+        madt,
+        original: actual_launch(),
+    };
+    let launch = core::ptr::from_ref(&facts).expose_provenance();
     unsafe { MAJOR_TRAP.install() }.unwrap();
+    assert_ne!(actual_launch().0, facts.original.0);
     let (_, major_stack) = actual_ist(VECTOR);
     assert!(!boot.stack_range().contains(&major_stack));
-    // Startup must retain the live selector and GDT after BSP installation.
+    // The minor must actually enter with the original startup GDT and CS,
+    // rather than the major's newly installed runtime tables.
     unsafe { MINOR.start(destination, minor, launch, &mut startup) }.unwrap();
     await_phase(&ICR_PROBE, 1);
     assert!(MINOR.ready());

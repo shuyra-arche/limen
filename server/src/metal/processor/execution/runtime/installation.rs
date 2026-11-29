@@ -50,7 +50,8 @@ impl RuntimeTrap {
     /// configured supervisor sources; no User entry is admitted. On AArch64
     /// keep EL1h, base FP/SIMD, FEAT_NMI disabled and SP_EL0 reserved. On
     /// x86_64 keep CPL0, base x87/SSE, CET disabled, trusted GS and the
-    /// original GDT mapped for later minor launch. No caller may repurpose
+    /// original GDT mapped by its startup owner for later minor launch. No
+    /// caller may repurpose
     /// the permanent material while an entry can still reach it.
     pub unsafe fn install(&'static self) -> Result<(), InstallError> {
         let local = local::ordinary_local().ok_or(InstallError::Context)?;

@@ -1,21 +1,25 @@
 //! Native local address and stack controls.
 
-use core::{arch::asm, ptr};
+use core::{arch::asm, cell::OnceCell, ptr};
 
 use crate::metal::processor::{
     executor::local::Executor,
     treaty::local::{LocalAddress, LocalRegisters},
 };
 
+use super::minor::Launch;
+
 /// Original resident storage addressed by the native local register.
 pub(in crate::metal::processor::executor) struct Storage {
     pub(in crate::metal::processor::executor) executor: Executor,
+    pub(super) launch: OnceCell<Launch>,
 }
 
 impl Storage {
     pub(in crate::metal::processor::executor) const fn new() -> Self {
         Self {
             executor: Executor::new(),
+            launch: OnceCell::new(),
         }
     }
 }
@@ -40,6 +44,8 @@ unsafe impl LocalAddress for Native {
 // Startup installs this same storage and observes the actual machine stack.
 unsafe impl LocalRegisters for Native {
     unsafe fn install(storage: &'static Self::Storage) {
+        // Capture the actual original startup relation before ordinary access.
+        assert!(storage.launch.set(Launch::observe()).is_ok());
         unsafe { write_address(ptr::from_ref(storage).expose_provenance()) };
     }
 

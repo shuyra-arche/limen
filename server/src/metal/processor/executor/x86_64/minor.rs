@@ -1,9 +1,12 @@
 //! Legacy xAPIC startup. The loader reserves one executable SIPI page
 //! below 1 MiB. Its contents and the BSP's identity mappings stay resident.
-use crate::metal::processor::executor::{
-    local,
-    startup::minor::{self as launch, Minor, StartError},
-    x86_64::entry::Descriptor,
+use crate::metal::processor::{
+    description::x86_64::descriptor::Descriptor,
+    executor::{
+        local,
+        startup::minor::{self as launch, Minor, StartError},
+        x86_64::entry as machine,
+    },
 };
 use crate::metal::{
     interrupt::x86_64::internal::apic::{Failure, LocalApic},
@@ -11,12 +14,29 @@ use crate::metal::{
     processor::execution::x86_64::terminal,
 };
 use core::{
-    arch::{asm, naked_asm},
+    arch::naked_asm,
     mem::offset_of,
     ptr,
     sync::atomic::Ordering,
 };
 use limen_treaty::model::PhysicalAddress;
+
+/// The original GDT and selector observed before any Runtime replacement.
+/// The trusted startup owner keeps the original mapping live for later SIPIs.
+#[derive(Clone, Copy)]
+pub(super) struct Launch {
+    gdt: Descriptor,
+    code: u16,
+}
+
+impl Launch {
+    pub(super) fn observe() -> Self {
+        Self {
+            gdt: machine::current_gdt(),
+            code: machine::current_code(),
+        }
+    }
+}
 
 pub type DeliveryError = isize;
 
@@ -73,20 +93,9 @@ pub(in crate::metal::processor::executor) unsafe fn wake_minor(
     // the original trampoline.
     let prepared = controller.prepare(processor, page).map_err(failure)?;
     let controls = unsafe { Controls::current() };
-    let current = local::ordinary_local().ok_or(StartError::Rejected(-2))?;
-    let (gdt, cs) = if let Some(runtime) = current.runtime() {
-        // Runtime tables may be above the legacy reset stub's 32-bit
-        // addressing limit. The admitted original GDT remains resident.
-        runtime.original_launch().ok_or(StartError::Rejected(-2))?
-    } else {
-        let mut gdt = Descriptor { limit: 0, base: 0 };
-        let cs: u16;
-        unsafe {
-            asm!("sgdt [{}]", in(reg) &mut gdt, options(nostack));
-            asm!("mov {:x}, cs", out(reg) cs, options(nomem, nostack));
-        }
-        (gdt, cs)
-    };
+    let storage = local::ordinary_storage().ok_or(StartError::Rejected(-2))?;
+    let original = storage.launch.get().ok_or(StartError::Rejected(-2))?;
+    let (gdt, cs) = (original.gdt, original.code);
     let low = |v: usize| u32::try_from(v).map_err(|_| StartError::Rejected(-2));
     // The reset stub uses a 32-bit far pointer and four-level identity mappings.
     if !controls.four_level_untagged() {
