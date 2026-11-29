@@ -67,7 +67,10 @@ impl RuntimeTrap {
 
     pub(in crate::metal::processor) fn ordinary_context(&self) -> bool {
         self.material.tables.matches()
-            && !self.material.tables.on_exception_stack(local::stack_pointer())
+            && !self
+                .material
+                .tables
+                .on_exception_stack(local::stack_pointer())
     }
 
     pub(in crate::metal::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {
