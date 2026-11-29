@@ -35,11 +35,13 @@ execution. The production workspace retains its ordinary Host semantics.
 
 ## IDE project discovery
 
-Open the repository root and load both Cargo workspaces. The checked-in
-VS Code settings link their actual manifests; other rust-analyzer clients
-can set `linkedProjects` to the same two absolute manifest paths. No
-additional target registration or disabled unlinked-file diagnostic is
-needed for standard Cargo test and benchmark roots.
+Open the repository root for production and Host tests. Open
+`server/verify/` in a separate editor window for the runner, observers,
+guest images and benchmarks. Use the corresponding `Cargo.toml` if your
+rust-analyzer client needs an explicit `linkedProjects` setting. The pinned
+rust-analyzer drops production integration-test roots from its crate graph
+when both manifests are linked in one session. Separate sessions retain
+Cargo's discovered roots and keep the unlinked-file diagnostic enabled.
 
 Host is the default analysis target. To inspect architecture-specific
 code, install the corresponding Rust target and select it using the
@@ -55,11 +57,12 @@ Keep the unlinked-file diagnostic enabled to detect genuine orphan files.
 For actual checks use the Package/target commands below rather than
 compiling the whole verification workspace for one hardware target.
 
-On the Host analysis target, rust-analyzer may report a build-script warning
-for the native image packages. Their linker scripts require image metadata
-from an admitted bare-metal or UEFI build of `limen-server`. Cargo still
-registers those Test and Bench roots in the crate graph. Select an actual
-target when inspecting its native modules.
+In the verification window, the Host analysis target can report a build-script
+warning for the image packages. Their linker scripts require image metadata
+from an admitted bare-metal or UEFI build of `limen-server`. A bare-metal RV64
+analysis can also report a warning for the UEFI fixture's PE/COFF check.
+Cargo still discovers the Test and Bench roots. Use the Package and target
+commands below to build the intended images.
 
 ## Native guests
 
