@@ -1,9 +1,9 @@
 use core::arch::{asm, global_asm};
-use kernel::entry::boot::Boot;
-use kernel::metal::platform::boot::treaty::write;
-use kernel::metal::{
+use limen_server::entry::boot::Boot;
+use limen_server::metal::platform::boot::treaty::write;
+use limen_server::metal::{
     chrono::riscv64::description::RiscvTimebase,
-    memory::mmu::riscv64::internal::description::{MaximumMode, RiscvMmu},
+    memory::mmu::internal::riscv64::description::{MaximumMode, RiscvMmu},
     platform::description::treaty::devicetree::memory::Source,
     processor::description::riscv64::isa::RiscvExtension,
     processor::description::riscv64::isa::RiscvIsa,
@@ -57,11 +57,11 @@ global_asm!(
 
 fn check_discovery(boot: &Boot<'_>) {
     let cpus = boot.riscv_cpus();
-    let hart = boot.hart() as u64;
-    let cpu = cpus.cpu(hart).unwrap().expect("actual Hart description");
+    let hart = boot.processor() as u64;
+    let cpu = cpus.cpu(hart).expect("actual Hart description");
     assert_eq!(cpu.id(), hart);
     assert!(cpu.enabled());
-    assert!(cpus.cpu(u64::MAX).unwrap().is_none());
+    assert!(cpus.cpu(u64::MAX).is_none());
 
     let mmu = RiscvMmu::describe(&cpu)
         .unwrap()
@@ -80,10 +80,11 @@ fn check_discovery(boot: &Boot<'_>) {
         assert!(isa.has(extension));
     }
 
-    let timebase = RiscvTimebase::describe(cpus)
+    let tree = boot.device_tree_description().unwrap();
+    let timebase = RiscvTimebase::describe(&tree)
         .unwrap()
         .expect("QEMU timebase");
-    assert_eq!(timebase.source(), cpus.node().id());
+    assert_eq!(timebase.source(), cpus.source());
     assert_eq!(timebase.hertz(), 10_000_000);
     assert!(boot.acpi().is_none(), "SBI supplied a DTB, not ACPI");
     let sbi = boot.sbi_services();
@@ -98,7 +99,7 @@ fn check_discovery(boot: &Boot<'_>) {
 pub fn check(boot: Boot<'_>) {
     let original = unsafe { (&raw const FIRMWARE_HART).read_volatile() };
     assert!(
-        original < 4 && boot.hart() == original,
+        original < 4 && boot.processor() == original,
         "firmware hart ID changed"
     );
 
@@ -198,13 +199,13 @@ pub fn check(boot: Boot<'_>) {
     assert!(boot.conventional_ram().is_none());
     let early = boot.exclusions();
     assert!(early.entries().any(|entry| entry.occupant
-        == kernel::entry::boot::Occupant::MajorStack
+        == limen_server::entry::boot::Occupant::MajorStack
         && entry.physical.contains(PhysicalAddress::new(sp as u64))));
     assert!(early.entries().any(|entry| entry.occupant
-        == kernel::entry::boot::Occupant::TrapStack
+        == limen_server::entry::boot::Occupant::TrapStack
         && boot.image().covers(entry.physical)));
     assert!(early.entries().any(|entry| entry.occupant
-        == kernel::entry::boot::Occupant::DeviceTree
+        == limen_server::entry::boot::Occupant::DeviceTree
         && entry.physical == memory::extent(device_tree.start as u64, device_tree.end as u64)));
     let bank = memory::extent(0x8000_0000, 0x8800_0000);
     assert!(memory.ram().eq([bank]));
@@ -222,7 +223,7 @@ pub fn check(boot: Boot<'_>) {
     );
     assert!(early.entries().any(|entry| matches!(
         entry.occupant,
-        kernel::entry::boot::Occupant::Reservation(_)
+        limen_server::entry::boot::Occupant::Reservation(_)
     )));
     assert!(
         memory.reservations().any(|entry| {

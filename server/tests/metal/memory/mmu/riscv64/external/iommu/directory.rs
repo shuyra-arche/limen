@@ -70,7 +70,7 @@ fn cutoff_keeps_the_requester_and_its_slot_until_original_retirement() {
             pscid: 1,
         },
     );
-    let order = DeviceOrder(|| {});
+    let order = DeviceOrder::simulated();
     let entry = table.entry(profile, original.context).unwrap();
     table.publish(entry, original, &order);
     assert_eq!(table.binding(56), Some(original));

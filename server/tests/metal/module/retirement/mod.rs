@@ -1,14 +1,14 @@
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 mod harts;
 mod mapping;
 
 use core::{arch::asm, mem::MaybeUninit, ops::Range, ptr::NonNull};
-use kernel::{
+use limen_server::{
     entry::boot::{Boot, Occupant},
     metal::{
         memory::access::treaty::ram::MappedRange,
         memory::mmu::{
-            riscv64::internal::{
+            internal::riscv64::{
                 context::Context, description::RiscvMmu, encoder, format::Format,
                 installation::admit_context,
             },
@@ -292,7 +292,7 @@ pub fn check(boot: Boot<'_>) {
     let start = storage.addr().get() as u64;
     let resident = Resident::from_boot(&boot, start..start + size_of::<[Storage; 2]>() as u64);
     for (mode, image) in MODES.into_iter().zip(ROOT_IMAGES) {
-        prove_geometry(&mut translation, boot.hart(), mode, &resident);
+        prove_geometry(&mut translation, boot.processor(), mode, &resident);
         exercise(
             &mut translation,
             mode,
@@ -356,7 +356,7 @@ fn exercise(
     mode: Format,
     image: &'static [u8],
     peer: RiscvMmu<'_>,
-    service: kernel::metal::platform::firmware::treaty::sbi::HartService,
+    service: limen_server::metal::platform::firmware::treaty::sbi::HartService,
     resident: &Resident,
     storage: NonNull<Storage>,
 ) {

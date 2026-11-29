@@ -2,13 +2,13 @@
 
 Limen builds one kernel library per architecture. The trusted image supplies
 board resources and retains the storage needed for the common handoff.
-[CPU boot](boot.md) · [Boot handoff test image](../server/tests/target/tests/boot-handoff.rs)
+[CPU boot](boot.md) · [Boot handoff test image](../server/verify/image/tests/boot-handoff.rs)
 
 ## RV64 virt with OpenSBI
 
 An OpenSBI image supplies `KERNEL_LOAD_ADDRESS`, `DTB_WINDOW_START`,
 `DTB_WINDOW_END` and `limen_platform_ready`.
-The ELF linker provides the final image and BSS bounds. The Rust-owned stacks
+The selected ELF layout provides the final image and BSS bounds. The Rust-owned stacks
 live in ordinary writable image storage. Firmware enters `_start` on the sole
 boot hart in supervisor mode with Bare translation, the hart ID in `a0` and the
 physical DTB address in `a1`. Metal masks supervisor interrupts, disables
@@ -40,7 +40,7 @@ CPU node can supply source-scoped MMU mode and ISA extension facts. The
 `/cpus` node can supply a timebase frequency. Boot exposes the independently
 probed SBI HSM, TIME and IPI extensions. A minor starts through SBI HSM
 with its resident record in `a1`.
-[RV64 entry](../server/src/metal/platform/boot/riscv64/) · [SBI](../server/src/metal/platform/firmware/sbi/)
+[RV64 entry](../server/src/metal/processor/executor/riscv64/major.rs) · [SBI](../server/src/metal/platform/firmware/sbi/)
 
 ## UEFI loader
 
@@ -103,7 +103,7 @@ referenced tables. It preserves raw entries for unsupported bindings and
 decodes MADT processor and interrupt-controller descriptions. Boot compares
 the major's enabled MADT entry and local controller address with CPUID and
 the active xAPIC base. The test also compares the selected minor with MADT
-and checks the ACPI exclusions. [x86_64 entry](../server/src/metal/platform/boot/x86_64/)
+and checks the ACPI exclusions. [x86_64 entry](../server/src/metal/processor/executor/x86_64/major.rs)
 
 ### AArch64 virt
 
@@ -118,7 +118,102 @@ and fits in retained loader data in the final map. The platform supplies it
 as `DeviceTree::Memory` to enable cross-checking. The minor starts through
 PSCI `CPU_ON` with a launch record as context, restores the major's EL1
 translation controls and installs its stack and vectors. QEMU verifies the
-HVC conduit. [AArch64 entry](../server/src/metal/platform/boot/aarch64/) · [PSCI](../server/src/metal/platform/firmware/psci.rs)
+HVC conduit. [AArch64 entry](../server/src/metal/processor/executor/aarch64/major.rs) · [PSCI](../server/src/metal/platform/firmware/psci.rs)
+
+## Processor descriptions
+
+The Device Tree CPU bindings share a private Processor Description scope.
+It checks the original /cpus parent, one- or two-cell scalar identities
+with zero size cells, direct CPU children, status, bounded enumeration
+and duplicate identifiers. Both ISA consumers use the original node
+locator; a CPU-looking child without a valid device_type is rejected.
+RISC-V keeps its full Hart ID and interrupt-controller phandle resolution;
+Arm interprets the MPIDR affinity mask and the PSCI enable method. The
+original capacities and public query boundaries are retained. x86 instead
+uses its actual ACPI MADT and native CPUID identity; no DTB-shaped x86
+placeholder or shared execution authority is introduced.
+
+AArch64 and x86 Processor Description now interpret the actual instruction
+features and execution-control fields separately. AArch64's ID_AA64PFR0_EL1
+FP/AdvSIMD fields must describe the same supported floating capability;
+CPACR_EL1 independently describes access. x86 keeps CPUID instruction
+capabilities distinct from CR0/CR4 and the OSXSAVE state report. The
+Execution Profile owns one local native observation shared by cooperative
+switching and runtime IRQ admission; asynchronous return still checks the
+additional NMI or CET, return flags and supervisor-state conditions in
+its own runtime path. These pure descriptions do not grant native authority.
+
+Both DTB CPU descriptions retain the original validated scope. `read` rejects
+invalid or duplicate CPU identities before exposing any candidate. Later
+CPU lookup does not repeat the whole-scope duplicate check. The original
+physical CPU identity is separate from a controller's target index;
+PLIC, APLIC and ACLINT interpret their interrupt bindings in Interrupt,
+using Processor Description only to identify the original CPU node.
+
+The CPU identity value is shared across all three architectures and retains
+its actual source type: a DTB node or the original validated MADT table
+and processor record. The x86 CPU scope enumerates usable Local APIC and
+Local x2APIC declarations, preserving the full ID, UID, enabled and
+online-capable facts. Absent placeholders remain in the raw MADT.
+Legacy xAPIC membership is only a description fact; live controller
+mode, destination range and actual register access remain in Interrupt.
+
+Each ISA description retains the original supplied source and the interpreted
+capability set. The RV64 decoder resolves modern and legacy DTB strings;
+Arm interprets the original PFR0 fields; x86 interprets the selected CPUID
+leaf. All three do this at construction, using their own input encodings.
+Capability queries read the same compact known/present representation
+without interpreting the original encoding again. An unrecognized field or
+an unobserved CPUID leaf is unknown, not a negative observation.
+Native consumers retain their own scope and admission conditions. No
+descriptor grants register access, proves timing bounds, or establishes
+an installed execution profile.
+
+## Interrupt ownership
+
+AArch64's architectural Generic Timer belongs to
+`metal/interrupt/aarch64/internal/timer/`. The original GIC remains at
+`metal/interrupt/aarch64/gic/`, with one physical domain and independent
+Distributor, Redistributor and CPU Interface components. SPI routing,
+PPI/SGI inputs and the actual claim completion remain with their original
+owners. No duplicate GIC domain or external forwarding module is created.
+
+## Counter sources
+
+The native counter backends in `metal/chrono/{riscv64,aarch64,x86_64}/`
+separate the portable description and frequency interpretation
+(`description.rs`) from actual counter admission and reading
+(`counter.rs`). They retain their real RISC-V time, Arm virtual counter
+and x86 TSC qualifications. Each native backend implements the Chrono-scoped
+Register treaty with its own associated Description and actual register read.
+Description does not implement the hardware operation. RISC-V/Arm retain the
+original DT scope; x86 records the real local CPUID facts in TscDescription
+and checks the same processor and fresh facts on admission. Clock binds the
+operation only after checking the current processor and the native rate.
+Both device-tree Chrono descriptions consume the original DeviceTree through
+Platform's description Treaty. The RISC-V timebase locates the unique
+`/cpus` scope and decodes `timebase-frequency`; Arm locates the enabled
+architected timer and decodes its optional `clock-frequency`. Both use the
+same checked one-cell decoder. Processor enumeration and interrupt routing
+are separate descriptions; the timer admission still checks the actual CPU
+and counter source association. HPET already consumes the ACPI Treaty; x86
+TSC describes actual local CPUID facts, not a fabricated firmware node.
+
+The common Counter retains the admitted operation and rate, not an arbitrary
+caller-supplied safe read function. All native counter owners expose their
+original Clock and only the additional real source relationship needed by
+their comparators. Raw observation counts come from Sample; an exact native
+comparison request belongs to the admitted Clock, not to an ISA-specific
+forwarding method. Such a request proves neither expiry nor authorization.
+Independent construction of Deadline and decoding a target from another
+clock remain unavailable to external consumers. The contract does not prove
+cross-processor continuity or worst-case timing. Register reads and mapped
+reads are common access forms, independent of the selected ISA. The HPET device protocol lives in
+`metal/chrono/hpet/`, with its original mapping, configuration and effect
+ownership. Its admission requires a matching ACPI description and actual
+ordered, exclusive device access; compilation on another ISA does not establish
+that a platform supplies an HPET or a valid mapping. Native HPET observation
+is verified on the existing x86_64 q35 fixture.
 
 ## Interrupt and translation profiles
 
@@ -136,6 +231,14 @@ the write to the same address. The AMD-Vi guest removes the device binding
 and repeats the write after its matching completion store. The RV64 guest
 also checks the controller's debug translation interface and completion
 across command queue wrap.
+
+Owned CPU page tables use `basis::table` for Cell/Pend custody, joint
+publication, and retirement of the original allocation. `TableFormat` and
+`LocalContext` in the Metal MMU Treaty supply descriptor rules and actual
+installation, ordering, and synchronization effects. Basis composes those
+effects with the original table and Cell ownership. Observing a new root
+confirms the local installation. Retirement also requires the original
+withdrawal and completion evidence before Basis returns the material.
 
 These tests exercise individual controller and translation backends.
 Delivery to a waiting Unit, system-wide retirement of mappings and physical
@@ -158,7 +261,7 @@ of those bytes. Image-owned minor stacks remain covered by the image.
 
 `Exclusions::retains` keeps ranges reserved unless retirement evidence covers
 the whole query. The permanent stack must be active, the relevant readers
-and Harts must have left the old storage, and the owners must confirm old
+and processors must have left the old storage, and the owners must confirm old
 CPU translations and page-table walks have retired and old device access
 is isolated. The current boot backends provide no such combined evidence.
 The image, kernel boot stacks, retained handoff bytes and non-reclaimable

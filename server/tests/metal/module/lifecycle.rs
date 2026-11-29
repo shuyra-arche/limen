@@ -1,8 +1,8 @@
 use super::{IMAGES, PAGE, ROOT, SV39_ROOT};
-use kernel::metal::{
+use limen_server::metal::{
     memory::access::treaty::ram::MappedRange,
     memory::mmu::{
-        riscv64::internal::{encoder, format::Format},
+        internal::riscv64::{encoder, format::Format},
         treaty::GEOMETRY,
     },
     module::treaty::{Contract, Layout, Machine, ModuleImage, ModuleSlots, UseError},

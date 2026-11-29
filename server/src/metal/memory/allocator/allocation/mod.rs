@@ -8,14 +8,14 @@ pub use storage::MappedStorage;
 
 use core::ptr;
 
-use crate::metal::{
-    identity::treaty::{GenerationTable, Key, Reservation as SlotReservation, ReserveError},
-    sync::treaty::{TurnMode, TurnWorkspace},
+use crate::metal::identity::treaty::{
+    GenerationTable, Key, Reservation as SlotReservation, ReserveError,
 };
 use limen_treaty::model::PhysicalRange;
 
 use super::{
-    Allocator, AllowanceId, Error, RegionId, Retired, ReturnId,
+    Allocator, AllowanceId, Error, RegionId, ReturnId,
+    allowance::permit::{AllocationPermit, AllocationPermitSlot, InitialAccess},
     region::State,
     returns::{ReturnRecord, ReturnScope},
 };
@@ -39,6 +39,7 @@ pub struct Allocation {
     source: &'static Allocator,
     pub(super) id: AllocationId,
     pub(super) physical: PhysicalRange,
+    initial_issuer: Option<&'static AllocationPermitSlot>,
 }
 
 impl Allocation {
@@ -46,11 +47,13 @@ impl Allocation {
         source: &'static Allocator,
         id: AllocationId,
         physical: PhysicalRange,
+        initial_issuer: Option<&'static AllocationPermitSlot>,
     ) -> Self {
         Self {
             source,
             id,
             physical,
+            initial_issuer,
         }
     }
 
@@ -64,6 +67,24 @@ impl Allocation {
 
     pub fn physical(&self) -> PhysicalRange {
         self.physical
+    }
+
+    /// Observe the exact original issuer's ceiling for first access.
+    /// Publication must revalidate the live issuing holding.
+    pub fn initial_access(&self) -> Option<InitialAccess> {
+        self.initial_issuer
+            .and_then(AllocationPermitSlot::initial_access)
+    }
+
+    pub(in crate::metal::memory::allocator) fn access_from(
+        &self,
+        permit: AllocationPermit,
+    ) -> Result<InitialAccess, Error> {
+        let issuer = self.initial_issuer.ok_or(Error::PermitLimit)?;
+        if !ptr::eq(self.source, permit.source()) || !issuer.matches(permit.slot()) {
+            return Err(Error::PermitOrigin);
+        }
+        issuer.initial_access().ok_or(Error::PermitLimit)
     }
 
     pub(super) fn source(&self) -> &'static Allocator {
@@ -116,7 +137,7 @@ impl State {
         self.publish_record(allocation, retirement, physical, allowance, phase)
     }
 
-    fn publish_record(
+    pub(super) fn publish_record(
         &mut self,
         allocation: SlotReservation<AllocationScope>,
         retirement: SlotReservation<ReturnScope>,
@@ -148,11 +169,16 @@ impl State {
     }
 
     pub(super) fn active(&self, allocation: &Allocation) -> Result<AllocationRecord, Error> {
-        let record = *self
-            .allocations
-            .get(allocation.id.key)
-            .ok_or(Error::Stale)?;
-        if record.physical != allocation.physical || !matches!(record.phase, Phase::Issued) {
+        self.active_record(allocation.id, allocation.physical)
+    }
+
+    pub(super) fn active_record(
+        &self,
+        id: AllocationId,
+        physical: PhysicalRange,
+    ) -> Result<AllocationRecord, Error> {
+        let record = *self.allocations.get(id.key).ok_or(Error::Stale)?;
+        if record.physical != physical || !matches!(record.phase, Phase::Issued) {
             return Err(Error::Stale);
         }
         Ok(record)
@@ -173,80 +199,4 @@ pub(super) fn remove<Scope: Copy + Eq, T: Copy>(
     table
         .release(reclamation)
         .unwrap_or_else(|_| unreachable!("exact reclamation"));
-}
-
-impl Allocator {
-    pub(super) fn convert<const INPUTS: usize, const OUTPUTS: usize>(
-        &'static self,
-        inputs: [&Retired; INPUTS],
-        outputs: [PhysicalRange; OUTPUTS],
-        receivers: &mut [Option<Allocation>; OUTPUTS],
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        if receivers.iter().any(Option::is_some) {
-            return Err(Error::Receiver);
-        }
-        if inputs.iter().any(|input| !ptr::eq(self, input.0.source)) {
-            return Err(Error::Stale);
-        }
-        let region = self.region(inputs[0].0.id.region())?;
-        let allowance = region
-            .state
-            .acquire(|state| state.active(&inputs[0].0))??
-            .allowance;
-        let slot = self.slot(allowance)?;
-        let mut work = TurnWorkspace::<2>::new();
-        let mut plan = work.plan();
-        plan.insert(&region.state).expect("conversion Region");
-        plan.insert(slot).expect("original Allowance");
-        plan.acquire(mode, |held| {
-            held.access(slot).expect("Allowance").open(allowance)?;
-            let state = held.access(&region.state).expect("Region");
-            let mut records = [None; INPUTS];
-            for (cell, input) in records.iter_mut().zip(inputs) {
-                let record = state.active(&input.0)?;
-                if record.allowance != allowance {
-                    return Err(Error::Balance);
-                }
-                if !matches!(state.returns.get(record.retirement.key),
-                    Some(ReturnRecord::Reserved(original)) if *original == input.0.id)
-                {
-                    return Err(Error::Stale);
-                }
-                *cell = Some(record);
-            }
-            state.capacity(OUTPUTS)?;
-            let mut allocations = [const { None }; OUTPUTS];
-            let mut returns = [const { None }; OUTPUTS];
-            state
-                .allocations
-                .reserve_many(&mut allocations)
-                .expect("preflighted output slots");
-            state
-                .returns
-                .reserve_many(&mut returns)
-                .expect("preflighted output returns");
-
-            for ((physical, receiver), (allocation, retirement)) in outputs
-                .into_iter()
-                .zip(receivers)
-                .zip(allocations.into_iter().zip(returns))
-            {
-                let allocation = allocation.expect("output allocation reservation");
-                let retirement = retirement.expect("output return reservation");
-                let allocation_id = state.publish_record(
-                    allocation,
-                    retirement,
-                    physical,
-                    allowance,
-                    Phase::Issued,
-                );
-                *receiver = Some(Allocation::issued(self, allocation_id, physical));
-            }
-            for (input, record) in inputs.into_iter().zip(records) {
-                state.settle_reserved(input.0.id, record.expect("all inputs preflighted"));
-            }
-            Ok(())
-        })?
-    }
 }

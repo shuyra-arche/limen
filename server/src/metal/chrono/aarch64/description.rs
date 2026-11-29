@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU32;
 
-use crate::metal::platform::description::devicetree::{DeviceTree, Error, NodeId, cell};
+use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, NodeId, cell};
 
 /// Counter facts from the architected timer node, independent of IRQ delivery.
 #[derive(Clone, Copy, Debug)]
@@ -12,7 +12,7 @@ pub struct GenericCounter<'a> {
 }
 
 impl<'a> GenericCounter<'a> {
-    pub fn read(tree: &DeviceTree<'a>) -> Result<Option<Self>, Error> {
+    pub fn describe(tree: &DeviceTree<'a>) -> Result<Option<Self>, Error> {
         let mut counter = None;
         for node in tree.nodes() {
             if !node.compatible(b"arm,armv8-timer")? || !node.enabled()? {

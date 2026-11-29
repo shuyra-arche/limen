@@ -3,9 +3,9 @@ use core::{
     mem::{MaybeUninit, align_of, size_of},
     ptr,
 };
-use kernel::metal::platform::boot::treaty::write;
+use limen_server::metal::platform::boot::treaty::write;
 
-use kernel::{
+use limen_server::{
     entry::boot::Boot,
     metal::memory::allocator::treaty::{
         Allocation, Allowance,

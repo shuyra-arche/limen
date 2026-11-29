@@ -1,0 +1,242 @@
+//! Transfer of the unique Cell disposition, independent of ordinary grants.
+
+use super::{Cell, CellTurn, Error, Record, Role, Storage};
+use crate::metal::memory::allocator::treaty::Retired;
+
+impl Cell {
+    /// End the original ordinary physical use only after every registered
+    /// access has settled. The caller owns this exact disposition and
+    /// retains the original Cell Turn until it publishes the return.
+    pub(super) unsafe fn retire_ordinary(&self, held: &mut CellTurn<'_>) -> Result<Retired, Error> {
+        let state = self.state(held)?;
+        let record = state.cell.as_ref().expect("live Cell");
+        if record.role != Role::Ordinary
+            || !state.accesses.is_empty()
+            || !matches!(record.storage, Storage::Retained(_))
+        {
+            return Err(Error::Access);
+        }
+        let Record {
+            allocation,
+            storage,
+            ..
+        } = state.cell.take().expect("validated Cell");
+        let Storage::Retained(_ended) = storage else {
+            unreachable!("validated retained storage");
+        };
+        Ok(unsafe { allocation.retire() })
+    }
+}
+
+#[cfg(any(limen_cooperative, test))]
+mod ordinary {
+    use super::super::{
+        AccessCursor, Admission, Cell, CellConstruction, CellId, CellRef, CellSlot, Error, Role,
+        TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
+    };
+    use super::Retired;
+
+    impl CellRef {
+        pub(in crate::basis) fn check_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+            let state = held.access(&self.slot.0).expect("original Cell");
+            if state.generation != Some(self.id.generation) {
+                return Err(Error::Scope);
+            }
+            let record = state.cell.as_ref().ok_or(Error::Scope)?;
+            if record.role != Role::Ordinary {
+                return Err(Error::Scope);
+            }
+            if record.admission != Admission::Open {
+                return Err(Error::Shut);
+            }
+            Ok(())
+        }
+    }
+
+    impl Cell {
+        pub(in crate::basis) fn reference(&self) -> CellRef {
+            self.0
+        }
+
+        pub(in crate::basis) fn shut_disposition(
+            &self,
+            held: &mut TurnAccess<'_>,
+        ) -> Result<(), Error> {
+            self.0.check_open(held)?;
+            let state = held.access(&self.slot().0).expect("original Cell");
+            state.cell.as_mut().expect("validated Cell").admission = Admission::Shut;
+            Ok(())
+        }
+    }
+
+    impl CellConstruction {
+        pub(in crate::basis) fn disposition(&self, id: CellId) -> Result<CellRef, Error> {
+            self.0.acquire(|state| {
+                let original = Self::original(state, id)?;
+                if original.disposition.is_none() {
+                    return Err(Error::Access);
+                }
+                Ok(original.cell)
+            })?
+        }
+
+        pub(in crate::basis) fn plan_disposition<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
+            plan.insert(&self.0).expect("original construction");
+        }
+
+        /// The target Holding has already preflighted its exact interval
+        /// and permanent slot. This is the first disposition commit write.
+        pub(in crate::basis) fn take_disposition(
+            &self,
+            held: &mut TurnAccess<'_>,
+            reference: CellRef,
+        ) -> Result<Cell, Error> {
+            reference.check_open(held)?;
+            let state = held.access(&self.0).expect("original construction");
+            let original = Self::original(state, reference.id())?;
+            original.disposition.take().ok_or(Error::Access)
+        }
+
+        /// End the original direct authorization position after the Cell
+        /// was retired by its actual new owner. No physical refund occurs
+        /// here, and a live original instance is never forgotten.
+        pub fn forget_retired(&self, id: CellId, mode: TurnMode) -> Result<(), Error> {
+            let slot = self
+                .0
+                .acquire(|state| Ok::<_, Error>(Self::original(state, id)?.cell.slot()))??;
+            let mut workspace = TurnWorkspace::<2>::new();
+            let mut plan = workspace.plan();
+            self.plan_disposition(&mut plan);
+            slot.plan(&mut plan);
+            plan.acquire(mode, |held| {
+                let (state, cell) = slot.together(held, &self.0);
+                let original = Self::original(state, id)?;
+                if original.disposition.is_some()
+                    || (cell.state.generation == Some(id.generation) && cell.state.cell.is_some())
+                {
+                    return Err(Error::Access);
+                }
+                original.holding.shut();
+                match original.holding.consume() {
+                    Ok(_) | Err(pend::Error::Exhausted) => {}
+                    Err(_) => unreachable!("original direct holding"),
+                }
+                *state = None;
+                Ok(())
+            })?
+        }
+    }
+
+    /// Prepaid stable receiving position for a released ordinary Holding.
+    /// Its Cell remains here while the real native/ordinary accesses drain.
+    /// It owns the disposition, not the source grant or an allocator policy.
+    pub struct CellReturn(TurnLock<Option<Cell>>);
+
+    impl CellReturn {
+        pub const fn new() -> Self {
+            Self(TurnLock::new(None))
+        }
+
+        pub fn observe(&self) -> Result<Option<CellId>, Error> {
+            Ok(self.0.acquire(|state| state.as_ref().map(Cell::id))?)
+        }
+
+        pub(in crate::basis) fn observe_locked(&self, held: &mut TurnAccess<'_>) -> Option<CellId> {
+            held.access(&self.0)
+                .expect("original Cell return receiver")
+                .as_ref()
+                .map(Cell::id)
+        }
+
+        pub(in crate::basis) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
+            plan.insert(&self.0).expect("original Cell return receiver");
+        }
+
+        pub(in crate::basis) fn check_empty(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+            if self.observe_locked(held).is_some() {
+                return Err(Error::Occupied);
+            }
+            Ok(())
+        }
+
+        pub(in crate::basis) fn receive(&self, held: &mut TurnAccess<'_>, cell: Cell) {
+            let receiver = held.access(&self.0).expect("original Cell return receiver");
+            assert!(receiver.is_none());
+            *receiver = Some(cell);
+        }
+
+        pub(in crate::basis) fn slot(&self, id: CellId) -> Result<&'static CellSlot, Error> {
+            self.0.acquire(|state| {
+                state
+                    .as_ref()
+                    .filter(|cell| cell.id() == id)
+                    .map(Cell::slot)
+                    .ok_or(Error::Scope)
+            })?
+        }
+
+        pub fn closed_accesses(&self, id: CellId) -> Result<AccessCursor, Error> {
+            AccessCursor::new(id, self.slot(id)?)
+        }
+
+        /// Transfer the actual retired allocation to the original durable
+        /// return owner. On failure retain the entire Cell disposition.
+        ///
+        /// # Safety
+        /// Preserve the original qualified working mapping through this
+        /// transfer; the receiver must remain live until source settlement.
+        pub unsafe fn retire(
+            &self,
+            id: CellId,
+            receiver: &mut Option<Retired>,
+            mode: TurnMode,
+        ) -> Result<(), Error> {
+            if receiver.is_some() {
+                return Err(Error::Occupied);
+            }
+            let slot = self.slot(id)?;
+            let mut workspace = TurnWorkspace::<2>::new();
+            let mut plan = workspace.plan();
+            self.plan(&mut plan);
+            slot.plan(&mut plan);
+            plan.acquire(mode, |held| unsafe {
+                self.retire_locked(held, slot, id, receiver)
+            })?
+        }
+
+        /// Check and transfer the original disposition under a caller's
+        /// additional owner protection, with the same exact Cell check.
+        ///
+        /// # Safety
+        /// The original working mapping remains valid through this transfer.
+        pub(in crate::basis) unsafe fn retire_locked(
+            &self,
+            held: &mut TurnAccess<'_>,
+            slot: &'static CellSlot,
+            id: CellId,
+            receiver: &mut Option<Retired>,
+        ) -> Result<(), Error> {
+            if receiver.is_some() {
+                return Err(Error::Occupied);
+            }
+            let (state, mut locked) = slot.together(held, &self.0);
+            let cell = state
+                .as_ref()
+                .filter(|cell| cell.id() == id)
+                .ok_or(Error::Scope)?;
+            let retired = unsafe { cell.retire_ordinary(&mut locked) }?;
+            *receiver = Some(retired);
+            *state = None;
+            Ok(())
+        }
+    }
+
+    impl Default for CellReturn {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+}
+
+#[cfg(any(limen_cooperative, test))]
+pub use ordinary::CellReturn;

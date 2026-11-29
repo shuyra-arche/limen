@@ -1,22 +1,22 @@
 //! Two q35 endpoints share one VT-d controller and retire exact bindings.
 
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 #[path = "../../../../external/binding.rs"]
 mod binding;
 
 use super::edu::{Endpoint, REQUESTER};
 use core::arch::x86_64::{__cpuid, _mm_clflush, _mm_mfence};
-use kernel::metal::{
+use limen_server::metal::{
     memory::access::treaty::device::DeviceWindow,
     memory::mmu::{
-        treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
-        x86_64::external::vtd::{
+        external::vtd::{
             Controller, Error,
             binding::{Context, Refresh, Sequence},
             command::{Change, CommandId},
             directory::{Storage, Table},
             translation::{Format, Visibility},
         },
+        treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
     },
     platform::description::treaty::acpi::RemappingUnit,
 };
@@ -268,7 +268,7 @@ pub(super) fn check(unit: RemappingUnit<'_>, registers: &mut DeviceWindow<'_>) {
     );
 }
 
-pub(super) fn check_firmware(boot: &kernel::entry::boot::Boot<'_>) {
+pub(super) fn check_firmware(boot: &limen_server::entry::boot::Boot<'_>) {
     let acpi = boot.acpi().expect("real firmware ACPI");
     let dmar = acpi.dmar().unwrap().expect("q35 intel-iommu DMAR");
     let mut units = dmar.units();

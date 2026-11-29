@@ -1,7 +1,8 @@
 # Limen
 
-Limen is the Shuyra kernel. A trusted platform image links the Rust `kernel`
-library and supplies the firmware inputs and board resources. Limen takes over
+Limen is the Shuyra kernel. A trusted platform image links the `limen_server`
+library (Cargo Package `limen-server`) and supplies the firmware inputs and
+board resources. Limen takes over
 the boot CPU, validates those inputs, and calls the image with a `Boot` value.
 The boot CPU is the *major*. The image can then start a *minor* on its own stack.
 
@@ -34,7 +35,7 @@ in `.cargo/config.toml` still apply to explicit RV64 builds.
 The supported kernel image profiles are `riscv64gc-unknown-none-elf` with the
 SBI handoff, and `x86_64-unknown-uefi` or `aarch64-unknown-uefi` with the UEFI
 handoff. Other targets select the portable library. The RV64 provider exports
-its [ELF linker script](server/src/metal/platform/boot/riscv64/linker.ld) to
+its [ELF linker script](server/src/metal/platform/image/elf/riscv64/linker.ld) to
 the image crate, which supplies the load address, readable DTB extent and
 resident major CPU materials. UEFI images pass their own resident major
 materials at the firmware handoff. [CPU boot](docs/boot.md)
@@ -45,14 +46,14 @@ rustup component add rustfmt clippy
 rustup target add riscv64gc-unknown-none-elf x86_64-unknown-uefi aarch64-unknown-uefi
 cargo build --locked --workspace --target riscv64gc-unknown-none-elf
 cargo build --locked --workspace --release --target riscv64gc-unknown-none-elf
-RUSTFLAGS=-Dwarnings cargo build --locked -p kernel --target x86_64-unknown-uefi
-RUSTFLAGS=-Dwarnings cargo build --locked -p kernel --target aarch64-unknown-uefi
+RUSTFLAGS=-Dwarnings cargo build --locked -p limen-server --target x86_64-unknown-uefi
+RUSTFLAGS=-Dwarnings cargo build --locked -p limen-server --target aarch64-unknown-uefi
 ```
 
 ```sh
 cargo fmt --all -- --check
 RUSTFLAGS=-Dwarnings cargo test --locked --workspace
-cargo test --locked --manifest-path server/tests/runner/Cargo.toml --target x86_64-unknown-linux-gnu
+cargo test --locked --manifest-path server/verify/Cargo.toml --target x86_64-unknown-linux-gnu
 bash tools/check-layout.sh
 bash tools/check-tooling.sh
 ```

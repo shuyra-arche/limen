@@ -1,14 +1,14 @@
 //! Interpret Arm platform descriptions on the ordinary Host, without native calls.
 use super::fixture::Fixture;
-use kernel::metal::{
+use limen_server::metal::{
     chrono::aarch64::description::GenericCounter,
     interrupt::aarch64::{
         gic::{GicV3, Trigger, redistributor::input::description::PrivateInterrupts},
-        timer::GenericTimer,
+        internal::timer::GenericTimer,
     },
     platform::{
         description::treaty::devicetree::{DeviceTree, Error},
-        firmware::treaty::psci::{Conduit, PsciDescription, PsciVersion},
+        firmware::treaty::psci::{Conduit, PsciDescription, PsciVersion, starts_with_psci},
     },
     processor::description::aarch64::cpu::Aarch64Cpus,
 };
@@ -40,17 +40,49 @@ fn affinity_descriptions_keep_their_original_scope() {
     let scope = Aarch64Cpus::read(&tree).unwrap().unwrap();
     let candidates: Vec<_> = scope.candidates().collect();
     assert_eq!(candidates.len(), 2);
-    assert_eq!(candidates[0].affinity, 0);
-    assert!(candidates[0].enabled);
-    assert!(candidates[0].starts_with_psci);
-    assert_eq!(candidates[1].affinity, 0x1_0000_0001);
-    assert!(!candidates[1].enabled);
-    assert_ne!(candidates[0].source, candidates[1].source);
+    assert_eq!(candidates[0].id(), 0);
+    assert!(candidates[0].enabled());
+    assert!(starts_with_psci(candidates[0].node()).unwrap());
+    assert_eq!(candidates[1].id(), 0x1_0000_0001);
+    assert!(!candidates[1].enabled());
+    assert_ne!(candidates[0].source(), candidates[1].source());
 
     for (affinities, error) in [([0, 0], Error::Conflict), ([0, 1 << 24], Error::Range)] {
         let bytes = cpus(&affinities);
         let tree = DeviceTree::new(&bytes).unwrap();
         assert_eq!(Aarch64Cpus::read(&tree).err(), Some(error));
+    }
+}
+
+#[test]
+fn cpu_identity_is_independent_of_firmware_start_method() {
+    for method in [
+        None,
+        Some(b"psci\0".as_slice()),
+        Some(b"spin-table\0".as_slice()),
+    ] {
+        let mut fixture = Fixture::root();
+        fixture.node(b"cpus");
+        fixture.cells(b"#address-cells", &[1]);
+        fixture.cells(b"#size-cells", &[0]);
+        fixture.node(b"cpu@7");
+        fixture.property(b"device_type", b"cpu\0");
+        fixture.cells(b"reg", &[7]);
+        if let Some(method) = method {
+            fixture.property(b"enable-method", method);
+        }
+        fixture.end();
+        fixture.end();
+        let bytes = fixture.finish();
+        let tree = DeviceTree::new(&bytes).unwrap();
+        let scope = Aarch64Cpus::read(&tree).unwrap().unwrap();
+        let cpu = scope.cpu(7).unwrap();
+        assert_eq!(cpu.id(), 7);
+        assert!(cpu.enabled());
+        assert_eq!(
+            starts_with_psci(cpu.node()).unwrap(),
+            method == Some(b"psci\0")
+        );
     }
 }
 
@@ -145,7 +177,7 @@ fn timer_with_properties(
 fn timer_description_resolves_its_actual_interrupt_domain() {
     let bytes = timer(11);
     let tree = DeviceTree::new(&bytes).unwrap();
-    let counter = GenericCounter::read(&tree).unwrap().unwrap();
+    let counter = GenericCounter::describe(&tree).unwrap().unwrap();
     let interrupts = PrivateInterrupts::read(
         &tree,
         counter.source(),
@@ -170,7 +202,7 @@ fn invalid_ppi_does_not_invalidate_counter_description() {
     for (ppi, error) in [(16, Error::Range), (13, Error::Conflict)] {
         let bytes = timer(ppi);
         let tree = DeviceTree::new(&bytes).unwrap();
-        let counter = GenericCounter::read(&tree).unwrap().unwrap();
+        let counter = GenericCounter::describe(&tree).unwrap().unwrap();
         assert_eq!(counter.described_frequency().unwrap().get(), 62_500_000);
         assert_eq!(
             PrivateInterrupts::read(
@@ -188,7 +220,7 @@ fn invalid_ppi_does_not_invalidate_counter_description() {
 fn timer_roles_select_only_from_the_checked_interrupt_list() {
     let bytes = timer_with(&[7, 1, 14, 4, 7, 1, 11, 1], Some(b"phys\0virt\0"), true);
     let tree = DeviceTree::new(&bytes).unwrap();
-    let counter = GenericCounter::read(&tree).unwrap().unwrap();
+    let counter = GenericCounter::describe(&tree).unwrap().unwrap();
     let interrupts = PrivateInterrupts::read(
         &tree,
         counter.source(),
@@ -217,7 +249,7 @@ fn timer_roles_select_only_from_the_checked_interrupt_list() {
 
     let bytes = timer_with(&[1, 14, 4, 1, 11, 4], None, false);
     let tree = DeviceTree::new(&bytes).unwrap();
-    let counter = GenericCounter::read(&tree).unwrap().unwrap();
+    let counter = GenericCounter::describe(&tree).unwrap().unwrap();
     let interrupts = PrivateInterrupts::read(
         &tree,
         counter.source(),
@@ -235,7 +267,7 @@ fn timer_roles_select_only_from_the_checked_interrupt_list() {
         false,
     );
     let tree = DeviceTree::new(&bytes).unwrap();
-    let counter = GenericCounter::read(&tree).unwrap().unwrap();
+    let counter = GenericCounter::describe(&tree).unwrap().unwrap();
     let interrupts = PrivateInterrupts::read(
         &tree,
         counter.source(),
@@ -249,7 +281,7 @@ fn timer_roles_select_only_from_the_checked_interrupt_list() {
 
     let bytes = timer_with(&[7, 1, 14, 4, 8, 1, 11, 4], Some(b"phys\0virt\0"), true);
     let tree = DeviceTree::new(&bytes).unwrap();
-    let counter = GenericCounter::read(&tree).unwrap().unwrap();
+    let counter = GenericCounter::describe(&tree).unwrap().unwrap();
     assert_eq!(
         PrivateInterrupts::read(
             &tree,
@@ -266,7 +298,7 @@ fn counter_and_timer_validate_only_their_own_facts() {
     let specifiers = [1, 13, 4, 1, 14, 4, 1, 11, 4];
     let bytes = timer_with_properties(&specifiers, None, false, 62_500_000, b"invalid");
     let tree = DeviceTree::new(&bytes).unwrap();
-    let counter = GenericCounter::read(&tree).unwrap().unwrap();
+    let counter = GenericCounter::describe(&tree).unwrap().unwrap();
     let interrupts = PrivateInterrupts::read(
         &tree,
         counter.source(),
@@ -280,7 +312,7 @@ fn counter_and_timer_validate_only_their_own_facts() {
 
     let bytes = timer_with_properties(&specifiers, None, false, 0, b"");
     let tree = DeviceTree::new(&bytes).unwrap();
-    assert_eq!(GenericCounter::read(&tree).err(), Some(Error::Range));
+    assert_eq!(GenericCounter::describe(&tree).err(), Some(Error::Range));
     let source = tree.find_path(b"/timer").unwrap().unwrap().id();
     let interrupts =
         PrivateInterrupts::read(&tree, source, GicV3::read(&tree).unwrap().unwrap()).unwrap();
@@ -295,7 +327,7 @@ fn counter_and_timer_validate_only_their_own_facts() {
 
 #[test]
 fn shared_routes_retain_their_domain_and_exclude_private_and_special_ids() {
-    use kernel::metal::interrupt::aarch64::gic::distributor::Route;
+    use limen_server::metal::interrupt::aarch64::gic::distributor::Route;
     for (entry, expected) in [
         ([0, 0, 4], Ok((32, Trigger::LevelHigh))),
         ([0, 987, 1], Ok((1019, Trigger::EdgeRising))),

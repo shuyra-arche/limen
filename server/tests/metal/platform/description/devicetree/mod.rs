@@ -1,4 +1,4 @@
-use kernel::metal::platform::description::treaty::devicetree::{DeviceTree, Error};
+use limen_server::metal::platform::description::treaty::devicetree::{DeviceTree, Error};
 
 mod fixture;
 use fixture::Fixture;
@@ -177,6 +177,8 @@ fn rejects_registers_in_an_unsupported_address_domain() {
     let serial = tree.find_path(b"/isa/serial@8").unwrap().unwrap();
     assert_eq!(serial.register(0), Err(Error::Unsupported));
 }
+
+mod cpu;
 
 mod riscv64;
 

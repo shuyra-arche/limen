@@ -1,5 +1,5 @@
 //! Terminal diagnostics for early exceptions on major and minor CPUs.
-use super::Terminal;
+use crate::metal::platform::handoff::terminal_for_trap;
 use crate::metal::processor::executor::local::stack::Stack;
 use core::sync::atomic::AtomicPtr;
 
@@ -34,13 +34,9 @@ impl Trap {
             stack,
             status,
         } = self;
-        // RV64 may trap while clearing BSS. Probe firmware directly in that
-        // path so reporting does not depend on a published terminal.
-        #[cfg(limen_firmware = "sbi")]
-        let terminal = Terminal::sbi_initial();
-        #[cfg(limen_firmware = "uefi")]
-        let terminal = Terminal::early();
-        terminal.reject(format_args!(
+        // Handoff supplies the diagnostic capability valid for its original
+        // entry, including traps before ordinary initialization.
+        terminal_for_trap().reject(format_args!(
             "FAIL Limen boot trap: cause={cause:#x} pc={pc:#x} value={value:#x} stack={stack:#x} status={status:#x}\n"
         ))
     }

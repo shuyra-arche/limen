@@ -2,7 +2,7 @@
 
 mod allocation;
 mod allowance;
-pub(crate) mod bootstrap;
+mod bootstrap;
 mod directory;
 mod pool;
 // The independent target stack fixture exercises Buddy's native storage geometry.
@@ -16,7 +16,7 @@ use allocation::{Allocation, AllocationConstruction, AllocationId, MappedStorage
 use allowance::{Allowance, AllowanceId};
 use bootstrap::Config;
 use region::Region;
-use returns::{Retired, ReturnId, Returned};
+use returns::{ReturnId, Returned};
 use source::{Allocator, RegionId, SourceId};
 use treaty::{Candidate, Error, RamPurpose, RegionDescription, RegionOrigin};
 

@@ -12,19 +12,22 @@ on:
       - '.cargo/**'
       - 'server/Cargo.toml'
       - 'server/build.rs'
-      - 'server/tests/qemu.version'
-      - 'server/tests/runner/**'
-      - '!server/tests/runner/observe/**'
-      - '!server/tests/runner/tests/**'
-      - 'server/tests/target/Cargo.toml'
-      - 'server/tests/target/Cargo.lock'
-      - 'server/tests/target/build.rs'
-      - 'server/tests/target/support/**'
-      - 'server/tests/target/**/Cargo.toml'
-      - 'server/tests/target/**/build.rs'
-      - 'server/tests/target/**/benches/**'
-      # An integration entry may provide either or both purposes.
-      - 'server/tests/target/**/tests/**'
+      - 'server/src/metal/platform/image/**/linker.ld'
+      - 'server/verify/qemu.version'
+      - 'server/verify/Cargo.toml'
+      - 'server/verify/Cargo.lock'
+      - 'server/verify/runner/**'
+      - '!server/verify/runner/observe/**'
+      - '!server/verify/runner/tests/**'
+      - 'server/verify/guest/**'
+      - 'server/verify/build/**'
+      - 'server/verify/image/Cargo.toml'
+      - 'server/verify/image/*/Cargo.toml'
+      - '!server/verify/image/module/Cargo.toml'
+      - 'server/verify/image/benches/**'
+      - 'server/verify/image/*/benches/**'
+      - 'server/verify/image/machine/**'
+      - 'server/verify/image/elf/**'
       - 'server/benches/**'
       - '!**/*.md'
       - '!**/*.mdx'
@@ -39,12 +42,16 @@ concurrency:
 
 jobs:
   bench:
-    name: riscv64 / bench
+    name: ${{ matrix.architecture }} / bench
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [riscv64, aarch64, x86_64]
     runs-on: ubuntu-latest
     container: debian:trixie
     timeout-minutes: 20
     env:
-      LIMEN_TEST_ARCH: riscv64
+      LIMEN_TEST_ARCH: ${{ matrix.architecture }}
     steps:
       - name: Install base tools
         id: base_tools
@@ -59,11 +66,11 @@ jobs:
       - name: Install QEMU and firmware
         id: tools
         shell: bash
-        run: bash server/tests/runner/ci/qemu.sh "$LIMEN_TEST_ARCH"
+        run: bash server/verify/runner/ci/qemu.sh "$LIMEN_TEST_ARCH"
       - name: Install pinned toolchain
         id: toolchain
         shell: bash
-        run: bash server/tests/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
+        run: bash server/verify/runner/ci/toolchain.sh "$LIMEN_TEST_ARCH"
       - name: Record source
         id: source
         run: |
@@ -78,25 +85,25 @@ jobs:
           set -euo pipefail
           mkdir -p .integration/stages
           host=x86_64-unknown-linux-gnu
-          cargo build --locked --manifest-path server/tests/runner/Cargo.toml \
+          CARGO_PROFILE_DEV_PANIC=unwind cargo build --locked --manifest-path server/verify/Cargo.toml \
             -p kernel-verification --target "$host" 2>&1 | tee .integration/stages/runner.log
-          runner="$PWD/server/tests/runner/target/$host/debug/verify"
+          runner="$PWD/server/verify/target/$host/debug/verify"
           echo "LIMEN_TEST_RUNNER=$runner" >> "$GITHUB_ENV"
 
       - name: Record benchmark context
         id: context
         shell: bash
-        run: bash server/tests/runner/ci/benchmark-context.sh
+        run: bash server/verify/runner/ci/benchmark-context.sh
 
-      - name: Build candidate guest images
+      - name: Build measurement images
         id: build
         shell: bash
         run: |
           set -euo pipefail
-          cargo -Z panic-abort-tests bench --locked --no-run --message-format=json \
-            --manifest-path server/tests/target/Cargo.toml \
-            -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" --features "kernel-guest/bench,$LIMEN_TEST_ARCH-guest/bench" \
-            --target "$LIMEN_TEST_TARGET" --tests --benches \
+          cargo -Z panic-abort-tests bench --locked --no-run --message-format=json-render-diagnostics \
+            --manifest-path server/verify/Cargo.toml \
+            -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" \
+            --target "$LIMEN_TEST_TARGET" --benches \
             > .integration/stages/artifacts.jsonl
 
       - name: Run selected benchmark images
@@ -130,7 +137,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: bench-riscv64
+          name: bench-${{ matrix.architecture }}
           path: .integration/
           include-hidden-files: true
           if-no-files-found: warn

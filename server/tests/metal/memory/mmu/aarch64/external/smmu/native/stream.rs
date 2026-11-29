@@ -1,7 +1,7 @@
 //! Two EDU endpoints under the virt PCI host's checked stream mapping.
 use core::arch::asm;
-use kernel::metal::{
-    memory::mmu::aarch64::external::smmu::{
+use limen_server::metal::{
+    memory::mmu::external::smmu::{
         Binding, Context, Controller, Sequence, Storage, StreamTable,
         directory::Entry,
         translation::{Access, Format},
@@ -44,7 +44,7 @@ pub(super) unsafe fn directory() -> (Storage<'static>, StreamTable) {
     )
 }
 
-#[path = "../../../../../../../target/support/pci/ecam.rs"]
+#[path = "../../../../../../../../verify/guest/pci/ecam.rs"]
 mod pci;
 use pci::Edu;
 pub(super) use pci::RID;

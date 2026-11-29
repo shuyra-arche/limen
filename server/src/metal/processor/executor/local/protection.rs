@@ -2,14 +2,24 @@
 
 use core::{cell::Cell, marker::PhantomData};
 
+#[cfg(any(limen_target, test))]
+use crate::metal::processor::treaty::protection::Masking;
 use crate::metal::sync::local::LocalSync;
 
+#[cfg(limen_target)]
+use super::super::backend::protection as native;
 use super::Executor;
+#[cfg(all(test, not(limen_target)))]
+use super::native;
+
 #[cfg(any(limen_target, test))]
-use super::backend;
+type Mask = <native::Native as Masking>::Mask;
 
 #[derive(Clone, Copy)]
 struct Active {
+    #[cfg(any(limen_target, test))]
+    saved: Mask,
+    #[cfg(not(any(limen_target, test)))]
     saved: usize,
     depth: usize,
 }
@@ -18,12 +28,16 @@ pub(super) struct LocalProtection {
     active: Cell<Option<Active>>,
 }
 
+#[cfg(any(limen_target, test))]
 impl LocalProtection {
-    #[cfg(any(limen_target, test))]
     pub(super) const fn new() -> Self {
         Self {
             active: Cell::new(None),
         }
+    }
+
+    pub(super) fn depth(&self) -> Option<usize> {
+        self.active.get().map(|active| active.depth)
     }
 }
 
@@ -31,7 +45,7 @@ impl LocalProtection {
 #[must_use]
 pub(in crate::metal) struct Protection {
     local: &'static Executor,
-    same_hart: PhantomData<*mut ()>,
+    same_processor: PhantomData<*mut ()>,
 }
 
 impl Protection {
@@ -42,11 +56,7 @@ impl Protection {
 
     #[cfg(any(limen_target, test))]
     pub(in crate::metal::processor) fn is_outer(&self) -> bool {
-        self.local
-            .protection
-            .active
-            .get()
-            .is_some_and(|active| active.depth == 1)
+        self.local.protection.depth() == Some(1)
     }
 }
 
@@ -55,7 +65,7 @@ impl Executor {
     /// # Safety
     /// The caller has just verified this CPU's installed ordinary entry.
     pub(in crate::metal::processor) unsafe fn acquire_protection(&'static self) -> Protection {
-        let saved = unsafe { backend::mask_interrupts() };
+        let saved = unsafe { native::Native::mask() };
         let active = match self.protection.active.get() {
             Some(active) => Active {
                 depth: active.depth.checked_add(1).expect("local protection depth"),
@@ -66,7 +76,7 @@ impl Executor {
         self.protection.active.set(Some(active));
         Protection {
             local: self,
-            same_hart: PhantomData,
+            same_processor: PhantomData,
         }
     }
 }
@@ -89,9 +99,9 @@ impl Drop for Protection {
 }
 
 #[cfg(any(limen_target, test))]
-fn restore_interrupts(saved: usize) {
+fn restore_interrupts(saved: Mask) {
     // The first protection retains the native mask's original state.
-    unsafe { backend::restore_interrupts(saved) };
+    unsafe { native::Native::restore(saved) };
 }
 
 #[cfg(not(any(limen_target, test)))]

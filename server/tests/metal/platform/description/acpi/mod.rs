@@ -1,5 +1,9 @@
-use kernel::metal::platform::description::treaty::acpi::{
+use limen_server::metal::platform::description::treaty::acpi::{
     Acpi, Error, IoApic, Polarity, Processor, SourceOverride, Trigger,
+};
+use limen_server::metal::processor::description::{
+    cpu::Cpu,
+    x86_64::cpu::{Source, X86Cpus},
 };
 use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 
@@ -136,6 +140,27 @@ fn retains_source_scoped_unknown_tables_and_typed_madt_records() {
     assert!(processors[0].enabled());
     assert!(!processors[1].enabled());
     assert!(processors[1].online_capable());
+    let cpus = X86Cpus::read(madt);
+    let cpu: Cpu<Source<'_>> = cpus.cpu(11).unwrap();
+    let wide = cpus.cpu(258).unwrap();
+    assert_eq!(cpus.candidates().count(), 2);
+    assert_eq!(cpu.id(), 11);
+    assert_eq!(cpu.uid(), 6);
+    assert!(cpu.enabled());
+    assert!(!cpu.online_capable());
+    assert_eq!(wide.uid(), 7);
+    assert!(!wide.enabled());
+    assert!(wide.online_capable());
+    assert!(!cpus.enabled_local_apic(2));
+    assert!(cpus.cpu(2).is_none());
+    assert_eq!(cpu.source().table().physical(), cpus.source().physical());
+    assert_eq!(cpu.source().record().offset(), 44);
+    assert_eq!(wide.source().record().offset(), 52);
+    assert_eq!(wide.source().processor(), processors[1]);
+    assert_eq!(
+        wide.source().record().bytes(),
+        &madt.table().bytes()[52..68]
+    );
     assert_eq!(
         madt.io_apics().collect::<Vec<_>>(),
         [IoApic {
@@ -280,18 +305,18 @@ fn rejects_second_madt_and_duplicate_usable_identities_or_routes() {
         let tables = firmware.discover().unwrap();
         let topology = tables.madt().unwrap();
         assert_eq!(topology.processors().count(), 2);
-        assert!(topology.enabled_local_apic(11));
-        assert!(!topology.enabled_local_apic(12));
+        let cpus = X86Cpus::read(topology);
+        assert_eq!(cpus.candidates().count(), 1);
+        assert!(cpus.enabled_local_apic(11));
+        assert!(!cpus.enabled_local_apic(12));
+        assert_eq!(cpus.cpu(11).unwrap().source().record().bytes(), apic);
     }
     let firmware = Firmware::new(vec![(FIRST, madt(&absent_apic))]);
-    assert!(
-        !firmware
-            .discover()
-            .unwrap()
-            .madt()
-            .unwrap()
-            .enabled_local_apic(11)
-    );
+    let tables = firmware.discover().unwrap();
+    let cpus = X86Cpus::read(tables.madt().unwrap());
+    assert_eq!(cpus.candidates().count(), 0);
+    assert!(cpus.cpu(11).is_none());
+    assert!(!cpus.enabled_local_apic(11));
 }
 
 #[test]
@@ -399,5 +424,67 @@ fn dmar_preserves_segment_scope_and_register_aperture() {
         invalid[offset] = byte;
         let fixture = Firmware::new(vec![(FIRST, table(*b"DMAR", 1, &invalid))]);
         assert!(fixture.discover().unwrap().dmar().is_err());
+    }
+}
+
+fn hpet_body() -> [u8; 20] {
+    let mut body = [0; 20];
+    body[..4].copy_from_slice(&0x8086_a201u32.to_le_bytes());
+    body[8..16].copy_from_slice(&0xfed0_0000u64.to_le_bytes());
+    body
+}
+
+#[test]
+fn hpet_requires_one_original_revision_one_memory_block() {
+    let body = hpet_body();
+    let firmware = Firmware::new(vec![(FIRST, table(*b"HPET", 1, &body))]);
+    let acpi = firmware.discover().unwrap();
+    let description = acpi.hpet().unwrap().unwrap();
+    assert_eq!(description.table().physical(), range(FIRST, FIRST + 56));
+    assert_eq!(description.registers(), range(0xfed0_0000, 0xfed0_0400));
+    assert_eq!(description.block_id(), 0x8086_a201);
+    assert_eq!(description.number(), 0);
+
+    let firmware = Firmware::new(vec![
+        (FIRST, table(*b"HPET", 1, &body)),
+        (SECOND, table(*b"HPET", 1, &body)),
+    ]);
+    assert_eq!(
+        firmware.discover().unwrap().hpet().unwrap_err(),
+        Error::DuplicateTable
+    );
+    let firmware = Firmware::new(vec![(FIRST, table(*b"HPET", 2, &body))]);
+    assert_eq!(
+        firmware.discover().unwrap().hpet().unwrap_err(),
+        Error::UnsupportedRevision
+    );
+    let firmware = Firmware::new(vec![(FIRST, table(*b"HPET", 1, &body[..19]))]);
+    assert_eq!(
+        firmware.discover().unwrap().hpet().unwrap_err(),
+        Error::InvalidLength
+    );
+    let firmware = Firmware::new(Vec::new());
+    assert!(firmware.discover().unwrap().hpet().unwrap().is_none());
+}
+
+#[test]
+fn hpet_rejects_invalid_identity_gas_and_extent_before_mapping() {
+    for (offset, value) in [(0, 0), (4, 1), (5, 8), (6, 1), (7, 1), (19, 3)] {
+        let mut body = hpet_body();
+        body[offset] = value;
+        let firmware = Firmware::new(vec![(FIRST, table(*b"HPET", 1, &body))]);
+        assert_eq!(
+            firmware.discover().unwrap().hpet().unwrap_err(),
+            Error::InvalidRecord
+        );
+    }
+    for address in [0, 0xfed0_0001, u64::MAX - 1023] {
+        let mut body = hpet_body();
+        body[8..16].copy_from_slice(&address.to_le_bytes());
+        let firmware = Firmware::new(vec![(FIRST, table(*b"HPET", 1, &body))]);
+        assert_eq!(
+            firmware.discover().unwrap().hpet().unwrap_err(),
+            Error::InvalidAddress
+        );
     }
 }

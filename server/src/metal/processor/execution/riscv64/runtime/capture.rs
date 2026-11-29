@@ -1,0 +1,225 @@
+//! Original native IRQ capture and exact return.
+
+use core::{arch::naked_asm, mem::offset_of, ops::Range};
+
+use crate::metal::{
+    interrupt::{riscv64::internal::supervisor::Cause, treaty::TimerReceipt},
+    processor::{
+        description::riscv64::status::{EXTENSION_MASK, SUPERVISOR_PREVIOUS, Status},
+        execution::{
+            continuation::Continuation,
+            runtime::{Capture, Interrupt, Return},
+        },
+        executor::{local, riscv64::local::EXTENSION_WINDOW},
+    },
+};
+
+use super::super::{
+    continuation::{Frame, enter_frame, resume_frame},
+    extension::{IRQ_END, IRQ_START, Segment, first_use, preserve_all},
+    profile,
+    terminal::trap as terminal,
+};
+
+const INTERRUPT: usize = 1 << (usize::BITS - 1);
+const SOFTWARE_CAUSE: usize = INTERRUPT | 1;
+const TIMER_CAUSE: usize = INTERRUPT | 5;
+const ILLEGAL_INSTRUCTION: usize = 2;
+
+/// The original live supervisor frame, cause and local return position.
+pub(in crate::metal::processor::execution) struct Native<'frame> {
+    cause: Cause,
+    frame: &'frame mut Frame,
+    returning: &'frame mut Option<Return>,
+}
+
+impl Interrupt<'_> {
+    /// Observe the original supervisor cause; this grants no reception right.
+    pub fn cause(&self) -> Cause {
+        self._native.cause
+    }
+
+    /// Run an independent native scratch segment within this live handler.
+    ///
+    /// # Safety
+    /// The eager segment belongs exclusively to this handler. Its complete
+    /// scratch image and calls fit the remaining IRQ stack. The body keeps
+    /// interrupts masked and does not pause, fault, or unwind.
+    pub unsafe fn run_segment(&mut self, segment: &mut Segment<'_>) -> Option<usize> {
+        let (processor, _) = local::interrupt_local()?;
+        if processor != self.processor() {
+            return None;
+        }
+        unsafe { segment.run_interrupt(processor) }
+    }
+}
+
+/// Consume the accepted capture to request one native return redirection.
+/// The original occupancy and stop permission are checked by Execution.
+pub(in crate::metal::processor) fn request_return(
+    receipt: TimerReceipt<'_>,
+    span: &Range<usize>,
+    dispatcher: &'static Continuation,
+    retain: Option<&'static Continuation>,
+) -> bool {
+    let interrupt = receipt.into_interrupt();
+    if interrupt.cause() != Cause::Timer
+        || !span.contains(&interrupt._native.frame.pc)
+        || interrupt._native.returning.is_some()
+    {
+        return false;
+    }
+    *interrupt._native.returning = Some(Return::new(dispatcher, retain));
+    true
+}
+
+extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
+    let status = Status::from_bits(frame.status);
+    if !status.previous_supervisor() || !profile::integer(status) {
+        return false;
+    }
+    let Some((processor, runtime)) = local::interrupt_local() else {
+        return false;
+    };
+    let mut returning = None;
+    let cause = match cause {
+        SOFTWARE_CAUSE if runtime.material.sources.software() => Cause::Software,
+        TIMER_CAUSE if runtime.material.sources.timer() => Cause::Timer,
+        _ => return false,
+    };
+    let native = Native {
+        cause,
+        frame,
+        returning: &mut returning,
+    };
+    runtime.handle(Capture::Interrupt(Interrupt::new(processor, native)));
+    if let Some(returning) = returning {
+        unsafe { returning.complete(processor, frame) };
+    }
+    true
+}
+
+#[unsafe(naked)]
+#[rustc_align(4)]
+pub(super) unsafe extern "C" fn vector() -> ! {
+    naked_asm!(
+        // Before stores can occur, sp names either the admitted mapped stack or
+        // zero. The short swap/store prefix uses no recoverable instructions.
+        "csrrw sp, sscratch, sp",
+        "beqz sp, 4f",
+        "addi sp, sp, -{size}",
+        "sd t0, 5*8(sp)",
+        "csrrw t0, sscratch, zero",
+        "sd t0, 2*8(sp)",
+        "sd zero, 0(sp)",
+        // The status and PC are saved before dispatch. An unsupported trap
+        // uses the independent terminal path and never returns through here.
+        "sd x1, 1*8(sp)",
+        "sd x3, 3*8(sp)",
+        "sd x4, 4*8(sp)",
+        "sd x6, 6*8(sp)",
+        "sd x7, 7*8(sp)",
+        "sd x8, 8*8(sp)",
+        "sd x9, 9*8(sp)",
+        "sd x10, 10*8(sp)",
+        "sd x11, 11*8(sp)",
+        "sd x12, 12*8(sp)",
+        "sd x13, 13*8(sp)",
+        "sd x14, 14*8(sp)",
+        "sd x15, 15*8(sp)",
+        "sd x16, 16*8(sp)",
+        "sd x17, 17*8(sp)",
+        "sd x18, 18*8(sp)",
+        "sd x19, 19*8(sp)",
+        "sd x20, 20*8(sp)",
+        "sd x21, 21*8(sp)",
+        "sd x22, 22*8(sp)",
+        "sd x23, 23*8(sp)",
+        "sd x24, 24*8(sp)",
+        "sd x25, 25*8(sp)",
+        "sd x26, 26*8(sp)",
+        "sd x27, 27*8(sp)",
+        "sd x28, 28*8(sp)",
+        "sd x29, 29*8(sp)",
+        "sd x30, 30*8(sp)",
+        "sd x31, 31*8(sp)",
+        "csrr t0, sstatus",
+        "sd t0, {status}(sp)",
+        "andi t0, t0, {supervisor}",
+        "beqz t0, 3f",
+        "csrr t0, sepc",
+        "sd t0, {pc}(sp)",
+        // Only an actual admitted local Window may account for live
+        // extensions. Save through native code before any Rust handler.
+        "sd zero, {extension}(sp)",
+        "sd zero, {reserved}(sp)",
+        "beqz tp, 3f",
+        "ld a0, {resident}(tp)",
+        "csrr a1, scause",
+        "bgez a1, 7f",
+        "ld t0, {status}(sp)",
+        "li t1, {extensions}",
+        "and t0, t0, t1",
+        "beqz a0, 5f",
+        // Only a resident window with an explicitly admitted PC may enter
+        // an ordinary handler. A masked-only segment has an empty span.
+        "ld t0, {pc}(sp)",
+        "ld t1, {irq_start}(a0)",
+        "bltu t0, t1, 3f",
+        "ld t1, {irq_end}(a0)",
+        "bgeu t0, t1, 3f",
+        "sd a0, {extension}(sp)",
+        "call {preserve}",
+        // The integer Frame is normalized; its separate Window is now
+        // the complete saved extension relation. Restore the real Clean
+        // controls from the actual installation, never the old Dirty bits.
+        "ld t0, {status}(sp)",
+        "li t1, {extensions}",
+        "not t1, t1",
+        "and t0, t0, t1",
+        "sd t0, {status}(sp)",
+        "j 6f",
+        "5: bnez t0, 3f",
+        "6: csrr a1, scause",
+        "mv a0, sp",
+        "call {dispatch}",
+        "beqz a0, 3f",
+        "addi t0, sp, {size}",
+        "csrw sscratch, t0",
+        "mv a0, sp",
+        "tail {enter_frame}",
+        // Synchronous first use stays in the native frame. Neither the
+        // original instruction nor any other extension is re-executed here.
+        "7: li t0, {illegal}",
+        "bne a1, t0, 3f",
+        "beqz a0, 3f",
+        "ld a1, {pc}(sp)",
+        "call {first_use}",
+        "beqz a0, 3f",
+        "addi t0, sp, {size}",
+        "csrw sscratch, t0",
+        "mv a0, sp",
+        "tail {resume_frame}",
+        "3: ld sp, 2*8(sp)",
+        "tail {terminal}",
+        "4: csrrw sp, sscratch, zero",
+        "tail {terminal}",
+        size = const size_of::<Frame>(),
+        status = const offset_of!(Frame, status),
+        pc = const offset_of!(Frame, pc),
+        irq_start = const IRQ_START,
+        irq_end = const IRQ_END,
+        supervisor = const SUPERVISOR_PREVIOUS,
+        extension = const offset_of!(Frame, extension),
+        reserved = const offset_of!(Frame, reserved),
+        resident = const EXTENSION_WINDOW,
+        extensions = const EXTENSION_MASK,
+        illegal = const ILLEGAL_INSTRUCTION,
+        preserve = sym preserve_all,
+        first_use = sym first_use,
+        dispatch = sym dispatch,
+        enter_frame = sym enter_frame,
+        resume_frame = sym resume_frame,
+        terminal = sym terminal,
+    );
+}

@@ -1,9 +1,6 @@
-use guest::{Boot, bench};
-use kernel::metal::{
-    chrono::{
-        riscv64::{description::RiscvTimebase, time::Counter},
-        treaty::Clock,
-    },
+use guest::bench;
+use limen_server::metal::{
+    chrono::treaty::Clock,
     sync::treaty::{LeafLock, TurnLock},
 };
 
@@ -24,14 +21,7 @@ fn measure(clock: &Clock, mut increment: impl FnMut()) -> [u64; SAMPLES] {
     })
 }
 
-pub fn check(boot: Boot<'_>) {
-    let hart = boot.hart();
-    assert_eq!(hart, 0);
-    assert!(boot.riscv_cpus().cpu(1).unwrap().is_none());
-    let timebase = RiscvTimebase::describe(boot.riscv_cpus()).unwrap().unwrap();
-    let counter = unsafe { Counter::admit(timebase, hart as u64) }.unwrap();
-    let clock = counter.clock();
-
+pub fn run(clock: &Clock) {
     let leaf = LeafLock::new(0_usize);
     let turn = TurnLock::new(0_usize);
     let leaf_elapsed = measure(clock, || leaf.acquire(|value| *value += 1).unwrap());

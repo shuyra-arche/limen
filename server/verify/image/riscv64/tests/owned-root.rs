@@ -1,0 +1,23 @@
+#![no_std]
+#![no_main]
+#![feature(custom_test_frameworks)]
+#![test_runner(harness)]
+#![reexport_test_harness_main = "collected"]
+
+use guest::platform;
+
+#[path = "../../../../tests/metal/memory/mmu/riscv64/internal/owned.rs"]
+mod native;
+
+guest::entry! {
+    platform: platform::Platform::native(1),
+    // The Debug owned-root scenario now includes a second Cell and a
+    // nested maintenance-copy fixture. Its previous 64 KiB image stack
+    // timed out during ordinary Mapping. Provision a separate larger
+    // bound and retain phase diagnostics; the timeout's cause is not
+    // established. Recoverable founding publication needs fourteen actual Turn nodes.
+    major: (128 * 1024, 14),
+    test: |boot| {
+        native::check(&boot);
+    },
+}

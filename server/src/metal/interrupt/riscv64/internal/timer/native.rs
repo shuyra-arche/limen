@@ -1,15 +1,24 @@
-use super::{ClearStep, Effect, Event, Failure, Prior, ProgramStep, State};
+use super::{ClearStep, Clearing, Effect, Event, Failure, Prior, ProgramStep, State};
 #[cfg(limen_firmware = "sbi")]
 use crate::metal::platform::firmware::treaty::sbi::TimerService;
 use crate::metal::{
-    chrono::{riscv64::time::Counter, treaty::Deadline},
+    chrono::{
+        riscv64::counter::Counter,
+        treaty::{Clock, Deadline},
+    },
     interrupt::{
         riscv64::internal::supervisor::{Cause, Reception},
-        treaty::{AbsoluteTimer, TimerEffect, absolute::Sealed},
+        treaty::{
+            AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt, absolute::Sealed,
+        },
     },
-    processor::description::riscv64::{
-        cpu::RiscvCpu,
-        isa::{RiscvExtension, RiscvIsa},
+    platform::description::treaty::devicetree::Node,
+    processor::{
+        description::{
+            cpu::Cpu,
+            riscv64::isa::{RiscvExtension, RiscvIsa},
+        },
+        treaty::Interrupt,
     },
 };
 use core::arch::asm;
@@ -69,7 +78,7 @@ impl<'a> Timer<'a> {
     /// have been settled or transferred. No other programmer may access
     /// the same comparator until this owner shuts successfully.
     pub unsafe fn admit_sstc(
-        cpu: &RiscvCpu<'_, '_>,
+        cpu: &Cpu<Node<'_, '_>>,
         isa: RiscvIsa<'_>,
         counter: &'a Counter<'a>,
         local: &'a mut Reception,
@@ -77,7 +86,7 @@ impl<'a> Timer<'a> {
         if !cpu.enabled()
             || cpu.node().id() != isa.source()
             || cpu.node().parent_id() != Some(counter.source())
-            || counter.hart() != cpu.id()
+            || counter.clock().processor() as u64 != cpu.id()
             || !isa.has(RiscvExtension::SupervisorTimer)
         {
             return Err(Failure::Scope);
@@ -104,7 +113,7 @@ impl<'a> Timer<'a> {
         local: &'a mut Reception,
         comparator: Comparator,
     ) -> Result<Self, Failure> {
-        if counter.hart() != local.hart() || local.cause() != Cause::Timer {
+        if counter.clock().processor() as u64 != local.hart() || local.cause() != Cause::Timer {
             return Err(Failure::Scope);
         }
         if !local.valid() {
@@ -126,7 +135,7 @@ impl<'a> Timer<'a> {
     }
 
     fn context(&self) -> Result<(), Failure> {
-        if !self.local.valid() || self.local.hart() != self.counter.hart() {
+        if !self.local.valid() || self.local.hart() != self.counter.clock().processor() as u64 {
             return Err(Failure::Context);
         }
         Ok(())
@@ -135,7 +144,11 @@ impl<'a> Timer<'a> {
     /// Actual counter in the admitted domain, not a time-domain conversion.
     pub fn counter(&self) -> Result<u64, Failure> {
         self.context()?;
-        self.counter.read().ok_or(Failure::Context)
+        self.counter
+            .clock()
+            .sample()
+            .map(|sample| sample.count())
+            .ok_or(Failure::Context)
     }
 
     pub fn pending(&self) -> Result<bool, Failure> {
@@ -199,6 +212,64 @@ impl<'a> Timer<'a> {
     }
 }
 
+impl StopTimer for Timer<'_> {
+    fn clock(&self) -> &Clock {
+        self.counter.clock()
+    }
+
+    fn coverage(&mut self) -> Result<Deadline<'_>, Failure> {
+        self.context()?;
+        let count = self.state.deadline().ok_or(Failure::Busy)?;
+        if !self.local.enabled()
+            || self
+                .comparator
+                .read_comparison()
+                .is_some_and(|actual| actual != count)
+        {
+            return Err(Failure::Unconfirmed);
+        }
+        Ok(self.clock().deadline(count))
+    }
+
+    /// Record the due original comparison and stop its interrupt delivery.
+    /// An early or stale pending hint leaves the confirmed comparison live.
+    /// Ordinary execution settles the retained comparison via `stop_due`.
+    ///
+    /// # Safety
+    /// The caller can make ordinary progress on this owner after IRQ return.
+    /// Masking this line preserves any independent stop or wake obligations.
+    unsafe fn accept_interrupt<'frame>(
+        &mut self,
+        interrupt: Interrupt<'frame>,
+    ) -> Result<Option<TimerReceipt<'frame>>, Failure> {
+        if interrupt.cause() != Cause::Timer
+            || interrupt.processor().get() as u64 != self.local.hart()
+            || !self.local.enabled()
+        {
+            return Err(Failure::Context);
+        }
+        let target = self.state.deadline().ok_or(Failure::Busy)?;
+        let now = self
+            .counter
+            .clock()
+            .sample_on_interrupt(&interrupt)
+            .map(|sample| sample.count())
+            .ok_or(Failure::Context)?;
+        if now < target || !self.local.pending() {
+            return Ok(None);
+        }
+        self.state.advance(Event::Shut)?;
+        self.local.set(false);
+        self.state.advance(Event::Masked(!self.local.enabled()))?;
+        Ok(Some(unsafe { TimerReceipt::accepted(interrupt) }))
+    }
+
+    unsafe fn settle_idle(&mut self) -> Result<ReminderProgress, Failure> {
+        unsafe { self.clear()? };
+        Ok(ReminderProgress::Idle)
+    }
+}
+
 impl Sealed for Timer<'_> {}
 
 impl AbsoluteTimer for Timer<'_> {
@@ -228,6 +299,15 @@ impl AbsoluteTimer for Timer<'_> {
         }
         self.state.advance(Event::Rearm { now, target })?;
         self.drive()
+    }
+
+    fn confirmed_deadline(&self) -> Result<Option<Deadline<'_>>, Failure> {
+        self.context()?;
+        match self.state {
+            State::Idle => Ok(None),
+            State::Armed(target) => Ok(Some(self.counter.clock().deadline(target))),
+            _ => Err(Failure::Busy),
+        }
     }
 
     fn due(&self) -> Result<bool, Failure> {
@@ -274,7 +354,7 @@ impl AbsoluteTimer for Timer<'_> {
                         .ok_or(Failure::Unconfirmed),
                 ),
             },
-            State::AwaitingClear(_) => return self.drive(),
+            State::Clearing(_) | State::AwaitingClear(_) => return self.drive(),
             _ => return Err(Failure::Busy),
         };
         self.state.advance(event)?;
@@ -298,7 +378,11 @@ impl AbsoluteTimer for Timer<'_> {
     unsafe fn stop_due(&mut self) -> Result<(), Failure> {
         let deadline = match self.state {
             State::Armed(target) => target,
-            State::AwaitingClear(Prior::Armed(_)) => return self.confirm_effect(),
+            State::Clearing(Clearing {
+                prior: Prior::Armed(_),
+                ..
+            })
+            | State::AwaitingClear(Prior::Armed(_)) => return self.confirm_effect(),
             State::Uncertain(Effect::Clearing(clear)) if matches!(clear.prior, Prior::Armed(_)) => {
                 return self.confirm_effect();
             }

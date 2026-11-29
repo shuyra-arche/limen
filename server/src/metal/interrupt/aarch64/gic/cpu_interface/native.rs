@@ -3,6 +3,7 @@
 use core::arch::asm;
 
 use super::super::{
+    distributor::{Destination, RetirementReceipt, RetirementRequest},
     reception::{Failure, Mode, State},
     redistributor::{
         self, Frame,
@@ -12,7 +13,14 @@ use super::super::{
 };
 use crate::metal::{
     interrupt::treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim},
-    processor::{description::aarch64::status, executor::aarch64::native::boot_identity},
+    processor::{
+        description::aarch64::{
+            isa::{Aarch64Extension, Aarch64Isa},
+            status,
+        },
+        executor::aarch64::entry::boot_identity,
+        treaty::{can_switch, wait_for_interrupt},
+    },
 };
 
 pub(in crate::metal::interrupt::aarch64::gic) fn local(affinity: usize) -> bool {
@@ -21,7 +29,9 @@ pub(in crate::metal::interrupt::aarch64::gic) fn local(affinity: usize) -> bool 
     unsafe {
         asm!("mrs {}, CurrentEL", "mrs {}, DAIF", out(reg) el, out(reg) mask, options(nostack, nomem))
     };
-    status::el1(el) && mask & 0xc0 == 0xc0 && boot_identity() == affinity
+    status::CurrentEl::from_bits(el).el1()
+        && status::Daif::from_bits(mask).irq_fiq_masked()
+        && boot_identity() == affinity
 }
 
 /// Inspect the executing PE's architectural GIC CPU Interface feature.
@@ -31,7 +41,7 @@ pub(in crate::metal::interrupt::aarch64::gic) fn local(affinity: usize) -> bool 
 pub unsafe fn available() -> bool {
     let features: u64;
     unsafe { asm!("mrs {}, ID_AA64PFR0_EL1", out(reg) features, options(nomem, nostack)) };
-    super::system_register_interface(features)
+    Aarch64Isa::describe(features).has(Aarch64Extension::GicSystemRegisters)
 }
 
 fn mode() -> Option<Mode> {
@@ -50,6 +60,14 @@ fn mode() -> Option<Mode> {
     } else {
         Mode::Split
     })
+}
+
+/// Observation after consulting the work owner and optionally waiting once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Wake {
+    Ready,
+    Pending,
+    Recheck,
 }
 
 /// One preallocated reception slot for this CPU Interface and its live frame.
@@ -86,6 +104,35 @@ impl<'map> CpuInterface<'map> {
 
     pub fn state(&self) -> State {
         self.state
+    }
+
+    /// Observe the original locally admitted destination of an SPI.
+    pub fn destination(&self) -> Result<Destination, Failure> {
+        self.context()?;
+        Ok(Destination {
+            domain: self.frame.domain(),
+            frame: self.frame.physical(),
+            affinity: self.frame.affinity(),
+        })
+    }
+
+    /// Observe the exact route closed by its Distributor after all local
+    /// acknowledge, priority drop and deactivation effects have settled.
+    pub fn observe_retirement(
+        &self,
+        request: RetirementRequest,
+    ) -> Result<RetirementReceipt, (RetirementRequest, Failure)> {
+        let destination = match self.destination() {
+            Ok(destination) => destination,
+            Err(error) => return Err((request, error)),
+        };
+        if destination != request.destination() {
+            return Err((request, Failure::Scope));
+        }
+        if self.state != State::Empty {
+            return Err((request, Failure::Busy));
+        }
+        Ok(request.observed(self.frame.claim_round))
     }
 
     /// Return the original frame after all local receptions settle.
@@ -133,6 +180,49 @@ impl<'map> CpuInterface<'map> {
         Ok(())
     }
 
+    /// Consult the original work owner and wait once with the given admitted
+    /// Group 1 SGI live. Recheck without reading IAR or dropping priority.
+    /// The original owner retains pending delivery, even after a spurious WFI.
+    ///
+    /// # Safety
+    /// WFI and wake are supported by the installed EL1 profile. The live SGI
+    /// targets this Frame and its distributor routing stays enabled. Work
+    /// retains a wake path and discoverable state across the final check;
+    /// `ready` is bounded and retains no ordinary protection or owner borrow.
+    pub unsafe fn wait_for_sgi(
+        &mut self,
+        id: u8,
+        mut ready: impl FnMut() -> bool,
+    ) -> Result<Wake, Failure> {
+        self.context()?;
+        if self.state != State::Empty || !can_switch() || !self.frame.awake() {
+            return Err(Failure::Busy);
+        }
+        let priority = self.frame.signal_priority(id).ok_or(Failure::Scope)?;
+        let (mask, running): (u64, u64);
+        unsafe {
+            asm!("mrs {}, ICC_PMR_EL1", "mrs {}, ICC_RPR_EL1", out(reg) mask, out(reg) running,
+                 options(nostack, nomem, preserves_flags));
+        }
+        if u64::from(priority) >= (mask & 0xff) || running & 0xff != 0xff {
+            return Err(Failure::Busy);
+        }
+        if ready() {
+            return Ok(Wake::Ready);
+        }
+        if self.frame.signal_pending(id) {
+            return Ok(Wake::Pending);
+        }
+        unsafe { wait_for_interrupt() };
+        if ready() {
+            Ok(Wake::Ready)
+        } else if self.frame.signal_pending(id) {
+            Ok(Wake::Pending)
+        } else {
+            Ok(Wake::Recheck)
+        }
+    }
+
     /// Prepare the exact PPI for a producer after the original input is quiet.
     /// The producer retains the PPI while this interface receives independently.
     pub fn prepare_ppi(&mut self, ppi: &mut Ppi<'_, '_>) -> Result<(), Failure> {
@@ -146,6 +236,36 @@ impl<'map> CpuInterface<'map> {
                 redistributor::Failure::Busy => Failure::Busy,
                 _ => Failure::Scope,
             })
+    }
+
+    /// Check delivery qualification for the original prepared timer input.
+    /// The caller keeps this PE's routing and priority controls unchanged.
+    pub(in crate::metal::interrupt::aarch64) fn prepare_timer(
+        &mut self,
+        ppi: &mut Ppi<'_, '_>,
+    ) -> Result<(), Failure> {
+        self.prepare_ppi(ppi)?;
+        self.check_timer(ppi)
+    }
+
+    pub(in crate::metal::interrupt::aarch64) fn check_timer(
+        &mut self,
+        ppi: &Ppi<'_, '_>,
+    ) -> Result<(), Failure> {
+        self.context()?;
+        if self.state != State::Empty {
+            return Err(Failure::Busy);
+        }
+        let priority = self.frame.ppi_priority(ppi).ok_or(Failure::Scope)?;
+        let (mask, running): (u64, u64);
+        unsafe {
+            asm!("mrs {}, ICC_PMR_EL1", "mrs {}, ICC_RPR_EL1",
+                out(reg) mask, out(reg) running, options(nostack, nomem));
+        }
+        if u64::from(priority) >= (mask & 0xff) || running & 0xff != 0xff {
+            return Err(Failure::Busy);
+        }
+        Ok(())
     }
 
     fn context(&self) -> Result<(), Failure> {
@@ -187,6 +307,10 @@ pub struct Claim<'slot, 'map> {
 impl Claim<'_, '_> {
     pub fn intid(&self) -> u32 {
         self.id
+    }
+
+    pub(in crate::metal::interrupt::aarch64) fn matches_ppi(&self, ppi: &Ppi<'_, '_>) -> bool {
+        ppi.matches(&self.owner.frame, self.id)
     }
 
     /// Settle this native receipt after its exact PPI producer has stopped.

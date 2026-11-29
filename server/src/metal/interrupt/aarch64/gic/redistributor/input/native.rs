@@ -62,8 +62,16 @@ impl<'tree, 'map> Ppi<'tree, 'map> {
         self.intid
     }
 
-    pub(in crate::metal::interrupt::aarch64) fn local_to(&self, hart: usize) -> bool {
-        self.affinity == hart && local(self.affinity)
+    pub(in crate::metal::interrupt::aarch64) fn local_to(&self, processor: usize) -> bool {
+        self.affinity == processor && local(self.affinity)
+    }
+
+    pub(in crate::metal::interrupt::aarch64::gic) fn matches(
+        &self,
+        frame: &Frame<'_>,
+        intid: u32,
+    ) -> bool {
+        frame.ppi_index(self).is_ok() && self.intid == intid
     }
 
     pub(in crate::metal::interrupt::aarch64) fn permits_programming(
@@ -105,7 +113,7 @@ impl StoppedPpi<'_, '_, '_> {
         frame: &Frame<'_>,
         intid: u32,
     ) -> bool {
-        frame.ppi_index(self.0).is_ok() && self.0.intid == intid
+        self.0.matches(frame, intid)
     }
 
     pub(in crate::metal::interrupt::aarch64::gic) fn complete(self) {
@@ -164,18 +172,33 @@ impl<'map> Frame<'map> {
                     self.enable_input(ppi.intid)?;
                 }
             }
-            PpiState::Completed => (),
+            PpiState::Ready | PpiState::Completed => (),
             _ => return Err(Failure::Busy),
         }
         let bit = 1 << ppi.intid;
-        if !matches!(self.private[index], State::Enabled(_))
-            || self.private_word(ENABLE) & bit == 0
+        if self.ppi_priority(ppi).is_none()
             || (self.private_word(PENDING) | self.private_word(ACTIVE)) & bit != 0
         {
             return Err(Failure::Busy);
         }
         ppi.state = PpiState::Ready;
         Ok(())
+    }
+
+    /// Observe the exact enabled producer input and its programmed priority.
+    pub(in crate::metal::interrupt::aarch64::gic) fn ppi_priority(
+        &mut self,
+        ppi: &Ppi<'_, '_>,
+    ) -> Option<u8> {
+        let index = self.ppi_index(ppi).ok()?;
+        let State::Enabled(setup) = self.private[index] else {
+            return None;
+        };
+        let bit = 1 << ppi.intid;
+        (self.private_word(ENABLE) & bit != 0
+            && self.private_word(GROUP) & bit != 0
+            && self.private_priority(ppi.intid) == setup.priority)
+            .then_some(setup.priority)
     }
 
     fn reserve_input(&mut self, id: u32, priority: u8) -> Result<(), Failure> {
@@ -262,6 +285,27 @@ impl<'map> Frame<'map> {
             phase: Phase::Prepared,
             mapping: PhantomData,
         })
+    }
+
+    pub(in crate::metal::interrupt::aarch64::gic) fn signal_priority(
+        &mut self,
+        id: u8,
+    ) -> Option<u8> {
+        if id >= 16 {
+            return None;
+        }
+        let State::Enabled(setup) = self.private[usize::from(id)] else {
+            return None;
+        };
+        let bit = 1 << id;
+        (self.private_word(ENABLE) & bit != 0
+            && self.private_word(GROUP) & bit != 0
+            && self.private_priority(id.into()) == setup.priority)
+            .then_some(setup.priority)
+    }
+
+    pub(in crate::metal::interrupt::aarch64::gic) fn signal_pending(&mut self, id: u8) -> bool {
+        self.private_word(PENDING) & (1 << id) != 0
     }
 
     /// Restore the original private input after its exact remote claim settles.

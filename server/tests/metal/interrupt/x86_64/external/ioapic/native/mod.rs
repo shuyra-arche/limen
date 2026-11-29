@@ -1,4 +1,4 @@
-use kernel::entry::boot;
+use limen_server::entry::boot;
 use uefi_fixture as fixture;
 
 use fixture::q35;
@@ -14,7 +14,7 @@ pub fn check(boot: boot::Boot<'_>) {
     let mut controller = q35::local_controller(&boot, window);
     scenario::check(
         boot.acpi().unwrap().madt().unwrap(),
-        boot.hart(),
+        boot.processor(),
         &mut controller,
     );
 }

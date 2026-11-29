@@ -5,15 +5,19 @@
 The firmware or loader enters one major CPU. The trusted image provides its
 ordinary stack and local storage with a fixed Sync node supply. Metal enters
 the supplied stack, masks interrupts and installs the architecture's terminal
-vectors. All three backends then call `entry::boot::start`.
+vectors. All three backends then enter the shared Metal admission path.
 
 Common major admission checks the hardware stack pointer against the reserved
 range, reads back the installed CPU state and compares the CPU identity with
 the supplied ID. The selected firmware adapter validates its input. The entry
 calls the image-defined `limen_platform_ready(Boot)` once. The image receives the
 major ID and the admitted device-tree extent or firmware map when available.
-A rejected handoff uses early diagnostics and requests failure shutdown.
-[Entry](../server/src/entry/boot/mod.rs) · [Admission](../server/src/metal/platform/boot/major.rs)
+Metal validates the resident stack ranges against the image under the original
+trusted identity mapping. It delivers a single owned Admission through the
+Boot Treaty. Entry then calls the image; it uses the physical stack and
+firmware-buffer ranges carried by admission. A rejected handoff uses early
+diagnostics and requests failure shutdown.
+[Entry](../server/src/entry/boot/mod.rs) · [Boot Treaty](../server/src/metal/platform/boot/treaty/mod.rs)
 
 On RV64 the image links its materials with `limen_riscv_major!`. OpenSBI enters
 one major Hart. The entry loads the linked stack pointer and installs the
@@ -24,6 +28,30 @@ trusted caller's actual frames. HSM starts minors only after the major handoff.
 The stack resides in the
 reserved image range. Any later return of early physical memory requires a
 runtime stack handoff, departure of its old users and translation retirement.
+
+Major material reserves one image-resident slot for the parsed DTB, CPU and
+ACPI descriptions. The firmware adapter prepares it once. The full slot
+must lie inside the retained image and outside both startup stacks.
+Independent borrows keep the lifetime of the original descriptor bytes.
+The UEFI ACPI reader is used during parsing and is gone before delivery.
+The backing DTB, ACPI and memory-map ranges retain their own retirement
+conditions.
+
+## Original local interrupt reception
+
+The native local register addresses the whole supplied resident storage, not
+an inferred address of a particular field. Every backend includes the shared
+Executor there. RV64 additionally has the original interrupt-owned delivery
+record for that processor; no other processor can consume it. Both Major and
+Minor install this same kind of native storage.
+
+Boot does not own or transport interrupt reception lines. RV64 consumers call
+`Supervisor::take()` directly from their admitted ordinary local context.
+The actual processor and global mask must match; both timer and external lines
+must be disabled. Rejected preflight leaves the original record available.
+Successful admission consumes it once; repeated admission rejects, even after
+the returned lines are dropped. Line disposal does not establish retirement
+of the original controller, comparator or pending effects.
 
 ## Minor launch
 
@@ -40,20 +68,44 @@ entry. Only then does it publish `Ready` and invoke the supplied entry.
 
 A definitive rejection releases the record for retry. An unconfirmed xAPIC
 delivery keeps the record, trampoline, GDT and mappings reserved because the
-minor can still enter. [Launch state and safety contract](../server/src/metal/processor/executor/launch/mod.rs)
+minor can still enter. [Launch state and safety contract](../server/src/metal/processor/executor/startup/minor.rs)
 
 ## Adding a backend
 
-Put major entry instructions in `metal/platform/boot/<arch>/major.rs` and the secondary launch instructions in `metal/processor/executor/launch/<arch>.rs`.
+Put the native startup instructions together in
+`metal/processor/executor/<arch>/{major,minor}.rs`.
 Place each entry's instructions and operands in its Rust naked function.
 Refer to Rust-owned entries and storage with `sym`, sizes and offsets with
 `const`, and align the function when required by the CPU. Export a fixed name
 when an external consumer requires it, as the RV64 ELF linker does for `_start`.
+The native build selects its image format separately from the handoff;
+`metal/platform/image/elf/` owns the fixed linked extent, major stack and
+readable input window. UEFI supplies its resident PE/COFF extent through the
+actual loader, not an additional ELF-style linker script.
 
-Boot admits the initial firmware handoff. Processor's shared Executor entry
-checks machine state for both startup paths. Processor owns the resident
-secondary launch and the local execution environment. Execution Terminal
-owns the terminating exception vectors and emergency stack. The handoff
+Platform Handoff interprets SBI and UEFI inputs and retains their original
+descriptions. Boot composes those facts with the verified machine entry.
+Processor's shared Executor `startup/major.rs` qualifies the initial stack;
+`startup/entry.rs` rechecks and installs the local environment for both
+startup paths using `<arch>/entry.rs`. Each selected Executor backend has
+separate `entry.rs`, `local.rs` and `protection.rs` for the native entry
+controls, local address/stack, and original mask restoration. The shared
+protection retains the exact native Mask across nested windows. The native
+mask and restore operations implement the Processor-scoped Masking trait in
+`processor/treaty/protection.rs`; the selected implementation supplies its
+associated mask type statically. Other domains use the admitted Protection,
+not its raw native operation contract.
+`processor/treaty/entry.rs` defines EntryControl: the native representation,
+initial profile requirements and actual readback. Startup and ordinary
+admission retain the independent stack and installed-control checks. The
+LocalAddress contract names the original resident storage, while
+LocalRegisters adds trusted installation and actual stack observation for
+native images only. Host provides its real controlled local address without
+inventing machine registers. Neither entry contract infers a missing native
+CPU identity or replaces firmware identity qualification.
+Processor owns the resident minor
+launch and the local execution environment. Execution Terminal owns the
+terminating exception vectors and emergency stack. The handoff
 carries the platform's terminal output and reset operations into Execution.
 DTB and ACPI are owned by Platform Description.
 SBI, PSCI and UEFI operations are owned by Platform Firmware. The platform
@@ -75,6 +127,24 @@ the permanent `RootStorage` and the resulting `RegionDescription` values.
 Allocator validates the root layout, reserved supply and initial receivers
 before Entry consumes the mapping. A delayed region is admitted through the
 original owner's `Retirement::grant` and its unique allocator `Grant`.
+
+Boot can supply a permanent `PendSpace::for_page_tables` spending position.
+Its trusted issuer supplies the actual Allowance, request-size bound and
+alignment bound. It accepts the PageTable purpose and records a read/write
+ceiling for first access. The issued Allocation carries the original slot
+through take and return. Cell publication must revalidate the live holding
+and the actual receiver. Metadata, boot reservations and allocations
+created by conversion have an empty first-access ceiling.
+
+An Internal root's `TableStore` reserves its own stable identity before
+native publication. It accepts the original mapped allocation and a
+resident `CellSlot` jointly with the live page-table issuer. That commit
+gives the private construction one typed Pend. The store consumes that
+holding when the Cell's prepared access becomes accepted. The original
+read/write ceiling covers initialization to invalid descriptors. A root
+withdrawn in this private state returns its exact allocation through the
+normal prepaid Allocator receipt. Native root installation requires a
+separate effect and retirement contract.
 
 An owner starting with a raw pointer from the original identity mapping can
 use `MappedRange::from_identity`. It checks both machine-width endpoints,

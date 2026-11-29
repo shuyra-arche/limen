@@ -9,11 +9,11 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use kernel::metal::processor::treaty::{LocalStorage, Minor, Stack, Startup};
-use kernel::{
+use limen_server::metal::processor::treaty::{LocalStorage, Minor, Stack, Startup};
+use limen_server::{
     entry::boot::Boot,
     metal::{
-        memory::mmu::riscv64::internal::{
+        memory::mmu::internal::riscv64::{
             context::Context, description::RiscvMmu, encoder::Encoder, format::Format,
             installation::admit_context,
         },
@@ -56,7 +56,7 @@ static ENCODER: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static RETURNS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 pub fn check<'a>(boot: &Boot<'a>, modes: &[Format]) -> [RiscvMmu<'a>; 2] {
-    let major = boot.hart();
+    let major = boot.processor();
     assert!(major < 2);
     let minor = 1 - major;
     let tree = boot.device_tree_description().unwrap();
@@ -64,13 +64,13 @@ pub fn check<'a>(boot: &Boot<'a>, modes: &[Format]) -> [RiscvMmu<'a>; 2] {
     let count = tree
         .nodes()
         .filter(|node| {
-            node.parent_id() == Some(cpus.node().id())
+            node.parent_id() == Some(cpus.source())
                 && node.string(b"device_type").unwrap() == Some(b"cpu")
         })
         .count();
     assert_eq!(count, 2);
     let descriptions = [major, minor].map(|hart| {
-        let cpu = cpus.cpu(hart as u64).unwrap().unwrap();
+        let cpu = cpus.cpu(hart as u64).unwrap();
         assert!(cpu.enabled());
         let mmu = RiscvMmu::describe(&cpu).unwrap().unwrap();
         assert!(modes.iter().all(|&mode| mmu.maximum().supports(mode)));
@@ -113,7 +113,7 @@ fn wait(phase: Phase) {
 /// the stop receipt. The held interface has the scalar geometry entry ABI.
 pub unsafe fn exercise(
     description: RiscvMmu<'_>,
-    service: kernel::metal::platform::firmware::treaty::sbi::HartService,
+    service: limen_server::metal::platform::firmware::treaty::sbi::HartService,
     roots: [Context; 2],
     held: &ModuleUse<'_>,
     encoder: &Encoder<'_>,

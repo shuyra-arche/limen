@@ -122,11 +122,7 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
         if entries.iter().any(|entry| entry.generation.is_some()) {
             return Err(InitializeError::UsedStorage);
         }
-        let mut free = None;
-        for (index, entry) in entries.iter_mut().enumerate().rev() {
-            entry.state = State::Free { next: free };
-            free = Some(Slot::new(index).expect("table capacity checked"));
-        }
+        let free = Self::initialize_free(entries);
         Ok(Self {
             scope,
             entries,
@@ -135,9 +131,48 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
         })
     }
 
+    fn initialize_free(entries: &mut [Entry<T>]) -> Option<Slot> {
+        let mut free = None;
+        for (index, entry) in entries.iter_mut().enumerate().rev() {
+            *entry = Entry {
+                generation: None,
+                state: State::Free { next: free },
+            };
+            free = Some(Slot::new(index).expect("table capacity checked"));
+        }
+        free
+    }
+
+    /// Reuse the same prepaid storage after the original owner has settled
+    /// all entries. A fresh, never-used scope makes every prior key stale.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn recycle_empty(&mut self, scope: Scope) -> Result<(), InitializeError> {
+        if scope == self.scope
+            || self
+                .entries
+                .iter()
+                .any(|entry| !matches!(entry.state, State::Free { .. } | State::Retired))
+        {
+            return Err(InitializeError::UsedStorage);
+        }
+        self.free = Self::initialize_free(self.entries);
+        self.scope = scope;
+        self.retired = 0;
+        Ok(())
+    }
+
     pub(crate) fn reserve(&mut self) -> Result<Reservation<Scope>, ReserveError> {
         let slot = self.free.ok_or_else(|| self.unavailable())?;
         Ok(self.reserve_front(slot))
+    }
+
+    /// Observe the exact next identity while the original protection stays
+    /// held. No reservation is consumed until the caller commits.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn next_key(&self) -> Result<Key<Scope>, ReserveError> {
+        let slot = self.free.ok_or_else(|| self.unavailable())?;
+        let (_, generation) = self.free_entry(slot);
+        Ok(Key::new(self.scope, slot, generation))
     }
 
     /// Observe available slots under the current protection without claiming any.

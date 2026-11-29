@@ -1,14 +1,12 @@
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 #[path = "../../../../external/binding.rs"]
 mod binding;
 
-use kernel::metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
-use kernel::metal::{
+use limen_server::metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
+use limen_server::metal::{
     memory::{
         access::treaty::device::DeviceWindow,
-        mmu::aarch64::external::smmu::{
-            self, Controller, DeviceOrder, Effect, Refresh, queue::Ring,
-        },
+        mmu::external::smmu::{self, Controller, DeviceOrder, Effect, Refresh, queue::Ring},
     },
     platform::description::treaty::devicetree::DeviceTree,
 };

@@ -1,8 +1,10 @@
 //! Exclusive storage in a real, already established CPU mapping.
 
-use core::{mem::MaybeUninit, ptr::NonNull, slice};
+use core::{marker::PhantomData, mem::MaybeUninit, ptr::NonNull, slice};
 
-use limen_treaty::model::{ByteLength, PhysicalRange};
+#[cfg(any(limen_cooperative, test))]
+use limen_treaty::model::ByteRange;
+use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -16,6 +18,226 @@ pub enum Error {
 pub struct MappedRange<'a> {
     physical: PhysicalRange,
     bytes: &'a mut [MaybeUninit<u8>],
+}
+
+/// The original mapped storage with its exclusive byte reference ended.
+/// Its owner keeps the mapping and backing RAM resident while hardware may
+/// access the bytes.
+#[must_use]
+pub(crate) struct RetainedRange<'a> {
+    physical: PhysicalRange,
+    origin: RetainedOrigin,
+    lifetime: PhantomData<&'a mut [MaybeUninit<u8>]>,
+}
+
+/// The single borrow that originally covered all its retained subranges.
+/// Carrying this pointer does not grant access outside the owned subrange.
+#[derive(Clone, Copy)]
+struct RetainedOrigin {
+    start: PhysicalAddress,
+    bytes: NonNull<[MaybeUninit<u8>]>,
+}
+
+/// Geometry and provenance for preflight. This snapshot carries no access
+/// right. A successful check applies only to the retained inputs that remain
+/// protected through the matching commit.
+#[cfg(any(limen_cooperative, test))]
+#[derive(Clone, Copy)]
+pub(crate) struct RetainedSnapshot {
+    physical: PhysicalRange,
+    origin: RetainedOrigin,
+}
+
+#[cfg(any(limen_cooperative, test))]
+impl RetainedSnapshot {
+    pub(crate) fn physical(self) -> PhysicalRange {
+        self.physical
+    }
+
+    /// Extend an ordered prefix by an adjacent part from the same complete
+    /// retained borrow. Neither a numeric adjacency nor another borrow of
+    /// adjacent physical bytes establishes a shared origin.
+    pub(crate) fn append(self, right: Self) -> Option<Self> {
+        if self.origin.start != right.origin.start
+            || !core::ptr::eq(self.origin.bytes.as_ptr(), right.origin.bytes.as_ptr())
+            || self.physical.end() != right.physical.start()
+        {
+            return None;
+        }
+        let physical = PhysicalRange::new(self.physical.start(), right.physical.end())?;
+        Some(Self { physical, ..self })
+    }
+}
+
+/// One checked byte span of a retained mapping. The caller must keep its
+/// original retention and exclusive access claim until this span is consumed.
+#[cfg(any(limen_cooperative, test))]
+pub(crate) struct RetainedBytes {
+    bytes: NonNull<[MaybeUninit<u8>]>,
+}
+
+#[cfg(any(limen_cooperative, test))]
+impl RetainedBytes {
+    /// # Safety
+    /// The original mapping is retained and every conflicting access is excluded.
+    pub(crate) unsafe fn clear(self) {
+        unsafe {
+            self.bytes
+                .as_ptr()
+                .cast::<u8>()
+                .write_bytes(0, self.bytes.len())
+        };
+    }
+
+    /// # Safety
+    /// Both original mappings are retained, all conflicting access is excluded
+    /// and the two spans cannot overlap.
+    pub(crate) unsafe fn copy_to(self, destination: Self) {
+        assert_eq!(self.bytes.len(), destination.bytes.len());
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                self.bytes.as_ptr().cast::<MaybeUninit<u8>>(),
+                destination.bytes.as_ptr().cast::<MaybeUninit<u8>>(),
+                self.bytes.len(),
+            )
+        };
+    }
+}
+
+// Moving this unique retention does not access the mapped bytes or change
+// their virtual address. The original owner retains every hardware duty.
+unsafe impl Send for RetainedRange<'_> {}
+
+impl<'a> RetainedRange<'a> {
+    pub(crate) fn physical(&self) -> PhysicalRange {
+        self.physical
+    }
+
+    fn bytes(&self) -> NonNull<[MaybeUninit<u8>]> {
+        let offset = usize::try_from(self.physical.start().get() - self.origin.start.get())
+            .expect("retained offset fits the original mapping");
+        let length = self
+            .physical
+            .length()
+            .as_usize()
+            .expect("original retained length");
+        // Every view stays within the original borrow, and address arithmetic
+        // starts at its retained pointer rather than a reconstructed address.
+        let bytes = unsafe { self.origin.bytes.cast::<MaybeUninit<u8>>().add(offset) };
+        NonNull::slice_from_raw_parts(bytes, length)
+    }
+
+    /// Check that the supplied parts exactly partition this original range
+    /// in increasing order, with no overlap, gap, or omitted endpoint.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn partitions<const PARTS: usize>(&self, parts: &[PhysicalRange; PARTS]) -> bool {
+        if PARTS < 2 {
+            return false;
+        }
+        let mut next = self.physical.start();
+        for part in parts {
+            if part.start() != next || part.end() > self.physical.end() {
+                return false;
+            }
+            next = part.end();
+        }
+        next == self.physical.end()
+    }
+
+    /// Repartition the one unique retained borrow without introducing any
+    /// new mapping or byte access. Failure returns the unchanged owner.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn split_many<const PARTS: usize>(
+        self,
+        parts: [PhysicalRange; PARTS],
+    ) -> Result<[Self; PARTS], (Self, Error)> {
+        if !self.partitions(&parts) {
+            return Err((self, Error::Split));
+        }
+        Ok(parts.map(|physical| Self {
+            physical,
+            origin: self.origin,
+            lifetime: PhantomData,
+        }))
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn snapshot(&self) -> RetainedSnapshot {
+        RetainedSnapshot {
+            physical: self.physical,
+            origin: self.origin,
+        }
+    }
+
+    /// Preflight the forward union of retained pieces from one original
+    /// borrow. Independently borrowed adjacent ranges do not qualify.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn merged_range(&self, right: &Self) -> Option<PhysicalRange> {
+        // The constructor received an exclusive borrow of the whole extent.
+        // Distinct live origins cannot represent the same complete slice.
+        // Subdivision copies this pointer and its metadata without creating
+        // a second borrow, and keeps only disjoint subranges accessible.
+        self.snapshot()
+            .append(right.snapshot())
+            .map(RetainedSnapshot::physical)
+    }
+
+    /// Regroup two original adjacent pieces, keeping both inputs unchanged
+    /// on rejection. The union retains the full original borrow provenance.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn merge(self, right: Self) -> Result<Self, (Self, Self, Error)> {
+        let Some(physical) = self.merged_range(&right) else {
+            return Err((self, right, Error::Range));
+        };
+        Ok(Self { physical, ..self })
+    }
+
+    /// Locate one naturally aligned descriptor without recreating a Rust
+    /// reference to storage that the original hardware may still access.
+    #[cfg(limen_cooperative)]
+    pub(crate) fn word(&self, index: usize) -> Option<NonNull<u64>> {
+        let offset = index.checked_mul(core::mem::size_of::<u64>())?;
+        let end = offset.checked_add(core::mem::size_of::<u64>())?;
+        let bytes = self.bytes();
+        if end > bytes.len() {
+            return None;
+        }
+        let pointer = bytes.as_ptr().cast::<u8>().wrapping_add(offset);
+        if !pointer.addr().is_multiple_of(core::mem::align_of::<u64>()) {
+            return None;
+        }
+        NonNull::new(pointer.cast())
+    }
+
+    /// Locate a checked byte span without borrowing the underlying bytes.
+    #[cfg(any(limen_cooperative, test))]
+    pub(crate) fn bytes_in(&self, range: ByteRange) -> Option<RetainedBytes> {
+        let start = usize::try_from(range.start().get()).ok()?;
+        let length = range.length().as_usize()?;
+        let bytes = self.bytes();
+        if start.checked_add(length)? > bytes.len() {
+            return None;
+        }
+        // The checked extent is within the original non-null byte slice.
+        let bytes = unsafe { bytes.cast::<MaybeUninit<u8>>().add(start) };
+        Some(RetainedBytes {
+            bytes: NonNull::slice_from_raw_parts(bytes, length),
+        })
+    }
+
+    /// Recover exclusive access through the original pointer and mapping.
+    ///
+    /// # Safety
+    /// The original owner must have retired or excluded all hardware and
+    /// conflicting software access to the entire range. The backing storage
+    /// must still be valid at its original mapping with compatible
+    /// attributes and remain exclusively borrowed through the returned use.
+    pub(crate) unsafe fn into_exclusive(self) -> MappedRange<'a> {
+        MappedRange {
+            physical: self.physical(),
+            bytes: unsafe { self.bytes().as_mut() },
+        }
+    }
 }
 
 impl<'a> MappedRange<'a> {
@@ -83,6 +305,19 @@ impl<'a> MappedRange<'a> {
         self.bytes
     }
 
+    /// End the ordinary exclusive reference while retaining the original
+    /// mapping, storage and pointer provenance for its owner.
+    pub(crate) fn into_retained(self) -> RetainedRange<'a> {
+        RetainedRange {
+            physical: self.physical,
+            origin: RetainedOrigin {
+                start: self.physical.start(),
+                bytes: NonNull::from_mut(self.bytes),
+            },
+            lifetime: PhantomData,
+        }
+    }
+
     /// Consume one exclusive borrow and derive two disjoint borrows. This
     /// does not divide the source Allocation or create independent refund
     /// rights. Invalid offsets return the unchanged original borrow.
@@ -109,3 +344,16 @@ impl<'a> MappedRange<'a> {
         ))
     }
 }
+
+/// Order coherent Normal CPU RAM accesses across an original ownership
+/// boundary. Call outside ordinary Turns. This is only a memory-ordering
+/// operation: the actual owners must independently exclude old accesses,
+/// and noncoherent memory or device users require their own completion.
+#[cfg(any(limen_cooperative, test))]
+pub(crate) fn synchronize_coherent() {
+    core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+#[path = "../../../../../tests/metal/memory/access/ram.rs"]
+mod tests;

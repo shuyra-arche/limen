@@ -1,21 +1,22 @@
 //! One stopped EDU function, one IVHD and a resident single-level table.
 
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 #[path = "../../../../external/binding.rs"]
 mod binding;
 
 use super::edu::{self, Endpoint, REQUESTER};
 use core::arch::x86_64::_mm_mfence;
-use kernel::metal::{
+use limen_server::metal::{
     memory::access::treaty::device::DeviceWindow,
     memory::mmu::{
-        treaty::{BindingControl, BindingProgress, BindingRejection},
-        x86_64::external::amdvi::{
+        external::amdvi::{
             Controller, Error, Storage,
             binding::{Admissions, Binding, Context},
             directory::Table,
             queue::{Completion, Queue},
+            translation::Format,
         },
+        treaty::{BindingControl, BindingProgress, BindingRejection},
     },
     platform::description::treaty::acpi::Ivhd,
 };
@@ -100,10 +101,11 @@ pub(super) fn check(unit: Ivhd<'_>) {
         assert_eq!(data.read_volatile(), !PATTERN);
     }
     let root = &raw mut PAGES;
+    let format = Format::new(1).unwrap();
     unsafe {
         root.cast::<u64>()
             .add((IOVA >> 12) as usize)
-            .write(pin(data).get() | (3 << 61) | 1);
+            .write(format.read_write_leaf(pin(data)).unwrap());
     }
     let context = Context {
         requester: REQUESTER,

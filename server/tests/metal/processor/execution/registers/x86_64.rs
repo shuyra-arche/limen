@@ -1,7 +1,7 @@
 //! End-to-end Win64 nonvolatile register and control checks through Yield.
 
 use core::arch::{asm, naked_asm};
-use kernel::basis::execution::Current;
+use limen_server::basis::execution::Current;
 
 pub(super) fn control() -> u64 {
     let (mut x87, mut mxcsr) = (0u16, 0u32);

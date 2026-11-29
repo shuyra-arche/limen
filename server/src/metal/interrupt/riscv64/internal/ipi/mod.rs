@@ -1,13 +1,14 @@
 //! Supervisor notification scope and the original SBI issuance record.
 
 use crate::metal::{
-    platform::description::devicetree::NodeId, processor::description::riscv64::cpu::RiscvCpu,
+    platform::description::treaty::devicetree::{Node, NodeId},
+    processor::description::cpu::Cpu,
 };
 
 #[cfg(all(limen_target, target_arch = "riscv64", limen_firmware = "sbi"))]
 mod native;
 #[cfg(all(limen_target, target_arch = "riscv64", limen_firmware = "sbi"))]
-pub use native::{IpiIssue, IpiRoute, Receiver, Sender};
+pub use native::{IpiIssue, IpiRoute, Receiver, Sender, Wake};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Source<'tree> {
@@ -37,7 +38,7 @@ pub struct Target<'tree> {
 }
 
 impl<'tree> Target<'tree> {
-    pub fn describe(cpu: &RiscvCpu<'_, 'tree>) -> Option<Self> {
+    pub fn describe(cpu: &Cpu<Node<'_, 'tree>>) -> Option<Self> {
         cpu.enabled().then_some(())?;
         Some(Self {
             scope: cpu.node().parent_id()?,

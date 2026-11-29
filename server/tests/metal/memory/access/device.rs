@@ -1,5 +1,5 @@
 //! Checked device geometry never turns the address into ordinary RAM.
-use kernel::metal::memory::access::treaty::device::{DeviceWindow, Error};
+use limen_server::metal::memory::access::treaty::device::{DeviceWindow, Error};
 use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress};
 
 #[test]

@@ -1,4 +1,4 @@
-use kernel::{
+use limen_server::{
     entry::boot::Boot,
     metal::memory::allocator::treaty::{
         Allocation, Allocator, Allowance, Config, Initial, MappedStorage,

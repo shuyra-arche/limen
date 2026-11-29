@@ -1,2 +1,6 @@
-#[cfg(all(limen_target, target_arch = "x86_64"))]
-pub(in crate::metal) mod native;
+pub(in crate::metal) mod entry;
+pub(in crate::metal::processor) mod local;
+#[cfg(limen_firmware = "uefi")]
+pub(super) mod major;
+pub(super) mod minor;
+pub(in crate::metal::processor) mod protection;

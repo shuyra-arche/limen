@@ -1,9 +1,9 @@
 //! QEMU virt: two physical source routes in the original supervisor context.
 
-use kernel::metal::interrupt::treaty::{
+use limen_server::metal::interrupt::treaty::{
     ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive,
 };
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 
 #[path = "../../claim.rs"]
 mod claim_consumer;
@@ -12,10 +12,13 @@ mod consumer;
 #[path = "../../route.rs"]
 mod route_consumer;
 
-use kernel::{
+use limen_server::{
     entry::boot::Boot,
     metal::{
-        chrono::riscv64::{description::RiscvTimebase, time::Counter},
+        chrono::{
+            riscv64::{counter::Counter, description::RiscvTimebase},
+            treaty::Clock,
+        },
         interrupt::riscv64::{
             external::{
                 Barrier,
@@ -69,8 +72,8 @@ fn arm_alarm(rtc: &mut DeviceWindow<'_>) {
     synchronize();
 }
 
-fn receive(clock: &Counter<'_>) {
-    let deadline = clock.read().unwrap() + u64::from(clock.hertz()) * 2;
+fn receive(clock: &Clock) {
+    let deadline = clock.sample().unwrap().count() + clock.frequency().get() * 2;
     assert_eq!(
         unsafe { super::reception::receive(deadline) },
         (1usize << 63) | 9
@@ -89,7 +92,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
     let mut alarm = mapped(rtc.register(0).unwrap());
     clear_alarm(&mut alarm);
     let cpus = boot.riscv_cpus();
-    let hart = boot.hart() as u64;
+    let hart = boot.processor() as u64;
     let uart_source = Source::read(&tree, uart).unwrap();
     let rtc_source = Source::read(&tree, rtc).unwrap();
     let domain = uart_source.controller();
@@ -105,8 +108,9 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
     let rtc_id = rtc_source.number();
     assert_ne!(rtc_id, uart_id);
     assert_eq!(rtc_id / 32, uart_id / 32, "sources share an enable word");
-    let timebase = RiscvTimebase::describe(cpus).unwrap().unwrap();
-    let clock = unsafe { Counter::admit(timebase, hart) }.unwrap();
+    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
+    let counter = unsafe { Counter::admit(timebase, hart) }.unwrap();
+    let clock = counter.clock();
     let physical = domain.registers().start();
     let mut mapping = mapped(domain.registers());
     // QEMU virt uses the SiFive-compatible three-bit priority/threshold.
@@ -184,7 +188,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
                 serial.write_u8(0, b' ').unwrap();
             }
             synchronize();
-            receive(&clock);
+            receive(clock);
             let receipt = {
                 let mut receiver = domain.receiver(destination, &local.external).unwrap();
                 let claim = claim_consumer::receive(&mut receiver, uart_id).unwrap();
@@ -243,10 +247,10 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
     );
     arm_alarm(&mut alarm);
     let pending_word = 0x1000 + rtc_id as usize / 32 * 4;
-    let deadline = clock.read().unwrap() + u64::from(clock.hertz()) * 2;
+    let deadline = clock.sample().unwrap().count() + clock.frequency().get() * 2;
     while unsafe { mapping.read_u32(pending_word) }.unwrap() & rtc_bit == 0 {
         assert!(
-            clock.read().unwrap() < deadline,
+            clock.sample().unwrap().count() < deadline,
             "masked RTC did not reach the gateway"
         );
     }
@@ -255,7 +259,7 @@ pub(super) fn check(boot: &Boot<'_>, local: &mut Supervisor) {
         assert!(domain.claim(index, &local.external).unwrap().is_none());
         unsafe { route_consumer::resume(&mut domain.control(&mut rtc_binding).unwrap()) };
     }
-    receive(&clock);
+    receive(clock);
     let receipt = {
         let mut domain = unsafe { controller.access(&mut mapping, Barrier::native()) }.unwrap();
         let mut receiver = domain.receiver(destination, &local.external).unwrap();

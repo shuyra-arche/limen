@@ -1,7 +1,7 @@
 //! Exercise the original binding request, recovery and completion on the remapping unit.
 
 use core::fmt::Debug;
-use kernel::metal::memory::mmu::treaty::{
+use limen_server::metal::memory::mmu::treaty::{
     BindingChange, BindingControl, BindingEffect, BindingProgress,
 };
 

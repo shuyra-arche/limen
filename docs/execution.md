@@ -1,38 +1,58 @@
 # Kernel Unit execution
 
+Processor Execution keeps its common continuation storage and dispatcher
+occupancy in `processor/execution/{continuation,dispatcher}.rs`. The selected
+native ISA owns its ABI save shape, full asynchronous frame, switch/restore
+instructions, runtime entry and terminal prefix in one subtree. A runtime
+return shares the original retention and dispatcher projection sequence;
+only the native frame knows how to restore or project machine registers.
+`start_dispatcher` binds the permanent dispatcher stack, independently of
+runtime Trap installation. The common RuntimeTrap owns the fixed handler and
+exclusive claim; its scoped native installation contract supplies original
+qualification, writes and actual readback before local publication. Each ISA
+owns runtime material, installation and native capture in the same subtree.
+x86 uses the common descriptor encoders for terminal and runtime gates, and
+its original SIPI launch GDT/selector stays with the local Executor startup
+record instead of the replacement runtime tables.
+
 ## Provisioning
 
 The trusted image transfers the admitted Major and Terminal from Boot to
 `basis::execution::Execution::new`. It supplies resident Unit records and
 two 16 KiB Unit stacks. Room holds participation in independent
-`room::Harts<N>` storage. Processor holds the machine continuations and
+`room::Participants<N>` storage. Processor holds the machine continuations and
 dispatcher stacks in separately supplied `processor::treaty::Dispatchers`.
 Unit owns each exclusive stack lease until its continuation has retired.
 RV64 uses Bare translation and integer continuations. The UEFI profiles
 validate their respective native save shapes before entry.
 
 On rejection, `EstablishFailure` returns the original Major, Terminal and
-storage for retry. Each actual Hart uses `Execution::attach` after its
-trusted entry. The image uses `processor::treaty::Minor` to start secondary
-Harts. Processor retains a launch with uncertain delivery. Room's protected
-admission and Processor's reserved machine record are published together.
-The current Executor locates its own machine record in the original scope.
-A duplicate or exhausted attempt fails before publication. Each machine
-record owns a 32 KiB dispatcher stack. After attachment the trusted platform calls
-`Execution::run` once to enter that stack. The original startup stack stays
-reserved while the running closure or firmware description borrows it.
+storage for retry. The image uses `processor::treaty::Minor` to start secondary
+processors. Processor retains a launch with uncertain delivery.
+
+After trusted entry the image calls `Execution::run` with a resident
+`RuntimeEntry`. Processor binds one machine record to the current Executor
+and transfers to that record's 32 KiB dispatcher stack. The entry's input
+stays in its own permanent storage. The image settles or transfers
+obligations of the abandoned frames before switching. Any firmware borrows
+or outstanding machine effects retain their own retirement conditions.
+The callback calls `Execution::attach` from the dispatcher stack to publish
+Room participation. Only then can Room give this Executor an occupancy.
+Duplicate and exhausted stack requests fail before publishing a binding.
 
 Trusted Unit entries must fit their stack and preserve the selected supervisor
-execution profile. `create` pins the Unit to its creating Hart.
+execution profile. `create` pins the Unit to its creating processor.
 `create_migratable` requires a trusted entry that can resume on any attached
-compatible Hart and yields without retaining Hart-local resources.
+compatible processor and yields without retaining processor-local resources.
 
 ## Dispatch and settlement
 
 Room's `submit` establishes one admission and returns its `AdmissionId`.
-Ready and Hart indices locate that admission's authoritative placement. Each
+Trusted entry can create and submit a Unit before any Executor attaches.
+Ready retains its original affinity until a compatible participant is available.
+Ready and participation indices locate that admission's authoritative placement. Each
 dispatch establishes a fresh occupancy for the same admission, identifying
-the Unit, Hart and original participation. Metal enters through the Unit's
+the Unit, processor and original participation. Metal enters through the Unit's
 stack and saves its integer continuation at the call boundary on Yield.
 A normal return from the Unit's entry records its sole end value. The terminal
 handoff returns to the dispatcher and the Unit's continuation is no longer
@@ -42,16 +62,266 @@ on its own stack. `pending_leave` reports the stopped occupancy to its owning
 dispatcher. Room matches the private Metal receipt to the exact current
 occupancy before making the Unit ready again or releasing the admission.
 Unit and Room each own a Turn. Admission and settlement acquire both
-in canonical order. Unit-only and Room-only operations acquire their own Turn. Metal rejects a switch while the Hart has
+in canonical order. Unit-only and Room-only operations acquire their own Turn. Metal rejects a switch while the processor has
 active synchronization participation. The acquisition ends its
 borrows, settles all queue nodes and restores the original interrupt state
 before a continuation can be entered or handed off.
-A yielded continuation becomes available to another compatible Hart only
+
+A yielded continuation becomes available to another compatible processor only
 after settlement. An Ending Unit keeps its binding until the
 admission is released. `finish_end` clears and returns the stack before the
 Ended result becomes visible. Its Unit identity and result persist until
 `reap` releases the identity slot. A replacement can reuse an available
 stack while a prior result remains observable.
+
+## Idle dispatch
+
+An attached dispatcher calls `Execution::observe_idle` in ordinary execution
+to check the compatible Ready queue under Room's Turn. If the queue is empty,
+the returned observation can check for another Ready publication with one
+atomic read during the native wait. A publication for a different dispatcher
+may also request a recheck. A saturated revision always requests a recheck.
+The native return leads back to Room to choose and occupy an actual Unit.
+
+The caller must keep an effective wake path to the dispatcher until the wait
+returns. The publisher commits Ready before issuing a native notification.
+The resident dispatch scenarios have the major submit before its own
+attachment and notify the minor through the original SBI, GIC, or xAPIC
+route. The minor attaches on its permanent dispatcher stack, acknowledges
+the IRQ and runs the Unit from the same Room.
+
+## Local deadline waits
+
+A fixed-processor Kernel Unit can use `Current::wait_until` with the local
+Sign and a deadline from its exact Chrono clock. Reached deadlines complete
+inside the original occupancy. A future deadline publishes one preallocated
+Tock and the matching Room leave destination under the joint Turn. The
+dispatcher must consume the original native leave before a timed-out Tock
+can return that Unit to Ready.
+
+The resident dispatcher calls `Execution::service_deadlines` with a
+comparator dedicated to this Sign. The service uses a fresh same-clock
+sample and bounded Scheduled and Due work. It advances a still-live
+comparison to an earlier target and confirms outstanding native effects
+before using a new comparison. An expired comparison stays asserted until
+its native receiver can acquire and complete the interrupt. Sign retains
+any Due work that still owes the exact machine leave. This local
+configuration takes deadline publications from Units fixed to the same
+processor.
+
+## RV64 terminal stop
+
+A trusted Kernel Unit may admit a native code span for terminal stop
+within its current occupancy. The entire interrupted continuation must
+be safe to discard at every instruction in the span. Any live obligations
+must already be settled or owned by an independent resident record.
+
+The timer Hook can request terminal stop using the original capture
+after the bound timer has accepted its expired comparison. The machine
+checks the exact local occupancy and the interrupted continuation against
+the admitted span. At final return it restores the dispatcher's saved
+integer continuation with supervisor interrupts masked. The dispatcher
+publishes a machine leave receipt after it resumes on its own stack.
+
+Room settles the original admission and the Unit's cancellation in one
+Turn after receiving that receipt. The Unit's stack becomes reusable
+through the ordinary end and reap path.
+
+## Native terminal stop
+
+The original accepted timer receipt retains the actual IRQ capture. All
+three native profiles qualify the same Occupancy and authorized half-open
+instruction span before requesting a terminal native return. The Arm timer
+first claims the actual GIC PPI, verifies the enabled pending comparison,
+stops its producer, and completes that exact claim. AArch64 restores the
+dispatcher ABI integers, SP_EL1, base FP/SIMD state and masked EL1h return;
+SP_EL0 remains the independent permanent IRQ stack. On x86_64, the exact
+leased one-shot APIC countdown must have expired in its confirmed native
+configuration and the actual ISR/EOI must settle without another pending
+vector. This receipt is not evidence of the reference deadline. Native
+IRETQ restores the original dispatcher ABI and its base x87/SSE image.
+A stale Occupancy or out-of-span instruction leaves the original frame
+unchanged. Only the
+restored dispatcher publishes the departure, and Room closes the original
+Unit on Vacate.
+
+A covered, fixed-local recoverable entry also permits preserving the
+complete interrupted frame of the original Unit. Arm retains all X0–X30,
+SP_EL1, ELR/SPSR, FPCR/FPSR and Q0–Q31, together with the original
+processor identity. Both native IRQ return and resumed suspension use
+the same assembly frame restore; the independent IRQ stack is restored
+before returning. An ordinary ABI dispatch cannot enter an asynchronously
+suspended Unit. A new covered occupancy must match the saved processor
+and admitted span; the previous Leave is settled to Ready, not released.
+x86_64 retains the integer slots, RIP, RSP, selectors, RFLAGS and the
+complete aligned base FXSAVE image. Both IRQ return and retained-frame
+resume use the same call-free IRETQ restore, without placing a call
+frame on the interrupted Unit stack.
+The trusted dispatcher supplies real timer coverage for each such entry.
+This operation is not a Fund or a timing certificate. Arm and x86_64
+funded execution still require separately qualified comparator/receiver
+admission and bounded entry/stop profiles. The calibrated APIC reminder
+cannot by itself supply an absolute budget stop bound.
+
+## Stop-capable absolute comparators
+
+StopTimer extends the sealed actual AbsoluteTimer with the original Clock,
+live receipt reception and idle settlement. It does not certify an
+absolute stop bound. RV64 can close an idle business request by clearing
+its comparator. An Arm LocalTimer holds the original VirtualTimer and the
+exclusive CPU Interface borrow, prepares the exact quiet PPI on each new
+arm and completes the original claim before another arm. Rechecking an
+already Ready input does not repeat its enable write. Native group, enable,
+priority and running-priority qualification are checked before arm; a
+masked priority refuses programming. An earlier live Arm comparison is
+retained when no business obligation remains until its actual IRQ is
+received, not converted to a fictitious successful clear. Ordinary native
+execution fixtures and RV64 Fund use these same production contracts.
+A StopTimer additionally revalidates the actual native comparison and
+receive path at covered entry. The resident StopSource preserves its
+original typed native failures while a Fund borrows the sealed operation
+without propagating a native type through Basis. RV64 and Arm supply real
+absolute stop sources. An x86_64 DeadlineTimer uses the original admitted
+TSC and local APIC deadline MSR. The TSC nominal frequency can come from
+the complete architectural ratio or the actual KVM timing leaf in kHz,
+qualified by its hypervisor signature and the original invariant TSC.
+Conflicting descriptions are rejected; neither source certifies a
+physical timing envelope. Entry coverage checks the confirmed live
+absolute value, LVT, local vector and native priority; an actual expiry,
+original reception and confirmed EOI with no remaining vector supply the
+stop receipt. The comparison automatically disarms, and earlier outstanding
+requests are retained until reception. The q35 TCG test profile lacks both
+TSC-deadline and the invariant TSC frequency admission; its relative
+reminder remains ineligible for Fund. Positive TSC-deadline execution and
+physical timing bounds require a separately qualified target.
+
+## Funded execution
+
+A trusted platform can attach a resident Fund to an isolated dispatcher.
+The Fund owns the original dedicated timer. Room owns one ordinary
+Period with a fixed quota and an exclusive Charge slot. A funded Unit is
+pinned to that participant and enters only with a new Charge. The
+trusted profile supplies validity, frequency and read-error bounds for
+the original clock, the worst entry delay, and separate elapsed and
+charged stop tails. Measure these obligations from the verified platform
+profile. The board's nominal frequency and an emulator run cannot supply
+physical worst-case bounds.
+
+The dispatcher programs and confirms an early absolute comparison before
+committing the Charge and Meter. The comparison must cover both the
+charge ceiling and the window's closing edge. A fresh sample under the
+joint Unit and Room Turn must still leave the certified entry margin.
+An unsuccessful preparation leaves the Unit Ready and no budget
+reserved. The timer owner settles any original programming effect.
+
+The verified Timer capture saves the complete integer frame at the
+admitted native span and returns through the original dispatcher stack.
+The Unit remains Live. The dispatcher closes the Meter using the
+original Clock. Room's ordinary Vacate cannot consume a funded
+departure. Joint funded settlement checks the exact original Charge,
+Meter receipt, departure kind and destination before committing the
+placement and the Period balance under the same Room protection.
+The Period account calculates the conservative charge from checked
+duration bounds, without interpreting an interrupt or machine frame.
+Only the joint commit may publish Ready. A subsequent occupation with its
+own confirmed comparison and Charge restores the original frame through
+the native return instruction. A normal entry return also settles the
+actual elapsed interval before releasing its admission.
+
+The approved span must preserve local machine controls and allow
+suspension at any reachable interrupt point. Start and terminal paths
+remain masked and fit the admitted bounds. Funded Units in this profile
+use native budget suspension or return; cooperative Yield and Sign
+waiting remain available to the ordinary execution profile. This Fund
+uses its dedicated comparator and one fixed Period. Period rollover,
+Promises, cross-processor charging and a shared Sign/Fund comparator
+require their own ownership and admission.
+
+## Same-level IRQ entry
+
+The trusted image builds an `entry::hook::Binding` with the resident receiver
+owner and typed handling functions. `Binding::entry` requires a static
+binding and supplies the Processor Treaty entry associated with that owner.
+The RISC-V binding declares supervisor software and timer support
+independently. The x86_64 runtime installation selects its actual vector.
+The AArch64 runtime delivers a same-level IRQ and the admitted controller
+distinguishes the source through its actual claim.
+
+Execution preserves the native frame and borrows only the current capture
+for the receiver. The receiver settles the actual source or retains its
+obligation under the original owner. It runs with ordinary IRQs masked and
+cannot acquire Turn. The end of the Hook callback returns control to Metal,
+which owns the native same-level return. Cooperative Unit handoff still
+uses the regular Execution and Room path.
+
+### Native extended state
+
+RV64 resident segments reserve an exclusive save image per group.
+F and D share one floating image at the actual register width. Full V
+requires F and D and has a separate image sized by the local VLENB. A
+Clean group retains its exact image. A Dirty group writes back its full
+state. Both operations close access before ordinary Rust resumes. An IRQ
+with live extended state must match the resident segment's half-open PC
+range before preservation and handler entry. Recoverable return keeps the
+original image and resumes on the same Executor.
+
+A trusted RV64 image can declare one immutable first-use instruction per
+group. It reserves full writable capacity before publication and leaves
+the group disabled on entry. The installed supervisor trap accepts only
+the original illegal-instruction trap at the declared PC of the
+never-opened group in the current Window. Native code establishes the
+complete initial values and retries the same instruction. Other
+exceptions take the terminal path. An unopened group preserves Absent
+without touching its private image. A group still matching the installed
+initial values preserves Initial and rebuilds them on return. Dirty state
+uses the original reserved material; this optimization reduces private
+image accesses while retaining the capacity required for a future write.
+
+AArch64 uses base FP/SIMD for the ordinary ABI. Its asynchronous profiles
+admit non-streaming SVE with actual VL=128 and SME unavailable, or SME and
+SME2 through SME2.1 with both vector lengths at 128 and FA64 active. The
+existing Q image covers the full overlapping Z registers at this VL.
+The 1,168-byte IRQ Frame also owns predicates, FFR, and the original
+streaming and matrix state. Actual ZA enable gates the sixteen matrix
+slices, and admitted SME2 additionally preserves ZT0. The handler starts
+outside streaming mode with ZA disabled and cleared predicates. On native
+return, SVCR is restored before the overlapping registers.
+
+x86_64 uses FXSAVE for its ordinary ABI. Asynchronous capture additionally
+admits the standard 832-byte XSAVE image for exactly x87, SSE and AVX when
+CPUID confirms the YMM high-lane location and current image size.
+Both profiles require CET disabled and an empty IA32_XSS set when the
+processor supports XSAVES. The 64-byte-aligned IRQ Frame accommodates this
+exact standard image. The handler enters with initialized xstate and the
+original hardware IRQ return restores the saved image.
+
+Ordinary builds reject RV64 vector, AArch64 SVE/SME, and x86_64 AVX code
+generation. Qualified assembly owns the additional instructions.
+
+The fixed-local Fund can admit a resident segment using its exact native IRQ
+range. Its certified stop bounds include the masked Unit entry and exit, any
+native first-use initialization, and full save and restore. Each timer stop
+preserves the original Window and publishes Leave on the dispatcher stack.
+Vacate settles that Leave with the original Meter receipt. A later charged
+occupancy restores the Window and native PC.
+
+A separate ordinary entry admits terminal timer return from an exact native
+span certified safe to abandon. The capture closes all register access before
+the handler. The terminal return restores only the dispatcher, and Vacate
+ends the Unit. The Unit's exclusive supply is released after its original
+continuation retires. Its next owner starts from defined initial values.
+
+An RV64 handler may run an eager, masked native scratch segment against
+its own image after the interrupted Window is fully saved. The scratch
+segment settles and closes its own access before the handler returns.
+
+Two Harts with the same observed FLEN can share an ordinary floating
+segment across a cooperative Pause. It closes the original resident
+Window before leaving and restores from the Unit's exclusive image on
+the admitted destination. This profile uses a masked native body and
+preserves the new Hart's local registers. Asynchronous and vector
+migration, larger Arm VL, and XSAVE components beyond AVX require their
+own native admission.
 
 ## Cancellation
 
@@ -61,11 +331,11 @@ Room admission and the cancellation decision share one protected scope.
 cancellation outcome and releases the slot.
 
 This execution path covers cooperative supervisor Units on an independently
-provisioned, finite set of resident Harts. Participants do not detach or reuse
+provisioned, finite set of Executors. Participants do not detach or reuse
 slots in this prefix. The [verification guide](../server/tests/README.md) describes
-the RV64 target scenarios. Hart detachment, preemption, hardware translation,
+the target scenarios. Detachment, preemption, hardware translation,
 user traps and calls require separate implementation and verification.
 
 See [Room](https://github.com/shuyra-arche/document-limen/blob/d1d729b65f438e95dba525f0dfc59e8a816dcefc/server/basis/room/README.md)
 and [cooperative switching](https://github.com/shuyra-arche/document-limen/blob/d1d729b65f438e95dba525f0dfc59e8a816dcefc/server/metal/execution/cooperative.md)
-for the candidate Hart participation and broader contracts.
+for the participation and broader execution contracts.

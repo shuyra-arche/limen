@@ -1,0 +1,143 @@
+use super::*;
+use crate::basis::flat::{FlatIssuer, FlatRight, HoldingStorage, Phase, RootSlot};
+use std::boxed::Box;
+
+#[test]
+fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
+    std::thread::spawn(|| {
+        crate::metal::processor::executor::local::supply::<{ RECOVERY_ROLE_COUNT + 4 }>();
+        let mode = TurnMode::Fast;
+        let owner = Box::leak(Box::new(FlatRetirement::new()));
+        let wrong_owner = Box::leak(Box::new(FlatRetirement::new()));
+        let recovery_delete = owner.claim_recoverable().unwrap();
+        let wrong_delete = wrong_owner.claim_recoverable().unwrap();
+        let storage = Box::leak(Box::new(HoldingStorage::<2>::new()));
+        let slot = Box::leak(Box::new(FlatSlot::new(storage).unwrap()));
+        let content = Box::leak(Box::new(ContentStorage::<2>::new()));
+        let pages = PageCount::new(2);
+        let granule = PageSize::new(4096).unwrap();
+        let pending = slot
+            .prepare_recoverable(pages, granule, false, content)
+            .unwrap_or_else(|(error, _)| panic!("Recoverable preparation: {error:?}"));
+        let issuer = Box::leak(Box::new(RecoveryIssue::new())).claim().unwrap();
+        let offer = pending.offer(&issuer).unwrap();
+        let participants: [_; DELETE_POSITION] = core::array::from_fn(|_| {
+            Box::leak(Box::new(RecoveryReceiver::new()))
+                .claim()
+                .unwrap()
+        });
+        let (id, delete_permit) = offer.terms(DELETE_POSITION).unwrap();
+        assert_eq!(id, pending.id());
+        let wrong = wrong_delete
+            .consent(offer, id, delete_permit, mode)
+            .unwrap();
+        let consents = core::array::from_fn(|position| {
+            if position == DELETE_POSITION {
+                return wrong;
+            }
+            let (id, permit) = offer.terms(position).unwrap();
+            participants[position]
+                .consent(offer, position, id, permit, mode)
+                .unwrap()
+        });
+        assert!(matches!(
+            pending.publish(&issuer, offer, consents, owner, mode),
+            Err(Error::Scope)
+        ));
+        assert_eq!(offer.receipt(), Ok(None));
+        assert!(owner.resume().unwrap().is_none());
+        wrong_delete.withdraw(wrong).unwrap();
+
+        let mut consents = consents;
+        consents[DELETE_POSITION] = recovery_delete
+            .consent(offer, id, delete_permit, mode)
+            .unwrap();
+        let (flat, _original_delete, receipts) = pending
+            .publish(&issuer, offer, consents, owner, mode)
+            .unwrap();
+        assert_eq!(flat.id(), id);
+        assert_eq!(offer.receipt(), Ok(Some(receipts)));
+        assert_eq!(flat.phase(), Ok(Phase::Open));
+        assert_eq!(flat.inspect(PageOffset::new(0)), Ok(None));
+        let (granted, revoker) = participants[0].read(receipts[0]).unwrap().unwrap();
+        let (binding, _) = participants[1].read(receipts[1]).unwrap().unwrap();
+        let history_position = DELETE_POSITION - 1;
+        let (history, _) = participants[history_position]
+            .read(receipts[history_position])
+            .unwrap()
+            .unwrap();
+        let extent = PageRange::new(PageOffset::new(0), PageOffset::new(2)).unwrap();
+        assert_eq!(
+            flat.check_recovery_role(
+                &granted,
+                RecoveryRole::ContentAuthority { discard: false },
+                extent,
+                mode
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            flat.check_recovery_role(&granted, RecoveryRole::RecoverySource, extent, mode),
+            Err(Error::Scope)
+        );
+        assert_eq!(
+            flat.check_recovery_role(
+                &granted,
+                RecoveryRole::ContentAuthority { discard: true },
+                extent,
+                mode
+            ),
+            Err(Error::Scope)
+        );
+        revoker.revoke().unwrap();
+        assert_eq!(
+            flat.check_recovery_role(
+                &granted,
+                RecoveryRole::ContentAuthority { discard: false },
+                extent,
+                mode
+            ),
+            Err(Error::Pend(crate::basis::pend::Error::Revoked))
+        );
+        assert_eq!(
+            flat.check_recovery_role(&binding, RecoveryRole::RecoverySource, extent, mode),
+            Ok(())
+        );
+        assert_eq!(
+            flat.check_recovery_role(&history, RecoveryRole::ContentHistory, extent, mode),
+            Ok(())
+        );
+        assert_eq!(
+            flat.check_recovery_role(
+                &history,
+                RecoveryRole::ContentAuthority { discard: false },
+                extent,
+                mode,
+            ),
+            Err(Error::Scope)
+        );
+        let ordinary = FlatIssuer { flat: id, pages };
+        let recipient = Box::leak(Box::new(RootSlot::new()));
+        assert!(matches!(
+            ordinary.issue(&flat, recipient, extent, FlatRight::Hold, mode),
+            Err(Error::Scope)
+        ));
+
+        let (recovered, delete) = owner.resume().unwrap().unwrap();
+        assert_eq!(recovered.id(), flat.id());
+        recovered.begin_delete(delete, mode).unwrap();
+        assert_eq!(recovered.advance_retirement(delete, mode), Ok(None));
+        let receipt = delete.receipt().unwrap().unwrap();
+        assert_eq!(receipt.flat(), id);
+        delete.acknowledge(receipt, mode).unwrap();
+        let (later, _, _) = slot.publish(pages, granule, owner, mode).unwrap();
+        assert_ne!(later.id(), flat.id());
+        assert_eq!(flat.phase(), Err(Error::Gone));
+        assert_eq!(
+            later.check_recovery_role(&binding, RecoveryRole::RecoverySource, extent, mode),
+            Err(Error::Scope)
+        );
+    })
+    .join()
+    .unwrap();
+}

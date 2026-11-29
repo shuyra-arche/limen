@@ -1,6 +1,6 @@
 //! The q35 guest owns COM1 and receives its actual THRE interrupt on the BSP.
 
-use kernel::metal::interrupt::treaty::{ClaimConfirmation, Completion, HardwareClaim};
+use limen_server::metal::interrupt::treaty::{ClaimConfirmation, Completion, HardwareClaim};
 
 #[path = "../../../../completion.rs"]
 mod consumer;
@@ -8,7 +8,7 @@ mod consumer;
 mod route_consumer;
 
 use core::arch::asm;
-use kernel::metal::{
+use limen_server::metal::{
     interrupt::x86_64::{
         external::ioapic::{Controller, route::State},
         internal::apic::{Failure, LocalApic, Reception},
@@ -29,14 +29,14 @@ unsafe fn input(port: u16) -> u8 {
     value
 }
 
-pub(super) fn check(madt: Madt<'_>, hart: usize, local: &mut LocalApic<'_>) {
+pub(super) fn check(madt: Madt<'_>, processor: usize, local: &mut LocalApic<'_>) {
     let io = madt.io_apics().next().unwrap();
     let range = io.address.range(ByteLength::new(4096)).unwrap();
     let mut window =
         unsafe { DeviceWindow::admit(range, InternalAddress::new(io.address.get())) }.unwrap();
     let mut controller = unsafe { Controller::admit(madt, &mut window) }.unwrap();
     let route = controller
-        .isa_route(4, u8::try_from(hart).unwrap(), VECTOR)
+        .isa_route(4, u8::try_from(processor).unwrap(), VECTOR)
         .unwrap();
     let lease = local.reserve_vector(VECTOR).unwrap();
     assert!(matches!(local.reserve_vector(VECTOR), Err(Failure::Busy)));
@@ -95,7 +95,7 @@ pub(super) fn check(madt: Madt<'_>, hart: usize, local: &mut LocalApic<'_>) {
     local.release_vector(fresh).unwrap();
     assert_eq!(local.reception(), Reception::Idle);
     assert_eq!(controller.state(route.gsi), Ok(State::Vacant));
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS q35 interrupt uart=2 ioapic=1 vector=1 eoi=2 masked=1 resumed=1\n",
     );
 }

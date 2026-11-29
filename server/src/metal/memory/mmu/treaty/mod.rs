@@ -1,16 +1,14 @@
 //! Shared CPU translation and I/O binding contracts.
 
+pub use super::internal::format::TableFormat;
+pub use super::internal::installation::Installation;
+#[cfg(limen_target)]
+pub use super::internal::installation::{Context, LocalContext, LocalInstall};
+
+#[cfg(limen_target)]
 mod installation;
-pub use installation::Installation;
-#[cfg(all(
-    limen_target,
-    any(
-        target_arch = "aarch64",
-        target_arch = "riscv64",
-        target_arch = "x86_64"
-    )
-))]
-pub use installation::{Context, LocalContext, LocalInstall};
+#[cfg(limen_target)]
+pub(in crate::metal::memory::mmu) use installation::NativeInstallation;
 pub(super) mod binding;
 pub use binding::{
     BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,

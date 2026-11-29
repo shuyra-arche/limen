@@ -1,9 +1,10 @@
 use super::super::test_firmware::Firmware;
 use super::{
-    CAPABILITY, CONTEXT, Controller, EXTENDED, Error, IN_PROGRESS, State,
+    Controller, Description, Error, State,
     binding::{Context, Sequence},
     command::{Change, CommandId, Operation},
     directory::{Storage, Table},
+    registers::{CAPABILITY, CONTEXT, EXTENDED, IN_PROGRESS},
     translation::Visibility,
 };
 use crate::metal::memory::{
@@ -120,21 +121,21 @@ fn check_retirement(uncertain_at_start: bool) {
             panic!("retirement with a changed directory must retain the original binding");
         };
         assert_eq!(error, Error::Unconfirmed);
-        assert_eq!(controller.read(CONTEXT), 0);
+        assert_eq!(controller.registers.read(CONTEXT), 0);
         change
     } else {
         // Start after denying context publication. Native cache writeback
         // and publication itself are covered by the q35 guest.
         controller.pending = Some((original.retirement(), Operation::Unbind(0)));
         controller.state = State::RefreshingContexts;
-        controller.write(CONTEXT, IN_PROGRESS);
+        controller.registers.write(CONTEXT, IN_PROGRESS);
         let ticket = controller.pending_change(original).unwrap();
         assert_eq!(controller.observe(original.publication), Err(Error::Stale));
         assert_eq!(controller.observe_change(ticket), BindingProgress::Pending);
-        controller.write(CONTEXT, 1 << 59);
+        controller.registers.write(CONTEXT, 1 << 59);
         assert_eq!(controller.observe_change(ticket), BindingProgress::Pending);
         assert_eq!(controller.storage.bindings[0], Some(original));
-        controller.write(controller.iotlb, 0);
+        controller.registers.write(controller.registers.iotlb(), 0);
         ticket
     };
     assert_eq!(ticket.command(), original.retirement());
@@ -154,5 +155,41 @@ fn check_retirement(uncertain_at_start: bool) {
         BindingProgress::Unconfirmed(Error::Unconfirmed)
     );
     assert_eq!(controller.storage.bindings[0], Some(original));
-    assert_eq!(controller.storage.contexts.0.0[0x30], [0; 2]);
+    assert!(controller.storage.context_vacant(0x30));
+}
+
+#[test]
+fn capability_description_retains_words_and_legacy_limits() {
+    let capability = (1 << 9) | (38 << 16) | (6 << 24) | (3 << 40) | (3 << 54);
+    let extended = 4 << 8;
+    let description = Description::describe(0x10, capability, extended).unwrap();
+    assert_eq!(description.source(), (0x10, capability, extended));
+    assert!(description.supports_39());
+    assert_eq!(description.iotlb_base(), 0x40);
+    assert_eq!(description.fault_base(), 0x60);
+    assert_eq!(description.fault_count(), 4);
+    assert_eq!(description.drain(), 3 << 48);
+    assert!(
+        !Description::describe(0x10, (capability & !(0x3f << 16)) | (37 << 16), extended)
+            .unwrap()
+            .supports_39()
+    );
+    for nd in 0..7 {
+        let description = Description::describe(0x10, capability | nd, extended).unwrap();
+        let format = description.format(48);
+        assert_eq!(format.domain_limit, 1u32 << (4 + 2 * nd).min(16));
+        assert_eq!(format.address_mask, ((1u64 << 48) - 1) & !0xfff);
+    }
+    for (version, cap, ext) in [
+        (0x20, capability, extended),
+        (0x10, capability | 7, extended),
+        (0x10, capability | (1 << 4), extended),
+        (0x10, capability, extended | (1 << 43)),
+        (0x10, capability & !(0x1f << 8), extended),
+    ] {
+        assert_eq!(
+            Description::describe(version, cap, ext),
+            Err(Error::Unsupported)
+        );
+    }
 }

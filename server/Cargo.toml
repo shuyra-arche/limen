@@ -1,23 +1,16 @@
 [package]
-name = "kernel"
-links = "shuyra_kernel"
+name = "limen-server"
+links = "limen_server"
 version.workspace = true
 edition.workspace = true
 publish = false
-autobins = false
-autotests = false
-autobenches = false
 
 [lib]
-path = "src/lib.rs"
 bench = false
 doctest = false
+
 [dependencies]
 limen-treaty = { path = "../treaty" }
 
 [dev-dependencies]
 bitflags.workspace = true
-
-[[test]]
-name = "contracts"
-path = "tests/contracts.rs"

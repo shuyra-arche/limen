@@ -1,6 +1,6 @@
 use core::arch::asm;
-use kernel::metal::module::treaty::Machine;
-use kernel::metal::{
+use limen_server::metal::module::treaty::Machine;
+use limen_server::metal::{
     platform::description::treaty::devicetree::DeviceTree,
     platform::firmware::treaty::psci::{Conduit, PsciDescription},
     platform::firmware::uefi::DeviceTree as LoaderTree,
@@ -8,10 +8,10 @@ use kernel::metal::{
 };
 use uefi::Status;
 
-#[path = "../../../../target/support/uefi/devicetree.rs"]
+#[path = "../../../../../verify/guest/uefi/devicetree.rs"]
 mod devicetree;
 
-#[path = "../../../../target/support/uefi/pl011.rs"]
+#[path = "../../../../../verify/guest/uefi/pl011.rs"]
 mod pl011;
 
 pub const MACHINE: Machine = Machine::Aarch64;
@@ -25,7 +25,7 @@ pub fn capture() -> Option<LoaderTree<'static>> {
             .ok_or(Status::NOT_FOUND)?;
         let mut candidates = cpus.candidates();
         let cpu = candidates.next().ok_or(Status::NOT_FOUND)?;
-        if !cpu.enabled || cpu.affinity != hart() || candidates.next().is_some() {
+        if !cpu.enabled() || cpu.id() != processor() as u64 || candidates.next().is_some() {
             return Err(Status::COMPROMISED_DATA);
         }
         let psci = PsciDescription::read(&tree)
@@ -36,7 +36,7 @@ pub fn capture() -> Option<LoaderTree<'static>> {
         }
         unsafe {
             let psci = psci.verify().map_err(|_| Status::UNSUPPORTED)?;
-            psci.verify_affinity(cpu.affinity, true)
+            psci.verify_affinity(usize::try_from(cpu.id()).unwrap(), true)
                 .map_err(|_| Status::DEVICE_ERROR)?;
         }
         Ok(())
@@ -45,7 +45,7 @@ pub fn capture() -> Option<LoaderTree<'static>> {
     Some(LoaderTree::Memory(bytes))
 }
 
-pub fn hart() -> usize {
+pub fn processor() -> usize {
     let affinity: usize;
     unsafe {
         asm!("mrs {}, MPIDR_EL1", out(reg) affinity, options(nomem, nostack, preserves_flags))

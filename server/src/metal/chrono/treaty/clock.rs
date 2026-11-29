@@ -2,14 +2,18 @@
 
 use core::time::Duration;
 
-use crate::metal::processor::treaty::HartId;
+use crate::metal::processor::treaty::ProcessorId;
 #[cfg(limen_target)]
-use crate::metal::processor::treaty::try_current_hart;
+use crate::metal::processor::treaty::{Interrupt, try_current_processor};
 
 use super::super::counter::{
     Counter,
-    rate::{duration, later_count},
+    rate::{Rounding::Floor, duration, later_count},
 };
+#[cfg(limen_target)]
+use super::counter::BindError;
+#[cfg(any(limen_target, test))]
+use super::counter::Register;
 
 /// One admitted local counter with a checked fixed conversion rate.
 #[must_use]
@@ -18,9 +22,9 @@ pub struct Clock {
 }
 
 impl Clock {
-    /// The Hart on which this counter was admitted.
-    pub fn hart(&self) -> usize {
-        self.counter.hart().get()
+    /// The processor on which this counter was admitted.
+    pub fn processor(&self) -> usize {
+        self.counter.processor().get()
     }
 
     pub fn frequency(&self) -> core::num::NonZeroU64 {
@@ -30,34 +34,64 @@ impl Clock {
 
 #[cfg(limen_target)]
 impl Clock {
-    pub(in crate::metal::chrono) fn bind(
-        hart: HartId,
+    /// Bind the original native source and its checked nominal rate.
+    ///
+    /// # Safety
+    /// The source's hardware access, identity, rate and continuity conditions
+    /// hold on this processor and remain valid for every later observation.
+    pub(in crate::metal::chrono) unsafe fn bind<R: Register>(
+        processor: ProcessorId,
+        description: &R::Description<'_>,
+    ) -> Result<Self, BindError<R::Failure>> {
+        if try_current_processor() != Some(processor) {
+            return Err(BindError::Context);
+        }
+        let bound = unsafe { Counter::register::<R>(processor, description) };
+        let counter = bound.map_err(BindError::Source)?;
+        if try_current_processor() != Some(processor) {
+            return Err(BindError::Context);
+        }
+        Ok(Self { counter })
+    }
+
+    pub(in crate::metal::chrono) fn bind_mapped(
+        processor: ProcessorId,
         frequency: core::num::NonZeroU64,
-        read: fn() -> u64,
-    ) -> Option<Self> {
-        (try_current_hart() == Some(hart)).then_some(Self {
-            counter: Counter::new(hart, frequency, read),
+        window: crate::metal::memory::access::treaty::device::DeviceWindow<'static>,
+        observe: fn(&crate::metal::memory::access::treaty::device::DeviceWindow<'_>) -> Option<u64>,
+    ) -> Result<Self, crate::metal::memory::access::treaty::device::DeviceWindow<'static>> {
+        if try_current_processor() != Some(processor) {
+            return Err(window);
+        }
+        Ok(Self {
+            counter: Counter::mapped(processor, frequency, window, observe),
         })
     }
 
     /// Read a local count with the original counter and its admitted rate.
     pub fn sample(&self) -> Option<Sample<'_>> {
-        Sample::reported(&self.counter, try_current_hart()?)
+        Sample::reported(&self.counter, try_current_processor()?)
     }
 
-    #[cfg(target_arch = "riscv64")]
-    pub(in crate::metal::chrono) fn deadline(&self, count: u64) -> Deadline<'_> {
+    /// Request an absolute native comparison in this admitted clock domain.
+    /// This raw target is not an observation, an expiry or a stop receipt.
+    /// The original Timer still validates the target and its live obligations.
+    /// Ordinary elapsed-time requests use Sample::after instead.
+    pub fn deadline(&self, count: u64) -> Deadline<'_> {
         Deadline::issued(&self.counter, count)
     }
 
-    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
-    pub(in crate::metal) fn read(&self) -> Option<u64> {
-        self.sample().map(Sample::count)
+    /// Sample the original counter after the native entry has verified its
+    /// current processor. This does not grant ordinary protection or a Turn.
+    pub(in crate::metal) fn sample_on_interrupt(
+        &self,
+        interrupt: &Interrupt<'_>,
+    ) -> Option<Sample<'_>> {
+        Sample::reported(&self.counter, interrupt.processor())
     }
 
     /// Recover the comparison count for this exact native counter.
-    #[cfg(any(target_arch = "riscv64", target_arch = "aarch64"))]
-    pub(in crate::metal) fn count_for(&self, deadline: Deadline<'_>) -> Option<u64> {
+    pub(crate) fn count_for(&self, deadline: Deadline<'_>) -> Option<u64> {
         deadline.count_for(&self.counter)
     }
 }
@@ -77,15 +111,21 @@ impl<'clock> Sample<'clock> {
             reason = "only a native or controlled source provides a count"
         )
     )]
-    fn reported(counter: &'clock Counter, current: HartId) -> Option<Self> {
+    fn reported(counter: &'clock Counter, current: ProcessorId) -> Option<Self> {
         Some(Self {
             counter,
             count: counter.observe(current)?,
         })
     }
 
-    pub(super) fn count(self) -> u64 {
+    /// The actual native count of this observation, not calibrated time.
+    pub fn count(self) -> u64 {
         self.count
+    }
+
+    #[cfg(any(limen_target, test))]
+    pub(super) fn count_for(self, clock: &Clock) -> Option<u64> {
+        core::ptr::eq(self.counter, &clock.counter).then_some(self.count)
     }
 
     /// Elapsed time rounded down to a nanosecond. Stale ordering, another
@@ -97,6 +137,7 @@ impl<'clock> Sample<'clock> {
         Some(duration(
             self.count().checked_sub(earlier.count())?,
             self.counter.frequency(),
+            Floor,
         ))
     }
 
@@ -110,10 +151,7 @@ impl<'clock> Sample<'clock> {
 
 /// An exact comparison target for its original counter.
 #[cfg_attr(
-    not(any(
-        test,
-        all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64"))
-    )),
+    not(any(test, limen_target)),
     expect(
         dead_code,
         reason = "only an available native comparator or its controlled observation inspects the target"
@@ -132,10 +170,7 @@ impl<'clock> Deadline<'clock> {
 
     /// Recover a comparison only within its original counter.
     #[cfg_attr(
-        not(any(
-            test,
-            all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64"))
-        )),
+        not(any(test, limen_target)),
         expect(
             dead_code,
             reason = "only an available native comparator or its controlled observation inspects the target"
@@ -149,3 +184,7 @@ impl<'clock> Deadline<'clock> {
 #[cfg(test)]
 #[path = "../../../../tests/metal/chrono/clock.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../../../tests/metal/chrono/meter.rs"]
+mod meter_tests;

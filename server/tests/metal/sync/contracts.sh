@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 target=${1:-riscv64gc-unknown-none-elf}
-build=$(cargo build --locked -p kernel --target "$target" --message-format json)
-artifact=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "kernel")
+build=$(cargo build --locked -p limen-server --target "$target" --message-format json)
+artifact=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "limen_server")
     | .filenames[] | select(endswith(".rmeta"))' <<<"$build")
 mapfile -t dependencies < <(jq -r '
     select(.reason == "compiler-artifact") | .filenames[] | select(endswith(".rmeta"))
@@ -13,7 +13,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format json
-    --target "$target" -D warnings -C panic=abort --extern "kernel=$artifact"
+    --target "$target" -D warnings -C panic=abort --extern "limen_server=$artifact"
     "${dependencies[@]}" --out-dir "$scratch" server/tests/metal/sync/contracts.rs)
 "${compile[@]}"
 
@@ -36,4 +36,29 @@ reject alias E0499
 reject forget E0507
 reject send E0277
 reject sync E0277
+reject masking-scope E0603
+reject entry-scope E0603
+reject local-scope E0603
+reject interrupt-send E0277
+reject interrupt-sync E0277
+reject interrupt-copy E0277
+reject interrupt-forge E0624
+reject interrupt-escape E0521
+reject register-scope E0603
+reject clock-bind-scope E0624
+reject sample-forge E0624
+reject deadline-issue-scope E0624
+reject deadline-count-scope E0624
+reject timer-receipt-send E0277
+reject timer-receipt-sync E0277
+reject timer-receipt-copy E0277
+reject timer-receipt-forge E0451
+reject timer-receipt-escape E0521
+reject timer-receipt-issue-scope E0624
+reject timer-receipt-extract-scope E0624
+reject stop-without-receipt E0308
+reject stop-source-unqualified E0277
+if [[ $target == x86_64-unknown-uefi ]]; then
+    reject relative-reminder-stop E0277
+fi
 printf 'Sync compiler contracts passed on %s\n' "$target"

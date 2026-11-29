@@ -1,14 +1,14 @@
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 #[path = "../../../external/binding.rs"]
 mod binding;
 
 use core::arch::asm;
-use kernel::metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
-use kernel::{
+use limen_server::metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
+use limen_server::{
     entry::boot::Boot,
     metal::memory::{
         access::treaty::device::DeviceWindow,
-        mmu::riscv64::external::iommu::{
+        mmu::external::iommu::{
             self, Context, Controller, DeviceOrder, Directory, Effect, Refresh, Sequence, Storage,
         },
     },
@@ -24,7 +24,7 @@ static mut SEQUENCE: Sequence = Sequence::FRESH;
 static mut TABLES: [[Page; 3]; 2] = [const { [const { Page([0; 512]) }; 3] }; 2];
 static mut PAYLOADS: [Page; 2] = [const { Page([0; 512]) }; 2];
 const SECOND_RID: u32 = 7 << 3;
-#[path = "../../../../../../target/support/pci/ecam.rs"]
+#[path = "../../../../../../../verify/guest/pci/ecam.rs"]
 mod pci;
 
 fn ticks() -> u64 {
@@ -92,11 +92,10 @@ pub fn check(boot: Boot<'_>) {
     }
     let range = range.expect("a platform IOMMU");
     // The VM has two quiesced EDU functions, no PCI ATS, and Bare SATP.
-    let hertz =
-        kernel::metal::chrono::riscv64::description::RiscvTimebase::describe(boot.riscv_cpus())
-            .unwrap()
-            .unwrap()
-            .hertz();
+    let hertz = limen_server::metal::chrono::riscv64::description::RiscvTimebase::describe(&tree)
+        .unwrap()
+        .unwrap()
+        .hertz();
     let mut endpoints = [
         pci::Edu::open(
             &tree,

@@ -1,14 +1,14 @@
 use core::sync::atomic::{AtomicUsize, Ordering};
-use kernel::metal::interrupt::x86_64::internal::apic;
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
-use kernel::metal::processor::treaty::{Minor, StartError, Startup};
-use kernel::metal::{
+use limen_server::metal::interrupt::x86_64::internal::apic;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::processor::treaty::{Minor, StartError, Startup};
+use limen_server::metal::{
     processor::treaty::{LocalStorage, Stack},
     sync::treaty::Supply,
 };
 use limen_treaty::model::PhysicalAddress;
 
-use kernel::entry::boot::Boot;
+use limen_server::entry::boot::Boot;
 use uefi_fixture::{self as fixture, q35::delay};
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
@@ -67,7 +67,7 @@ fn check_failure(startup: &mut Startup, target: usize) {
     );
     assert_eq!(FAILURE_DELAY_CALLS.load(Ordering::Relaxed), 2);
     let expected = apic::launch::State::Unconfirmed(apic::launch::Effect {
-        hart: u8::try_from(target).unwrap(),
+        processor: u8::try_from(target).unwrap(),
         page,
         stage: apic::launch::Stage::Init,
     });

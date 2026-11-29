@@ -1,25 +1,31 @@
-use kernel::entry::boot;
+use guest::platform::Vector;
+use limen_server::entry::boot;
 use uefi_fixture as fixture;
 
-use kernel::metal::{
-    chrono::aarch64::description::GenericCounter, interrupt::aarch64::gic::GicV3,
-    processor::treaty::HartId,
+use limen_server::metal::{
+    chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
+    interrupt::aarch64::gic::GicV3,
+    processor::treaty::ProcessorId,
 };
 
 #[path = "../../../../chrono/observation.rs"]
 mod clock;
 
+mod occupied;
 mod scenario;
+mod sve;
+mod timer;
 
-pub fn check(boot: boot::Boot<'_>) {
+pub fn check(mut boot: boot::Boot<'_>, scalable: Vector) {
     fixture::check_handoff(&boot, None);
+    occupied::admit(&mut boot);
     let tree = boot.device_tree_description().unwrap();
-    let description = GenericCounter::read(&tree).unwrap().unwrap();
-    assert!(unsafe { description.bind(boot.hart() ^ 1) }.is_err());
-    let local = unsafe { description.bind(boot.hart()) }.unwrap();
-    let distinct = unsafe { description.bind(boot.hart()) }.unwrap();
-    let hart = HartId::new(boot.hart());
-    assert_eq!(local.clock().hart(), hart.get());
+    let description = GenericCounter::describe(&tree).unwrap().unwrap();
+    assert!(unsafe { VirtualCounter::admit(description, boot.processor() ^ 1) }.is_err());
+    let local = unsafe { VirtualCounter::admit(description, boot.processor()) }.unwrap();
+    let distinct = unsafe { VirtualCounter::admit(description, boot.processor()) }.unwrap();
+    let processor = ProcessorId::new(boot.processor());
+    assert_eq!(local.clock().processor(), processor.get());
     assert!(
         local
             .clock()
@@ -30,5 +36,5 @@ pub fn check(boot: boot::Boot<'_>) {
     );
     clock::observe(local.clock());
     let controller = GicV3::read(&tree).unwrap().expect("GIC description");
-    scenario::check(&tree, controller, boot.hart());
+    scenario::check(&tree, controller, boot.processor(), scalable);
 }

@@ -36,7 +36,7 @@ fn invalid_stream_geometry_and_occupied_vmid_do_not_alter_storage() {
         },
     };
     let (slot, words) = storage.prepare(format, original.context).unwrap();
-    let order = DeviceOrder(|| {});
+    let order = DeviceOrder::simulated();
     storage.publish(slot, original, words, &order);
     storage.block(original, &order);
     // Clearing validity still reserves the original entry and original VMID.

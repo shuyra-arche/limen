@@ -1,13 +1,7 @@
 //! Described RISC-V execution extensions and their exact Hart scope.
 
-use crate::metal::{
-    platform::description::devicetree::{Error, NodeId},
-    processor::description::riscv64::cpu::RiscvCpu,
-};
-
-const EXTENSION_LIMIT: usize = 192;
-const NAME_LIMIT: usize = 63;
-const ISA_LIMIT: usize = 4096;
+use super::super::{cpu::Cpu, isa::Extensions};
+use crate::metal::platform::description::treaty::devicetree::{Error, Node, NodeId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u16)]
@@ -22,7 +16,54 @@ pub enum RiscvExtension {
     Csr = 1 << 7,
     InstructionFence = 1 << 8,
     SupervisorTimer = 1 << 9,
+    Quad = 1 << 10,
 }
+
+#[derive(Clone, Copy)]
+pub struct RiscvIsa<'a> {
+    source: NodeId<'a>,
+    extensions: Extensions,
+}
+
+impl<'a> RiscvIsa<'a> {
+    /// Decode the RV64I base and execution extensions from a described Hart.
+    /// Unknown extension names stay available in the original CPU node.
+    pub fn describe(cpu: &Cpu<Node<'_, 'a>>) -> Result<Option<Self>, Error> {
+        let cpu = cpu.node();
+        Ok(extensions(cpu)?.map(|present| Self {
+            source: cpu.id(),
+            extensions: Extensions::new(KNOWN, present),
+        }))
+    }
+
+    pub fn source(self) -> NodeId<'a> {
+        self.source
+    }
+
+    pub const fn supports(self, extension: RiscvExtension) -> Option<bool> {
+        self.extensions.supports(extension as u16)
+    }
+
+    pub const fn has(self, extension: RiscvExtension) -> bool {
+        matches!(self.supports(extension), Some(true))
+    }
+}
+
+const KNOWN: u16 = RiscvExtension::Integer as u16
+    | RiscvExtension::MultiplyDivide as u16
+    | RiscvExtension::Atomic as u16
+    | RiscvExtension::Float as u16
+    | RiscvExtension::Double as u16
+    | RiscvExtension::Compressed as u16
+    | RiscvExtension::Vector as u16
+    | RiscvExtension::Csr as u16
+    | RiscvExtension::InstructionFence as u16
+    | RiscvExtension::SupervisorTimer as u16
+    | RiscvExtension::Quad as u16;
+
+const EXTENSION_LIMIT: usize = 192;
+const NAME_LIMIT: usize = 63;
+const ISA_LIMIT: usize = 4096;
 
 impl RiscvExtension {
     fn from_name(name: &[u8]) -> Option<Self> {
@@ -32,6 +73,7 @@ impl RiscvExtension {
             b"a" => Self::Atomic,
             b"f" => Self::Float,
             b"d" => Self::Double,
+            b"q" => Self::Quad,
             b"c" => Self::Compressed,
             b"v" => Self::Vector,
             b"zicsr" => Self::Csr,
@@ -42,50 +84,29 @@ impl RiscvExtension {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct RiscvIsa<'a> {
-    source: NodeId<'a>,
-    extensions: u16,
-}
-
-impl<'a> RiscvIsa<'a> {
-    /// Decode the RV64I base and execution extensions from a described Hart.
-    /// Unknown extension names stay available in the original CPU node.
-    pub fn describe(cpu: &RiscvCpu<'_, 'a>) -> Result<Option<Self>, Error> {
-        let cpu = cpu.node();
-        let base = cpu.string(b"riscv,isa-base")?;
-        let list = cpu.property(b"riscv,isa-extensions")?;
-        let modern = match (base, list) {
-            (None, None) => None,
-            (Some(base), Some(list)) => Some(modern_extensions(base, list)?),
-            _ => return Err(Error::Missing),
-        };
-        let legacy = cpu
-            .string(b"riscv,isa")?
-            .map(legacy_extensions)
-            .transpose()?;
-        if let (Some(modern), Some(legacy)) = (modern, legacy) {
-            // Both formats describe these compact letters and explicitly
-            // name Sstc. Legacy Zicsr/Zifencei can be implicit in the base.
-            const COMPARE: u16 =
-                ((RiscvExtension::Vector as u16 * 2) - 1) | RiscvExtension::SupervisorTimer as u16;
-            if modern & COMPARE != legacy & COMPARE {
-                return Err(Error::Conflict);
-            }
+fn extensions(cpu: &Node<'_, '_>) -> Result<Option<u16>, Error> {
+    let base = cpu.string(b"riscv,isa-base")?;
+    let list = cpu.property(b"riscv,isa-extensions")?;
+    let modern = match (base, list) {
+        (None, None) => None,
+        (Some(base), Some(list)) => Some(modern_extensions(base, list)?),
+        _ => return Err(Error::Missing),
+    };
+    let legacy = cpu
+        .string(b"riscv,isa")?
+        .map(legacy_extensions)
+        .transpose()?;
+    if let (Some(modern), Some(legacy)) = (modern, legacy) {
+        // Both formats describe these compact letters and explicitly
+        // name Sstc. Legacy Zicsr/Zifencei can be implicit in the base.
+        const COMPARE: u16 = ((RiscvExtension::Vector as u16 * 2) - 1)
+            | RiscvExtension::SupervisorTimer as u16
+            | RiscvExtension::Quad as u16;
+        if modern & COMPARE != legacy & COMPARE {
+            return Err(Error::Conflict);
         }
-        Ok(modern.or(legacy).map(|extensions| Self {
-            source: cpu.id(),
-            extensions,
-        }))
     }
-
-    pub fn source(self) -> NodeId<'a> {
-        self.source
-    }
-
-    pub fn has(self, extension: RiscvExtension) -> bool {
-        self.extensions & extension as u16 != 0
-    }
+    Ok(modern.or(legacy))
 }
 
 fn modern_extensions(base: &[u8], list: &[u8]) -> Result<u16, Error> {

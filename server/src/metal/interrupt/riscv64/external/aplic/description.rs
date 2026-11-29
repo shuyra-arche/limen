@@ -1,7 +1,8 @@
 //! Firmware describes the physical domain, its targets and device routes.
 
 use crate::metal::{
-    platform::description::devicetree::{DeviceTree, Error, Node, NodeId, cell},
+    interrupt::riscv64::description::target_index,
+    platform::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId, cell},
     processor::description::riscv64::cpu::RiscvCpus,
 };
 use limen_treaty::model::PhysicalRange;
@@ -24,10 +25,10 @@ impl<'a> Description<'a> {
         cpus: &RiscvCpus<'a>,
         hart: u64,
     ) -> Result<Option<Self>, Error> {
-        if tree.node(cpus.node().id()).is_none() {
+        if tree.node(cpus.source()).is_none() {
             return Err(Error::Conflict);
         }
-        if !cpus.cpu(hart)?.is_some_and(|cpu| cpu.enabled()) {
+        if !cpus.cpu(hart).is_some_and(|cpu| cpu.enabled()) {
             return Err(Error::Missing);
         }
         let mut found = None;
@@ -46,7 +47,7 @@ impl<'a> Description<'a> {
             if cause != 9 {
                 continue;
             }
-            let Some((index, contexts)) = cpus.interrupt_index(bytes, 9, hart)? else {
+            let Some((index, contexts)) = target_index(tree, cpus, bytes, 9, hart)? else {
                 continue;
             };
             if node.property(b"interrupt-controller")? != Some(b"")

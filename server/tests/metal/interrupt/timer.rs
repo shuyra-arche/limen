@@ -1,7 +1,7 @@
 //! The same consumer of a confirmed native timer on both hardware profiles.
 
 use core::{fmt::Debug, time::Duration};
-use kernel::metal::{
+use limen_server::metal::{
     chrono::treaty::Clock,
     interrupt::treaty::{AbsoluteTimer, TimerEffect},
 };
@@ -17,6 +17,7 @@ where
     assert!(!timer.due().unwrap());
 }
 
+#[cfg(target_arch = "aarch64")]
 pub fn confirm_due<T: AbsoluteTimer>(timer: &T)
 where
     T::Failure: Debug,

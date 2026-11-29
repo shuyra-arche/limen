@@ -1,8 +1,8 @@
 use core::ptr::{self, NonNull};
 
 #[cfg(target_arch = "riscv64")]
-use kernel::entry::boot::{Boot, Condition, Retirement};
-use kernel::metal::memory::access::treaty::ram::MappedRange;
+use limen_server::entry::boot::{Boot, Condition, Retirement};
+use limen_server::metal::memory::access::treaty::ram::MappedRange;
 use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 
 pub(super) fn extent(start: u64, end: u64) -> PhysicalRange {
@@ -28,14 +28,16 @@ pub(super) fn retirement(boot: &Boot<'_>, physical: PhysicalRange) -> Retirement
             .any(|ram| ram.covers(physical))
     );
 
+    let satp: usize;
+    unsafe {
+        core::arch::asm!("csrr {value}, satp", value = out(reg) satp, options(nomem, nostack));
+    }
+    assert_eq!(satp, 0);
     let mut retirement = Retirement::new(physical);
-    for condition in [
-        Condition::RuntimeStack,
-        Condition::ReadersGone,
-        Condition::TranslationRetired,
-        Condition::DevicesIsolated,
-    ] {
-        unsafe { retirement.record(condition) };
+    unsafe {
+        retirement.record(Condition::NoEarlyBorrow);
+        retirement.record(Condition::TranslationRetired);
+        retirement.record(Condition::DevicesIsolated);
     }
     retirement
 }

@@ -15,14 +15,17 @@ mod search;
 pub use super::allocation::{
     Allocation, AllocationConstruction, AllocationId, Cancellation, MappedStorage,
 };
+pub use super::allowance::permit::InitialAccess;
 pub(crate) use super::allowance::permit::{AllocationPermit, AllocationPermitSlot, LayoutLimit};
 pub use super::allowance::{
     Allowance, AllowanceCandidate, AllowanceId, Balance, Budget, BudgetObservation, BudgetProgress,
 };
 pub use super::bootstrap::{Config, Initial, RootStorage};
+pub(crate) use super::bootstrap::{InitialRegions, RootInitialization, RootReservation};
 pub use super::returns::{Pending, Retired, ReturnId, Returned};
 pub use super::search::{Lookup, LookupObservation};
 pub use super::source::{Allocator, RegionId};
+pub use conversion::{Conversion, ConversionInput, MAX_CONVERSION_PARTS, PreparedConversion};
 pub use region::{Grant, RegionDescription, RegionOrigin};
 pub use retirement::ReturnReceipt;
 pub use search::{Candidate, RamPurpose, Request, Search};
