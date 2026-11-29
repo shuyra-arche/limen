@@ -34,7 +34,10 @@ fn run(case: &str, expected_prefix: &str, cause: usize) -> (String, String) {
         let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
         command
             .current_dir(&root)
-            .env("CARGO_TARGET_DIR", root.join("server/verify/target/observed"))
+            .env(
+                "CARGO_TARGET_DIR",
+                root.join("server/verify/target/observed"),
+            )
             .args(["--config", &config, "-Z", "panic-abort-tests"])
             .args(["test", "--locked", "--manifest-path"])
             .arg(root.join("server/verify/Cargo.toml"))

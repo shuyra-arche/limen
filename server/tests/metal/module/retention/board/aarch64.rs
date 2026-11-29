@@ -8,10 +8,10 @@ use kernel::metal::{
 };
 use uefi::Status;
 
-#[path = "../../../../target/support/uefi/devicetree.rs"]
+#[path = "../../../../../verify/guest/uefi/devicetree.rs"]
 mod devicetree;
 
-#[path = "../../../../target/support/uefi/pl011.rs"]
+#[path = "../../../../../verify/guest/uefi/pl011.rs"]
 mod pl011;
 
 pub const MACHINE: Machine = Machine::Aarch64;
