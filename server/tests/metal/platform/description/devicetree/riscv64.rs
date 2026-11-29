@@ -214,19 +214,13 @@ fn distinguishes_absent_hart_capabilities_from_invalid_and_conflicting_values() 
         RiscvIsa::describe(&scope.cpu(4).unwrap()),
         Err(Error::Missing)
     ));
-    let legacy = RiscvIsa::describe(&scope.cpu(5).unwrap())
-        .unwrap()
-        .unwrap();
+    let legacy = RiscvIsa::describe(&scope.cpu(5).unwrap()).unwrap().unwrap();
     assert!(legacy.has(RiscvExtension::Csr));
     assert!(legacy.has(RiscvExtension::InstructionFence));
-    let modern = RiscvIsa::describe(&scope.cpu(6).unwrap())
-        .unwrap()
-        .unwrap();
+    let modern = RiscvIsa::describe(&scope.cpu(6).unwrap()).unwrap().unwrap();
     assert!(!modern.has(RiscvExtension::Csr));
     assert!(!modern.has(RiscvExtension::InstructionFence));
-    let legacy = RiscvIsa::describe(&scope.cpu(7).unwrap())
-        .unwrap()
-        .unwrap();
+    let legacy = RiscvIsa::describe(&scope.cpu(7).unwrap()).unwrap().unwrap();
     assert!(legacy.has(RiscvExtension::Compressed));
     assert!(legacy.has(RiscvExtension::SupervisorTimer));
 }

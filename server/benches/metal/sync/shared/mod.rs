@@ -178,11 +178,10 @@ pub fn check(boot: Boot<'_>) {
             boot.riscv_cpus()
                 .cpu(processor as u64)
                 .unwrap()
-                .unwrap()
                 .enabled()
         );
     }
-    assert!(boot.riscv_cpus().cpu(PROCESSORS as u64).unwrap().is_none());
+    assert!(boot.riscv_cpus().cpu(PROCESSORS as u64).is_none());
     let tree = boot.device_tree_description().unwrap();
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     let counter = unsafe { Counter::admit(timebase, major as u64) }.unwrap();

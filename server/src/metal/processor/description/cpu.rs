@@ -1,6 +1,8 @@
 //! The shared Device Tree CPU identity scope, without native authority.
 
-use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId, Nodes};
+use crate::metal::platform::description::treaty::devicetree::{
+    DeviceTree, Error, Node, NodeId, Nodes,
+};
 
 /// Original CPU parent and the scalar coordinate geometry it declares.
 pub(super) struct Scope<'a> {

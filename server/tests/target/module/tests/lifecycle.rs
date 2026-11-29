@@ -16,7 +16,7 @@ mod retirement;
 guest::entry! {
     platform: platform::Platform::native(2),
     test: |boot| {
-        assert!(boot.riscv_cpus().cpu(2).unwrap().is_none());
+        assert!(boot.riscv_cpus().cpu(2).is_none());
         retirement::check(boot);
     },
 }

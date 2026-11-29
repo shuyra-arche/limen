@@ -27,7 +27,7 @@ fn measure(clock: &Clock, mut increment: impl FnMut()) -> [u64; SAMPLES] {
 pub fn check(boot: Boot<'_>) {
     let processor = boot.processor();
     assert_eq!(processor, 0);
-    assert!(boot.riscv_cpus().cpu(1).unwrap().is_none());
+    assert!(boot.riscv_cpus().cpu(1).is_none());
     let tree = boot.device_tree_description().unwrap();
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
     let counter = unsafe { Counter::admit(timebase, processor as u64) }.unwrap();

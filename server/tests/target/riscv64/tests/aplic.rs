@@ -20,7 +20,7 @@ guest::entry! {
     },
     test: |boot| {
         assert_eq!(boot.processor(), 0);
-        assert!(boot.riscv_cpus().cpu(1).unwrap().is_none());
+        assert!(boot.riscv_cpus().cpu(1).is_none());
         assert_eq!(turn_capacity(), Some(5));
         scenario::check(boot);
     },

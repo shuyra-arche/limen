@@ -64,13 +64,13 @@ pub fn check<'a>(boot: &Boot<'a>, modes: &[Format]) -> [RiscvMmu<'a>; 2] {
     let count = tree
         .nodes()
         .filter(|node| {
-            node.parent_id() == Some(cpus.node().id())
+            node.parent_id() == Some(cpus.source())
                 && node.string(b"device_type").unwrap() == Some(b"cpu")
         })
         .count();
     assert_eq!(count, 2);
     let descriptions = [major, minor].map(|hart| {
-        let cpu = cpus.cpu(hart as u64).unwrap().unwrap();
+        let cpu = cpus.cpu(hart as u64).unwrap();
         assert!(cpu.enabled());
         let mmu = RiscvMmu::describe(&cpu).unwrap().unwrap();
         assert!(modes.iter().all(|&mode| mmu.maximum().supports(mode)));

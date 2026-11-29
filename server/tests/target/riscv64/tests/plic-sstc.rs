@@ -20,9 +20,9 @@ guest::entry! {
         ..platform::Platform::native(2)
     },
     test: |boot| {
-        assert!(boot.riscv_cpus().cpu(0).unwrap().unwrap().enabled());
-        assert!(boot.riscv_cpus().cpu(1).unwrap().unwrap().enabled());
-        assert!(boot.riscv_cpus().cpu(2).unwrap().is_none());
+        assert!(boot.riscv_cpus().cpu(0).unwrap().enabled());
+        assert!(boot.riscv_cpus().cpu(1).unwrap().enabled());
+        assert!(boot.riscv_cpus().cpu(2).is_none());
         let mut reception = Supervisor::take().unwrap();
         plic::check(&boot, &mut reception);
         sstc::check(&boot, &mut reception.timer);
