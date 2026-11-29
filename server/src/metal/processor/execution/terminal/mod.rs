@@ -1,7 +1,5 @@
 //! Terminal output and shutdown from the original platform capabilities.
 
-#[cfg(all(limen_target, any(target_arch = "aarch64", target_arch = "riscv64")))]
-use core::arch::asm;
 #[cfg(limen_target)]
 use core::{
     fmt::{self, Write},
@@ -17,6 +15,13 @@ pub(in crate::metal) mod riscv64;
 pub(crate) mod trap;
 #[cfg(all(limen_target, target_arch = "x86_64"))]
 pub(in crate::metal) mod x86_64;
+
+#[cfg(all(limen_target, target_arch = "aarch64"))]
+use self::aarch64 as native;
+#[cfg(all(limen_target, target_arch = "riscv64"))]
+use self::riscv64 as native;
+#[cfg(all(limen_target, target_arch = "x86_64"))]
+use self::x86_64 as native;
 
 mod console;
 pub use console::Console;
@@ -50,22 +55,6 @@ impl Terminal {
         unsafe { *EARLY.load(Ordering::Acquire) }
     }
 
-    #[cfg(limen_firmware = "sbi")]
-    pub(crate) fn sbi_initial() -> Self {
-        use crate::metal::platform::firmware::sbi::{extensions, reset, write_byte};
-
-        let available = extensions();
-        Self::new(
-            available.console.then_some(write_byte),
-            available.reset.then_some(reset),
-        )
-    }
-
-    #[cfg(limen_firmware = "sbi")]
-    pub(crate) fn can_report_and_reset(self) -> bool {
-        self.output.is_some() && self.reset.is_some()
-    }
-
     pub(in crate::metal) fn console(self) -> Option<Console> {
         self.output.map(Console::new)
     }
@@ -81,26 +70,6 @@ impl Terminal {
         if let Some(reset) = self.reset {
             reset(success);
         }
-        park()
+        native::park()
     }
-}
-
-#[cfg(all(limen_target, target_arch = "aarch64"))]
-fn park() -> ! {
-    loop {
-        unsafe { asm!("wfe", options(nomem, nostack)) };
-    }
-}
-
-#[cfg(all(limen_target, target_arch = "riscv64"))]
-fn park() -> ! {
-    loop {
-        unsafe { asm!("wfi", options(nomem, nostack)) };
-    }
-}
-
-#[cfg(all(limen_target, target_arch = "x86_64"))]
-#[unsafe(naked)]
-extern "sysv64" fn park() -> ! {
-    core::arch::naked_asm!("cli", "2: hlt", "jmp 2b");
 }

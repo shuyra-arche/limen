@@ -17,7 +17,7 @@ use crate::metal::processor::treaty::Terminal;
 use crate::metal::{
     platform::{
         firmware::{
-            sbi::{reset, write_byte},
+            sbi::{extensions, reset, write_byte},
             treaty::sbi::platform_services,
         },
         image::elf,
@@ -29,10 +29,29 @@ use core::{ops::Range, slice};
 #[cfg(limen_firmware = "sbi")]
 static TERMINAL: Terminal = Terminal::new(Some(write_byte), Some(reset));
 
+// SBI can supply terminal operations even before the image initializes BSS.
+// Probe the real firmware on this path; do not read a published terminal.
+#[cfg(limen_firmware = "sbi")]
+fn probe_terminal() -> (Terminal, bool) {
+    let available = extensions();
+    (
+        Terminal::new(
+            available.console.then_some(write_byte),
+            available.reset.then_some(reset),
+        ),
+        available.console && available.reset,
+    )
+}
+
+#[cfg(limen_firmware = "sbi")]
+pub(in crate::metal) fn terminal_for_trap() -> Terminal {
+    probe_terminal().0
+}
+
 #[cfg(limen_firmware = "sbi")]
 pub(crate) fn terminal_on_entry() -> Terminal {
-    let terminal = Terminal::sbi_initial();
-    if !terminal.can_report_and_reset() {
+    let (terminal, complete) = probe_terminal();
+    if !complete {
         terminal.reject(format_args!(
             "FAIL Limen boot: required SBI debug console or system reset unavailable\n"
         ));

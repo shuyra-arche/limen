@@ -13,6 +13,11 @@ pub(super) use self::sbi as selected;
 #[cfg(limen_firmware = "uefi")]
 pub(super) use self::uefi as selected;
 
+// The actual handoff supplies the early diagnostic capability. Terminal
+// consumes that operation without selecting a firmware protocol itself.
+#[cfg(limen_target)]
+pub(in crate::metal) use selected::terminal_for_trap;
+
 use crate::metal::platform::{
     description::{
         acpi::Acpi,

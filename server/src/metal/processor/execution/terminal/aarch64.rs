@@ -69,3 +69,10 @@ extern "C" fn capture(slot: usize, old_sp_el1: usize) -> ! {
     }
     .report()
 }
+
+/// Park this processor when the supplied platform reset is absent or returns.
+pub(super) fn park() -> ! {
+    loop {
+        unsafe { asm!("wfe", options(nomem, nostack)) };
+    }
+}

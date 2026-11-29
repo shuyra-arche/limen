@@ -52,6 +52,11 @@ pub(crate) fn terminal_on_entry() -> Terminal {
     Terminal::early()
 }
 
+#[cfg(limen_firmware = "uefi")]
+pub(in crate::metal) fn terminal_for_trap() -> Terminal {
+    Terminal::early()
+}
+
 // The trusted loader supplies the original identity mapping for the retained
 // descriptor and DTB buffers. Host parser tests provide that relation in fixtures.
 #[cfg(any(limen_firmware = "uefi", test))]

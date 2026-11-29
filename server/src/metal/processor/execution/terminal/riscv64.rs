@@ -44,3 +44,10 @@ extern "C" fn capture(stack: usize) -> ! {
     }
     .report()
 }
+
+/// Park this processor when the supplied platform reset is absent or returns.
+pub(super) fn park() -> ! {
+    loop {
+        unsafe { asm!("wfi", options(nomem, nostack)) };
+    }
+}
