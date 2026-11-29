@@ -2,7 +2,7 @@
 
 use super::{
     Controller, Error,
-    queue::{Batch, Operation, Progress},
+    command::{Batch, Operation, Progress},
 };
 use crate::metal::{
     memory::mmu::treaty::{

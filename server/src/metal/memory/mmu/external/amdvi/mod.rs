@@ -1,6 +1,7 @@
 //! AMD-Vi unsegmented device table and command queue on a coherent x86 host.
 
 pub mod binding;
+mod command;
 mod description;
 pub mod directory;
 pub mod queue;
@@ -11,11 +12,12 @@ use crate::metal::{
     platform::description::acpi::{DeviceSelections, Ivhd},
 };
 use binding::{Admissions, Binding};
+use command::Progress;
 use core::sync::atomic::{Ordering, fence};
 pub use description::Description;
 use directory::Table;
 use limen_treaty::model::PhysicalAddress;
-use queue::{Completion, Progress, Queue};
+use queue::{Completion, Queue};
 use registers::{COMMANDS, CONTROL, ENABLE, HEAD, Registers, STATUS, TABLE, TAIL};
 
 /// The published physical mappings of these exact objects remain with the

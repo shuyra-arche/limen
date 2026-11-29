@@ -4,8 +4,9 @@ use super::{
     binding::{
         Admissions, Binding, Context, Scope, admit_binding, binding_slot, reserve_binding_numbers,
     },
+    command::Progress,
     directory::{DENY, Table},
-    queue::{Completion, Progress, Queue},
+    queue::{Completion, Queue},
     registers::{FEATURES, RUNNING, STATUS},
 };
 use crate::metal::memory::{
