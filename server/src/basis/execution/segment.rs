@@ -58,7 +58,11 @@ impl Current {
                 return Err(Error::Unsupported);
             }
             room.check_unfunded(occupancy)?;
-            Ok(binding.extension.as_ref().ok_or(Error::Unsupported)?.supply())
+            Ok(binding
+                .extension
+                .as_ref()
+                .ok_or(Error::Unsupported)?
+                .supply())
         })?;
         let terminal = self.execution.terminal;
         let mut original = occupancy;

@@ -5,8 +5,8 @@
 
 use super::ProcessorId;
 
-pub(crate) use crate::metal::processor::execution::extension::{ClaimError, Lease};
 pub use crate::metal::processor::execution::extension::Supply;
+pub(crate) use crate::metal::processor::execution::extension::{ClaimError, Lease};
 
 #[cfg(target_arch = "riscv64")]
 pub use crate::metal::processor::execution::riscv64::extension::{
@@ -47,7 +47,9 @@ pub type Preserve = unsafe extern "C" fn(*mut u64, usize) -> usize;
 /// returning into the body, restore its exact snapshots. No ordinary error
 /// may abandon live state or leave an unclosed component. The body keeps
 /// interrupts masked and cannot unwind, migrate or be abandoned.
-pub(in crate::metal::processor) unsafe trait NativeSegment: Send {
+pub(in crate::metal::processor) unsafe trait NativeSegment:
+    Send
+{
     fn processor(&self) -> ProcessorId;
     fn reset(&mut self);
 

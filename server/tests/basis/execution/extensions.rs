@@ -55,7 +55,10 @@ impl Material {
         assert_eq!(actual, shape);
         let words = component.words();
         let floating = unsafe {
-            Image::new(component, &mut (&mut *(&raw mut (*material).floating))[..words])
+            Image::new(
+                component,
+                &mut (&mut *(&raw mut (*material).floating))[..words],
+            )
         }
         .unwrap();
         let vector = vlenb.map(|bytes| {
@@ -63,7 +66,10 @@ impl Material {
             let words = component.words();
             assert_eq!(words, 4 + 4 * bytes);
             unsafe {
-                Image::new(component, &mut (&mut *(&raw mut (*material).vector))[..words])
+                Image::new(
+                    component,
+                    &mut (&mut *(&raw mut (*material).vector))[..words],
+                )
             }
             .unwrap()
         });

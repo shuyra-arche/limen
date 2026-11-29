@@ -34,7 +34,10 @@ impl<'a> Image<'a> {
     /// The material is mapped, writable and exclusively supplied for the
     /// complete qualified native shape. It remains so for this image.
     pub unsafe fn new(component: Component, material: &'a mut [u64]) -> Option<Self> {
-        (material.len() == component.words()).then_some(Self { component, material })
+        (material.len() == component.words()).then_some(Self {
+            component,
+            material,
+        })
     }
 
     fn native(&mut self) -> NativeImage {
@@ -133,8 +136,7 @@ unsafe impl NativeSegment for Segment<'_> {
     }
 
     unsafe fn run(&mut self, mut suspend: &mut dyn FnMut()) -> Option<usize> {
-        if try_current_processor() != Some(self.processor())
-            || !profile::integer(machine::status())
+        if try_current_processor() != Some(self.processor()) || !profile::integer(machine::status())
         {
             return None;
         }

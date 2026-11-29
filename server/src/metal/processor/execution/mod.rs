@@ -3,9 +3,9 @@
 #[cfg(limen_cooperative)]
 pub(super) mod continuation;
 #[cfg(limen_cooperative)]
-pub(super) mod extension;
-#[cfg(limen_cooperative)]
 pub(super) mod dispatcher;
+#[cfg(limen_cooperative)]
+pub(super) mod extension;
 #[cfg(limen_target)]
 pub(super) mod runtime;
 pub(crate) mod terminal;
