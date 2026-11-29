@@ -11,7 +11,10 @@ use limen_treaty::model::PhysicalAddress;
 enum Command {
     InvalidateDevice(u16),
     InvalidateAll,
-    CompletionStore { address: PhysicalAddress, number: u64 },
+    CompletionStore {
+        address: PhysicalAddress,
+        number: u64,
+    },
 }
 
 impl Command {
