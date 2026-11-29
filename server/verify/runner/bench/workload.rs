@@ -108,7 +108,9 @@ impl Workload {
                     && path
                         .strip_prefix("server/tests/target")?
                         .components()
-                        .any(|part| matches!(part.as_os_str().to_str(), Some("tests" | "benches"))));
+                        .any(|part| {
+                            matches!(part.as_os_str().to_str(), Some("tests" | "benches"))
+                        }));
         }
         require(owner && entry, "missing benchmark entry or owner inputs")
     }

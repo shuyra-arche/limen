@@ -57,7 +57,9 @@ impl Selection {
     /// receipts may retain ordinary candidates which were never executed.
     fn measurement_only(&self) -> Result<()> {
         require(
-            self.candidates.iter().all(|candidate| candidate.purpose == "bench"),
+            self.candidates
+                .iter()
+                .all(|candidate| candidate.purpose == "bench"),
             "non-benchmark image in measurement build",
         )?;
         self.selected().map(|_| ())
