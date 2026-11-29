@@ -5,9 +5,12 @@
 
 use super::ProcessorId;
 
+pub(crate) use crate::metal::processor::execution::extension::{ClaimError, Lease};
+pub use crate::metal::processor::execution::extension::Supply;
+
 #[cfg(target_arch = "riscv64")]
 pub use crate::metal::processor::execution::riscv64::extension::{
-    Body, Component, Floating, Pause, Segment,
+    Body, Component, Floating, Image, Pause, Segment,
 };
 
 /// One exact component group's preservation obligation. The native
@@ -34,24 +37,23 @@ pub type Install = unsafe extern "C" fn(*const u64, usize) -> usize;
 #[cfg(target_arch = "riscv64")]
 pub type Preserve = unsafe extern "C" fn(*mut u64, usize) -> usize;
 
-/// A bounded native segment with independently supplied continuation material.
+/// A bounded native segment and its independently supplied material.
 ///
 /// # Safety
-/// The segment is tied to its qualified processor and original, exclusive
-/// component material. It starts and returns in the ordinary integer/base
-/// profile; it never calls Rust with incompatible live register state.
-/// Each pause is called only after actual preservation and access closure,
-/// and may return on the same processor in a new admitted occupancy. Before
-/// returning into the native segment, install its exact original snapshot.
-/// No ordinary error may abandon live state or leave an unclosed component.
-/// The native span may not enable interrupts or unwind; asynchronous
-/// preservation and migration are not admitted by this contract.
-pub unsafe trait NativeSegment {
+/// The segment is tied to its qualified processor and exclusive material.
+/// Reset establishes all defined initial values, without hardware access.
+/// Run starts and returns in the ordinary profile; every pause happens only
+/// after preservation and access closure of ALL admitted groups. Before
+/// returning into the body, restore its exact snapshots. No ordinary error
+/// may abandon live state or leave an unclosed component. The body keeps
+/// interrupts masked and cannot unwind, migrate or be abandoned.
+pub(in crate::metal::processor) unsafe trait NativeSegment: Send {
     fn processor(&self) -> ProcessorId;
+    fn reset(&mut self);
 
     /// # Safety
-    /// The caller owns the exact current execution relation. The segment
-    /// and its material remain live and exclusive through every pause.
-    /// `None` is a rejection before native entry, not a partial departure.
-    unsafe fn run<P: FnMut(Preservation)>(&mut self, pause: P) -> Option<(usize, Preservation)>;
+    /// The caller owns the exact current occupancy, and the segment remains
+    /// live and exclusive through every pause. None rejects before native
+    /// entry; a partial/uncertain effect may not return here.
+    unsafe fn run(&mut self, pause: &mut dyn FnMut()) -> Option<usize>;
 }

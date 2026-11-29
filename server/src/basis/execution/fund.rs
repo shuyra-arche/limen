@@ -465,6 +465,7 @@ impl Execution {
             queue: Queue::Funded(fund.id()),
             nest: None,
             span: Some((span.start, span.end)),
+            extension: None,
         })
     }
 
@@ -585,6 +586,7 @@ impl Execution {
             execution: self,
             entry,
             fund: Some(fund),
+            segment: false,
         };
         // A queued Turn release can wait on a remote successor. Recheck after
         // all ordinary protection has ended so that latency cannot silently

@@ -1,48 +1,72 @@
-//! Actual Unit admission and cooperative handoff of a native segment.
+//! Unit-owned native segment material and its cooperative handoff.
 
-use crate::metal::processor::treaty::{
-    self,
-    extension::{NativeSegment, Preservation},
+use crate::{
+    basis::unit::UnitId,
+    metal::processor::treaty::{self, extension::Supply},
 };
 
-use super::{Current, Error};
+use super::{Current, Entry, Error, Execution, KernelBinding, Queue};
 
-impl Current {
-    /// Run a native segment with a separate, exclusively borrowed component
-    /// image. Its native pause settles the component before entering the
-    /// ordinary Unit yield and restores it only under a new exact occupancy.
+impl Execution {
+    /// Construct a fixed-local ordinary Unit with one exclusive native
+    /// component supply. The supply is returned on failure or settled End.
     ///
     /// # Safety
-    /// The segment's native body and material satisfy NativeSegment. This
-    /// fixed-local, unfunded path must keep ordinary interrupts masked
-    /// throughout native execution and must not unwind or abandon the
-    /// borrowed continuation. Its image stays live until the body returns.
-    pub unsafe fn run_segment(
-        &mut self,
-        segment: &mut impl NativeSegment,
-    ) -> Result<(usize, Preservation), Error> {
+    /// The entry satisfies `create`. The original native segment, material
+    /// and described hardware stay valid. The Unit may not use the
+    /// integer-only recoverable/abandoning stop path.
+    pub unsafe fn create_segment(
+        &self,
+        entry: Entry,
+        supply: &'static Supply,
+    ) -> Result<UnitId, Error> {
+        let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+        if !treaty::cooperative_ready() || !treaty::can_switch() {
+            return Err(Error::Unsupported);
+        }
+        let lease = supply.claim(processor).map_err(|error| match error {
+            treaty::extension::ClaimError::Busy => Error::Busy,
+            treaty::extension::ClaimError::Processor => Error::Unsupported,
+        })?;
+        self.publish_unit(KernelBinding {
+            entry,
+            affinity: Some(processor),
+            queue: Queue::Ordinary,
+            nest: None,
+            span: None,
+            extension: Some(lease),
+        })
+    }
+}
+
+impl Current {
+    /// Execute the native segment supplied at this Unit's creation. The
+    /// resident material remains owned by its exact Unit across Yield.
+    ///
+    /// # Safety
+    /// The native body satisfies NativeSegment, including masked interrupts,
+    /// the original controls and the prohibition on unwinding/abandonment.
+    pub unsafe fn run_segment(&mut self) -> Result<usize, Error> {
         if self.fund.is_some() || !treaty::cooperative_ready() || !treaty::can_switch() {
             return Err(Error::Unsupported);
         }
         let occupancy = self.occupancy()?;
         let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
-        if segment.processor() != processor {
-            return Err(Error::Unsupported);
-        }
-        self.execution.with_unit_room(|units, room| {
+        let supply = self.execution.with_unit_room(|units, room| {
             let (binding, _) = units.live(self.unit)?;
             if binding.affinity != Some(processor) {
                 return Err(Error::Unsupported);
             }
             room.check_unfunded(occupancy)?;
-            Ok(())
+            Ok(binding.extension.as_ref().ok_or(Error::Unsupported)?.supply())
         })?;
         let terminal = self.execution.terminal;
         let mut original = occupancy;
+        // The lease remains in the original Live/Ending Unit record. Only
+        // this actual occupancy may enter its resident native material.
         unsafe {
-            segment.run(|_| {
-                // The native pause has closed the component before Rust.
-                // No access to the original local record crosses Yield.
+            supply.run(&mut || {
+                // Every admitted group is closed before entering Rust.
                 if self.occupancy() != Ok(original)
                     || treaty::try_current_processor() != Some(processor)
                 {

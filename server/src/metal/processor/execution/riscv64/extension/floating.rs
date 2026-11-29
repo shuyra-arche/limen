@@ -4,7 +4,7 @@ use core::arch::global_asm;
 
 use crate::metal::processor::treaty::{ProcessorId, extension::Preservation};
 
-use super::Component;
+use super::{Component, Group};
 
 /// The actual floating register width, not the instruction's operand width.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,12 +17,14 @@ impl Floating {
     pub(super) const fn component(self, processor: ProcessorId) -> Component {
         match self {
             Self::Single => Component {
+                group: Group::Floating,
                 processor,
                 words: 17,
                 install: limen_single_install,
                 preserve: limen_single_preserve,
             },
             Self::Double => Component {
+                group: Group::Floating,
                 processor,
                 words: 33,
                 install: limen_double_install,

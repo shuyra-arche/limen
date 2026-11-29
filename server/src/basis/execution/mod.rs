@@ -141,6 +141,7 @@ pub struct KernelBinding {
     queue: Queue,
     nest: Option<NestRef>,
     span: Option<(usize, usize)>,
+    extension: Option<treaty::extension::Lease>,
 }
 
 /// The trusted runtime entry and its input in permanent storage.
@@ -307,6 +308,7 @@ impl Execution {
             queue: Queue::Ordinary,
             nest: None,
             span: None,
+            extension: None,
         })
     }
 
@@ -589,7 +591,7 @@ impl Execution {
     /// The original admission remains occupied until `vacate`.
     pub fn enter(&'static self) -> Result<Option<Occupancy>, Error> {
         let (id, local) = self.dispatcher()?;
-        let Some((occupancy, context, entry)) = self.with_unit_room(|units, room| {
+        let Some((occupancy, context, entry, segment)) = self.with_unit_room(|units, room| {
             let Some(unit) = room.candidate(id)? else {
                 return Ok(None);
             };
@@ -598,7 +600,12 @@ impl Execution {
                 return Err(Error::Unsupported);
             }
             let entry = binding.entry;
-            Ok(Some((room.occupy(id, unit)?, context, entry)))
+            Ok(Some((
+                room.occupy(id, unit)?,
+                context,
+                entry,
+                binding.extension.is_some(),
+            )))
         })?
         else {
             return Ok(None);
@@ -607,6 +614,7 @@ impl Execution {
             execution: self,
             entry,
             fund: None,
+            segment,
         };
         // Room retains this exact occupancy until this processor completes the
         // leave. The initial continuation copies Start before it can suspend.
@@ -638,7 +646,10 @@ impl Execution {
                 return Ok(None);
             };
             let (binding, context) = units.live(unit)?;
-            if binding.affinity != Some(id) || !unsafe { local.permits_recovery(context, &span) } {
+            if binding.extension.is_some()
+                || binding.affinity != Some(id)
+                || !unsafe { local.permits_recovery(context, &span) }
+            {
                 return Err(Error::Unsupported);
             }
             Ok(Some((
@@ -654,6 +665,7 @@ impl Execution {
             execution: self,
             entry,
             fund: None,
+            segment: false,
         };
         unsafe { local.enter_recoverable(occupancy, context, (&raw const start).cast(), span) };
         Ok(Some(occupancy))
@@ -819,6 +831,7 @@ pub struct Current {
     unit: UnitId,
     local: PhantomData<*mut ()>,
     fund: Option<&'static Fund<'static>>,
+    segment: bool,
 }
 
 impl Current {
@@ -862,6 +875,10 @@ impl Current {
         }
         if !treaty::cooperative_ready() || !treaty::can_switch() {
             return Err(Error::Protection);
+        }
+        // The integer-only stop contract cannot abandon a native segment.
+        if self.segment {
+            return Err(Error::Unsupported);
         }
         let (_, local) = self.execution.local()?;
         let occupancy = local
@@ -913,6 +930,7 @@ struct Start {
     execution: &'static Execution,
     entry: Entry,
     fund: Option<&'static Fund<'static>>,
+    segment: bool,
 }
 
 extern "C" fn start(argument: *const ()) -> ! {
@@ -928,6 +946,7 @@ extern "C" fn start(argument: *const ()) -> ! {
         unit,
         local: PhantomData,
         fund: start.fund,
+        segment: start.segment,
     };
     let value = entry(&mut current);
     if let Some(fund) = start.fund {

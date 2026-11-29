@@ -1,119 +1,258 @@
-//! Fixed-local native continuation segment, with actual cooperative pauses.
+//! Fixed-local native segments and complete multi-group handoff.
 
-use core::{arch::naked_asm, mem::offset_of};
+use core::{
+    arch::naked_asm,
+    mem::{MaybeUninit, offset_of, size_of},
+};
 
 use crate::metal::processor::{
+    description::riscv64::status::{EXTENSION_MASK, SIE},
     executor::riscv64::entry as machine,
     treaty::{
         ProcessorId,
-        extension::{Install, NativeSegment, Preservation, Preserve},
+        extension::{Install, NativeSegment, Preservation, Preserve, Supply},
         try_current_processor,
     },
 };
 
 use super::super::profile;
-use super::Component;
+use super::{Component, Group};
 
-/// Native pause returns the actual preservation obligation just settled.
+/// Native pause reports each group's settled obligation in order, using
+/// one nibble per admitted group (the first occupies the low nibble).
 pub type Pause = unsafe extern "C" fn(*mut ()) -> usize;
-/// An assembly-only body. The first argument is opaque and may be used
-/// only with the supplied Pause entry. The body returns an integer result.
 pub type Body = unsafe extern "C" fn(*mut (), Pause, usize) -> usize;
 
-/// Exclusive component material supplied by its current Unit, not part of
-/// integer Saved or the dispatcher stack. Its borrow survives each pause.
-pub struct Segment<'a> {
-    component: &'a Component,
+/// One exact native component and its independent, exclusive save area.
+pub struct Image<'a> {
+    component: Component,
     material: &'a mut [u64],
+}
+
+impl<'a> Image<'a> {
+    /// # Safety
+    /// The material is mapped, writable and exclusively supplied for the
+    /// complete qualified native shape. It remains so for this image.
+    pub unsafe fn new(component: Component, material: &'a mut [u64]) -> Option<Self> {
+        (material.len() == component.words()).then_some(Self { component, material })
+    }
+
+    fn native(&mut self) -> NativeImage {
+        NativeImage {
+            material: self.material.as_mut_ptr(),
+            words: self.material.len(),
+            install: self.component.install(),
+            preserve: self.component.preserve(),
+        }
+    }
+}
+
+/// The actual admitted groups. Two images must be Floating then Vector;
+/// no duplicate/overlapping register file may be admitted twice.
+pub struct Segment<'a> {
+    first: Image<'a>,
+    second: Option<Image<'a>>,
     body: Body,
     argument: usize,
 }
 
 impl<'a> Segment<'a> {
     /// # Safety
-    /// Material is the complete valid initial or saved image for the exact
-    /// qualified component, including control words. It remains exclusive.
-    /// Body is resident trusted assembly: it preserves the integer ABI,
-    /// uses only the supplied component, preserves tp/gp and the original
-    /// controls and uses Pause (not ordinary Rust) for every yield. It
-    /// must keep interrupts masked and must not unwind or abandon the span.
+    /// The body is trusted resident assembly with the integer ABI, uses
+    /// only the admitted groups and preserves the original local controls,
+    /// gp/tp, and mask. It uses only the supplied Pause for every yield.
+    /// It may not abandon the span, unwind, or call ordinary Rust.
     pub unsafe fn new(
-        component: &'a Component,
-        material: &'a mut [u64],
+        first: Image<'a>,
+        second: Option<Image<'a>>,
         body: Body,
         argument: usize,
     ) -> Option<Self> {
-        (material.len() == component.words()).then_some(Self {
-            component,
-            material,
+        if let Some(next) = &second
+            && (first.component.group != Group::Floating
+                || next.component.group != Group::Vector
+                || first.component.processor != next.component.processor)
+        {
+            return None;
+        }
+        Some(Self {
+            first,
+            second,
             body,
             argument,
         })
     }
 }
 
+impl Supply {
+    /// Own the actual native segment and its complete resident save areas.
+    pub const fn new(segment: &'static mut Segment<'static>) -> Self {
+        Self::from_segment(segment)
+    }
+}
+
 #[repr(C)]
-struct Window {
+struct NativeImage {
     material: *mut u64,
     words: usize,
     install: Install,
     preserve: Preserve,
+}
+
+#[repr(C)]
+struct Window {
+    images: *const NativeImage,
+    count: usize,
     body: Body,
     argument: usize,
-    pause: extern "C" fn(*mut (), usize),
     owner: *mut (),
     result: usize,
 }
 
-fn preservation(value: usize) -> Option<Preservation> {
-    match value {
-        value if value == Preservation::Retained as usize => Some(Preservation::Retained),
-        value if value == Preservation::Required as usize => Some(Preservation::Required),
-        _ => None,
-    }
+extern "C" fn pause(owner: *mut ()) {
+    // The complete native group set is closed. The original Rust fat
+    // reference itself remains in the suspended caller's live frame.
+    let callback = unsafe { &mut *owner.cast::<&mut dyn FnMut()>() };
+    callback();
 }
 
-extern "C" fn pause<P: FnMut(Preservation)>(owner: *mut (), value: usize) {
-    let original = preservation(value).expect("settled native component");
-    // Assembly closes the component and never aliases this original closure.
-    let pause = unsafe { &mut *owner.cast::<P>() };
-    pause(original);
-}
-
-// The only native body window and pause boundary below own the installed
-// snapshot. Both Rust boundaries run with the original integer profile.
+// Every live native component is settled before the ordinary callback;
+// the only restore after a pause is the original exact material set.
 unsafe impl NativeSegment for Segment<'_> {
     fn processor(&self) -> ProcessorId {
-        self.component.processor
+        self.first.component.processor
     }
 
-    unsafe fn run<P: FnMut(Preservation)>(
-        &mut self,
-        mut suspend: P,
-    ) -> Option<(usize, Preservation)> {
-        if try_current_processor() != Some(self.component.processor)
+    fn reset(&mut self) {
+        // Defined initial images: raw zero FP bits and FCSR; V has
+        // vl/vtype/vstart/vcsr and all register bytes zero.
+        self.first.material.fill(0);
+        if let Some(second) = &mut self.second {
+            second.material.fill(0);
+        }
+    }
+
+    unsafe fn run(&mut self, mut suspend: &mut dyn FnMut()) -> Option<usize> {
+        if try_current_processor() != Some(self.processor())
             || !profile::integer(machine::status())
         {
             return None;
         }
+        let mut images = [MaybeUninit::uninit(), MaybeUninit::uninit()];
+        images[0].write(self.first.native());
+        let count = if let Some(second) = &mut self.second {
+            images[1].write(second.native());
+            2
+        } else {
+            1
+        };
         let mut window = Window {
-            material: self.material.as_mut_ptr(),
-            words: self.material.len(),
-            install: self.component.install(),
-            preserve: self.component.preserve(),
+            images: images.as_ptr().cast(),
+            count,
             body: self.body,
             argument: self.argument,
-            pause: pause::<P>,
             owner: core::ptr::from_mut(&mut suspend).cast(),
             result: 0,
         };
-        let outcome = unsafe { enter(&mut window) };
-        preservation(outcome).map(|saved| (window.result, saved))
+        (unsafe { enter(&mut window) } != 0).then_some(window.result)
     }
 }
 
-// The native body may call the supplied pause entry repeatedly. The Rust
-// caller sees only the integer ABI; no live component crosses its frames.
+#[unsafe(naked)]
+unsafe extern "C" fn install_all(_window: *mut Window) -> usize {
+    naked_asm!(
+        "addi sp, sp, -32",
+        "sd ra, 0(sp)",
+        "sd s0, 8(sp)",
+        "sd s1, 16(sp)",
+        "sd s2, 24(sp)",
+        "ld s0, {images}(a0)",
+        "ld s1, {count}(a0)",
+        "li s2, 0",
+        "2: ld a0, {material}(s0)",
+        "ld a1, {words}(s0)",
+        "ld t0, {install}(s0)",
+        "jalr t0",
+        "bnez a0, 3f",
+        // Only rejection of the first install can be effect-free.
+        "beqz s2, 4f",
+        "unimp",
+        "5: j 5b",
+        "3: addi s2, s2, 1",
+        "addi s0, s0, {stride}",
+        "addi s1, s1, -1",
+        "bnez s1, 2b",
+        "li a0, 1",
+        "4: ld s2, 24(sp)",
+        "ld s1, 16(sp)",
+        "ld s0, 8(sp)",
+        "ld ra, 0(sp)",
+        "addi sp, sp, 32",
+        "ret",
+        images = const offset_of!(Window, images),
+        count = const offset_of!(Window, count),
+        material = const offset_of!(NativeImage, material),
+        words = const offset_of!(NativeImage, words),
+        install = const offset_of!(NativeImage, install),
+        stride = const size_of::<NativeImage>(),
+    );
+}
+
+#[unsafe(naked)]
+unsafe extern "C" fn preserve_all(_window: *mut Window) -> usize {
+    naked_asm!(
+        "addi sp, sp, -48",
+        "sd ra, 0(sp)",
+        "sd s0, 8(sp)",
+        "sd s1, 16(sp)",
+        "sd s2, 24(sp)",
+        "sd s3, 32(sp)",
+        "ld s0, {images}(a0)",
+        "ld s1, {count}(a0)",
+        "li s2, 0",
+        "li s3, 0",
+        "2: ld a0, {material}(s0)",
+        "ld a1, {words}(s0)",
+        "ld t0, {preserve}(s0)",
+        "jalr t0",
+        "li t0, {retained}",
+        "beq a0, t0, 3f",
+        "li t0, {required}",
+        "bne a0, t0, 4f",
+        "3: sll t0, a0, s3",
+        "or s2, s2, t0",
+        "addi s3, s3, 4",
+        "addi s0, s0, {stride}",
+        "addi s1, s1, -1",
+        "bnez s1, 2b",
+        // No ordinary Rust call is legal until all extension access
+        // and ordinary interrupt delivery are actually closed.
+        "csrr t0, sstatus",
+        "li t1, {closed}",
+        "and t0, t0, t1",
+        "bnez t0, 4f",
+        "mv a0, s2",
+        "ld s3, 32(sp)",
+        "ld s2, 24(sp)",
+        "ld s1, 16(sp)",
+        "ld s0, 8(sp)",
+        "ld ra, 0(sp)",
+        "addi sp, sp, 48",
+        "ret",
+        "4: unimp",
+        "5: j 5b",
+        images = const offset_of!(Window, images),
+        count = const offset_of!(Window, count),
+        material = const offset_of!(NativeImage, material),
+        words = const offset_of!(NativeImage, words),
+        preserve = const offset_of!(NativeImage, preserve),
+        stride = const size_of::<NativeImage>(),
+        closed = const EXTENSION_MASK | SIE,
+        retained = const Preservation::Retained as usize,
+        required = const Preservation::Required as usize,
+    );
+}
+
 #[unsafe(naked)]
 unsafe extern "C" fn enter(_window: *mut Window) -> usize {
     naked_asm!(
@@ -121,10 +260,7 @@ unsafe extern "C" fn enter(_window: *mut Window) -> usize {
         "sd ra, 0(sp)",
         "sd s0, 8(sp)",
         "mv s0, a0",
-        "ld a0, {material}(s0)",
-        "ld a1, {words}(s0)",
-        "ld t0, {install}(s0)",
-        "jalr t0",
+        "call {install}",
         "beqz a0, 2f",
         "mv a0, s0",
         "la a1, {pause}",
@@ -132,32 +268,18 @@ unsafe extern "C" fn enter(_window: *mut Window) -> usize {
         "ld t0, {body}(s0)",
         "jalr t0",
         "sd a0, {result}(s0)",
-        "ld a0, {material}(s0)",
-        "ld a1, {words}(s0)",
-        "ld t0, {preserve}(s0)",
-        "jalr t0",
-        "li t0, {retained}",
-        "beq a0, t0, 2f",
-        "li t0, {required}",
-        "beq a0, t0, 2f",
-        // A partial/unknown effect may not return to Rust or release the
-        // original occupancy. Enter the independent terminal trap path.
-        "unimp",
-        "3: j 3b",
+        "mv a0, s0",
+        "call {preserve}",
         "2: ld s0, 8(sp)",
         "ld ra, 0(sp)",
         "addi sp, sp, 16",
         "ret",
-        material = const offset_of!(Window, material),
-        words = const offset_of!(Window, words),
-        install = const offset_of!(Window, install),
-        preserve = const offset_of!(Window, preserve),
+        install = sym install_all,
+        preserve = sym preserve_all,
         body = const offset_of!(Window, body),
         argument = const offset_of!(Window, argument),
         result = const offset_of!(Window, result),
         pause = sym pause_native,
-        retained = const Preservation::Retained as usize,
-        required = const Preservation::Required as usize,
     );
 }
 
@@ -168,25 +290,13 @@ unsafe extern "C" fn pause_native(_window: *mut ()) -> usize {
         "sd ra, 0(sp)",
         "sd s0, 8(sp)",
         "mv s0, a0",
-        "ld a0, {material}(s0)",
-        "ld a1, {words}(s0)",
-        "ld t0, {preserve}(s0)",
-        "jalr t0",
-        "li t0, {retained}",
-        "beq a0, t0, 2f",
-        "li t0, {required}",
-        "bne a0, t0, 3f",
-        "2: sd a0, 16(sp)",
-        "mv a1, a0",
+        "call {preserve}",
+        "sd a0, 16(sp)",
         "ld a0, {owner}(s0)",
-        "ld t0, {pause}(s0)",
-        "jalr t0",
-        // The common Unit pause returns only under the checked new
-        // occupancy. The original exclusive snapshot remains on its stack.
-        "ld a0, {material}(s0)",
-        "ld a1, {words}(s0)",
-        "ld t0, {install}(s0)",
-        "jalr t0",
+        "call {pause}",
+        // Only a new checked occupancy may return from the callback.
+        "mv a0, s0",
+        "call {install}",
         "beqz a0, 3f",
         "ld a0, 16(sp)",
         "ld s0, 8(sp)",
@@ -195,13 +305,9 @@ unsafe extern "C" fn pause_native(_window: *mut ()) -> usize {
         "ret",
         "3: unimp",
         "4: j 4b",
-        material = const offset_of!(Window, material),
-        words = const offset_of!(Window, words),
-        install = const offset_of!(Window, install),
-        preserve = const offset_of!(Window, preserve),
-        pause = const offset_of!(Window, pause),
+        install = sym install_all,
+        preserve = sym preserve_all,
+        pause = sym pause,
         owner = const offset_of!(Window, owner),
-        retained = const Preservation::Retained as usize,
-        required = const Preservation::Required as usize,
     );
 }

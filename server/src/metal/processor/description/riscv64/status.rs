@@ -9,6 +9,8 @@ const FIELD: usize = 3;
 
 /// FS and VS may be cleared; XS is a read-only summary of other extensions.
 pub(in crate::metal) const WRITABLE_EXTENSIONS: usize = (FIELD << FS_SHIFT) | (FIELD << VS_SHIFT);
+pub(in crate::metal::processor) const EXTENSION_MASK: usize =
+    WRITABLE_EXTENSIONS | (FIELD << XS_SHIFT);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Extension {
@@ -69,7 +71,7 @@ impl Status {
     pub const fn extensions_off(self) -> bool {
         // All writable extension fields must be Off, and the independent
         // read-only summary must also be Off. No write is authorized here.
-        self.0 & WRITABLE_EXTENSIONS == 0 && matches!(self.additional(), Extension::Off)
+        self.0 & EXTENSION_MASK == 0
     }
 }
 

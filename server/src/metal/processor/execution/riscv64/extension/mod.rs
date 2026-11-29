@@ -20,12 +20,18 @@ use crate::metal::processor::{
 use super::profile;
 
 pub use floating::Floating;
-pub use segment::{Body, Pause, Segment};
+pub use segment::{Body, Image, Pause, Segment};
 
-/// A native component layout and its actual assembly operations. This
-/// describes a save shape, not the authority to enter a Unit or use live
-/// registers. The word count includes all control fields.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Group {
+    Floating,
+    Vector,
+}
+
+/// The native save layout and operations, not a Unit admission. The
+/// word count includes all control fields.
 pub struct Component {
+    group: Group,
     processor: ProcessorId,
     words: usize,
     install: Install,

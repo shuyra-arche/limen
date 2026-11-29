@@ -4,7 +4,7 @@ use core::arch::{asm, global_asm};
 
 use crate::metal::processor::treaty::{ProcessorId, extension::Preservation};
 
-use super::Component;
+use super::{Component, Group};
 
 pub(super) unsafe fn vlenb() -> usize {
     let bytes: usize;
@@ -28,6 +28,7 @@ pub(super) fn component(processor: ProcessorId, bytes: usize) -> Option<Componen
         return None;
     }
     Some(Component {
+        group: Group::Vector,
         processor,
         // vl, vtype, vstart, vcsr, then all 32 registers.
         words: 4 + 4 * bytes,
