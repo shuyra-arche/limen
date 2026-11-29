@@ -14,7 +14,10 @@ use super::super::{
 use crate::metal::{
     interrupt::treaty::{ClaimConfirmation, ClaimId, Completion, HardwareClaim},
     processor::{
-        description::aarch64::status,
+        description::aarch64::{
+            isa::{Aarch64Extension, Aarch64Isa},
+            status,
+        },
         executor::aarch64::entry::boot_identity,
         treaty::{can_switch, wait_for_interrupt},
     },
@@ -36,7 +39,7 @@ pub(in crate::metal::interrupt::aarch64::gic) fn local(affinity: usize) -> bool 
 pub unsafe fn available() -> bool {
     let features: u64;
     unsafe { asm!("mrs {}, ID_AA64PFR0_EL1", out(reg) features, options(nomem, nostack)) };
-    super::system_register_interface(features)
+    Aarch64Isa::from_pfr0(features).has(Aarch64Extension::GicSystemRegisters)
 }
 
 fn mode() -> Option<Mode> {

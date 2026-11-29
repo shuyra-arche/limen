@@ -3,7 +3,10 @@
 mod tables;
 
 use core::{
-    arch::{asm, naked_asm, x86_64::__cpuid_count},
+    arch::{
+        asm, naked_asm,
+        x86_64::{__cpuid, __cpuid_count},
+    },
     mem::{offset_of, size_of},
     ops::Range,
     sync::atomic::{AtomicBool, Ordering},
@@ -12,7 +15,7 @@ use core::{
 use crate::metal::{
     interrupt::treaty::TimerReceipt,
     processor::{
-        description::x86_64::status,
+        description::x86_64::{isa::XsaveFeatures, status},
         execution::cooperative::Context,
         executor::{local, x86_64::entry as machine},
         treaty::{ProcessorId, entry::EntryControl},
@@ -167,7 +170,10 @@ fn profile_ready() -> bool {
     }
     // XSAVES can add supervisor state outside XCR0. Unlike the ordinary
     // switch, asynchronous capture requires this additional condition.
-    !profile.extended() || __cpuid_count(0x0d, 1).eax & (1 << 3) == 0 || supervisor_state_empty()
+    !profile.extended()
+        || (__cpuid(0).eax >= 0x0d
+            && (!XsaveFeatures::from_bits(__cpuid_count(0x0d, 1).eax).supervisor_state()
+                || supervisor_state_empty()))
 }
 
 fn supervisor_state_empty() -> bool {

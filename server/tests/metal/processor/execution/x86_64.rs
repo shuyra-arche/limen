@@ -9,11 +9,11 @@ fn control(edx: u32, ecx: u32, cr0: usize, cr4: usize) -> Option<StateControl> {
 
 #[test]
 fn x86_cooperative_profile_checks_each_enabled_component() {
-    let edx = 7 << 24;
+    let edx = (7 << 24) | 1;
     let fxsr = 1 << 9;
     let extended = fxsr | (1 << 18);
     assert_eq!(control(edx, 0, 0, fxsr), Some(StateControl::Legacy));
-    for bit in [24, 25, 26] {
+    for bit in [0, 24, 25, 26] {
         assert_eq!(control(edx ^ (1 << bit), 0, 0, fxsr), None);
     }
     for cr0 in [1 << 2, 1 << 3] {

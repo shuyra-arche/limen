@@ -35,21 +35,53 @@ fn x86_machine_status_preserves_privilege_masks_and_paging() {
 #[test]
 fn arm_capability_fields_are_distinct_from_access_controls() {
     use kernel::metal::processor::description::aarch64::{
-        isa::{Aarch64Isa, Floating},
+        isa::{Aarch64Extension, Aarch64Isa, Floating, GicInterface},
         status::FloatingControl,
     };
 
     for fp in 0..16 {
         for simd in 0..16 {
-            let isa = Aarch64Isa::from_pfr0((fp << 16) | (simd << 20) | (0xf << 24));
-            let expected = match (fp, simd) {
-                (0, 0) => Some(Floating::Base),
-                (1, 1) => Some(Floating::Half),
-                (15, 15) => Some(Floating::Absent),
+            let raw = (fp << 16) | (simd << 20) | (0xf << 24);
+            let isa = Aarch64Isa::from_pfr0(raw);
+            let decode = |value| match value {
+                0 => Some(Floating::Base),
+                1 => Some(Floating::Half),
+                15 => Some(Floating::Absent),
                 _ => None,
             };
-            assert_eq!(isa.floating(), expected);
+            assert_eq!(isa.pfr0(), raw);
+            assert_eq!(isa.floating(), decode(fp));
+            assert_eq!(isa.simd(), decode(simd));
+            assert_eq!(isa.has(Aarch64Extension::Float), matches!(fp, 0 | 1));
+            assert_eq!(isa.has(Aarch64Extension::HalfPrecision), fp == 1);
+            assert_eq!(isa.has(Aarch64Extension::AdvSimd), matches!(simd, 0 | 1));
+            assert_eq!(isa.has(Aarch64Extension::SimdHalfPrecision), simd == 1);
         }
+    }
+    for field in 0..16 {
+        let isa = Aarch64Isa::from_pfr0((field << 24) | (field << 32));
+        assert_eq!(
+            isa.gic_interface(),
+            match field {
+                0 => Some(GicInterface::Absent),
+                1 => Some(GicInterface::Version3Or4),
+                3 => Some(GicInterface::Version41),
+                _ => None,
+            }
+        );
+        assert_eq!(
+            isa.has(Aarch64Extension::GicSystemRegisters),
+            matches!(field, 1 | 3)
+        );
+        assert_eq!(
+            isa.scalable_vector(),
+            match field {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            }
+        );
+        assert_eq!(isa.has(Aarch64Extension::ScalableVector), field == 1);
     }
     for fp in 0..4 {
         for sve in 0..4 {
@@ -71,7 +103,7 @@ fn arm_capability_fields_are_distinct_from_access_controls() {
 fn x86_identity_features_and_state_controls_are_distinct_facts() {
     use kernel::metal::processor::description::x86_64::{
         cpu::initial_apic_id,
-        isa::{X86Extension, X86Isa},
+        isa::{ExtendedFeatures, PowerFeatures, X86Extension, X86Isa, XsaveFeatures},
         status::FloatingControl,
     };
 
@@ -79,16 +111,37 @@ fn x86_identity_features_and_state_controls_are_distinct_facts() {
         assert_eq!(initial_apic_id((id << 24) | 0x00ff_ffff), id as u8);
     }
     let extensions = [
-        X86Extension::Fxsave,
-        X86Extension::Sse,
-        X86Extension::Sse2,
-        X86Extension::Xsave,
+        (X86Extension::X87, 1, 0),
+        (X86Extension::Tsc, 1, 4),
+        (X86Extension::Msr, 1, 5),
+        (X86Extension::Apic, 1, 9),
+        (X86Extension::Pat, 1, 16),
+        (X86Extension::Fxsave, 1, 24),
+        (X86Extension::Sse, 1, 25),
+        (X86Extension::Sse2, 1, 26),
+        (X86Extension::X2Apic, 0, 21),
+        (X86Extension::TscDeadline, 0, 24),
+        (X86Extension::Xsave, 0, 26),
+        (X86Extension::Avx, 0, 28),
     ];
-    for bits in 0..16 {
-        let isa = X86Isa::from_leaf_one((bits & 8) << 23, (bits & 7) << 24);
-        for (index, extension) in extensions.into_iter().enumerate() {
-            assert_eq!(isa.has(extension), bits & (1 << index) != 0);
+    for (_, word, bit) in extensions {
+        let mut raw = [0; 2];
+        raw[word] = 1 << bit;
+        let isa = X86Isa::from_leaf_one(raw[0], raw[1]);
+        assert_eq!(isa.leaf_one(), raw);
+        for (extension, expected_word, expected_bit) in extensions {
+            assert_eq!(
+                isa.has(extension),
+                word == expected_word && bit == expected_bit
+            );
         }
+    }
+    for bit in 0..32 {
+        let raw = 1u32 << bit;
+        assert_eq!(ExtendedFeatures::from_bits(raw).gigabyte_pages(), bit == 26);
+        assert_eq!(PowerFeatures::from_bits(raw).invariant_tsc(), bit == 8);
+        assert_eq!(XsaveFeatures::from_bits(raw).supervisor_state(), bit == 3);
+        assert_eq!(X86Isa::from_leaf_one(raw, 0).hypervisor(), bit == 31);
     }
     for bits in 0..32 {
         let status = FloatingControl::from_registers(

@@ -5,7 +5,10 @@ use core::arch::{asm, x86_64::__cpuid};
 use crate::metal::{
     platform::description::acpi::Madt,
     processor::{
-        description::x86_64::status,
+        description::x86_64::{
+            isa::{X86Extension, X86Isa},
+            status,
+        },
         executor::x86_64::entry::boot_identity,
         treaty::{Interrupt, try_current_processor},
     },
@@ -14,8 +17,6 @@ use crate::metal::{
 use super::{Base, Failure, LocalApic, Observation, Probe};
 
 const APIC_BASE: u32 = 0x1b;
-const FEATURE_MSR: u32 = 1 << 5;
-const FEATURE_APIC: u32 = 1 << 9;
 
 fn base_bits() -> Option<u64> {
     let cs: u16;
@@ -23,8 +24,12 @@ fn base_bits() -> Option<u64> {
     if !status::kernel_selector(cs) {
         return None;
     }
+    if __cpuid(0).eax < 1 {
+        return None;
+    }
     let features = __cpuid(1);
-    if features.edx & (FEATURE_MSR | FEATURE_APIC) != (FEATURE_MSR | FEATURE_APIC) {
+    let isa = X86Isa::from_leaf_one(features.ecx, features.edx);
+    if !isa.has(X86Extension::Msr) || !isa.has(X86Extension::Apic) {
         return None;
     }
     let (low, high): (u32, u32);

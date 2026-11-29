@@ -14,7 +14,8 @@ enum StateControl {
 
 impl StateControl {
     fn select(isa: X86Isa, controls: FloatingControl) -> Option<Self> {
-        if !isa.has(X86Extension::Fxsave)
+        if !isa.has(X86Extension::X87)
+            || !isa.has(X86Extension::Fxsave)
             || !isa.has(X86Extension::Sse)
             || !isa.has(X86Extension::Sse2)
             || controls.emulation()
@@ -52,6 +53,9 @@ impl Observation {
         use crate::metal::processor::description::x86_64::status;
         use core::arch::{asm, x86_64::__cpuid};
 
+        if __cpuid(0).eax < 1 {
+            return None;
+        }
         let features = __cpuid(1);
         let (cr0, cr4, flags): (usize, usize, usize);
         unsafe {

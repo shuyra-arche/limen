@@ -66,19 +66,26 @@ pub struct TscDescription {
 #[cfg(all(limen_target, target_arch = "x86_64"))]
 impl TscDescription {
     pub fn describe() -> Result<Self, Failure> {
+        use crate::metal::processor::description::x86_64::isa::{
+            PowerFeatures, X86Extension, X86Isa,
+        };
         use core::arch::x86_64::__cpuid;
 
         let processor = try_current_processor().ok_or(Failure::Context)?;
         let basic = __cpuid(0).eax;
         let extended = __cpuid(0x8000_0000).eax;
-        let features = (basic >= 1).then(|| __cpuid(1));
-        let present = features.is_some_and(|leaf| leaf.edx & (1 << 4) != 0);
-        let invariant = extended >= 0x8000_0007 && __cpuid(0x8000_0007).edx & (1 << 8) != 0;
+        let features = (basic >= 1).then(|| {
+            let leaf = __cpuid(1);
+            X86Isa::from_leaf_one(leaf.ecx, leaf.edx)
+        });
+        let present = features.is_some_and(|isa| isa.has(X86Extension::Tsc));
+        let invariant = extended >= 0x8000_0007
+            && PowerFeatures::from_bits(__cpuid(0x8000_0007).edx).invariant_tsc();
         let ratio = (basic >= 0x15).then(|| {
             let rate = __cpuid(0x15);
             [rate.eax, rate.ebx, rate.ecx]
         });
-        let kvm_timing = if features.is_some_and(|leaf| leaf.ecx & (1 << 31) != 0) {
+        let kvm_timing = if features.is_some_and(X86Isa::hypervisor) {
             let signature = __cpuid(0x4000_0000);
             if kvm_timing_leaf(
                 true,

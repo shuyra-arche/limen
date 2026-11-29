@@ -126,7 +126,10 @@ mod native {
         interrupt::treaty::{
             AbsoluteTimer, ReminderProgress, StopTimer, TimerReceipt, absolute::Sealed,
         },
-        processor::treaty::Interrupt,
+        processor::{
+            description::x86_64::isa::{X86Extension, X86Isa},
+            treaty::Interrupt,
+        },
     };
 
     use super::super::{
@@ -143,7 +146,11 @@ mod native {
     }
 
     fn supported() -> bool {
-        __cpuid(1).ecx & (1 << 24) != 0
+        if __cpuid(0).eax < 1 {
+            return false;
+        }
+        let features = __cpuid(1);
+        X86Isa::from_leaf_one(features.ecx, features.edx).has(X86Extension::TscDeadline)
     }
 
     fn read() -> u64 {

@@ -8,7 +8,9 @@ use crate::metal::processor::description::aarch64::{
 /// Select the actual save shape only when both capability and access agree.
 /// Raw descriptions cannot themselves establish the live execution profile.
 fn base_simd(isa: Aarch64Isa, access: FloatingControl) -> bool {
-    matches!(isa.floating(), Some(Floating::Base | Floating::Half))
+    let floating = isa.floating();
+    matches!(floating, Some(Floating::Base | Floating::Half))
+        && floating == isa.simd()
         && matches!(access.floating(), 1 | 3)
         && access.scalable() == 0
         && access.streaming() == 0
