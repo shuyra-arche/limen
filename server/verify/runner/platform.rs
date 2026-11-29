@@ -6,8 +6,8 @@ use std::{fs, path::Path};
 #[path = "../guest/platform.rs"]
 mod declaration;
 pub use declaration::{
-    Board, Declaration, Device, DmaMask, Firmware, Floating, Interrupt, Iommu, Platform, Purpose, Serial,
-    Setting, Vector,
+    Board, Declaration, Device, DmaMask, Firmware, Floating, Interrupt, Iommu, Platform, Purpose,
+    Serial, Setting, Vector,
 };
 
 #[derive(Debug)]
@@ -55,11 +55,19 @@ impl Machine {
                     (Setting::On, Floating::Default, Vector::Default) => "rv64,sstc=true",
                     (Setting::Off, Floating::Default, Vector::Default) => "rv64,sstc=false",
                     (Setting::Default, Floating::Default, Vector::V128) => "rv64,v=true,vlen=128",
-                    (Setting::On, Floating::Default, Vector::V128) => "rv64,sstc=true,v=true,vlen=128",
-                    (Setting::Off, Floating::Default, Vector::V128) => "rv64,sstc=false,v=true,vlen=128",
+                    (Setting::On, Floating::Default, Vector::V128) => {
+                        "rv64,sstc=true,v=true,vlen=128"
+                    }
+                    (Setting::Off, Floating::Default, Vector::V128) => {
+                        "rv64,sstc=false,v=true,vlen=128"
+                    }
                     (Setting::Default, Floating::Default, Vector::V256) => "rv64,v=true,vlen=256",
-                    (Setting::On, Floating::Default, Vector::V256) => "rv64,sstc=true,v=true,vlen=256",
-                    (Setting::Off, Floating::Default, Vector::V256) => "rv64,sstc=false,v=true,vlen=256",
+                    (Setting::On, Floating::Default, Vector::V256) => {
+                        "rv64,sstc=true,v=true,vlen=256"
+                    }
+                    (Setting::Off, Floating::Default, Vector::V256) => {
+                        "rv64,sstc=false,v=true,vlen=256"
+                    }
                     (Setting::Default, Floating::Single, Vector::Default) => "rv64,d=false",
                     (Setting::On, Floating::Single, Vector::Default) => "rv64,sstc=true,d=false",
                     (Setting::Off, Floating::Single, Vector::Default) => "rv64,sstc=false,d=false",
@@ -80,11 +88,14 @@ impl Machine {
             ) if !platform.aclint
                 && platform.sstc == Setting::Default
                 && platform.vector == Vector::Default
-                && platform.floating == Floating::Default => (
-                "aarch64",
-                "virt,gic-version=3,secure=off,virtualization=off,acpi=off".into(),
-                Some("cortex-a57"),
-            ),
+                && platform.floating == Floating::Default =>
+            {
+                (
+                    "aarch64",
+                    "virt,gic-version=3,secure=off,virtualization=off,acpi=off".into(),
+                    Some("cortex-a57"),
+                )
+            }
             (
                 Architecture::X86_64,
                 BinaryFormat::Pe,
@@ -94,7 +105,8 @@ impl Machine {
             ) if !platform.aclint
                 && platform.sstc == Setting::Default
                 && platform.vector == Vector::Default
-                && platform.floating == Floating::Default => {
+                && platform.floating == Floating::Default =>
+            {
                 let board = match platform.firmware {
                     Firmware::OvmfStrictNx => "q35,smm=on",
                     _ => "q35",

@@ -99,10 +99,9 @@ fn extensions(cpu: &Node<'_, '_>) -> Result<Option<u16>, Error> {
     if let (Some(modern), Some(legacy)) = (modern, legacy) {
         // Both formats describe these compact letters and explicitly
         // name Sstc. Legacy Zicsr/Zifencei can be implicit in the base.
-        const COMPARE: u16 =
-            ((RiscvExtension::Vector as u16 * 2) - 1)
-                | RiscvExtension::SupervisorTimer as u16
-                | RiscvExtension::Quad as u16;
+        const COMPARE: u16 = ((RiscvExtension::Vector as u16 * 2) - 1)
+            | RiscvExtension::SupervisorTimer as u16
+            | RiscvExtension::Quad as u16;
         if modern & COMPARE != legacy & COMPARE {
             return Err(Error::Conflict);
         }
