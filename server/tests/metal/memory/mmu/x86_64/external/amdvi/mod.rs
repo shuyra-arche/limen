@@ -1,11 +1,12 @@
 use super::super::test_firmware::Firmware;
 use super::{
-    Controller, Error, FEATURES, RUNNING, STATUS, Storage,
+    Controller, Description, Error, Storage,
     binding::{
         Admissions, Binding, Context, Scope, admit_binding, binding_slot, reserve_binding_numbers,
     },
     directory::{DENY, Table},
     queue::{Completion, Progress, Queue},
+    registers::{FEATURES, RUNNING, STATUS},
 };
 use crate::metal::memory::{
     access::treaty::device::DeviceWindow,
@@ -155,7 +156,7 @@ fn only_the_original_running_batch_can_release_the_binding() {
         unsafe { Controller::admit(unit, &mut window, storage, &mut slots, &mut admissions) }
             .unwrap();
     controller.progress = Progress::Ready;
-    controller.write(STATUS, RUNNING);
+    controller.registers.write(STATUS, RUNNING);
 
     let publication = unsafe { controller.begin_binding(context(0x30, 1)) }.unwrap();
     let original = controller.bindings[0].unwrap();
@@ -196,7 +197,7 @@ fn only_the_original_running_batch_can_release_the_binding() {
     assert_eq!(controller.bindings[0], Some(original));
 
     unsafe { completion.write_volatile(original.retirement) };
-    controller.write(STATUS, 0);
+    controller.registers.write(STATUS, 0);
     assert_eq!(
         controller.observe_change(ticket),
         BindingProgress::Unconfirmed(Error::Unconfirmed)
@@ -209,4 +210,16 @@ fn only_the_original_running_batch_can_release_the_binding() {
     );
     assert_eq!(controller.bindings[0], Some(original));
     assert_eq!(controller.storage.table.0.0[0x30], DENY);
+}
+
+#[test]
+fn extended_feature_description_keeps_the_exact_invalidate_all_fact() {
+    for bit in 0..64 {
+        let source = 1u64 << bit;
+        let description = Description::describe(source);
+        assert_eq!(description.source(), source);
+        assert_eq!(description.invalidate_all(), bit == 6);
+    }
+    assert!(!Description::describe(0).invalidate_all());
+    assert!(Description::describe(u64::MAX).invalidate_all());
 }

@@ -1,6 +1,10 @@
 //! Native AMD-Vi command ring, exact completion, and progress.
 
-use super::{CONTROL, Controller, ENABLE, Error, RUNNING, STATUS, State, TAIL, directory::DENY};
+use super::{
+    Controller, Error, State,
+    directory::DENY,
+    registers::{CONTROL, ENABLE, RUNNING, STATUS, TAIL},
+};
 use core::{
     cell::UnsafeCell,
     sync::atomic::{Ordering, fence},
@@ -117,7 +121,7 @@ impl Controller<'_> {
         self.tail = (self.tail + 1) % commands.len();
         unsafe { self.storage.completion.0.0.get().write_volatile(0) };
         fence(Ordering::SeqCst);
-        self.write(TAIL, (self.tail * 16) as u64);
+        self.registers.write(TAIL, (self.tail * 16) as u64);
     }
 
     /// Continue the original table installation.
@@ -125,10 +129,10 @@ impl Controller<'_> {
         for _ in 0..256 {
             match self.progress {
                 Progress::Starting => {
-                    if self.read(CONTROL) != ENABLE {
+                    if self.registers.read(CONTROL) != ENABLE {
                         return Err(self.uncertain());
                     }
-                    if self.read(STATUS) & RUNNING != 0 {
+                    if self.registers.read(STATUS) & RUNNING != 0 {
                         self.next_install_batch()?;
                     }
                 }
@@ -160,7 +164,7 @@ impl Controller<'_> {
 
     pub(super) fn observe_batch(&mut self, batch: Batch) -> Result<(), Error> {
         let completion = unsafe { self.storage.completion.0.0.get().read_volatile() };
-        if self.read(STATUS) & RUNNING == 0 {
+        if self.registers.read(STATUS) & RUNNING == 0 {
             return Err(self.uncertain());
         }
         if completion != batch.number {

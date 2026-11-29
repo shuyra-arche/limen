@@ -1,7 +1,7 @@
 //! Per-requester admission, live binding identity, and retirement.
 
 use super::{
-    Controller, Error, GLOBAL_IOTLB, IN_PROGRESS, State,
+    Controller, Error, State,
     command::{Change, CommandId, Operation},
 };
 use crate::metal::memory::mmu::treaty::{
@@ -133,7 +133,7 @@ impl Controller<'_> {
         let bus = (context.requester >> 8) as u8;
         let device = ((context.requester >> 3) & 31) as u8;
         let function = (context.requester & 7) as u8;
-        if !self.supports_39
+        if !self.description().supports_39()
             || bus != self.storage.bus
             || !(self.unit.includes_all_pci()
                 || self.unit.lists_root_endpoint(bus, device, function))
@@ -194,7 +194,7 @@ impl Controller<'_> {
         };
         self.pending = Some((command, Operation::Invalidate(slot)));
         self.state = State::RefreshingTranslations;
-        self.write(self.iotlb, IN_PROGRESS | GLOBAL_IOTLB | self.drain);
+        self.registers.invalidate_translations();
         Ok(command)
     }
 

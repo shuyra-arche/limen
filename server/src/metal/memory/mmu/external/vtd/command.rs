@@ -1,8 +1,8 @@
 //! Legacy register-command issuance, observation, and root installation.
 
 use super::{
-    CONTEXT, Controller, Error, GLOBAL_CONTEXT, GLOBAL_IOTLB, IN_PROGRESS, ROOT, ROOT_POINTER,
-    State, TRANSLATION, binding::Binding,
+    Controller, Error, State, binding::Binding,
+    registers::{CONTEXT, GLOBAL_CONTEXT, IN_PROGRESS, ROOT, ROOT_POINTER, TRANSLATION},
 };
 use limen_treaty::model::PhysicalAddress;
 
@@ -30,7 +30,7 @@ pub(super) enum Operation {
 impl Controller<'_> {
     pub(super) fn invalidate_contexts(&mut self) {
         self.state = State::RefreshingContexts;
-        self.write(CONTEXT, IN_PROGRESS | GLOBAL_CONTEXT);
+        self.registers.write(CONTEXT, IN_PROGRESS | GLOBAL_CONTEXT);
     }
 
     pub fn observe(&mut self, expected: CommandId) -> Result<Change, Error> {
@@ -42,7 +42,7 @@ impl Controller<'_> {
             State::RefreshingContexts => {
                 self.context_complete()?;
                 self.state = State::RefreshingTranslations;
-                self.write(self.iotlb, IN_PROGRESS | GLOBAL_IOTLB | self.drain);
+                self.registers.invalidate_translations();
             }
             State::RefreshingTranslations => {}
             State::Unconfirmed => return Err(Error::Unconfirmed),
@@ -61,7 +61,7 @@ impl Controller<'_> {
     }
 
     fn context_complete(&mut self) -> Result<(), Error> {
-        let actual = self.read(CONTEXT);
+        let actual = self.registers.read(CONTEXT);
         if actual & IN_PROGRESS != 0 {
             return Err(Error::Pending);
         }
@@ -72,7 +72,7 @@ impl Controller<'_> {
     }
 
     fn translations_complete(&mut self) -> Result<(), Error> {
-        let actual = self.read(self.iotlb);
+        let actual = self.registers.read(self.registers.iotlb());
         if actual & IN_PROGRESS != 0 {
             return Err(Error::Pending);
         }
@@ -106,23 +106,23 @@ impl Controller<'_> {
             *entry = target;
             self.visibility.publish(&*self.storage.contexts.0);
             self.visibility.publish(&*self.storage.root.0);
-            self.write(ROOT, physical.get());
-            self.command(ROOT_POINTER);
+            self.registers.write(ROOT, physical.get());
+            self.registers.command(ROOT_POINTER);
         }
         for _ in 0..256 {
             let state = self.state;
             match state {
-                State::LoadingRoot if self.status() & ROOT_POINTER != 0 => {
-                    if self.read(ROOT) != physical.get() {
+                State::LoadingRoot if self.registers.status() & ROOT_POINTER != 0 => {
+                    if self.registers.read(ROOT) != physical.get() {
                         return Err(self.unconfirmed());
                     }
                     self.state = State::InvalidatingContext;
-                    self.write(CONTEXT, IN_PROGRESS | GLOBAL_CONTEXT);
+                    self.registers.write(CONTEXT, IN_PROGRESS | GLOBAL_CONTEXT);
                 }
                 State::InvalidatingContext => match self.context_complete() {
                     Ok(()) => {
                         self.state = State::InvalidatingTranslations;
-                        self.write(self.iotlb, IN_PROGRESS | GLOBAL_IOTLB | self.drain);
+                        self.registers.invalidate_translations();
                     }
                     Err(Error::Pending) => core::hint::spin_loop(),
                     Err(error) => return Err(error),
@@ -130,12 +130,12 @@ impl Controller<'_> {
                 State::InvalidatingTranslations => match self.translations_complete() {
                     Ok(()) => {
                         self.state = State::Enabling;
-                        self.command(TRANSLATION);
+                        self.registers.command(TRANSLATION);
                     }
                     Err(Error::Pending) => core::hint::spin_loop(),
                     Err(error) => return Err(error),
                 },
-                State::Enabling if self.status() & TRANSLATION != 0 => {
+                State::Enabling if self.registers.status() & TRANSLATION != 0 => {
                     self.state = State::Enabled;
                     return Ok(());
                 }

@@ -1,6 +1,9 @@
 //! Original primary fault observation and acknowledgement.
 
-use super::{Controller, Error, FAULT_OVERFLOW, FAULT_PENDING, FAULT_STATUS, FAULT_VALID};
+use super::{
+    Controller, Error,
+    registers::{FAULT_OVERFLOW, FAULT_PENDING, FAULT_VALID},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Fault {
@@ -30,8 +33,7 @@ impl Fault {
 impl Controller<'_> {
     /// Observe the first valid primary fault without clearing it.
     pub fn primary_fault(&mut self) -> Result<Option<Fault>, Error> {
-        let status =
-            unsafe { self.window.read_u32(FAULT_STATUS) }.expect("validated VT-d fault status");
+        let status = self.registers.fault_status();
         if status & FAULT_OVERFLOW != 0 {
             return Err(Error::Unconfirmed);
         }
@@ -39,13 +41,13 @@ impl Controller<'_> {
             return Ok(None);
         }
         let slot = ((status >> 8) & 0xff) as usize;
-        if slot >= self.fault_count {
+        if slot >= self.description().fault_count() {
             return Err(Error::Unconfirmed);
         }
-        let offset = self.fault_base + 16 * slot;
-        let detail = self.read(offset + 8);
-        let address = self.read(offset);
-        if detail & FAULT_VALID == 0 || self.read(offset + 8) != detail {
+        let offset = self.description().fault_base() + 16 * slot;
+        let detail = self.registers.read(offset + 8);
+        let address = self.registers.read(offset);
+        if detail & FAULT_VALID == 0 || self.registers.read(offset + 8) != detail {
             return Err(Error::Pending);
         }
         Ok(Some(Fault {
@@ -63,9 +65,9 @@ impl Controller<'_> {
         if self.primary_fault()? != Some(expected) {
             return Err(Error::Stale);
         }
-        let offset = self.fault_base + 16 * expected.slot + 8;
-        self.write(offset, FAULT_VALID);
-        (self.read(offset) & FAULT_VALID == 0)
+        let offset = self.description().fault_base() + 16 * expected.slot + 8;
+        self.registers.write(offset, FAULT_VALID);
+        (self.registers.read(offset) & FAULT_VALID == 0)
             .then_some(())
             .ok_or(Error::Unconfirmed)
     }

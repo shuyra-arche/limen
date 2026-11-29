@@ -1,8 +1,10 @@
 //! AMD-Vi unsegmented device table and command queue on a coherent x86 host.
 
 pub mod binding;
+mod description;
 pub mod directory;
 pub mod queue;
+mod registers;
 
 use crate::metal::{
     memory::access::treaty::device::DeviceWindow,
@@ -10,20 +12,12 @@ use crate::metal::{
 };
 use binding::{Admissions, Binding};
 use core::sync::atomic::{Ordering, fence};
+pub use description::Description;
 use directory::Table;
 use limen_treaty::model::PhysicalAddress;
 use queue::{Completion, Progress, Queue};
+use registers::{COMMANDS, CONTROL, ENABLE, HEAD, Registers, STATUS, TABLE, TAIL};
 
-const TABLE: usize = 0;
-const COMMANDS: usize = 8;
-const CONTROL: usize = 0x18;
-const EXCLUSION: usize = 0x20;
-const FEATURES: usize = 0x30;
-const HEAD: usize = 0x2000;
-const TAIL: usize = 0x2008;
-const STATUS: usize = 0x2020;
-const ENABLE: u64 = 1 | (1 << 12);
-const RUNNING: u64 = 1 << 4;
 /// The published physical mappings of these exact objects remain with the
 /// caller, including after timeout, drop, or terminal test shutdown.
 pub struct Storage<'a> {
@@ -57,7 +51,7 @@ pub enum State {
 pub struct Controller<'a> {
     unit: Ivhd<'a>,
     selections: DeviceSelections<'a>,
-    window: DeviceWindow<'a>,
+    registers: Registers<'a>,
     storage: Storage<'a>,
     progress: Progress,
     bindings: &'a mut [Option<Binding>],
@@ -113,10 +107,11 @@ impl<'a> Controller<'a> {
                 return Err(Error::Address);
             }
         }
-        let mut controller = Self {
+        let registers = unsafe { Registers::admit(window) }?;
+        let controller = Self {
             unit,
             selections: unit.selections(),
-            window: window.reborrow(),
+            registers,
             storage,
             progress: Progress::Fresh,
             bindings,
@@ -124,24 +119,12 @@ impl<'a> Controller<'a> {
             next: 0,
             tail: 0,
         };
-        if controller.read(FEATURES) & (1 << 6) == 0 {
-            return Err(Error::Unsupported);
-        }
-        if controller.read(CONTROL) != 0
-            || controller.read(EXCLUSION) & 1 != 0
-            || controller.read(STATUS) != 0
-        {
-            return Err(Error::Occupied);
-        }
         controller.admissions.advance(unit.into())?;
         Ok(controller)
     }
 
-    fn read(&mut self, register: usize) -> u64 {
-        unsafe { self.window.read_u64(register) }.expect("checked AMD-Vi register")
-    }
-    fn write(&mut self, register: usize, value: u64) {
-        unsafe { self.window.write_u64(register, value) }.expect("checked AMD-Vi register");
+    pub fn description(&self) -> Description {
+        self.registers.description()
     }
 
     /// Enable the resident, initially denying table. The caller can continue a
@@ -154,18 +137,18 @@ impl<'a> Controller<'a> {
         let table = self.storage.table.1.get() | 511;
         let queue = self.storage.queue.1.get() | (8 << 56);
         fence(Ordering::SeqCst);
-        self.write(TABLE, table);
-        self.write(COMMANDS, queue);
-        self.write(HEAD, 0);
-        self.write(TAIL, 0);
-        if self.read(TABLE) != table
-            || self.read(COMMANDS) != queue
-            || self.read(HEAD) != 0
-            || self.read(TAIL) != 0
+        self.registers.write(TABLE, table);
+        self.registers.write(COMMANDS, queue);
+        self.registers.write(HEAD, 0);
+        self.registers.write(TAIL, 0);
+        if self.registers.read(TABLE) != table
+            || self.registers.read(COMMANDS) != queue
+            || self.registers.read(HEAD) != 0
+            || self.registers.read(TAIL) != 0
         {
             return Err(self.uncertain());
         }
-        self.write(CONTROL, ENABLE);
+        self.registers.write(CONTROL, ENABLE);
         self.poll()
     }
 }
