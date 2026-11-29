@@ -1,5 +1,13 @@
 {
     "rust-analyzer.linkedProjects": [
-        "./Cargo.toml"
+        "./Cargo.toml",
+        "./server/verify/Cargo.toml"
+    ],
+    "rust-analyzer.vfs.extraIncludes": [
+        "${workspaceFolder}/server/tests/basis",
+        "${workspaceFolder}/server/tests/entry",
+        "${workspaceFolder}/server/tests/metal",
+        "${workspaceFolder}/server/benches/metal",
+        "${workspaceFolder}/treaty/tests/model.rs"
     ]
 }
