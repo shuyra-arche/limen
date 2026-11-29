@@ -597,7 +597,10 @@ impl Execution {
             };
             let (binding, context) = units.live(unit)?;
             if unsafe { context.suspended() }
-                || binding.extension.as_ref().is_some_and(|lease| lease.supply().recovery().is_some())
+                || binding
+                    .extension
+                    .as_ref()
+                    .is_some_and(|lease| lease.supply().recovery().is_some())
             {
                 return Err(Error::Unsupported);
             }
@@ -649,9 +652,11 @@ impl Execution {
                 return Ok(None);
             };
             let (binding, context) = units.live(unit)?;
-            if binding.extension.as_ref().is_some_and(|lease| {
-                lease.supply().recovery() != Some((span.start, span.end))
-            }) || binding.affinity != Some(id)
+            if binding
+                .extension
+                .as_ref()
+                .is_some_and(|lease| lease.supply().recovery() != Some((span.start, span.end)))
+                || binding.affinity != Some(id)
                 || !unsafe { local.permits_recovery(context, &span) }
             {
                 return Err(Error::Unsupported);

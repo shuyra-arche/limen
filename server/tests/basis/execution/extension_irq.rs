@@ -20,10 +20,10 @@ use kernel::{
     },
 };
 
-#[path = "riscv_timer.rs"]
-mod setup;
 #[path = "../../metal/interrupt/riscv64/internal/timer/reception.rs"]
 mod reception;
+#[path = "riscv_timer.rs"]
+mod setup;
 
 struct Material {
     floating: [u64; 33],
@@ -107,12 +107,7 @@ fn span() -> core::ops::Range<usize> {
     }
 }
 
-pub fn check(
-    boot: Boot<'_>,
-    shape: Floating,
-    bytes: Option<usize>,
-    complete: fn() -> !,
-) -> ! {
+pub fn check(boot: Boot<'_>, shape: Floating, bytes: Option<usize>, complete: fn() -> !) -> ! {
     VECTOR.store(bytes.is_some(), Ordering::Relaxed);
     unsafe { Material::prepare(&raw mut FIRST, &boot, shape, bytes, 1) };
     unsafe { Material::prepare(&raw mut SECOND, &boot, shape, bytes, 2) };
@@ -155,14 +150,12 @@ fn schedule(
     reception::install();
     let execution = setup::execution();
     execution.attach().unwrap();
-    let first = unsafe {
-        execution.create_segment(work, (&*(&raw const FIRST.supply)).assume_init_ref())
-    }
-    .unwrap();
-    let second = unsafe {
-        execution.create_segment(work, (&*(&raw const SECOND.supply)).assume_init_ref())
-    }
-    .unwrap();
+    let first =
+        unsafe { execution.create_segment(work, (&*(&raw const FIRST.supply)).assume_init_ref()) }
+            .unwrap();
+    let second =
+        unsafe { execution.create_segment(work, (&*(&raw const SECOND.supply)).assume_init_ref()) }
+            .unwrap();
     let admission = execution.submit(first).unwrap();
     execution.submit(second).unwrap();
     let span = span();
@@ -222,7 +215,9 @@ fn schedule(
     // Resume the original interrupted PC, stack and extension snapshot,
     // not a new invocation of the native body or the other Unit's image.
     assert_eq!(execution.enter(), Err(Error::Unsupported));
-    let resumed = unsafe { execution.enter_recoverable(span) }.unwrap().unwrap();
+    let resumed = unsafe { execution.enter_recoverable(span) }
+        .unwrap()
+        .unwrap();
     assert_eq!(resumed.unit(), first);
     assert_eq!(resumed.admission(), admission);
     assert_ne!(resumed, stopped);
@@ -233,6 +228,22 @@ fn schedule(
     execution.finish_end(first).unwrap();
     assert_eq!(execution.reap(first), Ok(End::Returned { value: 1 }));
     assert_eq!(execution.enter(), Ok(None));
+
+    // A subsequent integer-only IRQ must not recover either retired
+    // segment's Window. The ordinary receiver still works on the dispatcher.
+    let clock = setup::counter().clock();
+    let target = clock
+        .sample()
+        .unwrap()
+        .after(Duration::from_millis(20))
+        .unwrap();
+    timer.arm_at(target).unwrap();
+    reception::receive(
+        &mut timer,
+        clock.sample().unwrap().count() + clock.frequency().get(),
+    );
+    extensions_off();
+    setup::clear_inherited(setup::counter(), &mut timer);
     complete()
 }
 
