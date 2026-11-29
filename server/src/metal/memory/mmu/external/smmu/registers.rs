@@ -69,15 +69,28 @@ impl<'a> Registers<'a> {
 }
 
 /// Device and coherent-memory ordering supplied by the native processing element.
-pub struct DeviceOrder(pub(super) fn());
+pub struct DeviceOrder {
+    _private: (),
+}
 
 impl DeviceOrder {
     #[cfg(all(limen_target, target_arch = "aarch64"))]
     pub fn native() -> Self {
-        Self(|| unsafe { core::arch::asm!("dsb sy", options(nostack, preserves_flags)) })
+        Self { _private: () }
+    }
+
+    /// Only synthetic Host fixtures may omit the native hardware ordering.
+    #[cfg(test)]
+    pub(super) fn simulated() -> Self {
+        Self { _private: () }
     }
 
     pub(super) fn fence(&self) {
-        (self.0)();
+        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        unsafe {
+            core::arch::asm!("dsb sy", options(nostack, preserves_flags))
+        };
+        #[cfg(not(any(test, all(limen_target, target_arch = "aarch64"))))]
+        unreachable!("SMMUv3 ordering requires a native aarch64 target");
     }
 }

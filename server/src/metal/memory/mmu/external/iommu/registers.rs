@@ -12,16 +12,29 @@ const BUSY: u64 = 1 << 4;
 const PPN: u64 = ((1 << 44) - 1) << 10;
 
 /// Device and coherent-memory ordering supplied by the native Hart.
-pub struct DeviceOrder(pub(super) fn());
+pub struct DeviceOrder {
+    _private: (),
+}
 
 impl DeviceOrder {
     #[cfg(all(limen_target, target_arch = "riscv64"))]
     pub fn native() -> Self {
-        Self(|| unsafe { core::arch::asm!("fence iorw, iorw", options(nostack)) })
+        Self { _private: () }
+    }
+
+    /// Only synthetic Host fixtures may omit the native hardware ordering.
+    #[cfg(test)]
+    pub(super) fn simulated() -> Self {
+        Self { _private: () }
     }
 
     pub(super) fn fence(&self) {
-        (self.0)();
+        #[cfg(all(limen_target, target_arch = "riscv64"))]
+        unsafe {
+            core::arch::asm!("fence iorw, iorw", options(nostack))
+        };
+        #[cfg(not(any(test, all(limen_target, target_arch = "riscv64"))))]
+        unreachable!("RISC-V IOMMU ordering requires a native riscv64 target");
     }
 }
 
