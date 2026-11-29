@@ -12,8 +12,13 @@ use super::minor::Launch;
 /// Original resident storage addressed by the native local register.
 pub(in crate::metal::processor::executor) struct Storage {
     pub(in crate::metal::processor::executor) executor: Executor,
-    pub(super) launch: OnceCell<Launch>,
+    launch: OnceCell<Launch>,
 }
+
+// Only the entering processor initializes this record, before publishing GS.
+// Later access is through its verified ordinary local storage. Other CPUs
+// may retain the static material address but never read or write Launch.
+unsafe impl Sync for Storage {}
 
 impl Storage {
     pub(in crate::metal::processor::executor) const fn new() -> Self {
@@ -21,6 +26,10 @@ impl Storage {
             executor: Executor::new(),
             launch: OnceCell::new(),
         }
+    }
+
+    pub(super) fn launch(&self) -> Option<Launch> {
+        self.launch.get().copied()
     }
 }
 

@@ -89,7 +89,7 @@ pub(in crate::metal::processor::executor) unsafe fn wake_minor(
     let prepared = controller.prepare(processor, page).map_err(failure)?;
     let controls = unsafe { Controls::current() };
     let storage = local::ordinary_storage().ok_or(StartError::Rejected(-2))?;
-    let original = storage.launch.get().ok_or(StartError::Rejected(-2))?;
+    let original = storage.launch().ok_or(StartError::Rejected(-2))?;
     let (gdt, cs) = (original.gdt, original.code);
     let low = |v: usize| u32::try_from(v).map_err(|_| StartError::Rejected(-2));
     // The reset stub uses a 32-bit far pointer and four-level identity mappings.
