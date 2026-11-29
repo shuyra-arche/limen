@@ -1,16 +1,17 @@
 //! Admission of the base FP/SIMD execution save shape.
 
 use crate::metal::processor::description::aarch64::{
-    isa::{Aarch64Isa, Floating},
+    isa::{Aarch64Extension, Aarch64Isa},
     status::FloatingControl,
 };
 
 /// Select the actual save shape only when both capability and access agree.
 /// Raw descriptions cannot themselves establish the live execution profile.
 fn base_simd(isa: Aarch64Isa, access: FloatingControl) -> bool {
-    let floating = isa.floating();
-    matches!(floating, Some(Floating::Base | Floating::Half))
-        && floating == isa.simd()
+    isa.has(Aarch64Extension::Float)
+        && isa.has(Aarch64Extension::AdvSimd)
+        && isa.has(Aarch64Extension::HalfPrecision)
+            == isa.has(Aarch64Extension::SimdHalfPrecision)
         && matches!(access.floating(), 1 | 3)
         && access.scalable() == 0
         && access.streaming() == 0

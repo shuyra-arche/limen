@@ -1,31 +1,6 @@
 //! Architectural capabilities described by ID_AA64PFR0_EL1.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Floating {
-    Absent,
-    Base,
-    Half,
-}
-
-impl Floating {
-    const fn decode(bits: u64) -> Option<Self> {
-        match bits & 0xf {
-            0 => Some(Self::Base),
-            1 => Some(Self::Half),
-            15 => Some(Self::Absent),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum GicInterface {
-    Absent,
-    Version3Or4,
-    Version41,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Aarch64Extension {
     Float,
     HalfPrecision,
@@ -49,48 +24,38 @@ impl Aarch64Isa {
         self.0
     }
 
-    /// The two fields are independent facts. Execution checks whether their
-    /// combination permits its actual save shape.
-    pub const fn floating(self) -> Option<Floating> {
-        Floating::decode(self.0 >> 16)
-    }
-
-    pub const fn simd(self) -> Option<Floating> {
-        Floating::decode(self.0 >> 20)
-    }
-
-    pub const fn gic_interface(self) -> Option<GicInterface> {
-        match (self.0 >> 24) & 0xf {
-            0 => Some(GicInterface::Absent),
-            1 => Some(GicInterface::Version3Or4),
-            3 => Some(GicInterface::Version41),
-            _ => None,
-        }
-    }
-
-    pub const fn scalable_vector(self) -> Option<bool> {
-        match (self.0 >> 32) & 0xf {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }
-    }
-
-    /// Positive capability facts only. Reserved encodings are not support;
-    /// the individual field queries preserve the distinction from absence.
-    pub const fn has(self, extension: Aarch64Extension) -> bool {
+    /// Whether the supplied architectural encoding declares the extension.
+    /// None means the field has an unrecognized encoding, not absence.
+    pub const fn supports(self, extension: Aarch64Extension) -> Option<bool> {
         match extension {
-            Aarch64Extension::Float => {
-                matches!(self.floating(), Some(Floating::Base | Floating::Half))
-            }
-            Aarch64Extension::HalfPrecision => matches!(self.floating(), Some(Floating::Half)),
-            Aarch64Extension::AdvSimd => matches!(self.simd(), Some(Floating::Base | Floating::Half)),
-            Aarch64Extension::SimdHalfPrecision => matches!(self.simd(), Some(Floating::Half)),
-            Aarch64Extension::ScalableVector => matches!(self.scalable_vector(), Some(true)),
-            Aarch64Extension::GicSystemRegisters => matches!(
-                self.gic_interface(),
-                Some(GicInterface::Version3Or4 | GicInterface::Version41)
-            ),
+            Aarch64Extension::Float => floating_support(self.0 >> 16, false),
+            Aarch64Extension::HalfPrecision => floating_support(self.0 >> 16, true),
+            Aarch64Extension::AdvSimd => floating_support(self.0 >> 20, false),
+            Aarch64Extension::SimdHalfPrecision => floating_support(self.0 >> 20, true),
+            Aarch64Extension::ScalableVector => match (self.0 >> 32) & 0xf {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            },
+            Aarch64Extension::GicSystemRegisters => match (self.0 >> 24) & 0xf {
+                0 => Some(false),
+                1 | 3 => Some(true),
+                _ => None,
+            },
         }
+    }
+
+    /// Unknown encodings cannot establish positive capability facts.
+    pub const fn has(self, extension: Aarch64Extension) -> bool {
+        matches!(self.supports(extension), Some(true))
+    }
+}
+
+const fn floating_support(bits: u64, half: bool) -> Option<bool> {
+    match bits & 0xf {
+        0 => Some(!half),
+        1 => Some(true),
+        15 => Some(false),
+        _ => None,
     }
 }

@@ -35,7 +35,7 @@ fn x86_machine_status_preserves_privilege_masks_and_paging() {
 #[test]
 fn arm_capability_fields_are_distinct_from_access_controls() {
     use kernel::metal::processor::description::aarch64::{
-        isa::{Aarch64Extension, Aarch64Isa, Floating, GicInterface},
+        isa::{Aarch64Extension, Aarch64Isa},
         status::FloatingControl,
     };
 
@@ -43,15 +43,20 @@ fn arm_capability_fields_are_distinct_from_access_controls() {
         for simd in 0..16 {
             let raw = (fp << 16) | (simd << 20) | (0xf << 24);
             let isa = Aarch64Isa::from_pfr0(raw);
-            let decode = |value| match value {
-                0 => Some(Floating::Base),
-                1 => Some(Floating::Half),
-                15 => Some(Floating::Absent),
+            let decode = |value, half| match value {
+                0 => Some(!half),
+                1 => Some(true),
+                15 => Some(false),
                 _ => None,
             };
             assert_eq!(isa.pfr0(), raw);
-            assert_eq!(isa.floating(), decode(fp));
-            assert_eq!(isa.simd(), decode(simd));
+            assert_eq!(isa.supports(Aarch64Extension::Float), decode(fp, false));
+            assert_eq!(isa.supports(Aarch64Extension::HalfPrecision), decode(fp, true));
+            assert_eq!(isa.supports(Aarch64Extension::AdvSimd), decode(simd, false));
+            assert_eq!(
+                isa.supports(Aarch64Extension::SimdHalfPrecision),
+                decode(simd, true)
+            );
             assert_eq!(isa.has(Aarch64Extension::Float), matches!(fp, 0 | 1));
             assert_eq!(isa.has(Aarch64Extension::HalfPrecision), fp == 1);
             assert_eq!(isa.has(Aarch64Extension::AdvSimd), matches!(simd, 0 | 1));
@@ -61,11 +66,10 @@ fn arm_capability_fields_are_distinct_from_access_controls() {
     for field in 0..16 {
         let isa = Aarch64Isa::from_pfr0((field << 24) | (field << 32));
         assert_eq!(
-            isa.gic_interface(),
+            isa.supports(Aarch64Extension::GicSystemRegisters),
             match field {
-                0 => Some(GicInterface::Absent),
-                1 => Some(GicInterface::Version3Or4),
-                3 => Some(GicInterface::Version41),
+                0 => Some(false),
+                1 | 3 => Some(true),
                 _ => None,
             }
         );
@@ -74,7 +78,7 @@ fn arm_capability_fields_are_distinct_from_access_controls() {
             matches!(field, 1 | 3)
         );
         assert_eq!(
-            isa.scalable_vector(),
+            isa.supports(Aarch64Extension::ScalableVector),
             match field {
                 0 => Some(false),
                 1 => Some(true),
