@@ -1,6 +1,6 @@
 //! Local root installation and native translation maintenance.
 
-use super::{context::Controls, format::Format};
+use super::{context::Controls, description::X86Mmu, format::Format};
 use crate::metal::memory::mmu::treaty::{LocalContext, SwitchError};
 use crate::metal::processor::{
     description::x86_64::isa::{Cpuid, X86Extension, X86Isa},
@@ -48,11 +48,10 @@ impl Controls {
         if self.pat.is_none() || __cpuid(0x8000_0000).eax < 0x8000_0008 {
             return None;
         }
-        self.format(
-            __cpuid(0x8000_0008).eax as u8,
-            X86Isa::describe(Cpuid::Extended(__cpuid(0x8000_0001).edx))
-                .has(X86Extension::GigabytePages),
-        )
+        self.format(X86Mmu::describe(
+            __cpuid(0x8000_0008).eax,
+            __cpuid(0x8000_0001).edx,
+        ))
     }
 }
 

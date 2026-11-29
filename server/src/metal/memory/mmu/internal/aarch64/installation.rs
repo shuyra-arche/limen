@@ -2,6 +2,7 @@
 
 use super::{
     context::Controls,
+    description::Aarch64Mmu,
     format::{Format, Root},
 };
 use crate::metal::memory::mmu::treaty::{LocalContext, SwitchError};
@@ -42,7 +43,7 @@ impl Controls {
         unsafe {
             asm!("mrs {}, ID_AA64MMFR0_EL1", out(reg) features, options(nostack, nomem, preserves_flags));
         }
-        self.format(root, features)
+        self.format(root, Aarch64Mmu::describe(features))
     }
 }
 

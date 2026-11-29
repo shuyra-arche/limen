@@ -56,7 +56,9 @@ fn format(boot: &Boot<'_>) -> TableFormat {
 #[cfg(target_arch = "aarch64")]
 fn format(_: &Boot<'_>) -> TableFormat {
     use core::arch::asm;
-    use kernel::metal::memory::mmu::internal::aarch64::{context::Controls, format::Root};
+    use kernel::metal::memory::mmu::internal::aarch64::{
+        context::Controls, description::Aarch64Mmu, format::Root,
+    };
     let original = unsafe { Controls::current() };
     // Qualify the prospective 4 KiB upper root against this PE's actual
     // capabilities without switching the firmware's retained lower root.
@@ -70,7 +72,7 @@ fn format(_: &Boot<'_>) -> TableFormat {
     };
     TableFormat::Aarch64(
         candidate
-            .format(Root::Upper, features)
+            .format(Root::Upper, Aarch64Mmu::describe(features))
             .expect("supported EL1 table format"),
     )
 }

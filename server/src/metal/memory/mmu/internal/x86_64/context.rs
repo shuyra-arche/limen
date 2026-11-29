@@ -1,6 +1,6 @@
 //! Copyable local CPU translation controls.
 
-use super::format::Format;
+use super::{description::X86Mmu, format::Format};
 
 /// The raw privileged registers inherited by a new logical processor.
 /// This snapshot describes controls without granting installation authority.
@@ -22,7 +22,8 @@ impl Controls {
 
     /// Test the active non-global, write-protected, NX-enabled profile.
     /// Platform-specific physical address modifiers must already be excluded.
-    pub fn format(self, physical_bits: u8, gigabyte: bool) -> Option<Format> {
+    pub fn format(self, description: X86Mmu) -> Option<Format> {
+        let physical_bits = description.physical_bits();
         const WP_PG: usize = (1 << 16) | (1 << 31);
         const PAE: usize = 1 << 5;
         const PGE: usize = 1 << 7;
@@ -39,7 +40,7 @@ impl Controls {
             && (self.cr3 as u64) < (1u64 << physical_bits))
             .then_some(Format {
                 physical_bits,
-                gigabyte,
+                gigabyte: description.gigabyte_pages(),
                 pat: self.pat?,
             })
     }
