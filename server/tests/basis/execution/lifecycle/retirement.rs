@@ -5,7 +5,7 @@ use core::{
     mem::{align_of, size_of},
 };
 
-use kernel::{
+use limen_server::{
     basis::pend::{Handle, Initial as InitialPend, PendSpace, Revoker},
     entry::boot::Boot,
     metal::{
@@ -122,7 +122,7 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
     };
     #[cfg(target_os = "uefi")]
     let (scope, evidence) = {
-        use kernel::entry::boot::{Condition, Retirement};
+        use limen_server::entry::boot::{Condition, Retirement};
 
         let scope = WINDOW.inspect(boot);
         let mut evidence = Retirement::new(scope);

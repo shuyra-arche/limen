@@ -2,7 +2,7 @@
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 
-use kernel::{
+use limen_server::{
     basis::nest::{MappingStorage, Nest, Progress, SpanStorage},
     entry::boot::{Boot, Retirement},
     metal::{
@@ -129,7 +129,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(value, WITNESS.0[0]);
 
     // Retain the actual live leaf slot, not a second private byte borrow.
-    use kernel::metal::memory::mmu::treaty::{SwitchError, TranslationPhase};
+    use limen_server::metal::memory::mmu::treaty::{SwitchError, TranslationPhase};
     let address = InternalAddress::new(UPPER + PAGE);
     let target = PhysicalAddress::new(witness);
     let mut edit = active
@@ -150,7 +150,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             LeafAccess::ReadOnly,
             Fast
         ),
-        Err(kernel::metal::memory::mmu::treaty::TableError::Occupied)
+        Err(limen_server::metal::memory::mmu::treaty::TableError::Occupied)
     ));
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
     unsafe { active.install_translation(&mut edit, Fast) }.unwrap();
@@ -270,7 +270,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
                     .leaf(
                         physical,
                         0,
-                        kernel::metal::memory::mmu::treaty::Privilege::Kernel,
+                        limen_server::metal::memory::mmu::treaty::Privilege::Kernel,
                         LeafAccess::ReadOnly,
                         Memory::Normal,
                     )
@@ -317,7 +317,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     drop(owner);
     assert_eq!(control.current().unwrap().root(), None);
     tree.settle();
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS owned upper tables=7 active=1 access=1 original=1 retire=1 refund=4 prune=3\n",
     );
 }

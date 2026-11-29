@@ -2,7 +2,7 @@
 
 use core::{mem::MaybeUninit, ptr};
 
-use kernel::{
+use limen_server::{
     basis::{
         cell::CellSlot,
         pend::{self, Initial, PendSpace, Revoker},

@@ -1,5 +1,5 @@
 //! An EDU function on the virt PCI host with an identity requester map.
-use kernel::metal::{
+use limen_server::metal::{
     memory::access::treaty::device::DeviceWindow,
     platform::description::treaty::devicetree::DeviceTree,
 };

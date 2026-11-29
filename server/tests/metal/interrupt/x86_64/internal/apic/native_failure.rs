@@ -1,14 +1,14 @@
 use core::sync::atomic::{AtomicUsize, Ordering};
-use kernel::metal::interrupt::x86_64::internal::apic;
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
-use kernel::metal::processor::treaty::{Minor, StartError, Startup};
-use kernel::metal::{
+use limen_server::metal::interrupt::x86_64::internal::apic;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::processor::treaty::{Minor, StartError, Startup};
+use limen_server::metal::{
     processor::treaty::{LocalStorage, Stack},
     sync::treaty::Supply,
 };
 use limen_treaty::model::PhysicalAddress;
 
-use kernel::entry::boot::Boot;
+use limen_server::entry::boot::Boot;
 use uefi_fixture::{self as fixture, q35::delay};
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();

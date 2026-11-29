@@ -19,12 +19,12 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
-use kernel::metal::{
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::{
     processor::treaty::{LocalStorage, Minor, Stack, StartError, Startup},
     sync::treaty::Supply,
 };
-use kernel::{
+use limen_server::{
     basis::{
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
         room::{Occupancy, Participants},
@@ -51,8 +51,8 @@ use riscv64 as registers;
 
 static mut STACKS: Stacks = Stacks::new();
 static mut PARTICIPANTS: Participants<2> = Participants::new();
-static mut DISPATCHERS: kernel::metal::processor::treaty::Dispatchers<Occupancy, 2> =
-    kernel::metal::processor::treaty::Dispatchers::new();
+static mut DISPATCHERS: limen_server::metal::processor::treaty::Dispatchers<Occupancy, 2> =
+    limen_server::metal::processor::treaty::Dispatchers::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
 static mut MAJOR_RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();

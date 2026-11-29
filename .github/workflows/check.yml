@@ -101,10 +101,14 @@ jobs:
               ([.packages[] | select(.name == "limen-server")] | length == 1)
               and (.packages | all(.name != "kernel"))
               and (.packages[] | select(.name == "limen-server") | . as $server
-                | any(.targets[]; .kind == ["lib"] and .name == "kernel")
-                and any(.targets[]; .kind == ["test"] and .name == "contracts"
-                  and (.src_path == (($server.manifest_path | sub("/Cargo.toml$"; "")) + "/tests/contracts.rs")))
-                and all(.targets[]; .kind != ["bench"]))'
+                | any(.targets[]; .kind == ["lib"] and .name == "limen_server")
+                and any(.targets[]; .kind == ["test"] and .name == "metal"
+                  and (.src_path == (($server.manifest_path | sub("/Cargo.toml$"; "")) + "/tests/metal/main.rs")))
+                and all(.targets[]; if .kind == ["test"] then
+                    (.src_path | startswith(($server.manifest_path | sub("/Cargo.toml$"; "")) + "/tests/"))
+                  elif .kind == ["bench"] then
+                    (.src_path | startswith(($server.manifest_path | sub("/Cargo.toml$"; "")) + "/benches/"))
+                  else true end))'
           # A new test is discovered inside an existing execution package.
           # A new package is an explicit change to the compilation boundary.
           cargo metadata --locked --no-deps --format-version 1 \

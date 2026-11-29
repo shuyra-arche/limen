@@ -1,5 +1,5 @@
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
-use kernel::{
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::{
     entry::boot::Boot,
     metal::{
         memory::allocator::treaty::{

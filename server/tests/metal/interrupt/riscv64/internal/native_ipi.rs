@@ -1,11 +1,11 @@
-use kernel::metal::{
+use limen_server::metal::{
     processor::treaty::{LocalStorage, Stack},
     sync::treaty::Supply,
 };
 
-use kernel::entry::hook::Binding;
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
-use kernel::metal::processor::treaty::{
+use limen_server::entry::hook::Binding;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::processor::treaty::{
     InstallError, Interrupt, Minor, RuntimeTrap, Sources, Startup,
 };
 
@@ -18,7 +18,7 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use kernel::{
+use limen_server::{
     entry::boot::Boot,
     metal::{
         chrono::riscv64::{counter::Counter, description::RiscvTimebase},

@@ -1,6 +1,8 @@
 # Limen
 
-Limen is the Shuyra kernel. A trusted platform image links the Rust `kernel` library (Cargo Package `limen-server`) and supplies the firmware inputs and board resources. Limen takes over
+Limen is the Shuyra kernel. A trusted platform image links the `limen_server`
+library (Cargo Package `limen-server`) and supplies the firmware inputs and
+board resources. Limen takes over
 the boot CPU, validates those inputs, and calls the image with a `Boot` value.
 The boot CPU is the *major*. The image can then start a *minor* on its own stack.
 

@@ -5,7 +5,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use kernel::entry::boot::Boot;
+use limen_server::entry::boot::Boot;
 use limen_treaty::model::PhysicalRange;
 use uefi::{
     Status,
@@ -108,7 +108,7 @@ fn assert_writable_identity(page: u64) {
 
 #[cfg(target_arch = "x86_64")]
 fn assert_writable_identity(page: u64) {
-    use kernel::metal::memory::mmu::internal::x86_64::context::Controls;
+    use limen_server::metal::memory::mmu::internal::x86_64::context::Controls;
 
     const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
     const PRESENT_AND_WRITABLE: u64 = 0b11;

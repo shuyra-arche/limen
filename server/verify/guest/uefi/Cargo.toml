@@ -11,6 +11,6 @@ test = false
 doctest = false
 
 [dependencies]
-kernel.workspace = true
+limen-server.workspace = true
 limen-treaty.workspace = true
 uefi.workspace = true

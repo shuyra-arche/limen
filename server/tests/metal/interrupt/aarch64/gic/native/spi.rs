@@ -2,7 +2,7 @@
 
 use super::{clear_transmit, route_consumer, transmit, wait_for_claim};
 use core::arch::asm;
-use kernel::metal::{
+use limen_server::metal::{
     interrupt::{
         aarch64::gic::{
             GicV3,

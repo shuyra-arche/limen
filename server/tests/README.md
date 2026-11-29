@@ -3,9 +3,12 @@
 The workspace defaults to the native Host target. Ordinary contracts use Rust's
 native harness. Owner-local assertions live under `tests/entry`, `tests/basis`
 and `tests/metal`. Private unit tests are declared by the production owner;
-public Host contracts are discovered automatically through the standard
-`server/tests/contracts.rs` integration root of `limen-server`. The Rust
-library crate name remains `kernel`; its Cargo Package name is `limen-server`.
+public Metal Host contracts are discovered automatically through the standard
+`server/tests/metal/main.rs` integration root of `limen-server`. The Rust
+library crate uses the default Cargo-derived name `limen_server`. Other Host
+integration suites may have their own native roots when required. No artificial
+Host Bench root is needed: the existing measurements use verification images,
+and ordinary Cargo test and bench discovery remains enabled.
 
 Run from the repository root to select the pinned toolchain.
 
@@ -17,8 +20,8 @@ cargo test --locked --manifest-path server/verify/Cargo.toml --target x86_64-unk
 Use Cargo's module-path filters for Host contracts:
 
 ```sh
-cargo test --locked -p limen-server --test contracts -- metal::firmware::acpi
-cargo test --locked -p limen-server --test contracts -- metal::firmware::devicetree
+cargo test --locked -p limen-server --test metal -- platform::description::acpi
+cargo test --locked -p limen-server --test metal -- platform::description::devicetree
 ```
 
 The Identity compiler fixture and independent Module ELF Host package retain

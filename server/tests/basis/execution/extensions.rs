@@ -5,7 +5,7 @@ use core::{
     mem::MaybeUninit,
 };
 
-use kernel::{
+use limen_server::{
     basis::{
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
         room::{Occupancy, Participants},

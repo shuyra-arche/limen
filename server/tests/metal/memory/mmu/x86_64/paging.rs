@@ -1,8 +1,8 @@
 #[path = "../internal/pages.rs"]
 mod pages;
 use core::{arch::asm, ptr};
-use kernel::metal::memory::access::treaty::device::DeviceMapping;
-use kernel::metal::memory::mmu::{
+use limen_server::metal::memory::access::treaty::device::DeviceMapping;
+use limen_server::metal::memory::mmu::{
     internal::x86_64::{context::Controls, installation::admit_root},
     treaty::{LeafAccess, Memory, Privilege, SwitchError},
 };
@@ -128,18 +128,18 @@ fn roundtrip(processor: usize, apic: PhysicalRange, version: u32) {
         });
     }
     assert_eq!(unsafe { Controls::current() }, original);
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS internal paging switched=1 alias=1 restored=1\n",
     );
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS local-context original=1 installed=1 restored=1\n",
     );
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS device mapping fixed=1 dynamic=1 split=1 restored=1\n",
     );
 }
 
-pub fn check(boot: kernel::entry::boot::Boot<'_>) {
+pub fn check(boot: limen_server::entry::boot::Boot<'_>) {
     uefi_fixture::check_handoff(&boot, None);
     let (apic, version) = {
         let mut fixed = uefi_fixture::q35::local_window(&boot);

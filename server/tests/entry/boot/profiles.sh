@@ -45,14 +45,14 @@ rustc --edition 2024 -D warnings \
     --extern verification_build="$scratch/libverification_build.rlib" \
     "$root/server/verify/build/image.rs" -o "$scratch/guest"
 guest() {
-    env -u DEP_SHUYRA_KERNEL_IMAGE_FORMAT -u DEP_SHUYRA_KERNEL_HANDOFF \
-        -u DEP_SHUYRA_KERNEL_LINKER_SCRIPT "$@" "$scratch/guest"
+    env -u DEP_LIMEN_SERVER_IMAGE_FORMAT -u DEP_LIMEN_SERVER_HANDOFF \
+        -u DEP_LIMEN_SERVER_LINKER_SCRIPT "$@" "$scratch/guest"
 }
 link_args() {
     awk '/^cargo::rustc-link-arg=/'
 }
-elf_args=$(guest DEP_SHUYRA_KERNEL_IMAGE_FORMAT=elf DEP_SHUYRA_KERNEL_HANDOFF=sbi \
-    DEP_SHUYRA_KERNEL_LINKER_SCRIPT="$root/server/$linker" | link_args)
+elf_args=$(guest DEP_LIMEN_SERVER_IMAGE_FORMAT=elf DEP_LIMEN_SERVER_HANDOFF=sbi \
+    DEP_LIMEN_SERVER_LINKER_SCRIPT="$root/server/$linker" | link_args)
 expected=$(printf '%s\n' 'cargo::rustc-link-arg=--undefined=LIMEN_TEST_PLATFORM' \
     'cargo::rustc-link-arg=--defsym=KERNEL_LOAD_ADDRESS=0x80200000' \
     'cargo::rustc-link-arg=--defsym=DTB_WINDOW_START=0x80200000' \
@@ -64,7 +64,7 @@ expected=$(printf '%s\n' 'cargo::rustc-link-arg=--undefined=LIMEN_TEST_PLATFORM'
     'cargo::rustc-link-arg=--undefined=__real_limen_switch_context')
 [[ $elf_args == "$expected" ]]
 [[ -f "$root/server/verify/image/elf/linker.ld" ]]
-[[ $(guest DEP_SHUYRA_KERNEL_IMAGE_FORMAT=pecoff DEP_SHUYRA_KERNEL_HANDOFF=uefi | link_args) == \
+[[ $(guest DEP_LIMEN_SERVER_IMAGE_FORMAT=pecoff DEP_LIMEN_SERVER_HANDOFF=uefi | link_args) == \
     'cargo::rustc-link-arg=/include:LIMEN_TEST_PLATFORM' ]]
 reject() {
     if guest "$@" >"$scratch/rejected" 2>&1; then
@@ -73,9 +73,9 @@ reject() {
     fi
 }
 reject
-reject DEP_SHUYRA_KERNEL_IMAGE_FORMAT=elf DEP_SHUYRA_KERNEL_HANDOFF=sbi
-reject DEP_SHUYRA_KERNEL_IMAGE_FORMAT=elf DEP_SHUYRA_KERNEL_HANDOFF=uefi
-reject DEP_SHUYRA_KERNEL_IMAGE_FORMAT=pecoff DEP_SHUYRA_KERNEL_HANDOFF=sbi
-reject DEP_SHUYRA_KERNEL_IMAGE_FORMAT=pecoff DEP_SHUYRA_KERNEL_HANDOFF=uefi \
-    DEP_SHUYRA_KERNEL_LINKER_SCRIPT="$root/server/$linker"
+reject DEP_LIMEN_SERVER_IMAGE_FORMAT=elf DEP_LIMEN_SERVER_HANDOFF=sbi
+reject DEP_LIMEN_SERVER_IMAGE_FORMAT=elf DEP_LIMEN_SERVER_HANDOFF=uefi
+reject DEP_LIMEN_SERVER_IMAGE_FORMAT=pecoff DEP_LIMEN_SERVER_HANDOFF=sbi
+reject DEP_LIMEN_SERVER_IMAGE_FORMAT=pecoff DEP_LIMEN_SERVER_HANDOFF=uefi \
+    DEP_LIMEN_SERVER_LINKER_SCRIPT="$root/server/$linker"
 echo 'build profile contracts passed'

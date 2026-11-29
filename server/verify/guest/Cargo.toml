@@ -13,7 +13,7 @@ test = false
 doctest = false
 
 [dependencies]
-kernel.workspace = true
+limen-server.workspace = true
 
 [target.'cfg(target_os = "uefi")'.dependencies]
 uefi-fixture.workspace = true

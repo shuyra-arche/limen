@@ -16,15 +16,15 @@ pub fn configure() {
     );
     // The direct Kernel dependency publishes the selected native image contract.
     // Each final image package consumes that contract in its own build script.
-    let image = env::var("DEP_SHUYRA_KERNEL_IMAGE_FORMAT")
+    let image = env::var("DEP_LIMEN_SERVER_IMAGE_FORMAT")
         .expect("Kernel provider must export its image format");
     let handoff =
-        env::var("DEP_SHUYRA_KERNEL_HANDOFF").expect("Kernel provider must export its handoff");
+        env::var("DEP_LIMEN_SERVER_HANDOFF").expect("Kernel provider must export its handoff");
     match (image.as_str(), handoff.as_str()) {
         ("elf", "sbi") => elf(verify),
         ("pecoff", "uefi") => {
             assert!(
-                env::var_os("DEP_SHUYRA_KERNEL_LINKER_SCRIPT").is_none(),
+                env::var_os("DEP_LIMEN_SERVER_LINKER_SCRIPT").is_none(),
                 "PE/COFF does not use the ELF linker script"
             );
             println!("cargo::rustc-link-arg=/include:LIMEN_TEST_PLATFORM");
@@ -35,7 +35,7 @@ pub fn configure() {
 
 fn elf(verify: &Path) {
     println!("cargo::rustc-link-arg=--undefined=LIMEN_TEST_PLATFORM");
-    let script = env::var("DEP_SHUYRA_KERNEL_LINKER_SCRIPT")
+    let script = env::var("DEP_LIMEN_SERVER_LINKER_SCRIPT")
         .expect("Kernel provider must export its linker script");
     println!("cargo::rustc-link-arg=--defsym=KERNEL_LOAD_ADDRESS=0x80200000");
     println!("cargo::rustc-link-arg=--defsym=DTB_WINDOW_START=0x80200000");

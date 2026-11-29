@@ -1,7 +1,7 @@
-use kernel::entry::boot;
+use limen_server::entry::boot;
 use uefi_fixture as fixture;
 
-use kernel::metal::{
+use limen_server::metal::{
     chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
     interrupt::aarch64::gic::GicV3,
     processor::treaty::ProcessorId,

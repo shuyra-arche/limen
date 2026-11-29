@@ -1,4 +1,4 @@
-use kernel::entry::boot;
+use limen_server::entry::boot;
 use uefi_fixture as fixture;
 
 #[path = "../../../../../../../../verify/guest/pci/q35.rs"]

@@ -1,10 +1,10 @@
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 #[path = "../../../external/binding.rs"]
 mod binding;
 
 use core::arch::asm;
-use kernel::metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
-use kernel::{
+use limen_server::metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
+use limen_server::{
     entry::boot::Boot,
     metal::memory::{
         access::treaty::device::DeviceWindow,
@@ -92,7 +92,7 @@ pub fn check(boot: Boot<'_>) {
     }
     let range = range.expect("a platform IOMMU");
     // The VM has two quiesced EDU functions, no PCI ATS, and Bare SATP.
-    let hertz = kernel::metal::chrono::riscv64::description::RiscvTimebase::describe(&tree)
+    let hertz = limen_server::metal::chrono::riscv64::description::RiscvTimebase::describe(&tree)
         .unwrap()
         .unwrap()
         .hertz();

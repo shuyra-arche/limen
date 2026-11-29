@@ -21,7 +21,7 @@ edition = "2024"
 [workspace.dependencies]
 verification-build = { path = "build" }
 guest = { package = "guest-support", path = "guest" }
-kernel = { package = "limen-server", path = ".." }
+limen-server = { path = ".." }
 limen-treaty = { path = "../../treaty" }
 uefi = "=0.41.0"
 uefi-fixture = { path = "guest/uefi" }

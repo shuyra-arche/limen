@@ -2,7 +2,7 @@
 
 use core::mem::MaybeUninit;
 
-use kernel::{
+use limen_server::{
     basis::{
         cell::{
             self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
@@ -301,7 +301,7 @@ pub(super) unsafe fn check(
         (&mut *(&raw mut DATA_CELL))
             .write(CellSlot::for_cells(&mut *(&raw mut DATA_ACCESSES)).unwrap())
     };
-    kernel::metal::platform::boot::treaty::write("BEGIN ordinary cell publication\n");
+    limen_server::metal::platform::boot::treaty::write("BEGIN ordinary cell publication\n");
     let (cell, allocation) = unsafe {
         publish_data(
             allowance,
@@ -313,7 +313,7 @@ pub(super) unsafe fn check(
             &DATA_CONSTRUCTION,
         )
     };
-    kernel::metal::platform::boot::treaty::write("PASS ordinary cell publication\n");
+    limen_server::metal::platform::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
     let virtual_range = range(address, address + 2 * LENGTH);
     let span = owner.reserve_span(virtual_range).unwrap();
@@ -414,7 +414,7 @@ pub(super) unsafe fn check(
         Err(nest::Error::Scope)
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
-    kernel::metal::platform::boot::treaty::write("BEGIN ordinary table supply\n");
+    limen_server::metal::platform::boot::treaty::write("BEGIN ordinary table supply\n");
     unsafe { owner.supply_paths(span, extent, roots, Fast) }.unwrap();
     for address in [virtual_address, last_address] {
         assert_eq!(
@@ -434,7 +434,7 @@ pub(super) unsafe fn check(
         assert_eq!(child.descriptor(id, 0, Fast), Err(TableError::State));
     }
     unsafe { owner.advance_supply(Fast) }.unwrap();
-    kernel::metal::platform::boot::treaty::write("PASS ordinary table supply\n");
+    limen_server::metal::platform::boot::treaty::write("PASS ordinary table supply\n");
     assert_eq!(owner.missing_table(span, virtual_address, Fast), Ok(None));
     assert_eq!(owner.missing_table(span, last_address, Fast), Ok(None));
     assert_eq!(
@@ -796,7 +796,7 @@ pub(super) unsafe fn check(
     unsafe { flat_conversion::check(owner, allowance, physical, mapped, address, &load, &store) };
     unsafe { flat_recoverable::check(owner, allowance, physical, mapped, address, &load, &store) };
     assert_eq!(allowance.balance(), Ok(balance));
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1 protect=1 protect-cancel=1 expand=1 expand-cancel=1 cell-close=1\n",
     );
 }
@@ -1084,7 +1084,7 @@ unsafe fn check_cell_closure(
 
     // A maintenance round keeps this Holding and original physical
     // source, but retires both its accepted and unaccepted uses.
-    kernel::metal::platform::boot::treaty::write("BEGIN cell maintenance\n");
+    limen_server::metal::platform::boot::treaty::write("BEGIN cell maintenance\n");
     let (mapping, read, write) = unsafe {
         check_maintenance(
             owner,
@@ -1230,7 +1230,7 @@ unsafe fn check_cell_closure(
     receipt.acknowledge().unwrap();
     left_delete.acknowledge(left_closed, Fast).unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS closed-cell prepared=1 discovery=1 exact-handoff=1 two-access=1 stale=1 refund=1 flat=1 transfer=1 held-at=1 maintenance=1 holding-replay=1\n",
     );
 }
@@ -1438,7 +1438,7 @@ unsafe fn check_maintenance(
     assert_eq!(load(address.get() + 8), 0x1234);
     assert_eq!(load(address.get() + 16), 0x5678);
     assert_eq!(load(last), 0xabcd);
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS cell-maintenance drain=1 sync=1 reopen=1 retained-holding=1 stale-round=1 zero=1 bounded=1 after=1 copy=1 staging=1 takeover=1 receipts=1 delete=1\n",
     );
     (next, read, next_write)
@@ -1471,7 +1471,7 @@ unsafe fn check_copy_and_zero(
     let staging_delete = *staging_delete;
     assert_eq!(physical.length(), ByteLength::new(4096));
     let balance = allowance.balance().unwrap();
-    kernel::metal::platform::boot::treaty::write("BEGIN maintenance staging publication\n");
+    limen_server::metal::platform::boot::treaty::write("BEGIN maintenance staging publication\n");
     let slot: &'static CellSlot = unsafe {
         (&mut *(&raw mut STAGING_CELL))
             .write(CellSlot::for_cells(&mut *(&raw mut STAGING_ACCESSES)).unwrap())
@@ -1567,7 +1567,7 @@ unsafe fn check_copy_and_zero(
         authority: &STAGING_CONSTRUCTION,
         range: ByteRange::new(ByteOffset::new(32), ByteOffset::new(40)).unwrap(),
     };
-    kernel::metal::platform::boot::treaty::write("PASS maintenance staging publication\n");
+    limen_server::metal::platform::boot::treaty::write("PASS maintenance staging publication\n");
     let copy = &MAINTENANCE_COPY;
     assert_eq!(
         flat.prepare_copy(source, flat, source, copy, Fast),
@@ -2062,7 +2062,7 @@ unsafe fn check_flat_reuse(
     assert_eq!(returned.physical, physical);
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS flat-generation reuse=1 stale-binding=1 stale-holding=1 stale-permit=1 close-receipt=1 transfer-out=1 refund=1\n",
     );
 }
@@ -2290,7 +2290,7 @@ unsafe fn check_expansion_retirement(
         earlier = Some(result);
     }
     assert!(retired.is_none());
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS mapping-retirement exact-revisions=1 old-accesses=2 reuse=1 acknowledge=1\n",
     );
     mapping
@@ -2397,7 +2397,7 @@ pub(super) unsafe fn check_pruning(
         original.occupied().get() - balance.occupied().get(),
         pruned as u64 * PAGE
     );
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS online-pruning break=1 sync=1 original-return=1 cascade=1 live-root=1\n",
     );
 }

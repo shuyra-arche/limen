@@ -5,7 +5,7 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, AtomicPtr, Ordering},
 };
-use kernel::{
+use limen_server::{
     entry::hook::Binding,
     metal::{
         interrupt::{

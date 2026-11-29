@@ -2,7 +2,7 @@
 
 use core::mem::MaybeUninit;
 
-use kernel::{
+use limen_server::{
     basis::{
         cell::{
             self, AccessDiscovery, AccessPreparation, AccessStorage, CellConstruction, CellSlot,

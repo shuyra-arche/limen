@@ -1,12 +1,12 @@
 //! QEMU virt hands the guest an identity-mapped physical GIC with a single
 //! security state. Keep the PE IRQ/FIQ masks closed and poll its real IAR.
 
-use kernel::metal::interrupt::treaty::{AbsoluteTimer, ClaimId, Completion, HardwareClaim};
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
-use kernel::metal::processor::treaty::{
+use limen_server::metal::interrupt::treaty::{AbsoluteTimer, ClaimId, Completion, HardwareClaim};
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::processor::treaty::{
     InstallError, Interrupt, LocalStorage, Minor, RuntimeTrap, Stack, Startup,
 };
-use kernel::{basis::room::IdleObservation, entry::hook::Binding};
+use limen_server::{basis::room::IdleObservation, entry::hook::Binding};
 
 #[path = "spi.rs"]
 mod spi;
@@ -27,7 +27,7 @@ use core::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::Duration,
 };
-use kernel::metal::{
+use limen_server::metal::{
     chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
     interrupt::aarch64::{
         gic::{

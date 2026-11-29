@@ -15,7 +15,7 @@ guest::entry! {
         ..platform::Platform::native(4)
     },
     test: |boot| {
-        assert_eq!(kernel::metal::sync::treaty::turn_capacity(), Some(5));
+        assert_eq!(limen_server::metal::sync::treaty::turn_capacity(), Some(5));
         native::check(boot);
     },
 }

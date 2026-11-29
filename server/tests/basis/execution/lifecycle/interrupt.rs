@@ -5,7 +5,7 @@ use core::{
     cell::UnsafeCell,
     sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed},
 };
-use kernel::{
+use limen_server::{
     basis::execution::Error,
     entry::{boot::Boot, hook::Binding},
     metal::{

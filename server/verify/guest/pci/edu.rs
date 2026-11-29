@@ -1,6 +1,6 @@
 //! EDU register and completion protocol shared by the PCI board fixtures.
 
-use kernel::metal::memory::access::treaty::device::DeviceWindow;
+use limen_server::metal::memory::access::treaty::device::DeviceWindow;
 
 const SOURCE: usize = 0x80;
 const DESTINATION: usize = 0x88;

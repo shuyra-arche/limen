@@ -1,4 +1,4 @@
-use kernel::metal::memory::mmu::{
+use limen_server::metal::memory::mmu::{
     internal::riscv64::{context::Context, format::Format},
     treaty::LeafAccess,
 };

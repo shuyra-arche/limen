@@ -1,6 +1,6 @@
 use super::{DeviceTree, Error, Fixture};
 
-use kernel::metal::{
+use limen_server::metal::{
     chrono::riscv64::description::RiscvTimebase,
     memory::mmu::internal::riscv64::{
         description::{MaximumMode, RiscvMmu},

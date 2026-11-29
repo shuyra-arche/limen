@@ -1,6 +1,6 @@
 //! UEFI admission for the cross-processor migration test.
 
-use kernel::entry::boot::Boot;
+use limen_server::entry::boot::Boot;
 use uefi::Status;
 use uefi_fixture as fixture;
 

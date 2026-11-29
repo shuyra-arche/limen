@@ -1,4 +1,4 @@
-use kernel::metal::{
+use limen_server::metal::{
     platform::boot::treaty as boot_diagnostic,
     processor::treaty::{LocalStorage, Stack, Terminal},
     sync::treaty::Supply,
@@ -17,10 +17,10 @@ mod mapping;
 mod mapping;
 
 use core::fmt::{self, Write};
-use kernel::metal::{
+use limen_server::metal::{
     platform::firmware::treaty::map::FirmwareMap, platform::firmware::uefi::Loader,
 };
-use kernel::{
+use limen_server::{
     entry::boot,
     metal::{
         memory::access::treaty::ram::MappedRange,

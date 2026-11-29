@@ -1,7 +1,7 @@
 //! Physical target indices, source scope and machine timer geometry.
 use super::Fixture;
-use kernel::metal::processor::description::riscv64::cpu::RiscvCpus;
-use kernel::metal::{
+use limen_server::metal::processor::description::riscv64::cpu::RiscvCpus;
+use limen_server::metal::{
     interrupt::riscv64::{external::aplic, internal::aclint},
     platform::description::treaty::devicetree::{DeviceTree, Error},
 };
@@ -163,7 +163,7 @@ fn controller_discovery_rejects_foreign_cpu_scope() {
 
 #[test]
 fn plic_supervisor_route_preserves_holes_and_rejects_ambiguous_contexts() {
-    use kernel::metal::interrupt::riscv64::external::plic::{Destination, Route, Source};
+    use limen_server::metal::interrupt::riscv64::external::plic::{Destination, Route, Source};
     for (targets, index) in [
         (vec![1, u32::MAX, 1, 9], Ok(1)),
         (vec![1, 11, 1, 9], Ok(1)),

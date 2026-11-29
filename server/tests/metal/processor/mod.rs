@@ -1,6 +1,6 @@
 //! Portable field interpretation through the ordinary production library.
 
-use kernel::metal::processor::description::{
+use limen_server::metal::processor::description::{
     aarch64::status as arm,
     riscv64::status::{Extension, Status},
     x86_64::status,
@@ -48,7 +48,7 @@ fn x86_machine_status_preserves_privilege_masks_and_paging() {
 
 #[test]
 fn arm_capability_fields_are_distinct_from_access_controls() {
-    use kernel::metal::processor::description::aarch64::{
+    use limen_server::metal::processor::description::aarch64::{
         isa::{Aarch64Extension, Aarch64Isa},
         status::Cpacr,
     };
@@ -138,7 +138,7 @@ fn arm_capability_fields_are_distinct_from_access_controls() {
 
 #[test]
 fn x86_identity_features_and_state_controls_are_distinct_facts() {
-    use kernel::metal::processor::description::x86_64::{
+    use limen_server::metal::processor::description::x86_64::{
         cpu::initial_apic_id,
         isa::{Cpuid, X86Extension, X86Isa},
         status::{Cr0, Cr4, XsaveReport},
@@ -230,7 +230,7 @@ fn x86_identity_features_and_state_controls_are_distinct_facts() {
 
 #[test]
 fn x86_legacy_identity_never_truncates_an_observed_extended_id() {
-    use kernel::metal::processor::description::x86_64::cpu::{
+    use limen_server::metal::processor::description::x86_64::cpu::{
         Error, ExtendedIdentity, IdentitySource, TopologyLeaf, legacy_apic_id,
     };
 

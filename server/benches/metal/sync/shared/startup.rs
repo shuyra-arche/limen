@@ -9,7 +9,7 @@ use core::{
     },
 };
 use guest::Boot;
-use kernel::metal::{
+use limen_server::metal::{
     platform::boot::treaty::console,
     processor::treaty::{LocalStorage, Minor, Stack, Startup},
     sync::treaty::Supply,
@@ -48,7 +48,7 @@ pub(super) fn launch(boot: &Boot<'_>, processors: [usize; PROCESSORS]) {
     );
     #[cfg(target_arch = "aarch64")]
     let mut startup = {
-        use kernel::metal::platform::firmware::treaty::psci::PsciDescription;
+        use limen_server::metal::platform::firmware::treaty::psci::PsciDescription;
 
         let tree = boot.device_tree_description().unwrap();
         let description = PsciDescription::read(&tree).unwrap().unwrap();

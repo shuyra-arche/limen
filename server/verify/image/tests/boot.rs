@@ -6,7 +6,7 @@
 
 use guest::platform;
 
-use kernel::metal::sync::treaty::turn_capacity;
+use limen_server::metal::sync::treaty::turn_capacity;
 
 guest::entry! {
     // The basic major contract does not require a synthetic minor.

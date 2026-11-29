@@ -11,8 +11,8 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 #[cfg(target_arch = "riscv64")]
-use kernel::metal::processor::treaty::Startup;
-use kernel::{
+use limen_server::metal::processor::treaty::Startup;
+use limen_server::{
     entry::boot::Boot,
     metal::{
         platform::boot::treaty as diagnostic,
@@ -97,7 +97,7 @@ fn reset(_boot: &Boot<'_>) -> ! {
     }
     #[cfg(target_arch = "aarch64")]
     {
-        use kernel::metal::platform::firmware::treaty::psci::{Conduit, PsciDescription};
+        use limen_server::metal::platform::firmware::treaty::psci::{Conduit, PsciDescription};
         let tree = _boot.device_tree_description().unwrap();
         let description = PsciDescription::read(&tree).unwrap().unwrap();
         // PSCI SYSTEM_RESET using the actual verified firmware conduit.
@@ -170,7 +170,7 @@ guest::entry! {
 mod collection {
     #[test_case]
     fn admitted_local_state_is_available() {
-        assert_eq!(kernel::metal::sync::treaty::turn_capacity(), Some(5));
+        assert_eq!(limen_server::metal::sync::treaty::turn_capacity(), Some(5));
         if super::case() == "discovery-panic" {
             panic!("intentional nested collected test failure");
         }

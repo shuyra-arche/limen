@@ -1,9 +1,9 @@
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 mod harts;
 mod mapping;
 
 use core::{arch::asm, mem::MaybeUninit, ops::Range, ptr::NonNull};
-use kernel::{
+use limen_server::{
     entry::boot::{Boot, Occupant},
     metal::{
         memory::access::treaty::ram::MappedRange,
@@ -356,7 +356,7 @@ fn exercise(
     mode: Format,
     image: &'static [u8],
     peer: RiscvMmu<'_>,
-    service: kernel::metal::platform::firmware::treaty::sbi::HartService,
+    service: limen_server::metal::platform::firmware::treaty::sbi::HartService,
     resident: &Resident,
     storage: NonNull<Storage>,
 ) {

@@ -3,9 +3,9 @@
 
 use core::{fmt::Write, panic::PanicInfo};
 
-pub use kernel::entry::boot::Boot;
+pub use limen_server::entry::boot::Boot;
 #[cfg(target_arch = "riscv64")]
-pub use kernel::limen_riscv_major as major;
+pub use limen_server::limen_riscv_major as major;
 #[cfg(target_os = "uefi")]
 pub use uefi_fixture::load_major;
 
@@ -36,7 +36,7 @@ pub fn fail() -> ! {
 }
 
 pub fn reject(info: &PanicInfo<'_>) -> ! {
-    if let Some(mut console) = kernel::metal::platform::boot::treaty::console() {
+    if let Some(mut console) = limen_server::metal::platform::boot::treaty::console() {
         let _ = writeln!(console, "{info}");
     }
     fail()

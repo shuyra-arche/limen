@@ -6,7 +6,7 @@
 
 use core::{hint::spin_loop, time::Duration};
 use guest::platform;
-use kernel::metal::platform::boot::treaty::write;
+use limen_server::metal::platform::boot::treaty::write;
 
 #[path = "../../../../tests/metal/chrono/observation.rs"]
 mod observation;

@@ -6,7 +6,7 @@ use core::{
     },
 };
 use guest::{Boot, bench};
-use kernel::metal::chrono::treaty::Clock;
+use limen_server::metal::chrono::treaty::Clock;
 
 mod alternating;
 mod contention;

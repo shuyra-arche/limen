@@ -8,7 +8,7 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use kernel::metal::interrupt::treaty::{Issuance, NotifyProcessor};
+use limen_server::metal::interrupt::treaty::{Issuance, NotifyProcessor};
 
 pub struct Mailbox {
     work: AtomicUsize,

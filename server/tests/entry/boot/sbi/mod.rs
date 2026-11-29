@@ -1,7 +1,7 @@
 use core::arch::{asm, global_asm};
-use kernel::entry::boot::Boot;
-use kernel::metal::platform::boot::treaty::write;
-use kernel::metal::{
+use limen_server::entry::boot::Boot;
+use limen_server::metal::platform::boot::treaty::write;
+use limen_server::metal::{
     chrono::riscv64::description::RiscvTimebase,
     memory::mmu::internal::riscv64::description::{MaximumMode, RiscvMmu},
     platform::description::treaty::devicetree::memory::Source,
@@ -199,13 +199,13 @@ pub fn check(boot: Boot<'_>) {
     assert!(boot.conventional_ram().is_none());
     let early = boot.exclusions();
     assert!(early.entries().any(|entry| entry.occupant
-        == kernel::entry::boot::Occupant::MajorStack
+        == limen_server::entry::boot::Occupant::MajorStack
         && entry.physical.contains(PhysicalAddress::new(sp as u64))));
     assert!(early.entries().any(|entry| entry.occupant
-        == kernel::entry::boot::Occupant::TrapStack
+        == limen_server::entry::boot::Occupant::TrapStack
         && boot.image().covers(entry.physical)));
     assert!(early.entries().any(|entry| entry.occupant
-        == kernel::entry::boot::Occupant::DeviceTree
+        == limen_server::entry::boot::Occupant::DeviceTree
         && entry.physical == memory::extent(device_tree.start as u64, device_tree.end as u64)));
     let bank = memory::extent(0x8000_0000, 0x8800_0000);
     assert!(memory.ram().eq([bank]));
@@ -223,7 +223,7 @@ pub fn check(boot: Boot<'_>) {
     );
     assert!(early.entries().any(|entry| matches!(
         entry.occupant,
-        kernel::entry::boot::Occupant::Reservation(_)
+        limen_server::entry::boot::Occupant::Reservation(_)
     )));
     assert!(
         memory.reservations().any(|entry| {

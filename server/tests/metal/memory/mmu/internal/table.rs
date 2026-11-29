@@ -5,7 +5,7 @@ use core::{
     ptr::{self, NonNull},
 };
 
-use kernel::{
+use limen_server::{
     basis::{
         cell::CellSlot,
         pend::{self, Initial, PendSpace, Revoker},
@@ -41,7 +41,7 @@ static mut OTHER_CLOSE: Option<Revoker> = None;
 
 #[cfg(target_arch = "riscv64")]
 fn format(boot: &Boot<'_>) -> TableFormat {
-    use kernel::metal::memory::mmu::internal::riscv64::{
+    use limen_server::metal::memory::mmu::internal::riscv64::{
         description::{MaximumMode, RiscvMmu},
         format::Format,
     };
@@ -56,7 +56,7 @@ fn format(boot: &Boot<'_>) -> TableFormat {
 #[cfg(target_arch = "aarch64")]
 fn format(_: &Boot<'_>) -> TableFormat {
     use core::arch::asm;
-    use kernel::metal::memory::mmu::internal::aarch64::{
+    use limen_server::metal::memory::mmu::internal::aarch64::{
         context::Controls, description::Aarch64Mmu, format::Root,
     };
     let original = unsafe { Controls::current() };
@@ -79,7 +79,7 @@ fn format(_: &Boot<'_>) -> TableFormat {
 
 #[cfg(target_arch = "x86_64")]
 fn format(boot: &Boot<'_>) -> TableFormat {
-    use kernel::metal::memory::mmu::internal::x86_64::installation::admit_root;
+    use limen_server::metal::memory::mmu::internal::x86_64::installation::admit_root;
     let (_, format) =
         unsafe { admit_root(boot.processor()) }.expect("original IA-32e table format");
     TableFormat::X86_64(format)

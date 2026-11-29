@@ -4,7 +4,7 @@ cd "$(git rev-parse --show-toplevel)"
 
 target=${1:-riscv64gc-unknown-none-elf}
 build=$(cargo build --locked -p limen-server --target "$target" --message-format json)
-artifact=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "kernel")
+artifact=$(jq -er 'select(.reason == "compiler-artifact" and .target.name == "limen_server")
     | .filenames[] | select(endswith(".rmeta"))' <<<"$build")
 mapfile -t dependencies < <(jq -r '
     select(.reason == "compiler-artifact") | .filenames[] | select(endswith(".rmeta"))
@@ -13,7 +13,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format json
-    --target "$target" -D warnings -C panic=abort --extern "kernel=$artifact"
+    --target "$target" -D warnings -C panic=abort --extern "limen_server=$artifact"
     "${dependencies[@]}" --out-dir "$scratch" server/tests/entry/boot/contracts.rs)
 "${compile[@]}"
 for contract in receiver role mapping material grant mapping-move material-move return-authority return-clone return-construction; do

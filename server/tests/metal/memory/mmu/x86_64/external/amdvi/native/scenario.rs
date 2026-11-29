@@ -1,12 +1,12 @@
 //! One stopped EDU function, one IVHD and a resident single-level table.
 
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 #[path = "../../../../external/binding.rs"]
 mod binding;
 
 use super::edu::{self, Endpoint, REQUESTER};
 use core::arch::x86_64::_mm_mfence;
-use kernel::metal::{
+use limen_server::metal::{
     memory::access::treaty::device::DeviceWindow,
     memory::mmu::{
         external::amdvi::{

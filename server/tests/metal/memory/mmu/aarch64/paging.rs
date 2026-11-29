@@ -1,7 +1,7 @@
 #[path = "../internal/pages.rs"]
 mod pages;
 use core::arch::asm;
-use kernel::metal::memory::mmu::{
+use limen_server::metal::memory::mmu::{
     internal::aarch64::{context::Controls, installation::admit_inactive_upper},
     treaty::{LeafAccess, Memory, Privilege, SwitchError},
 };
@@ -68,10 +68,10 @@ pub(crate) fn check(processor: usize) {
         assert_ne!(retired & 1, 0);
     }
     assert_eq!(unsafe { Controls::current() }, original);
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS internal paging switched=1 alias=1 restored=1\n",
     );
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS local-context original=1 installed=1 restored=1\n",
     );
 }

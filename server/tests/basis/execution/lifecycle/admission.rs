@@ -1,7 +1,7 @@
 //! Native RV64 admission must reject live control state without consuming material.
 
 use core::arch::asm;
-use kernel::{
+use limen_server::{
     basis::{
         execution::{
             Error, EstablishError, EstablishFailure, Execution, KernelBinding, RuntimeEntry,
@@ -102,7 +102,7 @@ pub(super) fn reject_dispatch(execution: &'static Execution) {
     assert_ne!(observed & (1 << 5), 0);
     assert_eq!(rejected, Err(Error::Unsupported));
     assert_eq!(execution.pending_leave(), Ok(None));
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS native-control fs=1 source-mask=1 restored=1\n",
     );
 }

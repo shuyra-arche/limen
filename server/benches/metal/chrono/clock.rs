@@ -1,6 +1,6 @@
 use core::hint::black_box;
 use guest::bench;
-use kernel::metal::chrono::treaty::Clock;
+use limen_server::metal::chrono::treaty::Clock;
 
 const WARMUP: usize = 1024;
 const ITERATIONS: usize = 16_384;

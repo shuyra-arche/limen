@@ -1,9 +1,9 @@
 //! QEMU virt: two physical source routes in the original supervisor context.
 
-use kernel::metal::interrupt::treaty::{
+use limen_server::metal::interrupt::treaty::{
     ClaimConfirmation, ClaimId, Completion, HardwareClaim, Receive,
 };
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 
 #[path = "../../claim.rs"]
 mod claim_consumer;
@@ -12,7 +12,7 @@ mod consumer;
 #[path = "../../route.rs"]
 mod route_consumer;
 
-use kernel::{
+use limen_server::{
     entry::boot::Boot,
     metal::{
         chrono::{

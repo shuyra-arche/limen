@@ -1,11 +1,11 @@
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
-use kernel::metal::processor::treaty::{Minor, StartError, Startup};
-use kernel::metal::{
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::processor::treaty::{Minor, StartError, Startup};
+use limen_server::metal::{
     processor::treaty::{LocalStorage, Stack},
     sync::treaty::Supply,
 };
 
-use kernel::entry::boot;
+use limen_server::entry::boot;
 use uefi::Status;
 use uefi_fixture as fixture;
 
@@ -54,7 +54,7 @@ fn check_retention(boot: &boot::Boot<'_>) {
             .unwrap()
             .is_none()
     );
-    let configuration = kernel::metal::memory::allocator::treaty::Config {
+    let configuration = limen_server::metal::memory::allocator::treaty::Config {
         granule,
         maximum: ByteLength::new(0),
         regions: 1,
@@ -121,7 +121,7 @@ fn finish(major: usize) {
 
 pub fn prepare() -> Result<(), Status> {
     // Firmware preparation still precedes kernel local-state admission.
-    use kernel::metal::sync::treaty::{LeafError, LeafLock};
+    use limen_server::metal::sync::treaty::{LeafError, LeafLock};
     assert_eq!(LeafLock::new(()).attempt(|()| ()), Err(LeafError::Context));
     #[cfg(target_arch = "x86_64")]
     fixture::q35::prepare_minor()?;

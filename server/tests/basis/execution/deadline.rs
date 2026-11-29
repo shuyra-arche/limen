@@ -7,7 +7,7 @@ use core::{
     sync::atomic::{AtomicU64, Ordering::Relaxed},
 };
 
-use kernel::{
+use limen_server::{
     basis::{
         execution::{Current, DeadlineError, DeadlineProgress, Error, Execution},
         room::{AdmissionId, Occupancy},

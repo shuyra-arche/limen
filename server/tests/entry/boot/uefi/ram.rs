@@ -1,4 +1,4 @@
-use kernel::{
+use limen_server::{
     entry::boot::{Boot, Condition, Retirement},
     metal::memory::allocator::treaty::RegionOrigin,
 };

@@ -1,7 +1,7 @@
 //! Pure Sign deadlines through the original AArch64 virtual timer and GIC PPI.
 
 use core::{arch::asm, hint::black_box, mem::MaybeUninit, num::NonZeroUsize, time::Duration};
-use kernel::{
+use limen_server::{
     basis::{
         execution::{Current, DeadlineProgress, Error, Execution},
         room::{AdmissionId, Occupancy},

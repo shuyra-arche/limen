@@ -1,5 +1,5 @@
 use super::{IMAGES, PAGE, ROOT, SV39_ROOT};
-use kernel::metal::{
+use limen_server::metal::{
     memory::access::treaty::ram::MappedRange,
     memory::mmu::{
         internal::riscv64::{encoder, format::Format},

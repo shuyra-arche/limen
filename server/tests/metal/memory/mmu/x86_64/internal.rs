@@ -1,4 +1,4 @@
-use kernel::metal::memory::mmu::{
+use limen_server::metal::memory::mmu::{
     internal::x86_64::{context::Controls, description::X86Mmu},
     treaty::{
         LeafAccess::{ReadExecute, ReadOnly, ReadWrite},

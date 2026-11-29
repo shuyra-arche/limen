@@ -1,5 +1,5 @@
 use guest::bench;
-use kernel::metal::{
+use limen_server::metal::{
     chrono::treaty::Clock,
     sync::treaty::{LeafLock, TurnLock},
 };

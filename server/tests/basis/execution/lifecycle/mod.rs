@@ -1,5 +1,5 @@
 #[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
-use kernel::metal::platform::boot::treaty::write;
+use limen_server::metal::platform::boot::treaty::write;
 #[cfg(target_arch = "riscv64")]
 mod admission;
 #[cfg(target_arch = "riscv64")]
@@ -28,7 +28,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 
-use kernel::{
+use limen_server::{
     basis::{
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
         room::{AdmissionId, Occupancy, Participants},
@@ -39,8 +39,8 @@ use kernel::{
 
 static mut STACKS: Stacks = Stacks::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
-static mut DISPATCHERS: kernel::metal::processor::treaty::Dispatchers<Occupancy, 1> =
-    kernel::metal::processor::treaty::Dispatchers::new();
+static mut DISPATCHERS: limen_server::metal::processor::treaty::Dispatchers<Occupancy, 1> =
+    limen_server::metal::processor::treaty::Dispatchers::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
 static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();

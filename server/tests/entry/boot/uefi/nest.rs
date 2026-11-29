@@ -7,7 +7,7 @@ use core::{
     ptr::{self, NonNull},
     sync::atomic::{AtomicUsize, Ordering},
 };
-use kernel::{
+use limen_server::{
     basis::{
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
         nest::{
@@ -262,7 +262,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
                     .leaf(
                         physical,
                         0,
-                        kernel::metal::memory::mmu::treaty::Privilege::Kernel,
+                        limen_server::metal::memory::mmu::treaty::Privilege::Kernel,
                         LeafAccess::ReadOnly,
                         Memory::Normal,
                     )
@@ -478,7 +478,7 @@ fn schedule(initial: &'static Initial) -> ! {
     );
     tree.settle();
     uefi_fixture::check_major_guard();
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS local-nest installed=1 rollback=1 shut=1 dormant=1 yield=1 ending=1 leave=1 refs=0 withdrawn=1 refund=4 prune=3 retired=1 stale=1 span=1\n",
     );
     (initial.complete)()

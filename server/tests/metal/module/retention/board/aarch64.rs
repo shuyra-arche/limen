@@ -1,6 +1,6 @@
 use core::arch::asm;
-use kernel::metal::module::treaty::Machine;
-use kernel::metal::{
+use limen_server::metal::module::treaty::Machine;
+use limen_server::metal::{
     platform::description::treaty::devicetree::DeviceTree,
     platform::firmware::treaty::psci::{Conduit, PsciDescription},
     platform::firmware::uefi::DeviceTree as LoaderTree,

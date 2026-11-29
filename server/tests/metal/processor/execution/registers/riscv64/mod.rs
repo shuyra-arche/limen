@@ -1,6 +1,6 @@
 //! Integer psABI observations across a real cooperative Yield.
 use core::arch::{asm, naked_asm};
-use kernel::basis::execution::Current;
+use limen_server::basis::execution::Current;
 
 pub(super) fn control() -> (usize, usize, usize) {
     let (status, sources, translation): (usize, usize, usize);

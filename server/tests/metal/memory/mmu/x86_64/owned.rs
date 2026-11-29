@@ -5,7 +5,7 @@ use core::{
     ptr::{self, NonNull},
 };
 
-use kernel::{
+use limen_server::{
     entry::boot::{Boot, Retirement},
     metal::{
         memory::mmu::{
@@ -129,7 +129,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(value, WITNESS.0[0]);
 
     // Retain the actual live leaf slot, not a second private byte borrow.
-    use kernel::metal::memory::mmu::treaty::{SwitchError, TranslationPhase};
+    use limen_server::metal::memory::mmu::treaty::{SwitchError, TranslationPhase};
     let address = InternalAddress::new(alias + PAGE);
     let target = PhysicalAddress::new(witness);
     let mut edit = active
@@ -150,7 +150,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             LeafAccess::ReadOnly,
             Fast
         ),
-        Err(kernel::metal::memory::mmu::treaty::TableError::Occupied)
+        Err(limen_server::metal::memory::mmu::treaty::TableError::Occupied)
     ));
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
     unsafe { active.install_translation(&mut edit, Fast) }.unwrap();
@@ -240,7 +240,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     drop(active);
     assert_eq!(control.current(), Some(original_context));
     tree.settle();
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS owned x86 tables=4 cr3=1 pat=1 borrowed=1 alias=1 original=1 retired-tree=1 refund=4\n",
     );
 }

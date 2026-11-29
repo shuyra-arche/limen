@@ -1,10 +1,10 @@
 use core::arch::asm;
 use core::fmt::Write;
-use kernel::entry::boot;
-use kernel::metal::interrupt::aarch64::gic::GicV3;
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
-use kernel::metal::processor::treaty::Startup;
-use kernel::metal::{
+use limen_server::entry::boot;
+use limen_server::metal::interrupt::aarch64::gic::GicV3;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::processor::treaty::Startup;
+use limen_server::metal::{
     chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
     interrupt::aarch64::{
         gic::{Trigger, cpu_interface, redistributor::input::description::PrivateInterrupts},
@@ -12,7 +12,7 @@ use kernel::metal::{
     },
     platform::firmware::treaty::psci::Psci,
 };
-use kernel::metal::{
+use limen_server::metal::{
     platform::description::treaty::devicetree::{DeviceTree, Error as TreeError},
     platform::firmware::treaty::psci::{Conduit, PsciDescription, starts_with_psci},
     processor::description::aarch64::cpu::Aarch64Cpus,
@@ -42,8 +42,8 @@ fn conduit() -> Conduit {
         Conduit::Smc
     }
 }
-pub(super) static TERMINAL: kernel::metal::processor::treaty::Terminal =
-    kernel::metal::processor::treaty::Terminal::new(
+pub(super) static TERMINAL: limen_server::metal::processor::treaty::Terminal =
+    limen_server::metal::processor::treaty::Terminal::new(
         Some(|b| unsafe { pl011::write_byte(UART.load(Ordering::Acquire), b) }),
         Some(|_| unsafe { conduit().system_off() }),
     );

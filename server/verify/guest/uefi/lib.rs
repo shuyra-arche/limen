@@ -1,7 +1,7 @@
 #![no_std]
 
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
-use kernel::metal::{
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::{
     processor::treaty::{LocalStorage, Minor, Stack},
     sync::treaty::turn_capacity,
 };
@@ -11,10 +11,10 @@ use core::{
     ptr,
     sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering},
 };
-use kernel::entry::boot;
+use limen_server::entry::boot;
 #[cfg(target_arch = "x86_64")]
-use kernel::metal::platform::firmware::uefi::AcpiInput;
-use kernel::metal::platform::firmware::uefi::{DeviceTree as LoaderTree, Loader};
+use limen_server::metal::platform::firmware::uefi::AcpiInput;
+use limen_server::metal::platform::firmware::uefi::{DeviceTree as LoaderTree, Loader};
 use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 use uefi::{
     Status,
@@ -95,12 +95,12 @@ pub fn check_major_guard() {
 macro_rules! load_major {
     ($prepare:expr, $bytes:expr, $nodes:expr) => {{
         static STACK: $crate::MajorStack<{ $bytes }> = $crate::MajorStack::new();
-        static LOCAL: kernel::metal::processor::treaty::LocalStorage<{ $nodes }> =
-            kernel::metal::processor::treaty::LocalStorage::new(
-                kernel::metal::sync::treaty::Supply::new(),
+        static LOCAL: limen_server::metal::processor::treaty::LocalStorage<{ $nodes }> =
+            limen_server::metal::processor::treaty::LocalStorage::new(
+                limen_server::metal::sync::treaty::Supply::new(),
             );
-        static MATERIAL: kernel::metal::platform::boot::treaty::MajorMaterial =
-            kernel::metal::platform::boot::treaty::MajorMaterial::new(STACK.stack(), &LOCAL);
+        static MATERIAL: limen_server::metal::platform::boot::treaty::MajorMaterial =
+            limen_server::metal::platform::boot::treaty::MajorMaterial::new(STACK.stack(), &LOCAL);
         static OBSERVATION: $crate::MajorObservation =
             $crate::MajorObservation::new(&STACK, &LOCAL);
         assert_eq!(STACK.stack().range(), $crate::major_range(&OBSERVATION));
@@ -300,7 +300,7 @@ pub fn check_handoff<'a>(boot: &boot::Boot<'a>, minor: Option<&Minor>) -> Memory
 }
 
 fn check_descriptors(
-    map: kernel::metal::platform::firmware::treaty::map::FirmwareMap<'_>,
+    map: limen_server::metal::platform::firmware::treaty::map::FirmwareMap<'_>,
 ) -> MemoryMapRef<'_> {
     let view = MemoryMapRef::new(
         map.descriptors(),

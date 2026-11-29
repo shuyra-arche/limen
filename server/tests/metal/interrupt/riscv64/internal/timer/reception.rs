@@ -5,8 +5,8 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, AtomicPtr, Ordering},
 };
-use kernel::entry::hook::Binding;
-use kernel::metal::{
+use limen_server::entry::hook::Binding;
+use limen_server::metal::{
     interrupt::{
         riscv64::internal::{supervisor::Cause, timer::Timer},
         treaty::{StopTimer, TimerReceipt},

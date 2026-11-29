@@ -9,7 +9,7 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use kernel::{
+use limen_server::{
     basis::{
         execution::{Current, Error, Execution},
         room::IdleObservation,
@@ -170,7 +170,7 @@ pub(super) fn submit_and_notify(boot: &Boot<'_>, execution: &Execution, processo
         Ok(Lifecycle::Ended(End::Returned { value: RESULT }))
     );
     assert_eq!(execution.reap(unit), Ok(End::Returned { value: RESULT }));
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS room-idle resident_dispatcher=1 pre_attach_submit=1 sbi_ipi=1 ack=1 dispatched=1 leave=1\n",
     );
 }

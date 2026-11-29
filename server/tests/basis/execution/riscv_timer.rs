@@ -2,7 +2,7 @@
 
 use core::{arch::asm, cell::UnsafeCell, mem::MaybeUninit, ops::Range};
 
-use kernel::{
+use limen_server::{
     basis::{
         execution::{Error, Execution, KernelBinding, RuntimeEntry},
         room::{Occupancy, Participants},

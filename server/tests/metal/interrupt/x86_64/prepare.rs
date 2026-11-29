@@ -1,5 +1,5 @@
 //! q35 legacy mask and local APIC setup shared by native interrupt guests.
-use kernel::metal::memory::access::treaty::device::DeviceWindow;
+use limen_server::metal::memory::access::treaty::device::DeviceWindow;
 use uefi_fixture::q35::io;
 
 /// Prepare the exclusive local APIC window for an IRQ in priority class 15.

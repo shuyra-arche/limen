@@ -1,8 +1,8 @@
 //! Common CPU binding regressions through both actual ISA consumers.
 
 use super::{DeviceTree, Error, Fixture};
-use kernel::metal::platform::description::treaty::devicetree::Node;
-use kernel::metal::processor::description::{
+use limen_server::metal::platform::description::treaty::devicetree::Node;
+use limen_server::metal::processor::description::{
     aarch64::cpu::Aarch64Cpus, cpu::Cpu, riscv64::cpu::RiscvCpus,
 };
 

@@ -11,5 +11,5 @@ name = "module"
 path = "../mod.rs"
 
 [dependencies]
-kernel = { package = "limen-server", path = "../../../.." }
+limen-server = { path = "../../../.." }
 limen-treaty = { path = "../../../../../treaty" }

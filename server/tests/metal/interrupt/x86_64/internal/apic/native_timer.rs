@@ -4,8 +4,8 @@ use core::{
     num::NonZeroU32,
     sync::atomic::{AtomicUsize, Ordering},
 };
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
-use kernel::{
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::{
     entry::{boot, hook::Binding},
     metal::{
         chrono::x86_64::{

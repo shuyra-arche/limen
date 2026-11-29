@@ -1,7 +1,7 @@
-use kernel::metal::platform::description::treaty::acpi::{
+use limen_server::metal::platform::description::treaty::acpi::{
     Acpi, Error, IoApic, Polarity, Processor, SourceOverride, Trigger,
 };
-use kernel::metal::processor::description::{
+use limen_server::metal::processor::description::{
     cpu::Cpu,
     x86_64::cpu::{Source, X86Cpus},
 };

@@ -1,6 +1,6 @@
 //! Qualify the actual processor topology and local counter for measurement.
 use guest::Boot;
-use kernel::metal::chrono::treaty::Clock;
+use limen_server::metal::chrono::treaty::Clock;
 
 /// Slot zero is the major. Physical identities need not be dense, ordered,
 /// or suitable as bit indices. Reject a missing major or ambiguous topology.
@@ -36,7 +36,7 @@ pub fn observe<const N: usize>(boot: &Boot<'_>, work: impl FnOnce(&Clock, [usize
 
     #[cfg(target_arch = "riscv64")]
     {
-        use kernel::metal::chrono::riscv64::{counter::Counter, description::RiscvTimebase};
+        use limen_server::metal::chrono::riscv64::{counter::Counter, description::RiscvTimebase};
 
         let processors = topology(
             major,
@@ -53,7 +53,7 @@ pub fn observe<const N: usize>(boot: &Boot<'_>, work: impl FnOnce(&Clock, [usize
     }
     #[cfg(target_arch = "aarch64")]
     {
-        use kernel::metal::{
+        use limen_server::metal::{
             chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
             platform::firmware::treaty::psci::starts_with_psci,
             processor::description::aarch64::cpu::Aarch64Cpus,
@@ -77,7 +77,7 @@ pub fn observe<const N: usize>(boot: &Boot<'_>, work: impl FnOnce(&Clock, [usize
     }
     #[cfg(target_arch = "x86_64")]
     {
-        use kernel::metal::processor::description::x86_64::cpu::X86Cpus;
+        use limen_server::metal::processor::description::x86_64::cpu::X86Cpus;
 
         uefi_fixture::check_handoff(boot, None);
         let cpus = X86Cpus::read(boot.acpi().unwrap().madt().unwrap());

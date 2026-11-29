@@ -1,10 +1,10 @@
 use core::arch::asm;
 use core::sync::atomic::AtomicUsize;
 use core::sync::atomic::Ordering;
-use kernel::entry::boot;
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
-use kernel::metal::processor::treaty::{Startup, Terminal};
-use kernel::metal::{
+use limen_server::entry::boot;
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::processor::treaty::{Startup, Terminal};
+use limen_server::metal::{
     interrupt::x86_64::internal::apic::{self, LocalApic, Probe},
     memory::access::treaty::device::DeviceWindow,
     processor::description::x86_64::cpu::{X86Cpus, initial_apic_id},
@@ -75,8 +75,8 @@ pub fn delay(microseconds: u32) -> bool {
 /// This guest must retain the original UC identity mapping and exclusive
 /// HPET handoff, with no other owner or previous admission for this boot.
 /// Keep that hardware scope unchanged until the observation is complete.
-pub unsafe fn hpet(boot: &boot::Boot<'_>) -> kernel::metal::chrono::hpet::Hpet {
-    use kernel::metal::chrono::hpet::Hpet;
+pub unsafe fn hpet(boot: &boot::Boot<'_>) -> limen_server::metal::chrono::hpet::Hpet {
+    use limen_server::metal::chrono::hpet::Hpet;
 
     let description = boot.acpi().unwrap().hpet().unwrap().expect("original HPET");
     let range = description.registers();

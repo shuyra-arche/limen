@@ -11,7 +11,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
 };
-use kernel::{
+use limen_server::{
     basis::{
         execution::{Current, DeadlineProgress, Error, Execution, KernelBinding, RuntimeEntry},
         room::{AdmissionId, Occupancy, Participants},

@@ -2,7 +2,7 @@
 //! The whole live extension window is assembly-only, masked, and local.
 
 use core::arch::naked_asm;
-use kernel::{
+use limen_server::{
     entry::boot::Boot,
     metal::processor::{
         description::riscv64::isa::{RiscvExtension, RiscvIsa},

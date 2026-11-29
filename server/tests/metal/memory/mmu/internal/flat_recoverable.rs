@@ -1,7 +1,7 @@
 //! Recoverable contents restored, accessed, preserved and returned by the native owner.
 
 use core::{mem::MaybeUninit, num::NonZeroU64};
-use kernel::{
+use limen_server::{
     basis::{
         cell::{
             self, AccessDiscovery, AccessId, AccessPreparation, AccessStorage, CellConstruction,

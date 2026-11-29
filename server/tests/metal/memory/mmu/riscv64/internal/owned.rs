@@ -3,7 +3,7 @@
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 
-use kernel::{
+use limen_server::{
     basis::{
         cell::CellSlot,
         nest::{
@@ -249,7 +249,7 @@ impl Tree<'_> {
 #[inline(never)]
 fn check_leaf(active: &mut LocalRoot<'_, '_>, witness: u64, read_only: u64, writable: u64) {
     // Retain the actual live leaf slot, not a second private byte borrow.
-    use kernel::metal::memory::mmu::treaty::{SwitchError, TranslationPhase};
+    use limen_server::metal::memory::mmu::treaty::{SwitchError, TranslationPhase};
     let address = InternalAddress::new(ALIAS + PAGE);
     let target = PhysicalAddress::new(witness);
     let mut edit = active
@@ -270,7 +270,7 @@ fn check_leaf(active: &mut LocalRoot<'_, '_>, witness: u64, read_only: u64, writ
             LeafAccess::ReadOnly,
             Fast
         ),
-        Err(kernel::metal::memory::mmu::treaty::TableError::Occupied)
+        Err(limen_server::metal::memory::mmu::treaty::TableError::Occupied)
     ));
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
     unsafe { active.install_translation(&mut edit, Fast) }.unwrap();
@@ -320,7 +320,7 @@ fn check_leaf(active: &mut LocalRoot<'_, '_>, witness: u64, read_only: u64, writ
 }
 
 pub fn check(boot: &Boot<'_>) {
-    kernel::metal::platform::boot::treaty::write("BEGIN owned root construction\n");
+    limen_server::metal::platform::boot::treaty::write("BEGIN owned root construction\n");
     assert_eq!(Context::current(), Some(Context::BARE));
     let cpu = boot.riscv_cpus().cpu(boot.processor() as u64).unwrap();
     let mmu = RiscvMmu::describe(&cpu).unwrap().unwrap();
@@ -427,7 +427,7 @@ pub fn check(boot: &Boot<'_>) {
         Err(TableError::State)
     );
     assert!(retired.is_none());
-    kernel::metal::platform::boot::treaty::write("BEGIN native root installation\n");
+    limen_server::metal::platform::boot::treaty::write("BEGIN native root installation\n");
     unsafe { active.install() }.unwrap();
     assert_eq!(Context::current(), Context::paged(FORMAT, physical));
     let value: u64;
@@ -435,7 +435,7 @@ pub fn check(boot: &Boot<'_>) {
     assert_eq!(value, WITNESS.0[0]);
 
     check_leaf(&mut active, witness, read_only, writable);
-    kernel::metal::platform::boot::treaty::write("PASS native leaf editing\n");
+    limen_server::metal::platform::boot::treaty::write("PASS native leaf editing\n");
 
     unsafe {
         (&raw mut WRITABLE).write_volatile(0x5678);
@@ -471,7 +471,7 @@ pub fn check(boot: &Boot<'_>) {
     );
     let left = (left.store, left.id);
     let right = (right.store, right.id);
-    kernel::metal::platform::boot::treaty::write("BEGIN ordinary mapping\n");
+    limen_server::metal::platform::boot::treaty::write("BEGIN ordinary mapping\n");
     unsafe {
         mapping::check(
             &mut owner,
@@ -519,7 +519,7 @@ pub fn check(boot: &Boot<'_>) {
     let witness: u64;
     unsafe { asm!("ld {}, 0({})", out(reg) witness, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(witness, WITNESS.0[0]);
-    kernel::metal::platform::boot::treaty::write("BEGIN owned root retirement\n");
+    limen_server::metal::platform::boot::treaty::write("BEGIN owned root retirement\n");
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
@@ -541,7 +541,7 @@ pub fn check(boot: &Boot<'_>) {
     assert_eq!(allowance.balance(), Ok(original));
     closing.as_ref().unwrap().revoke().unwrap();
     handle.release().unwrap();
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS owned sv39 image-rx-ro-rw=1 ram=1 dtb=1 native-root=1 alias=1 restore=1 refund=1\n",
     );
 }
@@ -591,7 +591,7 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     owner.begin_release_span(next).unwrap();
     owner.finish_release_span(next).unwrap();
     reissued.release().unwrap();
-    kernel::metal::platform::boot::treaty::write(
+    limen_server::metal::platform::boot::treaty::write(
         "PASS nest-reserve-authority scope=1 revoke=1 stale=1 settlement=1\n",
     );
 }

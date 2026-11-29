@@ -7,7 +7,7 @@ autobins = false
 
 [dependencies]
 guest.workspace = true
-kernel.workspace = true
+limen-server.workspace = true
 limen-treaty.workspace = true
 
 [target.'cfg(target_os = "uefi")'.dependencies]

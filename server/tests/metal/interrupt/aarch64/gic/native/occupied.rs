@@ -6,7 +6,7 @@ use core::{
     mem::{MaybeUninit, size_of},
     sync::atomic::{AtomicUsize, Ordering::Release},
 };
-use kernel::{
+use limen_server::{
     basis::{
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
         room::{AdmissionId, Occupancy, Participants},

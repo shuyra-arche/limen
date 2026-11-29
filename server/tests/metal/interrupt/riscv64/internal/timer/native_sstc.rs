@@ -1,8 +1,8 @@
 //! Direct STIMECMP access granted by the QEMU/OpenSBI supervisor handoff.
 use core::time::Duration;
-use kernel::metal::interrupt::treaty::{AbsoluteTimer, TimerEffect};
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
-use kernel::{
+use limen_server::metal::interrupt::treaty::{AbsoluteTimer, TimerEffect};
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::{
     entry::boot::Boot,
     metal::{
         chrono::riscv64::{counter::Counter, description::RiscvTimebase},

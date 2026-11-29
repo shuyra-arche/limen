@@ -1,5 +1,5 @@
 //! Shared protected-word increment under unrestricted competition.
-use kernel::metal::sync::treaty::{LeafLock, TurnLock};
+use limen_server::metal::sync::treaty::{LeafLock, TurnLock};
 
 static LEAF: LeafLock<usize> = LeafLock::new(0);
 static TURN: TurnLock<usize> = TurnLock::new(0);

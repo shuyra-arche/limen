@@ -1,4 +1,4 @@
-use kernel::entry::boot;
+use limen_server::entry::boot;
 use uefi_fixture as fixture;
 
 use fixture::q35;

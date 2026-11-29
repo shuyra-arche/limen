@@ -1,4 +1,4 @@
-use kernel::metal::{
+use limen_server::metal::{
     processor::treaty::{LocalStorage, Stack},
     sync::treaty::Supply,
 };
@@ -7,8 +7,8 @@ pub const MAJOR_NODES: usize = 5;
 const MINOR_BYTES: usize = 32 * 1024;
 const MINOR_NODES: usize = 3;
 
-use kernel::metal::platform::{boot::treaty::write, firmware::treaty::sbi::HartService};
-use kernel::metal::processor::treaty::{Minor, StartError, Startup};
+use limen_server::metal::platform::{boot::treaty::write, firmware::treaty::sbi::HartService};
+use limen_server::metal::processor::treaty::{Minor, StartError, Startup};
 
 use core::{
     fmt::{self, Write},
@@ -20,7 +20,7 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use kernel::{
+use limen_server::{
     basis::{
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
         room::{Occupancy, Participants},
@@ -36,13 +36,13 @@ mod snapshot;
 #[path = "../../metal/sync/turn/native.rs"]
 mod turn;
 
-use kernel::metal::sync::treaty::TurnLock;
+use limen_server::metal::sync::treaty::TurnLock;
 static LEAVE: TurnLock<()> = TurnLock::new(());
 
 static mut STACKS: Stacks = Stacks::new();
 static mut PARTICIPANTS: Participants<3> = Participants::new();
-static mut DISPATCHERS: kernel::metal::processor::treaty::Dispatchers<Occupancy, 3> =
-    kernel::metal::processor::treaty::Dispatchers::new();
+static mut DISPATCHERS: limen_server::metal::processor::treaty::Dispatchers<Occupancy, 3> =
+    limen_server::metal::processor::treaty::Dispatchers::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
 static MINOR_STACK: Stack<MINOR_BYTES> = Stack::new();
 static MINOR_LOCAL: LocalStorage<MINOR_NODES> = LocalStorage::new(Supply::new());

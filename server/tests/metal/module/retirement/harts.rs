@@ -9,8 +9,8 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
-use kernel::metal::processor::treaty::{LocalStorage, Minor, Stack, Startup};
-use kernel::{
+use limen_server::metal::processor::treaty::{LocalStorage, Minor, Stack, Startup};
+use limen_server::{
     entry::boot::Boot,
     metal::{
         memory::mmu::internal::riscv64::{
@@ -113,7 +113,7 @@ fn wait(phase: Phase) {
 /// the stop receipt. The held interface has the scalar geometry entry ABI.
 pub unsafe fn exercise(
     description: RiscvMmu<'_>,
-    service: kernel::metal::platform::firmware::treaty::sbi::HartService,
+    service: limen_server::metal::platform::firmware::treaty::sbi::HartService,
     roots: [Context; 2],
     held: &ModuleUse<'_>,
     encoder: &Encoder<'_>,

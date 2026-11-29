@@ -1,12 +1,12 @@
-use kernel::metal::interrupt::treaty::{AbsoluteTimer, Completion, HardwareClaim, TimerEffect};
-use kernel::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::interrupt::treaty::{AbsoluteTimer, Completion, HardwareClaim, TimerEffect};
+use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 
 #[path = "../../claim.rs"]
 mod claim_consumer;
 #[path = "../../completion.rs"]
 mod consumer;
 
-use kernel::{
+use limen_server::{
     entry::boot::Boot,
     metal::{
         chrono::riscv64::{counter::Counter, description::RiscvTimebase},
@@ -198,7 +198,7 @@ fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) 
     assert!(!mapping.supports_u32(end));
     assert!(!mapping.supports_u32(usize::MAX));
     // All of these requests fail before an actual bus access.
-    use kernel::metal::memory::access::treaty::device::Error as DeviceError;
+    use limen_server::metal::memory::access::treaty::device::Error as DeviceError;
     assert_eq!(unsafe { mapping.read_u32(1) }, Err(DeviceError::Range));
     assert_eq!(
         unsafe { mapping.write_u32(end, 0) },

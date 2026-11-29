@@ -12,7 +12,7 @@ use core::{
     },
 };
 
-use kernel::{
+use limen_server::{
     basis::{
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
         room::{Occupancy, Participants},

@@ -1,5 +1,5 @@
 use core::arch::{asm, x86_64::__cpuid};
-use kernel::metal::{
+use limen_server::metal::{
     module::treaty::Machine, platform::firmware::uefi::DeviceTree,
     processor::description::x86_64::cpu::initial_apic_id,
 };
