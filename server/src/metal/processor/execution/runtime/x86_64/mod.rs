@@ -36,11 +36,7 @@ use super::{
 use tables::Tables;
 
 const FIRST_EXTERNAL: u8 = 32;
-const CET: usize = 1 << 23;
-const NESTED_TASK: usize = 1 << 14;
-const VIRTUAL_8086: usize = 1 << 17;
 const FXSAVE_BYTES: usize = 512;
-const TRAP_FLAG: usize = 1 << 8;
 const DISPATCHER_FLAGS: usize = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 16);
 static INITIAL_MXCSR: u32 = 0x1f80;
 
@@ -158,15 +154,16 @@ impl RuntimeTrap {
 fn masked() -> bool {
     let flags: usize;
     unsafe { asm!("pushfq", "pop {}", out(reg) flags, options(preserves_flags)) };
-    status::interrupts_masked(flags)
+    status::Flags::from_bits(flags).interrupts_masked()
 }
 
 fn profile_ready() -> bool {
     let Some(profile) = Observation::read() else {
         return false;
     };
-    if profile.flags & (NESTED_TASK | VIRTUAL_8086) != 0
-        || profile.cr4 & CET != 0
+    if profile.flags.nested_task()
+        || profile.flags.virtual_8086()
+        || profile.cr4.cet_enabled()
         || !profile.ready()
     {
         return false;
@@ -251,8 +248,11 @@ const _: () = {
 
 impl Frame {
     fn valid_for(&self, span: &Range<usize>) -> bool {
-        status::kernel_selector(self.cs as u16)
-            && self.flags & (NESTED_TASK | VIRTUAL_8086 | TRAP_FLAG) == 0
+        let flags = status::Flags::from_bits(self.flags);
+        status::CodeSelector::from_bits(self.cs as u16).ring_zero()
+            && !flags.nested_task()
+            && !flags.virtual_8086()
+            && !flags.trap_enabled()
             && self.rsp != 0
             && span.contains(&self.rip)
     }
@@ -292,7 +292,10 @@ extern "sysv64" fn dispatch(frame: &mut Frame) {
     let Some((processor, runtime)) = local::interrupt_local() else {
         Terminal::early().reject(format_args!("FAIL Limen IRQ on an unadmitted entry\n"));
     };
-    if !status::kernel_selector(frame.cs as u16) || frame.flags & (NESTED_TASK | VIRTUAL_8086) != 0
+    let flags = status::Flags::from_bits(frame.flags);
+    if !status::CodeSelector::from_bits(frame.cs as u16).ring_zero()
+        || flags.nested_task()
+        || flags.virtual_8086()
     {
         Terminal::early().reject(format_args!("FAIL Limen IRQ cannot return to this frame\n"));
     }

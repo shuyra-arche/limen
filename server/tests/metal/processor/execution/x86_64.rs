@@ -1,10 +1,12 @@
-use super::{FloatingControl, StateControl, X86Isa, base_xcr0};
+use super::{Cr0, Cr4, StateControl, X86Isa, XsaveReport, base_xcr0};
 use crate::metal::processor::description::x86_64::isa::Cpuid;
 
 fn control(edx: u32, ecx: u32, cr0: usize, cr4: usize) -> Option<StateControl> {
     StateControl::select(
         X86Isa::describe(Cpuid::LeafOne([ecx, edx])),
-        FloatingControl::from_registers(cr0, cr4, ecx),
+        Cr0::from_bits(cr0),
+        Cr4::from_bits(cr4),
+        XsaveReport::from_ecx(ecx),
     )
 }
 

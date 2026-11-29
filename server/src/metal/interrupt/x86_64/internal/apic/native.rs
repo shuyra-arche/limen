@@ -21,7 +21,7 @@ const APIC_BASE: u32 = 0x1b;
 fn base_bits() -> Option<u64> {
     let cs: u16;
     unsafe { asm!("mov {:x}, cs", out(reg) cs, options(nomem, nostack, preserves_flags)) };
-    if !status::kernel_selector(cs) {
+    if !status::CodeSelector::from_bits(cs).ring_zero() {
         return None;
     }
     if __cpuid(0).eax < 1 {
@@ -43,7 +43,7 @@ fn base_bits() -> Option<u64> {
 fn masked() -> bool {
     let flags: usize;
     unsafe { asm!("pushfq", "pop {}", out(reg) flags, options(preserves_flags)) };
-    status::interrupts_masked(flags)
+    status::Flags::from_bits(flags).interrupts_masked()
 }
 
 /// Early discovery precedes installation of the ordinary processor-local record.

@@ -25,12 +25,25 @@ fn native_fields_have_portable_value_contracts() {
 #[test]
 fn x86_machine_status_preserves_privilege_masks_and_paging() {
     for privilege in 0..4 {
-        assert_eq!(status::kernel_selector(0x28 | privilege), privilege == 0);
+        let selector = status::CodeSelector::from_bits(0x28 | privilege);
+        assert_eq!(selector.bits(), 0x28 | privilege);
+        assert_eq!(selector.ring_zero(), privilege == 0);
     }
-    assert!(status::paging(1 << 31));
-    assert!(!status::paging(1));
-    assert!(status::interrupts_masked(2));
-    assert!(!status::interrupts_masked(0x202));
+    assert!(status::Cr0::from_bits(1 << 31).paging());
+    assert!(!status::Cr0::from_bits(1).paging());
+    for fields in 0..16 {
+        let raw = 2
+            | ((fields & 1) << 9)
+            | ((fields & 2) << 13)
+            | ((fields & 4) << 15)
+            | ((fields & 8) << 5);
+        let flags = status::Flags::from_bits(raw);
+        assert_eq!(flags.bits(), raw);
+        assert_eq!(flags.interrupts_masked(), fields & 1 == 0);
+        assert_eq!(flags.nested_task(), fields & 2 != 0);
+        assert_eq!(flags.virtual_8086(), fields & 4 != 0);
+        assert_eq!(flags.trap_enabled(), fields & 8 != 0);
+    }
 }
 
 #[test]
@@ -125,7 +138,7 @@ fn x86_identity_features_and_state_controls_are_distinct_facts() {
     use kernel::metal::processor::description::x86_64::{
         cpu::initial_apic_id,
         isa::{Cpuid, X86Extension, X86Isa},
-        status::FloatingControl,
+        status::{Cr0, Cr4, XsaveReport},
     };
 
     for id in [0, 7, 255] {
@@ -191,17 +204,22 @@ fn x86_identity_features_and_state_controls_are_distinct_facts() {
             Some(bit == 31)
         );
     }
-    for bits in 0..32 {
-        let status = FloatingControl::from_registers(
-            (bits & 3) << 2,
-            ((bits & 4) << 7) | ((bits & 8) << 15),
-            ((bits & 16) << 23) as u32,
-        );
-        assert_eq!(status.emulation(), bits & 1 != 0);
-        assert_eq!(status.switched(), bits & 2 != 0);
-        assert_eq!(status.os_fxsave(), bits & 4 != 0);
-        assert_eq!(status.os_xsave(), bits & 8 != 0);
-        assert_eq!(status.reported_xsave(), bits & 16 != 0);
+    for bits in 0..64 {
+        let raw0 = (bits & 3) << 2;
+        let raw4 = ((bits & 4) << 7) | ((bits & 8) << 15) | ((bits & 32) << 18);
+        let ecx = ((bits & 16) << 23) as u32;
+        let cr0 = Cr0::from_bits(raw0);
+        let cr4 = Cr4::from_bits(raw4);
+        let report = XsaveReport::from_ecx(ecx);
+        assert_eq!(cr0.bits(), raw0);
+        assert_eq!(cr4.bits(), raw4);
+        assert_eq!(report.bits(), ecx);
+        assert_eq!(cr0.emulation(), bits & 1 != 0);
+        assert_eq!(cr0.switched(), bits & 2 != 0);
+        assert_eq!(cr4.os_fxsave(), bits & 4 != 0);
+        assert_eq!(cr4.os_xsave(), bits & 8 != 0);
+        assert_eq!(report.enabled(), bits & 16 != 0);
+        assert_eq!(cr4.cet_enabled(), bits & 32 != 0);
     }
     let isa = X86Isa::describe(Cpuid::LeafOne([1 << 27, 0]));
     assert!(!isa.has(X86Extension::Xsave));

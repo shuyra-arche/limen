@@ -19,7 +19,9 @@ unsafe impl Masking for Native {
     unsafe fn mask() -> Self::Mask {
         let previous: usize;
         unsafe { asm!("pushfq", "cli", "pop {}", out(reg) previous) };
-        Mask(usize::from(!status::interrupts_masked(previous)))
+        Mask(usize::from(
+            !status::Flags::from_bits(previous).interrupts_masked(),
+        ))
     }
 
     unsafe fn restore(Mask(previous): Self::Mask) {

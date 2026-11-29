@@ -2,7 +2,7 @@
 
 use crate::metal::processor::description::x86_64::{
     isa::{X86Extension, X86Isa},
-    status::FloatingControl,
+    status::{Cr0, Cr4, Flags, XsaveReport},
 };
 
 /// Where to check the enabled state components after validating the base controls.
@@ -13,18 +13,18 @@ enum StateControl {
 }
 
 impl StateControl {
-    fn select(isa: X86Isa, controls: FloatingControl) -> Option<Self> {
+    fn select(isa: X86Isa, cr0: Cr0, cr4: Cr4, report: XsaveReport) -> Option<Self> {
         if !isa.has(X86Extension::X87)
             || !isa.has(X86Extension::Fxsave)
             || !isa.has(X86Extension::Sse)
             || !isa.has(X86Extension::Sse2)
-            || controls.emulation()
-            || controls.switched()
-            || !controls.os_fxsave()
+            || cr0.emulation()
+            || cr0.switched()
+            || !cr4.os_fxsave()
         {
             return None;
         }
-        match (controls.os_xsave(), controls.reported_xsave()) {
+        match (cr4.os_xsave(), report.enabled()) {
             (false, false) => Some(Self::Legacy),
             (true, true) if isa.has(X86Extension::Xsave) => Some(Self::Xcr0),
             _ => None,
@@ -42,15 +42,15 @@ const fn base_xcr0(bits: u64) -> bool {
 /// It stays within the immediate masked admission check.
 #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
 pub(in crate::metal::processor::execution) struct Observation {
-    pub(in crate::metal::processor::execution) flags: usize,
-    pub(in crate::metal::processor::execution) cr4: usize,
+    pub(in crate::metal::processor::execution) flags: Flags,
+    pub(in crate::metal::processor::execution) cr4: Cr4,
     control: StateControl,
 }
 
 #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
 impl Observation {
     pub(in crate::metal::processor::execution) fn read() -> Option<Self> {
-        use crate::metal::processor::description::x86_64::{isa::Cpuid, status};
+        use crate::metal::processor::description::x86_64::isa::Cpuid;
         use core::arch::{asm, x86_64::__cpuid};
 
         if __cpuid(0).eax < 1 {
@@ -62,12 +62,17 @@ impl Observation {
             asm!("mov {}, cr0", "mov {}, cr4", "pushfq", "pop {}",
                 out(reg) cr0, out(reg) cr4, out(reg) flags);
         }
-        if !status::paging(cr0) || !status::interrupts_masked(flags) {
+        let cr0 = Cr0::from_bits(cr0);
+        let cr4 = Cr4::from_bits(cr4);
+        let flags = Flags::from_bits(flags);
+        if !cr0.paging() || !flags.interrupts_masked() {
             return None;
         }
         let control = StateControl::select(
             X86Isa::describe(Cpuid::LeafOne([features.ecx, features.edx])),
-            FloatingControl::from_registers(cr0, cr4, features.ecx),
+            cr0,
+            cr4,
+            XsaveReport::from_ecx(features.ecx),
         )?;
         Some(Self {
             flags,

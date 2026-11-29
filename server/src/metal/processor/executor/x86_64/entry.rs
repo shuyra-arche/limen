@@ -93,7 +93,7 @@ unsafe impl EntryControl for Native {
     fn observe() -> Option<Self::Controls> {
         let cs: u16;
         unsafe { asm!("mov {:x}, cs", out(reg) cs, options(nomem, nostack, preserves_flags)) };
-        if !status::kernel_selector(cs) {
+        if !status::CodeSelector::from_bits(cs).ring_zero() {
             return None;
         }
         let mut idtr = Descriptor { limit: 0, base: 0 };
@@ -109,7 +109,8 @@ unsafe impl EntryControl for Native {
         unsafe {
             asm!("pushfq", "pop {}", "mov {}, cr0", out(reg) flags, out(reg) cr0);
         }
-        if !status::paging(cr0) || !status::interrupts_masked(flags) {
+        if !status::Cr0::from_bits(cr0).paging()
+            || !status::Flags::from_bits(flags).interrupts_masked() {
             return None;
         }
         let descriptor = idt();
