@@ -596,7 +596,9 @@ impl Execution {
                 return Ok(None);
             };
             let (binding, context) = units.live(unit)?;
-            if unsafe { context.suspended() } {
+            if unsafe { context.suspended() }
+                || binding.extension.as_ref().is_some_and(|lease| lease.supply().recovery().is_some())
+            {
                 return Err(Error::Unsupported);
             }
             let entry = binding.entry;
@@ -632,7 +634,8 @@ impl Execution {
     /// may be suspended at every reachable PC in this span without leaving
     /// invalid borrows, guards or machine controls. The retained stack,
     /// mapping and native profile stay valid until its final departure.
-    /// This operation does not certify timing bounds or admit a Fund.
+    /// A native segment additionally requires its original exact supplied
+    /// recovery span. This operation does not certify timing bounds or admit a Fund.
     pub unsafe fn enter_recoverable(
         &'static self,
         span: Range<usize>,
@@ -641,13 +644,14 @@ impl Execution {
         if self.nest.is_some() || span.is_empty() {
             return Err(Error::Unsupported);
         }
-        let Some((occupancy, context, entry)) = self.with_unit_room(|units, room| {
+        let Some((occupancy, context, entry, segment)) = self.with_unit_room(|units, room| {
             let Some(unit) = room.candidate(id)? else {
                 return Ok(None);
             };
             let (binding, context) = units.live(unit)?;
-            if binding.extension.is_some()
-                || binding.affinity != Some(id)
+            if binding.extension.as_ref().is_some_and(|lease| {
+                lease.supply().recovery() != Some((span.start, span.end))
+            }) || binding.affinity != Some(id)
                 || !unsafe { local.permits_recovery(context, &span) }
             {
                 return Err(Error::Unsupported);
@@ -656,6 +660,7 @@ impl Execution {
                 room.occupy_recoverable(id, unit)?,
                 context,
                 binding.entry,
+                binding.extension.is_some(),
             )))
         })?
         else {
@@ -665,7 +670,7 @@ impl Execution {
             execution: self,
             entry,
             fund: None,
-            segment: false,
+            segment,
         };
         unsafe { local.enter_recoverable(occupancy, context, (&raw const start).cast(), span) };
         Ok(Some(occupancy))

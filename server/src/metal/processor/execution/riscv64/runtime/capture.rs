@@ -5,17 +5,18 @@ use core::{arch::naked_asm, mem::offset_of, ops::Range};
 use crate::metal::{
     interrupt::{riscv64::internal::supervisor::Cause, treaty::TimerReceipt},
     processor::{
-        description::riscv64::status::{SUPERVISOR_PREVIOUS, Status},
+        description::riscv64::status::{EXTENSION_MASK, SUPERVISOR_PREVIOUS, Status},
         execution::{
             continuation::Continuation,
             runtime::{Capture, Interrupt, Return},
         },
-        executor::local,
+        executor::{local, riscv64::local::EXTENSION_WINDOW},
     },
 };
 
 use super::super::{
     continuation::{Frame, enter_frame},
+    extension::preserve_all,
     profile,
     terminal::trap as terminal,
 };
@@ -49,6 +50,7 @@ pub(in crate::metal::processor) fn request_return(
     let interrupt = receipt.into_interrupt();
     if interrupt.cause() != Cause::Timer
         || !span.contains(&interrupt._native.frame.pc)
+        || (interrupt._native.frame.extension != 0 && retain.is_none())
         || interrupt._native.returning.is_some()
     {
         return false;
@@ -135,6 +137,30 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         "sd t0, {pc}(sp)",
         "csrr a1, scause",
         "bgez a1, 3f",
+        // Only an actual admitted local Window may account for live
+        // extensions. Save through native code before any Rust handler.
+        "sd zero, {extension}(sp)",
+        "sd zero, {reserved}(sp)",
+        "beqz tp, 3f",
+        "ld a0, {resident}(tp)",
+        "ld t0, {status}(sp)",
+        "li t1, {extensions}",
+        "and t0, t0, t1",
+        "beqz a0, 5f",
+        "beqz t0, 3f",
+        "sd a0, {extension}(sp)",
+        "call {preserve}",
+        // The integer Frame is normalized; its separate Window is now
+        // the complete saved extension relation. Restore the real Clean
+        // controls from the actual installation, never the old Dirty bits.
+        "ld t0, {status}(sp)",
+        "li t1, {extensions}",
+        "not t1, t1",
+        "and t0, t0, t1",
+        "sd t0, {status}(sp)",
+        "j 6f",
+        "5: bnez t0, 3f",
+        "6: csrr a1, scause",
         "mv a0, sp",
         "call {dispatch}",
         "beqz a0, 3f",
@@ -150,6 +176,11 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         status = const offset_of!(Frame, status),
         pc = const offset_of!(Frame, pc),
         supervisor = const SUPERVISOR_PREVIOUS,
+        extension = const offset_of!(Frame, extension),
+        reserved = const offset_of!(Frame, reserved),
+        resident = const EXTENSION_WINDOW,
+        extensions = const EXTENSION_MASK,
+        preserve = sym preserve_all,
         dispatch = sym dispatch,
         enter_frame = sym enter_frame,
         terminal = sym terminal,

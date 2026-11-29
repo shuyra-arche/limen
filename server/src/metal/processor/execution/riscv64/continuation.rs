@@ -3,11 +3,12 @@
 use core::{arch::naked_asm, mem::offset_of, ops::Range};
 
 use crate::metal::processor::{
-    description::riscv64::status::{SIE, Status},
+    description::riscv64::status::{EXTENSION_MASK, SIE, Status},
+    executor::riscv64::local::EXTENSION_WINDOW,
     treaty::execution::{NativeFrame, NativeSwitch},
 };
 
-use super::{cooperative, profile};
+use super::{cooperative, extension::install_all, profile};
 
 const INTERRUPTS_PREVIOUS: usize = 1 << 5;
 
@@ -71,11 +72,14 @@ pub(in crate::metal::processor::execution) struct Frame {
     pub(super) registers: [usize; 32],
     pub(super) status: usize,
     pub(super) pc: usize,
+    // Exact still-live Unit Window, or zero for an integer-only return.
+    pub(super) extension: usize,
+    pub(super) reserved: usize,
 }
 
 const _: () = {
     assert!(size_of::<Saved>() == 112);
-    assert!(size_of::<Frame>() == 272);
+    assert!(size_of::<Frame>() == 288);
     assert!(size_of::<Frame>().is_multiple_of(16));
 };
 
@@ -89,7 +93,8 @@ unsafe impl NativeFrame for Frame {
 
     unsafe fn return_to(&mut self, saved: &Self::Saved) {
         self.pc = saved.return_address(&mut self.registers);
-        self.status &= !(SIE | INTERRUPTS_PREVIOUS);
+        self.status &= !(SIE | INTERRUPTS_PREVIOUS | EXTENSION_MASK);
+        self.extension = 0;
     }
 
     unsafe fn resume(&self, outgoing: *mut Self::Saved) {
@@ -103,10 +108,25 @@ unsafe impl NativeFrame for Frame {
 #[unsafe(naked)]
 pub(super) extern "C" fn enter_frame(_frame: *const ()) -> ! {
     naked_asm!(
-        "mv sp, a0",
+        // The frame can live on the IRQ or the suspended dispatcher
+        // stack. Use the current actual stack for the restore call, not
+        // the frame's storage, and restore the original integer s0 last.
+        "beqz tp, 3f",
+        "ld t0, {resident}(tp)",
+        "bnez t0, 3f",
+        "mv s0, a0",
+        "ld a0, {extension}(s0)",
+        "beqz a0, 2f",
+        "call {install}",
+        "beqz a0, 3f",
+        "2: mv sp, s0",
         "ld t0, {pc}(sp)",
         "csrw sepc, t0",
         "ld t0, {status}(sp)",
+        "csrr t1, sstatus",
+        "li t2, {extensions}",
+        "and t1, t1, t2",
+        "or t0, t0, t1",
         "csrw sstatus, t0",
         "ld x1, 1*8(sp)",
         "ld x3, 3*8(sp)",
@@ -140,7 +160,13 @@ pub(super) extern "C" fn enter_frame(_frame: *const ()) -> ! {
         "ld x5, 5*8(sp)",
         "ld sp, 2*8(sp)",
         "sret",
+        "3: unimp",
+        "4: j 4b",
         status = const offset_of!(Frame, status),
         pc = const offset_of!(Frame, pc),
+        extension = const offset_of!(Frame, extension),
+        resident = const EXTENSION_WINDOW,
+        extensions = const EXTENSION_MASK,
+        install = sym install_all,
     );
 }

@@ -14,7 +14,8 @@ impl Execution {
     /// # Safety
     /// The entry satisfies `create`. The original native segment, material
     /// and described hardware stay valid. The Unit may not use the
-    /// integer-only recoverable/abandoning stop path.
+    /// abandoning stop path. Recoverable entry requires its supplied
+    /// exact native span.
     pub unsafe fn create_segment(
         &self,
         entry: Entry,
@@ -44,8 +45,8 @@ impl Current {
     /// resident material remains owned by its exact Unit across Yield.
     ///
     /// # Safety
-    /// The native body satisfies NativeSegment, including masked interrupts,
-    /// the original controls and the prohibition on unwinding/abandonment.
+    /// The native body satisfies NativeSegment, including the admitted
+    /// interrupt window, original controls and no unwinding/abandonment.
     pub unsafe fn run_segment(&mut self) -> Result<usize, Error> {
         if self.fund.is_some() || !treaty::cooperative_ready() || !treaty::can_switch() {
             return Err(Error::Unsupported);

@@ -21,6 +21,7 @@ use super::profile;
 
 pub use floating::Floating;
 pub use segment::{Body, Image, Pause, Segment};
+pub(super) use segment::{install_all, preserve_all};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Group {

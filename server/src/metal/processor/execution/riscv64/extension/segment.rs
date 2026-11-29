@@ -3,11 +3,12 @@
 use core::{
     arch::naked_asm,
     mem::{MaybeUninit, offset_of, size_of},
+    ops::Range,
 };
 
 use crate::metal::processor::{
     description::riscv64::status::{EXTENSION_MASK, SIE},
-    executor::riscv64::entry as machine,
+    executor::riscv64::{entry as machine, local::EXTENSION_WINDOW},
     treaty::{
         ProcessorId,
         extension::{Install, NativeSegment, Preservation, Preserve, Supply},
@@ -57,6 +58,7 @@ pub struct Segment<'a> {
     second: Option<Image<'a>>,
     body: Body,
     argument: usize,
+    recovery: Option<(usize, usize)>,
 }
 
 impl<'a> Segment<'a> {
@@ -83,14 +85,31 @@ impl<'a> Segment<'a> {
             second,
             body,
             argument,
+            recovery: None,
         })
+    }
+
+    /// Permit actual recoverable IRQs in the exact trusted native span.
+    /// # Safety
+    /// Every dynamic execution at these PCs can be suspended and resumed.
+    /// Only this span may enable ordinary interrupts; all exits and Pause
+    /// calls mask them first. Maintain the trusted local register, stack
+    /// alignment and space for the native restore prefix. The segment and
+    /// its original mapping/stack remain valid through every suspension.
+    pub unsafe fn with_recovery(mut self, span: Range<usize>) -> Option<Self> {
+        if span.is_empty() {
+            return None;
+        }
+        self.recovery = Some((span.start, span.end));
+        Some(self)
     }
 }
 
 impl Supply {
     /// Own the actual native segment and its complete resident save areas.
     pub const fn new(segment: &'static mut Segment<'static>) -> Self {
-        Self::from_segment(segment)
+        let recovery = segment.recovery;
+        Self::from_segment(segment, recovery)
     }
 }
 
@@ -161,13 +180,21 @@ unsafe impl NativeSegment for Segment<'_> {
 }
 
 #[unsafe(naked)]
-unsafe extern "C" fn install_all(_window: *mut Window) -> usize {
+pub(in crate::metal::processor::execution::riscv64) unsafe extern "C" fn install_all(
+    _window: *mut (),
+) -> usize {
     naked_asm!(
-        "addi sp, sp, -32",
+        // The original local slot must be empty before any new hardware
+        // effect. Publish only after every group has been installed.
+        "beqz tp, 6f",
+        "ld t0, {resident}(tp)",
+        "bnez t0, 6f",
+        "addi sp, sp, -48",
         "sd ra, 0(sp)",
         "sd s0, 8(sp)",
         "sd s1, 16(sp)",
         "sd s2, 24(sp)",
+        "sd a0, 32(sp)",
         "ld s0, {images}(a0)",
         "ld s1, {count}(a0)",
         "li s2, 0",
@@ -184,13 +211,18 @@ unsafe extern "C" fn install_all(_window: *mut Window) -> usize {
         "addi s0, s0, {stride}",
         "addi s1, s1, -1",
         "bnez s1, 2b",
+        "ld t0, 32(sp)",
+        "sd t0, {resident}(tp)",
         "li a0, 1",
         "4: ld s2, 24(sp)",
         "ld s1, 16(sp)",
         "ld s0, 8(sp)",
         "ld ra, 0(sp)",
-        "addi sp, sp, 32",
+        "addi sp, sp, 48",
         "ret",
+        "6: unimp",
+        "7: j 7b",
+        resident = const EXTENSION_WINDOW,
         images = const offset_of!(Window, images),
         count = const offset_of!(Window, count),
         material = const offset_of!(NativeImage, material),
@@ -201,8 +233,14 @@ unsafe extern "C" fn install_all(_window: *mut Window) -> usize {
 }
 
 #[unsafe(naked)]
-unsafe extern "C" fn preserve_all(_window: *mut Window) -> usize {
+pub(in crate::metal::processor::execution::riscv64) unsafe extern "C" fn preserve_all(
+    _window: *mut (),
+) -> usize {
     naked_asm!(
+        "beqz tp, 4f",
+        "ld t0, {resident}(tp)",
+        "beqz a0, 4f",
+        "bne a0, t0, 4f",
         "addi sp, sp, -48",
         "sd ra, 0(sp)",
         "sd s0, 8(sp)",
@@ -233,6 +271,9 @@ unsafe extern "C" fn preserve_all(_window: *mut Window) -> usize {
         "li t1, {closed}",
         "and t0, t0, t1",
         "bnez t0, 4f",
+        // At this point the exact complete snapshot is authoritative.
+        // A suspended frame retains its original Window independently.
+        "sd zero, {resident}(tp)",
         "mv a0, s2",
         "ld s3, 32(sp)",
         "ld s2, 24(sp)",
@@ -243,6 +284,7 @@ unsafe extern "C" fn preserve_all(_window: *mut Window) -> usize {
         "ret",
         "4: unimp",
         "5: j 5b",
+        resident = const EXTENSION_WINDOW,
         images = const offset_of!(Window, images),
         count = const offset_of!(Window, count),
         material = const offset_of!(NativeImage, material),

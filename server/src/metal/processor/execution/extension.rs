@@ -13,6 +13,7 @@ use crate::metal::processor::treaty::{ProcessorId, extension::NativeSegment};
 pub struct Supply {
     segment: UnsafeCell<&'static mut dyn NativeSegment>,
     claimed: AtomicBool,
+    recovery: Option<(usize, usize)>,
 }
 
 // The unique claim spans construction, every occupancy, and retirement.
@@ -28,11 +29,17 @@ pub(crate) enum ClaimError {
 impl Supply {
     pub(in crate::metal::processor) const fn from_segment(
         segment: &'static mut dyn NativeSegment,
+        recovery: Option<(usize, usize)>,
     ) -> Self {
         Self {
             segment: UnsafeCell::new(segment),
             claimed: AtomicBool::new(false),
+            recovery,
         }
+    }
+
+    pub(crate) const fn recovery(&self) -> Option<(usize, usize)> {
+        self.recovery
     }
 
     pub(crate) fn claim(&'static self, processor: ProcessorId) -> Result<Lease, ClaimError> {

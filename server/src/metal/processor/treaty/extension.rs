@@ -46,7 +46,9 @@ pub type Preserve = unsafe extern "C" fn(*mut u64, usize) -> usize;
 /// after preservation and access closure of ALL admitted groups. Before
 /// returning into the body, restore its exact snapshots. No ordinary error
 /// may abandon live state or leave an unclosed component. The body keeps
-/// interrupts masked and cannot unwind, migrate or be abandoned.
+/// interrupts masked except in its explicitly admitted recoverable span;
+/// it cannot unwind, migrate or be abandoned. The native capture must
+/// settle all resident groups before ordinary handlers.
 pub(in crate::metal::processor) unsafe trait NativeSegment:
     Send
 {
