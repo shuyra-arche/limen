@@ -97,7 +97,7 @@ jobs:
           profile=()
           if [[ "$LIMEN_TEST_PROFILE" == release ]]; then profile+=(--release); fi
           cargo -Z panic-abort-tests --config "$config" test --locked \
-            --manifest-path server/verify/Cargo.toml -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" \
+            --manifest-path server/verify/Cargo.toml -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" -p shared-guest \
             --target "$LIMEN_TEST_TARGET" --tests --no-fail-fast "${profile[@]}" \
             2>&1 | tee .integration/stages/guests.log
 

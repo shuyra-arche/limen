@@ -32,6 +32,9 @@ fn only_measurement_purpose_is_selected() {
     assert!(selected.contains_key("shared"));
     assert!(selected.contains_key("dedicated"));
     assert!(!selected.contains_key("ordinary"));
+    assert!(selection.measurement_only().is_err());
+    selection.candidates.remove(0);
+    assert!(selection.measurement_only().is_ok());
 
     selection
         .candidates

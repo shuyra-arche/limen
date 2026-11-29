@@ -11,10 +11,12 @@ execution=$(git -c safe.directory="$PWD" ls-files --stage -- \
     .github/workflows/bench.yml .cargo rust-toolchain.toml Cargo.toml Cargo.lock \
     server/Cargo.toml server/build.rs \
     server/verify/Cargo.toml server/verify/Cargo.lock server/verify/qemu.version \
-    server/verify/runner server/verify/guest server/verify/build server/verify/image \
-    server/tests/target/Cargo.toml server/tests/target/build.rs \
-    ':(glob)server/tests/target/**/Cargo.toml' \
-    ':(glob)server/tests/target/**/build.rs' | sha256sum | cut -d ' ' -f1)
+    server/verify/runner server/verify/guest server/verify/build server/verify/image/elf \
+    server/verify/image/Cargo.toml server/verify/image/build.rs \
+    server/benches/Cargo.toml server/benches/build.rs \
+    ':(exclude,glob)server/verify/runner/observe/**' \
+    ':(exclude,glob)server/verify/runner/tests/**' \
+    ':(exclude,glob)**/*.md' | sha256sum | cut -d ' ' -f1)
 cpu=$(awk -F: '/^(vendor_id|cpu family|model[[:space:]]|model name|stepping|microcode|flags)[[:space:]]*:/ {print}' /proc/cpuinfo | sort -u)
 [[ -n "$cpu" ]]
 qemu=$(command -v "qemu-system-${LIMEN_TEST_ARCH:?guest architecture required}")

@@ -3,13 +3,7 @@ mod fixture;
 #[path = "../../metal/module/riscv_fixture.rs"]
 mod riscv_fixture;
 
-#[path = "../../../verify/build/link.rs"]
-mod link;
-
-use std::{
-    env,
-    path::{Path, PathBuf},
-};
+use std::{env, path::PathBuf};
 
 fn module_images(architecture: &str) {
     let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../metal/module");
@@ -33,8 +27,7 @@ fn module_images(architecture: &str) {
 }
 
 fn main() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    link::configure(&root.join("../../../verify"));
+    verification_build::configure();
 
     let architecture = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();

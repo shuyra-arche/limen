@@ -1,4 +1,4 @@
-//! Uncontended synchronization on a one-Hart machine.
+//! A measurement transport smoke benchmark over the admitted local timebase.
 #![no_std]
 #![no_main]
 #![feature(custom_test_frameworks)]
@@ -7,10 +7,10 @@
 
 use guest::platform;
 
-#[path = "../../../../benches/metal/sync/local.rs"]
-mod sync;
+#[path = "../metal/chrono/clock.rs"]
+mod clock;
 
 guest::entry! {
     platform: platform::Platform::native(1),
-    bench: sync::check,
+    bench: clock::check,
 }

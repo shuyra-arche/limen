@@ -1,5 +1,5 @@
 mod leaf;
-#[path = "../../../../metal/sync/native.rs"]
+#[path = "../native.rs"]
 mod native;
 use kernel::metal::sync::treaty::TurnLock;
 

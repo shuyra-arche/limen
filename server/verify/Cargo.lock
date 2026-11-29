@@ -11,6 +11,7 @@ dependencies = [
  "limen-treaty",
  "uefi",
  "uefi-fixture",
+ "verification-build",
 ]
 
 [[package]]
@@ -218,6 +219,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernel-bench"
+version = "0.0.0"
+dependencies = [
+ "guest-support",
+ "kernel",
+ "limen-treaty",
+ "uefi",
+ "uefi-fixture",
+ "verification-build",
+]
+
+[[package]]
 name = "kernel-guest"
 version = "0.0.0"
 dependencies = [
@@ -226,6 +239,7 @@ dependencies = [
  "limen-treaty",
  "uefi",
  "uefi-fixture",
+ "verification-build",
 ]
 
 [[package]]
@@ -281,6 +295,7 @@ dependencies = [
  "limen-treaty",
  "uefi",
  "uefi-fixture",
+ "verification-build",
 ]
 
 [[package]]
@@ -374,6 +389,7 @@ dependencies = [
  "limen-treaty",
  "uefi",
  "uefi-fixture",
+ "verification-build",
 ]
 
 [[package]]
@@ -428,6 +444,18 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "shared-guest"
+version = "0.0.0"
+dependencies = [
+ "guest-support",
+ "kernel",
+ "limen-treaty",
+ "uefi",
+ "uefi-fixture",
+ "verification-build",
 ]
 
 [[package]]
@@ -527,6 +555,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
+name = "verification-build"
+version = "0.0.0"
+
+[[package]]
 name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -556,6 +588,7 @@ dependencies = [
  "limen-treaty",
  "uefi",
  "uefi-fixture",
+ "verification-build",
 ]
 
 [[package]]

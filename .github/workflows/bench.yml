@@ -19,16 +19,9 @@ on:
       - 'server/verify/runner/**'
       - '!server/verify/runner/observe/**'
       - '!server/verify/runner/tests/**'
-      - 'server/tests/target/Cargo.toml'
-      - 'server/tests/target/build.rs'
       - 'server/verify/guest/**'
       - 'server/verify/build/**'
       - 'server/verify/image/**'
-      - 'server/tests/target/**/Cargo.toml'
-      - 'server/tests/target/**/build.rs'
-      - 'server/tests/target/**/benches/**'
-      # An integration entry may provide either or both purposes.
-      - 'server/tests/target/**/tests/**'
       - 'server/benches/**'
       - '!**/*.md'
       - '!**/*.mdx'
@@ -92,14 +85,14 @@ jobs:
         shell: bash
         run: bash server/verify/runner/ci/benchmark-context.sh
 
-      - name: Build candidate guest images
+      - name: Build measurement images
         id: build
         shell: bash
         run: |
           set -euo pipefail
           cargo -Z panic-abort-tests bench --locked --no-run --message-format=json \
             --manifest-path server/verify/Cargo.toml \
-            -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" --features "kernel-guest/bench,$LIMEN_TEST_ARCH-guest/bench" \
+            -p kernel-bench -p shared-guest --features shared-guest/bench \
             --target "$LIMEN_TEST_TARGET" --tests --benches \
             > .integration/stages/artifacts.jsonl
 

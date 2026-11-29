@@ -2,8 +2,10 @@
 
 use std::{env, path::Path};
 
-pub fn configure(verify: &Path) {
-    let verify = verify.canonicalize().expect("verification workspace path");
+pub fn configure() {
+    let verify = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("verification workspace path");
     println!("cargo::rerun-if-changed=build.rs");
     println!(
         "cargo::rerun-if-changed={}",
@@ -16,7 +18,7 @@ pub fn configure(verify: &Path) {
     let handoff =
         env::var("DEP_SHUYRA_KERNEL_HANDOFF").expect("Kernel provider must export its handoff");
     match (image.as_str(), handoff.as_str()) {
-        ("elf", "sbi") => elf(&verify),
+        ("elf", "sbi") => elf(verify),
         ("pecoff", "uefi") => {
             assert!(
                 env::var_os("DEP_SHUYRA_KERNEL_LINKER_SCRIPT").is_none(),

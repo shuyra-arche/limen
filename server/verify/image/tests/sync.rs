@@ -11,13 +11,14 @@ guest::entry! {
 
     test: {
         collected;
+        #[path = "../../../tests/metal/sync/collected/mod.rs"]
         mod contracts;
     },
 
     #[cfg(target_arch = "riscv64")]
     bench: {
         measurement::check;
-        #[path = "../../../../benches/metal/sync/shared/mod.rs"]
+        #[path = "../../../benches/metal/sync/shared/mod.rs"]
         mod measurement;
     },
 }

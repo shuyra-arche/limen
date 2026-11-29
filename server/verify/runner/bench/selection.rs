@@ -49,8 +49,18 @@ impl Selection {
                 purpose: purpose.name().into(),
             });
         }
-        result.selected()?;
+        result.measurement_only()?;
         Ok(result)
+    }
+
+    /// New builds contain only measurement images. Historical selection
+    /// receipts may retain ordinary candidates which were never executed.
+    fn measurement_only(&self) -> Result<()> {
+        require(
+            self.candidates.iter().all(|candidate| candidate.purpose == "bench"),
+            "non-benchmark image in measurement build",
+        )?;
+        self.selected().map(|_| ())
     }
 
     fn selected(&self) -> Result<BTreeMap<String, String>> {
@@ -119,10 +129,6 @@ pub fn run_set(artifacts: &Path, root: &Path) -> Result<()> {
 
     let mut failures = Vec::new();
     for candidate in &selection.candidates {
-        if candidate.purpose != "bench" {
-            println!("Not selected (test purpose): {}", candidate.cargo.target);
-            continue;
-        }
         println!("Measure: {}", candidate.cargo.target);
         let result = (|| {
             require(

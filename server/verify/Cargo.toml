@@ -5,6 +5,9 @@ members = [
     "runner/observe",
     "guest",
     "guest/uefi",
+    "build",
+    "image",
+    "../benches",
     "../tests/target",
     "../tests/target/aarch64",
     "../tests/target/module",
@@ -14,6 +17,7 @@ members = [
 default-members = ["runner"]
 
 [workspace.dependencies]
+verification-build = { path = "build" }
 guest = { package = "guest-support", path = "guest" }
 kernel = { path = ".." }
 limen-treaty = { path = "../../treaty" }

@@ -38,8 +38,12 @@ expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen
 [[ -z $(build x86_64-unknown-uefi x86_64 none | directives) ]]
 [[ -z $(build aarch64-unknown-uefi x86_64 uefi | directives) ]]
 # Exercise the actual final-image build script with its direct dependency's metadata.
-CARGO_MANIFEST_DIR="$root/server/tests/target" \
-    rustc --edition 2024 -D warnings "$root/server/tests/target/build.rs" -o "$scratch/guest"
+CARGO_MANIFEST_DIR="$root/server/verify/build" \
+    rustc --edition 2024 -D warnings --crate-name verification_build --crate-type rlib \
+        "$root/server/verify/build/link.rs" -o "$scratch/libverification_build.rlib"
+rustc --edition 2024 -D warnings \
+    --extern verification_build="$scratch/libverification_build.rlib" \
+    "$root/server/tests/target/build.rs" -o "$scratch/guest"
 guest() {
     env -u DEP_SHUYRA_KERNEL_IMAGE_FORMAT -u DEP_SHUYRA_KERNEL_HANDOFF \
         -u DEP_SHUYRA_KERNEL_LINKER_SCRIPT "$@" "$scratch/guest"

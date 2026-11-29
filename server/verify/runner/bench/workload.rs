@@ -98,12 +98,17 @@ impl Workload {
                 digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()),
                 "invalid workload digest",
             )?;
-            owner |= path.starts_with("server/benches");
-            entry |= path.starts_with("server/tests/target")
-                && path
-                    .strip_prefix("server/tests/target")?
-                    .components()
-                    .any(|part| matches!(part.as_os_str().to_str(), Some("tests" | "benches")));
+            let dedicated = path.starts_with("server/benches/entry");
+            owner |= path.starts_with("server/benches") && !dedicated;
+            // Keep validating historical evidence without retaining old source
+            // paths or accepting a benchmark entry as its own workload.
+            entry |= dedicated
+                || path.starts_with("server/verify/image/tests")
+                || (path.starts_with("server/tests/target")
+                    && path
+                        .strip_prefix("server/tests/target")?
+                        .components()
+                        .any(|part| matches!(part.as_os_str().to_str(), Some("tests" | "benches"))));
         }
         require(owner && entry, "missing benchmark entry or owner inputs")
     }

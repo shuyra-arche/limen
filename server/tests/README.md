@@ -95,7 +95,7 @@ running it in every UEFI image.
 The image packages under `tests/target/` retain their Cargo-discovered
 entries. `verify/guest/` owns the reusable entry, machine declaration,
 completion and PCI fixtures; its UEFI library supplies loader and board
-services. Each final image's build script calls `verify/build/link.rs`
+services. Each final image's build script calls the Host `verification-build` library
 with its direct Kernel dependency's published image and handoff metadata.
 The real guest ELF extension is in `verify/image/elf/`, separate from the
 Kernel linker layout. Only the independent Module package builds extra ELFs.
@@ -138,7 +138,8 @@ libtest case filters after `--` to the native runner.
 
 Add `--release` for the optimized image and select a fresh evidence root.
 For independent Module images select `-p module-guest --test lifecycle`.
-For all ordinary guests, select `-p kernel-guest -p riscv64-guest --tests`
+For all ordinary guests, select
+`-p kernel-guest -p riscv64-guest -p shared-guest --tests`
 (or the actual ISA-specific package). Target CI uses `--tests` for the
 selected execution packages. Check verifies package coverage with Cargo
 metadata; it never classifies individual test names. Each architecture/profile
@@ -172,7 +173,7 @@ semihosting is enabled to report completion.
 | Boot | `kernel-guest:boot-handoff`: original SBI/UEFI handoff, major/minor stacks, firmware reservation, memory admission and Foundation |
 | Execution | `kernel-guest:execution-lifecycle`: creation, admission, cancellation, exact departure, return, reap and stack reuse on all architectures |
 | Migration | `kernel-guest:execution-migration`: cross-processor continuation, stack, ABI and stale receipts |
-| Sync | `kernel-guest:sync`: collected cases and native synchronization contracts, plus the riscv64 enabled-interrupt contract |
+| Sync | `shared-guest:sync`: collected cases and native synchronization contracts, plus the riscv64 enabled-interrupt contract |
 | Participation | `riscv64-guest:execution-participation`: independent occupancies, exact switch-boundary integer registers, Turn/Snapshot, three admitted participants, fourth rejected |
 | Interrupt | `riscv64-guest:aplic,plic-sstc,ipi`, `aarch64-guest:gic`, `x86_64-guest:apic-failure,apic-timer,ioapic,ipi`: real sources, claims, timer effects and launch failures |
 | CPU translation | `aarch64-guest:paging`, `x86_64-guest:paging`, `module-guest:lifecycle` on riscv64: retained roots, exact context and actual translation |
@@ -282,13 +283,14 @@ guest::entry! {
 
     test: {
         collected;
+        #[path = "../../../tests/metal/sync/collected/mod.rs"]
         mod contracts;
     },
 
     #[cfg(target_arch = "riscv64")]
     bench: {
         measurement::check;
-        #[path = "../../../../benches/metal/sync/shared/mod.rs"]
+        #[path = "../../../benches/metal/sync/shared/mod.rs"]
         mod measurement;
     },
 }
@@ -302,14 +304,18 @@ missing or unsupported combinations. PE/COFF uses the native UEFI linker.
 Both use the same linker, startup, machine preparation,
 process settlement and completion contract. They execute in separate boots.
 No separate benchmark workspace or lockfile is required.
-The first target, `riscv64-guest:clock`, establishes a measurement transport
-over the admitted RISC-V timebase. The Sync owner uses two machine topologies:
+The first target, `kernel-bench:clock`, establishes a measurement transport
+over the admitted RISC-V timebase. The independent Bench package lives under `server/benches/` and declares
+its two actual image entries in `entry/`. The shared image package under
+`server/verify/image/` owns the single four-processor Sync entry; its test
+contracts remain with `tests/metal/sync/collected/`. The Sync owner uses two
+machine topologies:
 
 | Image | Active processors | Measurement series |
 | --- | --- | --- |
 | `sync-local` | 1 | `leaf-local`, `turn-local` |
-| `kernel-guest:sync` | 4 | `leaf-shared`, `turn-shared` |
-| `kernel-guest:sync` | 2 of 4 | `atomic-alternating`, `leaf-alternating`, `turn-alternating` |
+| `shared-guest:sync` | 4 | `leaf-shared`, `turn-shared` |
+| `shared-guest:sync` | 2 of 4 | `atomic-alternating`, `leaf-alternating`, `turn-alternating` |
 
 The local workload increments a protected word on a one-processor machine.
 The shared workload starts three actual minor processors, then measures batches
@@ -325,7 +331,7 @@ subtract mechanically.
 target=riscv64gc-unknown-none-elf
 config="target.$target.runner=['$runner','bench','--evidence-root','/tmp/limen-bench']"
 cargo -Z panic-abort-tests --config "$config" bench --locked \
-    --manifest-path server/verify/Cargo.toml -p riscv64-guest \
+    --manifest-path server/verify/Cargo.toml -p kernel-bench \
     --target "$target" --bench clock
 ```
 
@@ -337,36 +343,34 @@ select its measurement callback on riscv64, use:
 
 ```sh
 cargo -Z panic-abort-tests --config "$config" bench --locked \
-    --manifest-path server/verify/Cargo.toml -p kernel-guest \
+    --manifest-path server/verify/Cargo.toml -p shared-guest \
     --features bench --target "$target" --test sync
 ```
 
 The feature is necessary because Cargo's custom harness does not supply
 a separate compile-time benchmark configuration. Selecting a Test image
 through the bench runner, or the reverse, is a purpose mismatch.
-For the complete selected architecture, Cargo discovers and compiles both
-integration and dedicated benchmark targets. The runner selects only images
-whose compiled declaration specifies the benchmark purpose:
+For the supported measurement target, Cargo selects only the dedicated
+Bench package and the shared image package's measurement callback.
+The runner validates their compiled purpose:
 
 ```sh
 mkdir -p /tmp/limen-set
 cargo -Z panic-abort-tests bench --locked --no-run --message-format=json \
     --manifest-path server/verify/Cargo.toml \
-    -p kernel-guest -p riscv64-guest \
-    --features kernel-guest/bench,riscv64-guest/bench \
+    -p kernel-bench -p shared-guest --features shared-guest/bench \
     --target "$target" --tests --benches > /tmp/limen-set/artifacts.jsonl
 "$runner" bench-set --artifacts /tmp/limen-set/artifacts.jsonl \
     --evidence-root /tmp/limen-set
 ```
 
-The runner records the exact candidate set and image digests in
-`selection.json` before starting any machine. Test-purpose integration
-images are not selected, and produce no verdict. A dedicated benchmark
-target declaring test purpose, an incomplete Cargo build, or an empty
-benchmark selection is an error. All selected benchmarks are attempted
-even if an earlier measurement fails. This discovery costs compilation of
-the candidate Test images, but requires neither a target-name list nor
-an additional source declaration.
+The runner records the exact measurement image set and digests in
+`selection.json` before starting any machine. A Test-purpose image,
+an incomplete Cargo build, or an empty benchmark selection is an error.
+All selected benchmarks are attempted even if an earlier measurement fails.
+The ordinary Test packages are not selected or built by this invocation.
+Cargo discovers the actual harness artifacts; no list of workload functions
+or test names is used to select measurements.
 
 The clock and local Sync benchmarks use 1,024 warmup iterations and nine
 batches of 16,384 operations. Each shared Sync series uses 512 warmup
@@ -392,9 +396,9 @@ performance threshold is a correctness criterion. The independent Bench
 workflow builds both kinds of Cargo targets and executes the discovered
 benchmark-purpose images with Cargo's optimized bench profile on riscv64.
 It has separate triggers, concurrency, job results and evidence artifacts.
-It runs automatically on pull requests changing benchmark code, guest
-integration entries (which can provide either purpose), or shared build
-and execution facilities. Ordinary kernel changes and pushes do not
+It runs automatically on pull requests changing benchmark code, shared
+image entries, or shared build and execution facilities. Ordinary Test-only
+entries and Kernel source changes do not trigger measurements. Ordinary pushes do not
 automatically run measurements; select a revision
 with workflow dispatch once the workflow is on the default branch.
 Target CI runs correctness tests only. Both workflows
