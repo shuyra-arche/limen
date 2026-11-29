@@ -143,6 +143,15 @@ switching and runtime IRQ admission; asynchronous return still checks the
 additional NMI or CET, return flags and supervisor-state conditions in
 its own runtime path. These pure descriptions do not grant native authority.
 
+## Interrupt ownership
+
+AArch64's architectural Generic Timer belongs to
+`metal/interrupt/aarch64/internal/timer/`. The original GIC remains at
+`metal/interrupt/aarch64/gic/`, with one physical domain and independent
+Distributor, Redistributor and CPU Interface components. SPI routing,
+PPI/SGI inputs and the actual claim completion remain with their original
+owners. No duplicate GIC domain or external forwarding module is created.
+
 ## Counter sources
 
 The native counter backends in `metal/chrono/{riscv64,aarch64,x86_64}/`

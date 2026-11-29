@@ -4,7 +4,7 @@ use crate::metal::{
     interrupt::aarch64::gic::redistributor::input::description::{
         PrivateInterrupt, PrivateInterrupts,
     },
-    platform::description::devicetree::{DeviceTree, Error, NodeId},
+    platform::description::treaty::devicetree::{DeviceTree, Error, NodeId},
 };
 
 /// The virtual timer's checked role within one GIC domain.
@@ -99,7 +99,7 @@ pub use virtual_timer::VirtualTimer;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReceptionFailure {
     Comparator(Failure),
-    Receiver(super::gic::reception::Failure),
+    Receiver(super::super::gic::reception::Failure),
     Empty,
 }
 

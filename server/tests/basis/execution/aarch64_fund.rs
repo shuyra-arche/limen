@@ -20,7 +20,7 @@ use kernel::{
         interrupt::{
             aarch64::{
                 gic::{cpu_interface::CpuInterface, redistributor::input::Ppi},
-                timer::{LocalTimer, VirtualTimer},
+                internal::timer::{LocalTimer, VirtualTimer},
             },
             treaty::StopSource,
         },

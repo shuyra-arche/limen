@@ -20,7 +20,7 @@ use kernel::{
                     input::{Ppi, description::PrivateInterrupts},
                 },
             },
-            timer::GenericTimer,
+            internal::timer::GenericTimer,
         },
         memory::access::treaty::device::DeviceWindow,
         platform::description::treaty::devicetree::DeviceTree,

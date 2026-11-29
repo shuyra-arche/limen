@@ -13,7 +13,7 @@ use kernel::{
         interrupt::{
             aarch64::{
                 gic::reception::{Failure as GicFailure, State as Reception},
-                timer::{LocalTimer, ReceptionFailure, VirtualTimer},
+                internal::timer::{LocalTimer, ReceptionFailure, VirtualTimer},
             },
             treaty::{AbsoluteTimer, ReminderProgress, StopTimer},
         },

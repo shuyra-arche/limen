@@ -4,7 +4,7 @@ use kernel::metal::{
     chrono::aarch64::description::GenericCounter,
     interrupt::aarch64::{
         gic::{GicV3, Trigger, redistributor::input::description::PrivateInterrupts},
-        timer::GenericTimer,
+        internal::timer::GenericTimer,
     },
     platform::{
         description::treaty::devicetree::{DeviceTree, Error},

@@ -8,7 +8,7 @@ use kernel::metal::{
     chrono::aarch64::{counter::VirtualCounter, description::GenericCounter},
     interrupt::aarch64::{
         gic::{Trigger, cpu_interface, redistributor::input::description::PrivateInterrupts},
-        timer::GenericTimer,
+        internal::timer::GenericTimer,
     },
     platform::firmware::treaty::psci::Psci,
 };

@@ -16,7 +16,7 @@ use kernel::{
     metal::{
         chrono::treaty::Clock,
         interrupt::{
-            aarch64::timer::LocalTimer,
+            aarch64::internal::timer::LocalTimer,
             treaty::{AbsoluteTimer, ReminderProgress, StopTimer, TimerReceipt},
         },
         platform::boot::treaty::write,

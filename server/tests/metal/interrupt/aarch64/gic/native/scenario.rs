@@ -41,7 +41,7 @@ use kernel::metal::{
             },
             sgi::Sgi,
         },
-        timer::{Failure as TimerFailure, GenericTimer, LocalTimer, VirtualTimer},
+        internal::timer::{Failure as TimerFailure, GenericTimer, LocalTimer, VirtualTimer},
     },
     memory::access::treaty::device::DeviceWindow,
     platform::{

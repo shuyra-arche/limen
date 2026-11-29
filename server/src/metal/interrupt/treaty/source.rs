@@ -7,7 +7,7 @@ use super::{
 use crate::metal::{
     chrono::treaty::{Clock, Deadline},
     interrupt::{
-        aarch64::timer::ReceptionFailure, riscv64::internal::timer::Failure,
+        aarch64::internal::timer::ReceptionFailure, riscv64::internal::timer::Failure,
         x86_64::internal::apic::Failure as ApicFailure,
     },
     processor::treaty::Interrupt,

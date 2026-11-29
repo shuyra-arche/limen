@@ -9,7 +9,7 @@ use kernel::{
     entry::hook::Binding,
     metal::{
         interrupt::{
-            aarch64::timer::LocalTimer,
+            aarch64::internal::timer::LocalTimer,
             treaty::{StopTimer, TimerReceipt},
         },
         processor::treaty::{Interrupt, RuntimeTrap},
