@@ -65,12 +65,21 @@ fn physical_receivers_share_and_move_the_original_ledger() {
             revoked: true
         })
     );
+    let branch = first.branch_id();
     assert_eq!(
-        original.reclaim(first.branch_id(), TurnMode::Slow),
-        Err(Error::References)
+        std::thread::spawn(move || original.reclaim(branch, TurnMode::Slow))
+            .join()
+            .unwrap(),
+        Err(Error::References),
     );
     assert!(borrow.release().is_ok());
-    original.reclaim(first.branch_id(), TurnMode::Slow).unwrap();
+    let other = std::thread::spawn(move || original.reclaim(branch, TurnMode::Slow));
+    let local = original.reclaim(branch, TurnMode::Slow);
+    let remote = other.join().unwrap();
+    assert!(matches!(
+        (local, remote),
+        (Ok(()), Err(Error::Receiver)) | (Err(Error::Receiver), Ok(()))
+    ));
     let (next, _) = issue(original).unwrap();
     assert_ne!(next.pend_id(), moved.pend_id());
     assert_eq!(revoker.revoke(), Err(Error::Receiver));
@@ -326,4 +335,101 @@ fn derive_depth_limit_preserves_the_destination_and_checks_every_ancestor() {
     parent.release().unwrap();
     root.reclaim(parent.branch_id(), TurnMode::Slow).unwrap();
     independent.release().unwrap();
+}
+
+#[test]
+fn racing_derive_and_ancestor_close_has_one_protected_order() {
+    use std::{sync::Barrier, thread};
+
+    let original = place();
+    let receiver = place();
+    let (parent, revoke) = issue(original).unwrap();
+    let start = Barrier::new(2);
+    let outcome = thread::scope(|scope| {
+        let issuer = scope.spawn(|| {
+            let mut workspace = TurnWorkspace::<2>::new();
+            let mut plan = workspace.plan();
+            parent.plan(&mut plan);
+            receiver.plan(&mut plan);
+            start.wait();
+            plan.acquire(TurnMode::Slow, |held| parent.derive(held, receiver, 3))
+                .unwrap()
+        });
+        start.wait();
+        revoke.revoke().unwrap();
+        issuer.join().unwrap()
+    });
+
+    match outcome {
+        Ok((child, _)) => {
+            assert_eq!(
+                change(child, receiver, |held| child.resolve(held)),
+                Err(Error::Revoked)
+            );
+            child.release().unwrap();
+            receiver.reclaim(child.branch_id(), TurnMode::Slow).unwrap();
+        }
+        Err(Error::Revoked) => {
+            let (unrelated, _) = issue(receiver).unwrap();
+            unrelated.release().unwrap();
+        }
+        Err(other) => panic!("unexpected derive verdict: {other:?}"),
+    }
+    parent.release().unwrap();
+    original
+        .reclaim(parent.branch_id(), TurnMode::Slow)
+        .unwrap();
+}
+
+#[test]
+fn busy_child_discovery_retries_the_same_edge_before_advancing() {
+    use crate::metal::sync::treaty::TurnAcquireError;
+    use std::{sync::mpsc, thread};
+
+    let original = place();
+    let child_slot = place();
+    let (parent, revoke) = issue(original).unwrap();
+    let (child, _) = change(parent, child_slot, |held| {
+        parent.derive(held, child_slot, 3)
+    })
+    .unwrap();
+    revoke.revoke().unwrap();
+    let (entered, waiting) = mpsc::channel();
+    let (resume, done) = mpsc::channel();
+    let locked = thread::spawn(move || {
+        child_slot
+            .0
+            .acquire(|_| {
+                entered.send(()).unwrap();
+                done.recv().unwrap();
+            })
+            .unwrap();
+    });
+    waiting.recv().unwrap();
+    let attempt = revoke.discover(TurnMode::Fast);
+    resume.send(()).unwrap();
+    locked.join().unwrap();
+
+    assert!(matches!(
+        attempt,
+        Err(Error::Acquire(TurnAcquireError::Busy))
+    ));
+    assert!(child_slot.resume_revocation().unwrap().is_none());
+    assert!(matches!(
+        revoke.discover(TurnMode::Fast),
+        Ok(Discovery::Progress)
+    ));
+    assert!(child_slot.resume_revocation().unwrap().is_some());
+    assert!(matches!(
+        revoke.discover(TurnMode::Fast),
+        Ok(Discovery::Scanned)
+    ));
+    child.release().unwrap();
+    child_slot
+        .reclaim(child.branch_id(), TurnMode::Slow)
+        .unwrap();
+    parent.release().unwrap();
+    original
+        .reclaim(parent.branch_id(), TurnMode::Slow)
+        .unwrap();
 }
