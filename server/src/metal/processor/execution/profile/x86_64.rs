@@ -1,39 +1,98 @@
-//! The basic x87/SSE save shape and the controls allowing its use.
+//! Admission of the basic x87/SSE save shape.
+
+use crate::metal::processor::description::x86_64::{
+    isa::{X86Extension, X86Isa},
+    status::FloatingControl,
+};
 
 /// Where to check the enabled state components after validating the base controls.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StateControl {
+enum StateControl {
     Legacy,
     Xcr0,
 }
 
 impl StateControl {
-    pub const fn from_registers(edx: u32, ecx: u32, cr0: usize, cr4: usize) -> Option<Self> {
-        const FXSR: u32 = 1 << 24;
-        const SSE: u32 = 1 << 25;
-        const SSE2: u32 = 1 << 26;
-        const XSAVE: u32 = 1 << 26;
-        const OSXSAVE: u32 = 1 << 27;
-        const EM: usize = 1 << 2;
-        const TS: usize = 1 << 3;
-        const OS_FXSR: usize = 1 << 9;
-        const OS_XSAVE: usize = 1 << 18;
-        let features = FXSR | SSE | SSE2;
-        if edx & features != features || cr0 & (EM | TS) != 0 || cr4 & OS_FXSR == 0 {
+    fn select(isa: X86Isa, controls: FloatingControl) -> Option<Self> {
+        if !isa.has(X86Extension::Fxsave)
+            || !isa.has(X86Extension::Sse)
+            || !isa.has(X86Extension::Sse2)
+            || controls.emulation()
+            || controls.switched()
+            || !controls.os_fxsave()
+        {
             return None;
         }
-        match (cr4 & OS_XSAVE != 0, ecx & OSXSAVE != 0) {
+        match (controls.os_xsave(), controls.reported_xsave()) {
             (false, false) => Some(Self::Legacy),
-            (true, true) if ecx & XSAVE != 0 => Some(Self::Xcr0),
+            (true, true) if isa.has(X86Extension::Xsave) => Some(Self::Xcr0),
             _ => None,
         }
     }
 }
 
-pub const fn base_xcr0(bits: u64) -> bool {
+const fn base_xcr0(bits: u64) -> bool {
     const X87: u64 = 1;
     const SSE: u64 = 1 << 1;
     bits == (X87 | SSE)
+}
+
+/// One local observation of the common native execution profile.
+/// It stays within the immediate masked admission check.
+#[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+pub(in crate::metal::processor::execution) struct Observation {
+    pub(in crate::metal::processor::execution) flags: usize,
+    pub(in crate::metal::processor::execution) cr4: usize,
+    control: StateControl,
+}
+
+#[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+impl Observation {
+    pub(in crate::metal::processor::execution) fn read() -> Option<Self> {
+        use crate::metal::processor::description::x86_64::status;
+        use core::arch::{asm, x86_64::__cpuid};
+
+        let features = __cpuid(1);
+        let (cr0, cr4, flags): (usize, usize, usize);
+        unsafe {
+            asm!("mov {}, cr0", "mov {}, cr4", "pushfq", "pop {}",
+                out(reg) cr0, out(reg) cr4, out(reg) flags);
+        }
+        if !status::paging(cr0) || !status::interrupts_masked(flags) {
+            return None;
+        }
+        let control = StateControl::select(
+            X86Isa::from_leaf_one(features.ecx, features.edx),
+            FloatingControl::from_registers(cr0, cr4, features.ecx),
+        )?;
+        Some(Self {
+            flags,
+            cr4,
+            control,
+        })
+    }
+
+    /// XGETBV is permitted only after the original controls and ISA agree.
+    pub(in crate::metal::processor::execution) fn ready(&self) -> bool {
+        use core::arch::asm;
+
+        match self.control {
+            StateControl::Legacy => true,
+            StateControl::Xcr0 => {
+                let (low, high): (u32, u32);
+                unsafe {
+                    asm!("xgetbv", in("ecx") 0u32, out("eax") low, out("edx") high,
+                        options(nomem, nostack, preserves_flags));
+                }
+                base_xcr0(u64::from(high) << 32 | u64::from(low))
+            }
+        }
+    }
+
+    /// The asynchronous path additionally checks enabled supervisor state.
+    pub(in crate::metal::processor::execution) fn extended(&self) -> bool {
+        self.control == StateControl::Xcr0
+    }
 }
 
 #[cfg(test)]

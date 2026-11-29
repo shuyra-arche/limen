@@ -1,41 +1,15 @@
 //! Win64 cooperative call boundary, shared by the native x86_64 profiles.
 
-use core::{
-    arch::{asm, naked_asm, x86_64::__cpuid},
-    mem::offset_of,
-};
+use core::{arch::naked_asm, mem::offset_of};
 
-use crate::metal::processor::{
-    description::x86_64::status,
-    execution::profile::x86_64::{StateControl, base_xcr0},
-};
+use crate::metal::processor::execution::profile::x86_64::Observation;
 
 // The base save shape does not own AVX or other extended components.
 #[cfg(target_feature = "avx")]
 compile_error!("cooperative x86_64 requires the base x87/SSE execution profile");
 
 pub(in crate::metal::processor) fn ready() -> bool {
-    let features = __cpuid(1);
-    let (cr0, cr4, flags): (usize, usize, usize);
-    unsafe {
-        asm!("mov {}, cr0", "mov {}, cr4", "pushfq", "pop {}",
-            out(reg) cr0, out(reg) cr4, out(reg) flags);
-    }
-    if !status::paging(cr0) || !status::interrupts_masked(flags) {
-        return false;
-    }
-    match StateControl::from_registers(features.edx, features.ecx, cr0, cr4) {
-        None => false,
-        Some(StateControl::Legacy) => true,
-        Some(StateControl::Xcr0) => {
-            let (low, high): (u32, u32);
-            unsafe {
-                asm!("xgetbv", in("ecx") 0u32, out("eax") low, out("edx") high,
-                    options(nomem, nostack, preserves_flags));
-            }
-            base_xcr0(u64::from(high) << 32 | u64::from(low))
-        }
-    }
+    Observation::read().is_some_and(|profile| profile.ready())
 }
 
 #[repr(C, align(16))]

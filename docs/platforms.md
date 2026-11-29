@@ -133,6 +133,16 @@ original capacities and public query boundaries are retained. x86 instead
 uses its actual ACPI MADT and native CPUID identity; no DTB-shaped x86
 placeholder or shared execution authority is introduced.
 
+AArch64 and x86 Processor Description now interpret the actual instruction
+features and execution-control fields separately. AArch64's ID_AA64PFR0_EL1
+FP/AdvSIMD fields must describe the same supported floating capability;
+CPACR_EL1 independently describes access. x86 keeps CPUID instruction
+capabilities distinct from CR0/CR4 and the OSXSAVE state report. The
+Execution Profile owns one local native observation shared by cooperative
+switching and runtime IRQ admission; asynchronous return still checks the
+additional NMI or CET, return flags and supervisor-state conditions in
+its own runtime path. These pure descriptions do not grant native authority.
+
 ## Counter sources
 
 The native counter backends in `metal/chrono/{riscv64,aarch64,x86_64}/`

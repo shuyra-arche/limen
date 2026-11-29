@@ -1,24 +1,16 @@
 //! AArch64 cooperative call boundary and base FP/SIMD state.
 
-use core::{
-    arch::{asm, naked_asm},
-    mem::offset_of,
-};
+use core::{arch::naked_asm, mem::offset_of};
 
 use crate::metal::processor::{
-    execution::profile::aarch64::base_simd, executor::aarch64::entry::masked_stack,
+    execution::profile::aarch64, executor::aarch64::entry::masked_stack,
 };
 
 #[cfg(target_feature = "sve")]
 compile_error!("cooperative AArch64 requires the base FP/SIMD execution profile");
 
 pub(in crate::metal::processor) fn ready() -> bool {
-    if !masked_stack() {
-        return false;
-    }
-    let access: usize;
-    unsafe { asm!("mrs {}, CPACR_EL1", out(reg) access, options(nomem, nostack, preserves_flags)) };
-    base_simd(access)
+    masked_stack() && aarch64::ready()
 }
 
 #[repr(C, align(16))]

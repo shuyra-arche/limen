@@ -1,10 +1,12 @@
 use crate::metal::processor::{
-    description::x86_64::status, execution::terminal::x86_64::idt, treaty::entry::EntryControl,
+    description::x86_64::{cpu::initial_apic_id, status},
+    execution::terminal::x86_64::idt,
+    treaty::entry::EntryControl,
 };
 use core::arch::{asm, x86_64::__cpuid};
 
 pub(crate) fn boot_identity() -> usize {
-    (__cpuid(1).ebx >> 24) as usize
+    usize::from(initial_apic_id(__cpuid(1).ebx))
 }
 
 /// Actual interrupt descriptor table control in ring zero.

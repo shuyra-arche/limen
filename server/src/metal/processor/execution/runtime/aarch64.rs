@@ -19,7 +19,7 @@ use crate::metal::{
 use super::{
     super::{
         cooperative::aarch64::{Saved, switch},
-        profile::aarch64::base_simd,
+        profile::aarch64 as profile,
         terminal::{Terminal, aarch64 as terminal},
     },
     Capture, Entry, InstallError, Interrupt,
@@ -144,12 +144,11 @@ fn uses_sp_el1() -> bool {
 }
 
 fn profile_ready() -> bool {
-    let (access, control): (usize, u64);
+    let control: u64;
     unsafe {
-        asm!("mrs {}, CPACR_EL1", "mrs {}, SCTLR_EL1", out(reg) access, out(reg) control,
-             options(nomem, nostack, preserves_flags));
-    }
-    base_simd(access) && control & NMI_CONTROLS == 0
+        asm!("mrs {}, SCTLR_EL1", out(reg) control, options(nomem, nostack, preserves_flags))
+    };
+    control & NMI_CONTROLS == 0 && profile::ready()
 }
 
 /// The live original EL1 frame.

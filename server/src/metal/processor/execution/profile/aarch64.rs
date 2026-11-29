@@ -1,35 +1,38 @@
-//! Actual CPACR_EL1 fields required by the base FP/SIMD save shape.
+//! Admission of the base FP/SIMD execution save shape.
 
-const FPEN_SHIFT: u32 = 20;
-const ZEN_SHIFT: u32 = 16;
-const SMEN_SHIFT: u32 = 24;
-const FIELD: usize = 3;
+use crate::metal::processor::description::aarch64::{
+    isa::{Aarch64Isa, Floating},
+    status::FloatingControl,
+};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Access {
-    Trapped,
-    Privileged,
-    Open,
+/// Select the actual save shape only when both capability and access agree.
+/// Raw descriptions cannot themselves establish the live execution profile.
+fn base_simd(isa: Aarch64Isa, access: FloatingControl) -> bool {
+    matches!(isa.floating(), Some(Floating::Base | Floating::Half))
+        && matches!(access.floating(), 1 | 3)
+        && access.scalable() == 0
+        && access.streaming() == 0
 }
 
-impl Access {
-    fn from_bits(bits: usize) -> Self {
-        match bits & FIELD {
-            1 => Self::Privileged,
-            3 => Self::Open,
-            _ => Self::Trapped,
-        }
-    }
-}
+/// Observe the same base profile for ordinary and asynchronous execution.
+/// The caller has checked the actual EL1 context and its ordinary mask.
+#[cfg(all(limen_cooperative, target_arch = "aarch64"))]
+pub(in crate::metal::processor::execution) fn ready() -> bool {
+    use core::arch::asm;
 
-/// Interpret the supplied CPACR_EL1 value for the base FP/SIMD save shape.
-/// Neither an observation of the current PE nor proof of its capabilities.
-pub fn base_simd(bits: usize) -> bool {
-    matches!(
-        Access::from_bits(bits >> FPEN_SHIFT),
-        Access::Privileged | Access::Open
-    ) && (bits >> ZEN_SHIFT) & FIELD == 0
-        && (bits >> SMEN_SHIFT) & FIELD == 0
+    let (features, access): (u64, usize);
+    unsafe {
+        asm!(
+            "mrs {}, ID_AA64PFR0_EL1",
+            "mrs {}, CPACR_EL1",
+            out(reg) features, out(reg) access,
+            options(nomem, nostack, preserves_flags),
+        )
+    };
+    base_simd(
+        Aarch64Isa::from_pfr0(features),
+        FloatingControl::from_bits(access),
+    )
 }
 
 #[cfg(test)]

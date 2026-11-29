@@ -3,10 +3,7 @@
 mod tables;
 
 use core::{
-    arch::{
-        asm, naked_asm,
-        x86_64::{__cpuid, __cpuid_count},
-    },
+    arch::{asm, naked_asm, x86_64::__cpuid_count},
     mem::{offset_of, size_of},
     ops::Range,
     sync::atomic::{AtomicBool, Ordering},
@@ -25,7 +22,7 @@ use crate::metal::{
 use super::{
     super::{
         cooperative::x86_64::{Saved, switch},
-        profile::x86_64::{StateControl, base_xcr0},
+        profile::x86_64::Observation,
         terminal::{Terminal, x86_64 as terminal},
     },
     Capture, Entry, InstallError, Interrupt,
@@ -159,35 +156,18 @@ fn masked() -> bool {
 }
 
 fn profile_ready() -> bool {
-    let features = __cpuid(1);
-    let (cr0, cr4, flags): (usize, usize, usize);
-    unsafe {
-        asm!("mov {}, cr0", "mov {}, cr4", "pushfq", "pop {}",
-            out(reg) cr0, out(reg) cr4, out(reg) flags);
-    }
-    if !status::paging(cr0)
-        || !status::interrupts_masked(flags)
-        || flags & (NESTED_TASK | VIRTUAL_8086) != 0
-        || cr4 & CET != 0
+    let Some(profile) = Observation::read() else {
+        return false;
+    };
+    if profile.flags & (NESTED_TASK | VIRTUAL_8086) != 0
+        || profile.cr4 & CET != 0
+        || !profile.ready()
     {
         return false;
     }
-    match StateControl::from_registers(features.edx, features.ecx, cr0, cr4) {
-        None => false,
-        Some(StateControl::Legacy) => true,
-        Some(StateControl::Xcr0) => {
-            let (low, high): (u32, u32);
-            unsafe {
-                asm!("xgetbv", in("ecx") 0u32, out("eax") low, out("edx") high,
-                    options(nomem, nostack, preserves_flags));
-            }
-            if !base_xcr0(u64::from(high) << 32 | u64::from(low)) {
-                return false;
-            }
-            // XSAVES can add supervisor state outside XCR0.
-            __cpuid_count(0x0d, 1).eax & (1 << 3) == 0 || supervisor_state_empty()
-        }
-    }
+    // XSAVES can add supervisor state outside XCR0. Unlike the ordinary
+    // switch, asynchronous capture requires this additional condition.
+    !profile.extended() || __cpuid_count(0x0d, 1).eax & (1 << 3) == 0 || supervisor_state_empty()
 }
 
 fn supervisor_state_empty() -> bool {
