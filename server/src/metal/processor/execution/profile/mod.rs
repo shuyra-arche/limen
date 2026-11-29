@@ -1,19 +1,8 @@
-//! Portable controls required by the native cooperative save shapes.
+//! Admission of actual machine save shapes, with portable field checks.
 
-#[cfg_attr(
-    not(any(test, all(limen_cooperative, target_arch = "aarch64"))),
-    expect(
-        dead_code,
-        reason = "only AArch64 cooperative execution uses this save shape"
-    )
-)]
+#[cfg(any(test, all(limen_cooperative, target_arch = "aarch64")))]
 pub(super) mod aarch64;
-
-#[cfg_attr(
-    not(any(test, all(limen_cooperative, target_arch = "x86_64"))),
-    expect(
-        dead_code,
-        reason = "only x86_64 cooperative execution uses this save shape"
-    )
-)]
+#[cfg(any(test, all(limen_cooperative, target_arch = "riscv64")))]
+pub(super) mod riscv64;
+#[cfg(any(test, all(limen_cooperative, target_arch = "x86_64")))]
 pub(super) mod x86_64;

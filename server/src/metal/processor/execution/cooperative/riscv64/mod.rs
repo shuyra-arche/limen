@@ -4,16 +4,12 @@ use core::{arch::global_asm, mem::offset_of};
 
 use crate::metal::{
     interrupt::riscv64::internal::supervisor,
-    memory::mmu::riscv64::internal::context::Context,
-    processor::executor::{local, riscv64::entry::status},
+    processor::{execution::profile::riscv64 as profile, executor::local},
 };
 
 /// The native integer-only switch is valid in the verified Bare environment.
 pub(in crate::metal::processor) fn ready() -> bool {
-    let status = status();
-    status.masked()
-        && status.extensions_off()
-        && Context::current() == Some(Context::BARE)
+    profile::ready()
         // The switch keeps SIE masked. An individually enabled source needs
         // the verified, permanent runtime entry to receive it on either side.
         && (supervisor::all_masked()

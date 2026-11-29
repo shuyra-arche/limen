@@ -12,6 +12,7 @@ use crate::metal::{
         riscv64::internal::supervisor::{self, Cause},
         treaty::TimerReceipt,
     },
+    platform::handoff::terminal_for_trap,
     processor::{
         description::riscv64::status::{SIE, SUPERVISOR_PREVIOUS, Status},
         execution::cooperative::Context,
@@ -23,7 +24,8 @@ use crate::metal::{
 use super::{
     super::{
         cooperative::riscv64::{Saved, switch},
-        terminal::{Terminal, riscv64::trap as terminal},
+        profile::riscv64 as profile,
+        terminal::riscv64::trap as terminal,
     },
     Capture, Entry, InstallError, Interrupt,
 };
@@ -87,8 +89,7 @@ impl RuntimeTrap {
         let Some(local) = local::ordinary_local() else {
             return Err(InstallError::Context);
         };
-        let status = machine::status();
-        if !status.masked() || !status.extensions_off() || !supervisor::all_masked() {
+        if !profile::integer(machine::status()) || !supervisor::all_masked() {
             return Err(InstallError::Context);
         }
         let protection = unsafe { local.acquire_protection() };
@@ -114,7 +115,7 @@ impl RuntimeTrap {
         if machine::Native::observe() != Some(entry) {
             // A partial control write cannot safely be retried or treated as an
             // ordinary rejection. Keep both storage owners and stop.
-            Terminal::sbi_initial().reject(format_args!("FAIL Limen runtime trap installation"));
+            terminal_for_trap().reject(format_args!("FAIL Limen runtime trap installation"));
         }
         local.publish_runtime(self);
         Ok(())
@@ -213,8 +214,7 @@ impl Suspension {
         self.processor == processor
             && span.contains(&self.frame.pc)
             && status.previous_supervisor()
-            && status.masked()
-            && status.extensions_off()
+            && profile::integer(status)
     }
 
     /// On the original processor with interrupts masked, the native switch
@@ -234,7 +234,7 @@ impl Suspension {
 
 extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
     let status = Status::from_bits(frame.status);
-    if !status.previous_supervisor() || !status.masked() || !status.extensions_off() {
+    if !status.previous_supervisor() || !profile::integer(status) {
         return false;
     }
     let Some((processor, runtime)) = local::interrupt_local() else {

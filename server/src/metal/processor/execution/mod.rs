@@ -8,4 +8,5 @@ pub(super) mod runtime;
 
 pub(crate) mod terminal;
 
+#[cfg(any(limen_cooperative, test))]
 mod profile;
