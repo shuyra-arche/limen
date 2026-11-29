@@ -5,7 +5,7 @@ use core::{cmp::Ordering, ptr};
 use limen_treaty::model::InternalRange;
 
 use crate::{
-    basis::pend::Pend,
+    basis::pend::Root,
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Link, Tree},
@@ -33,7 +33,7 @@ struct Span {
     id: SpanId,
     range: InternalRange,
     phase: SpanPhase,
-    root: Pend<SpanId>,
+    root: Root<SpanId>,
 }
 
 pub struct SpanStorage<const CAPACITY: usize> {
@@ -110,7 +110,7 @@ impl SpanIndex {
             id,
             range,
             phase: SpanPhase::Open,
-            root: Pend::held(id),
+            root: Root::held(id),
         };
         assert!(self.entries.publish(reservation, span).is_ok());
         self.tree.insert(key.slot(), position);

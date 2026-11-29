@@ -44,51 +44,127 @@ enum Admission {
     Shut,
 }
 
-pub(crate) struct Pend<Permit> {
-    holding: Option<Permit>,
-    branch: Admission,
+enum HoldingState {
+    Held,
+    Exhausted,
 }
 
-impl<Permit: Copy> Pend<Permit> {
+struct Branch {
+    admission: Admission,
+}
+
+struct Pend<Permit> {
+    permit: Permit,
+    holding: HoldingState,
+}
+
+/// The co-located Pend and Branch for the resident single-holding paths.
+/// The original resource owner serializes changes to both in its Turn.
+pub(crate) struct Root<Permit> {
+    pend: Pend<Permit>,
+    branch: Branch,
+}
+
+impl<Permit: Copy> Root<Permit> {
     pub(crate) fn held(permit: Permit) -> Self {
         Self {
-            holding: Some(permit),
-            branch: Admission::Open,
+            pend: Pend {
+                permit,
+                holding: HoldingState::Held,
+            },
+            branch: Branch {
+                admission: Admission::Open,
+            },
         }
     }
 
+    fn is_held(&self) -> bool {
+        matches!(self.pend.holding, HoldingState::Held)
+    }
+
     pub(crate) fn resolve(&self) -> Result<Permit, Error> {
-        let permit = self.holding.ok_or(Error::Exhausted)?;
-        match self.branch {
-            Admission::Open => Ok(permit),
+        if !self.is_held() {
+            return Err(Error::Exhausted);
+        }
+        match self.branch.admission {
+            Admission::Open => Ok(self.pend.permit),
             Admission::Shut => Err(Error::Revoked),
         }
     }
 
     pub(crate) fn consume(&mut self) -> Result<Permit, Error> {
-        self.holding.take().ok_or(Error::Exhausted)
+        if !self.is_held() {
+            return Err(Error::Exhausted);
+        }
+        self.pend.holding = HoldingState::Exhausted;
+        Ok(self.pend.permit)
     }
 
     pub(crate) fn shut(&mut self) {
-        self.branch = Admission::Shut;
+        self.branch.admission = Admission::Shut;
     }
 }
 
-struct Root<Permit> {
+/// The authorization record supplied by a resident root owner. Its generation
+/// advances on publication, independently of consent and receipt generations.
+/// The owner keeps the backing storage and protects it with its existing Turn.
+struct ResidentRoot<Permit> {
     generation: Option<Generation>,
-    pend: Option<Pend<Permit>>,
+    record: Option<Root<Permit>>,
+}
+
+impl<Permit> ResidentRoot<Permit> {
+    const EMPTY: Self = Self {
+        generation: None,
+        record: None,
+    };
+
+    fn get(&self, generation: Generation) -> Result<&Root<Permit>, Error> {
+        if self.generation != Some(generation) {
+            return Err(Error::Receiver);
+        }
+        self.record.as_ref().ok_or(Error::Receiver)
+    }
+
+    fn get_mut(&mut self, generation: Generation) -> Result<&mut Root<Permit>, Error> {
+        if self.generation != Some(generation) {
+            return Err(Error::Receiver);
+        }
+        self.record.as_mut().ok_or(Error::Receiver)
+    }
+}
+
+impl<Permit: Copy> ResidentRoot<Permit> {
+    fn next_publication(&self) -> Result<Generation, Error> {
+        if self.record.as_ref().is_some_and(Root::is_held) {
+            return Err(Error::Installed);
+        }
+        Generation::next(self.generation).ok_or(Error::Exhausted)
+    }
+
+    fn publish(&mut self, generation: Generation, permit: Permit) {
+        assert_eq!(self.next_publication(), Ok(generation));
+        self.generation = Some(generation);
+        self.record = Some(Root::held(permit));
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    fn reclaim(&mut self, generation: Generation) -> Result<(), Error> {
+        if self.get(generation)?.is_held() {
+            return Err(Error::Receiver);
+        }
+        self.record = None;
+        Ok(())
+    }
 }
 
 /// A resident, prepaid receive position for a domain-issued kernel root.
 /// Distinct roots are independent, with no derivation in this kernel path.
-pub struct RootSlot<Permit>(TurnLock<Root<Permit>>);
+pub struct RootSlot<Permit>(TurnLock<ResidentRoot<Permit>>);
 
 impl<Permit: Copy + 'static> RootSlot<Permit> {
     pub const fn new() -> Self {
-        Self(TurnLock::new(Root {
-            generation: None,
-            pend: None,
-        }))
+        Self(TurnLock::new(ResidentRoot::EMPTY))
     }
 
     #[cfg(any(limen_cooperative, test))]
@@ -97,23 +173,11 @@ impl<Permit: Copy + 'static> RootSlot<Permit> {
             .expect("original root receive position");
     }
 
-    #[cfg(any(limen_cooperative, test))]
-    fn next_publication(root: &Root<Permit>) -> Result<Generation, Error> {
-        if root
-            .pend
-            .as_ref()
-            .is_some_and(|pend| pend.holding.is_some())
-        {
-            return Err(Error::Installed);
-        }
-        Generation::next(root.generation).ok_or(Error::Exhausted)
-    }
-
     /// Check the actual receiving position before the owning domain commits.
     #[cfg(any(limen_cooperative, test))]
     pub(crate) fn check_publication(&'static self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let root = held.access(&self.0).ok_or(Error::Protection)?;
-        Self::next_publication(root).map(|_| ())
+        root.next_publication().map(|_| ())
     }
 
     /// The domain owner admits the permit and the recipient in this Turn.
@@ -124,9 +188,8 @@ impl<Permit: Copy + 'static> RootSlot<Permit> {
         permit: Permit,
     ) -> Result<(RootHolding<Permit>, RootRevoker<Permit>), Error> {
         let root = held.access(&self.0).ok_or(Error::Protection)?;
-        let generation = Self::next_publication(root)?;
-        root.generation = Some(generation);
-        root.pend = Some(Pend::held(permit));
+        let generation = root.next_publication()?;
+        root.publish(generation, permit);
         let reference = RootRef {
             slot: self,
             generation,
@@ -170,17 +233,10 @@ impl<Permit: Copy> RootRef<Permit> {
         self.slot.plan(plan);
     }
 
-    fn original(self, root: &mut Root<Permit>) -> Result<&mut Pend<Permit>, Error> {
-        if root.generation != Some(self.generation) {
-            return Err(Error::Receiver);
-        }
-        root.pend.as_mut().ok_or(Error::Receiver)
-    }
-
     #[cfg(any(limen_cooperative, test))]
     pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
         let root = held.access(&self.slot.0).ok_or(Error::Protection)?;
-        self.original(root)?.resolve()
+        root.get(self.generation)?.resolve()
     }
 }
 
@@ -223,13 +279,13 @@ impl<Permit: Copy> RootHolding<Permit> {
     #[cfg(any(limen_cooperative, test))]
     pub(crate) fn release_locked(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let root = held.access(&self.0.slot.0).ok_or(Error::Protection)?;
-        self.0.original(root)?.consume()?;
+        root.get_mut(self.0.generation)?.consume()?;
         Ok(())
     }
 
     pub fn release(self) -> Result<(), Error> {
         self.0.slot.0.acquire(|root| {
-            self.0.original(root)?.consume()?;
+            root.get_mut(self.0.generation)?.consume()?;
             Ok(())
         })?
     }
@@ -241,27 +297,9 @@ pub struct RootRevoker<Permit: 'static>(RootRef<Permit>);
 impl<Permit: Copy> RootRevoker<Permit> {
     pub fn revoke(&self) -> Result<(), Error> {
         self.0.slot.0.acquire(|root| {
-            self.0.original(root)?.shut();
+            root.get_mut(self.0.generation)?.shut();
             Ok(())
         })?
-    }
-}
-
-enum State {
-    Fresh,
-    Published(Pend<AllocationPermit>),
-}
-
-impl State {
-    fn published(&mut self) -> &mut Pend<AllocationPermit> {
-        match self {
-            Self::Fresh => unreachable!("roles are issued only after publication"),
-            Self::Published(pend) => pend,
-        }
-    }
-
-    fn resolve(&mut self) -> Result<AllocationPermit, Error> {
-        self.published().resolve()
     }
 }
 
@@ -270,7 +308,7 @@ impl State {
 /// descendants or persistent uses. Its gate and holding share this Turn.
 pub struct PendSpace {
     permit_slot: AllocationPermitSlot,
-    state: TurnLock<State>,
+    root: TurnLock<ResidentRoot<AllocationPermit>>,
 }
 
 /// Preallocated receiving fields of the actual spending and close owners.
@@ -300,7 +338,7 @@ impl PendSpace {
     const fn with_permit(permit_slot: AllocationPermitSlot) -> Self {
         Self {
             permit_slot,
-            state: TurnLock::new(State::Fresh),
+            root: TurnLock::new(ResidentRoot::EMPTY),
         }
     }
 
@@ -326,19 +364,19 @@ impl PendSpace {
         }
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
-        plan.insert(&self.state).expect("initial PendSpace");
+        plan.insert(&self.root).expect("initial PendSpace");
         allowance.plan_initial_permit(&mut plan)?;
         plan.acquire(mode, |held| {
             let permit = allowance.issue_initial_permit(held, &self.permit_slot, limit)?;
-            let receiver = held.access(&self.state).expect("initial PendSpace");
-            if let State::Published(pend) = receiver {
-                return Err(if pend.holding.is_some() {
+            let receiver = held.access(&self.root).expect("initial PendSpace");
+            if let Some(root) = &receiver.record {
+                return Err(if root.is_held() {
                     Error::Installed
                 } else {
                     Error::Exhausted
                 });
             }
-            *receiver = State::Published(Pend::held(permit));
+            receiver.publish(Generation::FIRST, permit);
             *roles.spending = Some(Handle { space: self });
             *roles.closing = Some(Revoker { space: self });
             Ok(())
@@ -359,16 +397,19 @@ pub struct Revoker {
 
 impl Revoker {
     pub fn revoke(&self) -> Result<(), Error> {
-        Ok(self.space.state.acquire(|state| {
-            state.published().shut();
-        })?)
+        self.space.root.acquire(|root| {
+            root.get_mut(Generation::FIRST)?.shut();
+            Ok(())
+        })?
     }
 
     pub fn revoked(&self) -> Result<bool, Error> {
-        Ok(self
-            .space
-            .state
-            .acquire(|state| matches!(state.published().branch, Admission::Shut))?)
+        self.space.root.acquire(|root| {
+            Ok(matches!(
+                root.get(Generation::FIRST)?.branch.admission,
+                Admission::Shut
+            ))
+        })?
     }
 }
 
@@ -380,15 +421,22 @@ pub struct Handle {
 }
 
 impl Handle {
+    fn discover(self) -> Result<AllocationPermit, Error> {
+        self.space
+            .root
+            .acquire(|root| root.get(Generation::FIRST)?.resolve())?
+    }
+
     fn resolve(self, held: &mut TurnAccess<'_>) -> Result<AllocationPermit, Error> {
-        held.access(&self.space.state)
+        held.access(&self.space.root)
             .ok_or(Error::Protection)?
+            .get(Generation::FIRST)?
             .resolve()
     }
 
     pub(crate) fn plan_initial_access(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        let permit = self.space.state.acquire(|state| state.resolve())??;
-        plan.insert(&self.space.state)
+        let permit = self.discover()?;
+        plan.insert(&self.space.root)
             .expect("original spending position");
         permit.plan_allowance(plan)?;
         Ok(())
@@ -415,10 +463,10 @@ impl Handle {
         receiver: &'static AllocationConstruction,
         mode: TurnMode,
     ) -> Result<AllocationId, Error> {
-        let permit = self.space.state.acquire(|state| state.resolve())??;
+        let permit = self.discover()?;
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
-        plan.insert(&self.space.state).expect("original PendSpace");
+        plan.insert(&self.space.root).expect("original PendSpace");
         permit.source().plan_construction(
             &mut plan,
             candidate.region(),
@@ -438,14 +486,14 @@ impl Handle {
         receiver: &'static AllocationConstruction,
         mode: TurnMode,
     ) -> Result<AllocationId, Error> {
-        let permit = self.space.state.acquire(|state| state.resolve())??;
+        let permit = self.discover()?;
         let (region, allowance) = receiver.reservation()?;
         if allowance != permit.allowance() {
             return Err(allocator::Error::PermitOrigin.into());
         }
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
-        plan.insert(&self.space.state).expect("original PendSpace");
+        plan.insert(&self.space.root).expect("original PendSpace");
         permit
             .source()
             .plan_construction(&mut plan, region, allowance, receiver)?;
@@ -460,8 +508,8 @@ impl Handle {
     /// End the one external holding. Existing Allocator obligations remain
     /// in their original construction and source records.
     pub fn release(self) -> Result<(), Error> {
-        self.space.state.acquire(|state| {
-            state.published().consume()?;
+        self.space.root.acquire(|root| {
+            root.get_mut(Generation::FIRST)?.consume()?;
             Ok(())
         })?
     }

@@ -10,7 +10,7 @@ use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 use crate::{
     basis::{
         cell::{self, Cell, CellAccess, CellId, CellPermit, CellSlot, CellTurn},
-        pend::{self, Handle, Pend},
+        pend::{self, Handle, Root},
     },
     metal::{
         identity::treaty::Generation,
@@ -79,7 +79,7 @@ impl From<cell::Error> for TableError {
 
 struct Construction {
     cell: Cell,
-    holding: Pend<CellPermit>,
+    holding: Root<CellPermit>,
     access: Option<CellAccess>,
 }
 
@@ -266,7 +266,7 @@ impl TableStore {
             state.generation = Some(generation);
             state.node = Node::Constructing(Construction {
                 cell,
-                holding: Pend::held(permit),
+                holding: Root::held(permit),
                 access: None,
             });
             Ok(id)
