@@ -2,7 +2,7 @@
 
 use core::arch::global_asm;
 
-use crate::metal::processor::treaty::extension::Preservation;
+use crate::metal::processor::treaty::{ProcessorId, extension::Preservation};
 
 use super::Component;
 
@@ -14,14 +14,16 @@ pub enum Floating {
 }
 
 impl Floating {
-    pub(super) const fn component(self) -> Component {
+    pub(super) const fn component(self, processor: ProcessorId) -> Component {
         match self {
             Self::Single => Component {
+                processor,
                 words: 17,
                 install: limen_single_install,
                 preserve: limen_single_preserve,
             },
             Self::Double => Component {
+                processor,
                 words: 33,
                 install: limen_double_install,
                 preserve: limen_double_preserve,

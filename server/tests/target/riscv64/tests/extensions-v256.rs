@@ -10,12 +10,16 @@ use kernel::metal::processor::treaty::extension::Floating;
 #[path = "../../../metal/processor/execution/registers/riscv64/extensions.rs"]
 mod native;
 
+#[path = "../../../basis/execution/extensions.rs"]
+mod scheduled;
+
 guest::entry! {
     platform: platform::Platform {
         vector: platform::Vector::V256,
         ..platform::Platform::native(1)
     },
     test: |boot| {
-        native::check(boot, Floating::Double, Some(32));
+        native::check(&boot, Floating::Double, Some(32));
+        scheduled::check(boot, Floating::Double, Some(32), guest::finish)
     },
 }

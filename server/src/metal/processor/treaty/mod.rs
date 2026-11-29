@@ -8,7 +8,7 @@ pub(in crate::metal) use super::executor::local::Protection;
 
 #[cfg(limen_target)]
 pub(in crate::metal::processor) mod entry;
-#[cfg(all(limen_target, target_arch = "riscv64"))]
+#[cfg(limen_cooperative)]
 pub mod extension;
 #[cfg(any(limen_target, test))]
 pub(in crate::metal::processor) mod local;

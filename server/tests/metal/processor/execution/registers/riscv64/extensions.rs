@@ -232,15 +232,15 @@ fn vectors(boot: &Boot<'_>, bytes: usize) {
     assert_eq!(first, expected);
 }
 
-pub fn check(boot: Boot<'_>, shape: Floating, vlenb: Option<usize>) {
+pub fn check(boot: &Boot<'_>, shape: Floating, vlenb: Option<usize>) {
     let cpu = boot.riscv_cpus().cpu(boot.processor() as u64).unwrap();
     let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
     assert!(isa.has(RiscvExtension::Float));
     assert_eq!(isa.has(RiscvExtension::Double), shape == Floating::Double);
-    floating(&boot, shape);
+    floating(boot, shape);
     if let Some(bytes) = vlenb {
         assert!(isa.has(RiscvExtension::Vector));
-        vectors(&boot, bytes);
+        vectors(boot, bytes);
     } else {
         assert!(unsafe { Component::vector(boot.riscv_cpus()) }.is_none());
     }

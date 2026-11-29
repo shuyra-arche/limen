@@ -2,7 +2,7 @@
 
 use core::arch::{asm, global_asm};
 
-use crate::metal::processor::treaty::extension::Preservation;
+use crate::metal::processor::treaty::{ProcessorId, extension::Preservation};
 
 use super::Component;
 
@@ -23,11 +23,12 @@ pub(super) unsafe fn vlenb() -> usize {
     bytes
 }
 
-pub(super) fn component(bytes: usize) -> Option<Component> {
+pub(super) fn component(processor: ProcessorId, bytes: usize) -> Option<Component> {
     if !(16..=8192).contains(&bytes) || !bytes.is_power_of_two() {
         return None;
     }
     Some(Component {
+        processor,
         // vl, vtype, vstart, vcsr, then all 32 registers.
         words: 4 + 4 * bytes,
         install: limen_vector_install,

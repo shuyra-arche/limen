@@ -1,6 +1,7 @@
 //! Real floating and vector register groups, independent of integer Saved.
 
 mod floating;
+mod segment;
 mod vector;
 
 use crate::metal::processor::{
@@ -10,6 +11,7 @@ use crate::metal::processor::{
     },
     executor::riscv64::entry as machine,
     treaty::{
+        ProcessorId,
         extension::{Install, Preserve},
         try_current_processor,
     },
@@ -18,11 +20,13 @@ use crate::metal::processor::{
 use super::profile;
 
 pub use floating::Floating;
+pub use segment::{Body, Pause, Segment};
 
 /// A native component layout and its actual assembly operations. This
 /// describes a save shape, not the authority to enter a Unit or use live
 /// registers. The word count includes all control fields.
 pub struct Component {
+    processor: ProcessorId,
     words: usize,
     install: Install,
     preserve: Preserve,
@@ -51,7 +55,7 @@ impl Component {
     }
 }
 
-fn described<'a>(cpus: &RiscvCpus<'a>) -> Option<RiscvIsa<'a>> {
+fn described<'a>(cpus: &RiscvCpus<'a>) -> Option<(ProcessorId, RiscvIsa<'a>)> {
     if !profile::integer(machine::status()) {
         return None;
     }
@@ -60,7 +64,7 @@ fn described<'a>(cpus: &RiscvCpus<'a>) -> Option<RiscvIsa<'a>> {
     if !cpu.enabled() {
         return None;
     }
-    RiscvIsa::describe(&cpu).ok().flatten()
+    Some((id, RiscvIsa::describe(&cpu).ok().flatten()?))
 }
 
 impl Component {
@@ -72,7 +76,7 @@ impl Component {
     /// implemented and permitted by the machine. The assembly caller must
     /// maintain this qualification through every operation.
     pub unsafe fn floating(cpus: &RiscvCpus<'_>) -> Option<(Floating, Self)> {
-        let isa = described(cpus)?;
+        let (processor, isa) = described(cpus)?;
         if !isa.has(RiscvExtension::Float) || isa.has(RiscvExtension::Quad) {
             return None;
         }
@@ -81,7 +85,7 @@ impl Component {
         } else {
             Floating::Single
         };
-        Some((shape, shape.component()))
+        Some((shape, shape.component(processor)))
     }
 
     /// Measure the actual VLENB with VS enabled only for the CSR probe.
@@ -92,10 +96,11 @@ impl Component {
     /// native caller must preserve the actual VLEN/ELEN compatibility and
     /// exclude intervening component accesses or control changes.
     pub unsafe fn vector(cpus: &RiscvCpus<'_>) -> Option<Self> {
-        if !described(cpus)?.has(RiscvExtension::Vector) {
+        let (processor, isa) = described(cpus)?;
+        if !isa.has(RiscvExtension::Vector) {
             return None;
         }
         let vlenb = unsafe { vector::vlenb() };
-        vector::component(vlenb)
+        vector::component(processor, vlenb)
     }
 }

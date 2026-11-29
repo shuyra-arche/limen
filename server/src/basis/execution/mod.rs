@@ -3,6 +3,7 @@
 use core::{marker::PhantomData, num::NonZeroUsize, ops::Range};
 
 mod fund;
+mod segment;
 pub use fund::{
     ChargeSettlement, Fund, FundConfig, FundError, FundEstablishFailure, PeriodKey, PeriodRecord,
     PeriodSettlement,
