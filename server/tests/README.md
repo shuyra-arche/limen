@@ -3,7 +3,9 @@
 The workspace defaults to the native Host target. Ordinary contracts use Rust's
 native harness. Owner-local assertions live under `tests/entry`, `tests/basis`
 and `tests/metal`. Private unit tests are declared by the production owner;
-public Host contracts enter through `server/tests/contracts.rs`.
+public Host contracts are discovered automatically through the standard
+`server/tests/contracts.rs` integration root of `limen-server`. The Rust
+library crate name remains `kernel`; its Cargo Package name is `limen-server`.
 
 Run from the repository root to select the pinned toolchain.
 
@@ -15,8 +17,8 @@ cargo test --locked --manifest-path server/verify/Cargo.toml --target x86_64-unk
 Use Cargo's module-path filters for Host contracts:
 
 ```sh
-cargo test --locked -p kernel --test contracts -- metal::firmware::acpi
-cargo test --locked -p kernel --test contracts -- metal::firmware::devicetree
+cargo test --locked -p limen-server --test contracts -- metal::firmware::acpi
+cargo test --locked -p limen-server --test contracts -- metal::firmware::devicetree
 ```
 
 The Identity compiler fixture and independent Module ELF Host package retain
@@ -27,6 +29,28 @@ runner, machine observers, Guest support and the final image packages under
 `verify/image/`. It shares one lockfile; its default member is only the Host
 runner. Select the actual Package and target explicitly for guest or observer
 execution. The production workspace retains its ordinary Host semantics.
+
+## IDE project discovery
+
+Open the repository root and load both Cargo workspaces. The checked-in
+VS Code settings link their actual manifests; other rust-analyzer clients
+can set `linkedProjects` to the same two absolute manifest paths. No
+additional target registration or disabled unlinked-file diagnostic is
+needed for standard Cargo test and benchmark roots.
+
+Host is the default analysis target. To inspect architecture-specific
+code, install the corresponding Rust target and select it using the
+editor's `rust-analyzer.cargo.target` setting (for example
+`riscv64gc-unknown-none-elf`, `aarch64-unknown-uefi` or
+`x86_64-unknown-uefi`), then reload the workspace. This is a local IDE
+selection, not a Cargo default or an admission to build all Packages for
+that target. The selected target controls actual conditional modules:
+an inactive ISA, Host-only contracts, or native fixtures compiled directly
+by rustc may not belong to the active crate graph. A single target cannot
+make all mutually exclusive architecture/Host paths active at once.
+Keep the unlinked-file diagnostic enabled to detect genuine orphan files.
+For actual checks use the Package/target commands below rather than
+compiling the whole verification workspace for one hardware target.
 
 ## Native guests
 

@@ -1,7 +1,6 @@
 # Limen
 
-Limen is the Shuyra kernel. A trusted platform image links the Rust `kernel`
-library and supplies the firmware inputs and board resources. Limen takes over
+Limen is the Shuyra kernel. A trusted platform image links the Rust `kernel` library (Cargo Package `limen-server`) and supplies the firmware inputs and board resources. Limen takes over
 the boot CPU, validates those inputs, and calls the image with a `Boot` value.
 The boot CPU is the *major*. The image can then start a *minor* on its own stack.
 
@@ -45,8 +44,8 @@ rustup component add rustfmt clippy
 rustup target add riscv64gc-unknown-none-elf x86_64-unknown-uefi aarch64-unknown-uefi
 cargo build --locked --workspace --target riscv64gc-unknown-none-elf
 cargo build --locked --workspace --release --target riscv64gc-unknown-none-elf
-RUSTFLAGS=-Dwarnings cargo build --locked -p kernel --target x86_64-unknown-uefi
-RUSTFLAGS=-Dwarnings cargo build --locked -p kernel --target aarch64-unknown-uefi
+RUSTFLAGS=-Dwarnings cargo build --locked -p limen-server --target x86_64-unknown-uefi
+RUSTFLAGS=-Dwarnings cargo build --locked -p limen-server --target aarch64-unknown-uefi
 ```
 
 ```sh

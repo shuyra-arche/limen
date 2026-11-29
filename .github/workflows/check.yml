@@ -95,6 +95,16 @@ jobs:
       - name: Check execution package coverage
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: |
+          # Host contracts are native Cargo-discovered Test targets.
+          cargo metadata --locked --no-deps --format-version 1 |
+            jq -e '
+              ([.packages[] | select(.name == "limen-server")] | length == 1)
+              and (.packages | all(.name != "kernel"))
+              and (.packages[] | select(.name == "limen-server") | . as $server
+                | any(.targets[]; .kind == ["lib"] and .name == "kernel")
+                and any(.targets[]; .kind == ["test"] and .name == "contracts"
+                  and (.src_path == (($server.manifest_path | sub("/Cargo.toml$"; "")) + "/tests/contracts.rs")))
+                and all(.targets[]; .kind != ["bench"]))'
           # A new test is discovered inside an existing execution package.
           # A new package is an explicit change to the compilation boundary.
           cargo metadata --locked --no-deps --format-version 1 \
