@@ -72,7 +72,7 @@ and the native execution receipt remain available for investigation.
 
 The independent Bench workflow selects the portable `kernel-guest` and
 the actual ISA-specific image Package on all three architectures. Cargo's
-`--benches --no-run --message-format=json` discovers the actual Bench
+`--benches --no-run --message-format=json-render-diagnostics` discovers the actual Bench
 harness executables. `verify bench-set` requires a complete successful
 artifact stream of Cargo Bench-kind, measurement-purpose images; Test-kind,
 Test-purpose, malformed declarations and empty selections fail. Historical

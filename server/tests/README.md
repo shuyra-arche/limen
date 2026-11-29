@@ -338,7 +338,7 @@ a measurement-purpose executable:
 
 ~~~sh
 mkdir -p /tmp/limen-set
-cargo -Z panic-abort-tests bench --locked --no-run --message-format=json \
+cargo -Z panic-abort-tests bench --locked --no-run --message-format=json-render-diagnostics \
     --manifest-path server/verify/Cargo.toml \
     -p kernel-guest -p riscv64-guest \
     --target "$target" --benches > /tmp/limen-set/artifacts.jsonl

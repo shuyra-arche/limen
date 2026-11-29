@@ -100,7 +100,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo -Z panic-abort-tests bench --locked --no-run --message-format=json \
+          cargo -Z panic-abort-tests bench --locked --no-run --message-format=json-render-diagnostics \
             --manifest-path server/verify/Cargo.toml \
             -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" \
             --target "$LIMEN_TEST_TARGET" --benches \
