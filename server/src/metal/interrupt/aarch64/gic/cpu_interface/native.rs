@@ -29,7 +29,9 @@ pub(in crate::metal::interrupt::aarch64::gic) fn local(affinity: usize) -> bool 
     unsafe {
         asm!("mrs {}, CurrentEL", "mrs {}, DAIF", out(reg) el, out(reg) mask, options(nostack, nomem))
     };
-    status::el1(el) && status::irq_fiq_masked(mask) && boot_identity() == affinity
+    status::CurrentEl::from_bits(el).el1()
+        && status::Daif::from_bits(mask).irq_fiq_masked()
+        && boot_identity() == affinity
 }
 
 /// Inspect the executing PE's architectural GIC CPU Interface feature.

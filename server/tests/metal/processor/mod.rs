@@ -12,13 +12,14 @@ fn native_fields_have_portable_value_contracts() {
     assert!(status.masked());
     assert_eq!(status.floating(), Extension::Initial);
     assert_eq!(status.vector(), Extension::Off);
-    assert!(status.additional_off());
+    assert_eq!(status.additional(), Extension::Off);
     assert!(!status.extensions_off());
     assert!(Status::from_bits(0).extensions_off());
-    assert!(arm::el1(4));
-    assert!(!arm::el1(8));
-    assert!(arm::masked_stack(0x3c0, 1));
-    assert!(!arm::masked_stack(0x3c0, 0));
+    assert!(arm::CurrentEl::from_bits(4).el1());
+    assert!(!arm::CurrentEl::from_bits(8).el1());
+    assert!(arm::Daif::from_bits(0x3c0).all_masked());
+    assert!(arm::StackSelect::from_bits(1).uses_sp_el1());
+    assert!(!arm::StackSelect::from_bits(0).uses_sp_el1());
 }
 
 #[test]
@@ -36,7 +37,7 @@ fn x86_machine_status_preserves_privilege_masks_and_paging() {
 fn arm_capability_fields_are_distinct_from_access_controls() {
     use kernel::metal::processor::description::aarch64::{
         isa::{Aarch64Extension, Aarch64Isa},
-        status::FloatingControl,
+        status::Cpacr,
     };
 
     for fp in 0..16 {
@@ -93,16 +94,29 @@ fn arm_capability_fields_are_distinct_from_access_controls() {
     for fp in 0..4 {
         for sve in 0..4 {
             for sme in 0..4 {
-                let access = FloatingControl::from_bits((fp << 20) | (sve << 16) | (sme << 24));
+                let bits = (fp << 20) | (sve << 16) | (sme << 24);
+                let access = Cpacr::from_bits(bits);
+                assert_eq!(access.bits(), bits);
                 assert_eq!(
-                    (access.floating(), access.scalable(), access.streaming()),
+                    (
+                        access.floating().bits(),
+                        access.scalable().bits(),
+                        access.streaming().bits()
+                    ),
                     (fp, sve, sme)
                 );
+                for (field, raw) in [
+                    (access.floating(), fp),
+                    (access.scalable(), sve),
+                    (access.streaming(), sme),
+                ] {
+                    assert_eq!(field.permits_el1(), matches!(raw, 1 | 3));
+                }
             }
         }
     }
     for mask in 0..16 {
-        assert_eq!(arm::irq_fiq_masked(mask << 6), mask & 3 == 3);
+        assert_eq!(arm::Daif::from_bits(mask << 6).irq_fiq_masked(), mask & 3 == 3);
     }
 }
 

@@ -2,18 +2,18 @@
 
 use crate::metal::processor::description::aarch64::{
     isa::{Aarch64Extension, Aarch64Isa},
-    status::FloatingControl,
+    status::Cpacr,
 };
 
 /// Select the actual save shape only when both capability and access agree.
 /// Raw descriptions cannot themselves establish the live execution profile.
-fn base_simd(isa: Aarch64Isa, access: FloatingControl) -> bool {
+fn base_simd(isa: Aarch64Isa, access: Cpacr) -> bool {
     isa.has(Aarch64Extension::Float)
         && isa.has(Aarch64Extension::AdvSimd)
         && isa.has(Aarch64Extension::HalfPrecision) == isa.has(Aarch64Extension::SimdHalfPrecision)
-        && matches!(access.floating(), 1 | 3)
-        && access.scalable() == 0
-        && access.streaming() == 0
+        && access.floating().permits_el1()
+        && access.scalable().bits() == 0
+        && access.streaming().bits() == 0
 }
 
 /// Observe the same base profile for ordinary and asynchronous execution.
@@ -33,7 +33,7 @@ pub(in crate::metal::processor::execution) fn ready() -> bool {
     };
     base_simd(
         Aarch64Isa::describe(features),
-        FloatingControl::from_bits(access),
+        Cpacr::from_bits(access),
     )
 }
 

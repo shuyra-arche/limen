@@ -46,7 +46,7 @@ pub(in crate::metal) struct Entry {
 fn at_el1() -> bool {
     let level: usize;
     unsafe { asm!("mrs {}, CurrentEL", out(reg) level, options(nostack, nomem, preserves_flags)) };
-    status::el1(level)
+    status::CurrentEl::from_bits(level).el1()
 }
 
 /// Actual ordinary kernel stack selection and all four exception masks.
@@ -60,7 +60,8 @@ pub(in crate::metal) fn masked_stack() -> bool {
         asm!("mrs {}, DAIF", "mrs {}, SPSel", out(reg) mask, out(reg) select,
              options(nostack, nomem, preserves_flags))
     };
-    status::masked_stack(mask, select)
+    status::Daif::from_bits(mask).all_masked()
+        && status::StackSelect::from_bits(select).uses_sp_el1()
 }
 
 /// The selected native entry-control implementation.

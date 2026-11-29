@@ -1,11 +1,11 @@
 //! The actual RV64 supervisor status fields used by the integer profile.
 
 pub(in crate::metal) const SIE: usize = 1 << 1;
+pub(in crate::metal::processor) const SUPERVISOR_PREVIOUS: usize = 1 << 8;
 const FS_SHIFT: u32 = 13;
 const VS_SHIFT: u32 = 9;
 const XS_SHIFT: u32 = 15;
 const FIELD: usize = 3;
-const XS_MASK: usize = FIELD << XS_SHIFT;
 
 /// FS and VS may be cleared; XS is a read-only summary of other extensions.
 pub(in crate::metal) const WRITABLE_EXTENSIONS: usize = (FIELD << FS_SHIFT) | (FIELD << VS_SHIFT);
@@ -29,9 +29,9 @@ impl Extension {
     }
 }
 
-/// Interprets the SIE, FS, VS and XS fields of a supplied sstatus value.
+/// Interprets the SIE, SPP, FS, VS and XS fields of a supplied sstatus value.
 /// Neither the value's provenance nor any live Hart authority is established.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Status(usize);
 
 impl Status {
@@ -39,29 +39,37 @@ impl Status {
         Self(bits)
     }
 
+    pub const fn bits(self) -> usize {
+        self.0
+    }
+
+    pub const fn previous_supervisor(self) -> bool {
+        self.0 & SUPERVISOR_PREVIOUS != 0
+    }
+
     pub const fn masked(self) -> bool {
         self.0 & SIE == 0
     }
 
     /// The supplied value's floating-point state, not an ISA capability.
-    pub fn floating(self) -> Extension {
+    pub const fn floating(self) -> Extension {
         Extension::from_bits(self.0 >> FS_SHIFT)
     }
 
     /// The supplied value's vector state, not an ISA capability.
-    pub fn vector(self) -> Extension {
+    pub const fn vector(self) -> Extension {
         Extension::from_bits(self.0 >> VS_SHIFT)
     }
 
-    /// Whether the read-only summary reports all additional state Off.
-    pub fn additional_off(self) -> bool {
-        self.0 & XS_MASK == 0
+    /// The read-only summary of additional extension state.
+    pub const fn additional(self) -> Extension {
+        Extension::from_bits(self.0 >> XS_SHIFT)
     }
 
-    pub fn extensions_off(self) -> bool {
+    pub const fn extensions_off(self) -> bool {
         // All writable extension fields must be Off, and the independent
         // read-only summary must also be Off. No write is authorized here.
-        self.0 & WRITABLE_EXTENSIONS == 0 && self.additional_off()
+        self.0 & WRITABLE_EXTENSIONS == 0 && matches!(self.additional(), Extension::Off)
     }
 }
 

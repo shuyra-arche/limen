@@ -13,7 +13,7 @@ use crate::metal::{
         treaty::TimerReceipt,
     },
     processor::{
-        description::riscv64::status::{SIE, Status},
+        description::riscv64::status::{SIE, SUPERVISOR_PREVIOUS, Status},
         execution::cooperative::Context,
         executor::{local, riscv64::entry as machine},
         treaty::{ProcessorId, entry::EntryControl},
@@ -29,7 +29,6 @@ use super::{
 };
 
 const STACK_BYTES: usize = 16 * 1024;
-const SUPERVISOR_PREVIOUS: usize = 1 << 8;
 const INTERRUPTS_PREVIOUS: usize = 1 << 5;
 const INTERRUPT: usize = 1 << (usize::BITS - 1);
 const SOFTWARE_CAUSE: usize = INTERRUPT | 1;
@@ -210,11 +209,12 @@ impl Suspension {
         processor: ProcessorId,
         span: &Range<usize>,
     ) -> bool {
+        let status = Status::from_bits(self.frame.status);
         self.processor == processor
             && span.contains(&self.frame.pc)
-            && self.frame.status & SUPERVISOR_PREVIOUS != 0
-            && self.frame.status & SIE == 0
-            && Status::from_bits(self.frame.status).extensions_off()
+            && status.previous_supervisor()
+            && status.masked()
+            && status.extensions_off()
     }
 
     /// On the original processor with interrupts masked, the native switch
@@ -233,10 +233,8 @@ impl Suspension {
 }
 
 extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
-    if frame.status & SUPERVISOR_PREVIOUS == 0
-        || frame.status & SIE != 0
-        || !Status::from_bits(frame.status).extensions_off()
-    {
+    let status = Status::from_bits(frame.status);
+    if !status.previous_supervisor() || !status.masked() || !status.extensions_off() {
         return false;
     }
     let Some((processor, runtime)) = local::interrupt_local() else {

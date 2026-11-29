@@ -10,6 +10,7 @@ use core::{
 use crate::metal::{
     interrupt::treaty::TimerReceipt,
     processor::{
+        description::aarch64::status::{SavedStatus, StackSelect},
         execution::cooperative::Context,
         executor::{aarch64::entry as machine, local},
         treaty::{ProcessorId, Stack, entry::EntryControl},
@@ -27,8 +28,6 @@ use super::{
 
 const STACK_BYTES: usize = 16 * 1024;
 const IRQ_SLOT: usize = 5;
-const EL1H: usize = 0b0101;
-const PSTATE_MODE: usize = 0b1_1111;
 const MASKED: usize = 0b1111 << 6;
 // When FEAT_NMI is absent, these SCTLR_EL1 fields are RES0.
 const NMI_CONTROLS: u64 = (1 << 61) | (1 << 62);
@@ -140,7 +139,7 @@ impl RuntimeTrap {
 fn uses_sp_el1() -> bool {
     let select: usize;
     unsafe { asm!("mrs {}, SPSel", out(reg) select, options(nomem, nostack, preserves_flags)) };
-    select == 1
+    StackSelect::from_bits(select).uses_sp_el1()
 }
 
 fn profile_ready() -> bool {
@@ -192,7 +191,7 @@ struct Frame {
 
 impl Frame {
     fn valid_for(&self, span: &Range<usize>) -> bool {
-        self.state & PSTATE_MODE == EL1H
+        SavedStatus::from_bits(self.state).el1h()
             && self.stack.is_multiple_of(16)
             && self.pc.is_multiple_of(4)
             && span.contains(&self.pc)
@@ -229,7 +228,7 @@ impl Suspension {
 }
 
 extern "C" fn dispatch(frame: &mut Frame) -> bool {
-    if frame.state & PSTATE_MODE != EL1H {
+    if !SavedStatus::from_bits(frame.state).el1h() {
         return false;
     }
     let Some((processor, runtime)) = local::interrupt_local() else {
