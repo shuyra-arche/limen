@@ -3,7 +3,7 @@
 use super::{context::Controls, format::Format};
 use crate::metal::memory::mmu::treaty::{LocalContext, SwitchError};
 use crate::metal::processor::{
-    description::x86_64::isa::{ExtendedFeatures, X86Extension, X86Isa},
+    description::x86_64::isa::{Cpuid, X86Extension, X86Isa},
     treaty::try_current_processor,
 };
 use core::arch::{asm, x86_64::__cpuid};
@@ -22,7 +22,7 @@ impl Controls {
         let efer = u64::from(high) << 32 | u64::from(low);
         let pat_supported = __cpuid(0).eax >= 1 && {
             let features = __cpuid(1);
-            X86Isa::from_leaf_one(features.ecx, features.edx).has(X86Extension::Pat)
+            X86Isa::describe(Cpuid::LeafOne([features.ecx, features.edx])).has(X86Extension::Pat)
         };
         let pat = if pat_supported {
             let (low, high): (u32, u32);
@@ -50,7 +50,8 @@ impl Controls {
         }
         self.format(
             __cpuid(0x8000_0008).eax as u8,
-            ExtendedFeatures::from_bits(__cpuid(0x8000_0001).edx).gigabyte_pages(),
+            X86Isa::describe(Cpuid::Extended(__cpuid(0x8000_0001).edx))
+                .has(X86Extension::GigabytePages),
         )
     }
 }

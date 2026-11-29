@@ -6,7 +6,7 @@ use crate::metal::{
     platform::description::acpi::Madt,
     processor::{
         description::x86_64::{
-            isa::{X86Extension, X86Isa},
+            isa::{Cpuid, X86Extension, X86Isa},
             status,
         },
         executor::x86_64::entry::boot_identity,
@@ -28,7 +28,7 @@ fn base_bits() -> Option<u64> {
         return None;
     }
     let features = __cpuid(1);
-    let isa = X86Isa::from_leaf_one(features.ecx, features.edx);
+    let isa = X86Isa::describe(Cpuid::LeafOne([features.ecx, features.edx]));
     if !isa.has(X86Extension::Msr) || !isa.has(X86Extension::Apic) {
         return None;
     }

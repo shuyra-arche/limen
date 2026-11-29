@@ -1,7 +1,7 @@
 //! Admission of the basic x87/SSE save shape.
 
 use crate::metal::processor::description::x86_64::{
-    isa::{X86Extension, X86Isa},
+    isa::{Cpuid, X86Extension, X86Isa},
     status::FloatingControl,
 };
 
@@ -66,7 +66,7 @@ impl Observation {
             return None;
         }
         let control = StateControl::select(
-            X86Isa::from_leaf_one(features.ecx, features.edx),
+            X86Isa::describe(Cpuid::LeafOne([features.ecx, features.edx])),
             FloatingControl::from_registers(cr0, cr4, features.ecx),
         )?;
         Some(Self {

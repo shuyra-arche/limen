@@ -67,7 +67,7 @@ pub struct TscDescription {
 impl TscDescription {
     pub fn describe() -> Result<Self, Failure> {
         use crate::metal::processor::description::x86_64::isa::{
-            PowerFeatures, X86Extension, X86Isa,
+            Cpuid, X86Extension, X86Isa,
         };
         use core::arch::x86_64::__cpuid;
 
@@ -76,16 +76,17 @@ impl TscDescription {
         let extended = __cpuid(0x8000_0000).eax;
         let features = (basic >= 1).then(|| {
             let leaf = __cpuid(1);
-            X86Isa::from_leaf_one(leaf.ecx, leaf.edx)
+            X86Isa::describe(Cpuid::LeafOne([leaf.ecx, leaf.edx]))
         });
         let present = features.is_some_and(|isa| isa.has(X86Extension::Tsc));
         let invariant = extended >= 0x8000_0007
-            && PowerFeatures::from_bits(__cpuid(0x8000_0007).edx).invariant_tsc();
+            && X86Isa::describe(Cpuid::Power(__cpuid(0x8000_0007).edx))
+                .has(X86Extension::InvariantTsc);
         let ratio = (basic >= 0x15).then(|| {
             let rate = __cpuid(0x15);
             [rate.eax, rate.ebx, rate.ecx]
         });
-        let kvm_timing = if features.is_some_and(X86Isa::hypervisor) {
+        let kvm_timing = if features.is_some_and(|isa| isa.hypervisor() == Some(true)) {
             let signature = __cpuid(0x4000_0000);
             if kvm_timing_leaf(
                 true,

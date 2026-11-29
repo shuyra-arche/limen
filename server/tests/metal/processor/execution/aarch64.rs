@@ -9,7 +9,7 @@ fn base_save_shape_requires_real_capabilities_and_strict_access_fields() {
                 let access = FloatingControl::from_bits(bits);
                 for features in 0..256 {
                     assert_eq!(
-                        base_simd(Aarch64Isa::from_pfr0(features << 16), access),
+                        base_simd(Aarch64Isa::describe(features << 16), access),
                         matches!(features, 0 | 0x11) && matches!(fp, 1 | 3) && sve == 0 && sme == 0
                     );
                 }

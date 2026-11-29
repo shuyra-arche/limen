@@ -1,4 +1,5 @@
 pub mod cpu;
+mod isa;
 
 pub mod aarch64;
 pub mod riscv64;

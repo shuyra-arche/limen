@@ -39,7 +39,7 @@ pub(in crate::metal::interrupt::aarch64::gic) fn local(affinity: usize) -> bool 
 pub unsafe fn available() -> bool {
     let features: u64;
     unsafe { asm!("mrs {}, ID_AA64PFR0_EL1", out(reg) features, options(nomem, nostack)) };
-    Aarch64Isa::from_pfr0(features).has(Aarch64Extension::GicSystemRegisters)
+    Aarch64Isa::describe(features).has(Aarch64Extension::GicSystemRegisters)
 }
 
 fn mode() -> Option<Mode> {

@@ -1,51 +1,74 @@
 //! Architectural capabilities described by ID_AA64PFR0_EL1.
 
+use super::super::isa::Extensions;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u16)]
 pub enum Aarch64Extension {
-    Float,
-    HalfPrecision,
-    AdvSimd,
-    SimdHalfPrecision,
-    ScalableVector,
-    GicSystemRegisters,
+    Float = 1 << 0,
+    HalfPrecision = 1 << 1,
+    AdvSimd = 1 << 2,
+    SimdHalfPrecision = 1 << 3,
+    ScalableVector = 1 << 4,
+    GicSystemRegisters = 1 << 5,
 }
 
-/// Original supplied feature register; this value does not establish its
-/// provenance or any current exception-level access.
+/// Original supplied feature register and its interpreted capability facts.
+/// Neither the source's provenance nor current access is established here.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Aarch64Isa(u64);
+pub struct Aarch64Isa {
+    source: u64,
+    extensions: Extensions,
+}
 
 impl Aarch64Isa {
-    pub const fn from_pfr0(bits: u64) -> Self {
-        Self(bits)
-    }
-
-    pub const fn pfr0(self) -> u64 {
-        self.0
-    }
-
-    /// Whether the supplied architectural encoding declares the extension.
-    /// None means the field has an unrecognized encoding, not absence.
-    pub const fn supports(self, extension: Aarch64Extension) -> Option<bool> {
-        match extension {
-            Aarch64Extension::Float => floating_support(self.0 >> 16, false),
-            Aarch64Extension::HalfPrecision => floating_support(self.0 >> 16, true),
-            Aarch64Extension::AdvSimd => floating_support(self.0 >> 20, false),
-            Aarch64Extension::SimdHalfPrecision => floating_support(self.0 >> 20, true),
-            Aarch64Extension::ScalableVector => match (self.0 >> 32) & 0xf {
-                0 => Some(false),
-                1 => Some(true),
-                _ => None,
-            },
-            Aarch64Extension::GicSystemRegisters => match (self.0 >> 24) & 0xf {
-                0 => Some(false),
-                1 | 3 => Some(true),
-                _ => None,
-            },
+    pub const fn describe(source: u64) -> Self {
+        let mut extensions = Extensions::new(0, 0);
+        let fields = [
+            (Aarch64Extension::Float, floating_support(source >> 16, false)),
+            (
+                Aarch64Extension::HalfPrecision,
+                floating_support(source >> 16, true),
+            ),
+            (Aarch64Extension::AdvSimd, floating_support(source >> 20, false)),
+            (
+                Aarch64Extension::SimdHalfPrecision,
+                floating_support(source >> 20, true),
+            ),
+            (
+                Aarch64Extension::ScalableVector,
+                match (source >> 32) & 0xf {
+                    0 => Some(false),
+                    1 => Some(true),
+                    _ => None,
+                },
+            ),
+            (
+                Aarch64Extension::GicSystemRegisters,
+                match (source >> 24) & 0xf {
+                    0 => Some(false),
+                    1 | 3 => Some(true),
+                    _ => None,
+                },
+            ),
+        ];
+        let mut index = 0;
+        while index < fields.len() {
+            let (extension, support) = fields[index];
+            extensions.record(extension as u16, support);
+            index += 1;
         }
+        Self { source, extensions }
     }
 
-    /// Unknown encodings cannot establish positive capability facts.
+    pub const fn source(self) -> u64 {
+        self.source
+    }
+
+    pub const fn supports(self, extension: Aarch64Extension) -> Option<bool> {
+        self.extensions.supports(extension as u16)
+    }
+
     pub const fn has(self, extension: Aarch64Extension) -> bool {
         matches!(self.supports(extension), Some(true))
     }

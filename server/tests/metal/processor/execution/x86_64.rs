@@ -1,8 +1,8 @@
-use super::{FloatingControl, StateControl, X86Isa, base_xcr0};
+use super::{Cpuid, FloatingControl, StateControl, X86Isa, base_xcr0};
 
 fn control(edx: u32, ecx: u32, cr0: usize, cr4: usize) -> Option<StateControl> {
     StateControl::select(
-        X86Isa::from_leaf_one(ecx, edx),
+        X86Isa::describe(Cpuid::LeafOne([ecx, edx])),
         FloatingControl::from_registers(cr0, cr4, ecx),
     )
 }

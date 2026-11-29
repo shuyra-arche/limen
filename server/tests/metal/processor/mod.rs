@@ -42,16 +42,19 @@ fn arm_capability_fields_are_distinct_from_access_controls() {
     for fp in 0..16 {
         for simd in 0..16 {
             let raw = (fp << 16) | (simd << 20) | (0xf << 24);
-            let isa = Aarch64Isa::from_pfr0(raw);
+            let isa = Aarch64Isa::describe(raw);
             let decode = |value, half| match value {
                 0 => Some(!half),
                 1 => Some(true),
                 15 => Some(false),
                 _ => None,
             };
-            assert_eq!(isa.pfr0(), raw);
+            assert_eq!(isa.source(), raw);
             assert_eq!(isa.supports(Aarch64Extension::Float), decode(fp, false));
-            assert_eq!(isa.supports(Aarch64Extension::HalfPrecision), decode(fp, true));
+            assert_eq!(
+                isa.supports(Aarch64Extension::HalfPrecision),
+                decode(fp, true)
+            );
             assert_eq!(isa.supports(Aarch64Extension::AdvSimd), decode(simd, false));
             assert_eq!(
                 isa.supports(Aarch64Extension::SimdHalfPrecision),
@@ -64,7 +67,7 @@ fn arm_capability_fields_are_distinct_from_access_controls() {
         }
     }
     for field in 0..16 {
-        let isa = Aarch64Isa::from_pfr0((field << 24) | (field << 32));
+        let isa = Aarch64Isa::describe((field << 24) | (field << 32));
         assert_eq!(
             isa.supports(Aarch64Extension::GicSystemRegisters),
             match field {
@@ -107,7 +110,7 @@ fn arm_capability_fields_are_distinct_from_access_controls() {
 fn x86_identity_features_and_state_controls_are_distinct_facts() {
     use kernel::metal::processor::description::x86_64::{
         cpu::initial_apic_id,
-        isa::{ExtendedFeatures, PowerFeatures, X86Extension, X86Isa, XsaveFeatures},
+        isa::{Cpuid, X86Extension, X86Isa},
         status::FloatingControl,
     };
 
@@ -131,21 +134,45 @@ fn x86_identity_features_and_state_controls_are_distinct_facts() {
     for (_, word, bit) in extensions {
         let mut raw = [0; 2];
         raw[word] = 1 << bit;
-        let isa = X86Isa::from_leaf_one(raw[0], raw[1]);
-        assert_eq!(isa.leaf_one(), raw);
+        let isa = X86Isa::describe(Cpuid::LeafOne(raw));
+        assert_eq!(isa.source(), Cpuid::LeafOne(raw));
+        assert_eq!(isa.supports(X86Extension::GigabytePages), None);
+        assert_eq!(isa.supports(X86Extension::InvariantTsc), None);
+        assert_eq!(isa.supports(X86Extension::SupervisorState), None);
         for (extension, expected_word, expected_bit) in extensions {
-            assert_eq!(
-                isa.has(extension),
-                word == expected_word && bit == expected_bit
-            );
+            let expected = word == expected_word && bit == expected_bit;
+            assert_eq!(isa.supports(extension), Some(expected));
+            assert_eq!(isa.has(extension), expected);
         }
     }
     for bit in 0..32 {
         let raw = 1u32 << bit;
-        assert_eq!(ExtendedFeatures::from_bits(raw).gigabyte_pages(), bit == 26);
-        assert_eq!(PowerFeatures::from_bits(raw).invariant_tsc(), bit == 8);
-        assert_eq!(XsaveFeatures::from_bits(raw).supervisor_state(), bit == 3);
-        assert_eq!(X86Isa::from_leaf_one(raw, 0).hypervisor(), bit == 31);
+        let extended = X86Isa::describe(Cpuid::Extended(raw));
+        let power = X86Isa::describe(Cpuid::Power(raw));
+        let xsave = X86Isa::describe(Cpuid::Xsave(raw));
+        assert_eq!(extended.source(), Cpuid::Extended(raw));
+        assert_eq!(power.source(), Cpuid::Power(raw));
+        assert_eq!(xsave.source(), Cpuid::Xsave(raw));
+        assert_eq!(
+            extended.supports(X86Extension::GigabytePages),
+            Some(bit == 26)
+        );
+        assert_eq!(power.supports(X86Extension::InvariantTsc), Some(bit == 8));
+        assert_eq!(xsave.supports(X86Extension::SupervisorState), Some(bit == 3));
+        assert_eq!(extended.supports(X86Extension::InvariantTsc), None);
+        assert_eq!(power.supports(X86Extension::SupervisorState), None);
+        assert_eq!(xsave.supports(X86Extension::GigabytePages), None);
+        for isa in [extended, power, xsave] {
+            for (extension, _, _) in extensions {
+                assert_eq!(isa.supports(extension), None);
+                assert!(!isa.has(extension));
+            }
+            assert_eq!(isa.hypervisor(), None);
+        }
+        assert_eq!(
+            X86Isa::describe(Cpuid::LeafOne([raw, 0])).hypervisor(),
+            Some(bit == 31)
+        );
     }
     for bits in 0..32 {
         let status = FloatingControl::from_registers(
@@ -159,6 +186,6 @@ fn x86_identity_features_and_state_controls_are_distinct_facts() {
         assert_eq!(status.os_xsave(), bits & 8 != 0);
         assert_eq!(status.reported_xsave(), bits & 16 != 0);
     }
-    let isa = X86Isa::from_leaf_one(1 << 27, 0);
+    let isa = X86Isa::describe(Cpuid::LeafOne([1 << 27, 0]));
     assert!(!isa.has(X86Extension::Xsave));
 }

@@ -150,16 +150,16 @@ physical CPU identity is separate from a controller's target index;
 PLIC, APLIC and ACLINT interpret their interrupt bindings in Interrupt,
 using Processor Description only to identify the original CPU node.
 
-The RV64 ISA object retains its original CPU node and known extension set;
-the modern and legacy device-tree strings are interpreted by the separate
-ISA binding decoder. AArch64 keeps the supplied PFR0 value, interpreting
-FP, AdvSIMD, SVE and the GIC system-register interface independently.
-The x86 description interprets the actual CPUID.1 feature words, with
-separate descriptions of the supported extended, power and XSAVE leaves.
-Missing leaves are not read as another leaf's value. Raw capabilities
-are not permission to use the registers, a timing guarantee, or an
-installed execution profile. Execution, Interrupt, Chrono and MMU
-retain their own native observations and admission conditions.
+Each ISA description retains the original supplied source and the interpreted
+capability set. The RV64 decoder resolves modern and legacy DTB strings;
+Arm interprets the original PFR0 fields; x86 interprets the selected CPUID
+leaf. All three do this at construction, using their own input encodings.
+Capability queries read the same compact known/present representation
+without interpreting the original encoding again. An unrecognized field or
+an unobserved CPUID leaf is unknown, not a negative observation.
+Native consumers retain their own scope and admission conditions. No
+descriptor grants register access, proves timing bounds, or establishes
+an installed execution profile.
 
 ## Interrupt ownership
 

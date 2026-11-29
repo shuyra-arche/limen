@@ -1,7 +1,63 @@
-//! Decode the modern and legacy RISC-V device-tree ISA bindings.
+//! Described RISC-V execution extensions and their exact Hart scope.
 
-use super::RiscvExtension;
-use crate::metal::platform::description::treaty::devicetree::{Error, Node};
+use super::super::{cpu::Cpu, isa::Extensions};
+use crate::metal::platform::description::treaty::devicetree::{Error, Node, NodeId};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u16)]
+pub enum RiscvExtension {
+    Integer = 1 << 0,
+    MultiplyDivide = 1 << 1,
+    Atomic = 1 << 2,
+    Float = 1 << 3,
+    Double = 1 << 4,
+    Compressed = 1 << 5,
+    Vector = 1 << 6,
+    Csr = 1 << 7,
+    InstructionFence = 1 << 8,
+    SupervisorTimer = 1 << 9,
+}
+
+#[derive(Clone, Copy)]
+pub struct RiscvIsa<'a> {
+    source: NodeId<'a>,
+    extensions: Extensions,
+}
+
+impl<'a> RiscvIsa<'a> {
+    /// Decode the RV64I base and execution extensions from a described Hart.
+    /// Unknown extension names stay available in the original CPU node.
+    pub fn describe(cpu: &Cpu<'_, 'a>) -> Result<Option<Self>, Error> {
+        let cpu = cpu.node();
+        Ok(extensions(cpu)?.map(|present| Self {
+            source: cpu.id(),
+            extensions: Extensions::new(KNOWN, present),
+        }))
+    }
+
+    pub fn source(self) -> NodeId<'a> {
+        self.source
+    }
+
+    pub const fn supports(self, extension: RiscvExtension) -> Option<bool> {
+        self.extensions.supports(extension as u16)
+    }
+
+    pub const fn has(self, extension: RiscvExtension) -> bool {
+        matches!(self.supports(extension), Some(true))
+    }
+}
+
+const KNOWN: u16 = RiscvExtension::Integer as u16
+    | RiscvExtension::MultiplyDivide as u16
+    | RiscvExtension::Atomic as u16
+    | RiscvExtension::Float as u16
+    | RiscvExtension::Double as u16
+    | RiscvExtension::Compressed as u16
+    | RiscvExtension::Vector as u16
+    | RiscvExtension::Csr as u16
+    | RiscvExtension::InstructionFence as u16
+    | RiscvExtension::SupervisorTimer as u16;
 
 const EXTENSION_LIMIT: usize = 192;
 const NAME_LIMIT: usize = 63;
@@ -25,7 +81,7 @@ impl RiscvExtension {
     }
 }
 
-pub(super) fn extensions(cpu: &Node<'_, '_>) -> Result<Option<u16>, Error> {
+fn extensions(cpu: &Node<'_, '_>) -> Result<Option<u16>, Error> {
     let base = cpu.string(b"riscv,isa-base")?;
     let list = cpu.property(b"riscv,isa-extensions")?;
     let modern = match (base, list) {

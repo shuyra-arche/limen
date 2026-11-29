@@ -114,9 +114,21 @@ fn preserves_sparse_hart_ids_and_allocates_no_identity_from_description() {
     assert_eq!(mmu.maximum(), MaximumMode::Paged(Format::Sv48));
     assert_eq!(mmu.source(), cpu.node().id());
     let isa = RiscvIsa::describe(&cpu).unwrap().unwrap();
-    assert!(isa.has(RiscvExtension::Vector));
-    assert!(isa.has(RiscvExtension::SupervisorTimer));
-    assert!(!isa.has(RiscvExtension::Float));
+    for (extension, present) in [
+        (RiscvExtension::Integer, true),
+        (RiscvExtension::MultiplyDivide, true),
+        (RiscvExtension::Atomic, true),
+        (RiscvExtension::Float, false),
+        (RiscvExtension::Double, false),
+        (RiscvExtension::Compressed, false),
+        (RiscvExtension::Vector, true),
+        (RiscvExtension::Csr, false),
+        (RiscvExtension::InstructionFence, false),
+        (RiscvExtension::SupervisorTimer, true),
+    ] {
+        assert_eq!(isa.supports(extension), Some(present));
+        assert_eq!(isa.has(extension), present);
+    }
     assert_eq!(isa.source(), cpu.node().id());
     let tree = DeviceTree::new(&bytes).unwrap();
     let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();

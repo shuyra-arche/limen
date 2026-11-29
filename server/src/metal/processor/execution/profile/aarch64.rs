@@ -10,8 +10,7 @@ use crate::metal::processor::description::aarch64::{
 fn base_simd(isa: Aarch64Isa, access: FloatingControl) -> bool {
     isa.has(Aarch64Extension::Float)
         && isa.has(Aarch64Extension::AdvSimd)
-        && isa.has(Aarch64Extension::HalfPrecision)
-            == isa.has(Aarch64Extension::SimdHalfPrecision)
+        && isa.has(Aarch64Extension::HalfPrecision) == isa.has(Aarch64Extension::SimdHalfPrecision)
         && matches!(access.floating(), 1 | 3)
         && access.scalable() == 0
         && access.streaming() == 0
@@ -33,7 +32,7 @@ pub(in crate::metal::processor::execution) fn ready() -> bool {
         )
     };
     base_simd(
-        Aarch64Isa::from_pfr0(features),
+        Aarch64Isa::describe(features),
         FloatingControl::from_bits(access),
     )
 }

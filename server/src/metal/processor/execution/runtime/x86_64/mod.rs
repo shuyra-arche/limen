@@ -15,7 +15,10 @@ use core::{
 use crate::metal::{
     interrupt::treaty::TimerReceipt,
     processor::{
-        description::x86_64::{isa::XsaveFeatures, status},
+        description::x86_64::{
+            isa::{Cpuid, X86Extension, X86Isa},
+            status,
+        },
         execution::cooperative::Context,
         executor::{local, x86_64::entry as machine},
         treaty::{ProcessorId, entry::EntryControl},
@@ -172,7 +175,8 @@ fn profile_ready() -> bool {
     // switch, asynchronous capture requires this additional condition.
     !profile.extended()
         || (__cpuid(0).eax >= 0x0d
-            && (!XsaveFeatures::from_bits(__cpuid_count(0x0d, 1).eax).supervisor_state()
+            && (!X86Isa::describe(Cpuid::Xsave(__cpuid_count(0x0d, 1).eax))
+                .has(X86Extension::SupervisorState)
                 || supervisor_state_empty()))
 }
 

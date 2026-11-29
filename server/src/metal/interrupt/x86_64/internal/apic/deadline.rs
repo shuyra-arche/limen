@@ -127,7 +127,7 @@ mod native {
             AbsoluteTimer, ReminderProgress, StopTimer, TimerReceipt, absolute::Sealed,
         },
         processor::{
-            description::x86_64::isa::{X86Extension, X86Isa},
+            description::x86_64::isa::{Cpuid, X86Extension, X86Isa},
             treaty::Interrupt,
         },
     };
@@ -150,7 +150,7 @@ mod native {
             return false;
         }
         let features = __cpuid(1);
-        X86Isa::from_leaf_one(features.ecx, features.edx).has(X86Extension::TscDeadline)
+        X86Isa::describe(Cpuid::LeafOne([features.ecx, features.edx])).has(X86Extension::TscDeadline)
     }
 
     fn read() -> u64 {
