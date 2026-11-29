@@ -31,10 +31,7 @@ pub(in crate::metal::processor::execution) fn ready() -> bool {
             options(nomem, nostack, preserves_flags),
         )
     };
-    base_simd(
-        Aarch64Isa::describe(features),
-        Cpacr::from_bits(access),
-    )
+    base_simd(Aarch64Isa::describe(features), Cpacr::from_bits(access))
 }
 
 #[cfg(test)]

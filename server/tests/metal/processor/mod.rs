@@ -129,7 +129,10 @@ fn arm_capability_fields_are_distinct_from_access_controls() {
         }
     }
     for mask in 0..16 {
-        assert_eq!(arm::Daif::from_bits(mask << 6).irq_fiq_masked(), mask & 3 == 3);
+        assert_eq!(
+            arm::Daif::from_bits(mask << 6).irq_fiq_masked(),
+            mask & 3 == 3
+        );
     }
 }
 

@@ -110,7 +110,8 @@ unsafe impl EntryControl for Native {
             asm!("pushfq", "pop {}", "mov {}, cr0", out(reg) flags, out(reg) cr0);
         }
         if !status::Cr0::from_bits(cr0).paging()
-            || !status::Flags::from_bits(flags).interrupts_masked() {
+            || !status::Flags::from_bits(flags).interrupts_masked()
+        {
             return None;
         }
         let descriptor = idt();

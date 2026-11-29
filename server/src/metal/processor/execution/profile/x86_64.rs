@@ -1,8 +1,10 @@
 //! Admission of the basic x87/SSE save shape.
 
+#[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+use crate::metal::processor::description::x86_64::status::Flags;
 use crate::metal::processor::description::x86_64::{
     isa::{X86Extension, X86Isa},
-    status::{Cr0, Cr4, Flags, XsaveReport},
+    status::{Cr0, Cr4, XsaveReport},
 };
 
 /// Where to check the enabled state components after validating the base controls.
