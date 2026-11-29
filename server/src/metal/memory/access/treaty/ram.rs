@@ -1,4 +1,4 @@
-//! Exclusive storage in a real, already established CPU mapping.
+//! Exclusive storage through an already established CPU address relationship.
 
 use core::{marker::PhantomData, mem::MaybeUninit, ptr::NonNull, slice};
 
@@ -13,16 +13,17 @@ pub enum Error {
 }
 
 /// An exclusive byte borrow, not a physical allocation or a translation
-/// authority. Its original mapping must remain valid through every derived use.
+/// authority. The original CPU address relationship (Bare, fixed or translated)
+/// and backing storage must remain valid through every derived use.
 #[must_use]
 pub struct MappedRange<'a> {
     physical: PhysicalRange,
     bytes: &'a mut [MaybeUninit<u8>],
 }
 
-/// The original mapped storage with its exclusive byte reference ended.
-/// Its owner keeps the mapping and backing RAM resident while hardware may
-/// access the bytes.
+/// The original storage with its exclusive byte reference ended.
+/// Its owner preserves the actual address relationship and backing RAM while
+/// hardware may access the bytes.
 #[must_use]
 pub(crate) struct RetainedRange<'a> {
     physical: PhysicalRange,
@@ -69,7 +70,7 @@ impl RetainedSnapshot {
     }
 }
 
-/// One checked byte span of a retained mapping. The caller must keep its
+/// One checked byte span of retained storage. The caller must keep its
 /// original retention and exclusive access claim until this span is consumed.
 #[cfg(any(limen_cooperative, test))]
 pub(crate) struct RetainedBytes {
@@ -79,7 +80,8 @@ pub(crate) struct RetainedBytes {
 #[cfg(any(limen_cooperative, test))]
 impl RetainedBytes {
     /// # Safety
-    /// The original mapping is retained and every conflicting access is excluded.
+    /// The original address relationship is retained and every conflicting access
+    /// is excluded.
     pub(crate) unsafe fn clear(self) {
         unsafe {
             self.bytes
@@ -90,8 +92,8 @@ impl RetainedBytes {
     }
 
     /// # Safety
-    /// Both original mappings are retained, all conflicting access is excluded
-    /// and the two spans cannot overlap.
+    /// Both original address relationships are retained, all conflicting access
+    /// is excluded and the two spans cannot overlap.
     pub(crate) unsafe fn copy_to(self, destination: Self) {
         assert_eq!(self.bytes.len(), destination.bytes.len());
         unsafe {
@@ -104,8 +106,8 @@ impl RetainedBytes {
     }
 }
 
-// Moving this unique retention does not access the mapped bytes or change
-// their virtual address. The original owner retains every hardware duty.
+// Moving this unique retention does not access the bytes or change their
+// CPU address. The original owner retains every hardware duty.
 unsafe impl Send for RetainedRange<'_> {}
 
 impl<'a> RetainedRange<'a> {
@@ -115,7 +117,7 @@ impl<'a> RetainedRange<'a> {
 
     fn bytes(&self) -> NonNull<[MaybeUninit<u8>]> {
         let offset = usize::try_from(self.physical.start().get() - self.origin.start.get())
-            .expect("retained offset fits the original mapping");
+            .expect("retained offset fits the original borrow");
         let length = self
             .physical
             .length()
@@ -145,7 +147,7 @@ impl<'a> RetainedRange<'a> {
     }
 
     /// Repartition the one unique retained borrow without introducing any
-    /// new mapping or byte access. Failure returns the unchanged owner.
+    /// new address relationship or byte access. Failure returns the unchanged owner.
     #[cfg(any(limen_cooperative, test))]
     pub(crate) fn split_many<const PARTS: usize>(
         self,
@@ -225,12 +227,12 @@ impl<'a> RetainedRange<'a> {
         })
     }
 
-    /// Recover exclusive access through the original pointer and mapping.
+    /// Recover exclusive access through the original pointer and address relationship.
     ///
     /// # Safety
     /// The original owner must have retired or excluded all hardware and
     /// conflicting software access to the entire range. The backing storage
-    /// must still be valid at its original mapping with compatible
+    /// must still be valid at its original CPU address with compatible
     /// attributes and remain exclusively borrowed through the returned use.
     pub(crate) unsafe fn into_exclusive(self) -> MappedRange<'a> {
         MappedRange {
@@ -247,9 +249,9 @@ impl<'a> MappedRange<'a> {
     /// writable RAM, with each byte
     /// corresponding to the supplied physical byte in order. The storage
     /// must satisfy Rust slice validity and exclusivity, including through
-    /// every alias and any hardware access. Preserve the real mapping,
-    /// compatible attributes and the backing material until all derived
-    /// borrows and typed objects have ended. A numeric address or a
+    /// every alias and any hardware access. Preserve the actual CPU address
+    /// relationship, compatible attributes and the backing material until
+    /// all derived borrows and typed objects have ended. A numeric address or a
     /// successfully checked physical extent does not establish these facts.
     pub unsafe fn new(
         physical: PhysicalRange,
@@ -261,16 +263,17 @@ impl<'a> MappedRange<'a> {
         Ok(Self { physical, bytes })
     }
 
-    /// Borrow an original identity-mapped RAM extent from its raw storage pointer.
-    /// Reject invalid geometry before forming a reference and retain the supplied
-    /// pointer's provenance.
+    /// Borrow RAM through an established equal-address CPU relationship.
+    /// Bare and identity translation both qualify when the caller establishes
+    /// their actual conditions. Reject invalid geometry before forming a reference
+    /// and retain the supplied pointer's provenance.
     ///
     /// # Safety
     /// On success, `base` must provide a single valid ordinary RAM storage range
     /// covering the complete physical extent. The actual owner must keep its
-    /// writable identity mapping and compatible attributes live, and exclude
-    /// conflicting software or hardware access for `'a`. A matching address
-    /// does not prove any of these conditions.
+    /// actual writable address relationship and compatible attributes live, and
+    /// exclude conflicting software or hardware access for `'a`. A matching
+    /// address does not prove Bare mode, a translation, or any of these conditions.
     pub unsafe fn from_identity(
         physical: PhysicalRange,
         base: NonNull<MaybeUninit<u8>>,
@@ -306,7 +309,7 @@ impl<'a> MappedRange<'a> {
     }
 
     /// End the ordinary exclusive reference while retaining the original
-    /// mapping, storage and pointer provenance for its owner.
+    /// address relationship, storage and pointer provenance for its owner.
     pub(crate) fn into_retained(self) -> RetainedRange<'a> {
         RetainedRange {
             physical: self.physical,
@@ -330,7 +333,7 @@ impl<'a> MappedRange<'a> {
         else {
             return Err((self, Error::Split));
         };
-        let offset = offset.as_usize().expect("offset within the mapped slice");
+        let offset = offset.as_usize().expect("offset within the original slice");
         let (prefix, suffix) = self.bytes.split_at_mut(offset);
         Ok((
             Self {

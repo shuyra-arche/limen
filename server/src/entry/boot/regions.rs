@@ -191,7 +191,7 @@ impl<'a> Regions<'a> {
         Ok(())
     }
 
-    /// Reserve one layout from a real mapped grant. With no qualifying grant,
+    /// Reserve one layout from a real accessible RAM grant. With no qualifying grant,
     /// return no root and leave the geometry and input unchanged. Layout and
     /// range capacity checks precede consumption or mutation.
     pub fn reserve_root<'m>(
@@ -210,15 +210,16 @@ impl<'a> Regions<'a> {
     /// Establish the fixed root and deliver initial Issued allocations before
     /// publishing the source. Deposit the initial Allowance's close handle
     /// in its owner's receiver before publication as well. Rejection leaves
-    /// the mapping, ranges and both receivers with the caller. Absent qualified
-    /// mapping yields no source.
+    /// the RAM borrow, ranges and both receivers with the caller. Absent qualified
+    /// storage access yields no source.
     ///
     /// # Safety
     ///
     /// This is the first handoff of the described RAM by its exclusive boot
     /// owner. The RAM must remain isolated, excluded from other sources and
-    /// uncommitted except for the listed initial receivers. The mapping must
-    /// be canonical permanent root storage. Receiver slots belong to their
+    /// uncommitted except for the listed initial receivers. The actual CPU
+    /// address relationship must preserve canonical permanent root storage.
+    /// Receiver slots belong to their
     /// actual initial consumers and must remain recoverable after handoff.
     pub unsafe fn allocator(
         &mut self,

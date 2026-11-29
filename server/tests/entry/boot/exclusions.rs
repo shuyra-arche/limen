@@ -49,6 +49,49 @@ fn every_condition_must_cover_the_requested_physical_scope() {
 }
 
 #[test]
+fn absent_old_translation_is_not_device_or_reader_retirement() {
+    let early = Exclusions::new(
+        image(),
+        range(0x1100, 0x1200),
+        range(0x1300, 0x1400),
+        None,
+        None,
+        None,
+        None,
+    );
+    let page = range(0x4000, 0x5000);
+    let mut independent = Retirement::new(page);
+    // These are abstract, exact-scope evidence inputs, not native proofs.
+    unsafe {
+        independent.record(Condition::NoOldTranslationUse);
+        independent.record(Condition::NoEarlyBorrow);
+    }
+    assert!(early.retains(page, Some(&independent)));
+    unsafe { independent.record(Condition::DevicesIsolated) };
+    assert!(!early.retains(page, Some(&independent)));
+    assert!(early.retains(range(0x4000, 0x5001), Some(&independent)));
+
+    let mut readers = Retirement::new(page);
+    unsafe {
+        readers.record(Condition::NoOldTranslationUse);
+        readers.record(Condition::DevicesIsolated);
+        readers.record(Condition::RuntimeStack);
+    }
+    assert!(early.retains(page, Some(&readers)));
+    unsafe { readers.record(Condition::ReadersGone) };
+    assert!(!early.retains(page, Some(&readers)));
+
+    let fixed = range(0x1100, 0x1200);
+    let mut fixed_evidence = Retirement::new(fixed);
+    unsafe {
+        fixed_evidence.record(Condition::NoOldTranslationUse);
+        fixed_evidence.record(Condition::NoEarlyBorrow);
+        fixed_evidence.record(Condition::DevicesIsolated);
+    }
+    assert!(early.retains(fixed, Some(&fixed_evidence)));
+}
+
+#[test]
 fn fixed_claims_outlive_retirement_evidence_and_preserve_partial_pages() {
     #[repr(align(8))]
     struct Descriptors([u8; 120]);

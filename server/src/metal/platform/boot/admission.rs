@@ -34,7 +34,9 @@ impl Admission<'_> {
 /// # Safety
 /// Run once on the major CPU after establishing its stack and exception entry.
 /// The selected firmware ABI must retain its readable inputs and preserve the
-/// trusted identity map for the resident image, entry stacks and buffers.
+/// trusted equal-address CPU relationship for the resident image, entry stacks
+/// and buffers. The native major entry establishes its actual machine conditions;
+/// a Bare relationship is not a page-table mapping.
 pub(in crate::metal) unsafe extern "C" fn start(
     processor: usize,
     input: *const (),

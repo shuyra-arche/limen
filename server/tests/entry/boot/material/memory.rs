@@ -28,25 +28,32 @@ pub(super) fn retirement(boot: &Boot<'_>, physical: PhysicalRange) -> Retirement
             .any(|ram| ram.covers(physical))
     );
 
-    let satp: usize;
-    unsafe {
-        core::arch::asm!("csrr {value}, satp", value = out(reg) satp, options(nomem, nostack));
-    }
-    assert_eq!(satp, 0);
+    assert_bare();
     let mut retirement = Retirement::new(physical);
     unsafe {
         retirement.record(Condition::NoEarlyBorrow);
-        retirement.record(Condition::TranslationRetired);
+        // The private fixture has no previous translated use of this scope.
+        // The current SATP observation alone would not establish that fact.
+        retirement.record(Condition::NoOldTranslationUse);
         retirement.record(Condition::DevicesIsolated);
     }
     retirement
 }
 
-/// The caller owns the entire identity-mapped extent and keeps all
-/// other software and devices excluded for the returned borrow's lifetime.
+#[cfg(target_arch = "riscv64")]
+pub(super) fn assert_bare() {
+    let satp: usize;
+    unsafe {
+        core::arch::asm!("csrr {value}, satp", value = out(reg) satp, options(nomem, nostack));
+    }
+    assert_eq!(satp, 0);
+}
+
+/// The caller owns the entire extent, preserves the actual equal-address CPU
+/// relationship and excludes other software and devices for the borrow's lifetime.
 pub(super) unsafe fn mapped(physical: PhysicalRange) -> MappedRange<'static> {
     // This guest-owned machine RAM is outside any Rust allocation. The
-    // platform admits it with a live writable identity mapping.
+    // platform supplies a live writable equal-address relationship.
     let start = usize::try_from(physical.start().get()).unwrap();
     let base = NonNull::new(ptr::with_exposed_provenance_mut(start)).unwrap();
     unsafe { MappedRange::from_identity(physical, base) }.unwrap()

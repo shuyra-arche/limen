@@ -130,8 +130,9 @@ impl DescriptionStorage {
 #[path = "../../../../tests/metal/platform/handoff/storage.rs"]
 mod tests;
 
-// The boot protocol's trusted entry mapping establishes the physical
-// correspondence. Callers must use the original identity-mapped extent.
+// The boot protocol's trusted entry relationship establishes physical
+// correspondence, whether Bare or identity translated. This helper checks only
+// the numeric extent; callers must supply the original qualified address range.
 #[cfg(any(limen_target, test))]
 pub(super) unsafe fn identity_extent(range: core::ops::Range<usize>) -> Option<PhysicalRange> {
     use limen_treaty::model::PhysicalAddress;
