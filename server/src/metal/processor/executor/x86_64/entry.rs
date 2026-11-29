@@ -1,12 +1,72 @@
 use crate::metal::processor::{
-    description::x86_64::{cpu::initial_apic_id, status},
+    description::x86_64::{
+        cpu::{
+            Error, ExtendedIdentity, IdentitySource, TopologyLeaf, initial_apic_id, legacy_apic_id,
+        },
+        status,
+    },
     execution::terminal::x86_64::idt,
     treaty::entry::EntryControl,
 };
-use core::arch::{asm, x86_64::__cpuid};
+use core::arch::{
+    asm,
+    x86_64::{__cpuid, __cpuid_count, CpuidResult},
+};
 
-pub(crate) fn boot_identity() -> usize {
+/// The legacy initial ID used by the actual xAPIC profile. Startup separately
+/// corroborates any available full-width identity before installing an Executor.
+pub(crate) fn initial_identity() -> usize {
     usize::from(initial_apic_id(__cpuid(1).ebx))
+}
+
+fn registers(result: CpuidResult) -> [u32; 4] {
+    [result.eax, result.ebx, result.ecx, result.edx]
+}
+
+fn topology(leaf: TopologyLeaf) -> Result<Option<ExtendedIdentity>, Error> {
+    ExtendedIdentity::describe(IdentitySource::Topology {
+        leaf,
+        registers: registers(__cpuid_count(leaf as u32, 0)),
+    })
+}
+
+fn extended_identity(basic: CpuidResult) -> Result<Option<ExtendedIdentity>, Error> {
+    let vendor = [basic.ebx, basic.edx, basic.ecx];
+    let amd = vendor == [0x6874_7541, 0x6974_6e65, 0x444d_4163]
+        || vendor == [0x6f67_7948, 0x6e65_476e, 0x656e_6975];
+    let extended = if amd { __cpuid(0x8000_0000).eax } else { 0 };
+
+    if extended >= TopologyLeaf::Amd as u32
+        && let Some(identity) = topology(TopologyLeaf::Amd)?
+    {
+        return Ok(Some(identity));
+    }
+    for leaf in [TopologyLeaf::VersionTwo, TopologyLeaf::Extended] {
+        if basic.eax >= leaf as u32
+            && let Some(identity) = topology(leaf)?
+        {
+            return Ok(Some(identity));
+        }
+    }
+    if extended >= 0x8000_001e && __cpuid(0x8000_0001).ecx & (1 << 22) != 0 {
+        return ExtendedIdentity::describe(IdentitySource::AmdExtended(registers(__cpuid(
+            0x8000_001e,
+        ))));
+    }
+    Ok(None)
+}
+
+/// The installed legacy entry cannot claim a truncated full-width identity.
+pub(in crate::metal::processor) fn matches_identity(processor: usize) -> bool {
+    let basic = __cpuid(0);
+    if basic.eax < 1 {
+        return false;
+    }
+    let initial = __cpuid(1).ebx;
+    extended_identity(basic)
+        .ok()
+        .and_then(|extended| legacy_apic_id(initial, extended))
+        .is_some_and(|identity| usize::from(identity) == processor)
 }
 
 /// Actual interrupt descriptor table control in ring zero.

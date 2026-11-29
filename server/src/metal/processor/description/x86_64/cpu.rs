@@ -11,6 +11,80 @@ pub const fn initial_apic_id(ebx: u32) -> u8 {
     (ebx >> INITIAL_APIC_SHIFT) as u8
 }
 
+/// Standard or vendor-specific CPUID topology leaf, subleaf zero.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum TopologyLeaf {
+    Extended = 0x0b,
+    VersionTwo = 0x1f,
+    Amd = 0x8000_0026,
+}
+
+/// The original supplied CPUID identity observation. Native code establishes
+/// availability before reading a leaf; this description does not probe it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IdentitySource {
+    Topology {
+        leaf: TopologyLeaf,
+        registers: [u32; 4],
+    },
+    /// AMD CPUID.8000001EH, with TopologyExtensions established by the reader.
+    AmdExtended([u32; 4]),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    MalformedTopology,
+}
+
+/// A described full-width APIC identity, independent of controller mode.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExtendedIdentity {
+    source: IdentitySource,
+    id: u32,
+}
+
+impl ExtendedIdentity {
+    /// Distinguish an unavailable topology level from a contradictory one.
+    /// The register order is EAX, EBX, ECX, EDX.
+    pub const fn describe(source: IdentitySource) -> Result<Option<Self>, Error> {
+        let id = match source {
+            IdentitySource::Topology { registers, .. } => {
+                let [_, count, level, id] = registers;
+                let count = count & 0xffff;
+                let kind = (level >> 8) & 0xff;
+                if count == 0 && kind == 0 {
+                    return Ok(None);
+                }
+                if count == 0 || kind == 0 || level & 0xff != 0 {
+                    return Err(Error::MalformedTopology);
+                }
+                id
+            }
+            IdentitySource::AmdExtended([id, ..]) => id,
+        };
+        Ok(Some(Self { source, id }))
+    }
+
+    pub const fn source(self) -> IdentitySource {
+        self.source
+    }
+
+    pub const fn id(self) -> u32 {
+        self.id
+    }
+}
+
+/// The existing legacy profile may name only the exact initial eight-bit ID.
+/// A supplied full-width observation must agree without truncation.
+pub const fn legacy_apic_id(ebx: u32, extended: Option<ExtendedIdentity>) -> Option<u8> {
+    let initial = initial_apic_id(ebx);
+    match extended {
+        Some(identity) if identity.id() != initial as u32 => None,
+        _ => Some(initial),
+    }
+}
+
 /// Original ACPI source and its validated processor record. The record
 /// describes a CPU; it does not establish the current local APIC mode.
 #[derive(Clone, Copy, Debug)]

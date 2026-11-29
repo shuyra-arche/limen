@@ -33,6 +33,10 @@ pub(crate) fn boot_identity() -> usize {
     id & AFFINITY_MASK as usize
 }
 
+pub(in crate::metal::processor) fn matches_identity(processor: usize) -> bool {
+    boot_identity() == processor
+}
+
 /// Actual EL1 vector base. Observe only after confirming the exception level.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::metal) struct Entry {

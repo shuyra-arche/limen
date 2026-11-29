@@ -192,3 +192,50 @@ fn x86_identity_features_and_state_controls_are_distinct_facts() {
     let isa = X86Isa::describe(Cpuid::LeafOne([1 << 27, 0]));
     assert!(!isa.has(X86Extension::Xsave));
 }
+
+#[test]
+fn x86_legacy_identity_never_truncates_an_observed_extended_id() {
+    use kernel::metal::processor::description::x86_64::cpu::{
+        Error, ExtendedIdentity, IdentitySource, TopologyLeaf, legacy_apic_id,
+    };
+
+    for leaf in [
+        TopologyLeaf::Extended,
+        TopologyLeaf::VersionTwo,
+        TopologyLeaf::Amd,
+    ] {
+        for id in [0, 7, 255, 256, 263, u32::MAX] {
+            let source = IdentitySource::Topology {
+                leaf,
+                registers: [4, 8, 1 << 8, id],
+            };
+            let described = ExtendedIdentity::describe(source).unwrap().unwrap();
+            assert_eq!(described.source(), source);
+            assert_eq!(described.id(), id);
+            assert_eq!(
+                legacy_apic_id(id << 24, Some(described)),
+                u8::try_from(id).ok()
+            );
+            assert_eq!(
+                legacy_apic_id(((id as u8).wrapping_add(1) as u32) << 24, Some(described)),
+                None
+            );
+        }
+        for (registers, expected) in [
+            ([0, 0, 0, 0], Ok(None)),
+            ([0, 1, 0, 7], Err(Error::MalformedTopology)),
+            ([0, 0, 1 << 8, 7], Err(Error::MalformedTopology)),
+            ([0, 1, (1 << 8) | 1, 7], Err(Error::MalformedTopology)),
+        ] {
+            assert_eq!(
+                ExtendedIdentity::describe(IdentitySource::Topology { leaf, registers }),
+                expected
+            );
+        }
+    }
+    let source = IdentitySource::AmdExtended([0x107, 0, 0, 0]);
+    let described = ExtendedIdentity::describe(source).unwrap().unwrap();
+    assert_eq!(described.source(), source);
+    assert_eq!(legacy_apic_id(7 << 24, Some(described)), None);
+    assert_eq!(legacy_apic_id(7 << 24, None), Some(7));
+}

@@ -46,5 +46,5 @@ pub(in crate::metal) unsafe fn install(
 /// Confirm the current CPU identity on machines with a native identity register.
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 pub(in crate::metal) fn matches_identity(processor: usize) -> bool {
-    processor == native::boot_identity()
+    native::matches_identity(processor)
 }

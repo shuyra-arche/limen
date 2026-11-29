@@ -9,7 +9,7 @@ use crate::metal::{
             isa::{Cpuid, X86Extension, X86Isa},
             status,
         },
-        executor::x86_64::entry::boot_identity,
+        executor::x86_64::entry::initial_identity,
         treaty::{Interrupt, try_current_processor},
     },
 };
@@ -49,13 +49,13 @@ fn masked() -> bool {
 /// Early discovery precedes installation of the ordinary processor-local record.
 pub(crate) fn matches_madt(processor: usize, madt: Madt<'_>) -> bool {
     base_bits().and_then(Base::decode).is_some_and(|base| {
-        base.major && boot_identity() == processor && base.matches(processor, madt)
+        base.major && initial_identity() == processor && base.matches(processor, madt)
     })
 }
 
 fn observe() -> Option<Observation> {
     let bits = base_bits()?;
-    let processor = boot_identity();
+    let processor = initial_identity();
     if !masked() || try_current_processor().is_none_or(|current| current.get() != processor) {
         return None;
     }
