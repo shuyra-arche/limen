@@ -68,8 +68,8 @@ fn discover(bytes: &[u8]) -> Result<(), Status> {
             target = Some(cpu.id());
         }
     }
-    let target = usize::try_from(target.ok_or(Status::NOT_FOUND)?)
-        .map_err(|_| Status::COMPROMISED_DATA)?;
+    let target =
+        usize::try_from(target.ok_or(Status::NOT_FOUND)?).map_err(|_| Status::COMPROMISED_DATA)?;
     let major = usize::try_from(major).map_err(|_| Status::COMPROMISED_DATA)?;
     // AAVMF's retained native tree describes the conduit of this running VM.
     // Probe the calls before installing PSCI as a startup and shutdown service.

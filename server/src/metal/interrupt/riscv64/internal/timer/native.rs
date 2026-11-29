@@ -13,9 +13,9 @@ use crate::metal::{
         },
     },
     processor::{
-        description::riscv64::{
-            cpu::RiscvCpu,
-            isa::{RiscvExtension, RiscvIsa},
+        description::{
+            cpu::Cpu,
+            riscv64::isa::{RiscvExtension, RiscvIsa},
         },
         treaty::Interrupt,
     },
@@ -77,7 +77,7 @@ impl<'a> Timer<'a> {
     /// have been settled or transferred. No other programmer may access
     /// the same comparator until this owner shuts successfully.
     pub unsafe fn admit_sstc(
-        cpu: &RiscvCpu<'_, '_>,
+        cpu: &Cpu<'_, '_>,
         isa: RiscvIsa<'_>,
         counter: &'a Counter<'a>,
         local: &'a mut Reception,

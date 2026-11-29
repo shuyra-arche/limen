@@ -25,7 +25,7 @@ pub fn capture() -> Option<LoaderTree<'static>> {
             .ok_or(Status::NOT_FOUND)?;
         let mut candidates = cpus.candidates();
         let cpu = candidates.next().ok_or(Status::NOT_FOUND)?;
-        if !cpu.enabled || cpu.affinity != processor() || candidates.next().is_some() {
+        if !cpu.enabled() || cpu.id() != processor() as u64 || candidates.next().is_some() {
             return Err(Status::COMPROMISED_DATA);
         }
         let psci = PsciDescription::read(&tree)
@@ -36,7 +36,7 @@ pub fn capture() -> Option<LoaderTree<'static>> {
         }
         unsafe {
             let psci = psci.verify().map_err(|_| Status::UNSUPPORTED)?;
-            psci.verify_affinity(cpu.affinity, true)
+            psci.verify_affinity(usize::try_from(cpu.id()).unwrap(), true)
                 .map_err(|_| Status::DEVICE_ERROR)?;
         }
         Ok(())

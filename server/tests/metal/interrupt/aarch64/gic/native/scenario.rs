@@ -45,7 +45,8 @@ use kernel::metal::{
     },
     memory::access::treaty::device::DeviceWindow,
     platform::{
-        description::treaty::devicetree::DeviceTree, firmware::treaty::psci::PsciDescription,
+        description::treaty::devicetree::DeviceTree,
+        firmware::treaty::psci::{PsciDescription, starts_with_psci},
     },
     processor::description::aarch64::cpu::Aarch64Cpus,
     sync::treaty::{LeafLock, Supply, TurnAcquireError, TurnLock},
@@ -624,9 +625,12 @@ pub(super) fn check(tree: &DeviceTree<'_>, controller: GicV3<'_>, major: usize) 
     let cpus = Aarch64Cpus::read(tree).unwrap().expect("GIC fixture CPUs");
     let minor = cpus
         .candidates()
-        .find(|cpu| cpu.enabled && cpu.starts_with_psci && cpu.affinity != major)
+        .find(|cpu| {
+            cpu.enabled() && starts_with_psci(cpu.node()).unwrap() && cpu.id() != major as u64
+        })
         .expect("second real PE")
-        .affinity;
+        .id();
+    let minor = usize::try_from(minor).unwrap();
     let mut frame_slots = [const { FrameSlot::EMPTY }; 8];
     let frames = unsafe {
         Redistributor::admit(

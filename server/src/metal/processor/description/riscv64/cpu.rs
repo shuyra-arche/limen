@@ -34,4 +34,3 @@ impl<'a> RiscvCpus<'a> {
         self.scope.identify(node)
     }
 }
-
