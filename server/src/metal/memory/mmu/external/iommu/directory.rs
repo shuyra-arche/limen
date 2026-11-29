@@ -297,5 +297,5 @@ impl<'a> Table<'a> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../../tests/metal/memory/mmu/riscv64/external/iommu/directory.rs"]
+#[path = "../../../../../../tests/metal/memory/mmu/riscv64/external/iommu/directory.rs"]
 mod tests;

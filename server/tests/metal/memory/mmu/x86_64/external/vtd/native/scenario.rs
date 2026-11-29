@@ -9,14 +9,14 @@ use core::arch::x86_64::{__cpuid, _mm_clflush, _mm_mfence};
 use kernel::metal::{
     memory::access::treaty::device::DeviceWindow,
     memory::mmu::{
-        treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
-        x86_64::external::vtd::{
+        external::vtd::{
             Controller, Error,
             binding::{Context, Refresh, Sequence},
             command::{Change, CommandId},
             directory::{Storage, Table},
             translation::{Format, Visibility},
         },
+        treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
     },
     platform::description::treaty::acpi::RemappingUnit,
 };

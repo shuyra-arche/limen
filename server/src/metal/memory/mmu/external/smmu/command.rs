@@ -221,5 +221,5 @@ impl Commands {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../../tests/metal/memory/mmu/aarch64/external/smmu/command.rs"]
+#[path = "../../../../../../tests/metal/memory/mmu/aarch64/external/smmu/command.rs"]
 mod tests;

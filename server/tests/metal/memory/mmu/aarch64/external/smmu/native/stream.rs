@@ -1,7 +1,7 @@
 //! Two EDU endpoints under the virt PCI host's checked stream mapping.
 use core::arch::asm;
 use kernel::metal::{
-    memory::mmu::aarch64::external::smmu::{
+    memory::mmu::external::smmu::{
         Binding, Context, Controller, Sequence, Storage, StreamTable,
         directory::Entry,
         translation::{Access, Format},

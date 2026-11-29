@@ -8,7 +8,7 @@ use kernel::{
     entry::boot::Boot,
     metal::memory::{
         access::treaty::device::DeviceWindow,
-        mmu::riscv64::external::iommu::{
+        mmu::external::iommu::{
             self, Context, Controller, DeviceOrder, Directory, Effect, Refresh, Sequence, Storage,
         },
     },

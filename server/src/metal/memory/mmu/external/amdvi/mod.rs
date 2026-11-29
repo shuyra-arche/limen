@@ -171,5 +171,5 @@ impl<'a> Controller<'a> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../../tests/metal/memory/mmu/x86_64/external/amdvi/mod.rs"]
+#[path = "../../../../../../tests/metal/memory/mmu/x86_64/external/amdvi/mod.rs"]
 mod tests;

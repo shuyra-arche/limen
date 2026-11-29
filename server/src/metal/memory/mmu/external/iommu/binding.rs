@@ -67,5 +67,5 @@ impl Binding {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../../tests/metal/memory/mmu/riscv64/external/iommu/binding.rs"]
+#[path = "../../../../../../tests/metal/memory/mmu/riscv64/external/iommu/binding.rs"]
 mod tests;

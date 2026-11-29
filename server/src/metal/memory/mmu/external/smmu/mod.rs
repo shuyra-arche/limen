@@ -360,5 +360,5 @@ mod registers;
 pub mod translation;
 
 #[cfg(test)]
-#[path = "../../../../../../../tests/metal/memory/mmu/aarch64/external/smmu/mod.rs"]
+#[path = "../../../../../../tests/metal/memory/mmu/aarch64/external/smmu/mod.rs"]
 mod tests;

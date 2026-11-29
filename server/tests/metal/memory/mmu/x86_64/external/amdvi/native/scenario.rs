@@ -9,13 +9,13 @@ use core::arch::x86_64::_mm_mfence;
 use kernel::metal::{
     memory::access::treaty::device::DeviceWindow,
     memory::mmu::{
-        treaty::{BindingControl, BindingProgress, BindingRejection},
-        x86_64::external::amdvi::{
+        external::amdvi::{
             Controller, Error, Storage,
             binding::{Admissions, Binding, Context},
             directory::Table,
             queue::{Completion, Queue},
         },
+        treaty::{BindingControl, BindingProgress, BindingRejection},
     },
     platform::description::treaty::acpi::Ivhd,
 };

@@ -223,5 +223,5 @@ impl Controller<'_> {
 }
 
 #[cfg(test)]
-#[path = "../../../../../../../tests/metal/memory/mmu/aarch64/external/smmu/binding.rs"]
+#[path = "../../../../../../tests/metal/memory/mmu/aarch64/external/smmu/binding.rs"]
 mod tests;
