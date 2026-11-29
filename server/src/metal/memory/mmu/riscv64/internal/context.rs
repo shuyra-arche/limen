@@ -1,7 +1,7 @@
 //! Values for RV64 ASID-zero translation contexts.
 
 use super::format::Format;
-use crate::metal::memory::mmu::riscv64::sv::{PAGE_BYTES, PageNumber};
+use crate::metal::memory::mmu::sv::{PAGE_BYTES, PageNumber};
 use limen_treaty::model::PhysicalAddress;
 
 /// A copyable SATP description for Bare or ASID-zero paging.

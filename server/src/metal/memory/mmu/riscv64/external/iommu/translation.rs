@@ -1,9 +1,7 @@
 //! Single-stage Sv39 for unprivileged device requests with no process ID.
 
 use super::{Error, PhysicalAddress, Profile};
-use crate::metal::memory::mmu::riscv64::sv::{
-    ACCESSED, DIRTY, PAGE_BYTES, PageNumber, READ, USER, WRITE,
-};
+use crate::metal::memory::mmu::sv::{ACCESSED, DIRTY, PAGE_BYTES, PageNumber, READ, USER, WRITE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access {

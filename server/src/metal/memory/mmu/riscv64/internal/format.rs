@@ -1,7 +1,7 @@
 //! CPU translation formats and supervisor permission encoding.
 
 use crate::metal::memory::mmu::{
-    riscv64::sv::{self, ACCESSED, DIRTY, EXECUTE, PAGE_BYTES, PageNumber, READ, WRITE},
+    sv::{self, ACCESSED, DIRTY, EXECUTE, PAGE_BYTES, PageNumber, READ, WRITE},
     treaty::LeafAccess,
 };
 use limen_treaty::model::{InternalAddress, InternalRange, PageSize, PhysicalAddress};
