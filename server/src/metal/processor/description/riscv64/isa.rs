@@ -16,6 +16,7 @@ pub enum RiscvExtension {
     Csr = 1 << 7,
     InstructionFence = 1 << 8,
     SupervisorTimer = 1 << 9,
+    Quad = 1 << 10,
 }
 
 #[derive(Clone, Copy)]
@@ -57,7 +58,8 @@ const KNOWN: u16 = RiscvExtension::Integer as u16
     | RiscvExtension::Vector as u16
     | RiscvExtension::Csr as u16
     | RiscvExtension::InstructionFence as u16
-    | RiscvExtension::SupervisorTimer as u16;
+    | RiscvExtension::SupervisorTimer as u16
+    | RiscvExtension::Quad as u16;
 
 const EXTENSION_LIMIT: usize = 192;
 const NAME_LIMIT: usize = 63;
@@ -71,6 +73,7 @@ impl RiscvExtension {
             b"a" => Self::Atomic,
             b"f" => Self::Float,
             b"d" => Self::Double,
+            b"q" => Self::Quad,
             b"c" => Self::Compressed,
             b"v" => Self::Vector,
             b"zicsr" => Self::Csr,
@@ -97,7 +100,9 @@ fn extensions(cpu: &Node<'_, '_>) -> Result<Option<u16>, Error> {
         // Both formats describe these compact letters and explicitly
         // name Sstc. Legacy Zicsr/Zifencei can be implicit in the base.
         const COMPARE: u16 =
-            ((RiscvExtension::Vector as u16 * 2) - 1) | RiscvExtension::SupervisorTimer as u16;
+            ((RiscvExtension::Vector as u16 * 2) - 1)
+                | RiscvExtension::SupervisorTimer as u16
+                | RiscvExtension::Quad as u16;
         if modern & COMPARE != legacy & COMPARE {
             return Err(Error::Conflict);
         }

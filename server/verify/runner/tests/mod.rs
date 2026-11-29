@@ -44,6 +44,8 @@ fn platform_record_is_bounded_and_rejects_unsupported_combinations() {
         processors: 1,
         aclint: true,
         sstc: Setting::Off,
+        floating: platform::Floating::Default,
+        vector: platform::Vector::Default,
         iommu: Iommu::None,
         serial: Serial::Default,
         devices: [None; 4],
@@ -56,7 +58,7 @@ fn platform_record_is_bounded_and_rejects_unsupported_combinations() {
     assert!(Declaration::decode(&bytes[..15]).is_none());
     for (index, value) in [
         (0, 0),
-        (8, 2),
+        (8, 3),
         (9, 0),
         (10, 0),
         (11, 0),
@@ -65,7 +67,8 @@ fn platform_record_is_bounded_and_rejects_unsupported_combinations() {
         (15, 5),
         (16, 3),
         (17, 0),
-        (18, 1),
+        (18, 3),
+        (19, 2),
         (20, 2),
     ] {
         let mut invalid = bytes;
@@ -77,7 +80,41 @@ fn platform_record_is_bounded_and_rejects_unsupported_combinations() {
     assert_eq!(machine.board, "virt,aia=aplic,aclint=on");
     assert_eq!(machine.cpu, Some("rv64,sstc=false"));
     assert_eq!(machine.platform.processors, 1);
+    for (vector, expected) in [
+        (platform::Vector::V128, "rv64,sstc=false,v=true,vlen=128"),
+        (platform::Vector::V256, "rv64,sstc=false,v=true,vlen=256"),
+    ] {
+        let vector_platform = Platform { vector, ..original };
+        assert_eq!(
+            Declaration::decode(&declaration(vector_platform).encode()),
+            Some(declaration(vector_platform))
+        );
+        assert_eq!(
+            Machine::admit(Architecture::Riscv64, BinaryFormat::Elf, vector_platform)
+                .unwrap()
+                .cpu,
+            Some(expected)
+        );
+    }
+    let single = Platform {
+        floating: platform::Floating::Single,
+        ..original
+    };
+    assert_eq!(
+        Declaration::decode(&declaration(single).encode()),
+        Some(declaration(single))
+    );
+    assert_eq!(
+        Machine::admit(Architecture::Riscv64, BinaryFormat::Elf, single)
+            .unwrap()
+            .cpu,
+        Some("rv64,sstc=false,d=false")
+    );
     for invalid in [
+        Platform {
+            vector: platform::Vector::V128,
+            ..single
+        },
         Platform {
             processors: 0,
             ..original
@@ -124,6 +161,8 @@ fn platform_device_topology_is_composed_without_test_identity() {
         processors: 1,
         aclint: false,
         sstc: Setting::Default,
+        floating: platform::Floating::Default,
+        vector: platform::Vector::Default,
         iommu: Iommu::Riscv,
         serial: Serial::Default,
         devices: [None; 4],
@@ -206,6 +245,8 @@ fn strict_nx_firmware_is_selected_by_the_guest() {
         processors: 1,
         aclint: false,
         sstc: Setting::Default,
+        floating: platform::Floating::Default,
+        vector: platform::Vector::Default,
         iommu: Iommu::None,
         serial: Serial::Default,
         devices: [None; 4],
@@ -215,6 +256,18 @@ fn strict_nx_firmware_is_selected_by_the_guest() {
         Some(declaration(arm))
     );
     assert!(Machine::admit(Architecture::Aarch64, BinaryFormat::Pe, arm).is_ok());
+    for invalid in [
+        Platform {
+            vector: platform::Vector::V128,
+            ..arm
+        },
+        Platform {
+            floating: platform::Floating::Single,
+            ..arm
+        },
+    ] {
+        assert!(Machine::admit(Architecture::Aarch64, BinaryFormat::Pe, invalid).is_err());
+    }
     assert!(Machine::admit(Architecture::Riscv64, BinaryFormat::Elf, arm).is_err());
     let x86 = Platform {
         board: Board::Q35,

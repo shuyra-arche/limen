@@ -45,6 +45,23 @@ pub enum Setting {
     Off = 2,
 }
 
+/// Select a real F-only machine instead of the default F/D-capable RV64.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum Floating {
+    Default = 0,
+    Single = 1,
+}
+
+/// Explicit vector register width for an RV64 verification machine.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum Vector {
+    Default = 0,
+    V128 = 1,
+    V256 = 2,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum Iommu {
@@ -115,6 +132,8 @@ pub struct Platform {
     pub processors: u8,
     pub aclint: bool,
     pub sstc: Setting,
+    pub floating: Floating,
+    pub vector: Vector,
     pub iommu: Iommu,
     pub serial: Serial,
     pub devices: [Option<Device>; DEVICE_LIMIT],
@@ -136,6 +155,8 @@ impl Platform {
             processors,
             aclint: false,
             sstc: Setting::Default,
+            floating: Floating::Default,
+            vector: Vector::Default,
             iommu: Iommu::None,
             serial: Serial::Default,
             devices: [None; DEVICE_LIMIT],
@@ -194,7 +215,7 @@ impl Declaration {
             b'P',
             b'L',
             b'T',
-            3,
+            4,
             platform.board as u8,
             platform.firmware as u8,
             platform.interrupt as u8,
@@ -204,8 +225,8 @@ impl Declaration {
             platform.iommu as u8,
             platform.serial as u8,
             self.purpose as u8,
-            0,
-            0,
+            platform.vector as u8,
+            platform.floating as u8,
         ];
         let mut bytes = [0; SIZE];
         let mut index = 0;
@@ -231,7 +252,7 @@ impl Declaration {
 
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let bytes: &[u8; SIZE] = bytes.try_into().ok()?;
-        if &bytes[..8] != b"LIMENPLT" || bytes[8] != 3 || bytes[18..HEADER] != [0; 2] {
+        if &bytes[..8] != b"LIMENPLT" || bytes[8] != 4 {
             return None;
         }
         let mut devices = [None; DEVICE_LIMIT];
@@ -286,6 +307,17 @@ impl Declaration {
                 0 => Setting::Default,
                 1 => Setting::On,
                 2 => Setting::Off,
+                _ => return None,
+            },
+            floating: match bytes[19] {
+                0 => Floating::Default,
+                1 => Floating::Single,
+                _ => return None,
+            },
+            vector: match bytes[18] {
+                0 => Vector::Default,
+                1 => Vector::V128,
+                2 => Vector::V256,
                 _ => return None,
             },
             iommu: match bytes[15] {

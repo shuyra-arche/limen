@@ -1,0 +1,101 @@
+//! Real floating and vector register groups, independent of integer Saved.
+
+mod floating;
+mod vector;
+
+use crate::metal::processor::{
+    description::riscv64::{
+        cpu::RiscvCpus,
+        isa::{RiscvExtension, RiscvIsa},
+    },
+    executor::riscv64::entry as machine,
+    treaty::{
+        extension::{Install, Preserve},
+        try_current_processor,
+    },
+};
+
+use super::profile;
+
+pub use floating::Floating;
+
+/// A native component layout and its actual assembly operations. This
+/// describes a save shape, not the authority to enter a Unit or use live
+/// registers. The word count includes all control fields.
+pub struct Component {
+    words: usize,
+    install: Install,
+    preserve: Preserve,
+}
+
+impl Component {
+    pub const fn words(&self) -> usize {
+        self.words
+    }
+
+    /// The assembly entry expects (material, exact word count).
+    /// It accepts only a masked context with the component Off. It installs
+    /// the complete trusted initial/saved snapshot and marks it Clean.
+    /// A zero result rejects installation. A nonzero result establishes the
+    /// hardware value, not any Room admission or occupancy.
+    pub const fn install(&self) -> Install {
+        self.install
+    }
+
+    /// The assembly entry expects the same installed snapshot material and
+    /// word count. A Clean observation may retain it; Dirty writes the full
+    /// state. Success disables only this component. Unknown/Off/Initial or
+    /// incompatible material is rejected without consuming the original value.
+    pub const fn preserve(&self) -> Preserve {
+        self.preserve
+    }
+}
+
+fn described<'a>(cpus: &RiscvCpus<'a>) -> Option<RiscvIsa<'a>> {
+    if !profile::integer(machine::status()) {
+        return None;
+    }
+    let id = try_current_processor()?;
+    let cpu = cpus.cpu(id.get() as u64)?;
+    if !cpu.enabled() {
+        return None;
+    }
+    RiscvIsa::describe(&cpu).ok().flatten()
+}
+
+impl Component {
+    /// Select the full actual floating register width. D and F share the
+    /// register file; never use the single-width image on a D-capable Hart.
+    /// # Safety
+    /// The CPU scope is the trusted, actual hardware description for this
+    /// local processor; the selected native extension and CSR access are
+    /// implemented and permitted by the machine. The assembly caller must
+    /// maintain this qualification through every operation.
+    pub unsafe fn floating(cpus: &RiscvCpus<'_>) -> Option<(Floating, Self)> {
+        let isa = described(cpus)?;
+        if !isa.has(RiscvExtension::Float) || isa.has(RiscvExtension::Quad) {
+            return None;
+        }
+        let shape = if isa.has(RiscvExtension::Double) {
+            Floating::Double
+        } else {
+            Floating::Single
+        };
+        Some((shape, shape.component()))
+    }
+
+    /// Measure the actual VLENB with VS enabled only for the CSR probe.
+    /// # Safety
+    /// The supplied CPU scope is the actual trusted hardware description,
+    /// including full V; no live vector state belongs to another owner.
+    /// Local ordinary execution is masked and must remain so. The future
+    /// native caller must preserve the actual VLEN/ELEN compatibility and
+    /// exclude intervening component accesses or control changes.
+    pub unsafe fn vector(cpus: &RiscvCpus<'_>) -> Option<Self> {
+        if !described(cpus)?.has(RiscvExtension::Vector) {
+            return None;
+        }
+        let vlenb = unsafe { vector::vlenb() };
+        vector::component(vlenb)
+    }
+}
