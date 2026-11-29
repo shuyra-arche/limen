@@ -27,7 +27,7 @@ use kernel::{
             treaty::{StopFailure, StopSource},
         },
         platform::boot::treaty::write,
-        processor::treaty::{Interrupt, RuntimeTrap, Sources},
+        processor::treaty::{InstallError, Interrupt, RuntimeTrap, Sources},
     },
 };
 
@@ -114,6 +114,7 @@ fn dispatch(
         unsafe { Fund::new(timer, timing, configuration, sign, records) }.expect("original Fund");
     let owner = unsafe { (&mut *(&raw mut FUND)).write(owner) };
     unsafe { VECTORS.install() }.expect("permanent native timer entry");
+    assert_eq!(unsafe { VECTORS.install() }, Err(InstallError::Occupied));
     let execution = setup::execution();
     execution.attach_fund(owner).expect("attach original Fund");
     let first_period = execution.funded_period(owner).unwrap();

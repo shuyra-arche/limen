@@ -25,7 +25,7 @@ use kernel::{
             treaty::StopSource,
         },
         platform::boot::treaty::write,
-        processor::treaty::{Interrupt, RuntimeTrap},
+        processor::treaty::{InstallError, Interrupt, RuntimeTrap},
     },
 };
 
@@ -125,6 +125,7 @@ fn schedule(
     let owner = unsafe { (&mut *(&raw mut FUND)).write(owner) };
     unsafe { (&raw mut EXECUTION).write(Some(execution)) };
     unsafe { VECTORS.install() }.unwrap();
+    assert_eq!(unsafe { VECTORS.install() }, Err(InstallError::Occupied));
     execution.attach_fund(owner).unwrap();
 
     let period = execution.funded_period(owner).unwrap();

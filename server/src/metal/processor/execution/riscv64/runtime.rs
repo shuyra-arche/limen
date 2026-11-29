@@ -4,7 +4,6 @@ use core::{
     arch::{asm, naked_asm},
     mem::offset_of,
     ops::Range,
-    sync::atomic::{AtomicBool, Ordering},
 };
 
 use crate::metal::{
@@ -12,12 +11,11 @@ use crate::metal::{
         riscv64::internal::supervisor::{self, Cause},
         treaty::TimerReceipt,
     },
-    platform::handoff::terminal_for_trap,
     processor::{
         description::riscv64::status::{SUPERVISOR_PREVIOUS, Status},
         execution::continuation::Continuation,
         executor::{local, riscv64::entry as machine},
-        treaty::entry::EntryControl,
+        treaty::entry::{EntryControl, RuntimeInstallation},
     },
 };
 
@@ -27,7 +25,7 @@ use super::{
     terminal::trap as terminal,
 };
 use crate::metal::processor::execution::runtime::{
-    Capture, Entry, InstallError, Interrupt, Return,
+    Capture, Entry, InstallError, Interrupt, Return, RuntimeTrap,
 };
 
 const STACK_BYTES: usize = 16 * 1024;
@@ -53,53 +51,65 @@ impl Sources {
     }
 }
 
-/// One permanent, non-nesting supervisor trap stack and its fixed IRQ entry.
-/// The entry may run only bounded processing without taking ordinary locks.
-pub struct RuntimeTrap {
+/// Permanent supervisor trap stack and its original configured sources.
+pub(in crate::metal::processor::execution) struct Material {
     stack: crate::metal::processor::treaty::Stack<STACK_BYTES>,
-    occupied: AtomicBool,
-    entry: Entry,
     sources: Sources,
 }
 
 impl RuntimeTrap {
     pub const fn new(entry: Entry, sources: Sources) -> Self {
-        Self {
-            stack: crate::metal::processor::treaty::Stack::new(),
-            occupied: AtomicBool::new(false),
+        Self::from_material(
+            Material {
+                stack: crate::metal::processor::treaty::Stack::new(),
+                sources,
+            },
             entry,
-            sources,
+        )
+    }
+
+    pub(in crate::metal::processor) fn ordinary_context(&self) -> bool {
+        !self.stack().contains(&local::stack_pointer())
+    }
+
+    pub(in crate::metal::processor) fn covers_enabled(&self) -> bool {
+        supervisor::enabled_covered(
+            self.material.sources.software(),
+            self.material.sources.timer(),
+        )
+    }
+
+    pub(in crate::metal::processor) fn stop_ready(&self) -> bool {
+        self.material.sources.timer() && supervisor::enabled_covered(false, true)
+    }
+
+    pub(in crate::metal::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {
+        observed.vector == self.ordinary_entry().vector && observed.scratch == 0
+    }
+
+    pub(in crate::metal::processor) fn stack(&self) -> Range<usize> {
+        self.material.stack.range()
+    }
+}
+
+// The original terminal vector remains independent of sscratch.
+// The integer save shape and actual supervisor line masks must hold.
+unsafe impl RuntimeInstallation for RuntimeTrap {
+    type Controls = machine::Entry;
+
+    fn qualified(&self) -> bool {
+        profile::integer(machine::status()) && supervisor::all_masked()
+    }
+
+    fn required(&self) -> Self::Controls {
+        machine::Entry {
+            vector: vector as *const () as usize,
+            scratch: self.material.stack.top(),
         }
     }
 
-    /// Install at the original local supervisor entry, with all IRQ lines masked.
-    /// The previous terminal stack remains available for severe faults.
-    ///
-    /// # Safety
-    /// This static's code and stack must remain mapped and reserved for the
-    /// executor's lifetime. The profile must permit `sret`, retain the trusted
-    /// supervisor `tp`, leave extension state Off, and never enter User mode.
-    /// The supplied handler must service every source in `sources`. Enable
-    /// only the declared supervisor software and timer lines with live receivers.
-    /// The handler must keep interrupts masked and settle the actual source
-    /// or preserve its recheck obligation. A source without a configured
-    /// handler takes the terminal path.
-    pub unsafe fn install(&'static self) -> Result<(), InstallError> {
-        let Some(local) = local::ordinary_local() else {
-            return Err(InstallError::Context);
-        };
-        if !profile::integer(machine::status()) || !supervisor::all_masked() {
-            return Err(InstallError::Context);
-        }
-        let protection = unsafe { local.acquire_protection() };
-        if !protection.is_outer() {
-            return Err(InstallError::Context);
-        }
-        if local.runtime().is_some() || self.occupied.swap(true, Ordering::AcqRel) {
-            return Err(InstallError::Occupied);
-        }
-
-        let entry = self.ordinary_entry();
+    unsafe fn apply(&'static self) -> Result<(), InstallError> {
+        let entry = self.required();
         // The old vector uses its independent terminal stack without consulting
         // sscratch. After stvec changes, the new vector has its full stack.
         unsafe {
@@ -111,40 +121,11 @@ impl RuntimeTrap {
                 options(nostack),
             );
         }
-        if machine::Native::observe() != Some(entry) {
-            // A partial control write cannot safely be retried or treated as an
-            // ordinary rejection. Keep both storage owners and stop.
-            terminal_for_trap().reject(format_args!("FAIL Limen runtime trap installation"));
-        }
-        local.publish_runtime(self);
         Ok(())
     }
 
-    pub(in crate::metal::processor) fn ordinary_entry(&self) -> machine::Entry {
-        machine::Entry {
-            vector: vector as *const () as usize,
-            scratch: self.stack.top(),
-        }
-    }
-
-    pub(in crate::metal::processor) fn ordinary_context(&self) -> bool {
-        !self.stack().contains(&local::stack_pointer())
-    }
-
-    pub(in crate::metal::processor) fn covers_enabled(&self) -> bool {
-        supervisor::enabled_covered(self.sources.software(), self.sources.timer())
-    }
-
-    pub(in crate::metal::processor) fn stop_ready(&self) -> bool {
-        self.sources.timer() && supervisor::enabled_covered(false, true)
-    }
-
-    pub(in crate::metal::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {
-        observed.vector == self.ordinary_entry().vector && observed.scratch == 0
-    }
-
-    pub(in crate::metal::processor) fn stack(&self) -> Range<usize> {
-        self.stack.range()
+    fn observe(&self) -> Option<Self::Controls> {
+        machine::Native::observe()
     }
 }
 
@@ -191,8 +172,8 @@ extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
     };
     let mut returning = None;
     let cause = match cause {
-        SOFTWARE_CAUSE if runtime.sources.software() => Cause::Software,
-        TIMER_CAUSE if runtime.sources.timer() => Cause::Timer,
+        SOFTWARE_CAUSE if runtime.material.sources.software() => Cause::Software,
+        TIMER_CAUSE if runtime.material.sources.timer() => Cause::Timer,
         _ => return false,
     };
     let native = Native {
@@ -200,9 +181,7 @@ extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
         frame,
         returning: &mut returning,
     };
-    runtime
-        .entry
-        .handle(Capture::Interrupt(Interrupt::new(processor, native)));
+    runtime.handle(Capture::Interrupt(Interrupt::new(processor, native)));
     if let Some(returning) = returning {
         unsafe { returning.complete(processor, frame) };
     }

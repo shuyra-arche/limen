@@ -9,7 +9,6 @@ use core::{
     },
     mem::size_of,
     ops::Range,
-    sync::atomic::{AtomicBool, Ordering},
 };
 
 use crate::metal::{
@@ -21,7 +20,10 @@ use crate::metal::{
         },
         execution::continuation::Continuation,
         executor::{local, x86_64::entry as machine},
-        treaty::{ProcessorId, entry::EntryControl},
+        treaty::{
+            ProcessorId,
+            entry::{EntryControl, RuntimeInstallation},
+        },
     },
 };
 
@@ -31,7 +33,7 @@ use super::{
     terminal,
 };
 use crate::metal::processor::execution::{
-    runtime::{Capture, Entry, InstallError, Interrupt, Return},
+    runtime::{Capture, Entry, InstallError, Interrupt, Return, RuntimeTrap},
     terminal::Terminal,
 };
 use tables::Tables;
@@ -42,79 +44,21 @@ static INITIAL_MXCSR: u32 = 0x1f80;
 #[cfg(target_feature = "avx")]
 compile_error!("x86_64 runtime IRQ currently requires the base x87/SSE profile");
 
-/// Permanent per-Executor tables, independent stacks and a fixed IRQ handler.
-pub struct RuntimeTrap {
+/// The original per-Executor interrupt tables and selected IRQ vector.
+pub(in crate::metal::processor::execution) struct Material {
     tables: Tables,
-    occupied: AtomicBool,
     vector: u8,
-    entry: Entry,
 }
 
 impl RuntimeTrap {
     pub const fn new(vector: u8, entry: Entry) -> Self {
-        Self {
-            tables: Tables::new(),
-            occupied: AtomicBool::new(false),
-            vector,
+        Self::from_material(
+            Material {
+                tables: Tables::new(),
+                vector,
+            },
             entry,
-        }
-    }
-
-    /// Replace the early IDT after establishing the TSS and independent stacks.
-    ///
-    /// # Safety
-    ///
-    /// The caller owns the local controls and original entry, including the
-    /// source GDT whose mapping continues for native launch. The new code and
-    /// material must remain mapped and resident. Preserve CPL0, base x87/SSE
-    /// state, CET disabled and the trusted GS base. Begin masked. Before
-    /// enabling delivery, provision exclusive reception for the real selected
-    /// source. The handler keeps ordinary interrupts masked, fits the IRQ
-    /// stack and settles or preserves the original obligations before return.
-    pub unsafe fn install(&'static self) -> Result<(), InstallError> {
-        let local = local::ordinary_local().ok_or(InstallError::Context)?;
-        if local.runtime().is_some() {
-            return Err(InstallError::Occupied);
-        }
-        let early = terminal::idt();
-        let expected = machine::Entry {
-            base: early.base,
-            limit: early.limit,
-        };
-        if self.vector < FIRST_EXTERNAL
-            || machine::Native::observe() != Some(expected)
-            || !profile_ready()
-        {
-            return Err(InstallError::Context);
-        }
-        let protection = unsafe { local.acquire_protection() };
-        if !protection.is_outer() {
-            return Err(InstallError::Context);
-        }
-        if self.occupied.swap(true, Ordering::AcqRel) {
-            return Err(InstallError::Occupied);
-        }
-        let result = unsafe {
-            self.tables.install(
-                self.vector,
-                vector as *const () as usize,
-                terminal::vector_address,
-            )
-        };
-        if let Err(error) = result {
-            // The table owner returns ordinary failure only before lgdt/ltr.
-            self.occupied.store(false, Ordering::Release);
-            return Err(error);
-        }
-        if machine::Native::observe() != Some(self.ordinary_entry()) || !self.ordinary_context() {
-            Terminal::early().reject(format_args!("FAIL Limen runtime IRQ installation\n"));
-        }
-        local.publish_runtime(self);
-        Ok(())
-    }
-
-    pub(in crate::metal::processor) fn ordinary_entry(&self) -> machine::Entry {
-        self.tables.entry()
+        )
     }
 
     pub(in crate::metal::processor) fn stop_ready(&self) -> bool {
@@ -122,21 +66,22 @@ impl RuntimeTrap {
     }
 
     pub(in crate::metal::processor) fn ordinary_context(&self) -> bool {
-        self.tables.matches() && !self.tables.on_exception_stack(local::stack_pointer())
+        self.material.tables.matches()
+            && !self.material.tables.on_exception_stack(local::stack_pointer())
     }
 
     pub(in crate::metal::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {
-        observed == self.ordinary_entry() && self.tables.matches() && masked()
+        observed == self.ordinary_entry() && self.material.tables.matches() && masked()
     }
 
     pub(in crate::metal::processor) fn stack(&self) -> Range<usize> {
-        self.tables.stack()
+        self.material.tables.stack()
     }
 
     pub(in crate::metal::processor) fn original_launch(
         &self,
     ) -> Option<(machine::Descriptor, u16)> {
-        self.tables.original_launch()
+        self.material.tables.original_launch()
     }
 
     /// Verify the original entry and exact vector in an ordinary masked window.
@@ -146,7 +91,46 @@ impl RuntimeTrap {
     ) -> Option<&'static Self> {
         let local = local::ordinary_local()?;
         let runtime = local.runtime()?;
-        (local.identity() == processor && runtime.vector == vector && masked()).then_some(runtime)
+        (local.identity() == processor && runtime.material.vector == vector && masked())
+            .then_some(runtime)
+    }
+}
+
+// The original GDT/IDT and executable mappings stay resident. Tables
+// rejects only before LGDT/LTR and retains its native terminal path after
+// a partial hardware effect.
+unsafe impl RuntimeInstallation for RuntimeTrap {
+    type Controls = machine::Entry;
+
+    fn qualified(&self) -> bool {
+        let early = terminal::idt();
+        let expected = machine::Entry {
+            base: early.base,
+            limit: early.limit,
+        };
+        self.material.vector >= FIRST_EXTERNAL
+            && machine::Native::observe() == Some(expected)
+            && profile_ready()
+    }
+
+    fn required(&self) -> Self::Controls {
+        self.material.tables.entry()
+    }
+
+    unsafe fn apply(&'static self) -> Result<(), InstallError> {
+        unsafe {
+            self.material.tables.install(
+                self.material.vector,
+                vector as *const () as usize,
+                terminal::vector_address,
+            )
+        }
+        .map(|_| ())
+    }
+
+    fn observe(&self) -> Option<Self::Controls> {
+        let observed = machine::Native::observe()?;
+        self.ordinary_context().then_some(observed)
     }
 }
 
@@ -195,7 +179,7 @@ pub(in crate::metal::processor::execution) struct Native<'frame> {
 
 impl Interrupt<'_> {
     pub fn vector(&self) -> u8 {
-        self._native.runtime.vector
+        self._native.runtime.material.vector
     }
 
     pub(in crate::metal) fn is_current(&self) -> bool {
@@ -238,9 +222,7 @@ extern "sysv64" fn dispatch(frame: &mut Frame) {
         frame,
         returning: &mut returning,
     };
-    runtime
-        .entry
-        .handle(Capture::Interrupt(Interrupt::new(processor, native)));
+    runtime.handle(Capture::Interrupt(Interrupt::new(processor, native)));
     if let Some(returning) = returning {
         unsafe { returning.complete(processor, frame) };
     }

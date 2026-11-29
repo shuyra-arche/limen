@@ -7,7 +7,9 @@ instructions, runtime entry and terminal prefix in one subtree. A runtime
 return shares the original retention and dispatcher projection sequence;
 only the native frame knows how to restore or project machine registers.
 `start_dispatcher` binds the permanent dispatcher stack, independently of
-runtime Trap installation.
+runtime Trap installation. The common RuntimeTrap owns the fixed handler and
+exclusive claim; its scoped native installation contract supplies original
+qualification, writes and actual readback before local publication.
 
 ## Provisioning
 

@@ -1,10 +1,11 @@
 //! Installed runtime entry, original capture and common return relation.
 
 mod capture;
+mod installation;
 pub(crate) use capture::{Capture, Handler};
 pub use capture::{Entry, Interrupt};
+pub use installation::{InstallError, RuntimeTrap};
 
-pub use super::backend::runtime::RuntimeTrap;
 #[cfg(target_arch = "riscv64")]
 pub use super::backend::runtime::Sources;
 pub(in crate::metal::processor) use super::backend::runtime::request_return;
@@ -15,12 +16,6 @@ use super::{
     backend::continuation::Frame,
     continuation::{Continuation, Suspension},
 };
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum InstallError {
-    Context,
-    Occupied,
-}
 
 /// The exact native return selection, constructed only after the owning
 /// receiver and execution permission have accepted the original live frame.

@@ -24,7 +24,7 @@ use kernel::{
         interrupt::x86_64::internal::apic::{CountdownTimer, LocalApic},
         memory::access::treaty::device::DeviceWindow,
         platform::boot::treaty::write,
-        processor::treaty::{Dispatchers, Interrupt, RuntimeTrap},
+        processor::treaty::{Dispatchers, InstallError, Interrupt, RuntimeTrap},
     },
 };
 use limen_treaty::model::InternalAddress;
@@ -156,6 +156,7 @@ fn schedule(initial: &'static Initial) -> ! {
         .take()
         .expect("original APIC owner");
     unsafe { TRAP.install() }.unwrap();
+    assert_eq!(unsafe { TRAP.install() }, Err(InstallError::Occupied));
     let timer = unsafe { CountdownTimer::calibrate(owner, hpet().clock()) }
         .unwrap_or_else(|(_, reason)| panic!("APIC calibration: {reason:?}"));
     let receiver = RECEPTION.owner();

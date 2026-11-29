@@ -4,7 +4,6 @@ use core::{
     arch::{asm, naked_asm},
     mem::offset_of,
     ops::Range,
-    sync::atomic::{AtomicBool, Ordering},
 };
 
 use crate::metal::{
@@ -13,7 +12,10 @@ use crate::metal::{
         description::aarch64::status::{SavedStatus, StackSelect},
         execution::continuation::Continuation,
         executor::{aarch64::entry as machine, local},
-        treaty::{Stack, entry::EntryControl},
+        treaty::{
+            Stack,
+            entry::{EntryControl, RuntimeInstallation},
+        },
     },
 };
 
@@ -21,9 +23,8 @@ use super::{
     continuation::{Frame, enter_frame},
     profile, terminal,
 };
-use crate::metal::processor::execution::{
-    runtime::{Capture, Entry, InstallError, Interrupt, Return},
-    terminal::Terminal,
+use crate::metal::processor::execution::runtime::{
+    Capture, Entry, InstallError, Interrupt, Return, RuntimeTrap,
 };
 
 const STACK_BYTES: usize = 16 * 1024;
@@ -34,83 +35,19 @@ const NMI_CONTROLS: u64 = (1 << 61) | (1 << 62);
 #[cfg(any(target_feature = "sve", target_feature = "sme"))]
 compile_error!("AArch64 runtime IRQ currently requires base FP/SIMD");
 
-/// Permanent IRQ stack for one admitted Executor and its fixed local handler.
-pub struct RuntimeTrap {
+/// Permanent IRQ stack for one admitted Executor.
+pub(in crate::metal::processor::execution) struct Material {
     stack: Stack<STACK_BYTES>,
-    occupied: AtomicBool,
-    entry: Entry,
 }
 
 impl RuntimeTrap {
     pub const fn new(entry: Entry) -> Self {
-        Self {
-            stack: Stack::new(),
-            occupied: AtomicBool::new(false),
+        Self::from_material(
+            Material {
+                stack: Stack::new(),
+            },
             entry,
-        }
-    }
-
-    /// Install one EL1h IRQ slot and preserve the original terminal vectors.
-    ///
-    /// # Safety
-    ///
-    /// The trusted caller owns SP_EL0, VBAR_EL1 and this PE's exception routing
-    /// and save profile. The stack and both vector tables remain reserved and
-    /// mapped for the lifetime of the Executor. Ordinary code remains at EL1h
-    /// with base FP/SIMD access, FEAT_NMI disabled and the reserved SP_EL0
-    /// untouched. The handler keeps exceptions masked, fits its stack, and
-    /// holds the actual, pre-admitted reception state required to settle each
-    /// enabled IRQ. Other sources retain the original terminal path.
-    pub unsafe fn install(&'static self) -> Result<(), InstallError> {
-        let Some(local) = local::ordinary_local() else {
-            return Err(InstallError::Context);
-        };
-        if !machine::masked_stack() || !profile_ready() {
-            return Err(InstallError::Context);
-        }
-        let protection = unsafe { local.acquire_protection() };
-        if !protection.is_outer() {
-            return Err(InstallError::Context);
-        }
-        if local.runtime().is_some() {
-            return Err(InstallError::Occupied);
-        }
-        if machine::Native::observe()
-            != Some(machine::Entry {
-                vector: terminal::vectors as *const () as usize,
-            })
-        {
-            return Err(InstallError::Context);
-        }
-        if self.occupied.swap(true, Ordering::AcqRel) {
-            return Err(InstallError::Occupied);
-        }
-
-        let entry = self.ordinary_entry();
-        // The old entry runs on SP_EL1 or its separate terminal stack.
-        // The new vector can use the independent SP_EL0 before ordinary
-        // IRQs are admitted. The unaffected slots still enter the old vector.
-        unsafe {
-            asm!(
-                "msr SP_EL0, {stack}",
-                "msr VBAR_EL1, {vector}",
-                "isb",
-                stack = in(reg) self.stack.top(),
-                vector = in(reg) entry.vector,
-                options(nostack),
-            );
-        }
-        if machine::Native::observe() != Some(entry) || !self.ordinary_context() {
-            Terminal::early().reject(format_args!("FAIL Limen runtime IRQ installation\n"));
-        }
-        local.publish_runtime(self);
-        Ok(())
-    }
-
-    pub(in crate::metal::processor) fn ordinary_entry(&self) -> machine::Entry {
-        machine::Entry {
-            vector: vectors as *const () as usize,
-        }
+        )
     }
 
     pub(in crate::metal::processor) fn stop_ready(&self) -> bool {
@@ -123,7 +60,7 @@ impl RuntimeTrap {
         }
         let stack: usize;
         unsafe { asm!("mrs {}, SP_EL0", out(reg) stack, options(nomem, nostack, preserves_flags)) };
-        stack == self.stack.top()
+        stack == self.material.stack.top()
     }
 
     pub(in crate::metal::processor) fn interrupt_context(&self, observed: machine::Entry) -> bool {
@@ -131,7 +68,51 @@ impl RuntimeTrap {
     }
 
     pub(in crate::metal::processor) fn stack(&self) -> Range<usize> {
-        self.stack.range()
+        self.material.stack.range()
+    }
+}
+
+// The trusted caller retains SP_EL0, VBAR_EL1, both vector tables and
+// the base FP/SIMD profile; unaffected slots continue to use Terminal.
+unsafe impl RuntimeInstallation for RuntimeTrap {
+    type Controls = machine::Entry;
+
+    fn qualified(&self) -> bool {
+        machine::masked_stack()
+            && profile_ready()
+            && machine::Native::observe()
+                == Some(machine::Entry {
+                    vector: terminal::vectors as *const () as usize,
+                })
+    }
+
+    fn required(&self) -> Self::Controls {
+        machine::Entry {
+            vector: vectors as *const () as usize,
+        }
+    }
+
+    unsafe fn apply(&'static self) -> Result<(), InstallError> {
+        let entry = self.required();
+        // The old entry runs on SP_EL1 or its separate terminal stack.
+        // The new vector can use the independent SP_EL0 before ordinary
+        // IRQs are admitted. The unaffected slots still enter the old vector.
+        unsafe {
+            asm!(
+                "msr SP_EL0, {stack}",
+                "msr VBAR_EL1, {vector}",
+                "isb",
+                stack = in(reg) self.material.stack.top(),
+                vector = in(reg) entry.vector,
+                options(nostack),
+            );
+        }
+        Ok(())
+    }
+
+    fn observe(&self) -> Option<Self::Controls> {
+        let observed = machine::Native::observe()?;
+        self.ordinary_context().then_some(observed)
     }
 }
 
@@ -183,9 +164,7 @@ extern "C" fn dispatch(frame: &mut Frame) -> bool {
         frame,
         returning: &mut returning,
     };
-    runtime
-        .entry
-        .handle(Capture::Interrupt(Interrupt::new(processor, native)));
+    runtime.handle(Capture::Interrupt(Interrupt::new(processor, native)));
     if let Some(returning) = returning {
         unsafe { returning.complete(processor, frame) };
     }
