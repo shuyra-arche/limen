@@ -2,7 +2,7 @@
 
 use crate::metal::memory::mmu::riscv64::internal::format::Format;
 use crate::metal::{
-    platform::description::treaty::devicetree::{Error, NodeId},
+    platform::description::treaty::devicetree::{Error, Node, NodeId},
     processor::description::cpu::Cpu,
 };
 
@@ -33,7 +33,7 @@ pub struct RiscvMmu<'a> {
 
 impl<'a> RiscvMmu<'a> {
     /// Interpret `mmu-type`. The result is a description of capacity.
-    pub fn describe(cpu: &Cpu<'_, 'a>) -> Result<Option<Self>, Error> {
+    pub fn describe(cpu: &Cpu<Node<'_, 'a>>) -> Result<Option<Self>, Error> {
         let hart = cpu.id();
         let cpu = cpu.node();
         let Some(property) = cpu.string(b"mmu-type")? else {

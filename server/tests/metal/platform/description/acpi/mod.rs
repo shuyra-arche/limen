@@ -1,6 +1,10 @@
 use kernel::metal::platform::description::treaty::acpi::{
     Acpi, Error, IoApic, Polarity, Processor, SourceOverride, Trigger,
 };
+use kernel::metal::processor::description::{
+    cpu::Cpu,
+    x86_64::cpu::{Source, X86Cpus},
+};
 use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 
 const ROOT: u64 = 0x1000;
@@ -136,6 +140,27 @@ fn retains_source_scoped_unknown_tables_and_typed_madt_records() {
     assert!(processors[0].enabled());
     assert!(!processors[1].enabled());
     assert!(processors[1].online_capable());
+    let cpus = X86Cpus::read(madt);
+    let cpu: Cpu<Source<'_>> = cpus.cpu(11).unwrap();
+    let wide = cpus.cpu(258).unwrap();
+    assert_eq!(cpus.candidates().count(), 2);
+    assert_eq!(cpu.id(), 11);
+    assert_eq!(cpu.uid(), 6);
+    assert!(cpu.enabled());
+    assert!(!cpu.online_capable());
+    assert_eq!(wide.uid(), 7);
+    assert!(!wide.enabled());
+    assert!(wide.online_capable());
+    assert!(!cpus.enabled_local_apic(2));
+    assert!(cpus.cpu(2).is_none());
+    assert_eq!(cpu.source().table().physical(), cpus.source().physical());
+    assert_eq!(cpu.source().record().offset(), 44);
+    assert_eq!(wide.source().record().offset(), 52);
+    assert_eq!(wide.source().processor(), processors[1]);
+    assert_eq!(
+        wide.source().record().bytes(),
+        &madt.table().bytes()[52..68]
+    );
     assert_eq!(
         madt.io_apics().collect::<Vec<_>>(),
         [IoApic {
@@ -280,18 +305,18 @@ fn rejects_second_madt_and_duplicate_usable_identities_or_routes() {
         let tables = firmware.discover().unwrap();
         let topology = tables.madt().unwrap();
         assert_eq!(topology.processors().count(), 2);
-        assert!(topology.enabled_local_apic(11));
-        assert!(!topology.enabled_local_apic(12));
+        let cpus = X86Cpus::read(topology);
+        assert_eq!(cpus.candidates().count(), 1);
+        assert!(cpus.enabled_local_apic(11));
+        assert!(!cpus.enabled_local_apic(12));
+        assert_eq!(cpus.cpu(11).unwrap().source().record().bytes(), apic);
     }
     let firmware = Firmware::new(vec![(FIRST, madt(&absent_apic))]);
-    assert!(
-        !firmware
-            .discover()
-            .unwrap()
-            .madt()
-            .unwrap()
-            .enabled_local_apic(11)
-    );
+    let tables = firmware.discover().unwrap();
+    let cpus = X86Cpus::read(tables.madt().unwrap());
+    assert_eq!(cpus.candidates().count(), 0);
+    assert!(cpus.cpu(11).is_none());
+    assert!(!cpus.enabled_local_apic(11));
 }
 
 #[test]

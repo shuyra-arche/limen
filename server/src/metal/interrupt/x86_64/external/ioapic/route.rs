@@ -5,7 +5,8 @@ use crate::metal::{
         treaty::{RouteControl, RouteOperation, RouteState},
         x86_64::internal::apic::VectorLease,
     },
-    platform::description::acpi::{Polarity, Trigger},
+    platform::description::treaty::acpi::{Polarity, Trigger},
+    processor::description::x86_64::cpu::X86Cpus,
 };
 use limen_treaty::model::PhysicalAddress;
 
@@ -189,7 +190,7 @@ impl Controller<'_> {
         // The common physical-destination subset excludes the legacy broadcast ID.
         if route.processor >= 15
             || route.vector < 0x20
-            || !self.madt.enabled_local_apic(route.processor)
+            || !X86Cpus::read(self.madt).enabled_local_apic(route.processor)
         {
             return Err(Failure::Scope);
         }

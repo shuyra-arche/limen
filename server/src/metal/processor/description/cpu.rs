@@ -1,33 +1,46 @@
-//! The shared Device Tree CPU identity scope, without native authority.
+//! CPU descriptions with original sources, without native authority.
 
 use crate::metal::platform::description::treaty::devicetree::{
     DeviceTree, Error, Node, NodeId, Nodes,
 };
 
-/// One CPU described by an original, validated device tree. The identity
-/// is the binding's physical CPU coordinate, not an installed Processor.
+/// One described CPU. Identity and enabled state do not install a Processor.
 #[derive(Debug)]
-pub struct Cpu<'tree, 'a> {
-    node: Node<'tree, 'a>,
+pub struct Cpu<S> {
+    source: S,
     identity: u64,
     enabled: bool,
 }
 
-impl<'tree, 'a> Cpu<'tree, 'a> {
-    pub fn id(&self) -> u64 {
+impl<S> Cpu<S> {
+    pub(super) const fn new(source: S, identity: u64, enabled: bool) -> Self {
+        Self {
+            source,
+            identity,
+            enabled,
+        }
+    }
+
+    pub const fn id(&self) -> u64 {
         self.identity
     }
 
-    pub fn enabled(&self) -> bool {
+    pub const fn enabled(&self) -> bool {
         self.enabled
     }
 
+    pub const fn origin(&self) -> &S {
+        &self.source
+    }
+}
+
+impl<'tree, 'a> Cpu<Node<'tree, 'a>> {
     pub fn source(&self) -> NodeId<'a> {
-        self.node.id()
+        self.source.id()
     }
 
     pub fn node(&self) -> &Node<'tree, 'a> {
-        &self.node
+        self.origin()
     }
 }
 
@@ -78,22 +91,18 @@ impl<'a> Scope<'a> {
         self.candidate(node).map(|entry| entry.id)
     }
 
-    pub(super) fn find(&self, id: u64) -> Option<Cpu<'_, 'a>> {
+    pub(super) fn find(&self, id: u64) -> Option<Cpu<Node<'_, 'a>>> {
         for node in self.tree.nodes() {
             if let Some(entry) = self.candidate(&node)
                 && entry.id == id
             {
-                return Some(Cpu {
-                    node,
-                    identity: entry.id,
-                    enabled: entry.enabled,
-                });
+                return Some(Cpu::new(node, entry.id, entry.enabled));
             }
         }
         None
     }
 
-    pub(super) fn candidates(&self) -> impl Iterator<Item = Cpu<'_, 'a>> + '_ {
+    pub(super) fn candidates(&self) -> impl Iterator<Item = Cpu<Node<'_, 'a>>> + '_ {
         Candidates {
             scope: self,
             nodes: self.tree.nodes(),
@@ -162,16 +171,12 @@ struct Candidates<'tree, 'a> {
 }
 
 impl<'tree, 'a> Iterator for Candidates<'tree, 'a> {
-    type Item = Cpu<'tree, 'a>;
+    type Item = Cpu<Node<'tree, 'a>>;
 
     fn next(&mut self) -> Option<Self::Item> {
         for node in self.nodes.by_ref() {
             if let Some(entry) = self.scope.candidate(&node) {
-                return Some(Cpu {
-                    node,
-                    identity: entry.id,
-                    enabled: entry.enabled,
-                });
+                return Some(Cpu::new(node, entry.id, entry.enabled));
             }
         }
         None

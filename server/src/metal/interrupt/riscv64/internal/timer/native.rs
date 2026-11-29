@@ -12,6 +12,7 @@ use crate::metal::{
             AbsoluteTimer, ReminderProgress, StopTimer, TimerEffect, TimerReceipt, absolute::Sealed,
         },
     },
+    platform::description::treaty::devicetree::Node,
     processor::{
         description::{
             cpu::Cpu,
@@ -77,7 +78,7 @@ impl<'a> Timer<'a> {
     /// have been settled or transferred. No other programmer may access
     /// the same comparator until this owner shuts successfully.
     pub unsafe fn admit_sstc(
-        cpu: &Cpu<'_, '_>,
+        cpu: &Cpu<Node<'_, '_>>,
         isa: RiscvIsa<'_>,
         counter: &'a Counter<'a>,
         local: &'a mut Reception,

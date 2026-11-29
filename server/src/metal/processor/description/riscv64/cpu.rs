@@ -20,11 +20,11 @@ impl<'a> RiscvCpus<'a> {
     }
 
     /// Locate a CPU by its original physical Hart ID.
-    pub fn cpu(&self, hart: u64) -> Option<Cpu<'_, 'a>> {
+    pub fn cpu(&self, hart: u64) -> Option<Cpu<Node<'_, 'a>>> {
         self.scope.find(hart)
     }
 
-    pub fn candidates(&self) -> impl Iterator<Item = Cpu<'_, 'a>> + '_ {
+    pub fn candidates(&self) -> impl Iterator<Item = Cpu<Node<'_, 'a>>> + '_ {
         self.scope.candidates()
     }
 

@@ -1,6 +1,7 @@
 //! Common CPU binding regressions through both actual ISA consumers.
 
 use super::{DeviceTree, Error, Fixture};
+use kernel::metal::platform::description::treaty::devicetree::Node;
 use kernel::metal::processor::description::{
     aarch64::cpu::Aarch64Cpus, cpu::Cpu, riscv64::cpu::RiscvCpus,
 };
@@ -39,8 +40,8 @@ fn cpu_binding_preserves_sparse_identity_and_direct_child_scope() {
         let tree = DeviceTree::new(&bytes).unwrap();
         let arm = Aarch64Cpus::read(&tree).unwrap().unwrap();
         let riscv = RiscvCpus::read(&tree).unwrap().unwrap();
-        let candidate: Cpu<'_, '_> = arm.candidates().next().unwrap();
-        let hart: Cpu<'_, '_> = riscv.candidates().next().unwrap();
+        let candidate: Cpu<Node<'_, '_>> = arm.candidates().next().unwrap();
+        let hart: Cpu<Node<'_, '_>> = riscv.candidates().next().unwrap();
         assert_eq!(arm.candidates().count(), 1);
         assert_eq!(riscv.candidates().count(), 1);
         assert_eq!(candidate.id(), id);

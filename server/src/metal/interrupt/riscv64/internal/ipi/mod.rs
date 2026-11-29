@@ -1,7 +1,8 @@
 //! Supervisor notification scope and the original SBI issuance record.
 
 use crate::metal::{
-    platform::description::treaty::devicetree::NodeId, processor::description::cpu::Cpu,
+    platform::description::treaty::devicetree::{Node, NodeId},
+    processor::description::cpu::Cpu,
 };
 
 #[cfg(all(limen_target, target_arch = "riscv64", limen_firmware = "sbi"))]
@@ -37,7 +38,7 @@ pub struct Target<'tree> {
 }
 
 impl<'tree> Target<'tree> {
-    pub fn describe(cpu: &Cpu<'_, 'tree>) -> Option<Self> {
+    pub fn describe(cpu: &Cpu<Node<'_, 'tree>>) -> Option<Self> {
         cpu.enabled().then_some(())?;
         Some(Self {
             scope: cpu.node().parent_id()?,

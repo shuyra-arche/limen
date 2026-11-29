@@ -27,7 +27,7 @@ pub struct RiscvIsa<'a> {
 impl<'a> RiscvIsa<'a> {
     /// Decode the RV64I base and execution extensions from a described Hart.
     /// Unknown extension names stay available in the original CPU node.
-    pub fn describe(cpu: &Cpu<'_, 'a>) -> Result<Option<Self>, Error> {
+    pub fn describe(cpu: &Cpu<Node<'_, 'a>>) -> Result<Option<Self>, Error> {
         let cpu = cpu.node();
         Ok(extensions(cpu)?.map(|present| Self {
             source: cpu.id(),

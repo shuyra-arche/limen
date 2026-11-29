@@ -1,4 +1,7 @@
-//! Physical identity fields used by the admitted legacy xAPIC startup.
+//! Physical CPU identities from original MADT records and CPUID.
+
+use super::super::cpu::Cpu;
+use crate::metal::platform::description::treaty::acpi::{Madt, Processor, Record, Table};
 
 pub(in crate::metal::processor) const INITIAL_APIC_SHIFT: u32 = 24;
 
@@ -6,4 +9,91 @@ pub(in crate::metal::processor) const INITIAL_APIC_SHIFT: u32 = 24;
 /// does not establish a live Processor or qualify x2APIC topology.
 pub const fn initial_apic_id(ebx: u32) -> u8 {
     (ebx >> INITIAL_APIC_SHIFT) as u8
+}
+
+/// Original ACPI source and its validated processor record. The record
+/// describes a CPU; it does not establish the current local APIC mode.
+#[derive(Clone, Copy, Debug)]
+pub struct Source<'a> {
+    table: Table<'a>,
+    record: Record<'a>,
+    processor: Processor,
+}
+
+impl<'a> Source<'a> {
+    pub const fn table(self) -> Table<'a> {
+        self.table
+    }
+
+    pub const fn record(self) -> Record<'a> {
+        self.record
+    }
+
+    pub const fn processor(self) -> Processor {
+        self.processor
+    }
+}
+
+impl<'a> Cpu<Source<'a>> {
+    pub const fn source(&self) -> Source<'a> {
+        *self.origin()
+    }
+
+    pub const fn uid(&self) -> u32 {
+        match self.origin().processor() {
+            Processor::Apic { uid, .. } => uid as u32,
+            Processor::X2Apic { uid, .. } => uid,
+            Processor::Gicc { .. } => unreachable!(),
+        }
+    }
+
+    pub const fn online_capable(&self) -> bool {
+        self.origin().processor().online_capable()
+    }
+}
+
+/// The usable x86 identity declarations of one already validated MADT.
+/// Absent placeholders remain in the original table, not in this CPU scope.
+/// MADT admission has already checked bounds and duplicate usable identities.
+pub struct X86Cpus<'a> {
+    madt: Madt<'a>,
+}
+
+impl<'a> X86Cpus<'a> {
+    pub const fn read(madt: Madt<'a>) -> Self {
+        Self { madt }
+    }
+
+    pub const fn source(&self) -> Table<'a> {
+        self.madt.table()
+    }
+
+    pub fn cpu(&self, identity: u64) -> Option<Cpu<Source<'a>>> {
+        self.candidates().find(|cpu| cpu.id() == identity)
+    }
+
+    pub fn candidates(&self) -> impl Iterator<Item = Cpu<Source<'a>>> + 'a {
+        let table = self.source();
+        self.madt.records().filter_map(move |record| {
+            let processor = record.processor()?;
+            if !processor.enabled() && !processor.online_capable() {
+                return None;
+            }
+            let identity = u64::from(processor.apic_id()?);
+            let source = Source {
+                table,
+                record,
+                processor,
+            };
+            Some(Cpu::new(source, identity, processor.enabled()))
+        })
+    }
+
+    /// Membership in the boot-enabled legacy APIC description, not
+    /// permission to operate the native local or I/O APIC.
+    pub fn enabled_local_apic(&self, identity: u8) -> bool {
+        self.cpu(u64::from(identity)).is_some_and(|cpu| {
+            cpu.enabled() && matches!(cpu.source().processor(), Processor::Apic { .. })
+        })
+    }
 }

@@ -1,7 +1,7 @@
 use core::arch::asm;
 
 use crate::metal::{
-    platform::description::treaty::devicetree::Error,
+    platform::description::treaty::devicetree::{Error, Node},
     processor::{
         description::{
             aarch64::{
@@ -20,7 +20,7 @@ impl<'a> Aarch64Cpus<'a> {
     ///
     /// # Safety
     /// Run in a privileged AArch64 context that can read MPIDR_EL1.
-    pub unsafe fn current(&self) -> Result<Cpu<'_, 'a>, Error> {
+    pub unsafe fn current(&self) -> Result<Cpu<Node<'_, 'a>>, Error> {
         self.cpu(boot_identity() as u64)
             .filter(Cpu::enabled)
             .ok_or(Error::Missing)

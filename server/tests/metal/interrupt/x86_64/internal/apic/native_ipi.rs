@@ -1,5 +1,6 @@
 use kernel::entry::hook::Binding;
 use kernel::metal::platform::boot::treaty as boot_diagnostic;
+use kernel::metal::processor::description::x86_64::cpu::X86Cpus;
 use kernel::metal::processor::treaty::{InstallError, Interrupt, Minor, RuntimeTrap, Startup};
 use kernel::metal::{
     processor::treaty::{LocalStorage, Stack},
@@ -439,7 +440,8 @@ pub fn check(boot: boot::Boot<'_>) {
     let view = fixture::check_handoff(&boot, Some(&MINOR));
     let mut startup = fixture::inspect(&boot, &view);
     let madt = boot.acpi().unwrap().madt().unwrap();
-    assert_eq!(madt.processors().filter(|cpu| cpu.enabled()).count(), 2);
+    let cpus = X86Cpus::read(madt);
+    assert_eq!(cpus.candidates().filter(|cpu| cpu.enabled()).count(), 2);
     let destination = fixture::target();
     let target = IpiTarget::describe(madt, destination, VECTOR).unwrap();
     let original = IpiTarget::describe(madt, boot.processor(), VECTOR).unwrap();

@@ -7,6 +7,7 @@ use kernel::metal::processor::treaty::{Startup, Terminal};
 use kernel::metal::{
     interrupt::x86_64::internal::apic::{self, LocalApic, Probe},
     memory::access::treaty::device::DeviceWindow,
+    processor::description::x86_64::cpu::{X86Cpus, initial_apic_id},
 };
 use limen_treaty::model::PhysicalAddress;
 use limen_treaty::model::{ByteLength, InternalAddress};
@@ -16,7 +17,7 @@ use uefi::mem::memory_map::MemoryMap;
 static OLD_IDT: AtomicUsize = AtomicUsize::new(0);
 
 pub fn processor() -> usize {
-    (core::arch::x86_64::__cpuid(1).ebx >> 24) as usize
+    usize::from(initial_apic_id(core::arch::x86_64::__cpuid(1).ebx))
 }
 
 use core::{ptr::NonNull, sync::atomic::AtomicPtr};
@@ -174,8 +175,14 @@ impl Idtr {
 pub(super) fn check_discovery(boot: &boot::Boot<'_>, target: usize) {
     let acpi = boot.acpi().expect("real firmware ACPI");
     let madt = acpi.madt().expect("MADT describes q35 topology");
-    assert!(madt.enabled_local_apic(u8::try_from(boot.processor()).unwrap()));
-    assert!(madt.enabled_local_apic(u8::try_from(target).unwrap()));
+    let cpus = X86Cpus::read(madt);
+    assert!(cpus.enabled_local_apic(u8::try_from(boot.processor()).unwrap()));
+    assert!(cpus.enabled_local_apic(u8::try_from(target).unwrap()));
+    assert_eq!(
+        cpus.cpu(boot.processor() as u64).unwrap().id(),
+        boot.processor() as u64
+    );
+    assert_eq!(cpus.source().physical(), madt.table().physical());
     assert!(madt.io_apics().next().is_some());
     assert!(madt.source_overrides().next().is_some());
     let early = boot.exclusions();

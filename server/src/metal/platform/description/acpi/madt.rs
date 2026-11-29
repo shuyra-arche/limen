@@ -74,13 +74,6 @@ impl<'a> Madt<'a> {
         self.records().filter_map(Record::processor)
     }
 
-    /// Whether the boot-enabled xAPIC topology includes this local APIC.
-    pub fn enabled_local_apic(self, identity: u8) -> bool {
-        self.processors().any(|processor| {
-            matches!(processor, Processor::Apic { id, .. } if id == identity) && processor.enabled()
-        })
-    }
-
     pub fn io_apics(self) -> impl Iterator<Item = IoApic> + 'a {
         self.records().filter_map(Record::io_apic)
     }

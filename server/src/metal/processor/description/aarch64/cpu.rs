@@ -1,7 +1,7 @@
 //! AArch64 CPU affinity descriptions, without reading native registers.
 
 use super::super::cpu::{Cpu, Scope};
-use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, NodeId};
+use crate::metal::platform::description::treaty::devicetree::{DeviceTree, Error, Node, NodeId};
 
 pub(in crate::metal) const AFFINITY_MASK: u64 = 0xff00ffffff;
 const CPU_LIMIT: usize = 64;
@@ -20,11 +20,11 @@ impl<'a> Aarch64Cpus<'a> {
         self.scope.source()
     }
 
-    pub fn cpu(&self, affinity: u64) -> Option<Cpu<'_, 'a>> {
+    pub fn cpu(&self, affinity: u64) -> Option<Cpu<Node<'_, 'a>>> {
         self.scope.find(affinity)
     }
 
-    pub fn candidates(&self) -> impl Iterator<Item = Cpu<'_, 'a>> + '_ {
+    pub fn candidates(&self) -> impl Iterator<Item = Cpu<Node<'_, 'a>>> + '_ {
         self.scope.candidates()
     }
 }

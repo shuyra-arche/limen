@@ -6,7 +6,8 @@ use super::{
 };
 use crate::metal::{
     interrupt::treaty::{Issuance, NotifyProcessor, ipi::Sealed},
-    platform::description::acpi::Madt,
+    platform::description::treaty::acpi::Madt,
+    processor::description::x86_64::cpu::X86Cpus,
 };
 use core::sync::atomic::{Ordering, fence};
 use limen_treaty::model::PhysicalAddress;
@@ -22,7 +23,7 @@ pub struct IpiTarget {
 impl IpiTarget {
     pub fn describe(madt: Madt<'_>, processor: usize, vector: u8) -> Option<Self> {
         let destination = Destination::new(processor)?;
-        (madt.enabled_local_apic(destination.0) && vector >= 32).then_some(())?;
+        (X86Cpus::read(madt).enabled_local_apic(destination.0) && vector >= 32).then_some(())?;
         Some(Self {
             controller: madt.local_controller_address()?,
             destination,

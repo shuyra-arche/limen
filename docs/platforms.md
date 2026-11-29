@@ -150,6 +150,14 @@ physical CPU identity is separate from a controller's target index;
 PLIC, APLIC and ACLINT interpret their interrupt bindings in Interrupt,
 using Processor Description only to identify the original CPU node.
 
+The CPU identity value is shared across all three architectures and retains
+its actual source type: a DTB node or the original validated MADT table
+and processor record. The x86 CPU scope enumerates usable Local APIC and
+Local x2APIC declarations, preserving the full ID, UID, enabled and
+online-capable facts. Absent placeholders remain in the raw MADT.
+Legacy xAPIC membership is only a description fact; live controller
+mode, destination range and actual register access remain in Interrupt.
+
 Each ISA description retains the original supplied source and the interpreted
 capability set. The RV64 decoder resolves modern and legacy DTB strings;
 Arm interprets the original PFR0 fields; x86 interprets the selected CPUID
