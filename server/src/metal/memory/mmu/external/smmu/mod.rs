@@ -11,11 +11,11 @@ use directory::{Directory, Entry};
 use limen_treaty::model::PhysicalAddress;
 use queue::Queue;
 
+pub use registers::DeviceOrder;
 use registers::{
     ABORT, CR0, CR0_ACK, GBPA, IDR0, IDR1, IDR5, Registers, SMMU_ENABLE, STREAM_CONFIG,
     STREAM_TABLE, UPDATE,
 };
-pub use registers::DeviceOrder;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -95,7 +95,8 @@ impl<'a> Controller<'a> {
         if description.tables_preset() {
             return Err(Error::Rejected);
         }
-        let directory = Directory::new(storage.entries, storage.physical, description.stream_bits())?;
+        let directory =
+            Directory::new(storage.entries, storage.physical, description.stream_bits())?;
         let bindings = Bindings::new(directory, storage.bindings)?;
         translation::Format::new(description.profile(false))?;
         storage.sequence.claim(registers.physical())?;
