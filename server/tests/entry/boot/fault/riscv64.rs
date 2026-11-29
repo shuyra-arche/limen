@@ -247,6 +247,7 @@ detach
                 &directory.join("machine"),
                 Duration::from_secs(25),
             )
+            .map_err(|error| error.to_string())
         });
         let start = Instant::now();
         // Prefer a snapshot after the same last observed successful stage.
@@ -308,12 +309,7 @@ fn bss_clear_traps_on_the_original_major_stack() {
 
     // The normal run and the fault run use the same actual Cargo artifact.
     let normal_root = evidence.join("normal");
-    let normal = match native::run(
-        &image,
-        platform::Purpose::Test,
-        false,
-        Some(&normal_root),
-    ) {
+    let normal = match native::run(&image, platform::Purpose::Test, false, Some(&normal_root)) {
         Ok(directory) => directory,
         Err(error) => {
             let result = normal_root
