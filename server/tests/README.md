@@ -304,10 +304,14 @@ missing or unsupported combinations. PE/COFF uses the native UEFI linker.
 Both use the same linker, startup, machine preparation,
 process settlement and completion contract. They execute in separate boots.
 No separate benchmark workspace or lockfile is required.
-The first target, `kernel-bench:clock`, establishes a measurement transport
-over the admitted RISC-V timebase. The independent Bench package lives under `server/benches/` and declares
-its two actual image entries in `entry/`. The shared image package under
-`server/verify/image/` owns the single four-processor Sync entry; its test
+The dedicated Bench package lives under `server/benches/` and declares
+its two independent image entries in `entry/`. Both use the same one-processor
+machine declaration and live qualification in `metal/machine.rs`. The
+admitted sources are the RISC-V timebase, the AArch64 architected virtual
+counter checked against CNTFRQ_EL0, and q35's original ACPI-described HPET
+with retained UC access and actual enable/readback. The HPET measures
+the x86_64 q35 workloads; this is not an invariant TSC measurement.
+The shared image package under `server/verify/image/` owns the single four-processor Sync entry; its test
 contracts remain with `tests/metal/sync/collected/`. The Sync owner uses two
 machine topologies:
 
@@ -350,8 +354,9 @@ cargo -Z panic-abort-tests --config "$config" bench --locked \
 The feature is necessary because Cargo's custom harness does not supply
 a separate compile-time benchmark configuration. Selecting a Test image
 through the bench runner, or the reverse, is a purpose mismatch.
-For the supported measurement target, Cargo selects only the dedicated
-Bench package and the shared image package's measurement callback.
+On riscv64 Cargo selects the dedicated Bench package and the shared image
+package's measurement callback. On aarch64 and x86_64 select only
+`-p kernel-bench --benches` until their shared startup workload qualifies.
 The runner validates their compiled purpose:
 
 ```sh
@@ -394,7 +399,9 @@ fail the benchmark invocation even if the guest completion verdict is pass.
 QEMU data are emulator observations, not physical hardware results; no
 performance threshold is a correctness criterion. The independent Bench
 workflow builds both kinds of Cargo targets and executes the discovered
-benchmark-purpose images with Cargo's optimized bench profile on riscv64.
+benchmark-purpose images with Cargo's optimized bench profile on riscv64,
+aarch64 and x86_64. The latter two initially select the two local workloads,
+not the unqualified shared measurement.
 It has separate triggers, concurrency, job results and evidence artifacts.
 It runs automatically on pull requests changing benchmark code, shared
 image entries, or shared build and execution facilities. Ordinary Test-only
@@ -405,8 +412,9 @@ Target CI runs correctness tests only. Both workflows
 share the pinned QEMU and Rust preparation scripts in `../verify/runner/ci/`, but
 neither workflow depends on the other's verdict. Check still validates
 shared infrastructure, including Host tests of measurement parsing.
-Other architecture measurements require their own admitted or explicitly
-calibrated clocks.
+The shared AArch64 and x86_64 measurements still require actual multi-processor
+startup qualification. A failed counter or topology admission is a failed
+measurement invocation, not a skipped workload or fabricated sample.
 
 ### Descriptive comparison
 

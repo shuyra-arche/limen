@@ -1,18 +1,19 @@
 use core::hint::black_box;
 use guest::{Boot, bench};
-use kernel::metal::chrono::riscv64::{counter::Counter, description::RiscvTimebase};
+use kernel::metal::chrono::treaty::Clock;
 
 const WARMUP: usize = 1024;
 const ITERATIONS: usize = 16_384;
 const SAMPLES: usize = 9;
 
 pub fn check(boot: Boot<'_>) {
-    let tree = boot.device_tree_description().unwrap();
-    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
-    let counter = unsafe { Counter::admit(timebase, boot.processor() as u64) }.unwrap();
-    let clock = counter.clock();
-    assert_eq!(clock.processor(), boot.processor());
+    crate::machine::local(&boot, |clock| {
+        assert_eq!(clock.processor(), boot.processor());
+        measure(clock);
+    });
+}
 
+fn measure(clock: &Clock) {
     for _ in 0..WARMUP {
         let _ = black_box(clock.sample().unwrap());
     }

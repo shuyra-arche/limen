@@ -36,12 +36,16 @@ concurrency:
 
 jobs:
   bench:
-    name: riscv64 / bench
+    name: ${{ matrix.architecture }} / bench
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [riscv64, aarch64, x86_64]
     runs-on: ubuntu-latest
     container: debian:trixie
     timeout-minutes: 20
     env:
-      LIMEN_TEST_ARCH: riscv64
+      LIMEN_TEST_ARCH: ${{ matrix.architecture }}
     steps:
       - name: Install base tools
         id: base_tools
@@ -90,10 +94,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          selection=(-p kernel-bench --benches)
+          if [[ "$LIMEN_TEST_ARCH" == riscv64 ]]; then
+            selection+=(-p shared-guest --features shared-guest/bench --tests)
+          fi
           cargo -Z panic-abort-tests bench --locked --no-run --message-format=json \
             --manifest-path server/verify/Cargo.toml \
-            -p kernel-bench -p shared-guest --features shared-guest/bench \
-            --target "$LIMEN_TEST_TARGET" --tests --benches \
+            --target "$LIMEN_TEST_TARGET" "${selection[@]}" \
             > .integration/stages/artifacts.jsonl
 
       - name: Run selected benchmark images
@@ -127,7 +134,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: bench-riscv64
+          name: bench-${{ matrix.architecture }}
           path: .integration/
           include-hidden-files: true
           if-no-files-found: warn

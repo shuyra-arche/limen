@@ -127,7 +127,9 @@ use virt as board;
 pub use board::{inspect, inspect_started, processor};
 
 pub fn target() -> usize {
-    TARGET.load(Ordering::Acquire)
+    let target = TARGET.load(Ordering::Acquire);
+    assert_ne!(target, usize::MAX, "no qualified minor on this machine");
+    target
 }
 
 pub fn check_minor(minor: &Minor, processor: usize) {
@@ -286,10 +288,14 @@ pub fn check_handoff<'a>(boot: &boot::Boot<'a>, minor: Option<&Minor>) -> Memory
                     && entry.physical == extent(tree.start as u64, tree.end as u64))
         );
     }
-    let target = target();
-    assert_ne!(target, boot.processor());
+    let target = TARGET.load(Ordering::Acquire);
+    if target != usize::MAX {
+        assert_ne!(target, boot.processor());
+    } else {
+        assert!(minor.is_none(), "minor material without a startup target");
+    }
     #[cfg(target_arch = "x86_64")]
-    board::check_discovery(boot, target);
+    board::check_discovery(boot, (target != usize::MAX).then_some(target));
     check_descriptors(map)
 }
 

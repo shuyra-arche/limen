@@ -5,12 +5,13 @@
 #![test_runner(harness)]
 #![reexport_test_harness_main = "collected"]
 
-use guest::platform;
+#[path = "../metal/machine.rs"]
+mod machine;
 
 #[path = "../metal/sync/local.rs"]
 mod sync;
 
 guest::entry! {
-    platform: platform::Platform::native(1),
+    platform: machine::LOCAL,
     bench: sync::check,
 }

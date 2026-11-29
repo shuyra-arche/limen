@@ -9,8 +9,11 @@ use guest::platform;
 use kernel::metal::sync::treaty::turn_capacity;
 
 guest::entry! {
-    platform: platform::Platform::native(4),
+    // The basic major contract does not require a synthetic minor.
+    platform: platform::Platform::native(1),
     test: |mut boot| {
+        #[cfg(target_os = "uefi")]
+        uefi_fixture::check_handoff(&boot, None);
         assert_ne!(boot.processor(), usize::MAX);
         assert!(!boot.stack_range().is_empty());
         let _major = boot.take_major().expect("original major ownership");

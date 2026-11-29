@@ -1,9 +1,6 @@
 use guest::{Boot, bench};
 use kernel::metal::{
-    chrono::{
-        riscv64::{counter::Counter, description::RiscvTimebase},
-        treaty::Clock,
-    },
+    chrono::treaty::Clock,
     sync::treaty::{LeafLock, TurnLock},
 };
 
@@ -25,14 +22,13 @@ fn measure(clock: &Clock, mut increment: impl FnMut()) -> [u64; SAMPLES] {
 }
 
 pub fn check(boot: Boot<'_>) {
-    let processor = boot.processor();
-    assert_eq!(processor, 0);
-    assert!(boot.riscv_cpus().cpu(1).is_none());
-    let tree = boot.device_tree_description().unwrap();
-    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
-    let counter = unsafe { Counter::admit(timebase, processor as u64) }.unwrap();
-    let clock = counter.clock();
+    crate::machine::local(&boot, |clock| {
+        assert_eq!(clock.processor(), boot.processor());
+        run(clock);
+    });
+}
 
+fn run(clock: &Clock) {
     let leaf = LeafLock::new(0_usize);
     let turn = TurnLock::new(0_usize);
     let leaf_elapsed = measure(clock, || leaf.acquire(|value| *value += 1).unwrap());

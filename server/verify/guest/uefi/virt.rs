@@ -68,8 +68,15 @@ fn discover(bytes: &[u8]) -> Result<(), Status> {
             target = Some(cpu.id());
         }
     }
-    let target =
-        usize::try_from(target.ok_or(Status::NOT_FOUND)?).map_err(|_| Status::COMPROMISED_DATA)?;
+    // A real one-processor machine has no startup target. Do not require a
+    // synthetic minor, but reject a multi-processor machine with no usable one.
+    if target.is_none() && cpus.candidates().filter(|cpu| cpu.enabled()).count() != 1 {
+        return Err(Status::NOT_FOUND);
+    }
+    let target = target
+        .map(usize::try_from)
+        .transpose()
+        .map_err(|_| Status::COMPROMISED_DATA)?;
     let major = usize::try_from(major).map_err(|_| Status::COMPROMISED_DATA)?;
     // AAVMF's retained native tree describes the conduit of this running VM.
     // Probe the calls before installing PSCI as a startup and shutdown service.
@@ -77,8 +84,10 @@ fn discover(bytes: &[u8]) -> Result<(), Status> {
         let psci = psci.verify().map_err(|_| Status::UNSUPPORTED)?;
         psci.verify_affinity(major, true)
             .map_err(|_| Status::COMPROMISED_DATA)?;
-        psci.verify_affinity(target, false)
-            .map_err(|_| Status::COMPROMISED_DATA)?;
+        if let Some(target) = target {
+            psci.verify_affinity(target, false)
+                .map_err(|_| Status::COMPROMISED_DATA)?;
+        }
     }
 
     let stdout = checked(tree.find_path(b"/chosen"))?.ok_or(Status::NOT_FOUND)?;
@@ -108,7 +117,7 @@ fn discover(bytes: &[u8]) -> Result<(), Status> {
         usize::try_from(start).map_err(|_| Status::COMPROMISED_DATA)?,
         Ordering::Release,
     );
-    crate::TARGET.store(target, Ordering::Release);
+    crate::TARGET.store(target.unwrap_or(usize::MAX), Ordering::Release);
     Ok(())
 }
 

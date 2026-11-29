@@ -6,10 +6,7 @@
 
 use core::{hint::spin_loop, time::Duration};
 use guest::platform;
-use kernel::metal::{
-    chrono::hpet::Hpet, memory::access::treaty::device::DeviceWindow, platform::boot::treaty::write,
-};
-use limen_treaty::model::InternalAddress;
+use kernel::metal::platform::boot::treaty::write;
 
 #[path = "../../../metal/chrono/observation.rs"]
 mod observation;
@@ -18,19 +15,8 @@ guest::entry! {
     platform: platform::Platform::native(4),
     test: |boot| {
         uefi_fixture::check_handoff(&boot, None);
-        let description = boot.acpi().unwrap().hpet().unwrap().expect("original HPET");
-        let range = description.registers();
-        // The q35 fixture retains the early identity device mapping with
-        // UC attributes. Firmware has handed the actual block to this guest.
-        // The implementation still rejects legacy routing, enabled timer
-        // IRQs and pending sources before any write.
-        let window = unsafe {
-            DeviceWindow::admit(range, InternalAddress::new(range.start().get()))
-        }.unwrap();
-        let prepared = unsafe { Hpet::prepare(description, window) }
-            .unwrap_or_else(|(_, reason)| panic!("HPET prepare: {reason:?}"));
-        let hpet = prepared.start()
-            .unwrap_or_else(|(_, reason)| panic!("HPET start: {reason:?}"));
+        // This image retains the q35 fixture's exclusive HPET handoff.
+        let hpet = unsafe { uefi_fixture::q35::hpet(&boot) };
         let clock = hpet.clock();
         assert_eq!(clock.processor(), boot.processor());
         assert_eq!(clock.frequency().get(), 100_000_000);

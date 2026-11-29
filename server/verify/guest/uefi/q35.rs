@@ -67,6 +67,28 @@ pub fn delay(microseconds: u32) -> bool {
     ticks != 0
 }
 
+/// Admit the real q35 HPET for a local observation. This is the retained
+/// UC identity mapping and exclusive handoff of this fixture, not a TSC
+/// calibration or an assertion about arbitrary x86 machines.
+///
+/// # Safety
+/// This guest must retain the original UC identity mapping and exclusive
+/// HPET handoff, with no other owner or previous admission for this boot.
+/// Keep that hardware scope unchanged until the observation is complete.
+pub unsafe fn hpet(boot: &boot::Boot<'_>) -> kernel::metal::chrono::hpet::Hpet {
+    use kernel::metal::chrono::hpet::Hpet;
+
+    let description = boot.acpi().unwrap().hpet().unwrap().expect("original HPET");
+    let range = description.registers();
+    let window =
+        unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap();
+    let prepared = unsafe { Hpet::prepare(description, window) }
+        .unwrap_or_else(|(_, reason)| panic!("HPET prepare: {reason:?}"));
+    prepared
+        .start()
+        .unwrap_or_else(|(_, reason)| panic!("HPET start: {reason:?}"))
+}
+
 pub fn local_window(boot: &boot::Boot<'_>) -> DeviceWindow<'static> {
     let madt = boot.acpi().unwrap().madt().unwrap();
     let address = madt.local_controller_address().unwrap();
@@ -121,14 +143,25 @@ pub(super) fn capture() -> Result<Option<&'static [u8]>, Status> {
     let mp = uefi::boot::open_protocol_exclusive::<MpServices>(handle).map_err(|e| e.status())?;
     let count = mp.get_number_of_processors().map_err(|e| e.status())?;
     let mut target = None;
+    let mut enabled = 0;
+    let mut major = false;
     for index in 0..count.total {
         let cpu = mp.get_processor_info(index).map_err(|e| e.status())?;
-        if !cpu.is_bsp() && cpu.is_healthy() && cpu.is_enabled() && cpu.processor_id < 255 {
+        if !cpu.is_enabled() {
+            continue;
+        }
+        enabled += 1;
+        if cpu.is_bsp() && cpu.is_healthy() && cpu.processor_id == processor() as u64 {
+            major = true;
+        }
+        if target.is_none() && !cpu.is_bsp() && cpu.is_healthy() && cpu.processor_id < 255 {
             target = Some(cpu.processor_id as usize);
-            break;
         }
     }
-    crate::TARGET.store(target.ok_or(Status::NOT_FOUND)?, Ordering::Release);
+    if !major || (target.is_none() && enabled != 1) {
+        return Err(Status::NOT_FOUND);
+    }
+    crate::TARGET.store(target.unwrap_or(usize::MAX), Ordering::Release);
     OLD_IDT.store(Idtr::read().base, Ordering::Relaxed);
     Ok(None)
 }
@@ -172,12 +205,16 @@ impl Idtr {
     }
 }
 
-pub(super) fn check_discovery(boot: &boot::Boot<'_>, target: usize) {
+pub(super) fn check_discovery(boot: &boot::Boot<'_>, target: Option<usize>) {
     let acpi = boot.acpi().expect("real firmware ACPI");
     let madt = acpi.madt().expect("MADT describes q35 topology");
     let cpus = X86Cpus::read(madt);
     assert!(cpus.enabled_local_apic(u8::try_from(boot.processor()).unwrap()));
-    assert!(cpus.enabled_local_apic(u8::try_from(target).unwrap()));
+    if let Some(target) = target {
+        assert!(cpus.enabled_local_apic(u8::try_from(target).unwrap()));
+    } else {
+        assert_eq!(cpus.candidates().filter(|cpu| cpu.enabled()).count(), 1);
+    }
     assert_eq!(
         cpus.cpu(boot.processor() as u64).unwrap().id(),
         boot.processor() as u64
