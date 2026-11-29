@@ -16,6 +16,6 @@ guest::entry! {
         ..platform::Platform::native(4)
     },
     test: |boot| {
-        native::check(boot, true);
+        native::check(boot, platform::Vector::Sve128);
     },
 }

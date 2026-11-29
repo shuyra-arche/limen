@@ -16,6 +16,6 @@ guest::entry! {
     },
     test: |boot| {
         assert_ne!(uefi_fixture::target(), uefi_fixture::processor());
-        native::check(boot, false);
+        native::check(boot, platform::Vector::Default);
     },
 }

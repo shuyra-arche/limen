@@ -1,6 +1,10 @@
 //! Native ordinary and asynchronous save shapes and their exact restoration.
 
-use core::{arch::naked_asm, mem::offset_of, ops::Range};
+use core::{
+    arch::naked_asm,
+    mem::{MaybeUninit, offset_of},
+    ops::Range,
+};
 
 use crate::metal::processor::{
     description::aarch64::status::SavedStatus,
@@ -9,6 +13,7 @@ use crate::metal::processor::{
 
 use super::{
     cooperative,
+    sme::{ENABLED, ZA_SLICES, restore_matrix},
     sve::{PREDICATES, restore_predicates},
 };
 
@@ -101,11 +106,14 @@ pub(in crate::metal::processor::execution) struct Frame {
     pub(super) simd: [u128; 32],
     pub(super) predicates: [u16; PREDICATES],
     pub(super) scalable: u16,
+    pub(super) streaming: usize,
+    // The native marker controls access. An inactive ZA needs no image.
+    pub(super) matrix: MaybeUninit<[u128; ZA_SLICES + 4]>,
 }
 
 const _: () = {
     assert!(size_of::<Saved>() == 256);
-    assert!(size_of::<Frame>() == 848);
+    assert!(size_of::<Frame>() == 1168);
 };
 
 unsafe impl NativeFrame for Frame {
@@ -128,6 +136,7 @@ unsafe impl NativeFrame for Frame {
         );
         self.state |= MASKED;
         self.predicates.fill(0);
+        self.streaming &= ENABLED;
     }
 
     unsafe fn resume(&self, outgoing: *mut Self::Saved) {
@@ -142,6 +151,18 @@ unsafe impl NativeFrame for Frame {
 #[unsafe(naked)]
 pub(super) extern "C" fn enter_frame(_frame: *const ()) -> ! {
     naked_asm!(
+        ".arch_extension sme",
+        "ldr x2, [x0, #{streaming}]",
+        "tbz x2, #2, 4f",
+        // Changing streaming mode can clear the overlapping vector
+        // register file. Establish SVCR before restoring any registers.
+        "and x1, x2, #3",
+        "msr S3_3_C4_C2_2, x1",
+        "isb",
+        "tbz x2, #1, 4f",
+        "add x1, x0, #{matrix}",
+        "bl {restore_matrix}",
+        "4:",
         "ldp x1, x2, [x0, #{pc}]",
         "msr ELR_EL1, x1",
         "msr SPSR_EL1, x2",
@@ -196,5 +217,8 @@ pub(super) extern "C" fn enter_frame(_frame: *const ()) -> ! {
         predicates = const offset_of!(Frame, predicates),
         scalable = const offset_of!(Frame, scalable),
         restore_predicates = sym restore_predicates,
+        restore_matrix = sym restore_matrix,
+        streaming = const offset_of!(Frame, streaming),
+        matrix = const offset_of!(Frame, matrix),
     );
 }

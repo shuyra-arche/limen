@@ -62,6 +62,7 @@ pub enum Vector {
     V256 = 2,
     Avx = 3,
     Sve128 = 4,
+    Sme128 = 5,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -322,6 +323,7 @@ impl Declaration {
                 2 => Vector::V256,
                 3 => Vector::Avx,
                 4 => Vector::Sve128,
+                5 => Vector::Sme128,
                 _ => return None,
             },
             iommu: match bytes[15] {

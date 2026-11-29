@@ -216,7 +216,7 @@ semihosting is enabled to report completion.
 | Sync | `kernel-guest:sync`: collected cases and native synchronization contracts, plus the riscv64 enabled-interrupt contract |
 | Participation | `riscv64-guest:execution-participation`: independent occupancies, exact switch-boundary integer registers, Turn/Snapshot, three admitted participants, fourth rejected |
 | Interrupt | `riscv64-guest:aplic,plic-sstc,ipi`, `aarch64-guest:gic`, `x86_64-guest:apic-failure,apic-timer,ioapic,ipi`: real sources, claims, timer effects and launch failures |
-| Extended IRQ state | `riscv64-guest:extensions-irq-f,extensions-irq-v128,extensions-irq-v256`, `aarch64-guest:sve`, `x86_64-guest:xstate`: actual native capture, handler isolation and exact return |
+| Extended IRQ state | `riscv64-guest:extensions-irq-f,extensions-irq-v128,extensions-irq-v256`, `aarch64-guest:sve,sme`, `x86_64-guest:xstate`: actual native capture, handler isolation and exact return |
 | CPU translation | `aarch64-guest:paging`, `x86_64-guest:paging`, `module-guest:lifecycle` on riscv64: retained roots, exact context and actual translation |
 | IO translation | `riscv64-guest:iommu`, `aarch64-guest:smmu`, `x86_64-guest:amdvi,vtd`: actual EDU DMA, binding, withdrawal and completion |
 | Module | `module-guest:lifecycle`: UEFI strict-NX independent ELF, use draining and retention without withdrawal; riscv64 Sv39/Sv48/Sv57, two processors, dependency-ordered retirement and reuse |

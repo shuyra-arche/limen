@@ -72,7 +72,7 @@ impl Machine {
                     (Setting::On, Floating::Single, Vector::Default) => "rv64,sstc=true,d=false",
                     (Setting::Off, Floating::Single, Vector::Default) => "rv64,sstc=false,d=false",
                     (_, Floating::Single, _) => return Err("full V requires D".into()),
-                    (_, _, Vector::Avx | Vector::Sve128) => {
+                    (_, _, Vector::Avx | Vector::Sve128 | Vector::Sme128) => {
                         return Err("unsupported vector profile for RV64".into());
                     }
                 };
@@ -90,11 +90,15 @@ impl Machine {
                 Interrupt::GicV3,
             ) if !platform.aclint
                 && platform.sstc == Setting::Default
-                && matches!(platform.vector, Vector::Default | Vector::Sve128)
+                && matches!(
+                    platform.vector,
+                    Vector::Default | Vector::Sve128 | Vector::Sme128
+                )
                 && platform.floating == Floating::Default =>
             {
                 let cpu = match platform.vector {
                     Vector::Sve128 => "max,sme=off,sve-max-vq=2",
+                    Vector::Sme128 => "max,sme=on,sme_fa64=on,sme128=on,sve-max-vq=2",
                     _ => "cortex-a57",
                 };
                 (

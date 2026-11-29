@@ -17,6 +17,7 @@ use crate::metal::{
 
 use super::super::{
     continuation::{Frame, enter_frame},
+    sme::{ENABLED, HAS_ZT0, save_matrix},
     sve::save_predicates,
     terminal,
 };
@@ -90,6 +91,7 @@ pub(super) unsafe extern "C" fn vectors() -> ! {
 unsafe extern "C" fn capture() -> ! {
     naked_asm!(
         ".arch_extension sve",
+        ".arch_extension sme",
         // The hardware masks exceptions before the first instruction. Other
         // vector slots cannot reenter this frame. SP_EL1 is left untouched.
         "msr SPSel, #0",
@@ -149,6 +151,27 @@ unsafe extern "C" fn capture() -> ! {
         "strh w1, [sp, #{scalable}]",
         "bl {save_predicates}",
         "3:",
+        "str xzr, [sp, #{streaming}]",
+        "mrs x1, CPACR_EL1",
+        "tbz x1, #24, 7f",
+        "rdsvl x1, #1",
+        "cmp x1, #16",
+        "b.ne 2f",
+        "mrs x1, S3_3_C4_C2_2",
+        "orr x1, x1, #{enabled}",
+        "mrs x2, S3_0_C0_C4_5",
+        "ubfx x2, x2, #56, #4",
+        "cbz x2, 6f",
+        "orr x1, x1, #{zt0}",
+        "6: str x1, [sp, #{streaming}]",
+        "tbz x1, #1, 8f",
+        "add x0, sp, #{matrix}",
+        "bl {save_matrix}",
+        // The ordinary handler never executes in the original streaming
+        // context or with access to the original ZA/T0 contents.
+        "8: smstop",
+        "isb",
+        "7:",
         "mov x0, sp",
         "bl {dispatch}",
         "cbz w0, 2f",
@@ -170,6 +193,11 @@ unsafe extern "C" fn capture() -> ! {
         predicates = const offset_of!(Frame, predicates),
         scalable = const offset_of!(Frame, scalable),
         save_predicates = sym save_predicates,
+        save_matrix = sym save_matrix,
+        enabled = const ENABLED,
+        zt0 = const HAS_ZT0,
+        streaming = const offset_of!(Frame, streaming),
+        matrix = const offset_of!(Frame, matrix),
         irq = const IRQ_SLOT,
         dispatch = sym dispatch,
         enter_frame = sym enter_frame,

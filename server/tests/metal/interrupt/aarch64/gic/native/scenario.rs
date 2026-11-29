@@ -1,6 +1,7 @@
 //! QEMU virt hands the guest an identity-mapped physical GIC with a single
 //! security state. Keep the PE IRQ/FIQ masks closed and poll its real IAR.
 
+use guest::platform::Vector;
 use limen_server::metal::interrupt::treaty::{AbsoluteTimer, ClaimId, Completion, HardwareClaim};
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::treaty::{
@@ -503,7 +504,7 @@ fn check_virtual_timer(
     domain: GicV3<'_>,
     major: usize,
     mut frame: Frame<'static>,
-    scalable: bool,
+    scalable: Vector,
 ) -> Frame<'static> {
     let counter = GenericCounter::describe(tree)
         .unwrap()
@@ -526,14 +527,12 @@ fn check_virtual_timer(
                 .unwrap_or_else(|(_, _, reason)| panic!("original timer route: {reason:?}"));
             timer_consumer::arm(clock, &mut bound, delay);
             let until = time_count() + clock.frequency().get() * 3;
-            if scalable {
-                super::sve::install();
-                super::timer::capture(&mut bound, Some(super::sve::after), |returned| {
-                    super::sve::wait(returned, until)
-                });
-            } else {
-                super::timer::install();
-                super::timer::receive(&mut bound, until);
+            match scalable {
+                Vector::Sve128 | Vector::Sme128 => super::sve::check(&mut bound, until, scalable),
+                _ => {
+                    super::timer::install();
+                    super::timer::receive(&mut bound, until);
+                }
             }
             assert!(bound.confirmed_deadline().unwrap().is_none());
             assert!(bound.pending_effect().unwrap().is_none());
@@ -596,7 +595,7 @@ fn check_virtual_timer(
     panic!("virtual timer PPI could not retire");
 }
 
-pub(super) fn check(tree: &DeviceTree<'_>, controller: GicV3<'_>, major: usize, scalable: bool) {
+pub(super) fn check(tree: &DeviceTree<'_>, controller: GicV3<'_>, major: usize, scalable: Vector) {
     let device = tree
         .find_path(b"/pl011@9000000")
         .unwrap()

@@ -46,13 +46,15 @@ impl RuntimeTrap {
     /// permitting delivery. The handler keeps interrupts masked, fits its
     /// stack and settles or retains the original native obligations.
     ///
-    /// On riscv64 retain supervisor tp, keep extensions Off and use only the
-    /// configured supervisor sources; no User entry is admitted. On AArch64
-    /// keep EL1h, base FP/SIMD, FEAT_NMI disabled and SP_EL0 reserved. On
-    /// x86_64 keep CPL0, base x87/SSE, CET disabled, trusted GS and the
-    /// original GDT mapped by its startup owner for later minor launch. No
-    /// caller may repurpose
-    /// the permanent material while an entry can still reach it.
+    /// Retain the admitted save shape while these vectors or retained
+    /// continuations can be reached. On RV64 retain supervisor tp and use
+    /// only configured supervisor sources. Extensions remain Off in the
+    /// ordinary profile and may open in a qualified resident Window.
+    /// On AArch64 keep EL1h, FEAT_NMI disabled, SP_EL0 reserved and the
+    /// admitted CPACR controls and vector lengths stable. On x86_64 keep
+    /// CPL0, CET disabled, trusted GS and the admitted XCR0 and IA32_XSS
+    /// controls. Preserve the original GDT mapping for later minor launch.
+    /// Keep the permanent entry material exclusive while it is reachable.
     pub unsafe fn install(&'static self) -> Result<(), InstallError> {
         let local = local::ordinary_local().ok_or(InstallError::Context)?;
         if local.runtime().is_some() {

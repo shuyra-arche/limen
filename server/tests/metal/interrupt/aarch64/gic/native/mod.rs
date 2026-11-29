@@ -1,3 +1,4 @@
+use guest::platform::Vector;
 use limen_server::entry::boot;
 use uefi_fixture as fixture;
 
@@ -15,7 +16,7 @@ mod scenario;
 mod sve;
 mod timer;
 
-pub fn check(mut boot: boot::Boot<'_>, scalable: bool) {
+pub fn check(mut boot: boot::Boot<'_>, scalable: Vector) {
     fixture::check_handoff(&boot, None);
     occupied::admit(&mut boot);
     let tree = boot.device_tree_description().unwrap();

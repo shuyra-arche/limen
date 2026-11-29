@@ -30,4 +30,9 @@ fn scalable_save_shape_requires_sve_and_excludes_sme() {
         Cpacr::from_bits(access.bits() | (1 << 24)),
         0,
     ));
+    let combined = Cpacr::from_bits(access.bits() | (3 << 24));
+    assert!(sme_128_allowed(isa, combined, 1 << 24));
+    assert!(sme_128_allowed(isa, combined, 2 << 24));
+    assert!(!sme_128_allowed(isa, combined, 0));
+    assert!(!sme_128_allowed(isa, access, 2 << 24));
 }

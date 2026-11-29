@@ -277,12 +277,15 @@ initial values preserves Initial and rebuilds them on return. Dirty state
 uses the original reserved material; this optimization reduces private
 image accesses while retaining the capacity required for a future write.
 
-AArch64 uses base FP/SIMD for the ordinary ABI. The asynchronous profile
-also admits non-streaming SVE with actual VL=128 and SME unavailable.
-The existing Q image covers the full overlapping Z registers at this VL.
-The complete IRQ Frame adds 48 bytes for predicates, FFR and the shape.
-It clears the live predicate state before the handler and restores it
-with the original native return.
+AArch64 uses base FP/SIMD for the ordinary ABI. Its asynchronous profiles
+admit non-streaming SVE with actual VL=128 and SME unavailable, or SME and
+SME2 through SME2.1 with both vector lengths at 128 and FA64 active. The
+existing Q image covers the full overlapping Z registers at this VL.
+The 1,168-byte IRQ Frame also owns predicates, FFR, and the original
+streaming and matrix state. Actual ZA enable gates the sixteen matrix
+slices, and admitted SME2 additionally preserves ZT0. The handler starts
+outside streaming mode with ZA disabled and cleared predicates. On native
+return, SVCR is restored before the overlapping registers.
 
 x86_64 uses FXSAVE for its ordinary ABI. Asynchronous capture additionally
 admits the standard 832-byte XSAVE image for exactly x87, SSE and AVX when
@@ -317,8 +320,8 @@ segment across a cooperative Pause. It closes the original resident
 Window before leaving and restores from the Unit's exclusive image on
 the admitted destination. This profile uses a masked native body and
 preserves the new Hart's local registers. Asynchronous and vector
-migration, Arm SME or larger VL, and XSAVE components beyond AVX require
-their own native admission.
+migration, larger Arm VL, and XSAVE components beyond AVX require their
+own native admission.
 
 ## Cancellation
 
