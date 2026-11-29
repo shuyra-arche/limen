@@ -53,8 +53,5 @@ pub unsafe trait NativeSegment {
     /// The caller owns the exact current execution relation. The segment
     /// and its material remain live and exclusive through every pause.
     /// `None` is a rejection before native entry, not a partial departure.
-    unsafe fn run<P: FnMut(Preservation)>(
-        &mut self,
-        pause: P,
-    ) -> Option<(usize, Preservation)>;
+    unsafe fn run<P: FnMut(Preservation)>(&mut self, pause: P) -> Option<(usize, Preservation)>;
 }

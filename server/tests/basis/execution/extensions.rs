@@ -163,10 +163,9 @@ fn work(current: &mut Current, images: &mut Images, seed: usize) -> u64 {
     if let Some(component) = &shapes.vector {
         let words = component.words();
         {
-            let mut segment = unsafe {
-                Segment::new(component, &mut images.vector[..words], vector, seed)
-            }
-            .unwrap();
+            let mut segment =
+                unsafe { Segment::new(component, &mut images.vector[..words], vector, seed) }
+                    .unwrap();
             let (value, _) = unsafe { current.run_segment(&mut segment) }.unwrap();
             assert_eq!(value, 1, "vector continuation");
         }
