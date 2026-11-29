@@ -1,7 +1,8 @@
 //! Legacy register-command issuance, observation, and root installation.
 
 use super::{
-    Controller, Error, State, binding::Binding,
+    Controller, Error, State,
+    binding::Binding,
     registers::{CONTEXT, GLOBAL_CONTEXT, IN_PROGRESS, ROOT, ROOT_POINTER, TRANSLATION},
 };
 use limen_treaty::model::PhysicalAddress;

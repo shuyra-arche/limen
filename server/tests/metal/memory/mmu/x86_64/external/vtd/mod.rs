@@ -169,9 +169,11 @@ fn capability_description_retains_words_and_legacy_limits() {
     assert_eq!(description.fault_base(), 0x60);
     assert_eq!(description.fault_count(), 4);
     assert_eq!(description.drain(), 3 << 48);
-    assert!(!Description::describe(0x10, (capability & !(0x3f << 16)) | (37 << 16), extended)
-        .unwrap()
-        .supports_39());
+    assert!(
+        !Description::describe(0x10, (capability & !(0x3f << 16)) | (37 << 16), extended)
+            .unwrap()
+            .supports_39()
+    );
     for nd in 0..7 {
         let description = Description::describe(0x10, capability | nd, extended).unwrap();
         let format = description.format(48);
@@ -185,6 +187,9 @@ fn capability_description_retains_words_and_legacy_limits() {
         (0x10, capability, extended | (1 << 43)),
         (0x10, capability & !(0x1f << 8), extended),
     ] {
-        assert_eq!(Description::describe(version, cap, ext), Err(Error::Unsupported));
+        assert_eq!(
+            Description::describe(version, cap, ext),
+            Err(Error::Unsupported)
+        );
     }
 }
