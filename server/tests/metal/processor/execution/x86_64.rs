@@ -23,6 +23,7 @@ fn x86_cooperative_profile_checks_each_enabled_component() {
         assert_eq!(control(edx, 0, cr0, fxsr), None);
     }
     assert_eq!(control(edx, 0, 0, 0), None);
+    assert_eq!(control(edx, 0, 0, fxsr | (1 << 23)), None);
     for bits in 0..4 {
         let expected = (bits == 3).then_some(StateControl::Xcr0);
         assert_eq!(control(edx, bits << 26, 0, extended), expected);

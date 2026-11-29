@@ -16,7 +16,7 @@ use crate::metal::{
 
 use super::super::{
     continuation::{Frame, enter_frame},
-    extension::preserve_all,
+    extension::{IRQ_END, IRQ_START, preserve_all},
     profile,
     terminal::trap as terminal,
 };
@@ -148,6 +148,13 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         "and t0, t0, t1",
         "beqz a0, 5f",
         "beqz t0, 3f",
+        // Only a live window with an explicitly admitted PC may enter
+        // an ordinary handler. A masked-only segment has an empty span.
+        "ld t0, {pc}(sp)",
+        "ld t1, {irq_start}(a0)",
+        "bltu t0, t1, 3f",
+        "ld t1, {irq_end}(a0)",
+        "bgeu t0, t1, 3f",
         "sd a0, {extension}(sp)",
         "call {preserve}",
         // The integer Frame is normalized; its separate Window is now
@@ -175,6 +182,8 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         size = const size_of::<Frame>(),
         status = const offset_of!(Frame, status),
         pc = const offset_of!(Frame, pc),
+        irq_start = const IRQ_START,
+        irq_end = const IRQ_END,
         supervisor = const SUPERVISOR_PREVIOUS,
         extension = const offset_of!(Frame, extension),
         reserved = const offset_of!(Frame, reserved),

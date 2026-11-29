@@ -254,6 +254,26 @@ cannot acquire Turn. The end of the Hook callback returns control to Metal,
 which owns the native same-level return. Cooperative Unit handoff still
 uses the regular Execution and Room path.
 
+### Native extended state
+
+RV64 resident segments admit an exclusive, preinitialized image per group.
+F and D share one floating image at the actual register width. Full V
+requires F and D and has a separate image sized by the local VLENB. A
+Clean group retains its exact image. A Dirty group writes back its full
+state. Both operations close access before ordinary Rust resumes. An IRQ
+with live extended state must match the resident segment's half-open PC
+range before preservation and handler entry. Recoverable return keeps the
+original image and resumes on the same Executor.
+
+AArch64 uses the base FP/SIMD save shape with SVE and SME access closed.
+x86_64 uses the base FXSAVE shape. Cooperative entry and IRQ admission
+require CET disabled, the exact base XCR0 set when OSXSAVE is active, and
+an empty IA32_XSS set when the processor supports XSAVES.
+
+Lazy first-use faults, material-free Absent/Initial preservation, migration
+or Fund accounting for resident segments, and wider AArch64 and x86_64
+save shapes require separate admission and preservation contracts.
+
 ## Cancellation
 
 A trusted platform can stop a dormant Unit before its first submission.

@@ -21,7 +21,7 @@ use super::profile;
 
 pub use floating::Floating;
 pub use segment::{Body, Image, Pause, Segment};
-pub(super) use segment::{install_all, preserve_all};
+pub(super) use segment::{IRQ_END, IRQ_START, install_all, preserve_all};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Group {
@@ -104,7 +104,10 @@ impl Component {
     /// exclude intervening component accesses or control changes.
     pub unsafe fn vector(cpus: &RiscvCpus<'_>) -> Option<Self> {
         let (processor, isa) = described(cpus)?;
-        if !isa.has(RiscvExtension::Vector) {
+        if !isa.has(RiscvExtension::Vector)
+            || !isa.has(RiscvExtension::Float)
+            || !isa.has(RiscvExtension::Double)
+        {
             return None;
         }
         let vlenb = unsafe { vector::vlenb() };

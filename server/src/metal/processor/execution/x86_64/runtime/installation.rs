@@ -1,10 +1,7 @@
 //! Native x86_64 runtime admission and ordered GDT/TSS/IDT installation.
 
 use core::{
-    arch::{
-        asm,
-        x86_64::{__cpuid, __cpuid_count},
-    },
+    arch::asm,
     mem::{MaybeUninit, size_of},
     ptr,
     sync::atomic::Ordering,
@@ -13,7 +10,6 @@ use core::{
 use crate::metal::processor::{
     description::x86_64::{
         descriptor::{Descriptor, Gate, IDT_ENTRIES, TaskState, long_kernel_code, task_descriptor},
-        isa::{Cpuid, X86Extension, X86Isa},
         status,
     },
     execution::{
@@ -107,33 +103,9 @@ fn masked() -> bool {
 }
 
 fn profile_ready() -> bool {
-    let Some(profile) = Observation::read() else {
-        return false;
-    };
-    if profile.flags.nested_task()
-        || profile.flags.virtual_8086()
-        || profile.cr4.cet_enabled()
-        || !profile.ready()
-    {
-        return false;
-    }
-    // XSAVES can add supervisor state outside XCR0. Unlike the ordinary
-    // switch, asynchronous capture requires this additional condition.
-    !profile.extended()
-        || (__cpuid(0).eax >= 0x0d
-            && (!X86Isa::describe(Cpuid::Xsave(__cpuid_count(0x0d, 1).eax))
-                .has(X86Extension::SupervisorState)
-                || supervisor_state_empty()))
-}
-
-fn supervisor_state_empty() -> bool {
-    const IA32_XSS: u32 = 0xda0;
-    let (low, high): (u32, u32);
-    unsafe {
-        asm!("rdmsr", in("ecx") IA32_XSS, out("eax") low, out("edx") high,
-            options(nomem, nostack, preserves_flags));
-    }
-    low == 0 && high == 0
+    Observation::read().is_some_and(|profile| {
+        !profile.flags.nested_task() && !profile.flags.virtual_8086() && profile.ready()
+    })
 }
 
 impl Layout {

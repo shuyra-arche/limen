@@ -97,7 +97,7 @@ impl<'a> Segment<'a> {
     /// alignment and space for the native restore prefix. The segment and
     /// its original mapping/stack remain valid through every suspension.
     pub unsafe fn with_recovery(mut self, span: Range<usize>) -> Option<Self> {
-        if span.is_empty() {
+        if span.is_empty() || !span.start.is_multiple_of(2) || !span.end.is_multiple_of(2) {
             return None;
         }
         self.recovery = Some((span.start, span.end));
@@ -129,7 +129,14 @@ struct Window {
     argument: usize,
     owner: *mut (),
     result: usize,
+    irq_start: usize,
+    irq_end: usize,
 }
+
+pub(in crate::metal::processor::execution::riscv64) const IRQ_START: usize =
+    offset_of!(Window, irq_start);
+pub(in crate::metal::processor::execution::riscv64) const IRQ_END: usize =
+    offset_of!(Window, irq_end);
 
 extern "C" fn pause(owner: *mut ()) {
     // The complete native group set is closed. The original Rust fat
@@ -167,6 +174,7 @@ unsafe impl NativeSegment for Segment<'_> {
         } else {
             1
         };
+        let (irq_start, irq_end) = self.recovery.unwrap_or((0, 0));
         let mut window = Window {
             images: images.as_ptr().cast(),
             count,
@@ -174,6 +182,8 @@ unsafe impl NativeSegment for Segment<'_> {
             argument: self.argument,
             owner: core::ptr::from_mut(&mut suspend).cast(),
             result: 0,
+            irq_start,
+            irq_end,
         };
         (unsafe { enter(&mut window) } != 0).then_some(window.result)
     }

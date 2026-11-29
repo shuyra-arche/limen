@@ -23,6 +23,7 @@ impl StateControl {
             || cr0.emulation()
             || cr0.switched()
             || !cr4.os_fxsave()
+            || cr4.cet_enabled()
         {
             return None;
         }
@@ -45,8 +46,8 @@ const fn base_xcr0(bits: u64) -> bool {
 #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
 pub(in crate::metal::processor::execution) struct Observation {
     pub(in crate::metal::processor::execution) flags: Flags,
-    pub(in crate::metal::processor::execution) cr4: Cr4,
     control: StateControl,
+    maximum_basic_leaf: u32,
 }
 
 #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
@@ -55,7 +56,8 @@ impl Observation {
         use crate::metal::processor::description::x86_64::isa::Cpuid;
         use core::arch::{asm, x86_64::__cpuid};
 
-        if __cpuid(0).eax < 1 {
+        let maximum_basic_leaf = __cpuid(0).eax;
+        if maximum_basic_leaf < 1 {
             return None;
         }
         let features = __cpuid(1);
@@ -78,32 +80,48 @@ impl Observation {
         )?;
         Some(Self {
             flags,
-            cr4,
             control,
+            maximum_basic_leaf,
         })
     }
 
     /// XGETBV is permitted only after the original controls and ISA agree.
     pub(in crate::metal::processor::execution) fn ready(&self) -> bool {
-        use core::arch::asm;
+        use crate::metal::processor::description::x86_64::isa::Cpuid;
+        use core::arch::{asm, x86_64::__cpuid_count};
 
         match self.control {
             StateControl::Legacy => true,
             StateControl::Xcr0 => {
+                if self.maximum_basic_leaf < 0x0d {
+                    return false;
+                }
                 let (low, high): (u32, u32);
                 unsafe {
                     asm!("xgetbv", in("ecx") 0u32, out("eax") low, out("edx") high,
                         options(nomem, nostack, preserves_flags));
                 }
-                base_xcr0(u64::from(high) << 32 | u64::from(low))
+                if !base_xcr0(u64::from(high) << 32 | u64::from(low)) {
+                    return false;
+                }
+                let xsave = X86Isa::describe(Cpuid::Xsave(__cpuid_count(0x0d, 1).eax));
+                // FXSAVE owns only the base state. Both switch and capture
+                // require an empty supervisor set when XSAVES is available.
+                !xsave.has(X86Extension::SupervisorState) || supervisor_state_empty()
             }
         }
     }
+}
 
-    /// The asynchronous path additionally checks enabled supervisor state.
-    pub(in crate::metal::processor::execution) fn extended(&self) -> bool {
-        self.control == StateControl::Xcr0
+#[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+fn supervisor_state_empty() -> bool {
+    const IA32_XSS: u32 = 0xda0;
+    let (low, high): (u32, u32);
+    unsafe {
+        core::arch::asm!("rdmsr", in("ecx") IA32_XSS, out("eax") low, out("edx") high,
+            options(nomem, nostack, preserves_flags));
     }
+    low == 0 && high == 0
 }
 
 #[cfg(test)]
