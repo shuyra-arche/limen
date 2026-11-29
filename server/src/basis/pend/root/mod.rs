@@ -3,12 +3,12 @@
 use core::ptr;
 mod index;
 use index::Index;
-#[cfg(limen_cooperative)]
+#[cfg(any(limen_cooperative, test))]
 mod revocation;
 #[cfg(test)]
 #[path = "../../../../tests/basis/pend/root.rs"]
 mod tests;
-#[cfg(limen_cooperative)]
+#[cfg(any(limen_cooperative, test))]
 pub(crate) use revocation::{Discovery, Registration, UseTarget};
 
 use super::{Error, ResidentRoot};
@@ -26,11 +26,11 @@ struct Record<Permit: 'static> {
     root: ResidentRoot<Permit>,
     parent: Option<Authority<Permit>>,
     children: Index<Authority<Permit>, CHILDREN>,
-    #[cfg(limen_cooperative)]
+    #[cfg(any(limen_cooperative, test))]
     child_after: u64,
-    #[cfg(limen_cooperative)]
+    #[cfg(any(limen_cooperative, test))]
     uses: Index<UseTarget, 4>,
-    #[cfg(limen_cooperative)]
+    #[cfg(any(limen_cooperative, test))]
     use_after: u64,
     references: usize,
 }
@@ -43,7 +43,7 @@ impl<Permit: Copy> Record<Permit> {
         if self.references != 0 || !self.children.is_empty() {
             return Err(Error::References);
         }
-        #[cfg(limen_cooperative)]
+        #[cfg(any(limen_cooperative, test))]
         if !self.uses.is_empty() {
             return Err(Error::References);
         }
@@ -94,11 +94,11 @@ impl<Permit: Copy> RootSlot<Permit> {
                 root: ResidentRoot::EMPTY,
                 parent: None,
                 children: Index::new(),
-                #[cfg(limen_cooperative)]
+                #[cfg(any(limen_cooperative, test))]
                 child_after: 0,
-                #[cfg(limen_cooperative)]
+                #[cfg(any(limen_cooperative, test))]
                 uses: Index::new(),
-                #[cfg(limen_cooperative)]
+                #[cfg(any(limen_cooperative, test))]
                 use_after: 0,
                 references: 0,
             },
@@ -171,7 +171,7 @@ impl<Permit: Copy> RootSlot<Permit> {
         slot.record.root.publish(root_id, permit);
         slot.record.parent = parent;
         slot.record.children = Index::new();
-        #[cfg(limen_cooperative)]
+        #[cfg(any(limen_cooperative, test))]
         {
             slot.record.child_after = 0;
             slot.record.uses = Index::new();
@@ -200,14 +200,14 @@ impl<Permit: Copy> RootSlot<Permit> {
     /// Reclaim just the supplied record. Its holding position can be serving
     /// another root. A derived branch unlinks from its original parent in the
     /// same commit, after its own holdings, references and edges have ended.
-    pub fn reclaim(&'static self, mode: TurnMode) -> Result<(), Error> {
-        let (generation, parent) = self.0.acquire(|state| {
-            if state.record.root.record.is_none() {
-                return Err(Error::Receiver);
-            }
-            let generation = state.record.root.generation.ok_or(Error::Receiver)?;
+    pub fn reclaim(&'static self, original: BranchId, mode: TurnMode) -> Result<(), Error> {
+        if original.position != ptr::from_ref(self).addr() {
+            return Err(Error::Receiver);
+        }
+        let generation = original.generation;
+        let parent = self.0.acquire(|state| {
             state.record.ready_to_reclaim(generation)?;
-            Ok((generation, state.record.parent))
+            Ok::<_, Error>(state.record.parent)
         })??;
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
@@ -279,6 +279,13 @@ pub struct BranchId {
 }
 
 impl<Permit: Copy> Authority<Permit> {
+    fn branch_id(self) -> BranchId {
+        BranchId {
+            position: ptr::from_ref(self.position).addr(),
+            generation: self.generation,
+        }
+    }
+
     fn record<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut Record<Permit>, Error> {
         let state = held.access(&self.position.0).ok_or(Error::Protection)?;
         state.record.root.get(self.generation)?;
@@ -403,6 +410,10 @@ impl<Permit: Copy> RootHolding<Permit> {
 
     pub fn pend_id(self) -> PendId {
         self.0.pend_id()
+    }
+
+    pub fn branch_id(self) -> BranchId {
+        self.0.authority.branch_id()
     }
 
     #[cfg(any(limen_cooperative, test))]
@@ -572,10 +583,7 @@ pub struct RootRevoker<Permit: 'static> {
 
 impl<Permit: Copy> RootRevoker<Permit> {
     pub fn branch_id(&self) -> BranchId {
-        BranchId {
-            position: ptr::from_ref(self.target.position).addr(),
-            generation: self.target.generation,
-        }
+        self.target.branch_id()
     }
 
     pub fn revoke(&self) -> Result<(), Error> {

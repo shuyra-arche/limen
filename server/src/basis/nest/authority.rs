@@ -6,14 +6,16 @@ use crate::{
     basis::{
         pend::{
             Discovery, LocalHandle, LocalReceive, MAX_DEPTH, PendSpaceRef, RootHolding,
-            RootRevoker, RootSlot, SpaceOwner, UseTarget,
+            RootRevoker, RootSlot, SpaceOwner,
         },
         table::LocalRoot,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
-use super::{Binding, Error, LocalNest, Nest, NestId, Phase, SpanId, check_span_alignment};
+use super::{
+    Binding, Error, LocalNest, MappingId, Nest, NestId, Phase, SpanId, check_span_alignment,
+};
 
 /// RESERVE for one address window on one exact installed Internal Nest.
 /// This role grants address reservation only.
@@ -114,7 +116,7 @@ impl NestIssuer {
         receive: LocalReceive,
         mode: TurnMode,
     ) -> Result<LocalHandle, Error> {
-        self.deliver_reserve_to_space(source, owner, receive, false, mode)
+        self.deliver_reserve_to_space(source, None, owner, receive, false, mode)
     }
 
     pub fn transfer_reserve_to_space(
@@ -124,12 +126,25 @@ impl NestIssuer {
         receive: LocalReceive,
         mode: TurnMode,
     ) -> Result<LocalHandle, Error> {
-        self.deliver_reserve_to_space(source, owner, receive, true, mode)
+        self.deliver_reserve_to_space(source, None, owner, receive, true, mode)
+    }
+
+    /// Move a held local capability between actual namespaces in one Turn.
+    pub fn transfer_reserve_between_spaces(
+        &self,
+        source: (PendSpaceRef, LocalHandle),
+        owner: &SpaceOwner,
+        receive: LocalReceive,
+        mode: TurnMode,
+    ) -> Result<LocalHandle, Error> {
+        let original = source.0.holding(source.1).map_err(Error::Pend)?;
+        self.deliver_reserve_to_space(original, Some(source), owner, receive, true, mode)
     }
 
     fn deliver_reserve_to_space(
         &self,
         source: RootHolding<NestReserve>,
+        original_space: Option<(PendSpaceRef, LocalHandle)>,
         owner: &SpaceOwner,
         receive: LocalReceive,
         transfer: bool,
@@ -137,21 +152,32 @@ impl NestIssuer {
     ) -> Result<LocalHandle, Error> {
         let delivery = owner.delivery(receive).map_err(Error::Pend)?;
         let binding = self.0;
-        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 4 }>::new();
+        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 5 }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         source.plan(&mut plan);
         delivery.plan(&mut plan);
+        if let Some((space, _)) = original_space {
+            space.plan(&mut plan);
+        }
         plan.acquire(mode, |held| {
             binding.check_current_open(held)?;
             let permit = source.resolve(held).map_err(Error::Pend)?;
             if permit.nest != binding.id() {
                 return Err(Error::Scope);
             }
+            if let Some((space, handle)) = original_space {
+                space
+                    .check_holding(held, handle, source)
+                    .map_err(Error::Pend)?;
+            }
             delivery.check(held).map_err(Error::Pend)?;
             let holding = source
                 .deliver(held, delivery.receiver(), transfer)
                 .map_err(Error::Pend)?;
+            if let Some((space, handle)) = original_space {
+                space.complete_transfer(held, handle);
+            }
             Ok(delivery.publish(held, holding))
         })?
     }
@@ -272,14 +298,17 @@ impl NestIssuer {
             }
             let state = held.access(binding.state()).expect("original Nest");
             state.record(binding.id())?;
-            match use_record.target() {
-                UseTarget::Span(id) => {
-                    if state.spans.authorization(id)? != Some(use_record) {
-                        return Err(Error::Scope);
-                    }
-                    state.spans.close(id)?;
+            let target = use_record.target();
+            if let Some(key) = binding.id().use_identity::<SpanId>(target) {
+                let id = SpanId(key);
+                if state.spans.authorization(id)? != Some(use_record) {
+                    return Err(Error::Scope);
                 }
-                UseTarget::Mapping(id) => state.mappings.revoke(id, use_record)?,
+                state.spans.close(id)?;
+            } else if let Some(key) = binding.id().use_identity::<MappingId>(target) {
+                state.mappings.revoke(MappingId(key), use_record)?;
+            } else {
+                return Err(Error::Scope);
             }
             use_record.acknowledge_handoff(held);
             Ok(RevocationProgress::Pending)
@@ -358,7 +387,7 @@ impl LocalNest<'_, '_> {
                 .spans
                 .prepare(binding.id(), range)?;
             let registration = reserve
-                .register_use(held, UseTarget::Span(id))
+                .register_use(held, NestId::use_target::<SpanId>(id.0))
                 .map_err(Error::Pend)?;
             held.access(binding.state())
                 .expect("original installed Nest")

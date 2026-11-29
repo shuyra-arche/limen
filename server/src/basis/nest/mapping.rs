@@ -7,7 +7,7 @@ use limen_treaty::model::{InternalAddress, InternalRange};
 use crate::{
     basis::{
         cell::{AcceptedAccess, AccessCursor, AccessId, AccessPreparation, MappingInput, Rights},
-        pend::{MAX_DEPTH, Registration, UseTarget},
+        pend::{MAX_DEPTH, Registration},
         table::{LocalTranslation, TableError, TranslationPhase},
     },
     metal::{
@@ -24,7 +24,7 @@ use super::{
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MappingId(Key<NestId>);
+pub struct MappingId(pub(super) Key<NestId>);
 
 impl MappingId {
     pub fn nest(self) -> NestId {
@@ -321,7 +321,7 @@ impl LocalNest<'_, '_> {
                 state.spans.check_map(span, range)?;
                 let (position, id) = state.mappings.prepare(binding.id(), range)?;
                 let prepared_authorization = authorization
-                    .map(|source| source.prepare_use(held, UseTarget::Mapping(id)))
+                    .map(|source| source.prepare_use(held, NestId::use_target::<MappingId>(id.0)))
                     .transpose()
                     .map_err(Error::Pend)?;
                 let accepted = input

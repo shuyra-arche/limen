@@ -65,9 +65,12 @@ fn physical_receivers_share_and_move_the_original_ledger() {
             revoked: true
         })
     );
-    assert_eq!(original.reclaim(TurnMode::Slow), Err(Error::References));
+    assert_eq!(
+        original.reclaim(first.branch_id(), TurnMode::Slow),
+        Err(Error::References)
+    );
     assert!(borrow.release().is_ok());
-    original.reclaim(TurnMode::Slow).unwrap();
+    original.reclaim(first.branch_id(), TurnMode::Slow).unwrap();
     let (next, _) = issue(original).unwrap();
     assert_ne!(next.pend_id(), moved.pend_id());
     assert_eq!(revoker.revoke(), Err(Error::Receiver));
@@ -91,7 +94,7 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     ));
     let (removed, held) = children[0];
     held.release().unwrap();
-    removed.reclaim(TurnMode::Slow).unwrap();
+    removed.reclaim(held.branch_id(), TurnMode::Slow).unwrap();
 
     let (next, _) = change(parent, extra, |held| parent.derive(held, extra, 1)).unwrap();
     storage
@@ -121,12 +124,12 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     );
     for (slot, holding) in children.into_iter().skip(1) {
         holding.release().unwrap();
-        slot.reclaim(TurnMode::Slow).unwrap();
+        slot.reclaim(holding.branch_id(), TurnMode::Slow).unwrap();
     }
     next.release().unwrap();
-    extra.reclaim(TurnMode::Slow).unwrap();
+    extra.reclaim(next.branch_id(), TurnMode::Slow).unwrap();
     parent.release().unwrap();
-    storage.reclaim(TurnMode::Slow).unwrap();
+    storage.reclaim(parent.branch_id(), TurnMode::Slow).unwrap();
     independent.release().unwrap();
 }
 
@@ -167,4 +170,160 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
     assert_eq!(moved.pend_id(), first.pend_id());
     assert_eq!(first.release(), Err(Error::Exhausted));
     moved.release().unwrap();
+}
+
+#[test]
+fn terminal_generation_cannot_reissue_a_reclaimed_root() {
+    let original = place();
+    let (first, _) = issue(original).unwrap();
+    first.release().unwrap();
+    original.reclaim(first.branch_id(), TurnMode::Slow).unwrap();
+    original
+        .0
+        .acquire(|slot| slot.record.root.generation = Some(Generation::LAST))
+        .unwrap();
+    assert!(matches!(issue(original), Err(Error::Exhausted)));
+    assert_eq!(first.release(), Err(Error::Exhausted));
+    original
+        .0
+        .acquire(|slot| {
+            assert!(slot.record.root.record.is_none());
+            assert!(slot.holding.is_none());
+        })
+        .unwrap();
+}
+
+#[test]
+fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
+    use crate::metal::identity::treaty::Slot as IdentitySlot;
+
+    let original = place();
+    let (holding, revoker) = issue(original).unwrap();
+    let make_use = |index| {
+        UseTarget::new::<u8>(
+            ptr::from_ref(original).addr(),
+            Generation::FIRST,
+            IdentitySlot::new(index).unwrap(),
+            Generation::FIRST,
+        )
+    };
+    let registrations: [Registration<u8>; 4] = change(holding, original, |held| {
+        let records =
+            core::array::from_fn(|index| holding.register_use(held, make_use(index)).unwrap());
+        assert!(matches!(
+            holding.register_use(held, make_use(4)),
+            Err(Error::Capacity)
+        ));
+        Ok(records)
+    })
+    .unwrap();
+    assert!(
+        make_use(0)
+            .identity::<u16>(ptr::from_ref(original).addr(), Generation::FIRST)
+            .is_none()
+    );
+    let extra = make_use(4);
+    let replacement = change(holding, original, |held| {
+        registrations[3].unregister(held)?;
+        Ok(registrations[0].prepare_use(held, extra)?.publish(held))
+    })
+    .unwrap();
+    let first = registrations[0];
+    assert_eq!(
+        change(holding, original, |held| first.check_admission(held)),
+        Ok(())
+    );
+    revoker.revoke().unwrap();
+    let resumed = original.resume_revocation().unwrap().unwrap();
+    let Discovery::Use(obsolete) = resumed.discover(TurnMode::Fast).unwrap() else {
+        panic!("original first use was not discovered");
+    };
+    assert!(obsolete == first);
+    std::thread::spawn(move || {
+        let mut work = TurnWorkspace::<1>::new();
+        let mut plan = work.plan();
+        obsolete.plan_branch(&mut plan);
+        plan.acquire(TurnMode::Fast, |held| obsolete.unregister(held))
+            .unwrap()
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+    assert_eq!(
+        change(holding, original, |held| obsolete.check_handoff(held)),
+        Ok(false)
+    );
+
+    for expected in [registrations[1], registrations[2], replacement] {
+        let Discovery::Use(candidate) = resumed.discover(TurnMode::Fast).unwrap() else {
+            panic!("skipped the original next use");
+        };
+        assert!(candidate == expected);
+        assert_eq!(candidate.target(), expected.target());
+        let mut work = TurnWorkspace::<1>::new();
+        let mut plan = work.plan();
+        candidate.plan_admission(&mut plan);
+        plan.acquire(TurnMode::Fast, |held| {
+            assert_eq!(candidate.check_handoff(held), Ok(true));
+            candidate.acknowledge_handoff(held);
+        })
+        .unwrap();
+    }
+    assert!(matches!(
+        resumed.discover(TurnMode::Fast),
+        Ok(Discovery::Scanned)
+    ));
+    holding.release().unwrap();
+    assert_eq!(
+        original.reclaim(holding.branch_id(), TurnMode::Slow),
+        Err(Error::References)
+    );
+    change(holding, original, |held| {
+        for registration in [registrations[1], registrations[2], replacement] {
+            registration.unregister(held)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    original
+        .reclaim(holding.branch_id(), TurnMode::Slow)
+        .unwrap();
+}
+
+#[test]
+fn derive_depth_limit_preserves_the_destination_and_checks_every_ancestor() {
+    let root = place();
+    let (parent, revoke) = issue(root).unwrap();
+    let mut current = parent;
+    let path: [_; MAX_DEPTH - 1] = core::array::from_fn(|_| {
+        let receiver = place();
+        let (child, _) =
+            change(current, receiver, |held| current.derive(held, receiver, 3)).unwrap();
+        current = child;
+        (receiver, child)
+    });
+    let extra = place();
+    assert!(matches!(
+        change(current, extra, |held| current.derive(held, extra, 1)),
+        Err(Error::Capacity),
+    ));
+    let (independent, _) = issue(extra).unwrap();
+    revoke.revoke().unwrap();
+    assert_eq!(
+        change(current, extra, |held| current.resolve(held)),
+        Err(Error::Revoked)
+    );
+    assert_eq!(
+        change(independent, extra, |held| independent.resolve(held)),
+        Ok(7)
+    );
+    for (receiver, holding) in path.into_iter().rev() {
+        holding.release().unwrap();
+        receiver
+            .reclaim(holding.branch_id(), TurnMode::Slow)
+            .unwrap();
+    }
+    parent.release().unwrap();
+    root.reclaim(parent.branch_id(), TurnMode::Slow).unwrap();
+    independent.release().unwrap();
 }

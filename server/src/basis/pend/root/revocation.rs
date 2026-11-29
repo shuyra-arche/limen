@@ -1,13 +1,48 @@
 //! Bounded discovery. Resource owners settle their own accepted effects.
 
-use crate::basis::nest::{MappingId, SpanId};
+use core::any::TypeId;
+
+use crate::metal::identity::treaty::Slot as IdentitySlot;
 
 use super::*;
 
+/// The resource owner's exact generational identity. Its type and original
+/// scope identify which owner must interpret it and settle the use.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum UseTarget {
-    Span(SpanId),
-    Mapping(MappingId),
+pub(crate) struct UseTarget {
+    kind: TypeId,
+    scope: usize,
+    scope_generation: Generation,
+    slot: IdentitySlot,
+    generation: Generation,
+}
+
+impl UseTarget {
+    pub(crate) fn new<K: 'static>(
+        scope: usize,
+        scope_generation: Generation,
+        slot: IdentitySlot,
+        generation: Generation,
+    ) -> Self {
+        Self {
+            kind: TypeId::of::<K>(),
+            scope,
+            scope_generation,
+            slot,
+            generation,
+        }
+    }
+
+    pub(crate) fn identity<K: 'static>(
+        self,
+        scope: usize,
+        scope_generation: Generation,
+    ) -> Option<(IdentitySlot, Generation)> {
+        (self.kind == TypeId::of::<K>()
+            && self.scope == scope
+            && self.scope_generation == scope_generation)
+            .then_some((self.slot, self.generation))
+    }
 }
 
 /// Exact original registration kept by the resource owner. Copied locators

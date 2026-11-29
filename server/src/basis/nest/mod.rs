@@ -17,10 +17,13 @@ pub use retirement::{MappingRetired, MappingRetirement};
 use span::SpanIndex;
 pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 
-use super::table::{LocalRoot, TableError, TableId, TableProgress, TableStore};
+use super::{
+    pend::UseTarget,
+    table::{LocalRoot, TableError, TableId, TableProgress, TableStore},
+};
 
 use crate::metal::{
-    identity::treaty::Generation,
+    identity::treaty::{Generation, Key},
     memory::mmu::treaty::Context,
     sync::treaty::{TurnAcquireError, TurnLock, TurnMode, TurnWorkspace},
 };
@@ -29,6 +32,18 @@ use crate::metal::{
 pub struct NestId {
     scope: usize,
     generation: Generation,
+}
+
+impl NestId {
+    fn use_target<K: 'static>(key: Key<Self>) -> UseTarget {
+        let owner = key.scope();
+        UseTarget::new::<K>(owner.scope, owner.generation, key.slot(), key.generation())
+    }
+
+    fn use_identity<K: 'static>(self, target: UseTarget) -> Option<Key<Self>> {
+        let (slot, generation) = target.identity::<K>(self.scope, self.generation)?;
+        Some(Key::new(self, slot, generation))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

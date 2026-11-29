@@ -70,6 +70,7 @@ static RESERVE_AUTHORITY: RootSlot<NestReserve> = RootSlot::new();
 static SHARE_RECEIVER: RootSlot<NestReserve> = RootSlot::new();
 static SPACE_CHILD: RootSlot<NestReserve> = RootSlot::new();
 static RESERVE_SPACE: PendSpaceStorage = PendSpaceStorage::new();
+static PEER_SPACE: PendSpaceStorage = PendSpaceStorage::new();
 static SPENDING: PendSpace = PendSpace::for_page_tables();
 static CONSTRUCTION: [AllocationConstruction; CAPACITY] =
     [const { AllocationConstruction::new() }; CAPACITY];
@@ -606,6 +607,18 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     assert_eq!(shared.release(), Err(pend::Error::Exhausted));
     assert_eq!(space.result(receive), Ok(Some(moved)));
     let child_receive = space.reserve().unwrap();
+    assert!(matches!(
+        issuer.derive_reserve_to_space(
+            reissued,
+            &SPACE_CHILD,
+            &space,
+            child_receive,
+            page(start + PAGE),
+            Fast,
+        ),
+        Err(nest::Error::Scope),
+    ));
+    assert_eq!(space.result(child_receive), Ok(None));
     let (child, child_revocation) = issuer
         .derive_reserve_to_space(reissued, &SPACE_CHILD, &space, child_receive, window, Fast)
         .unwrap();
@@ -614,12 +627,23 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     for slot in vacant {
         space.forget(slot).unwrap();
     }
+    let peer = PEER_SPACE.create().unwrap();
+    let peer_ref = peer.reference();
+    let peer_receive = peer.reserve().unwrap();
+    let transferred = issuer
+        .transfer_reserve_between_spaces((reference, moved), &peer, peer_receive, Fast)
+        .unwrap();
     let authorized = owner
-        .reserve_span_in_space(window, reference, moved, Fast)
+        .reserve_span_in_space(window, peer_ref, transferred, Fast)
         .unwrap();
     owner.begin_release_span(authorized).unwrap();
     owner.finish_release_span(authorized).unwrap();
-    reference.release(moved, Fast).unwrap();
+    peer_ref.release(transferred, Fast).unwrap();
+    peer.begin_close().unwrap();
+    for _ in 0..8 {
+        assert_eq!(peer.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(peer.advance_close(Fast), Ok(CloseProgress::Retired));
     assert_eq!(space.result(receive), Ok(Some(moved)));
     assert_eq!(
         owner.reserve_span_in_space(window, reference, moved, Fast),
@@ -643,7 +667,9 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
         assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
     }
     assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Retired));
-    SPACE_CHILD.reclaim(Fast).unwrap();
+    SPACE_CHILD
+        .reclaim(child_revocation.branch_id(), Fast)
+        .unwrap();
     reissued.release().unwrap();
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-reserve-authority scope=1 revoke=1 stale=1 settlement=1 share=1 transfer=1 derive=1 space=1\n",

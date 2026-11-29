@@ -15,7 +15,7 @@ use crate::{
 use super::{Error, NestId, NestReserve};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SpanId(Key<NestId>);
+pub struct SpanId(pub(super) Key<NestId>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SpanPhase {

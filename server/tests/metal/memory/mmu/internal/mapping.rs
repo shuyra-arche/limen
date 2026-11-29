@@ -326,11 +326,11 @@ pub(super) unsafe fn check(
     limen_server::metal::platform::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
     let virtual_range = range(address, address + 2 * LENGTH);
-    let (parent, revoker) = issuer
+    let (parent_holding, revoker) = issuer
         .issue_reserve(&MAPPING_ROOT, virtual_range, Fast)
         .unwrap();
     let (authorization, _) = issuer
-        .derive_reserve(parent, &MAPPING_CHILD, virtual_range, Fast)
+        .derive_reserve(parent_holding, &MAPPING_CHILD, virtual_range, Fast)
         .unwrap();
     let span = owner
         .reserve_span_authorized(virtual_range, authorization, Fast)
@@ -780,9 +780,15 @@ pub(super) unsafe fn check(
         owner.observe_mapping(replacement).unwrap().phase,
         MappingPhase::Removing
     );
-    assert_eq!(MAPPING_CHILD.reclaim(Fast), Err(pend::Error::Installed));
+    assert_eq!(
+        MAPPING_CHILD.reclaim(authorization.branch_id(), Fast),
+        Err(pend::Error::Installed)
+    );
     authorization.release().unwrap();
-    assert_eq!(MAPPING_CHILD.reclaim(Fast), Err(pend::Error::References));
+    assert_eq!(
+        MAPPING_CHILD.reclaim(authorization.branch_id(), Fast),
+        Err(pend::Error::References)
+    );
     limen_server::metal::platform::boot::treaty::write(
         "PASS pend-revoke ancestor=1 span-handoff=1 mapping-handoff=1 retained=1\n",
     );
@@ -802,9 +808,13 @@ pub(super) unsafe fn check(
         Ok(MappingProgress::Removed)
     );
     owner.finish_release_span(span).unwrap();
-    MAPPING_CHILD.reclaim(Fast).unwrap();
-    parent.release().unwrap();
-    MAPPING_ROOT.reclaim(Fast).unwrap();
+    MAPPING_CHILD
+        .reclaim(authorization.branch_id(), Fast)
+        .unwrap();
+    parent_holding.release().unwrap();
+    MAPPING_ROOT
+        .reclaim(parent_holding.branch_id(), Fast)
+        .unwrap();
     let next_span = owner.reserve_span(virtual_range).unwrap();
     assert_ne!(next_span, span);
     assert_eq!(

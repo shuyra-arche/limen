@@ -342,6 +342,14 @@ impl PendSpaceRef {
         Ok(())
     }
 
+    pub(crate) fn complete_transfer(self, held: &mut TurnAccess<'_>, handle: LocalHandle) {
+        *self
+            .locked(held)
+            .expect("preflighted source space")
+            .handle(handle)
+            .expect("preflighted source handle") = HandleState::Vacant;
+    }
+
     /// Settle a local holding even if the namespace or branch is closed.
     pub fn release(self, handle: LocalHandle, mode: TurnMode) -> Result<(), Error> {
         if handle.space != self.id() {
