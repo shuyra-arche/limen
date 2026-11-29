@@ -1,7 +1,9 @@
 //! Local root installation and native translation maintenance.
 
 use super::{context::Controls, description::X86Mmu, format::Format};
-use crate::metal::memory::mmu::treaty::{Context, LocalContext, NativeInstallation, SwitchError, TableFormat};
+use crate::metal::memory::mmu::treaty::{
+    Context, LocalContext, NativeInstallation, SwitchError, TableFormat,
+};
 use crate::metal::processor::{
     description::x86_64::isa::{Cpuid, X86Extension, X86Isa},
     treaty::try_current_processor,

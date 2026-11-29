@@ -26,7 +26,8 @@ pub(in crate::metal::memory::mmu) unsafe trait NativeInstallation {
     fn physical_root(&self, controls: Self::Controls) -> Option<PhysicalAddress>;
     fn supports(&self, previous: Self::Controls, requested: Self::Controls) -> bool;
     /// Qualify a supplied native input without changing the original machine.
-    fn prepare(&self, previous: Self::Controls, input: Self::Preparation) -> Option<Self::Controls>;
+    fn prepare(&self, previous: Self::Controls, input: Self::Preparation)
+    -> Option<Self::Controls>;
     /// Qualify an owned table in the actual native format and retained scope.
     fn prepare_table(
         &self,

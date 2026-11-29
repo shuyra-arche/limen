@@ -5,7 +5,9 @@ use super::{
     description::Aarch64Mmu,
     format::{Format, Root},
 };
-use crate::metal::memory::mmu::treaty::{Context, LocalContext, NativeInstallation, SwitchError, TableFormat};
+use crate::metal::memory::mmu::treaty::{
+    Context, LocalContext, NativeInstallation, SwitchError, TableFormat,
+};
 use crate::metal::processor::treaty::try_current_processor;
 use core::arch::asm;
 use limen_treaty::model::PhysicalAddress;
