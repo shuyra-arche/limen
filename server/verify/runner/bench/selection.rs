@@ -53,14 +53,16 @@ impl Selection {
         Ok(result)
     }
 
-    /// New builds contain only measurement images. Historical selection
-    /// receipts may retain ordinary candidates which were never executed.
+    /// New builds contain only Cargo Bench targets with measurement purpose.
+    /// Historical receipts may retain ordinary candidates or Test-kind
+    /// measurement images that were built before the target split.
     fn measurement_only(&self) -> Result<()> {
         require(
             self.candidates
                 .iter()
-                .all(|candidate| candidate.purpose == "bench"),
-            "non-benchmark image in measurement build",
+                .all(|candidate| candidate.cargo.kind == cargo::Kind::Bench
+                    && candidate.purpose == "bench"),
+            "non-Bench target or non-measurement image in benchmark build",
         )?;
         self.selected().map(|_| ())
     }

@@ -5,34 +5,6 @@ macro_rules! entry {
         platform: $platform:expr,
         $(prepare: $prepare:expr,)?
         $(major: ($stack:expr, $nodes:expr),)?
-        test: { $($test:tt)* },
-        $(#[cfg($($condition:tt)*)])?
-        bench: { $bench:expr; $($bench_item:item)* },
-    ) => {
-        #[cfg(not(all(feature = "bench" $(, $($condition)*)?)))]
-        $crate::entry! {
-            @test [
-                platform: $platform,
-                $(prepare: $prepare,)?
-                $(major: ($stack, $nodes),)?
-            ]
-            $($test)*
-        }
-        #[cfg(all(feature = "bench" $(, $($condition)*)?))]
-        $crate::entry! {
-            @emit [
-                platform: $platform,
-                $(prepare: $prepare,)?
-                $(major: ($stack, $nodes),)?
-            ]
-            [$($bench_item)*]
-            $crate::Purpose::Bench, $crate::scenario, $bench
-        }
-    };
-    (
-        platform: $platform:expr,
-        $(prepare: $prepare:expr,)?
-        $(major: ($stack:expr, $nodes:expr),)?
         test: collected $(=> $after:expr)?,
     ) => {
         $crate::entry! {
@@ -104,7 +76,7 @@ macro_rules! entry {
         [$($item:item)*]
         $purpose:expr, $harness:path, $operation:expr
     ) => {
-        // Only the selected behavior contributes its Rust items and cases.
+        // Each Cargo target declares its own behavior and collected cases.
         $($item)*
         $crate::declare!($platform, $purpose);
 

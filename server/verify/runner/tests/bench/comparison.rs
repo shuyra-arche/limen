@@ -50,7 +50,7 @@ fn artifact(root: &Path, source: char, sample: u64) {
         &image.join("workload.json"),
         &json!({"schema": 1, "inputs": {
             "server/benches/metal/chrono/clock.rs": digest,
-            "server/tests/target/riscv64/benches/clock.rs": digest,
+            "server/verify/image/benches/clock.rs": digest,
         }}),
     )
     .unwrap();

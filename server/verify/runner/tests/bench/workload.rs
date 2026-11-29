@@ -25,11 +25,12 @@ fn unrelated_workloads_do_not_change_local_identity() {
         fs::create_dir(&root).unwrap();
         root.canonicalize().unwrap()
     };
-    let entry = "server/verify/image/tests/sync.rs";
-    let dedicated = "server/benches/entry/clock.rs";
+    let entry = "server/verify/image/benches/sync.rs";
+    let dedicated = "server/verify/image/benches/clock.rs";
+    let test_entry = "server/verify/image/tests/sync.rs";
     let owner = "server/benches/metal/chrono/clock.rs";
     let unrelated = "server/benches/metal/sync/local.rs";
-    for name in [entry, dedicated, owner, unrelated] {
+    for name in [entry, dedicated, test_entry, owner, unrelated] {
         let path = root.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, name).unwrap();
@@ -38,10 +39,12 @@ fn unrelated_workloads_do_not_change_local_identity() {
     let first = Workload::collect(&root, &root, &info).unwrap();
     let verify = root.join("server/verify");
     fs::create_dir_all(&verify).unwrap();
-    let relative = "image.d: image/tests/sync.rs ../benches/metal/chrono/clock.rs\n";
+    let relative = "image.d: image/benches/sync.rs ../benches/metal/chrono/clock.rs\n";
     assert_eq!(first, Workload::collect(&root, &root, relative).unwrap());
     let dedicated_info = format!("image.d: {dedicated} {owner}\n");
     assert!(Workload::collect(&root, &root, &dedicated_info).is_ok());
+    let test_info = format!("image.d: {test_entry} {owner}\n");
+    assert!(Workload::collect(&root, &root, &test_info).is_err());
     assert!(Workload::collect(&root, &root, &format!("image.d: {dedicated}\n")).is_err());
     fs::write(root.join(unrelated), "new sync workload").unwrap();
     assert_eq!(first, Workload::collect(&root, &root, &info).unwrap());

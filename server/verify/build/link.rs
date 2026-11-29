@@ -6,7 +6,10 @@ pub fn configure() {
     let verify = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("verification workspace path");
-    println!("cargo::rerun-if-changed=build.rs");
+    println!(
+        "cargo::rerun-if-changed={}",
+        verify.join("build/image.rs").display()
+    );
     println!(
         "cargo::rerun-if-changed={}",
         verify.join("build/link.rs").display()

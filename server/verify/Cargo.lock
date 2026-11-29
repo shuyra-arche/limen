@@ -219,18 +219,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernel-bench"
-version = "0.0.0"
-dependencies = [
- "guest-support",
- "kernel",
- "limen-treaty",
- "uefi",
- "uefi-fixture",
- "verification-build",
-]
-
-[[package]]
 name = "kernel-guest"
 version = "0.0.0"
 dependencies = [
@@ -444,18 +432,6 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
-]
-
-[[package]]
-name = "shared-guest"
-version = "0.0.0"
-dependencies = [
- "guest-support",
- "kernel",
- "limen-treaty",
- "uefi",
- "uefi-fixture",
- "verification-build",
 ]
 
 [[package]]

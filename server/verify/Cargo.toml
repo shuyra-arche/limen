@@ -7,14 +7,16 @@ members = [
     "guest/uefi",
     "build",
     "image",
-    "../benches",
-    "../tests/target",
-    "../tests/target/aarch64",
-    "../tests/target/module",
-    "../tests/target/riscv64",
-    "../tests/target/x86_64",
+    "image/aarch64",
+    "image/module",
+    "image/riscv64",
+    "image/x86_64",
 ]
 default-members = ["runner"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
 
 [workspace.dependencies]
 verification-build = { path = "build" }

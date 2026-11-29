@@ -43,7 +43,7 @@ CARGO_MANIFEST_DIR="$root/server/verify/build" \
         "$root/server/verify/build/link.rs" -o "$scratch/libverification_build.rlib"
 rustc --edition 2024 -D warnings \
     --extern verification_build="$scratch/libverification_build.rlib" \
-    "$root/server/tests/target/build.rs" -o "$scratch/guest"
+    "$root/server/verify/build/image.rs" -o "$scratch/guest"
 guest() {
     env -u DEP_SHUYRA_KERNEL_IMAGE_FORMAT -u DEP_SHUYRA_KERNEL_HANDOFF \
         -u DEP_SHUYRA_KERNEL_LINKER_SCRIPT "$@" "$scratch/guest"

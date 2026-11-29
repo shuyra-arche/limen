@@ -34,6 +34,10 @@ fn only_measurement_purpose_is_selected() {
     assert!(!selected.contains_key("ordinary"));
     assert!(selection.measurement_only().is_err());
     selection.candidates.remove(0);
+    // Historical Test-kind measurements remain readable, but are no
+    // longer accepted from a newly built benchmark artifact stream.
+    assert!(selection.measurement_only().is_err());
+    selection.candidates[0].cargo.kind = Kind::Bench;
     assert!(selection.measurement_only().is_ok());
 
     selection
@@ -43,7 +47,7 @@ fn only_measurement_purpose_is_selected() {
     selection.candidates.pop();
     selection
         .candidates
-        .push(candidate(Kind::Test, "bench", "shared"));
+        .push(candidate(Kind::Bench, "bench", "shared"));
     assert!(selection.selected().is_err());
     selection.candidates = vec![candidate(Kind::Test, "test", "ordinary")];
     assert!(selection.selected().is_err());

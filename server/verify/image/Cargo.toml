@@ -1,13 +1,10 @@
 [package]
-workspace = ".."
-name = "shared-guest"
-version = "0.0.0"
-edition = "2024"
+name = "kernel-guest"
+version.workspace = true
+edition.workspace = true
 publish = false
 autobins = false
-
-[features]
-bench = []
+build = "../build/image.rs"
 
 [dependencies]
 guest.workspace = true

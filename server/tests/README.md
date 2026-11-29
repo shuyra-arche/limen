@@ -23,8 +23,8 @@ The Identity compiler fixture and independent Module ELF Host package retain
 their own compilation boundaries. They are not QEMU scenarios.
 
 The verification workspace at `server/verify/` explicitly includes the Host
-runner, machine observers, Guest support and the image packages under
-`tests/target/`. It shares one lockfile; its default member is only the Host
+runner, machine observers, Guest support and the final image packages under
+`verify/image/`. It shares one lockfile; its default member is only the Host
 runner. Select the actual Package and target explicitly for guest or observer
 execution. The production workspace retains its ordinary Host semantics.
 
@@ -33,10 +33,12 @@ execution. The production workspace retains its ordinary Host semantics.
 The verification workspace preserves three genuine guest build
 boundaries: portable guest code (`kernel-guest`), guest code that requires
 one specific ISA (`riscv64-guest`, `aarch64-guest`, `x86_64-guest`), and
-independently built ELF images (`module-guest`). Cargo discovers integration
-targets within each execution package's `tests/` directory. Test names
-express the behavior, not a compile filter. Adding a test to an existing
-package needs no manifest entry or CI change.
+independently built ELF images (`module-guest`). Each image Package expresses
+its real compilation boundary, not its execution purpose. Cargo discovers
+Test targets in `tests/` and Bench targets in `benches/` under the selected
+image Package. Adding either kind to an existing Package needs no manifest
+entry or CI change. The owner implementations remain in `server/tests/`
+and `server/benches/`.
 
 The `guest-support` library supplies the machine declaration, standard
 startup, compiler-collected harness, panic handler and completion transport.
@@ -92,11 +94,13 @@ the former also owns the shared paging material. Temporary riscv64 and
 x86_64 reception windows belong to their interrupt scenarios. The Boot handoff
 test owns the pre-admission synchronization rejection check rather than
 running it in every UEFI image.
-The image packages under `tests/target/` retain their Cargo-discovered
-entries. `verify/guest/` owns the reusable entry, machine declaration,
+The image packages under `verify/image/` hold only their Cargo-discovered
+entries, shared machine declarations and native image build boundaries. `verify/guest/` owns the reusable entry, machine declaration,
 completion and PCI fixtures; its UEFI library supplies loader and board
-services. Each final image's build script calls the Host `verification-build` library
-with its direct Kernel dependency's published image and handoff metadata.
+services. Ordinary image Packages use the same build entry at
+`verify/build/image.rs`; the independent Module Package uses its own build
+entry. Both consume the direct Kernel dependency's published image and
+handoff metadata through the Host `verification-build` library.
 The real guest ELF extension is in `verify/image/elf/`, separate from the
 Kernel linker layout. Only the independent Module package builds extra ELFs.
 
@@ -139,7 +143,7 @@ libtest case filters after `--` to the native runner.
 Add `--release` for the optimized image and select a fresh evidence root.
 For independent Module images select `-p module-guest --test lifecycle`.
 For all ordinary guests, select
-`-p kernel-guest -p riscv64-guest -p shared-guest --tests`
+`-p kernel-guest -p riscv64-guest --tests`
 (or the actual ISA-specific package). Target CI uses `--tests` for the
 selected execution packages. Check verifies package coverage with Cargo
 metadata; it never classifies individual test names. Each architecture/profile
@@ -173,7 +177,7 @@ semihosting is enabled to report completion.
 | Boot | `kernel-guest:boot-handoff`: original SBI/UEFI handoff, major/minor stacks, firmware reservation, memory admission and Foundation |
 | Execution | `kernel-guest:execution-lifecycle`: creation, admission, cancellation, exact departure, return, reap and stack reuse on all architectures |
 | Migration | `kernel-guest:execution-migration`: cross-processor continuation, stack, ABI and stale receipts |
-| Sync | `shared-guest:sync`: collected cases and native synchronization contracts, plus the riscv64 enabled-interrupt contract |
+| Sync | `kernel-guest:sync`: collected cases and native synchronization contracts, plus the riscv64 enabled-interrupt contract |
 | Participation | `riscv64-guest:execution-participation`: independent occupancies, exact switch-boundary integer registers, Turn/Snapshot, three admitted participants, fourth rejected |
 | Interrupt | `riscv64-guest:aplic,plic-sstc,ipi`, `aarch64-guest:gic`, `x86_64-guest:apic-failure,apic-timer,ioapic,ipi`: real sources, claims, timer effects and launch failures |
 | CPU translation | `aarch64-guest:paging`, `x86_64-guest:paging`, `module-guest:lifecycle` on riscv64: retained roots, exact context and actual translation |
@@ -265,71 +269,40 @@ outcome prevents in-guest completion.
 
 ## Native benchmarks
 
-Benchmark bodies live in the owning domain under `server/benches/`. The
-existing target-only Guest packages supply dedicated entry points when no
-matching Test image exists. A common entry can instead declare one platform
-and distinct `test:` and `bench:` behaviors. The package's `bench` feature
-selects measurement only where the entry declares it and its optional
-`#[cfg(...)]` condition holds. A shared entry groups each behavior's
-callback or collection declaration and its ordinary Rust items in one
-block. Only the selected block contributes items at crate scope. The
-capability condition therefore governs its dependencies as well as its
-behavior. Single-purpose entries retain the direct callback or collection
-form, with ordinary module declarations at crate scope. Sync uses:
+Benchmark bodies live in the owning domain under `server/benches/`. Final
+benchmark image roots live in the portable or actual ISA-specific image
+Package's `benches/` directory. The corresponding correctness roots live
+in `tests/`. Cargo's native target kind selects execution purpose, not a
+feature that recompiles a Test as a Bench. Each root declares exactly one
+purpose to the shared guest startup and completion contract. A shared machine
+declaration can be used by both roots; a machine does not own either workload.
 
-```rust
-guest::entry! {
-    platform: PLATFORM,
-    prepare: || {
-        #[cfg(all(feature = "bench", target_arch = "x86_64"))]
-        uefi_fixture::q35::prepare_minor()?;
-        Ok(())
-    },
+For Sync, `verify/image/machine/sync.rs` declares the one four-processor
+platform. `verify/image/tests/sync.rs` consumes the collected correctness
+contracts, and `verify/image/benches/sync.rs` consumes the measurement body
+and its actual machine observation. The latter owns the additional x86_64
+minor-start preparation. Neither root imports the other purpose's body.
 
-    test: {
-        collected;
-        #[path = "../../../tests/metal/sync/collected/mod.rs"]
-        mod contracts;
-    },
-
-    bench: {
-        |boot| machine::observe::<{ PLATFORM.processors as usize }>(&boot, |clock, processors| {
-            measurement::check(&boot, clock, processors)
-        });
-        #[path = "../../../benches/metal/machine/mod.rs"]
-        mod machine;
-        #[path = "../../../benches/metal/sync/shared/mod.rs"]
-        mod measurement;
-    },
-}
-```
-
-The shared entry selects the Test or Bench behavior on all three ISAs.
-Its one four-processor platform declaration also supplies the expected
-measurement topology. The direct Kernel dependency publishes the image format,
-handoff and, for the fixed ELF layout, its linker script. The final guest
-build script selects the real linking contract from that metadata and rejects
-missing or unsupported combinations. PE/COFF uses the native UEFI linker.
-Both use the same linker, startup, machine preparation,
-process settlement and completion contract. They execute in separate boots.
-No separate benchmark workspace or lockfile is required.
-The dedicated Bench package lives under `server/benches/` and declares
-its two independent image entries in `entry/`. Both use the same one-processor
-machine declaration in `metal/machine/local.rs` and common live qualification
-in `metal/machine/mod.rs`. The
-admitted sources are the RISC-V timebase, the AArch64 architected virtual
+The direct Kernel dependency publishes the image format, handoff and, for the
+fixed ELF layout, its linker script. All ordinary images use the same build
+entry, linker, startup, machine preparation, process settlement and completion
+contract. Tests and benchmarks execute in separate boots.
+No separate benchmark Package, workspace or lockfile is required.
+The portable image Package discovers `clock`, `sync-local` and `sync`
+as ordinary Cargo Bench targets. The first two use the same one-processor
+machine declaration in `server/benches/metal/machine/local.rs` and common
+live qualification in `server/benches/metal/machine/mod.rs`.
+The admitted sources are the RISC-V timebase, the AArch64 architected virtual
 counter checked against CNTFRQ_EL0, and q35's original ACPI-described HPET
 with retained UC access and actual enable/readback. The HPET measures
 the x86_64 q35 workloads; this is not an invariant TSC measurement.
-The shared image package under `server/verify/image/` owns the single four-processor Sync entry; its test
-contracts remain with `tests/metal/sync/collected/`. The Sync owner uses two
-machine topologies:
+The Sync owner uses two machine topologies:
 
 | Image | Active processors | Measurement series |
 | --- | --- | --- |
 | `sync-local` | 1 | `leaf-local`, `turn-local` |
-| `shared-guest:sync` | 4 | `leaf-shared`, `turn-shared` |
-| `shared-guest:sync` | 2 of 4 | `atomic-alternating`, `leaf-alternating`, `turn-alternating` |
+| `sync` | 4 | `leaf-shared`, `turn-shared` |
+| `sync` | 2 of 4 | `atomic-alternating`, `leaf-alternating`, `turn-alternating` |
 
 The local workload increments a protected word on a one-processor machine.
 The shared workload qualifies four enabled processor identities from the
@@ -350,44 +323,35 @@ subtract mechanically.
 target=riscv64gc-unknown-none-elf
 config="target.$target.runner=['$runner','bench','--evidence-root','/tmp/limen-bench']"
 cargo -Z panic-abort-tests --config "$config" bench --locked \
-    --manifest-path server/verify/Cargo.toml -p kernel-bench \
+    --manifest-path server/verify/Cargo.toml -p kernel-guest \
     --target "$target" --bench clock
 ```
 
-Use a fresh evidence root. Replace `--bench clock` with `--bench sync-local`
-or `--benches` to select dedicated measurement targets.
+Use a fresh evidence root. Replace `--bench clock` with `--bench sync-local`,
+`--bench sync` or `--benches`. The distinct Sync Test is selected by
+`cargo test ... -p kernel-guest --test sync`, not by a feature.
 
-The shared four-processor Sync entry retains its ordinary Test contract. To
-select its measurement callback on any supported architecture, use:
+For all benchmark images, select the portable Package and the selected ISA's
+Package. Cargo discovers any ISA-specific Bench targets that actually exist.
+The Runner verifies that each new artifact is both a Cargo Bench target and
+a measurement-purpose executable:
 
-```sh
-cargo -Z panic-abort-tests --config "$config" bench --locked \
-    --manifest-path server/verify/Cargo.toml -p shared-guest \
-    --features bench --target "$target" --test sync
-```
-
-The feature is necessary because Cargo's custom harness does not supply
-a separate compile-time benchmark configuration. Selecting a Test image
-through the bench runner, or the reverse, is a purpose mismatch.
-On all three architectures Cargo selects the dedicated Bench package and
-the shared image package's measurement callback.
-The runner validates their compiled purpose:
-
-```sh
+~~~sh
 mkdir -p /tmp/limen-set
 cargo -Z panic-abort-tests bench --locked --no-run --message-format=json \
     --manifest-path server/verify/Cargo.toml \
-    -p kernel-bench -p shared-guest --features shared-guest/bench \
-    --target "$target" --tests --benches > /tmp/limen-set/artifacts.jsonl
+    -p kernel-guest -p riscv64-guest \
+    --target "$target" --benches > /tmp/limen-set/artifacts.jsonl
 "$runner" bench-set --artifacts /tmp/limen-set/artifacts.jsonl \
     --evidence-root /tmp/limen-set
-```
+~~~
 
 The runner records the exact measurement image set and digests in
-`selection.json` before starting any machine. A Test-purpose image,
+`selection.json` before starting any machine. A Test-kind or Test-purpose image,
 an incomplete Cargo build, or an empty benchmark selection is an error.
 All selected benchmarks are attempted even if an earlier measurement fails.
-The ordinary Test packages are not selected or built by this invocation.
+The ordinary Test targets are not selected or built by this invocation.
+The independent Module image Package is not selected by Bench.
 Cargo discovers the actual harness artifacts; no list of workload functions
 or test names is used to select measurements.
 
@@ -412,12 +376,12 @@ Only then is `measurement.json` written. Missing or malformed measurements
 fail the benchmark invocation even if the guest completion verdict is pass.
 QEMU data are emulator observations, not physical hardware results; no
 performance threshold is a correctness criterion. The independent Bench
-workflow builds both kinds of Cargo targets and executes the discovered
-benchmark-purpose images with Cargo's optimized bench profile on riscv64,
-aarch64 and x86_64, selecting the same three measurement images.
+workflow builds only Cargo Bench targets and executes the discovered
+measurement-purpose images with Cargo's optimized bench profile on riscv64,
+aarch64 and x86_64, currently selecting the same three measurement images.
 It has separate triggers, concurrency, job results and evidence artifacts.
-It runs automatically on pull requests changing benchmark code, shared
-image entries, or shared build and execution facilities. Ordinary Test-only
+It runs automatically on pull requests changing benchmark code, benchmark
+entries, shared machine declarations, or shared build and execution facilities. Ordinary Test-only
 entries and Kernel source changes do not trigger measurements. Ordinary pushes do not
 automatically run measurements; select a revision
 with workflow dispatch once the workflow is on the default branch.

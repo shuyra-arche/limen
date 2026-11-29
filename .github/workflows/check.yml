@@ -101,9 +101,16 @@ jobs:
             --manifest-path server/verify/Cargo.toml |
             jq -e '
               ([.packages[] | select(any(.targets[]; .kind == ["test"])) | .name]
-                | sort == ["aarch64-guest", "kernel-guest", "kernel-verification", "machine-observer", "module-guest", "riscv64-guest", "shared-guest", "x86_64-guest"])
-              and ([.packages[] | select(any(.targets[]; .kind == ["bench"])) | .name]
-                | sort == ["kernel-bench"])
+                | sort == ["aarch64-guest", "kernel-guest", "kernel-verification", "machine-observer", "module-guest", "riscv64-guest", "x86_64-guest"])
+              and ([.packages[] | select(any(.targets[]; .kind == ["bench"])) | .name] as $bench
+                | ($bench | index("kernel-guest")) != null
+                and ($bench | all(. == "kernel-guest" or . == "riscv64-guest" or . == "aarch64-guest" or . == "x86_64-guest")))
+              and ([.packages[] | select(.name == "kernel-guest" or .name == "riscv64-guest" or .name == "aarch64-guest" or .name == "x86_64-guest" or .name == "module-guest")]
+                | all(. as $package | ($package.features | has("bench") | not)
+                    and ($package.targets | all(
+                      if .kind == ["test"] then (.src_path | startswith(($package.manifest_path | sub("/Cargo.toml$"; "")) + "/tests/"))
+                      elif .kind == ["bench"] then (.src_path | startswith(($package.manifest_path | sub("/Cargo.toml$"; "")) + "/benches/"))
+                      else true end))))
               and (.workspace_default_members | length == 1)
               and (.workspace_default_members[0] as $default | any(.packages[]; .id == $default and .name == "kernel-verification"))'
       - name: Check runner

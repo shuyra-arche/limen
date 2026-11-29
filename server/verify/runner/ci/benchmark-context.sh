@@ -12,8 +12,7 @@ execution=$(git -c safe.directory="$PWD" ls-files --stage -- \
     server/Cargo.toml server/build.rs \
     server/verify/Cargo.toml server/verify/Cargo.lock server/verify/qemu.version \
     server/verify/runner server/verify/guest server/verify/build server/verify/image/elf \
-    server/verify/image/Cargo.toml server/verify/image/build.rs \
-    server/benches/Cargo.toml server/benches/build.rs \
+    server/verify/image/Cargo.toml "server/verify/image/${LIMEN_TEST_ARCH:?guest architecture required}/Cargo.toml" \
     ':(exclude,glob)server/verify/runner/observe/**' \
     ':(exclude,glob)server/verify/runner/tests/**' \
     ':(exclude,glob)**/*.md' | sha256sum | cut -d ' ' -f1)

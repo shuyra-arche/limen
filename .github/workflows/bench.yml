@@ -21,7 +21,13 @@ on:
       - '!server/verify/runner/tests/**'
       - 'server/verify/guest/**'
       - 'server/verify/build/**'
-      - 'server/verify/image/**'
+      - 'server/verify/image/Cargo.toml'
+      - 'server/verify/image/*/Cargo.toml'
+      - '!server/verify/image/module/Cargo.toml'
+      - 'server/verify/image/benches/**'
+      - 'server/verify/image/*/benches/**'
+      - 'server/verify/image/machine/**'
+      - 'server/verify/image/elf/**'
       - 'server/benches/**'
       - '!**/*.md'
       - '!**/*.mdx'
@@ -96,8 +102,8 @@ jobs:
           set -euo pipefail
           cargo -Z panic-abort-tests bench --locked --no-run --message-format=json \
             --manifest-path server/verify/Cargo.toml \
-            -p kernel-bench -p shared-guest --features shared-guest/bench \
-            --target "$LIMEN_TEST_TARGET" --tests --benches \
+            -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" \
+            --target "$LIMEN_TEST_TARGET" --benches \
             > .integration/stages/artifacts.jsonl
 
       - name: Run selected benchmark images

@@ -70,21 +70,24 @@ Cargo's benchmark invocation selects `verify bench --evidence-root <fresh-root>
 benchmark invocation, not a usable timing result. The raw serial transcript
 and the native execution receipt remain available for investigation.
 
-The independent Bench workflow selects `kernel-bench` and `shared-guest`
-with the measurement feature on all three architectures. Cargo's
-`--tests --benches --no-run --message-format=json` discovers only those
-actual harness executables. `verify bench-set` requires a
-complete successful artifact stream containing only measurement-purpose images; malformed declarations,
-Test-purpose images and empty selections fail. The exact selected set is
-recorded in `selection.json`, and individual failures do not stop other images.
-Target CI selects the ordinary Test packages and the shared image's Test
-behavior using `--tests`. The Runner requires the requested
-purpose to match the compiled declaration before preparing a machine.
+The independent Bench workflow selects the portable `kernel-guest` and
+the actual ISA-specific image Package on all three architectures. Cargo's
+`--benches --no-run --message-format=json` discovers the actual Bench
+harness executables. `verify bench-set` requires a complete successful
+artifact stream of Cargo Bench-kind, measurement-purpose images; Test-kind,
+Test-purpose, malformed declarations and empty selections fail. Historical
+selection evidence remains readable. The exact selected set is recorded in
+`selection.json`, and individual failures do not stop other images.
+Target CI selects the same ordinary image Packages using `--tests`, and
+independently selects Module's separate build boundary. A target declares
+one purpose; no feature selects between testing and measurement. The Runner
+requires the requested purpose to match the compiled declaration before
+preparing a machine.
 The workflows share environment preparation but retain separate run receipts
 and artifacts.
 
 Benchmark CI runs automatically for changes to benchmark implementation,
-shared image entries, or shared execution infrastructure,
+benchmark entries, shared machine declarations, or shared execution infrastructure,
 not ordinary Test-only entries, Kernel source changes or pushes. Select a revision manually to collect a performance baseline.
 
 `summary.json` records descriptive statistics derived from the raw samples:

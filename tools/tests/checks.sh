@@ -23,7 +23,7 @@ for path in "${changed[@]}"; do
             riscv64=true ;;
         server/verify/runner/*|server/verify/build/*|server/verify/Cargo.toml|server/verify/Cargo.lock|server/verify/qemu.version|server/tests/entry/boot/fault/*|server/verify/guest/platform.rs)
             runner=true ;;
-        server/tests/target/*|server/tests/metal/sync/collected/*|server/verify/guest/*|server/verify/image/*|server/benches/*)
+        server/tests/metal/sync/collected/*|server/verify/guest/*|server/verify/image/*|server/benches/*)
             ;;
         server/tests/*)
             host=true ;;

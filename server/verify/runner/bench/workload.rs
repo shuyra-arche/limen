@@ -80,6 +80,16 @@ impl Workload {
         }
         let workload = Self { schema: 1, inputs };
         workload.validate()?;
+        require(
+            workload.inputs.keys().any(|name| {
+                let path = Path::new(name);
+                path.strip_prefix("server/verify/image")
+                    .is_ok_and(|relative| relative.components().any(|part| {
+                        part.as_os_str() == "benches"
+                    }))
+            }),
+            "missing native Cargo Bench entry",
+        )?;
         Ok(workload)
     }
 
@@ -103,7 +113,10 @@ impl Workload {
             // Keep validating historical evidence without retaining old source
             // paths or accepting a benchmark entry as its own workload.
             entry |= dedicated
-                || path.starts_with("server/verify/image/tests")
+                || (path.starts_with("server/verify/image")
+                    && path.strip_prefix("server/verify/image")?.components().any(|part| {
+                        matches!(part.as_os_str().to_str(), Some("tests" | "benches"))
+                    }))
                 || (path.starts_with("server/tests/target")
                     && path
                         .strip_prefix("server/tests/target")?
