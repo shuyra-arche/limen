@@ -195,5 +195,6 @@ unsafe extern "sysv64" fn finish(processor: usize, slot: &'static Minor) -> ! {
     unsafe { super::local::clear_local() };
     // The major CPU has already published the complete, immutable diagnostic IDT.
     terminal::load_idt();
+    assert!(super::entry::matches_identity(processor));
     launch::arrive(processor, slot)
 }

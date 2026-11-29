@@ -140,6 +140,11 @@ unsafe extern "C" fn minor(slot: *const Minor) -> ! {
         published = const launch::PUBLISHED,
         entered = const launch::ENTERED,
         vectors = sym vectors,
-        arrive = sym launch::arrive,
+        arrive = sym arrive,
     )
+}
+
+extern "C" fn arrive(processor: usize, slot: &'static Minor) -> ! {
+    assert!(super::entry::matches_identity(processor));
+    launch::arrive(processor, slot)
 }

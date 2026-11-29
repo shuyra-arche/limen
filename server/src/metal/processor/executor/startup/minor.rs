@@ -153,8 +153,6 @@ impl Minor {
 pub(crate) extern "C" fn arrive(processor: usize, minor: &'static Minor) -> ! {
     let launch = unsafe { (&*minor.launch.get()).assume_init_ref() };
     assert_eq!(processor, launch.processor);
-    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
-    assert!(entry::matches_identity(processor));
     // `Entered` identifies this CPU as the sole initializer of this resident
     // local record. The terminal vectors cannot observe its partial setup.
     match unsafe { entry::install(processor, minor.stack_range(), &minor.local) } {
