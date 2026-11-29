@@ -3,7 +3,7 @@
 use core::num::NonZeroU64;
 
 mod stack;
-use crate::metal::processor::treaty::Context;
+use crate::metal::processor::treaty::Continuation;
 pub(super) use stack::STACK_CAPACITY;
 pub use stack::Stacks;
 use stack::{StackLease, StackPool};
@@ -189,7 +189,7 @@ impl<Binding: 'static> Units<Binding> {
         })
     }
 
-    pub(super) fn live(&mut self, id: UnitId) -> Result<(&Binding, &'static Context), Error> {
+    pub(super) fn live(&mut self, id: UnitId) -> Result<(&Binding, &'static Continuation), Error> {
         match self.record(id)? {
             State::Live(bound) => Ok((&bound.binding, bound.stack.context())),
             _ => Err(Error::NotLive),

@@ -7,21 +7,10 @@ use core::{
     sync::atomic::{AtomicPtr, Ordering},
 };
 
-#[cfg(all(limen_target, target_arch = "aarch64"))]
-pub(in crate::metal) mod aarch64;
-#[cfg(all(limen_target, target_arch = "riscv64"))]
-pub(in crate::metal) mod riscv64;
 #[cfg(limen_target)]
 pub(crate) mod trap;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
-pub(in crate::metal) mod x86_64;
-
-#[cfg(all(limen_target, target_arch = "aarch64"))]
-use self::aarch64 as native;
-#[cfg(all(limen_target, target_arch = "riscv64"))]
-use self::riscv64 as native;
-#[cfg(all(limen_target, target_arch = "x86_64"))]
-use self::x86_64 as native;
+#[cfg(limen_target)]
+use super::backend::terminal as native;
 
 mod console;
 pub use console::Console;

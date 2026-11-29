@@ -2,13 +2,12 @@
 
 use core::{arch::global_asm, mem::offset_of};
 
-use crate::metal::{
-    interrupt::riscv64::internal::supervisor,
-    processor::{execution::profile::riscv64 as profile, executor::local},
-};
+use crate::metal::{interrupt::riscv64::internal::supervisor, processor::executor::local};
+
+use super::{continuation::Saved, profile};
 
 /// The native integer-only switch is valid in the verified Bare environment.
-pub(in crate::metal::processor) fn ready() -> bool {
+pub(in crate::metal::processor::execution) fn ready() -> bool {
     profile::ready()
         // The switch keeps SIE masked. An individually enabled source needs
         // the verified, permanent runtime entry to receive it on either side.
@@ -16,46 +15,6 @@ pub(in crate::metal::processor) fn ready() -> bool {
             || local::ordinary_local()
                 .and_then(|local| local.runtime())
                 .is_some_and(|runtime| runtime.covers_enabled()))
-}
-
-#[repr(C)]
-pub(in crate::metal::processor) struct Saved {
-    resume: usize,
-    stack: usize,
-    preserved: [usize; 12],
-}
-
-impl Saved {
-    pub(in crate::metal::processor) const EMPTY: Self = Self {
-        resume: 0,
-        stack: 0,
-        preserved: [0; 12],
-    };
-
-    pub(in crate::metal::processor) fn initial(
-        stack: usize,
-        entry: extern "C" fn(*const ()) -> !,
-    ) -> Self {
-        Self {
-            resume: (entry as *const ()).addr(),
-            stack,
-            ..Self::EMPTY
-        }
-    }
-
-    /// Restore the suspended dispatcher across its native switch call.
-    pub(in crate::metal::processor) fn return_address(&self, registers: &mut [usize; 32]) -> usize {
-        let global = registers[3];
-        let local = registers[4];
-        *registers = [0; 32];
-        registers[1] = self.resume;
-        registers[2] = self.stack;
-        registers[3] = global;
-        registers[4] = local;
-        registers[8..10].copy_from_slice(&self.preserved[..2]);
-        registers[18..28].copy_from_slice(&self.preserved[2..]);
-        self.resume
-    }
 }
 
 global_asm!(
@@ -108,7 +67,7 @@ unsafe extern "C" {
 }
 
 /// The real psABI call boundary; gp and tp remain Hart-local.
-pub(in crate::metal::processor) unsafe fn switch(
+pub(in crate::metal::processor::execution) unsafe fn switch(
     outgoing: *mut Saved,
     incoming: *const Saved,
     argument: *const (),
@@ -118,7 +77,7 @@ pub(in crate::metal::processor) unsafe fn switch(
 
 /// Enter the resident dispatcher with this target's existing kernel ABI.
 #[unsafe(naked)]
-pub(in crate::metal::processor) unsafe extern "C" fn start_stack(
+pub(in crate::metal::processor::execution) unsafe extern "C" fn start_stack(
     stack: usize,
     entry: extern "C" fn(*const ()) -> !,
     argument: *const (),

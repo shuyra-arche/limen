@@ -4,7 +4,7 @@ use core::marker::PhantomData;
 
 use crate::metal::processor::treaty::ProcessorId;
 
-use super::backend::Native;
+use super::super::backend::runtime::Native;
 
 /// The actual current interrupt entry, borrowing the original native frame.
 /// Neither a processor identity nor a source number constructs this relation.
@@ -12,12 +12,12 @@ use super::backend::Native;
 pub struct Interrupt<'frame> {
     processor: ProcessorId,
     // Retains the original frame even on targets with no further native read.
-    pub(super) _native: Native<'frame>,
+    pub(in crate::metal::processor::execution) _native: Native<'frame>,
     local: PhantomData<*mut ()>,
 }
 
 impl<'frame> Interrupt<'frame> {
-    pub(super) fn new(processor: ProcessorId, native: Native<'frame>) -> Self {
+    pub(in crate::metal::processor::execution) fn new(processor: ProcessorId, native: Native<'frame>) -> Self {
         Self {
             processor,
             _native: native,
@@ -50,7 +50,7 @@ impl Entry {
         Self { handler }
     }
 
-    pub(super) fn handle(&self, capture: Capture<'_>) {
+    pub(in crate::metal::processor::execution) fn handle(&self, capture: Capture<'_>) {
         self.handler.handle(capture);
     }
 }

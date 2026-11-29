@@ -7,7 +7,7 @@ use core::{
         asm, naked_asm,
         x86_64::{__cpuid, __cpuid_count},
     },
-    mem::{offset_of, size_of},
+    mem::size_of,
     ops::Range,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -19,25 +19,24 @@ use crate::metal::{
             isa::{Cpuid, X86Extension, X86Isa},
             status,
         },
-        execution::cooperative::Context,
+        execution::continuation::Continuation,
         executor::{local, x86_64::entry as machine},
         treaty::{ProcessorId, entry::EntryControl},
     },
 };
 
 use super::{
-    super::{
-        cooperative::x86_64::Saved,
-        profile::x86_64::Observation,
-        terminal::{Terminal, x86_64 as terminal},
-    },
-    Capture, Entry, InstallError, Interrupt,
+    continuation::{FXSAVE_BYTES, Frame, enter_frame},
+    profile::Observation,
+    terminal,
+};
+use crate::metal::processor::execution::{
+    runtime::{Capture, Entry, InstallError, Interrupt, Return},
+    terminal::Terminal,
 };
 use tables::Tables;
 
 const FIRST_EXTERNAL: u8 = 32;
-const FXSAVE_BYTES: usize = 512;
-const DISPATCHER_FLAGS: usize = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 16);
 static INITIAL_MXCSR: u32 = 0x1f80;
 
 #[cfg(target_feature = "avx")]
@@ -188,15 +187,10 @@ fn supervisor_state_empty() -> bool {
 }
 
 /// The live original frame and installed vector relation.
-pub(super) struct Native<'frame> {
+pub(in crate::metal::processor::execution) struct Native<'frame> {
     runtime: &'static RuntimeTrap,
     frame: &'frame mut Frame,
     returning: &'frame mut Option<Return>,
-}
-
-struct Return {
-    dispatcher: &'static Context,
-    retain: Option<&'static Context>,
 }
 
 impl Interrupt<'_> {
@@ -216,70 +210,15 @@ impl Interrupt<'_> {
 pub(in crate::metal::processor) fn request_return(
     receipt: TimerReceipt<'_>,
     span: &Range<usize>,
-    dispatcher: &'static Context,
-    retain: Option<&'static Context>,
+    dispatcher: &'static Continuation,
+    retain: Option<&'static Continuation>,
 ) -> bool {
     let irq = receipt.into_interrupt();
     if !irq.is_current() || !irq._native.frame.valid_for(span) || irq._native.returning.is_some() {
         return false;
     }
-    *irq._native.returning = Some(Return { dispatcher, retain });
+    *irq._native.returning = Some(Return::new(dispatcher, retain));
     true
-}
-
-// The original aligned FXSAVE image, pushed integer slots and five machine
-// words share the same layout in the IRQ stack and retained suspension.
-#[repr(C, align(16))]
-#[derive(Clone, Copy)]
-struct Frame {
-    floating: [u8; FXSAVE_BYTES],
-    registers: [usize; 15],
-    rip: usize,
-    cs: usize,
-    flags: usize,
-    rsp: usize,
-    ss: usize,
-}
-
-const _: () = {
-    assert!(offset_of!(Frame, registers) == FXSAVE_BYTES);
-    assert!(size_of::<Frame>() == FXSAVE_BYTES + 20 * size_of::<usize>());
-};
-
-impl Frame {
-    fn valid_for(&self, span: &Range<usize>) -> bool {
-        let flags = status::Flags::from_bits(self.flags);
-        status::CodeSelector::from_bits(self.cs as u16).ring_zero()
-            && !flags.nested_task()
-            && !flags.virtual_8086()
-            && !flags.trap_enabled()
-            && self.rsp != 0
-            && span.contains(&self.rip)
-    }
-}
-
-/// The complete base x87/SSE and integer state of the original Unit.
-pub(in crate::metal::processor) struct Suspension {
-    processor: ProcessorId,
-    frame: Frame,
-}
-
-impl Suspension {
-    pub(in crate::metal::processor) fn valid_for(
-        &self,
-        processor: ProcessorId,
-        span: &Range<usize>,
-    ) -> bool {
-        self.processor == processor && self.frame.valid_for(span)
-    }
-
-    /// The new dispatcher remains live across this call. The native switch
-    /// jumps directly to the original frame restore without writing the
-    /// suspended Unit's stack.
-    pub(in crate::metal::processor) unsafe fn resume(&self, dispatcher: &Context) {
-        let incoming = Saved::frame_entry(self.frame.rsp, enter_frame);
-        unsafe { dispatcher.switch_to(&incoming, core::ptr::from_ref(&self.frame).cast()) };
-    }
 }
 
 extern "sysv64" fn dispatch(frame: &mut Frame) {
@@ -302,18 +241,8 @@ extern "sysv64" fn dispatch(frame: &mut Frame) {
     runtime
         .entry
         .handle(Capture::Interrupt(Interrupt::new(processor, native)));
-    if let Some(Return { dispatcher, retain }) = returning {
-        if let Some(context) = retain {
-            unsafe {
-                context.retain(Suspension {
-                    processor,
-                    frame: *frame,
-                })
-            };
-        }
-        let saved = unsafe { dispatcher.saved() };
-        frame.rip = saved.return_address(&mut frame.registers, &mut frame.floating, &mut frame.rsp);
-        frame.flags &= !DISPATCHER_FLAGS;
+    if let Some(returning) = returning {
+        unsafe { returning.complete(processor, frame) };
     }
 }
 
@@ -361,30 +290,3 @@ unsafe extern "sysv64" fn vector() -> ! {
     );
 }
 
-/// Both an IRQ return and a retained-frame resume enter with the exact
-/// aligned image in RCX. IRETQ restores the original SS:RSP and flags.
-#[unsafe(naked)]
-extern "win64" fn enter_frame(_frame: *const ()) -> ! {
-    naked_asm!(
-        "mov rsp, rcx",
-        "fxrstor64 [rsp]",
-        "add rsp, {fxsave}",
-        "pop r15",
-        "pop r14",
-        "pop r13",
-        "pop r12",
-        "pop r11",
-        "pop r10",
-        "pop r9",
-        "pop r8",
-        "pop rdi",
-        "pop rsi",
-        "pop rbp",
-        "pop rbx",
-        "pop rdx",
-        "pop rcx",
-        "pop rax",
-        "iretq",
-        fxsave = const FXSAVE_BYTES,
-    );
-}

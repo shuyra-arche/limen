@@ -1,30 +1,54 @@
-//! Installed same-level runtime entries, with an ISA-owned save shape.
+//! Installed runtime entry, original capture and common return relation.
 
 mod capture;
 pub(crate) use capture::{Capture, Handler};
 pub use capture::{Entry, Interrupt};
 
-#[cfg(target_arch = "aarch64")]
-mod aarch64;
 #[cfg(target_arch = "riscv64")]
-mod riscv64;
-#[cfg(target_arch = "x86_64")]
-mod x86_64;
+pub use super::backend::runtime::Sources;
+pub use super::backend::runtime::RuntimeTrap;
+pub(in crate::metal::processor) use super::backend::runtime::request_return;
 
-#[cfg(target_arch = "aarch64")]
-use self::aarch64 as backend;
-#[cfg(target_arch = "riscv64")]
-use self::riscv64 as backend;
-#[cfg(target_arch = "x86_64")]
-use self::x86_64 as backend;
+use crate::metal::processor::treaty::ProcessorId;
 
-pub use backend::RuntimeTrap;
-pub(in crate::metal::processor) use backend::{Suspension, request_return};
-#[cfg(target_arch = "riscv64")]
-pub use riscv64::Sources;
+use super::{
+    backend::continuation::Frame,
+    continuation::{Continuation, Suspension},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InstallError {
     Context,
     Occupied,
+}
+
+/// The exact native return selection, constructed only after the owning
+/// receiver and execution permission have accepted the original live frame.
+pub(in crate::metal::processor::execution) struct Return {
+    dispatcher: &'static Continuation,
+    retain: Option<&'static Continuation>,
+}
+
+impl Return {
+    pub(in crate::metal::processor::execution) fn new(
+        dispatcher: &'static Continuation,
+        retain: Option<&'static Continuation>,
+    ) -> Self {
+        Self { dispatcher, retain }
+    }
+
+    /// # Safety
+    /// The original accepted frame still belongs to this processor and this
+    /// return relation; the dispatcher is suspended and any retained Unit
+    /// continuation is exclusively writable by this capture.
+    pub(in crate::metal::processor::execution) unsafe fn complete(
+        self,
+        processor: ProcessorId,
+        frame: &mut Frame,
+    ) {
+        if let Some(continuation) = self.retain {
+            unsafe { continuation.retain(Suspension::new(processor, *frame)) };
+        }
+        frame.return_to(unsafe { self.dispatcher.saved() });
+    }
 }

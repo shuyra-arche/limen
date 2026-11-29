@@ -1,0 +1,173 @@
+//! Native ordinary and asynchronous save shapes and their exact restoration.
+
+use core::{
+    arch::naked_asm,
+    mem::{offset_of, size_of},
+    ops::Range,
+};
+
+use crate::metal::processor::description::x86_64::status;
+
+use super::cooperative;
+
+pub(super) const FXSAVE_BYTES: usize = 512;
+const DISPATCHER_FLAGS: usize = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 16);
+
+#[repr(C, align(16))]
+pub(in crate::metal::processor::execution) struct Saved {
+    pub(super) resume: usize,
+    pub(super) stack: usize,
+    pub(super) preserved: [usize; 8],
+    pub(super) floating: [u8; 512],
+}
+
+impl Saved {
+    pub(in crate::metal::processor::execution) const EMPTY: Self = Self {
+        resume: 0,
+        stack: 0,
+        preserved: [0; 8],
+        floating: {
+            let mut bytes = [0; 512];
+            // Architectural initial x87 control word and MXCSR. Empty x87
+            // tags and zero register bytes form a valid FXSAVE image.
+            bytes[0] = 0x7f;
+            bytes[1] = 0x03;
+            bytes[24] = 0x80;
+            bytes[25] = 0x1f;
+            bytes
+        },
+    };
+
+    pub(in crate::metal::processor::execution) fn initial(
+        stack: usize,
+        entry: extern "C" fn(*const ()) -> !,
+    ) -> Self {
+        let mut saved = Self {
+            resume: (first as *const ()).addr(),
+            stack,
+            ..Self::EMPTY
+        };
+        saved.preserved[4] = (entry as *const ()).addr();
+        saved
+    }
+
+    /// Jump directly from the ordinary switch to a call-free native frame
+    /// restore. No call frame is written below an asynchronously saved RSP.
+    fn frame_entry(
+        stack: usize,
+        entry: extern "win64" fn(*const ()) -> !,
+    ) -> Self {
+        Self {
+            resume: (entry as *const ()).addr(),
+            stack,
+            ..Self::EMPTY
+        }
+    }
+
+    /// Rebuild the original dispatcher ABI continuation in a native IRQ
+    /// frame. Integer slots follow the actual IRQ push order.
+    fn return_address(
+        &self,
+        registers: &mut [usize; 15],
+        floating: &mut [u8; 512],
+        stack: &mut usize,
+    ) -> usize {
+        *registers = [0; 15];
+        for (slot, value) in [11, 10, 8, 9, 3, 2, 1, 0].into_iter().zip(self.preserved) {
+            registers[slot] = value;
+        }
+        *floating = self.floating;
+        *stack = self.stack;
+        self.resume
+    }
+}
+
+const _: () = assert!(offset_of!(Saved, floating).is_multiple_of(16));
+
+/// The first entry has an aligned unused stack. Supply Win64 home space
+/// before a real call; the Rust stub invokes the target's actual C ABI.
+#[unsafe(naked)]
+unsafe extern "win64" fn first() -> ! {
+    naked_asm!(
+        "sub rsp, 32",
+        "mov rdx, r12",
+        "call {launch}",
+        "ud2",
+        launch = sym launch,
+    )
+}
+
+pub(super) extern "win64" fn launch(argument: *const (), entry: extern "C" fn(*const ()) -> !) -> ! {
+    entry(argument)
+}
+
+// The original aligned FXSAVE image, pushed integer slots and five machine
+// words share the same layout in the IRQ stack and retained suspension.
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+pub(in crate::metal::processor::execution) struct Frame {
+    pub(super) floating: [u8; FXSAVE_BYTES],
+    pub(super) registers: [usize; 15],
+    pub(super) rip: usize,
+    pub(super) cs: usize,
+    pub(super) flags: usize,
+    pub(super) rsp: usize,
+    pub(super) ss: usize,
+}
+
+const _: () = {
+    assert!(offset_of!(Frame, registers) == FXSAVE_BYTES);
+    assert!(size_of::<Frame>() == FXSAVE_BYTES + 20 * size_of::<usize>());
+};
+
+impl Frame {
+    pub(in crate::metal::processor::execution) fn valid_for(&self, span: &Range<usize>) -> bool {
+        let flags = status::Flags::from_bits(self.flags);
+        status::CodeSelector::from_bits(self.cs as u16).ring_zero()
+            && !flags.nested_task()
+            && !flags.virtual_8086()
+            && !flags.trap_enabled()
+            && self.rsp != 0
+            && span.contains(&self.rip)
+    }
+}
+
+impl Frame {
+    pub(in crate::metal::processor::execution) fn return_to(&mut self, saved: &Saved) {
+        self.rip = saved.return_address(&mut self.registers, &mut self.floating, &mut self.rsp);
+        self.flags &= !DISPATCHER_FLAGS;
+    }
+
+    pub(in crate::metal::processor::execution) unsafe fn resume(&self, outgoing: *mut Saved) {
+        let incoming = Saved::frame_entry(self.rsp, enter_frame);
+        unsafe { cooperative::switch(outgoing, &incoming, core::ptr::from_ref(self).cast()) };
+    }
+}
+
+/// Both an IRQ return and a retained-frame resume enter with the exact
+/// aligned image in RCX. IRETQ restores the original SS:RSP and flags.
+#[unsafe(naked)]
+pub(super) extern "win64" fn enter_frame(_frame: *const ()) -> ! {
+    naked_asm!(
+        "mov rsp, rcx",
+        "fxrstor64 [rsp]",
+        "add rsp, {fxsave}",
+        "pop r15",
+        "pop r14",
+        "pop r13",
+        "pop r12",
+        "pop r11",
+        "pop r10",
+        "pop r9",
+        "pop r8",
+        "pop rdi",
+        "pop rsi",
+        "pop rbp",
+        "pop rbx",
+        "pop rdx",
+        "pop rcx",
+        "pop rax",
+        "iretq",
+        fxsave = const FXSAVE_BYTES,
+    );
+}

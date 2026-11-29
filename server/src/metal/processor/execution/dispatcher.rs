@@ -12,11 +12,15 @@ use crate::metal::{
     processor::{
         execution::runtime::request_return,
         executor::local::{self, stack::Stack},
-        treaty::{RuntimeError, can_switch},
+        treaty::{DispatchError, can_switch},
     },
 };
 
-use super::{Context, cooperative_ready, native};
+use super::{backend::cooperative, continuation::Continuation};
+
+pub(crate) fn cooperative_ready() -> bool {
+    cooperative::ready()
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct LeaveReceipt<Occupancy> {
@@ -47,7 +51,7 @@ enum Stop {
     Allowed {
         start: usize,
         end: usize,
-        retain: Option<&'static Context>,
+        retain: Option<&'static Continuation>,
     },
     Returning(Departure),
 }
@@ -55,7 +59,7 @@ enum Stop {
 pub(crate) struct Dispatcher<Occupancy> {
     reserved: AtomicBool,
     stack: Stack<DISPATCH_BYTES>,
-    dispatcher: Context,
+    dispatcher: Continuation,
     state: Cell<State<Occupancy>>,
     stop: Cell<Stop>,
 }
@@ -74,7 +78,7 @@ impl<Occupancy> Dispatcher<Occupancy> {
         Self {
             reserved: AtomicBool::new(false),
             stack: Stack::new(),
-            dispatcher: Context::new(),
+            dispatcher: Continuation::new(),
             state: Cell::new(State::Idle),
             stop: Cell::new(Stop::Closed),
         }
@@ -93,13 +97,13 @@ impl<Occupancy> Dispatcher<Occupancy> {
 ///
 /// The caller has verified ordinary entry and excluded local interruption.
 /// The entry and argument must remain resident across the stack switch.
-pub(crate) unsafe fn start_runtime<Occupancy: 'static>(
+pub(crate) unsafe fn start_dispatcher<Occupancy: 'static>(
     records: &'static [Dispatcher<Occupancy>],
     entry: extern "C" fn(*const ()) -> !,
     argument: *const (),
-) -> Result<!, RuntimeError> {
+) -> Result<!, DispatchError> {
     if local::cooperative_bound() {
-        return Err(RuntimeError::Bound);
+        return Err(DispatchError::Bound);
     }
     let slot = records
         .iter()
@@ -109,9 +113,9 @@ pub(crate) unsafe fn start_runtime<Occupancy: 'static>(
                 .compare_exchange(false, true, Relaxed, Relaxed)
                 .is_ok()
         })
-        .ok_or(RuntimeError::Capacity)?;
+        .ok_or(DispatchError::Capacity)?;
     unsafe { local::bind_cooperative(records.as_ptr().addr(), slot) };
-    unsafe { native::start_stack(records[slot].stack.top(), entry, argument) }
+    unsafe { cooperative::start_stack(records[slot].stack.top(), entry, argument) }
 }
 
 impl<Occupancy> LeaveReceipt<Occupancy> {
@@ -150,7 +154,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     pub(crate) unsafe fn enter(
         &self,
         occupancy: Occupancy,
-        context: &Context,
+        context: &Continuation,
         argument: *const (),
     ) {
         // A suspended IRQ frame requires a newly covered entry. A normal
@@ -161,7 +165,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         });
     }
 
-    fn transfer(&self, occupancy: Occupancy, enter: impl FnOnce(&Context)) {
+    fn transfer(&self, occupancy: Occupancy, enter: impl FnOnce(&Continuation)) {
         assert!(matches!(self.record.state.get(), State::Idle));
         assert!(can_switch());
         self.record.state.set(State::Running(occupancy));
@@ -178,7 +182,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     }
 
     /// Requires invocation on the stack of this exact running occupancy.
-    pub(crate) unsafe fn leave(&self, occupancy: Occupancy, context: &Context) {
+    pub(crate) unsafe fn leave(&self, occupancy: Occupancy, context: &Continuation) {
         assert!(self.running() == Some(occupancy));
         assert!(can_switch());
         unsafe { context.switch(&self.record.dispatcher, core::ptr::null()) };
@@ -223,7 +227,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     ///
     /// # Safety
     /// The caller owns the inactive context and the current local dispatcher.
-    pub(crate) unsafe fn permits_recovery(&self, context: &Context, span: &Range<usize>) -> bool {
+    pub(crate) unsafe fn permits_recovery(&self, context: &Continuation, span: &Range<usize>) -> bool {
         if span.is_empty()
             || !matches!(self.record.state.get(), State::Idle)
             || !matches!(self.record.stop.get(), Stop::Closed)
@@ -249,7 +253,7 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
     pub(crate) unsafe fn enter_recoverable(
         &self,
         occupancy: Occupancy,
-        context: &'static Context,
+        context: &'static Continuation,
         argument: *const (),
         span: Range<usize>,
     ) {

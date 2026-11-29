@@ -1,9 +1,10 @@
-//! Cooperative construction, original continuations and departure receipts.
+//! Machine execution construction, original continuations and departure receipts.
 
 use crate::metal::{interrupt::treaty::TimerReceipt, processor::executor::local};
 
-pub(crate) use crate::metal::processor::execution::cooperative::{
-    Context, Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready, start_runtime,
+pub(crate) use crate::metal::processor::execution::{
+    continuation::Continuation,
+    dispatcher::{Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready, start_dispatcher},
 };
 
 use super::ProcessorId;
@@ -55,7 +56,7 @@ impl<Occupancy, const CAPACITY: usize> Default for Dispatchers<Occupancy, CAPACI
     }
 }
 
-pub(crate) enum RuntimeError {
+pub(crate) enum DispatchError {
     Bound,
     Capacity,
 }

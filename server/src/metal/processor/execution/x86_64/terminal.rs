@@ -1,4 +1,4 @@
-use super::trap as diagnostic;
+use crate::metal::processor::execution::terminal::trap as diagnostic;
 use crate::metal::processor::executor::x86_64::entry::Descriptor;
 use core::arch::{asm, naked_asm};
 

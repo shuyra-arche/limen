@@ -1,6 +1,6 @@
 //! Non-secure EL1 minor startup for an identity-mapped image.
 use crate::metal::processor::{
-    execution::terminal::aarch64::vectors,
+    execution::aarch64::terminal::vectors,
     executor::startup::minor::{self as launch, Minor, StartError},
 };
 use core::{

@@ -5,7 +5,7 @@ use crate::metal::{
     memory::mmu::internal::riscv64::context::Context,
     processor::{
         description::riscv64::status::Status,
-        execution::terminal::{riscv64::trap, trap as diagnostic},
+        execution::{riscv64::terminal::trap, terminal::trap as diagnostic},
         treaty::entry::EntryControl,
     },
 };

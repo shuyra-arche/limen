@@ -16,7 +16,7 @@ use crate::metal::processor::{
     treaty::{Stack, entry::EntryControl},
 };
 
-use super::super::InstallError;
+use crate::metal::processor::execution::runtime::InstallError;
 
 const GDT_ENTRIES: usize = 512;
 const IDT_ENTRIES: usize = 256;

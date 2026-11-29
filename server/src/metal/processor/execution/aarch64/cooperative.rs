@@ -2,84 +2,22 @@
 
 use core::{arch::naked_asm, mem::offset_of};
 
-use crate::metal::processor::{
-    execution::profile::aarch64, executor::aarch64::entry::masked_stack,
-};
+use crate::metal::processor::executor::aarch64::entry::masked_stack;
+
+use super::{continuation::Saved, profile};
 
 #[cfg(target_feature = "sve")]
 compile_error!("cooperative AArch64 requires the base FP/SIMD execution profile");
 
-pub(in crate::metal::processor) fn ready() -> bool {
-    masked_stack() && aarch64::ready()
-}
-
-#[repr(C, align(16))]
-pub(in crate::metal::processor) struct Saved {
-    resume: usize,
-    stack: usize,
-    preserved: [usize; 11],
-    fpcr: u64,
-    fpsr: u64,
-    vectors: [u128; 8],
-}
-
-impl Saved {
-    pub(in crate::metal::processor) const EMPTY: Self = Self {
-        resume: 0,
-        stack: 0,
-        preserved: [0; 11],
-        fpcr: 0,
-        fpsr: 0,
-        vectors: [0; 8],
-    };
-
-    pub(in crate::metal::processor) fn initial(
-        stack: usize,
-        entry: extern "C" fn(*const ()) -> !,
-    ) -> Self {
-        let mut saved = Self {
-            resume: (first as *const ()).addr(),
-            stack,
-            ..Self::EMPTY
-        };
-        saved.preserved[0] = (entry as *const ()).addr();
-        saved
-    }
-
-    /// Restore the dispatcher across its ordinary ABI switch, not the
-    /// abandoned Unit's register state. X18 is the original platform register.
-    pub(in crate::metal::processor) fn return_address(
-        &self,
-        registers: &mut [usize; 31],
-        simd: &mut [u128; 32],
-        stack: &mut usize,
-        fpcr: &mut u64,
-        fpsr: &mut u64,
-    ) -> usize {
-        let platform = registers[18];
-        *registers = [0; 31];
-        registers[18] = platform;
-        registers[19..30].copy_from_slice(&self.preserved);
-        registers[30] = self.resume;
-        *simd = [0; 32];
-        simd[8..16].copy_from_slice(&self.vectors);
-        *stack = self.stack;
-        *fpcr = self.fpcr;
-        *fpsr = self.fpsr;
-        self.resume
-    }
-}
-
-#[unsafe(naked)]
-unsafe extern "C" fn first() -> ! {
-    naked_asm!("blr x19", "brk #0")
+pub(in crate::metal::processor::execution) fn ready() -> bool {
+    masked_stack() && profile::ready()
 }
 
 /// The ordinary call ABI preserves X19-X29, SP, LR and the required
 /// portions of V8-V15. Save full Q8-Q15 and FP controls. X18 and TPIDR_EL1
 /// remain part of the actual platform/processor environment.
 #[unsafe(naked)]
-pub(in crate::metal::processor) unsafe extern "C" fn switch(
+pub(in crate::metal::processor::execution) unsafe extern "C" fn switch(
     outgoing: *mut Saved,
     incoming: *const Saved,
     argument: *const (),
@@ -132,7 +70,7 @@ pub(in crate::metal::processor) unsafe extern "C" fn switch(
 
 /// Enter the resident dispatcher with this target's existing kernel ABI.
 #[unsafe(naked)]
-pub(in crate::metal::processor) unsafe extern "C" fn start_stack(
+pub(in crate::metal::processor::execution) unsafe extern "C" fn start_stack(
     stack: usize,
     entry: extern "C" fn(*const ()) -> !,
     argument: *const (),

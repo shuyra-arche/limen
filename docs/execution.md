@@ -1,5 +1,14 @@
 # Kernel Unit execution
 
+Processor Execution keeps its common continuation storage and dispatcher
+occupancy in `processor/execution/{continuation,dispatcher}.rs`. The selected
+native ISA owns its ABI save shape, full asynchronous frame, switch/restore
+instructions, runtime entry and terminal prefix in one subtree. A runtime
+return shares the original retention and dispatcher projection sequence;
+only the native frame knows how to restore or project machine registers.
+`start_dispatcher` binds the permanent dispatcher stack, independently of
+runtime Trap installation.
+
 ## Provisioning
 
 The trusted image transfers the admitted Major and Terminal from Boot to

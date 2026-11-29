@@ -10,7 +10,7 @@ use crate::metal::{
             },
             cpu::Cpu,
         },
-        execution::terminal::aarch64::vectors,
+        execution::aarch64::terminal::vectors,
         treaty::entry::EntryControl,
     },
 };

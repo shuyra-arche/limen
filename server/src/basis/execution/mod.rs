@@ -106,11 +106,11 @@ impl From<TurnAcquireError> for Error {
     }
 }
 
-impl From<treaty::RuntimeError> for Error {
-    fn from(error: treaty::RuntimeError) -> Self {
+impl From<treaty::DispatchError> for Error {
+    fn from(error: treaty::DispatchError) -> Self {
         match error {
-            treaty::RuntimeError::Bound => Self::Busy,
-            treaty::RuntimeError::Capacity => Self::Capacity,
+            treaty::DispatchError::Bound => Self::Busy,
+            treaty::DispatchError::Capacity => Self::Capacity,
         }
     }
 }
@@ -389,7 +389,7 @@ impl Execution {
         }
         self.check_nest()?;
         unsafe {
-            treaty::start_runtime(
+            treaty::start_dispatcher(
                 self.dispatchers,
                 RuntimeEntry::<T>::enter,
                 core::ptr::from_ref(entry).cast(),

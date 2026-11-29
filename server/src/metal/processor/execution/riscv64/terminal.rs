@@ -1,4 +1,4 @@
-use super::trap as diagnostic;
+use crate::metal::processor::execution::terminal::trap as diagnostic;
 use core::arch::{asm, naked_asm};
 
 #[unsafe(naked)]
@@ -46,7 +46,7 @@ extern "C" fn capture(stack: usize) -> ! {
 }
 
 /// Park this processor when the supplied platform reset is absent or returns.
-pub(super) fn park() -> ! {
+pub(in crate::metal::processor::execution) fn park() -> ! {
     loop {
         unsafe { asm!("wfi", options(nomem, nostack)) };
     }

@@ -5,7 +5,7 @@ use crate::metal::processor::{
         },
         status,
     },
-    execution::terminal::x86_64::idt,
+    execution::x86_64::terminal::idt,
     treaty::entry::EntryControl,
 };
 use core::arch::{

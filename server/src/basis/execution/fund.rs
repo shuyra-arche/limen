@@ -20,7 +20,7 @@ use crate::{
     metal::{
         chrono::treaty::{Deadline, LocalTiming, Meter, MeterReceipt, PreparedMeter},
         interrupt::treaty::{ReminderProgress, StopFailure, StopTimer},
-        processor::treaty::{self, Context, Interrupt},
+        processor::treaty::{self, Continuation, Interrupt},
     },
 };
 
@@ -77,7 +77,7 @@ impl From<DeadlineError<StopFailure>> for FundError {
 }
 
 struct Active<'clock> {
-    context: &'static Context,
+    context: &'static Continuation,
     meter: Meter<'clock, 'clock, Occupancy>,
     result: Option<u64>,
 }

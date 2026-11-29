@@ -14,13 +14,13 @@ pub(in crate::metal::processor) mod local;
 pub(in crate::metal::processor) mod protection;
 
 #[cfg(limen_cooperative)]
-mod cooperative;
+mod execution;
 #[cfg(limen_cooperative)]
-pub use cooperative::Dispatchers;
+pub use execution::Dispatchers;
 #[cfg(limen_cooperative)]
-pub(crate) use cooperative::{
-    Context, Dispatcher, LeaveReceipt, LocalExecution, RuntimeError, cooperative_ready, current,
-    current_in_interrupt, start_runtime, stop_ready,
+pub(crate) use execution::{
+    Continuation, Dispatcher, LeaveReceipt, LocalExecution, DispatchError, cooperative_ready, current,
+    current_in_interrupt, start_dispatcher, stop_ready,
 };
 
 /// Hardware identity of a logical processor in its original scope.

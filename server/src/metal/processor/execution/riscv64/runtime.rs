@@ -14,23 +14,20 @@ use crate::metal::{
     },
     platform::handoff::terminal_for_trap,
     processor::{
-        description::riscv64::status::{SIE, SUPERVISOR_PREVIOUS, Status},
-        execution::cooperative::Context,
+        description::riscv64::status::{SUPERVISOR_PREVIOUS, Status},
+        execution::continuation::Continuation,
         executor::{local, riscv64::entry as machine},
-        treaty::{ProcessorId, entry::EntryControl},
+        treaty::entry::EntryControl,
     },
 };
 
 use super::{
-    super::{
-        cooperative::riscv64::Saved, profile::riscv64 as profile,
-        terminal::riscv64::trap as terminal,
-    },
-    Capture, Entry, InstallError, Interrupt,
+    continuation::{Frame, enter_frame},
+    profile, terminal::trap as terminal,
 };
+use crate::metal::processor::execution::runtime::{Capture, Entry, InstallError, Interrupt, Return};
 
 const STACK_BYTES: usize = 16 * 1024;
-const INTERRUPTS_PREVIOUS: usize = 1 << 5;
 const INTERRUPT: usize = 1 << (usize::BITS - 1);
 const SOFTWARE_CAUSE: usize = INTERRUPT | 1;
 const TIMER_CAUSE: usize = INTERRUPT | 5;
@@ -149,15 +146,10 @@ impl RuntimeTrap {
 }
 
 /// The original live supervisor frame, cause and local return position.
-pub(super) struct Native<'frame> {
+pub(in crate::metal::processor::execution) struct Native<'frame> {
     cause: Cause,
     frame: &'frame mut Frame,
     returning: &'frame mut Option<Return>,
-}
-
-struct Return {
-    dispatcher: &'static Context,
-    retain: Option<&'static Context>,
 }
 
 impl Interrupt<'_> {
@@ -172,8 +164,8 @@ impl Interrupt<'_> {
 pub(in crate::metal::processor) fn request_return(
     receipt: TimerReceipt<'_>,
     span: &Range<usize>,
-    dispatcher: &'static Context,
-    retain: Option<&'static Context>,
+    dispatcher: &'static Continuation,
+    retain: Option<&'static Continuation>,
 ) -> bool {
     let interrupt = receipt.into_interrupt();
     if interrupt.cause() != Cause::Timer
@@ -182,47 +174,8 @@ pub(in crate::metal::processor) fn request_return(
     {
         return false;
     }
-    *interrupt._native.returning = Some(Return { dispatcher, retain });
+    *interrupt._native.returning = Some(Return::new(dispatcher, retain));
     true
-}
-
-// Indexed by RISC-V register number. x0 has no saved value.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Frame {
-    registers: [usize; 32],
-    status: usize,
-    pc: usize,
-}
-
-const _: () = assert!(size_of::<Frame>().is_multiple_of(16));
-
-/// A full original native frame restricted to the processor which saved it.
-pub(in crate::metal::processor) struct Suspension {
-    processor: ProcessorId,
-    frame: Frame,
-}
-
-impl Suspension {
-    pub(in crate::metal::processor) fn valid_for(
-        &self,
-        processor: ProcessorId,
-        span: &Range<usize>,
-    ) -> bool {
-        let status = Status::from_bits(self.frame.status);
-        self.processor == processor
-            && span.contains(&self.frame.pc)
-            && status.previous_supervisor()
-            && profile::integer(status)
-    }
-
-    /// On the original processor with interrupts masked, the native switch
-    /// first saves the new dispatcher. SRET then makes the complete old
-    /// instruction context and its interrupt mask effective together.
-    pub(in crate::metal::processor) unsafe fn resume(&self, dispatcher: &Context) {
-        let incoming = Saved::initial(self.frame.registers[2], enter_frame);
-        unsafe { dispatcher.switch_to(&incoming, core::ptr::from_ref(&self.frame).cast()) };
-    }
 }
 
 extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
@@ -247,22 +200,8 @@ extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
     runtime
         .entry
         .handle(Capture::Interrupt(Interrupt::new(processor, native)));
-    if let Some(Return { dispatcher, retain }) = returning {
-        // The linear request established an actual suspended local dispatcher.
-        // The regular epilogue restores the trap stack before returning there.
-        if let Some(context) = retain {
-            // The current occupancy owns this Unit continuation. Its prior
-            // frame was consumed before entering this same processor.
-            unsafe {
-                context.retain(Suspension {
-                    processor,
-                    frame: *frame,
-                })
-            };
-        }
-        let continuation = unsafe { dispatcher.saved() };
-        frame.pc = continuation.return_address(&mut frame.registers);
-        frame.status &= !(SIE | INTERRUPTS_PREVIOUS);
+    if let Some(returning) = returning {
+        unsafe { returning.complete(processor, frame) };
     }
     true
 }
@@ -340,49 +279,3 @@ unsafe extern "C" fn vector() -> ! {
     );
 }
 
-/// Enter either an ordinary IRQ return or an exclusively owned saved frame.
-/// The caller has already restored the original IRQ stack relation.
-#[unsafe(naked)]
-extern "C" fn enter_frame(_frame: *const ()) -> ! {
-    naked_asm!(
-        "mv sp, a0",
-        "ld t0, {pc}(sp)",
-        "csrw sepc, t0",
-        "ld t0, {status}(sp)",
-        "csrw sstatus, t0",
-        "ld x1, 1*8(sp)",
-        "ld x3, 3*8(sp)",
-        "ld x4, 4*8(sp)",
-        "ld x6, 6*8(sp)",
-        "ld x7, 7*8(sp)",
-        "ld x8, 8*8(sp)",
-        "ld x9, 9*8(sp)",
-        "ld x10, 10*8(sp)",
-        "ld x11, 11*8(sp)",
-        "ld x12, 12*8(sp)",
-        "ld x13, 13*8(sp)",
-        "ld x14, 14*8(sp)",
-        "ld x15, 15*8(sp)",
-        "ld x16, 16*8(sp)",
-        "ld x17, 17*8(sp)",
-        "ld x18, 18*8(sp)",
-        "ld x19, 19*8(sp)",
-        "ld x20, 20*8(sp)",
-        "ld x21, 21*8(sp)",
-        "ld x22, 22*8(sp)",
-        "ld x23, 23*8(sp)",
-        "ld x24, 24*8(sp)",
-        "ld x25, 25*8(sp)",
-        "ld x26, 26*8(sp)",
-        "ld x27, 27*8(sp)",
-        "ld x28, 28*8(sp)",
-        "ld x29, 29*8(sp)",
-        "ld x30, 30*8(sp)",
-        "ld x31, 31*8(sp)",
-        "ld x5, 5*8(sp)",
-        "ld sp, 2*8(sp)",
-        "sret",
-        status = const offset_of!(Frame, status),
-        pc = const offset_of!(Frame, pc),
-    );
-}

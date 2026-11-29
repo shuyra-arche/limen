@@ -1,7 +1,7 @@
 use crate::metal::platform::boot::{admission, treaty::MajorMaterial};
 use crate::metal::platform::firmware::uefi::Loader;
 use crate::metal::processor::{
-    description::aarch64::status, execution::terminal::aarch64::vectors,
+    description::aarch64::status, execution::aarch64::terminal::vectors,
 };
 use core::arch::naked_asm;
 

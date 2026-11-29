@@ -11,24 +11,23 @@ use crate::metal::{
     interrupt::treaty::TimerReceipt,
     processor::{
         description::aarch64::status::{SavedStatus, StackSelect},
-        execution::cooperative::Context,
+        execution::continuation::Continuation,
         executor::{aarch64::entry as machine, local},
-        treaty::{ProcessorId, Stack, entry::EntryControl},
+        treaty::{Stack, entry::EntryControl},
     },
 };
 
 use super::{
-    super::{
-        cooperative::aarch64::Saved,
-        profile::aarch64 as profile,
-        terminal::{Terminal, aarch64 as terminal},
-    },
-    Capture, Entry, InstallError, Interrupt,
+    continuation::{Frame, enter_frame},
+    profile, terminal,
+};
+use crate::metal::processor::execution::{
+    runtime::{Capture, Entry, InstallError, Interrupt, Return},
+    terminal::Terminal,
 };
 
 const STACK_BYTES: usize = 16 * 1024;
 const IRQ_SLOT: usize = 5;
-const MASKED: usize = 0b1111 << 6;
 // When FEAT_NMI is absent, these SCTLR_EL1 fields are RES0.
 const NMI_CONTROLS: u64 = (1 << 61) | (1 << 62);
 
@@ -151,14 +150,9 @@ fn profile_ready() -> bool {
 }
 
 /// The live original EL1 frame.
-pub(super) struct Native<'frame> {
+pub(in crate::metal::processor::execution) struct Native<'frame> {
     frame: &'frame mut Frame,
     returning: &'frame mut Option<Return>,
-}
-
-struct Return {
-    dispatcher: &'static Context,
-    retain: Option<&'static Context>,
 }
 
 /// Request a single qualified native return, retaining the complete original
@@ -166,59 +160,15 @@ struct Return {
 pub(in crate::metal::processor) fn request_return(
     receipt: TimerReceipt<'_>,
     span: &Range<usize>,
-    dispatcher: &'static Context,
-    retain: Option<&'static Context>,
+    dispatcher: &'static Continuation,
+    retain: Option<&'static Continuation>,
 ) -> bool {
     let interrupt = receipt.into_interrupt();
     if !interrupt._native.frame.valid_for(span) || interrupt._native.returning.is_some() {
         return false;
     }
-    *interrupt._native.returning = Some(Return { dispatcher, retain });
+    *interrupt._native.returning = Some(Return::new(dispatcher, retain));
     true
-}
-
-#[repr(C, align(16))]
-#[derive(Clone, Copy)]
-struct Frame {
-    registers: [usize; 31],
-    stack: usize,
-    pc: usize,
-    state: usize,
-    fpcr: u64,
-    fpsr: u64,
-    simd: [u128; 32],
-}
-
-impl Frame {
-    fn valid_for(&self, span: &Range<usize>) -> bool {
-        SavedStatus::from_bits(self.state).el1h()
-            && self.stack.is_multiple_of(16)
-            && self.pc.is_multiple_of(4)
-            && span.contains(&self.pc)
-    }
-}
-
-/// The exact interrupted frame of one resident Unit on its original PE.
-pub(in crate::metal::processor) struct Suspension {
-    processor: ProcessorId,
-    frame: Frame,
-}
-
-impl Suspension {
-    pub(in crate::metal::processor) fn valid_for(
-        &self,
-        processor: ProcessorId,
-        span: &Range<usize>,
-    ) -> bool {
-        self.processor == processor && self.frame.valid_for(span)
-    }
-
-    /// The new covered dispatcher is saved before returning to the original
-    /// EL1h instruction. The pointer remains on its live dispatcher stack.
-    pub(in crate::metal::processor) unsafe fn resume(&self, dispatcher: &Context) {
-        let incoming = Saved::initial(self.frame.stack, enter_frame);
-        unsafe { dispatcher.switch_to(&incoming, core::ptr::from_ref(&self.frame).cast()) };
-    }
 }
 
 extern "C" fn dispatch(frame: &mut Frame) -> bool {
@@ -236,27 +186,8 @@ extern "C" fn dispatch(frame: &mut Frame) -> bool {
     runtime
         .entry
         .handle(Capture::Interrupt(Interrupt::new(processor, native)));
-    if let Some(Return { dispatcher, retain }) = returning {
-        if let Some(context) = retain {
-            unsafe {
-                context.retain(Suspension {
-                    processor,
-                    frame: *frame,
-                })
-            };
-        }
-        // The original cooperative switch saved this dispatcher's complete
-        // ABI state. The IRQ epilogue restores its ordinary SP_EL1 and the
-        // original permanent SP_EL0 relation before ERET.
-        let saved = unsafe { dispatcher.saved() };
-        frame.pc = saved.return_address(
-            &mut frame.registers,
-            &mut frame.simd,
-            &mut frame.stack,
-            &mut frame.fpcr,
-            &mut frame.fpsr,
-        );
-        frame.state |= MASKED;
+    if let Some(returning) = returning {
+        unsafe { returning.complete(processor, frame) };
     }
     true
 }
@@ -357,57 +288,3 @@ unsafe extern "C" fn capture() -> ! {
     );
 }
 
-/// Restore either the original IRQ frame or a retained asynchronous frame.
-/// Both paths enter with the permanent SP_EL0 relation restored and EL1h
-/// stack selection. Do not touch the frame's memory after restoring X0.
-#[unsafe(naked)]
-extern "C" fn enter_frame(_frame: *const ()) -> ! {
-    naked_asm!(
-        "ldp x1, x2, [x0, #{pc}]",
-        "msr ELR_EL1, x1",
-        "msr SPSR_EL1, x2",
-        "ldp x1, x2, [x0, #{fpcr}]",
-        "msr FPCR, x1",
-        "msr FPSR, x2",
-        "ldp q0, q1, [x0, #{simd} + 0]",
-        "ldp q2, q3, [x0, #{simd} + 32]",
-        "ldp q4, q5, [x0, #{simd} + 64]",
-        "ldp q6, q7, [x0, #{simd} + 96]",
-        "ldp q8, q9, [x0, #{simd} + 128]",
-        "ldp q10, q11, [x0, #{simd} + 160]",
-        "ldp q12, q13, [x0, #{simd} + 192]",
-        "ldp q14, q15, [x0, #{simd} + 224]",
-        "ldp q16, q17, [x0, #{simd} + 256]",
-        "ldp q18, q19, [x0, #{simd} + 288]",
-        "ldp q20, q21, [x0, #{simd} + 320]",
-        "ldp q22, q23, [x0, #{simd} + 352]",
-        "ldp q24, q25, [x0, #{simd} + 384]",
-        "ldp q26, q27, [x0, #{simd} + 416]",
-        "ldp q28, q29, [x0, #{simd} + 448]",
-        "ldp q30, q31, [x0, #{simd} + 480]",
-        "ldr x1, [x0, #{stack}]",
-        "mov sp, x1",
-        "ldp x2, x3, [x0, #16]",
-        "ldp x4, x5, [x0, #32]",
-        "ldp x6, x7, [x0, #48]",
-        "ldp x8, x9, [x0, #64]",
-        "ldp x10, x11, [x0, #80]",
-        "ldp x12, x13, [x0, #96]",
-        "ldp x14, x15, [x0, #112]",
-        "ldp x16, x17, [x0, #128]",
-        "ldp x18, x19, [x0, #144]",
-        "ldp x20, x21, [x0, #160]",
-        "ldp x22, x23, [x0, #176]",
-        "ldp x24, x25, [x0, #192]",
-        "ldp x26, x27, [x0, #208]",
-        "ldp x28, x29, [x0, #224]",
-        "ldr x30, [x0, #240]",
-        "ldr x1, [x0, #8]",
-        "ldr x0, [x0]",
-        "eret",
-        pc = const offset_of!(Frame, pc),
-        stack = const offset_of!(Frame, stack),
-        fpcr = const offset_of!(Frame, fpcr),
-        simd = const offset_of!(Frame, simd),
-    );
-}

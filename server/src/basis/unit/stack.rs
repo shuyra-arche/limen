@@ -2,7 +2,7 @@
 
 use core::{cell::UnsafeCell, mem::MaybeUninit, ptr};
 
-use crate::metal::processor::treaty::Context;
+use crate::metal::processor::treaty::Continuation;
 
 const STACK_BYTES: usize = 16 * 1024;
 pub(crate) const STACK_CAPACITY: usize = 2;
@@ -12,7 +12,7 @@ struct Stack(UnsafeCell<[MaybeUninit<u8>; STACK_BYTES]>);
 
 pub(super) struct Storage {
     stack: Stack,
-    context: Context,
+    context: Continuation,
 }
 
 // Only the Unit holding the stack lease can use these bytes. Its actual
@@ -23,7 +23,7 @@ impl Storage {
     const fn new() -> Self {
         Self {
             stack: Stack(UnsafeCell::new([MaybeUninit::uninit(); STACK_BYTES])),
-            context: Context::new(),
+            context: Continuation::new(),
         }
     }
 
@@ -36,7 +36,7 @@ impl Storage {
             .addr()
     }
 
-    pub(in crate::basis) fn context(&self) -> &Context {
+    pub(in crate::basis) fn context(&self) -> &Continuation {
         &self.context
     }
 }
@@ -69,7 +69,7 @@ pub(super) struct StackLease {
 }
 
 impl StackLease {
-    pub(super) fn context(&self) -> &'static Context {
+    pub(super) fn context(&self) -> &'static Continuation {
         self.storage.context()
     }
 }

@@ -2,7 +2,7 @@
 use crate::metal::platform::boot::{admission, treaty::MajorMaterial};
 use crate::metal::processor::{
     description::riscv64::status,
-    execution::terminal::{riscv64::trap, trap as diagnostic},
+    execution::{riscv64::terminal::trap, terminal::trap as diagnostic},
     executor::riscv64::entry::establish_supervisor,
 };
 use core::arch::naked_asm;

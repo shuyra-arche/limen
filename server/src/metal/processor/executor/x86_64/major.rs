@@ -1,6 +1,6 @@
 use crate::metal::platform::boot::{admission, treaty::MajorMaterial};
 use crate::metal::platform::firmware::uefi::Loader;
-use crate::metal::processor::execution::terminal::x86_64 as terminal;
+use crate::metal::processor::execution::x86_64::terminal as terminal;
 use core::arch::naked_asm;
 
 /// Transfer to the kernel stack and install diagnostic interrupt gates.
