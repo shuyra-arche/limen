@@ -34,7 +34,7 @@ impl<'a> RiscvCpus<'a> {
             return Err(Error::Unsupported);
         }
         let parent = node.parent()?.ok_or(Error::Missing)?;
-        let candidate = self.scope.candidate(parent)?.ok_or(Error::Format)?;
+        let candidate = self.scope.candidate(&parent)?.ok_or(Error::Format)?;
         let id = candidate.id;
         if self
             .cpu(id)?
@@ -85,10 +85,10 @@ impl<'a> RiscvCpus<'a> {
     /// before returning so duplicate or malformed siblings cannot be missed.
     pub fn cpu(&self, hart: u64) -> Result<Option<RiscvCpu<'_, 'a>>, Error> {
         let mut found = None;
-        self.scope.scan::<HART_LIMIT>(&self.tree, |entry| {
+        self.scope.scan::<HART_LIMIT>(&self.tree, |node, entry| {
             if entry.id == hart {
                 found = Some(RiscvCpu {
-                    node: entry.node,
+                    node: *node,
                     id: entry.id,
                     enabled: entry.enabled,
                 });

@@ -81,3 +81,38 @@ fn cpu_binding_rejects_the_same_invalid_geometry_and_siblings() {
         assert_eq!(riscv.cpu(0).err(), Some(error));
     }
 }
+
+#[test]
+fn cpu_binding_counts_only_direct_cpus_and_preserves_native_capacity() {
+    for count in [64, 65, 256, 257] {
+        let mut fixture = scope(1, 0);
+        for id in 0..count {
+            let name = format!("cpu@{id:x}");
+            cpu(&mut fixture, name.as_bytes(), &[id]);
+        }
+        fixture.node(b"cpu-map");
+        fixture.node(b"cpu@0");
+        fixture.end();
+        fixture.end();
+        fixture.end();
+        let bytes = fixture.finish();
+        let tree = DeviceTree::new(&bytes).unwrap();
+        match Aarch64Cpus::read(&tree) {
+            Ok(Some(scope)) => {
+                assert!(count <= 64);
+                assert_eq!(scope.candidates().count(), count as usize);
+            }
+            Err(Error::Capacity) => assert!(count > 64),
+            _ => panic!("unexpected Arm CPU description result"),
+        }
+        let riscv = RiscvCpus::new(tree).unwrap().unwrap();
+        match riscv.cpu(0) {
+            Ok(Some(cpu)) => {
+                assert!(count <= 256);
+                assert_eq!(cpu.id(), 0);
+            }
+            Err(Error::Capacity) => assert!(count > 256),
+            _ => panic!("unexpected RISC-V CPU description result"),
+        }
+    }
+}

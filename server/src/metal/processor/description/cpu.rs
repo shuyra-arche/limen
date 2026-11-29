@@ -8,9 +8,8 @@ pub(super) struct Scope<'a> {
     address_cells: usize,
 }
 
-/// One direct CPU child in the original scope, before ISA interpretation.
-pub(super) struct Candidate<'tree, 'a> {
-    pub(super) node: Node<'tree, 'a>,
+/// Scalar facts of one direct CPU child before ISA interpretation.
+pub(super) struct Candidate {
     pub(super) id: u64,
     pub(super) enabled: bool,
 }
@@ -34,10 +33,7 @@ impl<'a> Scope<'a> {
         tree.node(self.source)
     }
 
-    pub(super) fn candidate<'tree>(
-        &self,
-        node: Node<'tree, 'a>,
-    ) -> Result<Option<Candidate<'tree, 'a>>, Error> {
+    pub(super) fn candidate(&self, node: &Node<'_, 'a>) -> Result<Option<Candidate>, Error> {
         if node.parent_id() != Some(self.source) {
             return Ok(None);
         }
@@ -58,39 +54,37 @@ impl<'a> Scope<'a> {
             _ => unreachable!("validated CPU address cell count"),
         };
         Ok(Some(Candidate {
-            node,
             id,
             enabled: node.enabled()?,
         }))
     }
 
-    pub(super) fn entries<'tree>(
-        &'tree self,
-        tree: &'tree DeviceTree<'a>,
-    ) -> impl Iterator<Item = Result<Candidate<'tree, 'a>, Error>> + 'tree {
-        tree.nodes()
-            .filter_map(move |node| self.candidate(node).transpose())
-    }
-
     /// Validate every direct CPU sibling and its unique scalar identity.
     /// The ISA owner supplies its existing capacity and native constraints.
     pub(super) fn scan<'tree, const LIMIT: usize>(
-        &'tree self,
+        &self,
         tree: &'tree DeviceTree<'a>,
-        mut visit: impl FnMut(Candidate<'tree, 'a>) -> Result<(), Error>,
+        mut visit: impl FnMut(&Node<'tree, 'a>, Candidate) -> Result<(), Error>,
     ) -> Result<(), Error> {
         self.node(tree).ok_or(Error::Conflict)?;
         let mut ids = [0; LIMIT];
-        for (index, entry) in self.entries(tree).enumerate() {
-            let entry = entry?;
-            if index == LIMIT {
+        let mut count = 0;
+        // Keep one tree iterator and borrow its current node. In unoptimized
+        // boot images, moving Nodes and full Node values through stacked
+        // iterator adapters consumes the caller's finite machine stack.
+        for node in tree.nodes() {
+            let Some(entry) = self.candidate(&node)? else {
+                continue;
+            };
+            if count == LIMIT {
                 return Err(Error::Capacity);
             }
-            if ids[..index].contains(&entry.id) {
+            if ids[..count].contains(&entry.id) {
                 return Err(Error::Conflict);
             }
-            ids[index] = entry.id;
-            visit(entry)?;
+            ids[count] = entry.id;
+            count += 1;
+            visit(&node, entry)?;
         }
         Ok(())
     }
