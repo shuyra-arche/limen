@@ -125,9 +125,7 @@ impl Controller<'_> {
             context,
         };
         self.bindings[index] = Some(binding);
-        let dte = &mut self.storage.table.0.0[usize::from(context.requester)];
-        dte[1] = entry[1];
-        dte[0] = entry[0];
+        self.storage.table.0.publish(context.requester, entry);
         self.invalidate(number, Operation::Bind(index));
         Ok(binding)
     }

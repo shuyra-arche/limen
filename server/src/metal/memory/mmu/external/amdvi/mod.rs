@@ -6,6 +6,7 @@ mod description;
 pub mod directory;
 pub mod queue;
 mod registers;
+pub mod translation;
 
 use crate::metal::{
     memory::access::treaty::device::DeviceWindow,

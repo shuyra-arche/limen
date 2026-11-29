@@ -97,16 +97,13 @@ impl Controller<'_> {
     pub unsafe fn install_legacy(&mut self) -> Result<(), Error> {
         let physical = self.storage.root.1;
         if self.state == State::Idle {
-            let entry = &mut self.storage.root.0.0[usize::from(self.storage.bus)];
             let target = self
                 .format
                 .root_entry(self.storage.contexts.1)
                 .ok_or(Error::Root)?;
             self.root = Some(physical);
             self.state = State::LoadingRoot;
-            *entry = target;
-            self.visibility.publish(&*self.storage.contexts.0);
-            self.visibility.publish(&*self.storage.root.0);
+            self.storage.publish_root(target, &self.visibility);
             self.registers.write(ROOT, physical.get());
             self.registers.command(ROOT_POINTER);
         }

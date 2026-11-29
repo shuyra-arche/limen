@@ -76,21 +76,7 @@ impl<'a> Controller<'a> {
     ) -> Result<Self, Error> {
         let registers = unsafe { Registers::admit(window, unit.registers()) }?;
         let format = registers.description().format(unit.host_address_bits());
-        if format.page(storage.root.1).is_none()
-            || format.page(storage.contexts.1).is_none()
-            || storage.root.1 == storage.contexts.1
-        {
-            return Err(Error::Root);
-        }
-        if storage.bindings.is_empty() || storage.bindings.len() > storage.contexts.0.0.len() {
-            return Err(Error::Capacity);
-        }
-        if storage.bindings.iter().any(Option::is_some)
-            || storage.root.0.0.iter().any(|entry| *entry != [0; 2])
-            || storage.contexts.0.0.iter().any(|entry| *entry != [0; 2])
-        {
-            return Err(Error::Occupied);
-        }
+        storage.validate(format)?;
         registers.validate_faults()?;
         let mut unit = Self {
             registers,

@@ -140,7 +140,7 @@ impl Controller<'_> {
         {
             return Err(Error::Unsupported);
         }
-        if context.root == self.storage.root.1 || context.root == self.storage.contexts.1 {
+        if self.storage.contains_root(context.root) {
             return Err(Error::Root);
         }
         let entry = self
@@ -159,8 +159,7 @@ impl Controller<'_> {
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Capacity)?;
-        let index = usize::from(context.requester as u8);
-        if self.storage.contexts.0.0[index] != [0; 2] {
+        if !self.storage.context_vacant(context.requester) {
             return Err(Error::Occupied);
         }
         let binding = self
@@ -170,11 +169,8 @@ impl Controller<'_> {
         let command = binding.publication;
         self.storage.bindings[slot] = Some(binding);
         self.pending = Some((command, Operation::Bind(slot)));
-        let directory = &mut self.storage.contexts.0.0[index];
-        directory[1] = entry[1];
-        self.visibility.publish(directory);
-        directory[0] = entry[0];
-        self.visibility.publish(directory);
+        self.storage
+            .publish_context(context.requester, entry, &self.visibility);
         self.invalidate_contexts();
         Ok(command)
     }
@@ -207,17 +203,17 @@ impl Controller<'_> {
     pub unsafe fn begin_unbind(&mut self, expected: Binding) -> Result<CommandId, Error> {
         let slot = self.active_slot(expected)?;
         let command = expected.retirement();
-        let directory =
-            &mut self.storage.contexts.0.0[usize::from(expected.context.requester as u8)];
         let original = self
             .format
             .context_entry(expected.context.root, expected.context.domain);
         self.pending = Some((command, Operation::Unbind(slot)));
-        if Some(*directory) != original {
+        if !self.storage.withdraw_context(
+            expected.context.requester,
+            original,
+            &self.visibility,
+        ) {
             return Err(self.unconfirmed());
         }
-        *directory = [0; 2];
-        self.visibility.publish(directory);
         self.invalidate_contexts();
         Ok(command)
     }

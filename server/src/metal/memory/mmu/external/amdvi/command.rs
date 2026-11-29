@@ -2,7 +2,6 @@
 
 use super::{
     Controller, Error, State,
-    directory::DENY,
     registers::{CONTROL, ENABLE, RUNNING, STATUS, TAIL},
 };
 use core::sync::atomic::{Ordering, fence};
@@ -103,7 +102,7 @@ impl Controller<'_> {
                     .context
                     .requester;
                 if matches!(operation, Operation::Unbind(_)) {
-                    self.storage.table.0.0[usize::from(requester)] = DENY;
+                    self.storage.table.0.deny(requester);
                 }
                 Some(requester)
             }

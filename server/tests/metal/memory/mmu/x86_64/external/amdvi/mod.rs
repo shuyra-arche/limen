@@ -5,7 +5,7 @@ use super::{
         Admissions, Binding, Context, Scope, admit_binding, binding_slot, reserve_binding_numbers,
     },
     command::Progress,
-    directory::{DENY, Table},
+    directory::Table,
     queue::{Completion, Queue},
     registers::{FEATURES, RUNNING, STATUS},
 };
@@ -143,7 +143,7 @@ fn only_the_original_running_batch_can_release_the_binding() {
     let mut devices = Box::<Table>::new_uninit();
     unsafe { devices.as_mut_ptr().write_bytes(0, 1) };
     let mut devices = unsafe { devices.assume_init() };
-    devices.0.fill(DENY);
+    devices.reset_denied();
     let mut queue = Queue::EMPTY;
     let mut completion = Completion::zeroed();
     let mut slots = [None];
@@ -192,7 +192,7 @@ fn only_the_original_running_batch_can_release_the_binding() {
     };
     assert!(controller.pending_change(other).is_none());
     assert_eq!(controller.poll(), Err(Error::Occupied));
-    assert_eq!(controller.storage.table.0.0[0x30], DENY);
+    assert!(controller.storage.table.0.is_denied(0x30));
     unsafe { completion.write_volatile(original.number) };
     assert_eq!(controller.observe_change(ticket), BindingProgress::Pending);
     assert_eq!(controller.bindings[0], Some(original));
@@ -210,7 +210,7 @@ fn only_the_original_running_batch_can_release_the_binding() {
         BindingProgress::Unconfirmed(Error::Unconfirmed)
     );
     assert_eq!(controller.bindings[0], Some(original));
-    assert_eq!(controller.storage.table.0.0[0x30], DENY);
+    assert!(controller.storage.table.0.is_denied(0x30));
 }
 
 #[test]

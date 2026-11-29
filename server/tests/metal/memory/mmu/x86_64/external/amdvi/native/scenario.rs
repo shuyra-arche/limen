@@ -14,6 +14,7 @@ use kernel::metal::{
             binding::{Admissions, Binding, Context},
             directory::Table,
             queue::{Completion, Queue},
+            translation::Format,
         },
         treaty::{BindingControl, BindingProgress, BindingRejection},
     },
@@ -100,10 +101,11 @@ pub(super) fn check(unit: Ivhd<'_>) {
         assert_eq!(data.read_volatile(), !PATTERN);
     }
     let root = &raw mut PAGES;
+    let format = Format::new(1).unwrap();
     unsafe {
         root.cast::<u64>()
             .add((IOVA >> 12) as usize)
-            .write(pin(data).get() | (3 << 61) | 1);
+            .write(format.read_write_leaf(pin(data)).unwrap());
     }
     let context = Context {
         requester: REQUESTER,

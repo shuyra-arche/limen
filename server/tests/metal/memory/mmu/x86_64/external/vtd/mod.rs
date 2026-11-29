@@ -155,7 +155,7 @@ fn check_retirement(uncertain_at_start: bool) {
         BindingProgress::Unconfirmed(Error::Unconfirmed)
     );
     assert_eq!(controller.storage.bindings[0], Some(original));
-    assert_eq!(controller.storage.contexts.0.0[0x30], [0; 2]);
+    assert!(controller.storage.context_vacant(0x30));
 }
 
 #[test]
