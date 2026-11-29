@@ -23,7 +23,7 @@ use crate::metal::{
 
 use super::{
     super::{
-        cooperative::riscv64::{Saved, switch},
+        cooperative::riscv64::Saved,
         profile::riscv64 as profile,
         terminal::riscv64::trap as terminal,
     },
@@ -223,11 +223,7 @@ impl Suspension {
     pub(in crate::metal::processor) unsafe fn resume(&self, dispatcher: &Context) {
         let incoming = Saved::initial(self.frame.registers[2], enter_frame);
         unsafe {
-            switch(
-                dispatcher.saved.get(),
-                &incoming,
-                core::ptr::from_ref(&self.frame).cast(),
-            )
+            dispatcher.switch_to(&incoming, core::ptr::from_ref(&self.frame).cast())
         };
     }
 }
@@ -260,14 +256,14 @@ extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
         if let Some(context) = retain {
             // The current occupancy owns this Unit continuation. Its prior
             // frame was consumed before entering this same processor.
-            let suspended = unsafe { &mut *context.suspension.get() };
-            assert!(suspended.is_none());
-            *suspended = Some(Suspension {
-                processor,
-                frame: *frame,
-            });
+            unsafe {
+                context.retain(Suspension {
+                    processor,
+                    frame: *frame,
+                })
+            };
         }
-        let continuation = unsafe { &*dispatcher.saved.get() };
+        let continuation = unsafe { dispatcher.saved() };
         frame.pc = continuation.return_address(&mut frame.registers);
         frame.status &= !(SIE | INTERRUPTS_PREVIOUS);
     }

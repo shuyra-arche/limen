@@ -19,7 +19,7 @@ use crate::metal::{
 
 use super::{
     super::{
-        cooperative::aarch64::{Saved, switch},
+        cooperative::aarch64::Saved,
         profile::aarch64 as profile,
         terminal::{Terminal, aarch64 as terminal},
     },
@@ -218,11 +218,7 @@ impl Suspension {
     pub(in crate::metal::processor) unsafe fn resume(&self, dispatcher: &Context) {
         let incoming = Saved::initial(self.frame.stack, enter_frame);
         unsafe {
-            switch(
-                dispatcher.saved.get(),
-                &incoming,
-                core::ptr::from_ref(&self.frame).cast(),
-            )
+            dispatcher.switch_to(&incoming, core::ptr::from_ref(&self.frame).cast())
         };
     }
 }
@@ -244,17 +240,17 @@ extern "C" fn dispatch(frame: &mut Frame) -> bool {
         .handle(Capture::Interrupt(Interrupt::new(processor, native)));
     if let Some(Return { dispatcher, retain }) = returning {
         if let Some(context) = retain {
-            let suspension = unsafe { &mut *context.suspension.get() };
-            assert!(suspension.is_none());
-            *suspension = Some(Suspension {
-                processor,
-                frame: *frame,
-            });
+            unsafe {
+                context.retain(Suspension {
+                    processor,
+                    frame: *frame,
+                })
+            };
         }
         // The original cooperative switch saved this dispatcher's complete
         // ABI state. The IRQ epilogue restores its ordinary SP_EL1 and the
         // original permanent SP_EL0 relation before ERET.
-        let saved = unsafe { &*dispatcher.saved.get() };
+        let saved = unsafe { dispatcher.saved() };
         frame.pc = saved.return_address(
             &mut frame.registers,
             &mut frame.simd,

@@ -1,0 +1,307 @@
+//! Resident dispatcher admission, occupancy and local departure state.
+
+use core::{
+    cell::Cell,
+    marker::PhantomData,
+    ops::Range,
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
+};
+
+use crate::metal::{
+    interrupt::treaty::TimerReceipt,
+    processor::{
+        execution::runtime::request_return,
+        executor::local::{self, stack::Stack},
+        treaty::{RuntimeError, can_switch},
+    },
+};
+
+use super::{Context, cooperative_ready, native};
+
+#[derive(Clone, Copy)]
+pub(crate) struct LeaveReceipt<Occupancy> {
+    occupancy: Occupancy,
+    departure: Departure,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Departure {
+    Cooperative,
+    Discarded,
+    Suspended,
+    Unused,
+}
+
+#[derive(Clone, Copy)]
+enum State<Occupancy> {
+    Idle,
+    Running(Occupancy),
+    Stopped(LeaveReceipt<Occupancy>),
+}
+
+const DISPATCH_BYTES: usize = 32 * 1024;
+
+#[derive(Clone, Copy)]
+enum Stop {
+    Closed,
+    Allowed {
+        start: usize,
+        end: usize,
+        retain: Option<&'static Context>,
+    },
+    Returning(Departure),
+}
+
+pub(crate) struct Dispatcher<Occupancy> {
+    reserved: AtomicBool,
+    stack: Stack<DISPATCH_BYTES>,
+    dispatcher: Context,
+    state: Cell<State<Occupancy>>,
+    stop: Cell<Stop>,
+}
+
+// Only the LocalExecution for the matching Executor accesses the
+// dispatcher and state. A suspended Unit never uses its old LocalExecution again.
+unsafe impl<Occupancy: Send> Sync for Dispatcher<Occupancy> {}
+
+pub(crate) struct LocalExecution<'a, Occupancy> {
+    record: &'a Dispatcher<Occupancy>,
+    local: PhantomData<*mut ()>,
+}
+
+impl<Occupancy> Dispatcher<Occupancy> {
+    pub(in crate::metal::processor) const fn new() -> Self {
+        Self {
+            reserved: AtomicBool::new(false),
+            stack: Stack::new(),
+            dispatcher: Context::new(),
+            state: Cell::new(State::Idle),
+            stop: Cell::new(Stop::Closed),
+        }
+    }
+
+    /// The caller has established that this record belongs to the current Executor.
+    pub(in crate::metal::processor) unsafe fn local(&self) -> LocalExecution<'_, Occupancy> {
+        LocalExecution {
+            record: self,
+            local: PhantomData,
+        }
+    }
+}
+
+/// Bind one permanent machine record and transfer to its own stack.
+///
+/// The caller has verified ordinary entry and excluded local interruption.
+/// The entry and argument must remain resident across the stack switch.
+pub(crate) unsafe fn start_runtime<Occupancy: 'static>(
+    records: &'static [Dispatcher<Occupancy>],
+    entry: extern "C" fn(*const ()) -> !,
+    argument: *const (),
+) -> Result<!, RuntimeError> {
+    if local::cooperative_bound() {
+        return Err(RuntimeError::Bound);
+    }
+    let slot = records
+        .iter()
+        .position(|record| {
+            record
+                .reserved
+                .compare_exchange(false, true, Relaxed, Relaxed)
+                .is_ok()
+        })
+        .ok_or(RuntimeError::Capacity)?;
+    unsafe { local::bind_cooperative(records.as_ptr().addr(), slot) };
+    unsafe { native::start_stack(records[slot].stack.top(), entry, argument) }
+}
+
+impl<Occupancy> LeaveReceipt<Occupancy> {
+    pub(crate) fn occupancy(self) -> Occupancy {
+        self.occupancy
+    }
+
+    pub(crate) fn discarded(self) -> bool {
+        self.departure == Departure::Discarded
+    }
+
+    pub(crate) fn suspended(self) -> bool {
+        self.departure == Departure::Suspended
+    }
+
+    pub(crate) fn unused(self) -> bool {
+        self.departure == Departure::Unused
+    }
+}
+
+impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
+    pub(crate) fn on_dispatcher_stack(&self) -> bool {
+        let top = self.record.stack.top();
+        (top - DISPATCH_BYTES..top).contains(&local::stack_pointer())
+    }
+
+    pub(crate) fn running(&self) -> Option<Occupancy> {
+        match self.record.state.get() {
+            State::Running(occupancy) => Some(occupancy),
+            _ => None,
+        }
+    }
+
+    /// The caller holds the exact execution occupancy. Its live kernel stack
+    /// and continuation must persist until the caller settles the receipt.
+    pub(crate) unsafe fn enter(
+        &self,
+        occupancy: Occupancy,
+        context: &Context,
+        argument: *const (),
+    ) {
+        // A suspended IRQ frame requires a newly covered entry. A normal
+        // cooperative dispatch may only consume its own ABI continuation.
+        assert!(!unsafe { context.suspended() });
+        self.transfer(occupancy, |dispatcher| unsafe {
+            dispatcher.switch(context, argument)
+        });
+    }
+
+    fn transfer(&self, occupancy: Occupancy, enter: impl FnOnce(&Context)) {
+        assert!(matches!(self.record.state.get(), State::Idle));
+        assert!(can_switch());
+        self.record.state.set(State::Running(occupancy));
+        enter(&self.record.dispatcher);
+        // The dispatcher is executing on its original stack again. Only now
+        // does it publish a Leave receipt for the original occupancy.
+        self.record.state.set(State::Stopped(LeaveReceipt {
+            occupancy,
+            departure: match self.record.stop.replace(Stop::Closed) {
+                Stop::Returning(departure) => departure,
+                _ => Departure::Cooperative,
+            },
+        }));
+    }
+
+    /// Requires invocation on the stack of this exact running occupancy.
+    pub(crate) unsafe fn leave(&self, occupancy: Occupancy, context: &Context) {
+        assert!(self.running() == Some(occupancy));
+        assert!(can_switch());
+        unsafe { context.switch(&self.record.dispatcher, core::ptr::null()) };
+    }
+
+    pub(crate) fn stopped(&self) -> Option<LeaveReceipt<Occupancy>> {
+        match self.record.state.get() {
+            State::Stopped(receipt) => Some(receipt),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn settle(&self, receipt: LeaveReceipt<Occupancy>) {
+        let stopped = self.stopped().expect("pending Leave receipt");
+        assert!(stopped.occupancy() == receipt.occupancy());
+        assert_eq!(stopped.departure, receipt.departure);
+        self.record.state.set(State::Idle);
+    }
+}
+
+impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
+    /// Close the one unused native start opportunity from the dispatcher.
+    ///
+    /// # Safety
+    /// The ordinary caller owns the exact original Room reservation and has
+    /// excluded every future start under it. It has never transferred to
+    /// the Unit or started charging this occupancy.
+    pub(crate) unsafe fn cancel_unstarted(&self, occupancy: Occupancy) {
+        assert!(self.on_dispatcher_stack() && cooperative_ready() && can_switch());
+        assert!(matches!(self.record.state.get(), State::Idle));
+        assert!(matches!(self.record.stop.get(), Stop::Closed));
+        self.record.state.set(State::Stopped(LeaveReceipt {
+            occupancy,
+            departure: Departure::Unused,
+        }));
+    }
+}
+
+impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
+    /// Check the native return relationship before the Room commits occupancy.
+    /// Actual coverage belongs to the trusted dispatcher, not this check.
+    ///
+    /// # Safety
+    /// The caller owns the inactive context and the current local dispatcher.
+    pub(crate) unsafe fn permits_recovery(&self, context: &Context, span: &Range<usize>) -> bool {
+        if span.is_empty()
+            || !matches!(self.record.state.get(), State::Idle)
+            || !matches!(self.record.stop.get(), Stop::Closed)
+        {
+            return false;
+        }
+        let Some(executor) = local::ordinary_local() else {
+            return false;
+        };
+        if executor.runtime().is_none() || !cooperative_ready() {
+            return false;
+        }
+        unsafe { context.permits_recovery(executor.identity(), span) }
+    }
+
+    /// Enter this fixed-processor Unit with an admitted recoverable IRQ span.
+    ///
+    /// The caller owns the exact occupancy and Unit continuation and has
+    /// confirmed stop coverage on the current processor before calling.
+    /// All saved resources stay valid while the continuation is suspended.
+    /// Every dynamic use of the span must be valid to suspend. The span
+    /// and its stack remain resident until final departure is settled.
+    pub(crate) unsafe fn enter_recoverable(
+        &self,
+        occupancy: Occupancy,
+        context: &'static Context,
+        argument: *const (),
+        span: Range<usize>,
+    ) {
+        assert!(can_switch() && unsafe { self.permits_recovery(context, &span) });
+        let suspended = unsafe { context.take_suspension() };
+        self.record.stop.set(Stop::Allowed {
+            start: span.start,
+            end: span.end,
+            retain: Some(context),
+        });
+        self.transfer(occupancy, |dispatcher| unsafe {
+            match suspended {
+                Some(saved) => saved.resume(dispatcher),
+                None => dispatcher.switch(context, argument),
+            }
+        });
+    }
+}
+
+impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
+    pub(crate) fn allow_stop_in(&self, span: Range<usize>) -> bool {
+        if span.is_empty()
+            || !matches!(self.record.stop.get(), Stop::Closed)
+            || local::ordinary_local()
+                .and_then(|executor| executor.runtime())
+                .is_none()
+        {
+            return false;
+        }
+        self.record.stop.set(Stop::Allowed {
+            start: span.start,
+            end: span.end,
+            retain: None,
+        });
+        true
+    }
+
+    pub(crate) fn request_stop(&self, occupancy: Occupancy, receipt: TimerReceipt<'_>) -> bool {
+        let Stop::Allowed { start, end, retain } = self.record.stop.get() else {
+            return false;
+        };
+        if self.running() != Some(occupancy)
+            || !request_return(receipt, &(start..end), &self.record.dispatcher, retain)
+        {
+            return false;
+        }
+        let departure = if retain.is_some() {
+            Departure::Suspended
+        } else {
+            Departure::Discarded
+        };
+        self.record.stop.set(Stop::Returning(departure));
+        true
+    }
+}

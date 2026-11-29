@@ -27,7 +27,7 @@ use crate::metal::{
 
 use super::{
     super::{
-        cooperative::x86_64::{Saved, switch},
+        cooperative::x86_64::Saved,
         profile::x86_64::Observation,
         terminal::{Terminal, x86_64 as terminal},
     },
@@ -279,11 +279,7 @@ impl Suspension {
     pub(in crate::metal::processor) unsafe fn resume(&self, dispatcher: &Context) {
         let incoming = Saved::frame_entry(self.frame.rsp, enter_frame);
         unsafe {
-            switch(
-                dispatcher.saved.get(),
-                &incoming,
-                core::ptr::from_ref(&self.frame).cast(),
-            )
+            dispatcher.switch_to(&incoming, core::ptr::from_ref(&self.frame).cast())
         };
     }
 }
@@ -310,14 +306,14 @@ extern "sysv64" fn dispatch(frame: &mut Frame) {
         .handle(Capture::Interrupt(Interrupt::new(processor, native)));
     if let Some(Return { dispatcher, retain }) = returning {
         if let Some(context) = retain {
-            let suspension = unsafe { &mut *context.suspension.get() };
-            assert!(suspension.is_none());
-            *suspension = Some(Suspension {
-                processor,
-                frame: *frame,
-            });
+            unsafe {
+                context.retain(Suspension {
+                    processor,
+                    frame: *frame,
+                })
+            };
         }
-        let saved = unsafe { &*dispatcher.saved.get() };
+        let saved = unsafe { dispatcher.saved() };
         frame.rip = saved.return_address(&mut frame.registers, &mut frame.floating, &mut frame.rsp);
         frame.flags &= !DISPATCHER_FLAGS;
     }
