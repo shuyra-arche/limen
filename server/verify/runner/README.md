@@ -70,11 +70,10 @@ Cargo's benchmark invocation selects `verify bench --evidence-root <fresh-root>
 benchmark invocation, not a usable timing result. The raw serial transcript
 and the native execution receipt remain available for investigation.
 
-The independent Bench workflow selects `kernel-bench` on all three
-architectures and additionally `shared-guest` with the measurement feature
-on riscv64. AArch64 and x86_64 shared measurements remain unqualified.
-Cargo's selected `--tests` and/or `--benches --no-run --message-format=json`
-discover only those actual harness executables. `verify bench-set` requires a
+The independent Bench workflow selects `kernel-bench` and `shared-guest`
+with the measurement feature on all three architectures. Cargo's
+`--tests --benches --no-run --message-format=json` discovers only those
+actual harness executables. `verify bench-set` requires a
 complete successful artifact stream containing only measurement-purpose images; malformed declarations,
 Test-purpose images and empty selections fail. The exact selected set is
 recorded in `selection.json`, and individual failures do not stop other images.

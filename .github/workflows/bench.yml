@@ -94,13 +94,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          selection=(-p kernel-bench --benches)
-          if [[ "$LIMEN_TEST_ARCH" == riscv64 ]]; then
-            selection+=(-p shared-guest --features shared-guest/bench --tests)
-          fi
           cargo -Z panic-abort-tests bench --locked --no-run --message-format=json \
             --manifest-path server/verify/Cargo.toml \
-            --target "$LIMEN_TEST_TARGET" "${selection[@]}" \
+            -p kernel-bench -p shared-guest --features shared-guest/bench \
+            --target "$LIMEN_TEST_TARGET" --tests --benches \
             > .integration/stages/artifacts.jsonl
 
       - name: Run selected benchmark images

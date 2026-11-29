@@ -5,13 +5,17 @@
 #![test_runner(harness)]
 #![reexport_test_harness_main = "collected"]
 
-#[path = "../metal/machine.rs"]
+#[path = "../metal/machine/local.rs"]
+mod local;
+#[path = "../metal/machine/mod.rs"]
 mod machine;
 
 #[path = "../metal/chrono/clock.rs"]
 mod clock;
 
 guest::entry! {
-    platform: machine::LOCAL,
-    bench: clock::check,
+    platform: local::PLATFORM,
+    bench: |boot| machine::observe::<{ local::PLATFORM.processors as usize }>(&boot, |clock, _| {
+        clock::measure(clock)
+    }),
 }

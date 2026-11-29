@@ -1,19 +1,12 @@
 use core::hint::black_box;
-use guest::{Boot, bench};
+use guest::bench;
 use kernel::metal::chrono::treaty::Clock;
 
 const WARMUP: usize = 1024;
 const ITERATIONS: usize = 16_384;
 const SAMPLES: usize = 9;
 
-pub fn check(boot: Boot<'_>) {
-    crate::machine::local(&boot, |clock| {
-        assert_eq!(clock.processor(), boot.processor());
-        measure(clock);
-    });
-}
-
-fn measure(clock: &Clock) {
+pub fn measure(clock: &Clock) {
     for _ in 0..WARMUP {
         let _ = black_box(clock.sample().unwrap());
     }

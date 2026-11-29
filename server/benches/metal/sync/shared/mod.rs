@@ -1,37 +1,22 @@
 use core::{
     hint::spin_loop,
     sync::atomic::{
-        AtomicUsize,
+        AtomicBool, AtomicUsize,
         Ordering::{Acquire, Relaxed, Release},
     },
 };
 use guest::{Boot, bench};
-use kernel::metal::{
-    chrono::{
-        riscv64::{counter::Counter, description::RiscvTimebase},
-        treaty::Clock,
-    },
-    processor::treaty::{LocalStorage, Minor, Stack, Startup},
-    sync::treaty::Supply,
-};
+use kernel::metal::chrono::treaty::Clock;
 
 mod alternating;
 mod contention;
+mod startup;
 
-const PEERS: usize = 3;
-const PROCESSORS: usize = PEERS + 1;
+const PROCESSORS: usize = crate::PLATFORM.processors as usize;
+const PEERS: usize = PROCESSORS - 1;
 const WARMUP: usize = 512;
 const ITERATIONS: usize = 4096;
 const SAMPLES: usize = 9;
-
-static STACKS: [Stack<{ 32 * 1024 }>; PEERS] = [const { Stack::new() }; PEERS];
-static LOCALS: [LocalStorage<5>; PEERS] = [const { LocalStorage::new(Supply::new()) }; PEERS];
-static MINORS: [Minor; PEERS] = [
-    Minor::new(&STACKS[0], &LOCALS[0]),
-    Minor::new(&STACKS[1], &LOCALS[1]),
-    Minor::new(&STACKS[2], &LOCALS[2]),
-];
-static JOINED: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -85,6 +70,7 @@ impl Mode {
 }
 
 struct Batch {
+    closing: AtomicBool,
     epoch: AtomicUsize,
     gate: AtomicUsize,
     mode: AtomicUsize,
@@ -94,6 +80,7 @@ struct Batch {
 }
 
 static BATCH: Batch = Batch {
+    closing: AtomicBool::new(false),
     epoch: AtomicUsize::new(0),
     gate: AtomicUsize::new(0),
     mode: AtomicUsize::new(0),
@@ -114,6 +101,14 @@ impl Batch {
         loop {
             let epoch = previous + 1;
             wait(&self.epoch, epoch);
+            if self.closing.load(Relaxed) {
+                // Retire the workload before reporting: no batch state,
+                // lock acquisition or protected value is used again.
+                self.done[slot - 1].store(epoch, Release);
+                loop {
+                    spin_loop();
+                }
+            }
             let mode = MODES[self.mode.load(Relaxed)];
             let iterations = self.iterations.load(Relaxed);
             if slot >= mode.participants() {
@@ -159,45 +154,19 @@ impl Batch {
         mode.verify(iterations);
         elapsed
     }
+
+    fn finish(&self) {
+        let epoch = self.epoch.load(Relaxed) + 1;
+        self.closing.store(true, Relaxed);
+        self.epoch.store(epoch, Release);
+        for done in &self.done {
+            wait(done, epoch);
+        }
+    }
 }
 
-fn minor(processor: usize, slot: usize) -> ! {
-    assert!((1..PROCESSORS).contains(&slot));
-    assert!(processor < PROCESSORS);
-    assert!(MINORS[slot - 1].ready());
-    let bit = 1 << processor;
-    assert_eq!(JOINED.fetch_or(bit, Release) & bit, 0);
-    BATCH.minor(slot)
-}
-
-pub fn check(boot: Boot<'_>) {
-    let major = boot.processor();
-    assert!(major < PROCESSORS);
-    for processor in 0..PROCESSORS {
-        assert!(
-            boot.riscv_cpus()
-                .cpu(processor as u64)
-                .unwrap()
-                .enabled()
-        );
-    }
-    assert!(boot.riscv_cpus().cpu(PROCESSORS as u64).is_none());
-    let tree = boot.device_tree_description().unwrap();
-    let timebase = RiscvTimebase::describe(&tree).unwrap().unwrap();
-    let counter = unsafe { Counter::admit(timebase, major as u64) }.unwrap();
-    let clock = counter.clock();
-
-    JOINED.store(1 << major, Release);
-    let hsm = boot
-        .sbi_services()
-        .hart_state_management()
-        .unwrap()
-        .unwrap();
-    let mut startup = Startup::Sbi(hsm);
-    for (index, processor) in (0..PROCESSORS).filter(|&processor| processor != major).enumerate() {
-        unsafe { MINORS[index].start(processor, minor, index + 1, &mut startup) }.unwrap();
-    }
-    wait(&JOINED, (1 << PROCESSORS) - 1);
+pub fn check(boot: &Boot<'_>, clock: &Clock, processors: [usize; PROCESSORS]) {
+    startup::launch(boot, processors);
 
     let mut samples = [[0_u64; SAMPLES]; MODES.len()];
     for (index, elapsed) in samples.iter_mut().enumerate() {
@@ -217,5 +186,6 @@ pub fn check(boot: Boot<'_>) {
             elapsed_ns: &samples[index],
         }
     });
+    BATCH.finish();
     bench::report(clock, &series);
 }

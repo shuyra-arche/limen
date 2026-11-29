@@ -1,4 +1,4 @@
-use guest::{Boot, bench};
+use guest::bench;
 use kernel::metal::{
     chrono::treaty::Clock,
     sync::treaty::{LeafLock, TurnLock},
@@ -21,14 +21,7 @@ fn measure(clock: &Clock, mut increment: impl FnMut()) -> [u64; SAMPLES] {
     })
 }
 
-pub fn check(boot: Boot<'_>) {
-    crate::machine::local(&boot, |clock| {
-        assert_eq!(clock.processor(), boot.processor());
-        run(clock);
-    });
-}
-
-fn run(clock: &Clock) {
+pub fn run(clock: &Clock) {
     let leaf = LeafLock::new(0_usize);
     let turn = TurnLock::new(0_usize);
     let leaf_elapsed = measure(clock, || leaf.acquire(|value| *value += 1).unwrap());

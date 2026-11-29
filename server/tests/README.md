@@ -279,7 +279,12 @@ form, with ordinary module declarations at crate scope. Sync uses:
 
 ```rust
 guest::entry! {
-    platform: platform::Platform::native(4),
+    platform: PLATFORM,
+    prepare: || {
+        #[cfg(all(feature = "bench", target_arch = "x86_64"))]
+        uefi_fixture::q35::prepare_minor()?;
+        Ok(())
+    },
 
     test: {
         collected;
@@ -287,17 +292,21 @@ guest::entry! {
         mod contracts;
     },
 
-    #[cfg(target_arch = "riscv64")]
     bench: {
-        measurement::check;
+        |boot| machine::observe::<{ PLATFORM.processors as usize }>(&boot, |clock, processors| {
+            measurement::check(&boot, clock, processors)
+        });
+        #[path = "../../../benches/metal/machine/mod.rs"]
+        mod machine;
         #[path = "../../../benches/metal/sync/shared/mod.rs"]
         mod measurement;
     },
 }
 ```
 
-On other architectures the same entry continues to declare and compile
-its Test behavior. The direct Kernel dependency publishes the image format,
+The shared entry selects the Test or Bench behavior on all three ISAs.
+Its one four-processor platform declaration also supplies the expected
+measurement topology. The direct Kernel dependency publishes the image format,
 handoff and, for the fixed ELF layout, its linker script. The final guest
 build script selects the real linking contract from that metadata and rejects
 missing or unsupported combinations. PE/COFF uses the native UEFI linker.
@@ -306,7 +315,8 @@ process settlement and completion contract. They execute in separate boots.
 No separate benchmark workspace or lockfile is required.
 The dedicated Bench package lives under `server/benches/` and declares
 its two independent image entries in `entry/`. Both use the same one-processor
-machine declaration and live qualification in `metal/machine.rs`. The
+machine declaration in `metal/machine/local.rs` and common live qualification
+in `metal/machine/mod.rs`. The
 admitted sources are the RISC-V timebase, the AArch64 architected virtual
 counter checked against CNTFRQ_EL0, and q35's original ACPI-described HPET
 with retained UC access and actual enable/readback. The HPET measures
@@ -322,9 +332,14 @@ machine topologies:
 | `shared-guest:sync` | 2 of 4 | `atomic-alternating`, `leaf-alternating`, `turn-alternating` |
 
 The local workload increments a protected word on a one-processor machine.
-The shared workload starts three actual minor processors, then measures batches
-of equal work on all four processors. Every batch must retire all participating
-operations and match the exact aggregate count. The alternating workload
+The shared workload qualifies four enabled processor identities from the
+retained description and starts three actual minors using SBI, PSCI or xAPIC.
+Each launch waits for its original minor's entered-and-ready receipt before
+the next launch; in particular the x86 SIPI page is not rewritten early.
+Workload slots are independent of hardware identities. Every batch retires
+all participating operations and matches the exact aggregate count. After
+the final batch, each minor acknowledges workload retirement and parks
+until whole-machine termination; no physical CPU-off claim is made. The alternating workload
 passes an explicit atomic baton between two processors; the other two processors
 remain inactive in the fixture. These durations include the baton and
 synchronization costs, not an isolated measurement of MCS queue handoff.
@@ -343,7 +358,7 @@ Use a fresh evidence root. Replace `--bench clock` with `--bench sync-local`
 or `--benches` to select dedicated measurement targets.
 
 The shared four-processor Sync entry retains its ordinary Test contract. To
-select its measurement callback on riscv64, use:
+select its measurement callback on any supported architecture, use:
 
 ```sh
 cargo -Z panic-abort-tests --config "$config" bench --locked \
@@ -354,9 +369,8 @@ cargo -Z panic-abort-tests --config "$config" bench --locked \
 The feature is necessary because Cargo's custom harness does not supply
 a separate compile-time benchmark configuration. Selecting a Test image
 through the bench runner, or the reverse, is a purpose mismatch.
-On riscv64 Cargo selects the dedicated Bench package and the shared image
-package's measurement callback. On aarch64 and x86_64 select only
-`-p kernel-bench --benches` until their shared startup workload qualifies.
+On all three architectures Cargo selects the dedicated Bench package and
+the shared image package's measurement callback.
 The runner validates their compiled purpose:
 
 ```sh
@@ -400,8 +414,7 @@ QEMU data are emulator observations, not physical hardware results; no
 performance threshold is a correctness criterion. The independent Bench
 workflow builds both kinds of Cargo targets and executes the discovered
 benchmark-purpose images with Cargo's optimized bench profile on riscv64,
-aarch64 and x86_64. The latter two initially select the two local workloads,
-not the unqualified shared measurement.
+aarch64 and x86_64, selecting the same three measurement images.
 It has separate triggers, concurrency, job results and evidence artifacts.
 It runs automatically on pull requests changing benchmark code, shared
 image entries, or shared build and execution facilities. Ordinary Test-only
@@ -412,9 +425,10 @@ Target CI runs correctness tests only. Both workflows
 share the pinned QEMU and Rust preparation scripts in `../verify/runner/ci/`, but
 neither workflow depends on the other's verdict. Check still validates
 shared infrastructure, including Host tests of measurement parsing.
-The shared AArch64 and x86_64 measurements still require actual multi-processor
-startup qualification. A failed counter or topology admission is a failed
+A failed counter, topology or minor-start admission is a failed
 measurement invocation, not a skipped workload or fabricated sample.
+x86 startup retains the existing fixture's firmware-calibrated APIC delay;
+the measurement itself uses the admitted HPET, not that calibration.
 
 ### Descriptive comparison
 
