@@ -21,9 +21,9 @@ for path in "${changed[@]}"; do
             host=true; riscv64=true ;;
         server/tests/metal/sync/contracts.*|server/tests/entry/boot/contracts.*)
             riscv64=true ;;
-        server/verify/runner/*|server/verify/Cargo.toml|server/verify/Cargo.lock|server/verify/qemu.version|server/tests/entry/boot/fault/*|server/tests/target/support/platform.rs)
+        server/verify/runner/*|server/verify/Cargo.toml|server/verify/Cargo.lock|server/verify/qemu.version|server/tests/entry/boot/fault/*|server/verify/guest/platform.rs)
             runner=true ;;
-        server/tests/target/*|server/benches/*)
+        server/tests/target/*|server/verify/guest/*|server/verify/build/*|server/verify/image/*|server/benches/*)
             ;;
         server/tests/*)
             host=true ;;

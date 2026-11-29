@@ -3,7 +3,7 @@ use crate::{Result, require};
 use object::{Architecture, BinaryFormat, Object, ObjectKind, ObjectSection};
 use std::{fs, path::Path};
 
-#[path = "../../tests/target/support/platform.rs"]
+#[path = "../guest/platform.rs"]
 mod declaration;
 pub use declaration::{
     Board, Declaration, Device, DmaMask, Firmware, Interrupt, Iommu, Platform, Purpose, Serial,

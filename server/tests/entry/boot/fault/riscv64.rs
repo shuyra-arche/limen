@@ -19,13 +19,14 @@ fn receipt(path: &Path) -> Value {
 
 fn linked_guest(root: &Path, evidence: &Path) -> PathBuf {
     let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    command.env("CARGO_TARGET_DIR", root.join("server/verify/target/observed"));
     command.current_dir(root).args([
         "-Z",
         "panic-abort-tests",
         "test",
         "--locked",
         "--manifest-path",
-        "server/tests/target/Cargo.toml",
+        "server/verify/Cargo.toml",
         "-p",
         "kernel-guest",
         "--test",

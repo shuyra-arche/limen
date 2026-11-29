@@ -35,6 +35,10 @@ fn unrelated_workloads_do_not_change_local_identity() {
     }
     let info = format!("image.d: {entry} {owner}\n");
     let first = Workload::collect(&root, &root, &info).unwrap();
+    let verify = root.join("server/verify");
+    fs::create_dir_all(&verify).unwrap();
+    let relative = "image.d: ../tests/target/tests/sync/main.rs ../benches/metal/chrono/clock.rs\n";
+    assert_eq!(first, Workload::collect(&root, &root, relative).unwrap());
     fs::write(root.join(unrelated), "new sync workload").unwrap();
     assert_eq!(first, Workload::collect(&root, &root, &info).unwrap());
     fs::write(root.join(owner), "new clock workload").unwrap();

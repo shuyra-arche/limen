@@ -89,33 +89,27 @@ jobs:
       - name: Check workspace formatting
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo fmt --all -- --check
-      - name: Check runner formatting
+      - name: Check verification workspace formatting
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: cargo fmt --manifest-path server/verify/Cargo.toml --all -- --check
-      - name: Check target formatting
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: cargo fmt --manifest-path server/tests/target/Cargo.toml --all -- --check
       - name: Check execution package coverage
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: |
           # A new test is discovered inside an existing execution package.
           # A new package is an explicit change to the compilation boundary.
           cargo metadata --locked --no-deps --format-version 1 \
-            --manifest-path server/tests/target/Cargo.toml |
-            jq -e '
-              [.packages[] | select(any(.targets[]; .kind == ["test"])) | .name]
-              | sort == ["aarch64-guest", "kernel-guest", "module-guest", "riscv64-guest", "x86_64-guest"]'
-          cargo metadata --locked --no-deps --format-version 1 \
             --manifest-path server/verify/Cargo.toml |
             jq -e '
-              [.packages[] | select(any(.targets[]; .kind == ["test"])) | .name]
-              | sort == ["kernel-verification", "machine-observer"]'
+              ([.packages[] | select(any(.targets[]; .kind == ["test"])) | .name]
+                | sort == ["aarch64-guest", "kernel-guest", "kernel-verification", "machine-observer", "module-guest", "riscv64-guest", "x86_64-guest"])
+              and (.workspace_default_members | length == 1)
+              and (.workspace_default_members[0] as $default | any(.packages[]; .id == $default and .name == "kernel-verification"))'
       - name: Check runner
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.scope.outcome == 'success' && fromJSON(steps.scope.outputs.plan).runner }}
         env:
           LIMEN_TEST_TARGET: riscv64gc-unknown-none-elf
         run: |
-          cargo clippy --locked --manifest-path server/verify/Cargo.toml --workspace --all-targets --target x86_64-unknown-linux-gnu -- -Dwarnings
+          cargo clippy --locked --manifest-path server/verify/Cargo.toml -p kernel-verification -p machine-observer --all-targets --target x86_64-unknown-linux-gnu -- -Dwarnings
       - name: Test workspace Host contracts
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.scope.outcome == 'success' && fromJSON(steps.scope.outputs.plan).host }}
         env:
@@ -128,7 +122,7 @@ jobs:
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.scope.outcome == 'success' && fromJSON(steps.scope.outputs.plan).runner }}
         env:
           RUSTFLAGS: "-Dwarnings"
-        run: cargo test --locked --manifest-path server/verify/Cargo.toml --target x86_64-unknown-linux-gnu --no-fail-fast
+        run: cargo test --locked --manifest-path server/verify/Cargo.toml -p kernel-verification --target x86_64-unknown-linux-gnu --no-fail-fast
       - name: Install riscv64 target
         id: riscv64
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && steps.scope.outcome == 'success' && fromJSON(steps.scope.outputs.plan).riscv64 }}

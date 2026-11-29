@@ -2,11 +2,12 @@
 
 use std::{env, path::Path};
 
-pub fn configure(support: &Path) {
+pub fn configure(verify: &Path) {
+    let verify = verify.canonicalize().expect("verification workspace path");
     println!("cargo::rerun-if-changed=build.rs");
     println!(
         "cargo::rerun-if-changed={}",
-        support.join("link.rs").display()
+        verify.join("build/link.rs").display()
     );
     // The direct Kernel dependency publishes the selected native image contract.
     // Each final image package consumes that contract in its own build script.
@@ -15,7 +16,7 @@ pub fn configure(support: &Path) {
     let handoff =
         env::var("DEP_SHUYRA_KERNEL_HANDOFF").expect("Kernel provider must export its handoff");
     match (image.as_str(), handoff.as_str()) {
-        ("elf", "sbi") => elf(support),
+        ("elf", "sbi") => elf(&verify),
         ("pecoff", "uefi") => {
             assert!(
                 env::var_os("DEP_SHUYRA_KERNEL_LINKER_SCRIPT").is_none(),
@@ -27,7 +28,7 @@ pub fn configure(support: &Path) {
     }
 }
 
-fn elf(support: &Path) {
+fn elf(verify: &Path) {
     println!("cargo::rustc-link-arg=--undefined=LIMEN_TEST_PLATFORM");
     let script = env::var("DEP_SHUYRA_KERNEL_LINKER_SCRIPT")
         .expect("Kernel provider must export its linker script");
@@ -35,7 +36,7 @@ fn elf(support: &Path) {
     println!("cargo::rustc-link-arg=--defsym=DTB_WINDOW_START=0x80200000");
     println!("cargo::rustc-link-arg=--defsym=DTB_WINDOW_END=0x88000000");
     println!("cargo::rustc-link-arg=-T{script}");
-    let extension = support.join("image/elf/linker.ld");
+    let extension = verify.join("image/elf/linker.ld");
     println!("cargo::rustc-link-arg=-T{}", extension.display());
     println!("cargo::rustc-link-arg=--entry=limen_test_image_entry");
     // Without a probe, the script aliases the wrapped reference directly

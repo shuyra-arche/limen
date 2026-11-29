@@ -54,12 +54,12 @@ expected=$(printf '%s\n' 'cargo::rustc-link-arg=--undefined=LIMEN_TEST_PLATFORM'
     'cargo::rustc-link-arg=--defsym=DTB_WINDOW_START=0x80200000' \
     'cargo::rustc-link-arg=--defsym=DTB_WINDOW_END=0x88000000' \
     "cargo::rustc-link-arg=-T$root/server/$linker" \
-    "cargo::rustc-link-arg=-T$root/server/tests/target/support/image/elf/linker.ld" \
+    "cargo::rustc-link-arg=-T$root/server/verify/image/elf/linker.ld" \
     'cargo::rustc-link-arg=--entry=limen_test_image_entry' \
     'cargo::rustc-link-arg=--wrap=limen_switch_context' \
     'cargo::rustc-link-arg=--undefined=__real_limen_switch_context')
 [[ $elf_args == "$expected" ]]
-[[ -f "$root/server/tests/target/support/image/elf/linker.ld" ]]
+[[ -f "$root/server/verify/image/elf/linker.ld" ]]
 [[ $(guest DEP_SHUYRA_KERNEL_IMAGE_FORMAT=pecoff DEP_SHUYRA_KERNEL_HANDOFF=uefi | link_args) == \
     'cargo::rustc-link-arg=/include:LIMEN_TEST_PLATFORM' ]]
 reject() {

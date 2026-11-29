@@ -68,7 +68,7 @@ jobs:
           set -euo pipefail
           mkdir -p .integration/stages
           host=x86_64-unknown-linux-gnu
-          cargo build --locked --manifest-path server/verify/Cargo.toml \
+          CARGO_PROFILE_DEV_PANIC=unwind cargo build --locked --manifest-path server/verify/Cargo.toml \
             -p kernel-verification --target "$host" 2>&1 | tee .integration/stages/runner.log
           runner="$PWD/server/verify/target/$host/debug/verify"
           echo "LIMEN_TEST_RUNNER=$runner" >> "$GITHUB_ENV"
@@ -97,7 +97,7 @@ jobs:
           profile=()
           if [[ "$LIMEN_TEST_PROFILE" == release ]]; then profile+=(--release); fi
           cargo -Z panic-abort-tests --config "$config" test --locked \
-            --manifest-path server/tests/target/Cargo.toml -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" \
+            --manifest-path server/verify/Cargo.toml -p kernel-guest -p "$LIMEN_TEST_ARCH-guest" \
             --target "$LIMEN_TEST_TARGET" --tests --no-fail-fast "${profile[@]}" \
             2>&1 | tee .integration/stages/guests.log
 
@@ -124,7 +124,7 @@ jobs:
           profile=()
           if [[ "$LIMEN_TEST_PROFILE" == release ]]; then profile+=(--release); fi
           cargo -Z panic-abort-tests --config "$config" test --locked \
-            --manifest-path server/tests/target/Cargo.toml -p module-guest \
+            --manifest-path server/verify/Cargo.toml -p module-guest \
             --target "$LIMEN_TEST_TARGET" --tests --no-fail-fast "${profile[@]}" \
             2>&1 | tee .integration/stages/module.log
       - name: Record stage outcomes

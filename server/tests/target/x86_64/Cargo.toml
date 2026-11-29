@@ -1,4 +1,5 @@
 [package]
+workspace = "../../../verify"
 name = "x86_64-guest"
 version = "0.0.0"
 edition = "2024"

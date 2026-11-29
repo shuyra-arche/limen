@@ -1,4 +1,27 @@
 [workspace]
 resolver = "3"
-members = ["runner", "runner/observe"]
+members = [
+    "runner",
+    "runner/observe",
+    "guest",
+    "guest/uefi",
+    "../tests/target",
+    "../tests/target/aarch64",
+    "../tests/target/module",
+    "../tests/target/riscv64",
+    "../tests/target/x86_64",
+]
 default-members = ["runner"]
+
+[workspace.dependencies]
+guest = { package = "guest-support", path = "guest" }
+kernel = { path = ".." }
+limen-treaty = { path = "../../treaty" }
+uefi = "=0.41.0"
+uefi-fixture = { path = "guest/uefi" }
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

@@ -1,4 +1,5 @@
 [package]
+workspace = "../../../verify"
 name = "riscv64-guest"
 version = "0.0.0"
 edition = "2024"

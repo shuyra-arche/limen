@@ -52,7 +52,7 @@ fn resolve(root: &Path, working: &Path, path: &Path) -> Result<PathBuf> {
     let mut matches = BTreeSet::new();
     for base in [
         root.to_path_buf(),
-        root.join("server/tests/target"),
+        root.join("server/verify"),
         working.to_path_buf(),
     ] {
         if let Ok(candidate) = base.join(path).canonicalize()

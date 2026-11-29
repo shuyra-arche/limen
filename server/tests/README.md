@@ -22,14 +22,15 @@ cargo test --locked -p kernel --test contracts -- metal::firmware::devicetree
 The Identity compiler fixture and independent Module ELF Host package retain
 their own compilation boundaries. They are not QEMU scenarios.
 
-The verification runner and machine observers live in the separate
-`server/verify/` workspace. Its default member is the Host runner; observers
-are selected explicitly. Guest packages remain in their existing workspace
-until their build and image contracts migrate together.
+The verification workspace at `server/verify/` explicitly includes the Host
+runner, machine observers, Guest support and the image packages under
+`tests/target/`. It shares one lockfile; its default member is only the Host
+runner. Select the actual Package and target explicitly for guest or observer
+execution. The production workspace retains its ordinary Host semantics.
 
 ## Native guests
 
-The target workspace shares one lockfile and has three genuine build
+The verification workspace preserves three genuine guest build
 boundaries: portable guest code (`kernel-guest`), guest code that requires
 one specific ISA (`riscv64-guest`, `aarch64-guest`, `x86_64-guest`), and
 independently built ELF images (`module-guest`). Cargo discovers integration
@@ -91,10 +92,13 @@ the former also owns the shared paging material. Temporary riscv64 and
 x86_64 reception windows belong to their interrupt scenarios. The Boot handoff
 test owns the pre-admission synchronization rejection check rather than
 running it in every UEFI image.
-The target workspace retains compilation entries, the guest declaration,
-startup and completion, and reusable machine fixtures such as the PCI
-board and EDU device preparation. The UEFI fixture is a separate library
-because it supplies loader and board services shared by UEFI guests.
+The image packages under `tests/target/` retain their Cargo-discovered
+entries. `verify/guest/` owns the reusable entry, machine declaration,
+completion and PCI fixtures; its UEFI library supplies loader and board
+services. Each final image's build script calls `verify/build/link.rs`
+with its direct Kernel dependency's published image and handoff metadata.
+The real guest ELF extension is in `verify/image/elf/`, separate from the
+Kernel linker layout. Only the independent Module package builds extra ELFs.
 
 The linked `.testenv` record describes the selected execution purpose
 independently of the machine configuration (firmware, interrupt controller,
@@ -112,7 +116,7 @@ ordinary UEFI guests can compile without it.
 rustup target add riscv64gc-unknown-none-elf aarch64-unknown-uefi x86_64-unknown-uefi
 # Only for Module guests on the corresponding UEFI architecture:
 rustup target add aarch64-unknown-none x86_64-unknown-none
-cargo build --locked --manifest-path server/verify/Cargo.toml \
+CARGO_PROFILE_DEV_PANIC=unwind cargo build --locked --manifest-path server/verify/Cargo.toml \
     -p kernel-verification --target x86_64-unknown-linux-gnu
 runner="$PWD/server/verify/target/x86_64-unknown-linux-gnu/debug/verify"
 ```
@@ -123,7 +127,7 @@ Run a single test with native Cargo selection and a fresh evidence root:
 target=riscv64gc-unknown-none-elf
 config="target.$target.runner=['$runner','native','--evidence-root','/tmp/limen-guest']"
 cargo -Z panic-abort-tests --config "$config" test --locked \
-    --manifest-path server/tests/target/Cargo.toml -p riscv64-guest \
+    --manifest-path server/verify/Cargo.toml -p riscv64-guest \
     --target "$target" --test aplic
 ```
 
@@ -210,7 +214,9 @@ its own native terminal evidence and process settlement.
 The `machine-observer` package in `../verify/runner/observe/` uses ordinary Host
 libtest and the shared runner library. Its tests require a selected guest
 architecture, profile and machine tools. The default runner Host tests do
-not select this package. Cargo discovers all its integration targets with
+not select this package. Nested guest Cargo invocations use
+`server/verify/target/observed/` to keep their build lock and artifacts
+separate from the outer Host test invocation. Cargo discovers all its integration targets with
 `--tests`. A small build script derives the observed ISA from the actual
 `LIMEN_TEST_TARGET` triple, independently of the Host compiler target.
 The Boot Fault suite compiles the common observation and diagnostic tests on
@@ -319,7 +325,7 @@ subtract mechanically.
 target=riscv64gc-unknown-none-elf
 config="target.$target.runner=['$runner','bench','--evidence-root','/tmp/limen-bench']"
 cargo -Z panic-abort-tests --config "$config" bench --locked \
-    --manifest-path server/tests/target/Cargo.toml -p riscv64-guest \
+    --manifest-path server/verify/Cargo.toml -p riscv64-guest \
     --target "$target" --bench clock
 ```
 
@@ -331,7 +337,7 @@ select its measurement callback on riscv64, use:
 
 ```sh
 cargo -Z panic-abort-tests --config "$config" bench --locked \
-    --manifest-path server/tests/target/Cargo.toml -p kernel-guest \
+    --manifest-path server/verify/Cargo.toml -p kernel-guest \
     --features bench --target "$target" --test sync
 ```
 
@@ -345,7 +351,7 @@ whose compiled declaration specifies the benchmark purpose:
 ```sh
 mkdir -p /tmp/limen-set
 cargo -Z panic-abort-tests bench --locked --no-run --message-format=json \
-    --manifest-path server/tests/target/Cargo.toml \
+    --manifest-path server/verify/Cargo.toml \
     -p kernel-guest -p riscv64-guest \
     --features kernel-guest/bench,riscv64-guest/bench \
     --target "$target" --tests --benches > /tmp/limen-set/artifacts.jsonl

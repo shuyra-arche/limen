@@ -47,9 +47,10 @@ fn run(case: &str, verdict: &str) -> (Value, PathBuf, String) {
         let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
         cargo
             .current_dir(&root)
+            .env("CARGO_TARGET_DIR", root.join("server/verify/target/observed"))
             .args(["--config", &config, "-Z", "panic-abort-tests"])
             .args(["test", "--locked", "--manifest-path"])
-            .arg(root.join("server/tests/target/Cargo.toml"))
+            .arg(root.join("server/verify/Cargo.toml"))
             .args([
                 "-p",
                 "kernel-guest",
@@ -195,13 +196,14 @@ fn rejects_test_image_as_benchmark_before_launch() {
         .unwrap();
     let evidence = root.join(".integration/transport/wrong-purpose");
     let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    command.env("CARGO_TARGET_DIR", root.join("server/verify/target/observed"));
     command.current_dir(&root).args([
         "-Z",
         "panic-abort-tests",
         "test",
         "--locked",
         "--manifest-path",
-        "server/tests/target/Cargo.toml",
+        "server/verify/Cargo.toml",
         "-p",
         "kernel-guest",
         "--test",

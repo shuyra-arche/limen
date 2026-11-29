@@ -11,8 +11,8 @@ execution=$(git -c safe.directory="$PWD" ls-files --stage -- \
     .github/workflows/bench.yml .cargo rust-toolchain.toml Cargo.toml Cargo.lock \
     server/Cargo.toml server/build.rs \
     server/verify/Cargo.toml server/verify/Cargo.lock server/verify/qemu.version \
-    server/verify/runner server/tests/target/support \
-    server/tests/target/Cargo.toml server/tests/target/Cargo.lock server/tests/target/build.rs \
+    server/verify/runner server/verify/guest server/verify/build server/verify/image \
+    server/tests/target/Cargo.toml server/tests/target/build.rs \
     ':(glob)server/tests/target/**/Cargo.toml' \
     ':(glob)server/tests/target/**/build.rs' | sha256sum | cut -d ' ' -f1)
 cpu=$(awk -F: '/^(vendor_id|cpu family|model[[:space:]]|model name|stepping|microcode|flags)[[:space:]]*:/ {print}' /proc/cpuinfo | sort -u)
