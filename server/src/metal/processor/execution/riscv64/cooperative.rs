@@ -67,11 +67,7 @@ unsafe extern "C" {
 }
 
 /// The real psABI call boundary; gp and tp remain Hart-local.
-pub(super) unsafe fn switch(
-    outgoing: *mut Saved,
-    incoming: *const Saved,
-    argument: *const (),
-) {
+pub(super) unsafe fn switch(outgoing: *mut Saved, incoming: *const Saved, argument: *const ()) {
     unsafe { limen_switch_context(outgoing, incoming, argument) };
 }
 

@@ -71,7 +71,9 @@ pub(crate) enum DispatchError {
 /// resume position. Processor-local controls are not owned by this storage.
 /// The selected native ABI and its initial entry must agree. EMPTY is
 /// unprepared storage, never itself an entry qualification.
-pub(in crate::metal::processor) unsafe trait NativeSwitch: Sized {
+pub(in crate::metal::processor) unsafe trait NativeSwitch:
+    Sized
+{
     const EMPTY: Self;
 
     fn initial(stack: usize, entry: extern "C" fn(*const ()) -> !) -> Self;
@@ -99,7 +101,9 @@ pub(in crate::metal::processor) unsafe trait NativeSwitch: Sized {
 /// The implementation interprets the actual capture and return ABI. It
 /// preserves all state that can be live at the interrupted instruction;
 /// the ordinary call-preserved subset alone does not qualify a frame.
-pub(in crate::metal::processor) unsafe trait NativeFrame: Copy {
+pub(in crate::metal::processor) unsafe trait NativeFrame:
+    Copy
+{
     type Saved: NativeSwitch;
 
     /// Check the saved instruction and native frame shape, not the caller's
