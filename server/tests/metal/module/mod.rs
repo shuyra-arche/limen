@@ -5,7 +5,9 @@ use limen_server::metal::memory::mmu::{
     internal::riscv64::{encoder, format::Format},
     treaty::GEOMETRY,
 };
-use limen_server::metal::module::treaty::{Contract, Error, Machine, ModuleImage, SegmentPermissions};
+use limen_server::metal::module::treaty::{
+    Contract, Error, Machine, ModuleImage, SegmentPermissions,
+};
 use limen_treaty::model::{ByteLength, InternalAddress, PageSize, PhysicalAddress, PhysicalRange};
 use std::mem::MaybeUninit;
 
@@ -87,10 +89,11 @@ fn note_property(bytes: &[u8], path: &[u8], name: &[u8]) -> usize {
     let fdt_length =
         u32::from_le_bytes(bytes[note.offset + 4..note.offset + 8].try_into().unwrap()) as usize;
     let fdt_start = note.offset + 12 + name_length.next_multiple_of(4);
-    let description = limen_server::metal::platform::description::treaty::devicetree::DeviceTree::new(
-        &bytes[fdt_start..fdt_start + fdt_length],
-    )
-    .unwrap();
+    let description =
+        limen_server::metal::platform::description::treaty::devicetree::DeviceTree::new(
+            &bytes[fdt_start..fdt_start + fdt_length],
+        )
+        .unwrap();
     let property = description
         .find_path(path)
         .unwrap()

@@ -1,4 +1,6 @@
-use limen_server::metal::interrupt::treaty::{AbsoluteTimer, Completion, HardwareClaim, TimerEffect};
+use limen_server::metal::interrupt::treaty::{
+    AbsoluteTimer, Completion, HardwareClaim, TimerEffect,
+};
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 
 #[path = "../../claim.rs"]
