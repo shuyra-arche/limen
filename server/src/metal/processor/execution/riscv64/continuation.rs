@@ -2,7 +2,10 @@
 
 use core::{arch::naked_asm, mem::offset_of, ops::Range};
 
-use crate::metal::processor::description::riscv64::status::{SIE, Status};
+use crate::metal::processor::{
+    description::riscv64::status::{SIE, Status},
+    treaty::execution::{NativeFrame, NativeSwitch},
+};
 
 use super::{cooperative, profile};
 
@@ -15,17 +18,14 @@ pub(in crate::metal::processor::execution) struct Saved {
     pub(super) preserved: [usize; 12],
 }
 
-impl Saved {
-    pub(in crate::metal::processor::execution) const EMPTY: Self = Self {
+unsafe impl NativeSwitch for Saved {
+    const EMPTY: Self = Self {
         resume: 0,
         stack: 0,
         preserved: [0; 12],
     };
 
-    pub(in crate::metal::processor::execution) fn initial(
-        stack: usize,
-        entry: extern "C" fn(*const ()) -> !,
-    ) -> Self {
+    fn initial(stack: usize, entry: extern "C" fn(*const ()) -> !) -> Self {
         Self {
             resume: (entry as *const ()).addr(),
             stack,
@@ -33,6 +33,22 @@ impl Saved {
         }
     }
 
+    #[inline(always)]
+    unsafe fn switch(outgoing: *mut Self, incoming: *const Self, argument: *const ()) {
+        unsafe { cooperative::switch(outgoing, incoming, argument) };
+    }
+
+    #[inline(always)]
+    unsafe fn start_stack(
+        stack: usize,
+        entry: extern "C" fn(*const ()) -> !,
+        argument: *const (),
+    ) -> ! {
+        unsafe { cooperative::start_stack(stack, entry, argument) }
+    }
+}
+
+impl Saved {
     /// Restore the suspended dispatcher across its native switch call.
     fn return_address(&self, registers: &mut [usize; 32]) -> usize {
         let global = registers[3];
@@ -57,22 +73,28 @@ pub(in crate::metal::processor::execution) struct Frame {
     pub(super) pc: usize,
 }
 
-const _: () = assert!(size_of::<Frame>().is_multiple_of(16));
+const _: () = {
+    assert!(size_of::<Saved>() == 112);
+    assert!(size_of::<Frame>() == 272);
+    assert!(size_of::<Frame>().is_multiple_of(16));
+};
 
-impl Frame {
-    pub(in crate::metal::processor::execution) fn valid_for(&self, span: &Range<usize>) -> bool {
+unsafe impl NativeFrame for Frame {
+    type Saved = Saved;
+
+    fn valid_for(&self, span: &Range<usize>) -> bool {
         let status = Status::from_bits(self.status);
         span.contains(&self.pc) && status.previous_supervisor() && profile::integer(status)
     }
 
-    pub(in crate::metal::processor::execution) fn return_to(&mut self, saved: &Saved) {
+    unsafe fn return_to(&mut self, saved: &Self::Saved) {
         self.pc = saved.return_address(&mut self.registers);
         self.status &= !(SIE | INTERRUPTS_PREVIOUS);
     }
 
-    pub(in crate::metal::processor::execution) unsafe fn resume(&self, outgoing: *mut Saved) {
+    unsafe fn resume(&self, outgoing: *mut Self::Saved) {
         let incoming = Saved::initial(self.registers[2], enter_frame);
-        unsafe { cooperative::switch(outgoing, &incoming, core::ptr::from_ref(self).cast()) };
+        unsafe { Saved::switch(outgoing, &incoming, core::ptr::from_ref(self).cast()) };
     }
 }
 

@@ -12,11 +12,14 @@ use crate::metal::{
     processor::{
         execution::runtime::request_return,
         executor::local::{self, stack::Stack},
-        treaty::{DispatchError, can_switch},
+        treaty::{DispatchError, can_switch, execution::NativeSwitch},
     },
 };
 
-use super::{backend::cooperative, continuation::Continuation};
+use super::{
+    backend::{continuation::Saved, cooperative},
+    continuation::Continuation,
+};
 
 pub(crate) fn cooperative_ready() -> bool {
     cooperative::ready()
@@ -115,7 +118,7 @@ pub(crate) unsafe fn start_dispatcher<Occupancy: 'static>(
         })
         .ok_or(DispatchError::Capacity)?;
     unsafe { local::bind_cooperative(records.as_ptr().addr(), slot) };
-    unsafe { cooperative::start_stack(records[slot].stack.top(), entry, argument) }
+    unsafe { Saved::start_stack(records[slot].stack.top(), entry, argument) }
 }
 
 impl<Occupancy> LeaveReceipt<Occupancy> {

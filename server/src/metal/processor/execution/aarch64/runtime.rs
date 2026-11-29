@@ -15,6 +15,7 @@ use crate::metal::{
         treaty::{
             Stack,
             entry::{EntryControl, RuntimeInstallation},
+            execution::NativeFrame,
         },
     },
 };

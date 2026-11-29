@@ -23,6 +23,7 @@ use crate::metal::{
         treaty::{
             ProcessorId,
             entry::{EntryControl, RuntimeInstallation},
+            execution::NativeFrame,
         },
     },
 };

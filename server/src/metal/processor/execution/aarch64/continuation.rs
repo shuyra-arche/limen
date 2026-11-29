@@ -2,7 +2,10 @@
 
 use core::{arch::naked_asm, mem::offset_of, ops::Range};
 
-use crate::metal::processor::description::aarch64::status::SavedStatus;
+use crate::metal::processor::{
+    description::aarch64::status::SavedStatus,
+    treaty::execution::{NativeFrame, NativeSwitch},
+};
 
 use super::cooperative;
 
@@ -18,8 +21,8 @@ pub(in crate::metal::processor::execution) struct Saved {
     pub(super) vectors: [u128; 8],
 }
 
-impl Saved {
-    pub(in crate::metal::processor::execution) const EMPTY: Self = Self {
+unsafe impl NativeSwitch for Saved {
+    const EMPTY: Self = Self {
         resume: 0,
         stack: 0,
         preserved: [0; 11],
@@ -28,10 +31,7 @@ impl Saved {
         vectors: [0; 8],
     };
 
-    pub(in crate::metal::processor::execution) fn initial(
-        stack: usize,
-        entry: extern "C" fn(*const ()) -> !,
-    ) -> Self {
+    fn initial(stack: usize, entry: extern "C" fn(*const ()) -> !) -> Self {
         let mut saved = Self {
             resume: (first as *const ()).addr(),
             stack,
@@ -41,6 +41,22 @@ impl Saved {
         saved
     }
 
+    #[inline(always)]
+    unsafe fn switch(outgoing: *mut Self, incoming: *const Self, argument: *const ()) {
+        unsafe { cooperative::switch(outgoing, incoming, argument) };
+    }
+
+    #[inline(always)]
+    unsafe fn start_stack(
+        stack: usize,
+        entry: extern "C" fn(*const ()) -> !,
+        argument: *const (),
+    ) -> ! {
+        unsafe { cooperative::start_stack(stack, entry, argument) }
+    }
+}
+
+impl Saved {
     /// Restore the dispatcher across its ordinary ABI switch, not the
     /// abandoned Unit's register state. X18 is the original platform register.
     fn return_address(
@@ -82,17 +98,22 @@ pub(in crate::metal::processor::execution) struct Frame {
     pub(super) simd: [u128; 32],
 }
 
-impl Frame {
-    pub(in crate::metal::processor::execution) fn valid_for(&self, span: &Range<usize>) -> bool {
+const _: () = {
+    assert!(size_of::<Saved>() == 256);
+    assert!(size_of::<Frame>() == 800);
+};
+
+unsafe impl NativeFrame for Frame {
+    type Saved = Saved;
+
+    fn valid_for(&self, span: &Range<usize>) -> bool {
         SavedStatus::from_bits(self.state).el1h()
             && self.stack.is_multiple_of(16)
             && self.pc.is_multiple_of(4)
             && span.contains(&self.pc)
     }
-}
 
-impl Frame {
-    pub(in crate::metal::processor::execution) fn return_to(&mut self, saved: &Saved) {
+    unsafe fn return_to(&mut self, saved: &Self::Saved) {
         self.pc = saved.return_address(
             &mut self.registers,
             &mut self.simd,
@@ -103,9 +124,9 @@ impl Frame {
         self.state |= MASKED;
     }
 
-    pub(in crate::metal::processor::execution) unsafe fn resume(&self, outgoing: *mut Saved) {
+    unsafe fn resume(&self, outgoing: *mut Self::Saved) {
         let incoming = Saved::initial(self.stack, enter_frame);
-        unsafe { cooperative::switch(outgoing, &incoming, core::ptr::from_ref(self).cast()) };
+        unsafe { Saved::switch(outgoing, &incoming, core::ptr::from_ref(self).cast()) };
     }
 }
 

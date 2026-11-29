@@ -10,7 +10,7 @@ pub use installation::{InstallError, RuntimeTrap};
 pub use super::backend::runtime::Sources;
 pub(in crate::metal::processor) use super::backend::runtime::request_return;
 
-use crate::metal::processor::treaty::ProcessorId;
+use crate::metal::processor::treaty::{ProcessorId, execution::NativeFrame};
 
 use super::{
     backend::continuation::Frame,
@@ -44,6 +44,6 @@ impl Return {
         if let Some(continuation) = self.retain {
             unsafe { continuation.retain(Suspension::new(processor, *frame)) };
         }
-        frame.return_to(unsafe { self.dispatcher.saved() });
+        unsafe { frame.return_to(self.dispatcher.saved()) };
     }
 }

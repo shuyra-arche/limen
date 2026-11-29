@@ -67,7 +67,7 @@ unsafe extern "C" {
 }
 
 /// The real psABI call boundary; gp and tp remain Hart-local.
-pub(in crate::metal::processor::execution) unsafe fn switch(
+pub(super) unsafe fn switch(
     outgoing: *mut Saved,
     incoming: *const Saved,
     argument: *const (),
@@ -77,7 +77,7 @@ pub(in crate::metal::processor::execution) unsafe fn switch(
 
 /// Enter the resident dispatcher with this target's existing kernel ABI.
 #[unsafe(naked)]
-pub(in crate::metal::processor::execution) unsafe extern "C" fn start_stack(
+pub(super) unsafe extern "C" fn start_stack(
     stack: usize,
     entry: extern "C" fn(*const ()) -> !,
     argument: *const (),

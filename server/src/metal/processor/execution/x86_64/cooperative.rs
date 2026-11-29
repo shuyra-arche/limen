@@ -19,7 +19,7 @@ pub(in crate::metal::processor::execution) fn ready() -> bool {
 /// integers and the complete base floating/SIMD environment). GS and the
 /// interrupt configuration belong to the executing processor, not the Unit.
 #[unsafe(naked)]
-pub(in crate::metal::processor::execution) unsafe extern "win64" fn switch(
+pub(super) unsafe extern "win64" fn switch(
     outgoing: *mut Saved,
     incoming: *const Saved,
     argument: *const (),
@@ -61,7 +61,7 @@ pub(in crate::metal::processor::execution) unsafe extern "win64" fn switch(
 
 /// Enter the resident dispatcher with this target's existing kernel ABI.
 #[unsafe(naked)]
-pub(in crate::metal::processor::execution) unsafe extern "win64" fn start_stack(
+pub(super) unsafe extern "win64" fn start_stack(
     stack: usize,
     entry: extern "C" fn(*const ()) -> !,
     argument: *const (),

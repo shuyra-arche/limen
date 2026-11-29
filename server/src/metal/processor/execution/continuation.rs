@@ -2,12 +2,12 @@
 
 use core::{cell::UnsafeCell, ops::Range};
 
-use crate::metal::processor::treaty::ProcessorId;
-
-use super::backend::{
-    continuation::{Frame, Saved},
-    cooperative,
+use crate::metal::processor::treaty::{
+    ProcessorId,
+    execution::{NativeFrame, NativeSwitch},
 };
+
+use super::backend::continuation::{Frame, Saved};
 
 /// Full original asynchronous frame, retained independently of the live Trap.
 pub(in crate::metal::processor::execution) struct Suspension {
@@ -48,7 +48,7 @@ impl Continuation {
     }
 
     pub(super) unsafe fn switch(&self, incoming: &Self, argument: *const ()) {
-        unsafe { cooperative::switch(self.saved.get(), incoming.saved.get(), argument) };
+        unsafe { Saved::switch(self.saved.get(), incoming.saved.get(), argument) };
     }
 
     /// # Safety

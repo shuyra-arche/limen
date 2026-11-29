@@ -17,7 +17,7 @@ pub(in crate::metal::processor::execution) fn ready() -> bool {
 /// portions of V8-V15. Save full Q8-Q15 and FP controls. X18 and TPIDR_EL1
 /// remain part of the actual platform/processor environment.
 #[unsafe(naked)]
-pub(in crate::metal::processor::execution) unsafe extern "C" fn switch(
+pub(super) unsafe extern "C" fn switch(
     outgoing: *mut Saved,
     incoming: *const Saved,
     argument: *const (),
@@ -70,7 +70,7 @@ pub(in crate::metal::processor::execution) unsafe extern "C" fn switch(
 
 /// Enter the resident dispatcher with this target's existing kernel ABI.
 #[unsafe(naked)]
-pub(in crate::metal::processor::execution) unsafe extern "C" fn start_stack(
+pub(super) unsafe extern "C" fn start_stack(
     stack: usize,
     entry: extern "C" fn(*const ()) -> !,
     argument: *const (),

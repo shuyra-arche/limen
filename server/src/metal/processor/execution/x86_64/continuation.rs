@@ -6,7 +6,10 @@ use core::{
     ops::Range,
 };
 
-use crate::metal::processor::description::x86_64::status;
+use crate::metal::processor::{
+    description::x86_64::status,
+    treaty::execution::{NativeFrame, NativeSwitch},
+};
 
 use super::cooperative;
 
@@ -21,8 +24,8 @@ pub(in crate::metal::processor::execution) struct Saved {
     pub(super) floating: [u8; 512],
 }
 
-impl Saved {
-    pub(in crate::metal::processor::execution) const EMPTY: Self = Self {
+unsafe impl NativeSwitch for Saved {
+    const EMPTY: Self = Self {
         resume: 0,
         stack: 0,
         preserved: [0; 8],
@@ -38,10 +41,7 @@ impl Saved {
         },
     };
 
-    pub(in crate::metal::processor::execution) fn initial(
-        stack: usize,
-        entry: extern "C" fn(*const ()) -> !,
-    ) -> Self {
+    fn initial(stack: usize, entry: extern "C" fn(*const ()) -> !) -> Self {
         let mut saved = Self {
             resume: (first as *const ()).addr(),
             stack,
@@ -51,6 +51,22 @@ impl Saved {
         saved
     }
 
+    #[inline(always)]
+    unsafe fn switch(outgoing: *mut Self, incoming: *const Self, argument: *const ()) {
+        unsafe { cooperative::switch(outgoing, incoming, argument) };
+    }
+
+    #[inline(always)]
+    unsafe fn start_stack(
+        stack: usize,
+        entry: extern "C" fn(*const ()) -> !,
+        argument: *const (),
+    ) -> ! {
+        unsafe { cooperative::start_stack(stack, entry, argument) }
+    }
+}
+
+impl Saved {
     /// Jump directly from the ordinary switch to a call-free native frame
     /// restore. No call frame is written below an asynchronously saved RSP.
     fn frame_entry(stack: usize, entry: extern "win64" fn(*const ()) -> !) -> Self {
@@ -79,7 +95,10 @@ impl Saved {
     }
 }
 
-const _: () = assert!(offset_of!(Saved, floating).is_multiple_of(16));
+const _: () = {
+    assert!(size_of::<Saved>() == 592);
+    assert!(offset_of!(Saved, floating).is_multiple_of(16));
+};
 
 /// The first entry has an aligned unused stack. Supply Win64 home space
 /// before a real call; the Rust stub invokes the target's actual C ABI.
@@ -120,8 +139,10 @@ const _: () = {
     assert!(size_of::<Frame>() == FXSAVE_BYTES + 20 * size_of::<usize>());
 };
 
-impl Frame {
-    pub(in crate::metal::processor::execution) fn valid_for(&self, span: &Range<usize>) -> bool {
+unsafe impl NativeFrame for Frame {
+    type Saved = Saved;
+
+    fn valid_for(&self, span: &Range<usize>) -> bool {
         let flags = status::Flags::from_bits(self.flags);
         status::CodeSelector::from_bits(self.cs as u16).ring_zero()
             && !flags.nested_task()
@@ -130,17 +151,15 @@ impl Frame {
             && self.rsp != 0
             && span.contains(&self.rip)
     }
-}
 
-impl Frame {
-    pub(in crate::metal::processor::execution) fn return_to(&mut self, saved: &Saved) {
+    unsafe fn return_to(&mut self, saved: &Self::Saved) {
         self.rip = saved.return_address(&mut self.registers, &mut self.floating, &mut self.rsp);
         self.flags &= !DISPATCHER_FLAGS;
     }
 
-    pub(in crate::metal::processor::execution) unsafe fn resume(&self, outgoing: *mut Saved) {
+    unsafe fn resume(&self, outgoing: *mut Self::Saved) {
         let incoming = Saved::frame_entry(self.rsp, enter_frame);
-        unsafe { cooperative::switch(outgoing, &incoming, core::ptr::from_ref(self).cast()) };
+        unsafe { Saved::switch(outgoing, &incoming, core::ptr::from_ref(self).cast()) };
     }
 }
 

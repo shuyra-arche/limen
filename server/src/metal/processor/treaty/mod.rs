@@ -14,7 +14,7 @@ pub(in crate::metal::processor) mod local;
 pub(in crate::metal::processor) mod protection;
 
 #[cfg(limen_cooperative)]
-mod execution;
+pub(in crate::metal::processor) mod execution;
 #[cfg(limen_cooperative)]
 pub use execution::Dispatchers;
 #[cfg(limen_cooperative)]
