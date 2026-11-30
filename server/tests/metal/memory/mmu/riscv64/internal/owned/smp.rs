@@ -50,7 +50,9 @@ use super::{
 type CagePool = Pool<'static, Segment>;
 
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
-static MINOR_LOCAL: LocalStorage<8> = LocalStorage::new(Supply::new());
+// Reserved Project may join four Nest/Cell Turns, a five-Turn Context holding
+// and four Turns on the independently revocable reservation ancestry.
+static MINOR_LOCAL: LocalStorage<13> = LocalStorage::new(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);

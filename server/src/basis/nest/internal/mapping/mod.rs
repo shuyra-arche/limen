@@ -513,7 +513,13 @@ impl LocalNest<'_, '_> {
         })??;
         if let Some(mapping) = mapping {
             self.begin_unmap(mapping)?;
-            unsafe { self.advance_projection(mapping.projection(), mode) }?;
+            if self
+                .binding
+                .state()
+                .acquire(|state| state.mappings.has_primary(mapping))??
+            {
+                unsafe { self.advance_projection(mapping.projection(), mode) }?;
+            }
             return Ok(Progress::Pending);
         }
         self.finish_release_span(id)?;
@@ -531,23 +537,19 @@ impl Editor<'_, '_, '_> {
     ) -> Result<ProjectionProgress, Error> {
         let binding = self.binding;
         let mapping_id = id.mapping();
-        let (slot, retirement, authorization) = binding.state().acquire(|state| {
+        let (slot, retirement, grants) = binding.state().acquire(|state| {
             let retirement = state.mappings.original(mapping_id)?.retirement;
-            let projection = state.view(id)?.projection;
-            Ok::<_, Error>((
-                projection.access.slot(),
-                retirement,
-                projection.authorization,
-            ))
+            let slot = state.view(id)?.projection.access.slot();
+            Ok::<_, Error>((slot, retirement, state.projection_grants(id)?))
         })??;
-        let mut workspace = TurnWorkspace::<4>::new();
+        let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         slot.plan(&mut plan);
         if let Some(receiver) = retirement {
             receiver.plan(&mut plan);
         }
-        if let Some(grant) = authorization {
+        for grant in grants.into_iter().flatten() {
             grant.plan_branch(&mut plan);
         }
         plan.acquire(mode, |held| {
@@ -621,7 +623,7 @@ impl Editor<'_, '_, '_> {
             if last {
                 state.mappings.settle(mapping_id);
             }
-            if let Some(grant) = authorization {
+            for grant in grants.into_iter().flatten() {
                 grant
                     .unregister(held)
                     .expect("original Projection registration");

@@ -237,8 +237,9 @@ impl CpuContextSlot {
         })
     }
 
-    /// Join a primary owner's exact standalone address selection, an original
-    /// Context Project holding and a complete Cell access on this processor.
+    /// Join the primary owner's exact address selection, the Context Project
+    /// holding and the Cell access on this processor. Reserved placements
+    /// also retain the original Span authorization when one is present.
     ///
     /// # Safety
     /// The caller controls the trusted fixed-local environment. All code,
@@ -312,6 +313,47 @@ impl CpuContextSlot {
             .as_ref()
             .filter(|original| original.id == id)
             .ok_or(Error::Gone)?;
+        if let Some(Native::Bound(root, step)) = native.as_mut()
+            && matches!(step, Step::Installed)
+        {
+            let (_, current) = root.installed().ok_or(Error::Scope)?;
+            let mut editor = super::super::mapping::Editor {
+                binding: super::super::Binding {
+                    nest: original.nest,
+                    context: id,
+                },
+                root,
+                work,
+            };
+            if editor.work.prepared.is_some() {
+                editor.cancel_preparation(mode)?;
+                return Ok(CpuProgress::Pending);
+            }
+            match original.gate(Some(current))? {
+                Gate::DrainProjection(projection) => {
+                    unsafe { editor.advance_projection(projection, mode) }?;
+                    return Ok(CpuProgress::Pending);
+                }
+                Gate::Open => return Ok(CpuProgress::Installed),
+                Gate::Retained => return Ok(CpuProgress::Pending),
+                Gate::Closed => *step = Step::Restoring,
+            }
+            return Ok(CpuProgress::Pending);
+        }
+        unsafe { Self::advance_control(owner, native, control, mode) }
+    }
+
+    // Tree ownership transitions move the native root by value. Keep those
+    // stack frames off the installed processor's projection-drain path.
+    #[inline(never)]
+    unsafe fn advance_control(
+        owner: &mut Option<Original>,
+        native: &mut Option<Native>,
+        control: &mut Option<Control>,
+        mode: TurnMode,
+    ) -> Result<CpuProgress, Error> {
+        let original = owner.as_ref().expect("claimed CPU use");
+        let id = original.id;
         match native.as_mut().expect("claimed CPU use") {
             Native::Frozen(_) => {
                 let open = matches!(original.gate(None)?, Gate::Open);
@@ -346,30 +388,7 @@ impl CpuContextSlot {
                         *step = Step::Installed;
                     }
                 }
-                Step::Installed => {
-                    let (_, current) = root.installed().ok_or(Error::Scope)?;
-                    let mut editor = super::super::mapping::Editor {
-                        binding: super::super::Binding {
-                            nest: original.nest,
-                            context: id,
-                        },
-                        root,
-                        work,
-                    };
-                    if editor.work.prepared.is_some() {
-                        editor.cancel_preparation(mode)?;
-                        return Ok(CpuProgress::Pending);
-                    }
-                    match original.gate(Some(current))? {
-                        Gate::DrainProjection(projection) => {
-                            unsafe { editor.advance_projection(projection, mode) }?;
-                            return Ok(CpuProgress::Pending);
-                        }
-                        Gate::Open => return Ok(CpuProgress::Installed),
-                        Gate::Retained => return Ok(CpuProgress::Pending),
-                        Gate::Closed => *step = Step::Restoring,
-                    }
-                }
+                Step::Installed => unreachable!("installed use handled separately"),
                 Step::Restoring => {
                     unsafe { root.restore() }.map_err(Error::Switch)?;
                     *step = Step::Restored;
