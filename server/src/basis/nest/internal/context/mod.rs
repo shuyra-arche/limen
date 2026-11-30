@@ -292,6 +292,24 @@ impl LocalNest<'_, '_> {
         )
     }
 
+    /// Also delegate changes to existing fixed-local projection revisions.
+    pub fn create_editable_context(
+        &mut self,
+        root: RetainedRoot<CellPage>,
+        receiver: &'static DirectSlot<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<
+        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
+        (RetainedRoot<CellPage>, Error),
+    > {
+        self.create_with_rights(
+            root,
+            receiver,
+            ContextRights::InspectProjectProtectBindAndShut,
+            mode,
+        )
+    }
+
     fn create_with_rights(
         &mut self,
         root: RetainedRoot<CellPage>,

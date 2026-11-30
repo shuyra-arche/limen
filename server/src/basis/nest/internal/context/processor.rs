@@ -257,6 +257,23 @@ impl CpuContextSlot {
         })
     }
 
+    /// Admit one revision selected by the address owner. A fresh full Cell
+    /// preparation is required for widening. The Protect operation is checked
+    /// at admission; the original Project and Span grants remain continuous.
+    pub fn begin_protect(
+        &self,
+        request: super::super::ProtectRequest,
+        replacement: Option<(
+            &'static crate::basis::cell::AccessPreparation,
+            crate::basis::cell::AccessId,
+        )>,
+        mode: TurnMode,
+    ) -> Result<u64, Error> {
+        self.with_editor(request.context(), |editor| {
+            editor.protect_selected(request, replacement, mode)
+        })
+    }
+
     /// Advance this processor's original leaf effect. On withdrawal the
     /// caller has stopped all users of the prior revision on this CPU.
     ///

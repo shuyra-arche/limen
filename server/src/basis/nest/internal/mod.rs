@@ -19,7 +19,7 @@ mod span;
 pub use authority::{NestIssuer, NestReserve, RevocationProgress};
 pub use mapping::{
     MappingId, MappingObservation, MappingStorage, Placement, ProjectRequest, ProjectionId,
-    ProjectionObservation, ProjectionPhase, ProjectionProgress, ProjectionStorage,
+    ProjectionObservation, ProjectionPhase, ProjectionProgress, ProjectionStorage, ProtectRequest,
 };
 use mapping::{MappingIndex, Secondaries, Work};
 pub use retirement::{MappingRetired, MappingRetirement};
