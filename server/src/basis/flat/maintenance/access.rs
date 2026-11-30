@@ -1,15 +1,27 @@
 //! Resident Flat maintenance operations and their ordinary Turn boundaries.
 
-use super::*;
-use crate::basis::cell::maintenance::access::{
-    AcceptedAccess, AccessSpec, PreparedAccess, ReceiverId,
-};
-use crate::metal::memory::access::treaty::ram::RetainedBytes;
 use core::{
     array, mem,
     sync::atomic::{
         AtomicU8,
         Ordering::{Acquire, Relaxed, Release},
+    },
+};
+use limen_treaty::model::ByteRange;
+
+use super::super::{ContentBoundary, Error, Flat, FlatSlot, HeldAt, Holding};
+use super::{MaintenanceControl, MaintenanceCopy, MaintenanceSlice};
+use crate::{
+    basis::{
+        cell::{
+            self, AccessId, CellConstruction, CellRef, ControlRef, MaintenanceId, Rights,
+            maintenance::access::{AcceptedAccess, AccessSpec, PreparedAccess, ReceiverId},
+        },
+        pend::HOLDING_TURNS,
+    },
+    metal::{
+        memory::access::treaty::ram::RetainedBytes,
+        sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
 
@@ -654,50 +666,26 @@ impl Default for MaintenanceAccess {
 }
 
 impl Flat {
-    /// Bind an actual grouped holder to this Flat's retained founding issue.
-    /// Preparing or accepting bytes still checks the exact round and window
-    /// under the joint Turn. An observer cannot obtain this actuator.
-    pub fn recovery_maintenance_control(
+    /// Recover the original in-flight receiver through the Holding and check
+    /// its registration with the Cell. An independent worker can settle it
+    /// after either controller or the initiating caller disappears.
+    pub fn maintenance_receiver(
         &self,
-        holder: RecoveryHolding,
-        mode: TurnMode,
-    ) -> Result<MaintenanceControl, Error> {
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.slot.state).expect("original Flat");
-        holder.plan(&mut plan)?;
-        plan.acquire(mode, |held| {
-            let issue = self.recovery_issue_locked(held)?;
-            let permit = holder.resolve(held, issue, self.id)?;
-            if !matches!(
-                permit.role(),
-                RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain
-            ) {
-                return Err(Error::Scope);
-            }
-            Ok(MaintenanceControl::recovery(holder, issue))
-        })?
-    }
-
-    pub(in crate::basis::flat) fn check_maintenance_access_locked(
-        &self,
-        held: &mut TurnAccess<'_>,
         expected: HeldAt,
-        control: MaintenanceControl,
-    ) -> Result<(), Error> {
-        if let Some(ordinary) = control.ordinary_holding() {
-            return self.check_right(
-                held,
-                expected,
-                ordinary.reference(),
-                FlatRight::Maintain,
-                true,
-            );
-        }
-        let (holding, issue) = control
-            .recovery_holding()
-            .expect("grouped maintenance role");
-        self.check_recovery_maintenance_access_locked(held, expected, &holding, issue)
+        id: MaintenanceId,
+        access: AccessId,
+        mode: TurnMode,
+    ) -> Result<MaintenanceReceiver, Error> {
+        self.with_holding(expected, mode, |held, cell| {
+            let receiver = self
+                .locked(held)?
+                .original(expected)?
+                .maintenance
+                .and_then(|binding| binding.receiver)
+                .ok_or(cell::Error::Scope)?;
+            cell.check_maintenance_receiver(held, id, access, receiver.id())?;
+            Ok(receiver)
+        })
     }
 
     fn with_maintenance_authority<R>(
@@ -742,7 +730,7 @@ impl Flat {
             receiver,
             mode,
             |held, cell| {
-                let boundary = content::ContentBoundary {
+                let boundary = ContentBoundary {
                     held: slice.held,
                     maintenance: slice.round,
                     after: slice.after,

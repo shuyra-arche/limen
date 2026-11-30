@@ -1,11 +1,21 @@
 //! Two independently authorized and physically disjoint maintenance sides.
 
-use super::access::{Resident, Side};
+use super::super::{ContentBoundary, Error, Flat, FlatId};
+use super::{
+    MaintenanceControl, MaintenanceOutcome, MaintenanceReceiver, MaintenanceSlice,
+    access::{ObservedSlice, Resident, Side},
+};
+use crate::{
+    basis::{
+        cell::{self, AccessId, CellRef, Rights},
+        pend::HOLDING_TURNS,
+    },
+    metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+};
 
 #[cfg(test)]
 #[path = "../../../../tests/basis/flat/maintenance_copy.rs"]
 mod tests;
-use super::*;
 #[cfg(test)]
 pub(crate) use tests::while_copy_executing;
 
@@ -157,12 +167,11 @@ impl Flat {
             Some(controls),
             mode,
             |held, cells| {
-                let [read_boundary, write_boundary] =
-                    [read, write].map(|slice| content::ContentBoundary {
-                        held: slice.held,
-                        maintenance: slice.round,
-                        after: slice.after,
-                    });
+                let [read_boundary, write_boundary] = [read, write].map(|slice| ContentBoundary {
+                    held: slice.held,
+                    maintenance: slice.round,
+                    after: slice.after,
+                });
                 let read_cancellation = self.plan_content_access_locked(held, read_boundary)?;
                 let write_cancellation =
                     destination.plan_content_access_locked(held, write_boundary)?;

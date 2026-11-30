@@ -1,29 +1,30 @@
 //! Real closed Candidate publication and exact Recoverable disposition exits.
 
-use limen_treaty::model::{ByteRange, PageCount, PageOffset, PageRange};
+use limen_treaty::model::{ByteRange, PageCount, PageOffset};
 
-use super::{
-    AccessId, AccessPreparation, CellConstruction, Error, Flat, FlatDelete, HeldAt, HoldingId,
-    MaintenanceControl, MaintenanceId, MaintenanceRequest, MaintenanceRequestId, Phase,
-    RecoveryHolding, RecoveryPermit, RecoveryRole, Rights, TurnAccess, TurnMode, TurnWorkspace,
-    content::{
-        ContentBoundary, ContentCancellation, ContentDecisionId, ContentDisposition,
-        ContentEvidence, ContentExit, ContentHolding, ContentPublication,
-    },
+use super::super::{
+    Error, Flat, FlatDelete, FlatRetirement, HeldAt, HoldingId, MaintenanceControl,
+    MaintenanceRequest, MaintenanceRequestId, MaintenanceResult, Phase, TurnAccess, TurnMode,
+    TurnWorkspace, maintenance::request::Control, reserve_error,
 };
-use super::{MaintenanceResult, maintenance::request::Control};
+use super::{
+    ContentBoundary, ContentCancellation, ContentDecisionId, ContentDisposition, ContentEvidence,
+    ContentExit, ContentHolding, ContentPublication, RecoveryHolding, RecoveryPermit,
+    RecoveryReference, RecoveryRole,
+};
 use crate::{
     basis::{
-        cell::{CellSlot, construction::ClearedCell},
-        pend::{first_issue::Reference, initial::Handle},
+        cell::{
+            AccessId, AccessPreparation, CellConstruction, CellSlot, MaintenanceId, Rights,
+            construction::ClearedCell,
+        },
+        pend::initial::Handle,
     },
     metal::{identity::treaty::Generation, memory::allocator::treaty::MappedStorage},
 };
 
-pub type RecoveryReference = Reference<super::FlatId, RecoveryPermit>;
-
 impl Flat {
-    pub(super) fn plan_content_access_locked(
+    pub(in crate::basis::flat) fn plan_content_access_locked(
         &self,
         held: &mut TurnAccess<'_>,
         boundary: ContentBoundary,
@@ -36,7 +37,7 @@ impl Flat {
         Ok(content.plan_cancel(holding, boundary)?)
     }
 
-    pub(super) fn publish_content_access_locked(
+    pub(in crate::basis::flat) fn publish_content_access_locked(
         &self,
         held: &mut TurnAccess<'_>,
         boundary: ContentBoundary,
@@ -50,12 +51,6 @@ impl Flat {
                 .expect("preflighted original content");
             content.publish_cancel(holding, cancellation);
         }
-    }
-
-    pub(super) fn recovery_extent(&self) -> PageRange {
-        PageOffset::new(0)
-            .range(self.pages)
-            .expect("published nonempty Flat")
     }
 
     /// Prepare cleared bytes outside ordinary Turns and jointly create the
@@ -124,7 +119,7 @@ impl Flat {
                 let state = self.locked(held)?;
                 state.recovery_return()?;
                 let placement = state.prepare_interval(range)?;
-                let key = state.entries.next_key().map_err(super::reserve_error)?;
+                let key = state.entries.next_key().map_err(reserve_error)?;
                 let serial = Generation::next(state.last_holding).ok_or(Error::Exhausted)?;
                 let at = HeldAt {
                     flat: self.id,
@@ -480,7 +475,7 @@ impl Flat {
         )
     }
 
-    fn recovery_return_owner(&self) -> Result<&'static super::FlatRetirement, Error> {
+    fn recovery_return_owner(&self) -> Result<&'static FlatRetirement, Error> {
         self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
             state.recovery_return()

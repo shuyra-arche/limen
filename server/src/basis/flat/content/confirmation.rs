@@ -4,12 +4,11 @@ use limen_treaty::model::{PageOffset, PageRange};
 
 use crate::basis::pend::first_issue::{IssueId, ReceiveId};
 
+use super::super::{Error, Flat, TurnAccess, TurnLock, TurnMode, TurnWorkspace};
 use super::{
-    Error, Flat, RecoveryHolding, RecoveryRole, TurnAccess, TurnLock, TurnMode, TurnWorkspace,
-    content::{
-        ContentAction, ContentDecision, ContentDecisionId, ContentEvidenceConsent,
-        ContentEvidenceIssuer, ContentEvidenceOffer, ContentEvidencePermit, ContentSpec,
-    },
+    ContentAction, ContentDecision, ContentDecisionId, ContentEvidenceConsent,
+    ContentEvidenceIssuer, ContentEvidenceOffer, ContentEvidencePermit, ContentSpec,
+    RecoveryHolding, RecoveryRole,
 };
 
 /// The original confirmation and evidence-delivery result. Its retention is

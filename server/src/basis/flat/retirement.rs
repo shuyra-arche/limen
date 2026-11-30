@@ -3,17 +3,19 @@
 use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
 
 use super::{
-    AccessCursor, CellId, CellRef, CellReturn, DirectSlot, Error, Flat, FlatId, FlatPermit,
-    FlatRight, FlatSlot, HeldAt, Holding, HoldingAccess, Key, MaintenanceId, MaintenancePhase,
-    MaintenanceReceiver, Phase, State, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
-    cell,
-    content::{ContentBoundary, ContentDisposition},
-    recoverable::{
-        DELETE_POSITION, Disposition, RecoveryConsent, RecoveryHolding, RecoveryOffer,
-        RecoveryPermit, RecoveryReceiver, RecoveryRole,
-    },
+    DirectSlot, Error, Flat, FlatId, FlatPermit, FlatRight, FlatSlot, HeldAt, Holding,
+    HoldingAccess, Key, MaintenanceReceiver, Phase, RecoveryConsent, RecoveryHolding,
+    RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryRole, State, TurnAccess, TurnLock,
+    TurnMode, TurnPlan, TurnWorkspace,
+    content::{ContentBoundary, ContentDisposition, DELETE_POSITION, Disposition},
 };
-use crate::{basis::pend::first_issue, metal::memory::allocator::treaty::Retired};
+use crate::{
+    basis::{
+        cell::{self, AccessCursor, CellId, CellRef, CellReturn, MaintenanceId, MaintenancePhase},
+        pend::first_issue,
+    },
+    metal::memory::allocator::treaty::Retired,
+};
 
 #[derive(Clone, Copy)]
 struct Binding {
@@ -628,7 +630,7 @@ impl Flat {
             let binding = self.locked(held)?.original(candidate.at)?.maintenance;
             match (binding, cell.current_maintenance(held)?) {
                 (None, None) => Ok(None),
-                (Some(binding), Some((round, super::MaintenancePhase::Quiescent { after }))) => {
+                (Some(binding), Some((round, MaintenancePhase::Quiescent { after }))) => {
                     Ok(Some((binding.request, round, after)))
                 }
                 (Some(_), Some(_)) => Err(crate::basis::cell::Error::Access.into()),

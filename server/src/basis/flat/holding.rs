@@ -1,0 +1,381 @@
+//! Original Holding lookup, joint protection and ordinary disposition.
+
+use core::{cmp::Ordering, ptr};
+
+use limen_treaty::model::{ByteRange, PageOffset, PageRange};
+
+use super::{
+    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingInfo, HoldingOperation, HoldingRequestId,
+    HoldingResult, TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
+};
+use crate::basis::{
+    cell::{AccessId, AccessPreparation, CellConstruction, CellId, CellRef, CellReturn, Rights},
+    pend::{HOLDING_TURNS, HoldingAccess, HoldingLocator},
+};
+
+fn holding_request(
+    ticket: HoldingRequestId,
+    input: HoldingOperation,
+    attempt: impl FnOnce() -> Result<HoldingResult, Error>,
+) -> Result<HoldingResult, Error> {
+    if let Some(result) = ticket.replay(input)? {
+        return Ok(result);
+    }
+    match attempt() {
+        Ok(result) => Ok(result),
+        // Another invocation can have completed the original request
+        // between observation and discovery of its now-removed input.
+        Err(error) => ticket.replay(input).ok().flatten().ok_or(error),
+    }
+}
+
+pub(crate) struct HoldingTurn<'a> {
+    pub(super) flat: &'a Flat,
+    pub(super) expected: HeldAt,
+    cell: CellRef,
+}
+
+impl<'a> HoldingTurn<'a> {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'a, '_>) {
+        let _ = plan.insert(&self.flat.slot.state);
+        self.cell.slot().plan(plan);
+    }
+
+    pub(super) fn cell(&self, held: &mut TurnAccess<'_>) -> Result<CellRef, Error> {
+        let state = self.flat.locked(held)?;
+        if state.original(self.expected)?.cell.id() != self.cell.id() {
+            return Err(Error::Scope);
+        }
+        Ok(self.cell)
+    }
+}
+
+impl Flat {
+    pub(crate) fn prepare_holding(&self, expected: HeldAt) -> Result<HoldingTurn<'_>, Error> {
+        Ok(HoldingTurn {
+            flat: self,
+            expected,
+            cell: self.reference(expected)?,
+        })
+    }
+
+    pub(super) fn range(&self, at: PageOffset, cell: CellRef) -> Result<PageRange, Error> {
+        let length = self.granule.covering(cell.physical().length());
+        let range = at.range(length).ok_or(Error::Scope)?;
+        if range.end().get() > self.pages.get() {
+            return Err(Error::Scope);
+        }
+        Ok(range)
+    }
+
+    pub(super) fn reference(&self, expected: HeldAt) -> Result<CellRef, Error> {
+        self.slot.state.acquire(|state| {
+            state.check_instance(self.id)?;
+            Ok(state.original(expected)?.cell.reference())
+        })?
+    }
+
+    pub fn inspect(&self, at: PageOffset) -> Result<Option<HoldingInfo>, Error> {
+        if at.get() >= self.pages.get() {
+            return Err(Error::Scope);
+        }
+        self.slot.state.acquire(|state| {
+            state.check_instance(self.id)?;
+            let Some(slot) = state.tree.find(|slot| {
+                let range = state
+                    .entries
+                    .published_at(slot.index())
+                    .expect("indexed Holding")
+                    .1
+                    .range;
+                if at < range.start() {
+                    Ordering::Less
+                } else if at >= range.end() {
+                    Ordering::Greater
+                } else {
+                    Ordering::Equal
+                }
+            }) else {
+                return Ok(None);
+            };
+            let (key, holding) = state
+                .entries
+                .published_at(slot.index())
+                .expect("indexed Holding");
+            Ok(Some(HoldingInfo {
+                held: state.held_at(key, holding),
+                range: holding.range,
+                cell: holding.cell.id(),
+                physical: holding.cell.physical(),
+            }))
+        })?
+    }
+
+    /// Receive the original construction's disposition under a live HOLD
+    /// covering the full target interval. Replays read the original result.
+    pub fn hold(
+        &self,
+        at: PageOffset,
+        source: &'static CellConstruction,
+        id: CellId,
+        hold: HoldingAccess<FlatPermit>,
+        ticket: HoldingRequestId,
+        mode: TurnMode,
+    ) -> Result<HeldAt, Error> {
+        let input = HoldingOperation::Hold {
+            target: self.id,
+            at,
+            hold: hold.reference(),
+            construction: source,
+            cell: id,
+        };
+        let result = holding_request(ticket, input, || {
+            let cell = source.disposition(id)?;
+            let range = self.range(at, cell)?;
+            let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
+            let mut plan = workspace.plan();
+            plan.insert(&self.slot.state).expect("target Flat");
+            source.plan_disposition(&mut plan);
+            cell.slot().plan(&mut plan);
+            hold.plan(&mut plan)?;
+            ticket.plan(&mut plan);
+            plan.acquire(mode, |held| {
+                if let Some(result) = ticket.check(held, input)? {
+                    return Ok(result);
+                }
+                hold.resolve(held)?
+                    .verify_range(self.id, range, FlatRight::Hold)?;
+                let position = self.locked(held)?.prepare(range)?;
+                let disposition = source.take_disposition(held, cell)?;
+                let state = self.locked(held).expect("validated target Flat");
+                let result = HoldingResult::Held(state.publish(position, range, disposition));
+                ticket.finish(held, input, result);
+                Ok(result)
+            })?
+        })?;
+        let HoldingResult::Held(held) = result else {
+            unreachable!("holding request retains its original operation")
+        };
+        Ok(held)
+    }
+
+    /// Verify full source TRANSFER and destination HOLD windows before
+    /// jointly moving the original Cell and recording its new Holding.
+    pub fn transfer(
+        &self,
+        expected: HeldAt,
+        target: &Self,
+        at: PageOffset,
+        transfer: HoldingAccess<FlatPermit>,
+        hold: HoldingAccess<FlatPermit>,
+        ticket: HoldingRequestId,
+        mode: TurnMode,
+    ) -> Result<HeldAt, Error> {
+        let input = HoldingOperation::Transfer {
+            source: expected,
+            transfer: transfer.reference(),
+            target: target.id,
+            at,
+            hold: hold.reference(),
+        };
+        if expected.flat != self.id {
+            return Err(Error::Scope);
+        }
+        let result = holding_request(ticket, input, || {
+            if ptr::eq(self.slot, target.slot) {
+                return Err(Error::Scope);
+            }
+            let cell = self.reference(expected)?;
+            let range = target.range(at, cell)?;
+            let mut workspace = TurnWorkspace::<{ 4 + 2 * HOLDING_TURNS }>::new();
+            let mut plan = workspace.plan();
+            plan.insert(&self.slot.state).expect("source Flat");
+            plan.insert(&target.slot.state).expect("target Flat");
+            cell.slot().plan(&mut plan);
+            transfer.plan(&mut plan)?;
+            hold.plan(&mut plan)?;
+            ticket.plan(&mut plan);
+            plan.acquire(mode, |held| {
+                if let Some(result) = ticket.check(held, input)? {
+                    return Ok(result);
+                }
+                self.check_right(
+                    held,
+                    expected,
+                    transfer.reference(),
+                    FlatRight::Transfer,
+                    false,
+                )?;
+                hold.resolve(held)?
+                    .verify_range(target.id, range, FlatRight::Hold)?;
+                cell.check_open(held)?;
+                let (source, destination) = held
+                    .access_pair(&self.slot.state, &target.slot.state)
+                    .expect("distinct Flat slots");
+                destination.check_instance(target.id)?;
+                if source.original(expected)?.cell.id() != cell.id() {
+                    return Err(Error::Scope);
+                }
+                let position = destination.prepare(range)?;
+                let original = source.remove(expected);
+                let result =
+                    HoldingResult::Transferred(destination.publish(position, range, original));
+                ticket.finish(held, input, result);
+                Ok(result)
+            })?
+        })?;
+        let HoldingResult::Transferred(held) = result else {
+            unreachable!("holding request retains its original operation")
+        };
+        Ok(held)
+    }
+
+    /// Match logical scope and exact HeldAt before preparing a byte access
+    /// at the original Cell receiver. A later transfer cannot redirect it.
+    pub fn select_access(
+        &self,
+        expected: HeldAt,
+        select: HoldingAccess<FlatPermit>,
+        authority: &'static CellConstruction,
+        range: ByteRange,
+        rights: Rights,
+        receiver: &'static AccessPreparation,
+        mode: TurnMode,
+    ) -> Result<AccessId, Error> {
+        let cell = self.reference(expected)?;
+        let logical_page = |offset: u64| {
+            expected
+                .start
+                .get()
+                .checked_add(offset)
+                .map(PageOffset::new)
+                .ok_or(Error::Scope)
+        };
+        let first = logical_page(range.start().get() / self.granule.get())?;
+        let end = logical_page(1 + (range.end().get() - 1) / self.granule.get())?;
+        let pages = PageRange::new(first, end).ok_or(Error::Scope)?;
+        let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.slot.state).expect("source Flat");
+        select.plan(&mut plan)?;
+        authority.plan_access_preparation(&mut plan, cell, receiver);
+        plan.acquire(mode, |held| {
+            let state = self.locked(held)?;
+            state.check_ordinary()?;
+            let original = state.original(expected)?;
+            if original.cell.id() != cell.id() || !original.range.covers(pages) {
+                return Err(Error::Scope);
+            }
+            select
+                .resolve(held)?
+                .verify(expected, pages, FlatRight::Select)?;
+            Ok(authority.prepare_locked(held, cell, range, rights, receiver)?)
+        })?
+    }
+
+    /// Permanently shut the physical admission and move the exact Cell to
+    /// its prepaid independent return position in the same joint commit.
+    /// The logical interval can be reused immediately; physical RAM cannot.
+    pub fn release(
+        &self,
+        expected: HeldAt,
+        receiver: &'static CellReturn,
+        release: HoldingAccess<FlatPermit>,
+        ticket: HoldingRequestId,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let input = HoldingOperation::Release {
+            source: expected,
+            release: release.reference(),
+            receiver,
+        };
+        if expected.flat != self.id {
+            return Err(Error::Scope);
+        }
+        holding_request(ticket, input, || {
+            self.with_holding_plan::<{ 4 + HOLDING_TURNS }, _>(
+                expected,
+                mode,
+                |plan| {
+                    receiver.plan(plan);
+                    release.plan(plan)?;
+                    ticket.plan(plan);
+                    Ok(())
+                },
+                |held, cell| {
+                    if let Some(result) = ticket.check(held, input)? {
+                        return Ok(result);
+                    }
+                    self.check_right(
+                        held,
+                        expected,
+                        release.reference(),
+                        FlatRight::Release,
+                        false,
+                    )?;
+                    receiver.check_empty(held)?;
+                    cell.check_open(held)?;
+                    let state = self.locked(held).expect("validated source Flat");
+                    let original = state.remove(expected);
+                    original
+                        .shut_disposition(held)
+                        .expect("preflighted open Cell");
+                    receiver.receive(held, original);
+                    let result = HoldingResult::Released {
+                        held: expected,
+                        cell: cell.id(),
+                    };
+                    ticket.finish(held, input, result);
+                    Ok(result)
+                },
+            )
+        })?;
+        Ok(())
+    }
+
+    // Keep the original Holding identity and the actual Cell protected
+    // together for each bounded joint decision.
+    pub(super) fn with_holding<R>(
+        &self,
+        expected: HeldAt,
+        mode: TurnMode,
+        apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        self.with_holding_plan::<2, R>(expected, mode, |_| Ok(()), apply)
+    }
+
+    pub(super) fn with_holding_plan<'a, const N: usize, R>(
+        &'a self,
+        expected: HeldAt,
+        mode: TurnMode,
+        extend: impl FnOnce(&mut TurnPlan<'a, '_>) -> Result<(), Error>,
+        apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let original = self.prepare_holding(expected)?;
+        let mut workspace = TurnWorkspace::<N>::new();
+        let mut plan = workspace.plan();
+        original.plan(&mut plan);
+        extend(&mut plan)?;
+        plan.acquire(mode, |held| {
+            let cell = original.cell(held)?;
+            apply(held, cell)
+        })?
+    }
+
+    pub(super) fn check_right(
+        &self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        root: HoldingLocator<FlatPermit>,
+        right: FlatRight,
+        open: bool,
+    ) -> Result<(), Error> {
+        let state = self.locked(held)?;
+        state.check_ordinary()?;
+        if open {
+            state.check_open()?;
+        }
+        let range = state.original(at)?.range;
+        root.resolve(held)?.verify(at, range, right)
+    }
+}

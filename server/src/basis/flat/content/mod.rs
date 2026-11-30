@@ -24,6 +24,18 @@ use crate::{
 
 use super::{FlatId, HeldAt, Phase};
 
+mod confirmation;
+mod disposition;
+mod recoverable;
+
+pub use confirmation::{ContentConfirmation, ContentConfirmationReceipt};
+pub(super) use recoverable::{DELETE_POSITION, Disposition};
+pub use recoverable::{
+    RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoveryConsent, RecoveryHolding, RecoveryIssue,
+    RecoveryIssuer, RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference,
+    RecoveryRole,
+};
+
 pub type ContentVersion = NonZeroU64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -584,5 +596,5 @@ fn admit_action(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/basis/flat/content.rs"]
+#[path = "../../../../tests/basis/flat/content.rs"]
 mod tests;

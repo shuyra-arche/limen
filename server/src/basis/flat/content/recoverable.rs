@@ -2,15 +2,15 @@
 
 use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
 
-use super::{
-    Error, Flat, FlatDelete, FlatId, FlatRetirement, FlatSlot, HeldAt, Phase, RecoveryReference,
-    State, TurnAccess, TurnLock, TurnMode, TurnWorkspace,
-    content::{ContentDisposition, ContentHolding, ContentIndex, ContentStorage},
+use super::super::{
+    Error, Flat, FlatDelete, FlatId, FlatRetirement, FlatSlot, HeldAt, Phase, State, TurnAccess,
+    TurnLock, TurnMode, TurnWorkspace,
 };
+use super::{ContentDisposition, ContentHolding, ContentIndex, ContentStorage};
 use crate::basis::pend::first_issue::{self, IssueId, ReceiveId};
 
 pub const RECOVERY_ROLE_COUNT: usize = 10;
-pub(super) const DELETE_POSITION: usize = RECOVERY_ROLE_COUNT - 1;
+pub(in crate::basis::flat) const DELETE_POSITION: usize = RECOVERY_ROLE_COUNT - 1;
 
 /// Separate roles of a single exact Recoverable instance. Each initial role
 /// occupies an independently consented and revocable receiver position.
@@ -72,8 +72,9 @@ pub type RecoveryOffer = first_issue::Offer<FlatId, RecoveryPermit, RECOVERY_ROL
 pub type RecoveryReceiver = first_issue::FirstReceiver<FlatId, RecoveryPermit>;
 pub type RecoveryConsent = first_issue::Consent<FlatId, RecoveryPermit>;
 pub type RecoveryHolding = first_issue::Holding<FlatId, RecoveryPermit>;
+pub type RecoveryReference = first_issue::Reference<FlatId, RecoveryPermit>;
 
-pub(super) enum Disposition {
+pub(in crate::basis::flat) enum Disposition {
     Ordinary,
     Recoverable {
         issue: IssueId,
@@ -239,7 +240,7 @@ impl State {
         }
     }
 
-    pub(super) fn content_and_holding(
+    pub(in crate::basis::flat) fn content_and_holding(
         &self,
         expected: HeldAt,
     ) -> Result<(&ContentIndex, &ContentHolding), Error> {
@@ -272,7 +273,7 @@ impl State {
         Ok((content, holding.content.as_mut().ok_or(Error::Scope)?))
     }
 
-    pub(super) fn recovery_return(&self) -> Result<&'static FlatRetirement, Error> {
+    pub(in crate::basis::flat) fn recovery_return(&self) -> Result<&'static FlatRetirement, Error> {
         match self.disposition {
             Disposition::Recoverable { retirement, .. } => Ok(retirement),
             Disposition::Ordinary => Err(Error::Scope),
@@ -281,6 +282,12 @@ impl State {
 }
 
 impl Flat {
+    pub(super) fn recovery_extent(&self) -> PageRange {
+        PageOffset::new(0)
+            .range(self.pages)
+            .expect("published nonempty Flat")
+    }
+
     /// Resolve the actual instance's recorded issue. Callers must never
     /// substitute an IssueId supplied by a request or by a claimed role.
     pub(in crate::basis) fn recovery_issue_locked(
@@ -319,7 +326,7 @@ impl Flat {
         Ok(issue)
     }
 
-    pub(super) fn check_recovery_reference_locked(
+    pub(in crate::basis::flat) fn check_recovery_reference_locked(
         &self,
         held: &mut TurnAccess<'_>,
         authority: &RecoveryReference,
@@ -344,7 +351,7 @@ impl Flat {
         Ok(issue)
     }
 
-    pub(in crate::basis) fn check_recovery_maintenance_access_locked(
+    pub(in crate::basis::flat) fn check_recovery_maintenance_access_locked(
         &self,
         held: &mut TurnAccess<'_>,
         expected: HeldAt,
@@ -397,5 +404,5 @@ impl Flat {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/basis/flat/recoverable.rs"]
+#[path = "../../../../tests/basis/flat/recoverable.rs"]
 mod tests;

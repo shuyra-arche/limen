@@ -1,12 +1,41 @@
 //! Flat maintenance admission and its concrete protected transitions.
 
-use super::*;
+use limen_treaty::model::ByteRange;
+#[cfg(limen_cooperative)]
+use limen_treaty::model::PageRange;
+
+#[cfg(limen_cooperative)]
+use crate::{
+    basis::pend::{BranchRevoker, DirectSlot},
+    metal::sync::treaty::TurnPlan,
+};
+use crate::{
+    basis::{
+        cell::{
+            self, AccessCursor, AccessId, CellConstruction, CellRef, CellReturn, MaintenanceExit,
+            MaintenanceId, MaintenanceMode, MaintenancePhase,
+        },
+        pend::{HOLDING_TURNS, HoldingAccess, HoldingLocator},
+    },
+    metal::{
+        memory::access::treaty::ram::synchronize_coherent,
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    },
+};
+
+#[cfg(limen_cooperative)]
+use super::FlatIssuer;
+use super::{Error, Flat, FlatPermit, FlatRight, HeldAt, MaintenanceBinding, holding::HoldingTurn};
 
 mod access;
 pub(super) mod control;
 use control::ControlObservation;
+pub use control::MaintenanceControl;
+#[cfg(limen_cooperative)]
+pub(crate) use control::maintenance_successor;
 mod copy;
 pub(super) mod request;
+mod resident;
 use access::ObservedSlice;
 pub use access::{MaintenanceAccess, MaintenanceOutcome, MaintenanceReceiver};
 pub use copy::MaintenanceCopy;
@@ -56,26 +85,7 @@ pub fn cancel_maintenance_offer(
 /// Flat, Cell, request, and two independently installed grants.
 pub(crate) const PAIR_MAINTENANCE_TURNS: usize = 3 + 2 * HOLDING_TURNS;
 
-pub(crate) struct HoldingTurn<'a> {
-    flat: &'a Flat,
-    expected: HeldAt,
-    cell: CellRef,
-}
-
-impl<'a> HoldingTurn<'a> {
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'a, '_>) {
-        let _ = plan.insert(&self.flat.slot.state);
-        self.cell.slot().plan(plan);
-    }
-
-    pub(super) fn cell(&self, held: &mut TurnAccess<'_>) -> Result<CellRef, Error> {
-        let state = self.flat.locked(held)?;
-        if state.original(self.expected)?.cell.id() != self.cell.id() {
-            return Err(Error::Scope);
-        }
-        Ok(self.cell)
-    }
-
+impl HoldingTurn<'_> {
     pub(crate) fn offer_maintenance_held(
         &self,
         held: &mut TurnAccess<'_>,
@@ -295,14 +305,6 @@ impl Flat {
         Ok(())
     }
 
-    pub(crate) fn prepare_holding(&self, expected: HeldAt) -> Result<HoldingTurn<'_>, Error> {
-        Ok(HoldingTurn {
-            flat: self,
-            expected,
-            cell: self.reference(expected)?,
-        })
-    }
-
     /// Prepay one exact request with a separate live successor root.
     /// The successor must accept this specific offer before freeze.
     pub fn prepare_maintenance(
@@ -415,6 +417,169 @@ impl Flat {
                     ticket,
                     control::ordinary(successor.reference()),
                 )
+            },
+        )
+    }
+
+    pub fn maintenance_phase(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        mode: TurnMode,
+    ) -> Result<MaintenancePhase, Error> {
+        self.with_holding(expected, mode, |held, cell| {
+            Ok(cell.maintenance_phase(held, id)?)
+        })
+    }
+
+    /// Reacquire the single original Draining cursor, including after
+    /// the discovery worker was interrupted. No new access is issued.
+    pub fn maintenance_accesses(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        mode: TurnMode,
+    ) -> Result<AccessCursor, Error> {
+        self.with_holding(expected, mode, |held, cell| {
+            cell.maintenance_phase(held, id)?;
+            Ok(AccessCursor::maintaining(id, cell.slot(), held)?)
+        })
+    }
+
+    /// Advance one original drain or visibility step. The actual empty
+    /// AccessStore admits Synchronizing; a separate qualified coherent
+    /// memory barrier outside Turns admits Quiescent for that same round.
+    ///
+    /// # Safety
+    /// Only coherent Normal CPU RAM is admitted by this local profile.
+    /// The original owner excludes all independent accesses (including
+    /// remote processors, devices and noncoherent aliases) and keeps
+    /// the backing mapping valid. All previously accepted accesses must
+    /// complete their own actual retirement contracts. A fence is not
+    /// a substitute for those contracts or any required cache maintenance.
+    pub unsafe fn advance_maintenance(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        mode: TurnMode,
+    ) -> Result<MaintenancePhase, Error> {
+        let (phase, synchronize) = self.with_holding(expected, mode, |held, cell| {
+            let phase = cell.maintenance_phase(held, id)?;
+            if matches!(phase, MaintenancePhase::Draining { .. }) {
+                return Ok((cell.advance_drain(held, id)?, false));
+            }
+            Ok((
+                phase,
+                matches!(phase, MaintenancePhase::Synchronizing { .. }),
+            ))
+        })?;
+        if !synchronize {
+            return Ok(phase);
+        }
+        let MaintenancePhase::Synchronizing { after } = phase else {
+            unreachable!("original visibility boundary");
+        };
+        synchronize_coherent();
+        self.with_holding(expected, mode, |held, cell| {
+            Ok(unsafe { cell.finish_synchronization(held, id, after) }?)
+        })
+    }
+
+    /// Reopen only the original synchronized round on the exact live
+    /// Holding in an Open Flat. Existing grants are not reissued.
+    pub fn open_maintained(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        after: Option<AccessId>,
+        ticket: MaintenanceRequestId,
+        current: HoldingAccess<FlatPermit>,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        self.with_holding_plan::<{ 3 + HOLDING_TURNS }, _>(
+            expected,
+            mode,
+            |plan| {
+                ticket.plan(plan);
+                current.plan(plan)?;
+                Ok(())
+            },
+            |held, cell| {
+                self.check_right(
+                    held,
+                    expected,
+                    current.reference(),
+                    FlatRight::Maintain,
+                    true,
+                )?;
+                self.finish_maintenance_held(
+                    held,
+                    expected,
+                    cell,
+                    id,
+                    after,
+                    ticket,
+                    Some(control::ordinary(current.reference())),
+                    MaintenanceResult::Opened,
+                )
+            },
+        )
+    }
+
+    /// Release this exact synchronized round to the original prepaid
+    /// return owner. An already Shutting Flat can use this exit without
+    /// reopening ordinary admission.
+    pub fn release_maintained(
+        &self,
+        expected: HeldAt,
+        id: MaintenanceId,
+        after: Option<AccessId>,
+        ticket: MaintenanceRequestId,
+        current: HoldingAccess<FlatPermit>,
+        release: HoldingAccess<FlatPermit>,
+        receiver: &'static CellReturn,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        self.with_holding_plan::<{ 4 + 2 * HOLDING_TURNS }, _>(
+            expected,
+            mode,
+            |plan| {
+                ticket.plan(plan);
+                current.plan(plan)?;
+                release.plan(plan)?;
+                receiver.plan(plan);
+                Ok(())
+            },
+            |held, cell| {
+                self.check_right(
+                    held,
+                    expected,
+                    current.reference(),
+                    FlatRight::Maintain,
+                    false,
+                )?;
+                self.check_right(
+                    held,
+                    expected,
+                    release.reference(),
+                    FlatRight::Release,
+                    false,
+                )?;
+                receiver.check_empty(held)?;
+                self.finish_maintenance_held(
+                    held,
+                    expected,
+                    cell,
+                    id,
+                    after,
+                    ticket,
+                    Some(control::ordinary(current.reference())),
+                    MaintenanceResult::Released,
+                )?;
+                let state = self.locked(held)?;
+                let disposition = state.remove(expected);
+                receiver.receive(held, disposition);
+                Ok(())
             },
         )
     }

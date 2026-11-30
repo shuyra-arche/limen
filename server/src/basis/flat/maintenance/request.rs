@@ -10,7 +10,8 @@ use crate::{
     },
 };
 
-use super::{HeldAt, control::ControlObservation};
+use super::super::HeldAt;
+use super::control::ControlObservation;
 
 /// Prepaid storage for one offer, active request or unacknowledged result.
 pub struct MaintenanceRequest(TurnLock<Request>);

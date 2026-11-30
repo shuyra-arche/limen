@@ -6,11 +6,11 @@ use limen_treaty::model::{PageOffset, PageRange, PhysicalAddress};
 
 use super::MaintenanceRequestId;
 use super::{
-    Error, Flat, FlatPermit, FlatRight, HOLDING_TURNS, HeldAt, HoldingAccess, HoldingInfo,
-    HoldingLocator, State, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, control,
-    reserve_error,
+    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, HoldingInfo, HoldingLocator, State,
+    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, maintenance::control, reserve_error,
 };
 use crate::basis::cell::{AccessId, Cell, CellSlot, MaintenanceId, conversion};
+use crate::basis::pend::HOLDING_TURNS;
 use crate::metal::{
     identity::treaty::Generation,
     memory::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS},

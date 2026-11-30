@@ -7,9 +7,13 @@ use crate::basis::{
         first_issue::{IssueId, Reference},
     },
 };
-use crate::metal::sync::treaty::TurnPlan;
+use crate::metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace};
 
-use super::{FlatId, FlatPermit, MaintenanceRequestId, RecoveryHolding, RecoveryPermit};
+use super::super::{
+    Error, Flat, FlatId, FlatPermit, FlatRight, HeldAt, RecoveryHolding, RecoveryPermit,
+    RecoveryRole,
+};
+use super::MaintenanceRequestId;
 
 /// A typed observation retained by the original logical consent.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -116,5 +120,53 @@ pub(crate) fn maintenance_successor(
     match ticket.control_successor()? {
         ControlObservation::Ordinary(reference) => Ok(reference),
         ControlObservation::Recovery(..) => Err(cell::Error::Scope),
+    }
+}
+
+impl Flat {
+    /// Bind an actual grouped holder to this Flat's retained founding issue.
+    /// Preparing or accepting bytes still checks the exact round and window
+    /// under the joint Turn. An observer cannot obtain this actuator.
+    pub fn recovery_maintenance_control(
+        &self,
+        holder: RecoveryHolding,
+        mode: TurnMode,
+    ) -> Result<MaintenanceControl, Error> {
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.slot.state).expect("original Flat");
+        holder.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            let issue = self.recovery_issue_locked(held)?;
+            let permit = holder.resolve(held, issue, self.id)?;
+            if !matches!(
+                permit.role(),
+                RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain
+            ) {
+                return Err(Error::Scope);
+            }
+            Ok(MaintenanceControl::recovery(holder, issue))
+        })?
+    }
+
+    pub(super) fn check_maintenance_access_locked(
+        &self,
+        held: &mut TurnAccess<'_>,
+        expected: HeldAt,
+        control: MaintenanceControl,
+    ) -> Result<(), Error> {
+        if let Some(ordinary) = control.ordinary_holding() {
+            return self.check_right(
+                held,
+                expected,
+                ordinary.reference(),
+                FlatRight::Maintain,
+                true,
+            );
+        }
+        let (holding, issue) = control
+            .recovery_holding()
+            .expect("grouped maintenance role");
+        self.check_recovery_maintenance_access_locked(held, expected, &holding, issue)
     }
 }

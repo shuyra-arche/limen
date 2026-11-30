@@ -7,6 +7,20 @@ register. Nest owns translation and the effects that must settle before it
 returns a Mapping's access. Metal Allocator owns physical allocation, conversion
 and refund.
 
+## Flat modules
+
+- `flat/mod.rs` owns logical identities, the resident Flat, and its sparse
+  Holding index.
+- `flat/holding.rs` owns original Holding lookup, joint protection, and ordinary
+  Hold, Transfer, Select and Release. `flat/holding_request.rs` stores their
+  original requests and receipts.
+- `flat/maintenance/` owns the maintenance lifecycle, succession and byte
+  access. `resident.rs` handles maintenance rounds for Recoverable residents.
+- `flat/content/` owns Recoverable construction and roles, content decisions
+  and evidence, and Candidate construction and disposition.
+- `flat/conversion.rs` commits Split and Merge. `flat/retirement.rs` advances
+  the accepted DELETE and its original return position.
+
 ## Admission and exit
 
 Flat records an offer and the independent successor's acceptance before
