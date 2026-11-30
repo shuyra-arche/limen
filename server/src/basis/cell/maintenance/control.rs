@@ -165,7 +165,7 @@ impl MaintenanceControlRef {
 
     pub fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         match self.0 {
-            Observation::Ordinary(reference) => reference.plan(plan),
+            Observation::Ordinary(reference) => reference.plan(plan)?,
             Observation::Recovery(reference, _) => reference.plan(plan)?,
         }
         Ok(())

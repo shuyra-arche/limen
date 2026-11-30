@@ -2,19 +2,20 @@
 
 use core::{marker::PhantomData, num::NonZeroUsize, ops::Range};
 
+mod cage;
 mod fund;
-mod pend_space;
 mod segment;
+pub use cage::CageSource;
 pub use fund::{
     ChargeSettlement, Fund, FundConfig, FundError, FundEstablishFailure, PeriodKey, PeriodRecord,
     PeriodSettlement,
 };
-pub use pend_space::SpaceSource;
 
 use crate::{
     basis::{
+        cage::{CageBinding, CageRef},
         nest::{self, Binding as NestBinding, LocalNest, NestId, NestRef},
-        pend::{self, PendSpaceRef, SpaceBinding},
+        pend,
         room::{
             self, AdmissionId, IdleObservation, LeaveDestination, Occupancy, Participants,
             Processors, Queue, Room,
@@ -144,7 +145,7 @@ pub struct KernelBinding {
     affinity: Option<ProcessorId>,
     queue: Queue,
     nest: Option<NestRef>,
-    pend_space: Option<SpaceBinding>,
+    cage: Option<CageBinding>,
     span: Option<(usize, usize)>,
     extension: Option<treaty::extension::Lease>,
 }
@@ -306,16 +307,12 @@ impl Execution {
         self.create_unit(entry, None, None)
     }
 
-    /// Bind a new trusted Kernel Unit to this exact live PendSpace.
+    /// Bind a new trusted Kernel Unit to this exact live Cage.
     ///
     /// # Safety
     /// The entry must satisfy the requirements of `create`. The supplied
     /// space must have been appointed by the trusted constructor.
-    pub unsafe fn create_in_pend_space(
-        &self,
-        entry: Entry,
-        space: PendSpaceRef,
-    ) -> Result<UnitId, Error> {
+    pub unsafe fn create_in_cage(&self, entry: Entry, space: CageRef) -> Result<UnitId, Error> {
         let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
         self.create_unit(entry, Some(processor), Some(space))
     }
@@ -324,7 +321,7 @@ impl Execution {
         &self,
         entry: Entry,
         affinity: Option<ProcessorId>,
-        space: Option<PendSpaceRef>,
+        space: Option<CageRef>,
     ) -> Result<UnitId, Error> {
         self.publish_unit_with_space(
             KernelBinding {
@@ -332,7 +329,7 @@ impl Execution {
                 affinity,
                 queue: Queue::Ordinary,
                 nest: None,
-                pend_space: None,
+                cage: None,
                 span: None,
                 extension: None,
             },
@@ -347,7 +344,7 @@ impl Execution {
     fn publish_unit_with_space(
         &self,
         mut binding: KernelBinding,
-        space: Option<PendSpaceRef>,
+        space: Option<CageRef>,
     ) -> Result<UnitId, Error> {
         let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
@@ -370,14 +367,14 @@ impl Execution {
             }
             let result = (|| {
                 if let Some(space) = space {
-                    binding.pend_space = Some(space.bind(held).map_err(Error::Pend)?);
+                    binding.cage = Some(space.bind(held).map_err(Error::Pend)?);
                 }
                 if let Err((binding, error)) = held
                     .access(&self.units)
                     .expect("Unit owner")
                     .publish(unit, binding, start)
                 {
-                    if let Some(space) = binding.pend_space {
+                    if let Some(space) = binding.cage {
                         space.release(held);
                     }
                     return Err(error.into());
@@ -406,11 +403,11 @@ impl Execution {
     }
 
     /// Observe the space while the original execution binding is retained.
-    pub fn unit_pend_space(&self, unit: UnitId) -> Result<Option<PendSpaceRef>, Error> {
+    pub fn unit_cage(&self, unit: UnitId) -> Result<Option<CageRef>, Error> {
         self.units.acquire(|units| {
             Ok(units
                 .binding(unit)?
-                .and_then(|binding| binding.pend_space.as_ref().map(SpaceBinding::reference)))
+                .and_then(|binding| binding.cage.as_ref().map(CageBinding::reference)))
         })?
     }
 
@@ -846,7 +843,7 @@ impl Execution {
     }
 
     pub fn finish_end(&self, unit: UnitId) -> Result<(), Error> {
-        let space = self.unit_pend_space(unit)?;
+        let space = self.unit_cage(unit)?;
         let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.units).expect("Unit owner");
@@ -877,7 +874,7 @@ impl Execution {
                         .release(reference.id())
                         .expect("original retained reference");
                 }
-                if let Some(binding) = binding.pend_space {
+                if let Some(binding) = binding.cage {
                     assert!(Some(binding.reference()) == space);
                     binding.release(held);
                 }
@@ -947,11 +944,11 @@ impl Current {
         self.unit
     }
 
-    pub fn pend_space(&self) -> Result<Option<PendSpaceRef>, Error> {
+    pub fn cage(&self) -> Result<Option<CageRef>, Error> {
         self.occupancy()?;
         self.execution.units.acquire(|units| {
             let (binding, _) = units.live(self.unit)?;
-            Ok(binding.pend_space.as_ref().map(SpaceBinding::reference))
+            Ok(binding.cage.as_ref().map(CageBinding::reference))
         })?
     }
 

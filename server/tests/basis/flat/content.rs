@@ -14,7 +14,7 @@ use crate::{
         flat::{
             FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingStorage,
         },
-        pend::{Initial as InitialPend, PendSpace, RootSlot},
+        pend::{Initial as InitialPend, InitialSpend, RootSlot},
     },
     entry::boot::{
         Boot, Regions,
@@ -91,7 +91,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     }
     .unwrap();
     let allowance = allowance.unwrap();
-    let initial = Box::leak(Box::new(PendSpace::for_cells()));
+    let initial = Box::leak(Box::new(InitialSpend::for_cells()));
     let mut spending = None;
     let mut closing = None;
     let alignment = Alignment::new(PAGE).unwrap();

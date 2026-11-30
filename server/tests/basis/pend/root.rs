@@ -5,7 +5,7 @@ fn place() -> &'static RootSlot<u8> {
     Box::leak(Box::new(RootSlot::new()))
 }
 
-fn issue(place: &'static RootSlot<u8>) -> Result<(RootHolding<u8>, RootRevoker<u8>), Error> {
+fn issue(place: &'static RootSlot<u8>) -> Result<(RootHolding<u8>, RootRevoker), Error> {
     let mut workspace = TurnWorkspace::<1>::new();
     let mut plan = workspace.plan();
     place.plan(&mut plan);
@@ -19,7 +19,7 @@ fn change<T>(
 ) -> Result<T, Error> {
     let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 2 }>::new();
     let mut plan = workspace.plan();
-    source.plan(&mut plan);
+    source.plan(&mut plan)?;
     target.plan(&mut plan);
     plan.acquire(TurnMode::Fast, commit)?
 }
@@ -32,11 +32,15 @@ fn physical_receivers_share_and_move_the_original_ledger() {
     let moved = first
         .with_borrow(TurnMode::Slow, |borrow| {
             assert!(matches!(
-                change(first, original, |held| first.deliver(held, original, false)),
+                change(first, original, |held| first.deliver(
+                    held,
+                    original,
+                    DeliveryMode::Share
+                )),
                 Err(Error::Installed),
             ));
             let second = change(first, destination, |held| {
-                first.deliver(held, destination, false)
+                first.deliver(held, destination, DeliveryMode::Share)
             })
             .unwrap();
             assert_eq!(first.pend_id(), second.pend_id());
@@ -46,7 +50,7 @@ fn physical_receivers_share_and_move_the_original_ledger() {
             assert!(matches!(issue(original), Err(Error::Installed)));
 
             let moved = change(second, original, |held| {
-                second.deliver(held, original, true)
+                second.deliver(held, original, DeliveryMode::Transfer)
             })
             .unwrap();
             assert_eq!(moved.pend_id(), second.pend_id());
@@ -85,7 +89,7 @@ fn physical_receivers_share_and_move_the_original_ledger() {
     ));
     let (next, _) = issue(original).unwrap();
     assert_ne!(next.pend_id(), moved.pend_id());
-    assert_eq!(revoker.revoke(), Err(Error::Receiver));
+    assert!(matches!(revoker.revoke(), Err(Error::Receiver)));
     assert_eq!(moved.release(), Err(Error::Receiver));
     next.release().unwrap();
 }
@@ -112,7 +116,7 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     storage
         .0
         .acquire(|slot| {
-            let index = &slot.record.children;
+            let index = &slot.branch.children;
             let first = index.after(0).unwrap();
             assert_eq!(first.ordinal, 2);
             assert!(index.contains(2, first.value));
@@ -166,7 +170,7 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
     });
     waiting.recv().unwrap();
     let busy = change(first, destination, |held| {
-        first.deliver(held, destination, true)
+        first.deliver(held, destination, DeliveryMode::Transfer)
     });
     resume.send(()).unwrap();
     locked.join().unwrap();
@@ -176,7 +180,7 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
         Ok(7)
     );
     let moved = change(first, destination, |held| {
-        first.deliver(held, destination, true)
+        first.deliver(held, destination, DeliveryMode::Transfer)
     })
     .unwrap();
     assert_eq!(moved.pend_id(), first.pend_id());
@@ -192,15 +196,15 @@ fn terminal_generation_cannot_reissue_a_reclaimed_root() {
     original.reclaim(first.branch_id(), TurnMode::Slow).unwrap();
     original
         .0
-        .acquire(|slot| slot.record.root.generation = Some(Generation::LAST))
+        .acquire(|slot| slot.generation = Some(Generation::LAST))
         .unwrap();
     assert!(matches!(issue(original), Err(Error::Exhausted)));
     assert_eq!(first.release(), Err(Error::Exhausted));
     original
         .0
         .acquire(|slot| {
-            assert!(slot.record.root.record.is_none());
-            assert!(slot.holding.is_none());
+            assert!(slot.pend.is_none());
+            assert!(slot.holding.is_vacant());
         })
         .unwrap();
 }
@@ -219,7 +223,7 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
             Generation::FIRST,
         )
     };
-    let registrations: [Registration<u8>; 4] = change(holding, original, |held| {
+    let registrations: [Registration; 4] = change(holding, original, |held| {
         let records =
             core::array::from_fn(|index| holding.register_use(held, make_use(index)).unwrap());
         assert!(matches!(
@@ -274,7 +278,7 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
         assert_eq!(candidate.target(), expected.target());
         let mut work = TurnWorkspace::<1>::new();
         let mut plan = work.plan();
-        candidate.plan_admission(&mut plan);
+        candidate.plan_branch(&mut plan);
         plan.acquire(TurnMode::Fast, |held| {
             assert_eq!(candidate.check_handoff(held), Ok(true));
             candidate.acknowledge_handoff(held);
@@ -370,7 +374,7 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
         let issuer = scope.spawn(|| {
             let mut workspace = TurnWorkspace::<2>::new();
             let mut plan = workspace.plan();
-            parent.plan(&mut plan);
+            parent.plan(&mut plan).unwrap();
             receiver.plan(&mut plan);
             start.wait();
             plan.acquire(TurnMode::Slow, |held| parent.derive(held, receiver, 3))
@@ -427,7 +431,13 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
         )
     })
     .unwrap();
-    revoke.revoke().unwrap();
+    parent.release().unwrap();
+    assert_eq!(change(child, child_slot, |held| child.resolve(held)), Ok(3));
+    let sweep = revoke.revoke().unwrap();
+    assert_eq!(
+        change(child, child_slot, |held| child.resolve(held)),
+        Err(Error::Revoked)
+    );
     let (entered, waiting) = mpsc::channel();
     let (resume, done) = mpsc::channel();
     let locked = thread::spawn(move || {
@@ -440,8 +450,8 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
             .unwrap();
     });
     waiting.recv().unwrap();
-    let attempt = revoke.discover(TurnMode::Fast);
-    let use_attempt = revoke.discover(TurnMode::Fast);
+    let attempt = sweep.discover(TurnMode::Fast);
+    let use_attempt = sweep.discover(TurnMode::Fast);
     resume.send(()).unwrap();
     locked.join().unwrap();
 
@@ -461,37 +471,45 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
     .unwrap();
     assert!(child_slot.resume_revocation().unwrap().is_none());
     assert!(matches!(
-        revoke.discover(TurnMode::Fast),
+        sweep.discover(TurnMode::Fast),
         Ok(Discovery::Progress)
     ));
     assert!(child_slot.resume_revocation().unwrap().is_some());
     assert!(matches!(
-        revoke.discover(TurnMode::Fast),
+        sweep.discover(TurnMode::Fast),
         Ok(Discovery::Progress)
     ));
     child
         .with_borrow(TurnMode::Fast, |borrow| {
-            child.release().unwrap();
             assert!(matches!(
-                revoke.discover(TurnMode::Fast),
-                Ok(Discovery::Progress)
+                sweep.discover(TurnMode::Fast),
+                Ok(Discovery::Settled)
             ));
-            assert!(borrow.observe().unwrap().revoked);
+            assert_eq!(
+                borrow.observe(),
+                Ok(RootObservation {
+                    holdings: 1,
+                    revoked: true,
+                })
+            );
+            assert_eq!(
+                child_slot.reclaim(child.branch_id(), TurnMode::Fast),
+                Err(Error::Installed)
+            );
+            child.release().unwrap();
+            assert_eq!(
+                child_slot.reclaim(child.branch_id(), TurnMode::Fast),
+                Err(Error::References)
+            );
         })
         .unwrap();
-    assert!(matches!(
-        revoke.discover(TurnMode::Fast),
-        Ok(Discovery::Progress)
-    ));
-    assert!(matches!(
-        revoke.discover(TurnMode::Fast),
-        Ok(Discovery::Settled)
-    ));
+    child_slot
+        .reclaim(child.branch_id(), TurnMode::Fast)
+        .unwrap();
     let (replacement, _) = issue(child_slot).unwrap();
     assert_ne!(replacement.branch_id(), child.branch_id());
     assert_eq!(child.release(), Err(Error::Receiver));
     replacement.release().unwrap();
-    parent.release().unwrap();
     original
         .reclaim(parent.branch_id(), TurnMode::Slow)
         .unwrap();

@@ -228,8 +228,9 @@ impl Flat {
             mode,
             |plan| {
                 ticket.plan(plan);
-                current.plan(plan).expect("prepaid maintenance root Turn");
+                current.plan(plan)?;
                 evidence.plan(plan).expect("prepaid content evidence Turn");
+                Ok(())
             },
             |held, cell| {
                 self.locked(held)?.check_open()?;
@@ -287,10 +288,11 @@ impl Flat {
             mode,
             |plan| {
                 ticket.plan(plan);
-                current.plan(plan).expect("prepaid maintenance root Turn");
-                release.plan(plan).expect("prepaid release root Turn");
+                current.plan(plan)?;
+                release.plan(plan)?;
                 evidence.plan(plan).expect("prepaid content evidence Turn");
                 returning.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 let control = self.recovery_control(held, boundary.held, current)?;
@@ -366,6 +368,7 @@ impl Flat {
                 ticket.plan(plan);
                 evidence.plan(plan).expect("prepaid content evidence Turn");
                 returning.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 delete.check_accepted(held, self.id)?;
@@ -428,6 +431,7 @@ impl Flat {
                 delete.plan(plan);
                 ticket.plan(plan);
                 returning.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 delete.check_recovery_withdrawal(held, self.id, owner)?;

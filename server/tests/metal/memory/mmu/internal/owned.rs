@@ -5,7 +5,7 @@ use core::{mem::MaybeUninit, ptr};
 use limen_server::{
     basis::{
         cell::CellSlot,
-        pend::{self, Initial, PendSpace, Revoker},
+        pend::{self, Initial, InitialSpend, Revoker},
         table::{TableBranch, TableId, TableStore},
     },
     entry::boot::{Boot, Retirement},
@@ -28,7 +28,7 @@ pub(super) const PAGES: usize = 14;
 const PAGE: u64 = 4096;
 const LEVELS: usize = 4;
 
-static SPENDING: PendSpace = PendSpace::for_page_tables();
+static SPENDING: InitialSpend = InitialSpend::for_page_tables();
 const SPARES: usize = 3;
 static CONSTRUCTION: [AllocationConstruction; LEVELS + SPARES] =
     [const { AllocationConstruction::new() }; LEVELS + SPARES];

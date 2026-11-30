@@ -6,10 +6,18 @@ use core::{
 };
 mod index;
 use index::Index;
+mod holding;
+#[cfg(any(limen_cooperative, test))]
+use holding::HeldPend;
+#[cfg(all(not(limen_cooperative), test))]
+use holding::Installation;
 #[cfg(limen_cooperative)]
-mod local;
-#[cfg(limen_cooperative)]
-pub(super) use local::{LocalHolding, LocalReceiver};
+pub(in crate::basis) use holding::{
+    ErasedHoldingRef, HoldingPosition, Installation, PositionAccess, PositionRef,
+};
+#[cfg(not(limen_cooperative))]
+use holding::{HoldingPosition, PositionRef};
+use holding::{PendRef, PendStorage};
 #[cfg(any(limen_cooperative, test))]
 mod revocation;
 #[cfg(test)]
@@ -18,7 +26,7 @@ mod tests;
 #[cfg(any(limen_cooperative, test))]
 pub(crate) use revocation::{Discovery, Registration, UseTarget};
 
-use super::{Error, ResidentRoot};
+use super::{Admission, Error, Pend};
 use crate::metal::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -29,10 +37,10 @@ pub(crate) const MAX_DEPTH: usize = 4;
 const CHILDREN: usize = 4;
 const REFERENCE_LIMIT: usize = 64;
 
-struct Record<Permit: 'static> {
-    root: ResidentRoot<Permit>,
-    parent: Option<Authority<Permit>>,
-    children: Index<Authority<Permit>, CHILDREN>,
+struct Branch {
+    admission: Admission,
+    parent: Option<BranchRef>,
+    children: Index<BranchRef, CHILDREN>,
     #[cfg(any(limen_cooperative, test))]
     child_after: u64,
     #[cfg(any(limen_cooperative, test))]
@@ -43,48 +51,83 @@ struct Record<Permit: 'static> {
     schedule: revocation::Schedule,
 }
 
-impl<Permit: Copy> Record<Permit> {
-    fn ready_to_reclaim(&self, generation: Generation, references: usize) -> Result<(), Error> {
-        if self.root.get(generation)?.is_held() {
-            return Err(Error::Installed);
+impl Branch {
+    const OPEN: Self = Self {
+        admission: Admission::Open,
+        parent: None,
+        children: Index::new(),
+        #[cfg(any(limen_cooperative, test))]
+        child_after: 0,
+        #[cfg(any(limen_cooperative, test))]
+        uses: Index::new(),
+        #[cfg(any(limen_cooperative, test))]
+        use_after: 0,
+        #[cfg(any(limen_cooperative, test))]
+        schedule: revocation::Schedule::NEW,
+    };
+
+    fn check_open(&self) -> Result<(), Error> {
+        match self.admission {
+            Admission::Open => Ok(()),
+            Admission::Shut => Err(Error::Revoked),
         }
-        if references != 0 || !self.children.is_empty() {
-            return Err(Error::References);
+    }
+
+    fn is_settled(&self) -> bool {
+        if !self.children.is_empty() {
+            return false;
         }
         #[cfg(any(limen_cooperative, test))]
         if !self.uses.is_empty() {
-            return Err(Error::References);
+            return false;
         }
-        Ok(())
+        true
     }
 }
 
 struct Slot<Permit: 'static> {
+    holding: HoldingPosition,
     generation: Option<Generation>,
-    holding: Option<Authority<Permit>>,
-    record: Record<Permit>,
+    pend: Option<Pend<Permit>>,
+    branch: Branch,
 }
 
 impl<Permit: Copy> Slot<Permit> {
-    #[cfg(any(limen_cooperative, test))]
-    fn next_holding(&self) -> Result<Generation, Error> {
-        if self.holding.is_some() {
+    fn pend(&self, generation: Generation) -> Result<&Pend<Permit>, Error> {
+        if self.generation != Some(generation) {
+            return Err(Error::Receiver);
+        }
+        self.pend.as_ref().ok_or(Error::Receiver)
+    }
+
+    fn pend_mut(&mut self, generation: Generation) -> Result<&mut Pend<Permit>, Error> {
+        if self.generation != Some(generation) {
+            return Err(Error::Receiver);
+        }
+        self.pend.as_mut().ok_or(Error::Receiver)
+    }
+
+    fn ready_to_reclaim(&self, generation: Generation, references: usize) -> Result<(), Error> {
+        if self.pend(generation)?.is_held() {
             return Err(Error::Installed);
         }
-        Generation::next(self.generation).ok_or(Error::Exhausted)
+        if references != 0 || !self.branch.is_settled() {
+            return Err(Error::References);
+        }
+        Ok(())
     }
 
     #[cfg(any(limen_cooperative, test))]
     fn next_root(&self, references: usize) -> Result<Generation, Error> {
-        if let Some(generation) = self.record.root.generation {
-            if self.record.root.record.is_some() {
-                self.record.ready_to_reclaim(generation, references)?;
-                if self.record.parent.is_some() {
+        if let Some(generation) = self.generation {
+            if self.pend.is_some() {
+                self.ready_to_reclaim(generation, references)?;
+                if self.branch.parent.is_some() {
                     return Err(Error::References);
                 }
             }
         }
-        self.record.root.next_publication()
+        Generation::next(self.generation).ok_or(Error::Exhausted)
     }
 }
 
@@ -97,21 +140,10 @@ impl<Permit: Copy> RootSlot<Permit> {
     pub const fn new() -> Self {
         Self(
             TurnLock::new(Slot {
+                holding: HoldingPosition::EMPTY,
                 generation: None,
-                holding: None,
-                record: Record {
-                    root: ResidentRoot::EMPTY,
-                    parent: None,
-                    children: Index::new(),
-                    #[cfg(any(limen_cooperative, test))]
-                    child_after: 0,
-                    #[cfg(any(limen_cooperative, test))]
-                    uses: Index::new(),
-                    #[cfg(any(limen_cooperative, test))]
-                    use_after: 0,
-                    #[cfg(any(limen_cooperative, test))]
-                    schedule: revocation::Schedule::NEW,
-                },
+                pend: None,
+                branch: Branch::OPEN,
             }),
             AtomicUsize::new(0),
         )
@@ -125,7 +157,7 @@ impl<Permit: Copy> RootSlot<Permit> {
     #[cfg(any(limen_cooperative, test))]
     pub(crate) fn check_publication(&'static self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let slot = held.access(&self.0).ok_or(Error::Protection)?;
-        slot.next_holding()?;
+        slot.holding.next_generation()?;
         slot.next_root(self.1.load(Ordering::Acquire))?;
         Ok(())
     }
@@ -135,7 +167,10 @@ impl<Permit: Copy> RootSlot<Permit> {
         &'static self,
         held: &mut TurnAccess<'_>,
         permit: Permit,
-    ) -> Result<(RootHolding<Permit>, RootRevoker<Permit>), Error> {
+    ) -> Result<(RootHolding<Permit>, RootRevoker), Error>
+    where
+        Permit: Send,
+    {
         self.publish_root(held, permit, None)
     }
 
@@ -144,26 +179,22 @@ impl<Permit: Copy> RootSlot<Permit> {
         &'static self,
         held: &mut TurnAccess<'_>,
         permit: Permit,
-        parent: Option<Authority<Permit>>,
-    ) -> Result<(RootHolding<Permit>, RootRevoker<Permit>), Error> {
-        let generation = self.next_holding(held)?;
+        parent: Option<BranchRef>,
+    ) -> Result<(RootHolding<Permit>, RootRevoker), Error>
+    where
+        Permit: Send,
+    {
+        let receiver = PositionRef::new(self, None, 0).prepare(held)?;
         let target = self.publish_authority(held, permit, parent)?;
-        let holding = self.install(held, generation, target);
+        let holding = receiver.install(held, HeldPend(target));
         Ok((
             holding,
             RootRevoker {
-                target,
+                target: target.0,
                 // The trusted issuer explicitly grants self-revocation.
-                authority: target,
+                authority: target.0,
             },
         ))
-    }
-
-    #[cfg(any(limen_cooperative, test))]
-    fn next_holding(&self, held: &mut TurnAccess<'_>) -> Result<Generation, Error> {
-        held.access(&self.0)
-            .ok_or(Error::Protection)?
-            .next_holding()
     }
 
     #[cfg(any(limen_cooperative, test))]
@@ -171,64 +202,46 @@ impl<Permit: Copy> RootSlot<Permit> {
         &'static self,
         held: &mut TurnAccess<'_>,
         permit: Permit,
-        parent: Option<Authority<Permit>>,
-    ) -> Result<Authority<Permit>, Error> {
+        parent: Option<BranchRef>,
+    ) -> Result<PendRef, Error>
+    where
+        Permit: Send,
+    {
         let slot = held.access(&self.0).ok_or(Error::Protection)?;
-        let root_id = slot.next_root(self.1.load(Ordering::Acquire))?;
-        let target = Authority {
-            position: self,
-            generation: root_id,
-            depth: parent.map_or(1, |parent| parent.depth + 1),
-        };
-        slot.record.root.publish(root_id, permit);
-        slot.record.parent = parent;
-        slot.record.children = Index::new();
-        #[cfg(any(limen_cooperative, test))]
-        {
-            slot.record.child_after = 0;
-            slot.record.uses = Index::new();
-            slot.record.use_after = 0;
-            slot.record.schedule = revocation::Schedule::NEW;
-        }
-        Ok(target)
-    }
-
-    #[cfg(any(limen_cooperative, test))]
-    fn install(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        generation: Generation,
-        authority: Authority<Permit>,
-    ) -> RootHolding<Permit> {
-        let slot = held.access(&self.0).expect("preflighted receiver");
+        let generation = slot.next_root(self.1.load(Ordering::Acquire))?;
         slot.generation = Some(generation);
-        slot.holding = Some(authority);
-        RootHolding(RootRef {
-            slot: HoldingSlot::Root(self),
+        slot.pend = Some(Pend::held(permit));
+        slot.branch = Branch {
+            parent,
+            ..Branch::OPEN
+        };
+        Ok(PendRef(BranchRef {
+            storage: self,
             generation,
-            authority,
-        })
+            depth: parent.map_or(1, |parent| parent.depth + 1),
+        }))
     }
 
     /// Reclaim just the supplied record. Its holding position can be serving
-    /// another root. A derived branch unlinks from its original parent in the
-    /// same commit, after its own holdings, references and edges have ended.
-    pub fn reclaim(&'static self, original: BranchId, mode: TurnMode) -> Result<(), Error> {
+    /// another root. An exhausted leaf may still need to detach its edge
+    /// when ordinary retirement beats the parent's revocation sweep.
+    pub fn reclaim(&'static self, original: BranchId, mode: TurnMode) -> Result<(), Error>
+    where
+        Permit: Send,
+    {
         if original.position != ptr::from_ref(self).addr() {
             return Err(Error::Receiver);
         }
         let generation = original.generation;
         let parent = self.0.acquire(|state| {
-            state
-                .record
-                .ready_to_reclaim(generation, self.1.load(Ordering::Acquire))?;
-            Ok::<_, Error>(state.record.parent)
+            state.ready_to_reclaim(generation, self.1.load(Ordering::Acquire))?;
+            Ok::<_, Error>(state.branch.parent)
         })??;
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
         if let Some(parent) = parent {
-            parent.position.plan(&mut plan);
+            parent.plan(&mut plan);
         }
         plan.acquire(mode, |held| self.reclaim_locked(held, generation, parent))?
     }
@@ -237,19 +250,20 @@ impl<Permit: Copy> RootSlot<Permit> {
         &'static self,
         held: &mut TurnAccess<'_>,
         generation: Generation,
-        parent: Option<Authority<Permit>>,
-    ) -> Result<(), Error> {
+        parent: Option<BranchRef>,
+    ) -> Result<(), Error>
+    where
+        Permit: Send,
+    {
         let state = held.access(&self.0).ok_or(Error::Protection)?;
-        state
-            .record
-            .ready_to_reclaim(generation, self.1.load(Ordering::Acquire))?;
-        if state.record.parent != parent {
+        state.ready_to_reclaim(generation, self.1.load(Ordering::Acquire))?;
+        if state.branch.parent != parent {
             return Err(Error::Receiver);
         }
         if let Some(parent) = parent {
-            let original = parent.record(held)?;
-            if !original.children.remove(Authority {
-                position: self,
+            let original = parent.get(held)?;
+            if !original.children.remove(BranchRef {
+                storage: self,
                 generation,
                 depth: parent.depth + 1,
             }) {
@@ -257,8 +271,8 @@ impl<Permit: Copy> RootSlot<Permit> {
             }
         }
         let state = held.access(&self.0).expect("original protected record");
-        state.record.root.record = None;
-        state.record.parent = None;
+        state.pend = None;
+        state.branch.parent = None;
         Ok(())
     }
 }
@@ -269,30 +283,6 @@ impl<Permit: Copy> Default for RootSlot<Permit> {
     }
 }
 
-/// A weak, exact locator. The permanent position makes its Turn address
-/// stable; lookup checks the generation before it can see a reused record.
-struct Authority<Permit: 'static> {
-    position: &'static RootSlot<Permit>,
-    generation: Generation,
-    depth: u8,
-}
-
-impl<Permit> Copy for Authority<Permit> {}
-
-impl<Permit> Clone for Authority<Permit> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<Permit> PartialEq for Authority<Permit> {
-    fn eq(&self, other: &Self) -> bool {
-        ptr::eq(self.position, other.position) && self.generation == other.generation
-    }
-}
-
-impl<Permit> Eq for Authority<Permit> {}
-
 /// Identity of the permission and holding ledger, independent of local slots.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PendId {
@@ -300,47 +290,65 @@ pub struct PendId {
     generation: Generation,
 }
 
-/// Identity of the original branch within its supplied resident record.
+/// Identity of a branch within its supplied resident record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BranchId {
     position: usize,
     generation: Generation,
 }
 
-impl<Permit: Copy> Authority<Permit> {
-    fn branch_id(self) -> BranchId {
+/// The storage is permanent and the generation is checked in every protected
+/// access. The locator and all branch topology are independent of Permit.
+#[derive(Clone, Copy)]
+struct BranchRef {
+    storage: &'static dyn PendStorage,
+    generation: Generation,
+    depth: u8,
+}
+
+impl PartialEq for BranchRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.id() == other.id()
+    }
+}
+
+impl Eq for BranchRef {}
+
+impl BranchRef {
+    fn id(self) -> BranchId {
         BranchId {
-            position: ptr::from_ref(self.position).addr(),
+            position: ptr::from_ref(self.storage).addr(),
             generation: self.generation,
         }
     }
 
-    fn record<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut Record<Permit>, Error> {
-        let state = held.access(&self.position.0).ok_or(Error::Protection)?;
-        state.record.root.get(self.generation)?;
-        Ok(&mut state.record)
+    fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+        self.storage.plan(plan);
+    }
+
+    fn get<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut Branch, Error> {
+        self.storage.branch(held, self.generation)
     }
 
     fn plan_chain(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         let mut current = self;
         for _ in 1..self.depth {
-            current.position.plan(plan);
-            current = current.position.0.acquire(|state| {
-                state.record.root.get(current.generation)?;
-                state.record.parent.ok_or(Error::Receiver)
-            })??;
+            current.plan(plan);
+            current = current
+                .storage
+                .parent(current.generation)?
+                .ok_or(Error::Receiver)?;
         }
-        current.position.plan(plan);
+        current.plan(plan);
         Ok(())
     }
 
     fn check_chain(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let mut current = Some(self);
         for _ in 0..self.depth {
-            let branch = current.ok_or(Error::Receiver)?;
-            let record = branch.record(held)?;
-            record.root.get(branch.generation)?.check_open()?;
-            current = record.parent;
+            let branch = current.ok_or(Error::Receiver)?.get(held)?;
+            branch.check_open()?;
+            current = branch.parent;
         }
         if current.is_some() {
             return Err(Error::Receiver);
@@ -349,86 +357,13 @@ impl<Permit: Copy> Authority<Permit> {
     }
 }
 
-enum HoldingSlot<Permit: 'static> {
-    #[cfg_attr(
-        not(any(limen_cooperative, test)),
-        expect(dead_code, reason = "root installation requires cooperative execution")
-    )]
-    Root(&'static RootSlot<Permit>),
-    #[cfg(limen_cooperative)]
-    Local(&'static LocalReceiver),
-}
-
-impl<Permit> Copy for HoldingSlot<Permit> {}
-
-impl<Permit> Clone for HoldingSlot<Permit> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<Permit> PartialEq for HoldingSlot<Permit> {
-    fn eq(&self, other: &Self) -> bool {
-        match (*self, *other) {
-            (Self::Root(left), Self::Root(right)) => ptr::eq(left, right),
-            #[cfg(limen_cooperative)]
-            (Self::Local(left), Self::Local(right)) => ptr::eq(left, right),
-            #[cfg(limen_cooperative)]
-            _ => false,
-        }
-    }
-}
-
-impl<Permit: Copy> HoldingSlot<Permit> {
-    fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        match self {
-            Self::Root(root) => root.plan(plan),
-            #[cfg(limen_cooperative)]
-            Self::Local(receiver) => receiver.plan(plan),
-        }
-    }
-
-    fn clear(self, held: &mut TurnAccess<'_>) {
-        match self {
-            Self::Root(root) => held.access(&root.0).expect("checked root holding").holding = None,
-            #[cfg(limen_cooperative)]
-            Self::Local(receiver) => receiver.clear(held),
-        }
-    }
-
-    #[cfg(any(limen_cooperative, test))]
-    fn next_holding(self, held: &mut TurnAccess<'_>) -> Result<Generation, Error> {
-        match self {
-            Self::Root(root) => root.next_holding(held),
-            #[cfg(limen_cooperative)]
-            Self::Local(receiver) => receiver.next_holding(held),
-        }
-    }
-
-    #[cfg(any(limen_cooperative, test))]
-    fn install(
-        self,
-        held: &mut TurnAccess<'_>,
-        generation: Generation,
-        authority: Authority<Permit>,
-    ) -> RootHolding<Permit>
-    where
-        Permit: Send,
-    {
-        match self {
-            Self::Root(root) => root.install(held, generation, authority),
-            #[cfg(limen_cooperative)]
-            Self::Local(receiver) => receiver.install(held, generation, authority),
-        }
-    }
-}
-
 /// Observation of the exact original holding position, including which
 /// authority it installed. It carries no new operating or revocation right.
 pub struct RootRef<Permit: 'static> {
-    slot: HoldingSlot<Permit>,
+    slot: PositionRef,
     generation: Generation,
-    authority: Authority<Permit>,
+    pend: PendRef,
+    permit: core::marker::PhantomData<fn() -> Permit>,
 }
 
 impl<Permit> Clone for RootRef<Permit> {
@@ -441,9 +376,7 @@ impl<Permit> Copy for RootRef<Permit> {}
 
 impl<Permit> PartialEq for RootRef<Permit> {
     fn eq(&self, other: &Self) -> bool {
-        self.slot == other.slot
-            && self.generation == other.generation
-            && self.authority == other.authority
+        self.slot == other.slot && self.generation == other.generation && self.pend == other.pend
     }
 }
 
@@ -451,46 +384,39 @@ impl<Permit> Eq for RootRef<Permit> {}
 
 impl<Permit: Copy> RootRef<Permit> {
     pub fn pend_id(self) -> PendId {
+        let id = self.pend.0.id();
         PendId {
-            position: ptr::from_ref(self.authority.position).addr(),
-            generation: self.authority.generation,
+            position: id.position,
+            generation: id.generation,
         }
     }
 
     #[cfg(any(limen_cooperative, test))]
-    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.slot.plan(plan);
-        // A changed generation during discovery also fails final validation.
-        let _ = self.authority.plan_chain(plan);
+        self.pend.0.plan_chain(plan)
     }
 
     fn check_holding(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        match self.slot {
-            HoldingSlot::Root(root) => {
-                let slot = held.access(&root.0).ok_or(Error::Protection)?;
-                if slot.generation != Some(self.generation) {
-                    return Err(Error::Receiver);
-                }
-                if slot.holding != Some(self.authority) {
-                    return Err(Error::Exhausted);
-                }
-                Ok(())
-            }
-            #[cfg(limen_cooperative)]
-            HoldingSlot::Local(receiver) => receiver.check(held, self),
+        let installed = self.slot.get(held, self.generation)?;
+        if installed != self.pend {
+            return Err(Error::Exhausted);
         }
+        Ok(())
     }
 
     #[cfg(any(limen_cooperative, test))]
     pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
         self.check_holding(held)?;
-        self.authority.check_chain(held)?;
-        self.authority
-            .record(held)?
-            .root
-            .get(self.authority.generation)?
-            .resolve()
+        self.pend.0.check_chain(held)?;
+        self.pend.ledger::<Permit>(held)?.resolve()
     }
+}
+
+#[cfg(any(limen_cooperative, test))]
+pub(crate) enum DeliveryMode {
+    Share,
+    Transfer,
 }
 
 /// Alias of an installed holding. Copying it leaves the holding ledger alone.
@@ -522,12 +448,17 @@ impl<Permit: Copy> RootHolding<Permit> {
     }
 
     pub fn branch_id(self) -> BranchId {
-        self.0.authority.branch_id()
+        self.0.pend.0.id()
     }
 
     #[cfg(any(limen_cooperative, test))]
-    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.0.plan(plan);
+    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.0.plan(plan)
+    }
+
+    pub(crate) fn plan_release(self, plan: &mut TurnPlan<'_, '_>) {
+        self.0.slot.plan(plan);
+        self.0.pend.0.plan(plan);
     }
 
     #[cfg(any(limen_cooperative, test))]
@@ -540,50 +471,32 @@ impl<Permit: Copy> RootHolding<Permit> {
         self,
         held: &mut TurnAccess<'_>,
         receiver: &'static RootSlot<Permit>,
-        transfer: bool,
+        mode: DeliveryMode,
     ) -> Result<Self, Error>
     where
         Permit: Send,
     {
-        self.deliver_in(held, HoldingSlot::Root(receiver), transfer)
-    }
-
-    #[cfg(limen_cooperative)]
-    pub(super) fn deliver_local(
-        self,
-        held: &mut TurnAccess<'_>,
-        receiver: &'static LocalReceiver,
-        transfer: bool,
-    ) -> Result<Self, Error>
-    where
-        Permit: Send,
-    {
-        self.deliver_in(held, HoldingSlot::Local(receiver), transfer)
+        let receiver = PositionRef::new(receiver, None, 0).prepare(held)?;
+        self.deliver_to(held, receiver, mode)
     }
 
     #[cfg(any(limen_cooperative, test))]
-    fn deliver_in(
+    pub(in crate::basis) fn deliver_to(
         self,
         held: &mut TurnAccess<'_>,
-        receiver: HoldingSlot<Permit>,
-        transfer: bool,
-    ) -> Result<Self, Error>
-    where
-        Permit: Send,
-    {
+        receiver: Installation,
+        mode: DeliveryMode,
+    ) -> Result<Self, Error> {
         self.resolve(held)?;
-        let generation = receiver.next_holding(held)?;
-        let authority = self.0.authority;
-        if transfer {
-            self.0.slot.clear(held);
-        } else {
-            authority
-                .record(held)?
-                .root
-                .get_mut(authority.generation)?
-                .share()?;
-        }
-        Ok(receiver.install(held, generation, authority))
+        let pend = self.0.pend;
+        let holding = match mode {
+            DeliveryMode::Transfer => self.0.slot.take(held),
+            DeliveryMode::Share => {
+                pend.ledger::<Permit>(held)?.share()?;
+                HeldPend(pend)
+            }
+        };
+        Ok(receiver.install(held, holding))
     }
 
     #[cfg(any(limen_cooperative, test))]
@@ -592,55 +505,41 @@ impl<Permit: Copy> RootHolding<Permit> {
         held: &mut TurnAccess<'_>,
         receiver: &'static RootSlot<Permit>,
         narrowed: Permit,
-    ) -> Result<(Self, RootRevoker<Permit>), Error>
+    ) -> Result<(Self, RootRevoker), Error>
     where
         Permit: Send,
     {
-        self.derive_in(held, receiver, HoldingSlot::Root(receiver), narrowed)
-    }
-
-    #[cfg(limen_cooperative)]
-    pub(super) fn derive_local(
-        self,
-        held: &mut TurnAccess<'_>,
-        storage: &'static RootSlot<Permit>,
-        receiver: &'static LocalReceiver,
-        narrowed: Permit,
-    ) -> Result<(Self, RootRevoker<Permit>), Error>
-    where
-        Permit: Send,
-    {
-        self.derive_in(held, storage, HoldingSlot::Local(receiver), narrowed)
+        let destination = PositionRef::new(receiver, None, 0).prepare(held)?;
+        self.derive_into(held, receiver, destination, narrowed)
     }
 
     #[cfg(any(limen_cooperative, test))]
-    fn derive_in(
+    pub(in crate::basis) fn derive_into(
         self,
         held: &mut TurnAccess<'_>,
         storage: &'static RootSlot<Permit>,
-        receiver: HoldingSlot<Permit>,
+        receiver: Installation,
         narrowed: Permit,
-    ) -> Result<(Self, RootRevoker<Permit>), Error>
+    ) -> Result<(Self, RootRevoker), Error>
     where
         Permit: Send,
     {
         self.resolve(held)?;
-        let parent = self.0.authority;
+        let parent = self.0.pend.0;
         if usize::from(parent.depth) == MAX_DEPTH {
             return Err(Error::Capacity);
         }
-        let index = parent.record(held)?.children.prepare()?;
-        let generation = receiver.next_holding(held)?;
+        let index = parent.get(held)?.children.prepare()?;
         let child = storage.publish_authority(held, narrowed, Some(parent))?;
         parent
-            .record(held)
+            .get(held)
             .expect("checked parent")
             .children
-            .insert(index, child);
+            .insert(index, child.0);
         Ok((
-            receiver.install(held, generation, child),
+            receiver.install(held, HeldPend(child)),
             RootRevoker {
-                target: child,
+                target: child.0,
                 authority: parent,
             },
         ))
@@ -648,21 +547,15 @@ impl<Permit: Copy> RootHolding<Permit> {
 
     pub(crate) fn release_locked(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.0.check_holding(held)?;
-        let authority = self.0.authority;
-        authority
-            .record(held)?
-            .root
-            .get_mut(authority.generation)?
-            .consume()?;
-        self.0.slot.clear(held);
+        self.0.slot.get(held, self.0.generation)?.consume(held)?;
+        let _settled = self.0.slot.take(held);
         Ok(())
     }
 
     pub fn release(self) -> Result<(), Error> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
-        self.0.slot.plan(&mut plan);
-        self.0.authority.position.plan(&mut plan);
+        self.plan_release(&mut plan);
         plan.acquire(TurnMode::Fast, |held| self.release_locked(held))?
     }
 
@@ -672,28 +565,29 @@ impl<Permit: Copy> RootHolding<Permit> {
     pub fn with_borrow<R>(
         self,
         mode: TurnMode,
-        observe: impl FnOnce(&RootBorrow<Permit>) -> R,
+        observe: impl FnOnce(&RootBorrow) -> R,
     ) -> Result<R, Error> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         self.0.slot.plan(&mut plan);
-        let original = self.0.authority;
-        original.position.plan(&mut plan);
+        let original = self.0.pend.0;
+        original.plan(&mut plan);
         let borrow = plan.acquire(mode, |held| {
             self.0.check_holding(held)?;
-            original.record(held)?;
-            if original.position.1.load(Ordering::Relaxed) == REFERENCE_LIMIT {
+            original.get(held)?;
+            let references = original.storage.references();
+            if references.load(Ordering::Relaxed) == REFERENCE_LIMIT {
                 return Err(Error::References);
             }
-            original.position.1.fetch_add(1, Ordering::Relaxed);
+            references.fetch_add(1, Ordering::Relaxed);
             Ok(RootBorrow(original))
         })??;
         Ok(observe(&borrow))
     }
 }
 
-/// Observation limited to the scope of `RootHolding::with_borrow`.
-pub struct RootBorrow<Permit: 'static>(Authority<Permit>);
+/// Storage retention limited to the scope of `RootHolding::with_borrow`.
+pub struct RootBorrow(BranchRef);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RootObservation {
@@ -701,59 +595,53 @@ pub struct RootObservation {
     pub revoked: bool,
 }
 
-impl<Permit: Copy> RootBorrow<Permit> {
+impl RootBorrow {
     pub fn observe(&self) -> Result<RootObservation, Error> {
-        let authority = self.0;
-        authority.position.0.acquire(|slot| {
-            let root = slot.record.root.get(authority.generation)?;
-            Ok(RootObservation {
-                holdings: root.holding_count(),
-                revoked: root.check_open() == Err(Error::Revoked),
-            })
-        })?
+        self.0.storage.observe(self.0.generation)
     }
 }
 
-impl<Permit> Drop for RootBorrow<Permit> {
+impl Drop for RootBorrow {
     fn drop(&mut self) {
-        self.0.position.1.fetch_sub(1, Ordering::Release);
+        self.0.storage.references().fetch_sub(1, Ordering::Release);
     }
 }
 
-/// The exact target and the branch that qualifies the original revoker.
-pub struct RootRevoker<Permit: 'static> {
-    target: Authority<Permit>,
-    authority: Authority<Permit>,
+/// The target and the branch that qualifies the original revoker.
+pub struct RootRevoker {
+    target: BranchRef,
+    authority: BranchRef,
 }
 
-impl<Permit: Copy> RootRevoker<Permit> {
+/// Exact locator for an admitted revocation. Recovered from the original
+/// branch record, it can advance settlement without fresh revoke authority.
+pub struct Revocation(BranchRef);
+
+impl Revocation {
     pub fn branch_id(&self) -> BranchId {
-        self.target.branch_id()
+        self.0.id()
+    }
+}
+
+impl RootRevoker {
+    pub fn branch_id(&self) -> BranchId {
+        self.target.id()
     }
 
-    pub fn revoke(&self) -> Result<(), Error> {
+    pub fn revoke(&self) -> Result<Revocation, Error> {
+        if self.target.storage.is_shut(self.target.generation)? {
+            return Ok(Revocation(self.target));
+        }
         let mut work = TurnWorkspace::<{ MAX_DEPTH + 1 }>::new();
         let mut plan = work.plan();
-        self.target.position.plan(&mut plan);
+        self.target.plan(&mut plan);
         self.authority.plan_chain(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| {
-            if self
-                .target
-                .record(held)?
-                .root
-                .get(self.target.generation)?
-                .check_open()
-                == Err(Error::Revoked)
-            {
-                return Ok(());
+            if self.target.get(held)?.check_open().is_ok() {
+                self.authority.check_chain(held)?;
+                self.target.get(held)?.admission = Admission::Shut;
             }
-            self.authority.check_chain(held)?;
-            self.target
-                .record(held)?
-                .root
-                .get_mut(self.target.generation)?
-                .shut();
-            Ok(())
+            Ok(Revocation(self.target))
         })?
     }
 }

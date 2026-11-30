@@ -51,9 +51,10 @@ impl Flat {
             expected,
             mode,
             |plan| {
-                current.plan(plan).expect("prepaid current role Turn");
-                successor.plan(plan).expect("prepaid successor role Turn");
+                current.plan(plan)?;
+                successor.plan(plan)?;
                 request.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 let range = self.resident_maintenance_range(held, expected, true)?;
@@ -92,8 +93,9 @@ impl Flat {
             expected,
             mode,
             |plan| {
-                successor.plan(plan).expect("prepaid settlement role Turn");
+                successor.plan(plan)?;
                 ticket.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 let range = self.resident_maintenance_range(held, expected, true)?;
@@ -125,9 +127,10 @@ impl Flat {
             expected,
             mode,
             |plan| {
-                current.plan(plan).expect("prepaid current role Turn");
-                successor.plan(plan).expect("prepaid successor role Turn");
+                current.plan(plan)?;
+                successor.plan(plan)?;
                 ticket.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 let range = self.resident_maintenance_range(held, expected, true)?;
@@ -161,8 +164,9 @@ impl Flat {
             expected,
             mode,
             |plan| {
-                successor.plan(plan).expect("prepaid settlement role Turn");
+                successor.plan(plan)?;
                 ticket.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 let range = self.resident_maintenance_range(held, expected, false)?;
@@ -201,6 +205,7 @@ impl Flat {
                 delete.plan(plan);
                 settlement.plan(plan).expect("prepaid settlement role Turn");
                 request.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 delete.check_accepted(held, self.id)?;

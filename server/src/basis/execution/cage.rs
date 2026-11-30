@@ -1,8 +1,9 @@
 //! Coordinate current execution and local authorization effects in one Turn.
 
 use crate::{
-    basis::pend::{
-        Error, LocalHandle, LocalReceive, PendSpaceRef, RootHolding, SpaceBindingRef, SpaceOwner,
+    basis::{
+        cage::{CageBindingRef, CageOwner, CageRef, Cancel, LocalHandle, LocalReceive},
+        pend::{Error, RootHolding},
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
@@ -12,30 +13,30 @@ use super::Current;
 /// A trusted open-space owner or the original currently executing Unit.
 /// Only the latter can use an already installed source during closure.
 #[derive(Clone, Copy)]
-pub struct SpaceSource<'current> {
-    reference: PendSpaceRef,
+pub struct CageSource<'current> {
+    reference: CageRef,
     current: Option<&'current Current>,
 }
 
 impl Current {
-    pub fn pend_space_source(&self) -> Result<Option<SpaceSource<'_>>, super::Error> {
-        Ok(self.pend_space()?.map(|reference| SpaceSource {
+    pub fn cage_source(&self) -> Result<Option<CageSource<'_>>, super::Error> {
+        Ok(self.cage()?.map(|reference| CageSource {
             reference,
             current: Some(self),
         }))
     }
 }
 
-impl SpaceOwner {
-    pub fn source(&self) -> SpaceSource<'_> {
-        SpaceSource {
+impl CageOwner {
+    pub fn source(&self) -> CageSource<'_> {
+        CageSource {
             reference: self.reference(),
             current: None,
         }
     }
 }
 
-impl SpaceSource<'_> {
+impl CageSource<'_> {
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         self.reference.plan(plan);
         if let Some(current) = self.current {
@@ -43,7 +44,7 @@ impl SpaceSource<'_> {
         }
     }
 
-    fn origin(self, held: &mut TurnAccess<'_>) -> Result<Option<SpaceBindingRef>, Error> {
+    fn origin(self, held: &mut TurnAccess<'_>) -> Result<Option<CageBindingRef>, Error> {
         let Some(current) = self.current else {
             return Ok(None);
         };
@@ -52,7 +53,7 @@ impl SpaceSource<'_> {
             .access(&current.execution.units)
             .ok_or(Error::Protection)?;
         let (binding, _) = units.live(current.unit).map_err(|_| Error::Receiver)?;
-        let space = binding.pend_space.as_ref().ok_or(Error::Receiver)?;
+        let space = binding.cage.as_ref().ok_or(Error::Receiver)?;
         if space.reference() != self.reference {
             return Err(Error::Receiver);
         }
@@ -83,10 +84,6 @@ impl SpaceSource<'_> {
             return Err(Error::Receiver);
         }
         Ok(())
-    }
-
-    pub(crate) fn complete_transfer(self, held: &mut TurnAccess<'_>, handle: LocalHandle) {
-        self.reference.complete_transfer(held, handle);
     }
 
     /// Settle the exact holding even if its namespace or branch is closed.
@@ -121,6 +118,16 @@ impl SpaceSource<'_> {
         plan.acquire(TurnMode::Fast, |held| {
             let binding = self.origin(held)?.ok_or(Error::Protection)?;
             self.reference.result_bound(held, binding, receive)
+        })?
+    }
+
+    pub fn cancel_receive(self, receive: LocalReceive) -> Result<Cancel, Error> {
+        let mut work = TurnWorkspace::<2>::new();
+        let mut plan = work.plan();
+        self.plan(&mut plan);
+        plan.acquire(TurnMode::Fast, |held| {
+            let binding = self.origin(held)?.ok_or(Error::Protection)?;
+            self.reference.cancel_bound(held, binding, receive)
         })?
     }
 

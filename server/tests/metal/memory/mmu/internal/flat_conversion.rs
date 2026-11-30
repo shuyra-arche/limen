@@ -15,7 +15,7 @@ use limen_server::{
             HoldingStorage, Phase,
         },
         nest::{LocalNest, MappingProgress},
-        pend::{PendSpace, RootHolding, RootSlot},
+        pend::{InitialSpend, RootHolding, RootSlot},
     },
     metal::{
         memory::{
@@ -36,7 +36,7 @@ use super::{publish_data, range};
 const PAGE: u64 = 4096;
 const WITNESSES: [u64; 2] = [0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
 
-static SPENDING: PendSpace = PendSpace::for_cells();
+static SPENDING: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static CONSTRUCTION: CellConstruction = CellConstruction::new();
 static ACCESS: AccessPreparation = AccessPreparation::new();

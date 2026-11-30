@@ -449,7 +449,7 @@ impl Flat {
             }
         })??;
         match original {
-            Some(DeleteHolding::Ordinary(holding)) => holding.plan(&mut plan),
+            Some(DeleteHolding::Ordinary(holding)) => holding.plan(&mut plan)?,
             Some(DeleteHolding::Recoverable(holding)) => holding.plan(&mut plan)?,
             None => {}
         }

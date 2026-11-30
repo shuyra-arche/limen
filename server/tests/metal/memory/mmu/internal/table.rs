@@ -8,7 +8,7 @@ use core::{
 use limen_server::{
     basis::{
         cell::CellSlot,
-        pend::{self, Initial, PendSpace, Revoker},
+        pend::{self, Initial, InitialSpend, Revoker},
         table::{TableError, TableStore},
     },
     entry::boot::Boot,
@@ -26,8 +26,8 @@ use limen_server::{
 };
 use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
 
-static SPENDING: PendSpace = PendSpace::for_page_tables();
-static OTHER: PendSpace = PendSpace::for_page_tables();
+static SPENDING: InitialSpend = InitialSpend::for_page_tables();
+static OTHER: InitialSpend = InitialSpend::for_page_tables();
 static FIRST: AllocationConstruction = AllocationConstruction::new();
 static SECOND: AllocationConstruction = AllocationConstruction::new();
 static CELL: CellSlot = CellSlot::new();

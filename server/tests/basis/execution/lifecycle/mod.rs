@@ -29,8 +29,9 @@ use core::{
 
 use limen_server::{
     basis::{
+        cage::{CageOwner, CageStorage, CloseProgress},
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
-        pend::{self, CloseProgress, PendSpaceStorage, SpaceOwner},
+        pend,
         room::{AdmissionId, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
@@ -48,7 +49,7 @@ static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
 static FIRST_STACK: AtomicUsize = AtomicUsize::new(0);
 static SECOND_STACK: AtomicUsize = AtomicUsize::new(0);
-static PEND_SPACE: PendSpaceStorage = PendSpaceStorage::new();
+static PEND_SPACE: CageStorage = CageStorage::new();
 
 fn execution() -> &'static Execution {
     // The trusted platform initializes this once before entering any Unit.
@@ -66,7 +67,7 @@ fn first(current: &mut Current) -> u64 {
     let local = black_box(0x1234_5678usize);
     assert_eq!(SEQUENCE.fetch_add(1, Relaxed), 0);
     FIRST_STACK.store(stack_address(&local), Relaxed);
-    assert_eq!(current.pend_space().unwrap().unwrap().counts(), Ok((2, 0)));
+    assert_eq!(current.cage().unwrap().unwrap().counts(), Ok((2, 0)));
     #[cfg(target_arch = "riscv64")]
     {
         buddy::check();
@@ -82,7 +83,7 @@ fn first(current: &mut Current) -> u64 {
         assert_eq!(black_box(local), 0x1234_5678);
     }
     current.yield_now().expect("cooperative leave and reentry");
-    assert_eq!(current.pend_space().unwrap().unwrap().counts(), Ok((1, 1)));
+    assert_eq!(current.cage().unwrap().unwrap().counts(), Ok((1, 1)));
     assert_eq!(SEQUENCE.fetch_add(1, Relaxed), 2);
     assert_eq!(stack_address(&local), FIRST_STACK.load(Relaxed));
     assert_eq!(black_box(local), 0x1234_5678);
@@ -90,7 +91,7 @@ fn first(current: &mut Current) -> u64 {
 }
 
 fn second(current: &mut Current) -> u64 {
-    assert_eq!(current.pend_space().unwrap().unwrap().counts(), Ok((2, 0)));
+    assert_eq!(current.cage().unwrap().unwrap().counts(), Ok((2, 0)));
     let turn = SEQUENCE.fetch_add(1, Relaxed);
     assert_eq!(turn, 1);
     let stack = stack_address(&turn);
@@ -194,7 +195,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let space_ref = space.reference();
     assert_ne!(space_ref.id(), old.id());
     assert_eq!(old.counts(), Err(pend::Error::Receiver));
-    let a = unsafe { execution.create_in_pend_space(first, space_ref) }.expect("first unit");
+    let a = unsafe { execution.create_in_cage(first, space_ref) }.expect("first unit");
     let dormant = unsafe { execution.create(abandoned) }.expect("dormant unit");
     assert_eq!(unsafe { execution.create(second) }, Err(Error::Capacity));
     assert_eq!(execution.enter(), Err(Error::Unsupported));
@@ -216,8 +217,8 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         Ok(Lifecycle::Ended(End::Cancelled))
     );
     // The original result remains live, but its stack is already reusable.
-    let b = unsafe { execution.create_in_pend_space(second, space_ref) }
-        .expect("reuse stack before Reap");
+    let b =
+        unsafe { execution.create_in_cage(second, space_ref) }.expect("reuse stack before Reap");
     assert_eq!(space_ref.counts(), Ok((2, 0)));
     assert_eq!(
         execution.lifecycle(dormant),
@@ -259,7 +260,7 @@ struct Initial {
     a_admission: AdmissionId,
     b: UnitId,
     b_admission: AdmissionId,
-    space: SpaceOwner,
+    space: CageOwner,
     complete: fn() -> !,
 }
 
@@ -309,7 +310,7 @@ fn schedule(initial: &'static Initial) -> ! {
                 assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
             }
             assert_eq!(
-                unsafe { execution.create_in_pend_space(run_replacement, space_ref) },
+                unsafe { execution.create_in_cage(run_replacement, space_ref) },
                 Err(Error::Pend(pend::Error::Revoked)),
             );
 

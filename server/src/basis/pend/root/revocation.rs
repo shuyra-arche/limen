@@ -47,21 +47,22 @@ impl UseTarget {
 
 /// Exact original registration kept by the resource owner. Copied locators
 /// do not retain another edge or advance discovery.
-pub(crate) struct Registration<Permit: 'static> {
-    branch: Authority<Permit>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Registration {
+    branch: BranchRef,
     ordinal: u64,
     target: UseTarget,
 }
 
-pub(crate) struct PreparedUse<Permit: 'static> {
-    branch: Authority<Permit>,
+pub(crate) struct PreparedUse {
+    branch: BranchRef,
     position: index::Position,
     target: UseTarget,
 }
 
-impl<Permit: Copy> PreparedUse<Permit> {
-    pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> Registration<Permit> {
-        let record = self.branch.record(held).expect("preflighted branch");
+impl PreparedUse {
+    pub(crate) fn publish(self, held: &mut TurnAccess<'_>) -> Registration {
+        let record = self.branch.get(held).expect("preflighted branch");
         let ordinal = record.uses.insert(self.position, self.target);
         Registration {
             branch: self.branch,
@@ -71,33 +72,18 @@ impl<Permit: Copy> PreparedUse<Permit> {
     }
 }
 
-impl<Permit> Copy for Registration<Permit> {}
-
-impl<Permit> Clone for Registration<Permit> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<Permit> PartialEq for Registration<Permit> {
-    fn eq(&self, other: &Self) -> bool {
-        self.branch == other.branch && self.ordinal == other.ordinal && self.target == other.target
-    }
-}
-
-impl<Permit> Eq for Registration<Permit> {}
-
-impl<Permit: Copy> Registration<Permit> {
+impl Registration {
     pub(crate) fn target(self) -> UseTarget {
         self.target
     }
 
     pub(crate) fn plan_branch(self, plan: &mut TurnPlan<'_, '_>) {
-        self.branch.position.plan(plan);
+        self.branch.plan(plan);
     }
 
-    pub(crate) fn plan_admission(self, plan: &mut TurnPlan<'_, '_>) {
-        let _ = self.branch.plan_chain(plan);
+    #[cfg(limen_cooperative)]
+    pub(crate) fn plan_admission(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.branch.plan_chain(plan)
     }
 
     pub(crate) fn check_admission(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -113,7 +99,7 @@ impl<Permit: Copy> Registration<Permit> {
         self,
         held: &mut TurnAccess<'_>,
         target: UseTarget,
-    ) -> Result<PreparedUse<Permit>, Error> {
+    ) -> Result<PreparedUse, Error> {
         self.check_admission(held)?;
         self.branch.prepare_use(held, target)
     }
@@ -122,22 +108,22 @@ impl<Permit: Copy> Registration<Permit> {
         if !self.registered(held)? {
             return Err(Error::Receiver);
         }
-        assert!(self.branch.record(held)?.uses.remove(self.target));
+        assert!(self.branch.get(held)?.uses.remove(self.target));
         Ok(())
     }
 
     fn registered(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         Ok(self
             .branch
-            .record(held)?
+            .get(held)?
             .uses
             .contains(self.ordinal, self.target))
     }
 
     /// Check in a joint Turn before asking the exact resource to take over.
     pub(crate) fn check_handoff(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
-        let record = self.branch.record(held)?;
-        if record.root.get(self.branch.generation)?.check_open() != Err(Error::Revoked) {
+        let record = self.branch.get(held)?;
+        if record.check_open() != Err(Error::Revoked) {
             return Err(Error::Protection);
         }
         Ok(record
@@ -148,7 +134,7 @@ impl<Permit: Copy> Registration<Permit> {
 
     /// Call after the original resource has durably taken over in this Turn.
     pub(crate) fn acknowledge_handoff(self, held: &mut TurnAccess<'_>) {
-        let record = self.branch.record(held).expect("held original branch");
+        let record = self.branch.get(held).expect("held original branch");
         let original = record
             .uses
             .after(record.use_after)
@@ -159,13 +145,13 @@ impl<Permit: Copy> Registration<Permit> {
     }
 }
 
-impl<Permit: Copy> Authority<Permit> {
+impl BranchRef {
     fn prepare_use(
         self,
         held: &mut TurnAccess<'_>,
         target: UseTarget,
-    ) -> Result<PreparedUse<Permit>, Error> {
-        let position = self.record(held)?.uses.prepare()?;
+    ) -> Result<PreparedUse, Error> {
+        let position = self.get(held)?.uses.prepare()?;
         Ok(PreparedUse {
             branch: self,
             position,
@@ -179,15 +165,15 @@ impl<Permit: Copy> RootHolding<Permit> {
         self,
         held: &mut TurnAccess<'_>,
         target: UseTarget,
-    ) -> Result<Registration<Permit>, Error> {
+    ) -> Result<Registration, Error> {
         self.resolve(held)?;
-        Ok(self.0.authority.prepare_use(held, target)?.publish(held))
+        Ok(self.0.pend.0.prepare_use(held, target)?.publish(held))
     }
 }
 
-pub(crate) enum Discovery<Permit: 'static> {
+pub(crate) enum Discovery {
     Progress,
-    Use(Registration<Permit>),
+    Use(Registration),
     Scanned,
     Settled,
 }
@@ -223,16 +209,16 @@ impl Schedule {
     };
 }
 
-enum Candidate<Permit: 'static> {
-    Child(index::Edge<Authority<Permit>>),
+enum Candidate {
+    Child(index::Edge<BranchRef>),
     Use(index::Edge<UseTarget>),
-    Transferred(index::Edge<Authority<Permit>>),
+    Transferred(index::Edge<BranchRef>),
     Idle,
     Settled,
 }
 
-impl<Permit: Copy> Record<Permit> {
-    fn select(&mut self) -> Candidate<Permit> {
+impl Branch {
+    fn select(&mut self) -> Candidate {
         for _ in 0..3 {
             let lane = self.schedule.lane;
             self.schedule.lane = lane.next();
@@ -268,27 +254,26 @@ impl<Permit: Copy> Record<Permit> {
     }
 }
 
-impl<Permit: Copy> RootRevoker<Permit> {
+impl Revocation {
     /// Visit at most MAX_DEPTH resident branches and perform one handoff or
-    /// reclaim one child. An empty child index proves that effects have
-    /// settled. Keep the original edge until holdings and borrows also
-    /// permit reclaiming the child in the same Turn as unlinking it.
-    pub(crate) fn discover(&self, mode: TurnMode) -> Result<Discovery<Permit>, Error> {
-        let root = self.target;
+    /// detach one shut, settled child. Physical reclamation belongs to the
+    /// original storage owner and can happen after this sweep has settled.
+    pub(crate) fn discover(&self, mode: TurnMode) -> Result<Discovery, Error> {
+        let root = self.0;
         let mut target = root;
-        let mut via: Option<(Authority<Permit>, index::Edge<Authority<Permit>>)> = None;
+        let mut via: Option<(BranchRef, index::Edge<BranchRef>)> = None;
         for _ in 0..MAX_DEPTH {
             let mut work = TurnWorkspace::<3>::new();
             let mut plan = work.plan();
-            root.position.plan(&mut plan);
+            root.plan(&mut plan);
             if let Some((parent, _)) = via {
-                parent.position.plan(&mut plan);
+                parent.plan(&mut plan);
             }
-            target.position.plan(&mut plan);
+            target.plan(&mut plan);
             let candidate = plan.acquire(mode, |held| {
-                root.record(held)?;
+                root.get(held)?;
                 if let Some((parent, edge)) = via {
-                    let original = match parent.record(held) {
+                    let original = match parent.get(held) {
                         Ok(original) => original,
                         Err(Error::Receiver) => return Ok(None),
                         Err(error) => return Err(error),
@@ -299,19 +284,19 @@ impl<Permit: Copy> RootRevoker<Permit> {
                         return Ok(None);
                     }
                 }
-                let record = target.record(held)?;
-                if record.root.get(target.generation)?.check_open() != Err(Error::Revoked) {
+                let record = target.get(held)?;
+                if record.check_open() != Err(Error::Revoked) {
                     return Err(Error::Protection);
                 }
                 let candidate = record.select();
-                if let (Candidate::Settled, Some((parent, _))) = (&candidate, via) {
-                    match target
-                        .position
-                        .reclaim_locked(held, target.generation, Some(parent))
-                    {
-                        Ok(()) | Err(Error::Installed | Error::References) => {}
-                        Err(error) => return Err(error),
+                if let (Candidate::Settled, Some((parent, edge))) = (&candidate, via) {
+                    if record.parent != Some(parent) {
+                        return Err(Error::Receiver);
                     }
+                    record.parent = None;
+                    let original = parent.get(held).expect("protected parent edge");
+                    assert!(original.children.contains(edge.ordinal, target));
+                    assert!(original.children.remove(target));
                 }
                 Ok(Some(candidate))
             })??;
@@ -345,12 +330,12 @@ impl<Permit: Copy> RootRevoker<Permit> {
                 Some(Candidate::Child(edge)) => {
                     let mut work = TurnWorkspace::<3>::new();
                     let mut plan = work.plan();
-                    root.position.plan(&mut plan);
-                    target.position.plan(&mut plan);
-                    edge.value.position.plan(&mut plan);
+                    root.plan(&mut plan);
+                    target.plan(&mut plan);
+                    edge.value.plan(&mut plan);
                     return plan.acquire(mode, |held| {
-                        root.record(held)?;
-                        let parent = match target.record(held) {
+                        root.get(held)?;
+                        let parent = match target.get(held) {
                             Ok(original) => original,
                             Err(Error::Receiver) => return Ok(Discovery::Progress),
                             Err(error) => return Err(error),
@@ -364,12 +349,12 @@ impl<Permit: Copy> RootRevoker<Permit> {
                         {
                             return Ok(Discovery::Progress);
                         }
-                        let child = edge.value.record(held)?;
+                        let child = edge.value.get(held)?;
                         if child.parent != Some(target) {
                             return Err(Error::Receiver);
                         }
-                        child.root.get_mut(edge.value.generation)?.shut();
-                        target.record(held)?.child_after = edge.ordinal;
+                        child.admission = Admission::Shut;
+                        target.get(held)?.child_after = edge.ordinal;
                         Ok(Discovery::Progress)
                     })?;
                 }
@@ -380,29 +365,21 @@ impl<Permit: Copy> RootRevoker<Permit> {
     }
 }
 
-impl<Permit: Copy> RootSlot<Permit> {
-    /// Recover only an already closed branch. No fresh revocation right
-    /// can be constructed by looking up resident work.
-    pub fn resume_revocation(&'static self) -> Result<Option<RootRevoker<Permit>>, Error> {
+impl<Permit: Copy + Send> RootSlot<Permit> {
+    /// Recover only an already closed branch.
+    pub fn resume_revocation(&'static self) -> Result<Option<Revocation>, Error> {
         self.0.acquire(|state| {
-            let Some(generation) = state.record.root.generation else {
+            let Some(generation) = state.generation else {
                 return Ok(None);
             };
-            let Some(root) = state.record.root.record.as_ref() else {
-                return Ok(None);
-            };
-            if root.check_open().is_ok() {
+            if state.pend.is_none() || state.branch.check_open().is_ok() {
                 return Ok(None);
             }
-            let target = Authority {
-                position: self,
+            Ok(Some(Revocation(BranchRef {
+                storage: self,
                 generation,
-                depth: state.record.parent.map_or(1, |parent| parent.depth + 1),
-            };
-            Ok(Some(RootRevoker {
-                target,
-                authority: target,
-            }))
+                depth: state.branch.parent.map_or(1, |parent| parent.depth + 1),
+            })))
         })?
     }
 }

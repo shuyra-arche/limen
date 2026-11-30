@@ -12,7 +12,7 @@ use crate::{
     },
 };
 
-use super::{Error, NestId, NestReserve};
+use super::{Error, NestId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpanId(pub(super) Key<NestId>);
@@ -34,7 +34,7 @@ struct Span {
     range: InternalRange,
     phase: SpanPhase,
     root: Root<SpanId>,
-    authorization: Option<Registration<NestReserve>>,
+    authorization: Option<Registration>,
 }
 
 pub struct SpanStorage<const CAPACITY: usize> {
@@ -118,7 +118,7 @@ impl SpanIndex {
         position: Insertion,
         id: SpanId,
         range: InternalRange,
-        authorization: Option<Registration<NestReserve>>,
+        authorization: Option<Registration>,
     ) {
         let reservation = self.entries.reserve().expect("preflighted Span");
         let key = reservation.key();
@@ -161,10 +161,7 @@ impl SpanIndex {
         })
     }
 
-    pub(super) fn authorization(
-        &mut self,
-        id: SpanId,
-    ) -> Result<Option<Registration<NestReserve>>, Error> {
+    pub(super) fn authorization(&mut self, id: SpanId) -> Result<Option<Registration>, Error> {
         Ok(self.original(id)?.authorization)
     }
 

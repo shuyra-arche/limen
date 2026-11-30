@@ -19,8 +19,7 @@ use crate::{
 };
 
 use super::{
-    Error, LocalNest, MappingRetired, MappingRetirement, NestId, NestReserve, Phase, Progress,
-    SpanId, SpanPhase,
+    Error, LocalNest, MappingRetired, MappingRetirement, NestId, Phase, Progress, SpanId, SpanPhase,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -75,7 +74,7 @@ struct Mapping {
     target: Option<Protection>,
     phase: MappingPhase,
     retirement: Option<&'static MappingRetirement>,
-    authorization: Option<Registration<NestReserve>>,
+    authorization: Option<Registration>,
     // Taken only by the exclusive local owner into its persistent work
     // position while advancing this exact native effect.
     translation: Option<LocalTranslation>,
@@ -169,7 +168,7 @@ impl MappingIndex {
     pub(super) fn revoke(
         &mut self,
         id: MappingId,
-        authorization: Registration<NestReserve>,
+        authorization: Registration,
     ) -> Result<(), Error> {
         let mapping = self.original(id)?;
         if mapping.authorization != Some(authorization) {
@@ -293,6 +292,15 @@ impl LocalNest<'_, '_> {
             state.mappings.prepare(binding.id(), range)?;
             state.spans.authorization(span)
         })??;
+        let mut workspace = TurnWorkspace::<{ 4 + MAX_DEPTH }>::new();
+        let mut plan = workspace.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        input.plan(&mut plan);
+        if let Some(authorization) = authorization {
+            authorization
+                .plan_admission(&mut plan)
+                .map_err(Error::Pend)?;
+        }
         let translation = self
             .root
             .prepare_translation(
@@ -305,13 +313,6 @@ impl LocalNest<'_, '_> {
             .map_err(Error::Table)?;
         self.work.prepared = Some(translation);
 
-        let mut workspace = TurnWorkspace::<{ 4 + MAX_DEPTH }>::new();
-        let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
-        input.plan(&mut plan);
-        if let Some(authorization) = authorization {
-            authorization.plan_admission(&mut plan);
-        }
         let committed = plan
             .acquire(mode, |held| {
                 let state = held.access(binding.state()).expect("original Nest");
@@ -490,7 +491,9 @@ impl LocalNest<'_, '_> {
             input.plan(&mut plan);
         }
         if let Some(authorization) = authorization {
-            authorization.plan_admission(&mut plan);
+            authorization
+                .plan_admission(&mut plan)
+                .map_err(Error::Pend)?;
         }
         plan.acquire(mode, |held| {
             if let Some(authorization) = authorization {

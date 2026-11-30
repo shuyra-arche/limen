@@ -20,7 +20,7 @@ use limen_server::{
         },
         nest::{LocalNest, MappingId, MappingProgress, SpanId},
         pend::{
-            self, Handle, Initial, PendSpace, Revoker, RootSlot,
+            self, Handle, Initial, InitialSpend, Revoker, RootSlot,
             first_issue::{ReceiveId, Receiver},
         },
     },
@@ -58,14 +58,14 @@ static mut FLATS: [MaybeUninit<FlatSlot>; 2] = [const { MaybeUninit::uninit() };
 static mut CONTENT: ContentStorage<2> = ContentStorage::new();
 static mut ACCESSES: [AccessStorage<1>; 2] = [const { AccessStorage::new() }; 2];
 static mut CELLS: [MaybeUninit<CellSlot>; 2] = [const { MaybeUninit::uninit() }; 2];
-static STAGE_SPENDING: PendSpace = PendSpace::for_cells();
+static STAGE_SPENDING: InitialSpend = InitialSpend::for_cells();
 static STAGE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static STAGE_CELL: CellConstruction = CellConstruction::new();
 static STAGE_HOLD: RootSlot<flat::FlatPermit> = RootSlot::new();
 static STAGE_CONTROL: [RootSlot<flat::FlatPermit>; 2] = [const { RootSlot::new() }; 2];
 static STAGE_HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
 static STAGE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
-static CANDIDATE_SPENDING: PendSpace = PendSpace::for_cells();
+static CANDIDATE_SPENDING: InitialSpend = InitialSpend::for_cells();
 static CANDIDATE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static RECOVERED_CELL: CellConstruction = CellConstruction::new();
 static CANDIDATE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();

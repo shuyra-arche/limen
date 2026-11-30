@@ -9,15 +9,13 @@ use core::{
 };
 use limen_server::{
     basis::{
+        cage::{CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
         nest::{
             self, LocalNest, MappingStorage, Nest, NestId, NestIssuer, NestReserve, Phase,
             Progress, SpanPhase, SpanStorage,
         },
-        pend::{
-            self, BranchId, CloseProgress, LocalHandle, LocalReceive, PendSpaceStorage, RootSlot,
-            SpaceOwner,
-        },
+        pend::{self, BranchId, RootSlot},
         room::{Occupancy, Participants},
         table::TableError,
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
@@ -57,10 +55,10 @@ static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY 
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
 static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
-static PROBE_SPACE: PendSpaceStorage = PendSpaceStorage::new();
-static PEER_SPACE: PendSpaceStorage = PendSpaceStorage::new();
+static PROBE_SPACE: CageStorage = CageStorage::new();
+static PEER_SPACE: CageStorage = CageStorage::new();
 static PROBE_ROOT: RootSlot<NestReserve> = RootSlot::new();
-static RECEIPT_SPACE: PendSpaceStorage = PendSpaceStorage::new();
+static RECEIPT_SPACE: CageStorage = CageStorage::new();
 static RECEIPT_ROOT: RootSlot<NestReserve> = RootSlot::new();
 static RECEIPT_WITNESS: TurnLock<Option<[LocalReceive; 2]>> = TurnLock::new(None);
 static mut PROBE: MaybeUninit<CloseProbe> = MaybeUninit::uninit();
@@ -96,8 +94,8 @@ struct Initial {
 
 struct CloseProbe {
     issuer: NestIssuer,
-    space: SpaceOwner,
-    peer: SpaceOwner,
+    space: CageOwner,
+    peer: CageOwner,
     receipts: [LocalReceive; 3],
     pending: LocalReceive,
     handles: [LocalHandle; 3],
@@ -111,10 +109,10 @@ fn close_probe() -> &'static CloseProbe {
 
 fn use_closing_space(current: &mut Current) -> u64 {
     let probe = close_probe();
-    let source = current.pend_space_source().unwrap().unwrap();
+    let source = current.cage_source().unwrap().unwrap();
     probe
         .issuer
-        .transfer_reserve_between_spaces(
+        .transfer_reserve_to_cage(
             (source, probe.handles[0]),
             &probe.peer,
             probe.peer_receive,
@@ -134,14 +132,14 @@ fn use_closing_space(current: &mut Current) -> u64 {
 }
 
 fn observe_receipts(current: &mut Current) -> u64 {
-    let source = current.pend_space_source().unwrap().unwrap();
+    let source = current.cage_source().unwrap().unwrap();
     let receipts = core::array::from_fn(|_| source.reserve_receive().unwrap());
     assert_eq!(source.receive_result(receipts[0]), Ok(None));
     RECEIPT_WITNESS
         .acquire(|stored| *stored = Some(receipts))
         .unwrap();
     current.yield_now().unwrap();
-    let source = current.pend_space_source().unwrap().unwrap();
+    let source = current.cage_source().unwrap().unwrap();
     assert!(matches!(source.receive_result(receipts[0]), Ok(Some(_))));
     assert_eq!(
         source.receive_result(receipts[1]),
@@ -151,7 +149,7 @@ fn observe_receipts(current: &mut Current) -> u64 {
 }
 
 fn reject_old_receipts(current: &mut Current) -> u64 {
-    let source = current.pend_space_source().unwrap().unwrap();
+    let source = current.cage_source().unwrap().unwrap();
     let previous = RECEIPT_WITNESS
         .acquire(|stored| stored.take().unwrap())
         .unwrap();
@@ -161,6 +159,9 @@ fn reject_old_receipts(current: &mut Current) -> u64 {
         assert_eq!(source.receive_result(receipt), Err(pend::Error::Receiver));
         assert_eq!(source.forget_receive(receipt), Err(pend::Error::Receiver));
         assert_eq!(source.receive_result(new), Ok(None));
+        assert_eq!(source.forget_receive(new), Err(pend::Error::Protection));
+        assert_eq!(source.cancel_receive(new), Ok(Cancel::Cancelled));
+        assert_eq!(source.receive_result(new), Err(pend::Error::Revoked));
         source.forget_receive(new).unwrap();
     }
     19
@@ -172,7 +173,7 @@ fn check_receipt_retirement(execution: &'static Execution, issuer: &NestIssuer, 
         let space = RECEIPT_SPACE.create().unwrap();
         let kept = space.reserve().unwrap();
         let observer =
-            unsafe { execution.create_in_pend_space(observe_receipts, space.reference()) }.unwrap();
+            unsafe { execution.create_in_cage(observe_receipts, space.reference()) }.unwrap();
         execution.submit(observer).unwrap();
         let yielded = execution.enter().unwrap().unwrap();
         assert_eq!(yielded.unit(), observer);
@@ -182,10 +183,10 @@ fn check_receipt_retirement(execution: &'static Execution, issuer: &NestIssuer, 
             .issue_reserve(&RECEIPT_ROOT, range(base, base + 4096), Fast)
             .unwrap();
         let kept_handle = issuer
-            .share_reserve_to_space(holding, &space, kept, Fast)
+            .share_reserve_to_cage(holding, &space, kept, Fast)
             .unwrap();
         issuer
-            .share_reserve_to_space(holding, &space, delivered, Fast)
+            .share_reserve_to_cage(holding, &space, delivered, Fast)
             .unwrap();
         holding.release().unwrap();
         assert_eq!(space.result(delivered), Err(pend::Error::Receiver));
@@ -215,8 +216,7 @@ fn check_receipt_retirement(execution: &'static Execution, issuer: &NestIssuer, 
 
     let next = RECEIPT_SPACE.create().unwrap();
     assert_eq!(next.result(kept), Err(pend::Error::Receiver));
-    let unit =
-        unsafe { execution.create_in_pend_space(reject_old_receipts, next.reference()) }.unwrap();
+    let unit = unsafe { execution.create_in_cage(reject_old_receipts, next.reference()) }.unwrap();
     execution.submit(unit).unwrap();
     let ended = execution.enter().unwrap().unwrap();
     assert_eq!(ended.unit(), unit);
@@ -486,22 +486,21 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     let receipts = core::array::from_fn(|_| space.reserve().unwrap());
     let handles = receipts.map(|receive| {
         issuer
-            .share_reserve_to_space(holding, &space, receive, Fast)
+            .share_reserve_to_cage(holding, &space, receive, Fast)
             .unwrap()
     });
     let pending = space.reserve().unwrap();
-    let probe =
-        unsafe { execution.create_in_pend_space(use_closing_space, space.reference()) }.unwrap();
-    let unit = unsafe { execution.create_in_pend_space(continuation, space.reference()) }.unwrap();
+    let probe = unsafe { execution.create_in_cage(use_closing_space, space.reference()) }.unwrap();
+    let unit = unsafe { execution.create_in_cage(continuation, space.reference()) }.unwrap();
     assert_eq!(unsafe { execution.create(never) }, Err(Error::Capacity));
     space.begin_close().unwrap();
     assert_eq!(space.reserve(), Err(pend::Error::Revoked));
     assert_eq!(
-        unsafe { execution.create_in_pend_space(never, space.reference()) },
+        unsafe { execution.create_in_cage(never, space.reference()) },
         Err(Error::Pend(pend::Error::Revoked))
     );
     assert_eq!(
-        issuer.share_reserve_to_space(holding, &space, pending, Fast),
+        issuer.share_reserve_to_cage(holding, &space, pending, Fast),
         Err(nest::Error::Pend(pend::Error::Revoked))
     );
     holding.release().unwrap();

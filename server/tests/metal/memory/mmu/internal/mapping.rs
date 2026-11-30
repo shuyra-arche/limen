@@ -4,6 +4,7 @@ use core::mem::MaybeUninit;
 
 use limen_server::{
     basis::{
+        cage::{CageStorage, CloseProgress},
         cell::{
             self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
             CellConstruction, CellId, CellReturn, CellSlot, MaintenanceAccess, MaintenanceCopy,
@@ -20,10 +21,7 @@ use limen_server::{
             self, LocalNest, MappingId, MappingPhase, MappingProgress, NestIssuer, NestReserve,
             RevocationProgress,
         },
-        pend::{
-            self, CloseProgress, Initial as InitialPend, PendSpace, PendSpaceStorage, RootHolding,
-            RootSlot,
-        },
+        pend::{self, Initial as InitialPend, InitialSpend, RootHolding, RootSlot},
         table::{TableError, TableId, TableProgress, TableStore},
     },
     metal::{
@@ -42,14 +40,14 @@ use limen_treaty::model::{
     PageOffset, PageRange, PageSize, PhysicalAddress, PhysicalRange,
 };
 
-static DATA_SPENDING: PendSpace = PendSpace::for_cells();
+static DATA_SPENDING: InitialSpend = InitialSpend::for_cells();
 static DATA_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static CLOSING_SPENDING: PendSpace = PendSpace::for_cells();
+static CLOSING_SPENDING: InitialSpend = InitialSpend::for_cells();
 static CLOSING_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static DATA_CONSTRUCTION: CellConstruction = CellConstruction::new();
-static STAGING_SPENDING: PendSpace = PendSpace::for_cells();
+static STAGING_SPENDING: InitialSpend = InitialSpend::for_cells();
 static STAGING_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static REISSUE_SPENDING: PendSpace = PendSpace::for_cells();
+static REISSUE_SPENDING: InitialSpend = InitialSpend::for_cells();
 static REISSUE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static STAGING_CONSTRUCTION: CellConstruction = CellConstruction::new();
 static mut STAGING_ACCESSES: AccessStorage<1> = AccessStorage::new();
@@ -81,7 +79,7 @@ static DATA_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
 static DATA_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static MAPPING_ROOT: RootSlot<NestReserve> = RootSlot::new();
 static MAPPING_CHILD: RootSlot<NestReserve> = RootSlot::new();
-static MAINTENANCE_SPACE: PendSpaceStorage = PendSpaceStorage::new();
+static MAINTENANCE_SPACE: CageStorage = CageStorage::new();
 static STAGING_CONTROL: RootSlot<FlatPermit> = RootSlot::new();
 static STAGING_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
 static STAGING_OLD_PERMIT: RootSlot<FlatPermit> = RootSlot::new();
@@ -226,7 +224,7 @@ unsafe fn publish_data(
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
     slot: &'static CellSlot,
-    space: &'static PendSpace,
+    space: &'static InitialSpend,
     construction: &'static AllocationConstruction,
     authority: &'static CellConstruction,
 ) -> (CellId, AllocationId) {
@@ -1343,11 +1341,11 @@ unsafe fn check_maintenance(
     let space = MAINTENANCE_SPACE.create().unwrap();
     let receive = space.reserve().unwrap();
     let handle = issuer
-        .share_maintenance_to_space(flat, current, &space, receive, Fast)
+        .share_maintenance_to_cage(flat, current, &space, receive, Fast)
         .unwrap();
     let source = (space.source(), handle);
     assert_eq!(
-        flat.prepare_maintenance_in_space(
+        flat.prepare_maintenance(
             held,
             MaintenanceMode::ReadWrite,
             source,
@@ -1358,7 +1356,7 @@ unsafe fn check_maintenance(
         Err(flat::Error::Cell(cell::Error::Scope)),
     );
     let ticket = flat
-        .prepare_maintenance_in_space(
+        .prepare_maintenance(
             held,
             MaintenanceMode::ReadWrite,
             source,
@@ -1368,14 +1366,12 @@ unsafe fn check_maintenance(
         )
         .unwrap();
     assert_eq!(
-        flat.begin_maintenance_in_space(held, ticket, source, Fast),
+        flat.begin_maintenance(held, ticket, source, Fast),
         Err(flat::Error::Cell(cell::Error::Access))
     );
     flat.accept_maintenance(held, ticket, successor, Fast)
         .unwrap();
-    let round = flat
-        .begin_maintenance_in_space(held, ticket, source, Fast)
-        .unwrap();
+    let round = flat.begin_maintenance(held, ticket, source, Fast).unwrap();
     assert_eq!(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
         Err(cell::Error::Shut)

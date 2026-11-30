@@ -6,7 +6,7 @@ use core::{
 };
 
 use limen_server::{
-    basis::pend::{Handle, Initial as InitialPend, PendSpace, Revoker},
+    basis::pend::{Handle, Initial as InitialPend, InitialSpend, Revoker},
     entry::boot::Boot,
     metal::{
         memory::allocator::treaty::{
@@ -50,7 +50,7 @@ pub(crate) fn prepare_uefi() -> Result<(), uefi::Status> {
     WINDOW.prepare()
 }
 
-static PEND: PendSpace = PendSpace::new();
+static PEND: InitialSpend = InitialSpend::new();
 static REPLACEMENT: AllocationConstruction = AllocationConstruction::new();
 static OWNER: Scratch = Scratch(RefCell::new(State {
     allocation: None,

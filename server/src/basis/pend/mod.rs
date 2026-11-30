@@ -7,18 +7,15 @@ use limen_treaty::model::{Alignment, ByteLength};
 pub mod first_issue;
 mod root;
 pub use root::{
-    BranchId, PendId, RootBorrow, RootHolding, RootObservation, RootRef, RootRevoker, RootSlot,
+    BranchId, PendId, Revocation, RootBorrow, RootHolding, RootObservation, RootRef, RootRevoker,
+    RootSlot,
 };
 #[cfg(limen_cooperative)]
-pub(crate) use root::{Discovery, MAX_DEPTH, Registration, UseTarget};
+pub(crate) use root::{DeliveryMode, Discovery, MAX_DEPTH, Registration, UseTarget};
 #[cfg(limen_cooperative)]
-mod space;
-#[cfg(limen_cooperative)]
-pub use space::{
-    CloseProgress, LocalHandle, LocalReceive, PendSpaceRef, PendSpaceStorage, SpaceId, SpaceOwner,
+pub(super) use root::{
+    ErasedHoldingRef, HoldingPosition, Installation, PositionAccess, PositionRef,
 };
-#[cfg(limen_cooperative)]
-pub(crate) use space::{SpaceBinding, SpaceBindingRef};
 
 use crate::metal::{
     identity::treaty::Generation,
@@ -81,16 +78,11 @@ pub(crate) struct Root<Permit> {
     branch: Branch,
 }
 
-impl<Permit: Copy> Root<Permit> {
-    pub(crate) fn held(permit: Permit) -> Self {
+impl<Permit: Copy> Pend<Permit> {
+    fn held(permit: Permit) -> Self {
         Self {
-            pend: Pend {
-                permit,
-                holding: HoldingState::Held(NonZeroUsize::MIN),
-            },
-            branch: Branch {
-                admission: Admission::Open,
-            },
+            permit,
+            holding: HoldingState::Held(NonZeroUsize::MIN),
         }
     }
 
@@ -99,45 +91,64 @@ impl<Permit: Copy> Root<Permit> {
     }
 
     fn holding_count(&self) -> usize {
-        match self.pend.holding {
+        match self.holding {
             HoldingState::Held(count) => count.get(),
             HoldingState::Exhausted => 0,
         }
     }
 
-    pub(crate) fn resolve(&self) -> Result<Permit, Error> {
+    fn resolve(&self) -> Result<Permit, Error> {
         if !self.is_held() {
             return Err(Error::Exhausted);
         }
-        self.check_open()?;
-        Ok(self.pend.permit)
-    }
-
-    fn check_open(&self) -> Result<(), Error> {
-        match self.branch.admission {
-            Admission::Open => Ok(()),
-            Admission::Shut => Err(Error::Revoked),
-        }
+        Ok(self.permit)
     }
 
     #[cfg(any(limen_cooperative, test))]
     fn share(&mut self) -> Result<(), Error> {
-        let HoldingState::Held(count) = self.pend.holding else {
+        let HoldingState::Held(count) = self.holding else {
             return Err(Error::Exhausted);
         };
-        self.pend.holding = HoldingState::Held(count.checked_add(1).ok_or(Error::Capacity)?);
+        self.holding = HoldingState::Held(count.checked_add(1).ok_or(Error::Capacity)?);
         Ok(())
     }
 
-    pub(crate) fn consume(&mut self) -> Result<Permit, Error> {
-        let HoldingState::Held(count) = self.pend.holding else {
+    fn consume(&mut self) -> Result<Permit, Error> {
+        let HoldingState::Held(count) = self.holding else {
             return Err(Error::Exhausted);
         };
-        self.pend.holding = match NonZeroUsize::new(count.get() - 1) {
+        self.holding = match NonZeroUsize::new(count.get() - 1) {
             Some(remaining) => HoldingState::Held(remaining),
             None => HoldingState::Exhausted,
         };
-        Ok(self.pend.permit)
+        Ok(self.permit)
+    }
+}
+
+impl<Permit: Copy> Root<Permit> {
+    pub(crate) fn held(permit: Permit) -> Self {
+        Self {
+            pend: Pend::held(permit),
+            branch: Branch {
+                admission: Admission::Open,
+            },
+        }
+    }
+
+    fn is_held(&self) -> bool {
+        self.pend.is_held()
+    }
+
+    pub(crate) fn resolve(&self) -> Result<Permit, Error> {
+        let permit = self.pend.resolve()?;
+        match self.branch.admission {
+            Admission::Open => Ok(permit),
+            Admission::Shut => Err(Error::Revoked),
+        }
+    }
+
+    pub(crate) fn consume(&mut self) -> Result<Permit, Error> {
+        self.pend.consume()
     }
 
     pub(crate) fn shut(&mut self) {
@@ -198,10 +209,10 @@ impl<Permit: Copy> ResidentRoot<Permit> {
     }
 }
 
-/// The permanent kernel space's preallocated initial receive position. The
-/// sole local handle is never reused. The initial branch has no parent,
+/// A permanent, preallocated position for the kernel's initial spending Pend.
+/// Its sole holding position is never reused. The initial branch has no parent,
 /// descendants or persistent uses. Its gate and holding share this Turn.
-pub struct PendSpace {
+pub struct InitialSpend {
     permit_slot: AllocationPermitSlot,
     root: TurnLock<ResidentRoot<AllocationPermit>>,
 }
@@ -212,7 +223,7 @@ pub struct Initial<'receiver> {
     pub closing: &'receiver mut Option<Revoker>,
 }
 
-impl PendSpace {
+impl InitialSpend {
     pub const fn new() -> Self {
         Self::with_permit(AllocationPermitSlot::metadata())
     }
@@ -242,7 +253,7 @@ impl PendSpace {
     /// # Safety
     ///
     /// The trusted boot owner must still have initial issuance authority
-    /// for this Allowance and the exact kernel receiver. The PendSpace is
+    /// for this Allowance and the exact kernel receiver. The InitialSpend is
     /// already in permanent, supplied storage and is the original receiver.
     /// Both output fields must be the durable receivers of their own roles.
     pub unsafe fn publish_initial(
@@ -259,11 +270,11 @@ impl PendSpace {
         }
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
-        plan.insert(&self.root).expect("initial PendSpace");
+        plan.insert(&self.root).expect("initial InitialSpend");
         allowance.plan_initial_permit(&mut plan)?;
         plan.acquire(mode, |held| {
             let permit = allowance.issue_initial_permit(held, &self.permit_slot, limit)?;
-            let receiver = held.access(&self.root).expect("initial PendSpace");
+            let receiver = held.access(&self.root).expect("initial InitialSpend");
             if let Some(root) = &receiver.record {
                 return Err(if root.is_held() {
                     Error::Installed
@@ -279,7 +290,7 @@ impl PendSpace {
     }
 }
 
-impl Default for PendSpace {
+impl Default for InitialSpend {
     fn default() -> Self {
         Self::new()
     }
@@ -287,7 +298,7 @@ impl Default for PendSpace {
 
 /// Close authority for this exact root, independently retained after Release.
 pub struct Revoker {
-    space: &'static PendSpace,
+    space: &'static InitialSpend,
 }
 
 impl Revoker {
@@ -308,11 +319,11 @@ impl Revoker {
     }
 }
 
-/// A local address in one exact, permanent PendSpace. Copies can refer only
-/// to the same holding. They do not establish additional external holdings.
+/// An observation of the exact permanent initial spending position. Copying
+/// it does not establish another holding.
 #[derive(Clone, Copy)]
 pub struct Handle {
-    space: &'static PendSpace,
+    space: &'static InitialSpend,
 }
 
 impl Handle {
@@ -361,7 +372,8 @@ impl Handle {
         let permit = self.discover()?;
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
-        plan.insert(&self.space.root).expect("original PendSpace");
+        plan.insert(&self.space.root)
+            .expect("original InitialSpend");
         permit.source().plan_construction(
             &mut plan,
             candidate.region(),
@@ -388,7 +400,8 @@ impl Handle {
         }
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
-        plan.insert(&self.space.root).expect("original PendSpace");
+        plan.insert(&self.space.root)
+            .expect("original InitialSpend");
         permit
             .source()
             .plan_construction(&mut plan, region, allowance, receiver)?;

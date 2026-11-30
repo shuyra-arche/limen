@@ -5,6 +5,7 @@ use core::{cmp::Ordering, ptr};
 use limen_treaty::model::{ByteRange, PageCount, PageOffset, PageRange, PageSize, PhysicalRange};
 
 use super::{
+    authority::HoldingSource,
     cell::{
         self, AccessCursor, AccessId, AccessPreparation, Cell, CellConstruction, CellId, CellRef,
         CellReturn, MaintenanceAccess, MaintenanceControl, MaintenanceCopy, MaintenanceId,
@@ -25,7 +26,7 @@ mod content_operations;
 mod conversion;
 mod holding_request;
 #[cfg(limen_cooperative)]
-mod maintenance_space;
+mod maintenance_cage;
 mod recoverable;
 mod recovery_cells;
 mod recovery_maintenance;
@@ -113,7 +114,7 @@ impl FlatIssuer {
         range: PageRange,
         right: FlatRight,
         mode: TurnMode,
-    ) -> Result<(RootHolding<FlatPermit>, RootRevoker<FlatPermit>), Error> {
+    ) -> Result<(RootHolding<FlatPermit>, RootRevoker), Error> {
         if self.flat != flat.id
             || range.end().get() > self.pages.get()
             || right == FlatRight::Delete
@@ -566,7 +567,7 @@ impl Flat {
             plan.insert(&self.slot.state).expect("target Flat");
             source.plan_disposition(&mut plan);
             cell.slot().plan(&mut plan);
-            hold.plan(&mut plan);
+            hold.plan(&mut plan)?;
             ticket.plan(&mut plan);
             plan.acquire(mode, |held| {
                 if let Some(result) = ticket.check(held, input)? {
@@ -621,8 +622,8 @@ impl Flat {
             plan.insert(&self.slot.state).expect("source Flat");
             plan.insert(&target.slot.state).expect("target Flat");
             cell.slot().plan(&mut plan);
-            transfer.plan(&mut plan);
-            hold.plan(&mut plan);
+            transfer.plan(&mut plan)?;
+            hold.plan(&mut plan)?;
             ticket.plan(&mut plan);
             plan.acquire(mode, |held| {
                 if let Some(result) = ticket.check(held, input)? {
@@ -686,7 +687,7 @@ impl Flat {
         let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.slot.state).expect("source Flat");
-        select.plan(&mut plan);
+        select.plan(&mut plan)?;
         authority.plan_access_preparation(&mut plan, cell, receiver);
         plan.acquire(mode, |held| {
             let state = self.locked(held)?;
@@ -727,8 +728,9 @@ impl Flat {
                 mode,
                 |plan| {
                     receiver.plan(plan);
-                    release.plan(plan);
+                    release.plan(plan)?;
                     ticket.plan(plan);
+                    Ok(())
                 },
                 |held, cell| {
                     if let Some(result) = ticket.check(held, input)? {
@@ -769,14 +771,14 @@ impl Flat {
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.with_holding_plan::<2, R>(expected, mode, |_| {}, apply)
+        self.with_holding_plan::<2, R>(expected, mode, |_| Ok(()), apply)
     }
 
     fn with_holding_plan<'a, const N: usize, R>(
         &'a self,
         expected: HeldAt,
         mode: TurnMode,
-        extend: impl FnOnce(&mut TurnPlan<'a, '_>),
+        extend: impl FnOnce(&mut TurnPlan<'a, '_>) -> Result<(), Error>,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let cell = self.reference(expected)?;
@@ -784,7 +786,7 @@ impl Flat {
         let mut plan = workspace.plan();
         plan.insert(&self.slot.state).expect("original Flat");
         cell.slot().plan(&mut plan);
-        extend(&mut plan);
+        extend(&mut plan)?;
         plan.acquire(mode, |held| {
             let state = self.locked(held)?;
             if state.original(expected)?.cell.id() != cell.id() {
@@ -813,24 +815,27 @@ impl Flat {
 
     /// Prepay one exact request with a separate live successor root.
     /// The successor must accept this specific offer before freeze.
-    pub fn prepare_maintenance(
+    pub fn prepare_maintenance<'a>(
         &self,
         expected: HeldAt,
         maintenance: MaintenanceMode,
-        current: RootHolding<FlatPermit>,
+        current: impl Into<HoldingSource<'a, FlatPermit>>,
         successor: RootRef<FlatPermit>,
         request: &'static MaintenanceRequest,
         mode: TurnMode,
     ) -> Result<MaintenanceRequestId, Error> {
-        self.with_holding_plan::<5, _>(
+        let current = current.into().discover()?;
+        self.with_holding_plan::<8, _>(
             expected,
             mode,
             |plan| {
-                current.plan(plan);
-                successor.plan(plan);
+                current.plan(plan)?;
+                successor.plan(plan)?;
                 request.plan(plan);
+                Ok(())
             },
             |held, cell| {
+                let current = current.holding(held)?;
                 self.check_right(
                     held,
                     expected,
@@ -855,8 +860,9 @@ impl Flat {
             expected,
             mode,
             |plan| {
-                successor.plan(plan);
+                successor.plan(plan)?;
                 ticket.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 self.check_right(
@@ -873,23 +879,26 @@ impl Flat {
 
     /// Freeze one complete Holding only with its original accepted request
     /// and both still-live roots. The Cell retains the drain independently.
-    pub fn begin_maintenance(
+    pub fn begin_maintenance<'a>(
         &self,
         expected: HeldAt,
         ticket: MaintenanceRequestId,
-        current: RootHolding<FlatPermit>,
+        current: impl Into<HoldingSource<'a, FlatPermit>>,
         mode: TurnMode,
     ) -> Result<MaintenanceId, Error> {
         let successor = ticket.successor()?;
-        self.with_holding_plan::<5, _>(
+        let current = current.into().discover()?;
+        self.with_holding_plan::<8, _>(
             expected,
             mode,
             |plan| {
-                current.plan(plan);
-                successor.plan(plan);
+                current.plan(plan)?;
+                successor.plan(plan)?;
                 ticket.plan(plan);
+                Ok(())
             },
             |held, cell| {
+                let current = current.holding(held)?;
                 self.check_right(
                     held,
                     expected,
@@ -917,8 +926,9 @@ impl Flat {
             expected,
             mode,
             |plan| {
-                successor.plan(plan);
+                successor.plan(plan)?;
                 ticket.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 self.check_right(
@@ -1071,11 +1081,10 @@ impl Flat {
             expected,
             mode,
             |plan| {
-                control
-                    .plan(plan)
-                    .expect("prepaid maintenance authority Turn");
+                control.plan(plan)?;
                 authority.plan_disposition(plan);
                 receiver.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 self.check_maintenance_access_locked(held, expected, control)?;
@@ -1186,7 +1195,10 @@ impl Flat {
         self.with_holding_plan::<3, _>(
             expected,
             mode,
-            |plan| receiver.plan(plan),
+            |plan| {
+                receiver.plan(plan);
+                Ok(())
+            },
             |held, cell| Ok(cell.settle_zero(held, expected, id, access, receiver, cancel)?),
         )
     }
@@ -1359,7 +1371,8 @@ impl Flat {
             mode,
             |plan| {
                 ticket.plan(plan);
-                current.plan(plan);
+                current.plan(plan)?;
+                Ok(())
             },
             |held, cell| {
                 self.check_right(
@@ -1393,9 +1406,10 @@ impl Flat {
             mode,
             |plan| {
                 ticket.plan(plan);
-                current.plan(plan);
-                release.plan(plan);
+                current.plan(plan)?;
+                release.plan(plan)?;
                 receiver.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 self.check_right(

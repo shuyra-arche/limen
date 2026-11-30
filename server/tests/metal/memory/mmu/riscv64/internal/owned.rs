@@ -5,11 +5,12 @@ use core::{arch::asm, mem::MaybeUninit, ptr};
 
 use limen_server::{
     basis::{
+        cage::{CageStorage, Cancel, CloseProgress},
         cell::CellSlot,
         nest::{
             self, LocalNest, MappingStorage, Nest, NestIssuer, NestReserve, Progress, SpanStorage,
         },
-        pend::{self, CloseProgress, Handle, Initial, PendSpace, PendSpaceStorage, RootSlot},
+        pend::{self, Handle, Initial, InitialSpend, RootSlot},
         table::{LocalRoot, TableBranch, TableError, TableId, TableStore},
     },
     entry::boot::Boot,
@@ -69,9 +70,9 @@ static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static RESERVE_AUTHORITY: RootSlot<NestReserve> = RootSlot::new();
 static SHARE_RECEIVER: RootSlot<NestReserve> = RootSlot::new();
 static SPACE_CHILD: RootSlot<NestReserve> = RootSlot::new();
-static RESERVE_SPACE: PendSpaceStorage = PendSpaceStorage::new();
-static PEER_SPACE: PendSpaceStorage = PendSpaceStorage::new();
-static SPENDING: PendSpace = PendSpace::for_page_tables();
+static RESERVE_SPACE: CageStorage = CageStorage::new();
+static PEER_SPACE: CageStorage = CageStorage::new();
+static SPENDING: InitialSpend = InitialSpend::for_page_tables();
 static CONSTRUCTION: [AllocationConstruction; CAPACITY] =
     [const { AllocationConstruction::new() }; CAPACITY];
 static CELLS: [CellSlot; CAPACITY] = [const { CellSlot::new() }; CAPACITY];
@@ -582,7 +583,7 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     let (reissued, _) = issuer
         .issue_reserve(&RESERVE_AUTHORITY, window, Fast)
         .unwrap();
-    assert_eq!(revoker.revoke(), Err(pend::Error::Receiver));
+    assert!(matches!(revoker.revoke(), Err(pend::Error::Receiver)));
     assert_eq!(
         owner.reserve_span_authorized(window, original, Fast),
         Err(nest::Error::Pend(pend::Error::Receiver))
@@ -602,13 +603,13 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
         .unwrap();
     assert_eq!(reissued.pend_id(), shared.pend_id());
     let moved = issuer
-        .transfer_reserve_to_space(shared, &space, receive, Fast)
+        .transfer_reserve_to_cage(shared, &space, receive, Fast)
         .unwrap();
     assert_eq!(shared.release(), Err(pend::Error::Exhausted));
     assert_eq!(space.result(receive), Ok(Some(moved)));
     let child_receive = space.reserve().unwrap();
     assert!(matches!(
-        issuer.derive_reserve_to_space(
+        issuer.derive_reserve_to_cage(
             reissued,
             &SPACE_CHILD,
             &space,
@@ -620,21 +621,24 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     ));
     assert_eq!(space.result(child_receive), Ok(None));
     let (child, child_revocation) = issuer
-        .derive_reserve_to_space(reissued, &SPACE_CHILD, &space, child_receive, window, Fast)
+        .derive_reserve_to_cage(reissued, &SPACE_CHILD, &space, child_receive, window, Fast)
         .unwrap();
     let vacant = [space.reserve().unwrap(), space.reserve().unwrap()];
     assert_eq!(space.reserve(), Err(pend::Error::Capacity));
     for slot in vacant {
+        assert_eq!(space.cancel(slot), Ok(Cancel::Cancelled));
+        assert_eq!(space.result(slot), Err(pend::Error::Revoked));
         space.forget(slot).unwrap();
     }
+    assert_eq!(space.cancel(receive), Ok(Cancel::Delivered));
     let peer = PEER_SPACE.create().unwrap();
     let peer_source = peer.source();
     let peer_receive = peer.reserve().unwrap();
     let transferred = issuer
-        .transfer_reserve_between_spaces((source, moved), &peer, peer_receive, Fast)
+        .transfer_reserve_to_cage((source, moved), &peer, peer_receive, Fast)
         .unwrap();
     let authorized = owner
-        .reserve_span_in_space(window, peer_source, transferred, Fast)
+        .reserve_span_authorized(window, (peer_source, transferred), Fast)
         .unwrap();
     owner.begin_release_span(authorized).unwrap();
     owner.finish_release_span(authorized).unwrap();
@@ -647,15 +651,15 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     assert_eq!(peer.advance_close(Fast), Ok(CloseProgress::Retired));
     assert_eq!(space.result(receive), Ok(Some(moved)));
     assert_eq!(
-        owner.reserve_span_in_space(window, source, moved, Fast),
+        owner.reserve_span_authorized(window, (source, moved), Fast),
         Err(nest::Error::Pend(pend::Error::Receiver)),
     );
     let authorized = owner
-        .reserve_span_in_space(window, source, child, Fast)
+        .reserve_span_authorized(window, (source, child), Fast)
         .unwrap();
-    child_revocation.revoke().unwrap();
+    let sweep = child_revocation.revoke().unwrap();
     assert_eq!(
-        issuer.advance_reservation_revoke(&child_revocation, Fast),
+        issuer.advance_reservation_revoke(&sweep, Fast),
         Ok(nest::RevocationProgress::Pending),
     );
     assert_eq!(

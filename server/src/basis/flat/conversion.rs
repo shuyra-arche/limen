@@ -250,11 +250,11 @@ impl Flat {
         let mut plan = workspace.plan();
         plan.insert(&self.slot.state).expect("original Flat");
         cell.slot().plan(&mut plan);
-        source.plan(&mut plan);
+        source.plan(&mut plan)?;
         for output in outputs {
             output.plan(&mut plan);
         }
-        authority.plan(&mut plan);
+        authority.plan(&mut plan)?;
         receipt.plan(&mut plan);
         allocator.plan(&mut plan)?;
         plan.acquire(mode, |held| {
@@ -365,10 +365,10 @@ impl Flat {
         plan.insert(&self.slot.state).expect("original Flat");
         for (cell, source) in cells.into_iter().zip(sources) {
             cell.slot().plan(&mut plan);
-            source.plan(&mut plan);
+            source.plan(&mut plan)?;
         }
         output.plan(&mut plan);
-        authority.plan(&mut plan);
+        authority.plan(&mut plan)?;
         receipt.plan(&mut plan);
         allocator.plan(&mut plan)?;
         plan.acquire(mode, |held| {

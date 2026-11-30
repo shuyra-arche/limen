@@ -1,5 +1,5 @@
 use crate::{
-    basis::pend::{Error as PendError, Handle, Initial as InitialPend, PendSpace, Revoker},
+    basis::pend::{Error as PendError, Handle, Initial as InitialPend, InitialSpend, Revoker},
     metal::{
         memory::access::treaty::ram::MappedRange,
         memory::allocator::treaty::{
@@ -110,7 +110,7 @@ fn flat_grant(
     issuer: &FlatIssuer,
     range: PageRange,
     right: FlatRight,
-) -> (RootHolding<FlatPermit>, RootRevoker<FlatPermit>) {
+) -> (RootHolding<FlatPermit>, RootRevoker) {
     issuer
         .issue(
             flat,
@@ -336,7 +336,7 @@ fn only_the_original_source_can_resolve_region_and_allowance_slots() {
 }
 
 fn metadata_spending(allowance: &Allowance) -> (Handle, Revoker) {
-    let space = Box::leak(Box::new(PendSpace::new()));
+    let space = Box::leak(Box::new(InitialSpend::new()));
     let mut spending = None;
     let mut closing = None;
     unsafe {
@@ -390,8 +390,8 @@ fn initial_pend_limits_and_revalidates_the_original_spender() {
     let mut initial = None;
     let (allowance, before, issued_id) = {
         let (source, allowance) = source(&mut initial, 8 * PAGE);
-        let space = Box::leak(Box::new(PendSpace::new()));
-        let other = Box::leak(Box::new(PendSpace::new()));
+        let space = Box::leak(Box::new(InitialSpend::new()));
+        let other = Box::leak(Box::new(InitialSpend::new()));
         let mut spending = None;
         let mut closing = None;
         let mut different = None;
@@ -586,7 +586,7 @@ fn table_page_spending_retains_its_origin_and_bounds() {
     assert_eq!(initial.as_ref().unwrap().initial_access(), None);
     let (metadata, _) = metadata_spending(&allowance);
     let table_spending = || {
-        let space = Box::leak(Box::new(PendSpace::for_page_tables()));
+        let space = Box::leak(Box::new(InitialSpend::for_page_tables()));
         let mut spending = None;
         let mut closing = None;
         unsafe {
@@ -727,7 +727,7 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
 
     let mut original = None;
     let (source, allowance) = source(&mut original, 8 * PAGE);
-    let publish = |space: &'static PendSpace| {
+    let publish = |space: &'static InitialSpend| {
         let mut spending = None;
         let mut closing = None;
         unsafe {
@@ -745,9 +745,9 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
         .unwrap();
         (spending.unwrap(), closing.unwrap())
     };
-    let (spending, closing) = publish(Box::leak(Box::new(PendSpace::for_cells())));
+    let (spending, closing) = publish(Box::leak(Box::new(InitialSpend::for_cells())));
     let (table_spending, table_closing) =
-        publish(Box::leak(Box::new(PendSpace::for_page_tables())));
+        publish(Box::leak(Box::new(InitialSpend::for_page_tables())));
     let candidate = |purpose| {
         let request = Request::new(
             ByteLength::new(PAGE),
@@ -870,7 +870,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     let mut original = None;
     let (source, allowance) = source(&mut original, 8 * PAGE);
     let publish = || {
-        let space = Box::leak(Box::new(PendSpace::for_cells()));
+        let space = Box::leak(Box::new(InitialSpend::for_cells()));
         let mut spending = None;
         let mut closing = None;
         unsafe {
@@ -1717,7 +1717,7 @@ fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocati
 
     let mut original = None;
     let (source, allowance) = source(&mut original, 8 * PAGE);
-    let space = Box::leak(Box::new(PendSpace::for_page_tables()));
+    let space = Box::leak(Box::new(InitialSpend::for_page_tables()));
     let mut spending = None;
     let mut closing = None;
     unsafe {
@@ -2958,7 +2958,7 @@ fn check_maintenance_copy<const N: usize>() {
     let balance = allowance.balance().unwrap();
 
     let publish = || {
-        let space = Box::leak(Box::new(PendSpace::for_cells()));
+        let space = Box::leak(Box::new(InitialSpend::for_cells()));
         let mut spending = None;
         let mut closing = None;
         unsafe {

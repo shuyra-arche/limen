@@ -31,9 +31,9 @@ pub struct ConversionSource {
 }
 
 impl ConversionSource {
-    pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+    pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.request.plan(plan);
-        self.control.plan(plan);
+        Ok(self.control.plan(plan)?)
     }
 }
 
