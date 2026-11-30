@@ -1,7 +1,7 @@
 //! The one inline LocalRoot projection and its native access lifecycle.
 
-use super::super::State;
 use super::super::{Binding, ContextId, Error, LocalNest, NestId, Phase};
+use super::super::{ContextPermit, State};
 use super::{ActiveWork, Inline, Mapping, MappingId, Placement};
 use crate::{
     basis::{
@@ -10,7 +10,7 @@ use crate::{
             PreparedAccess, Rights,
             table::{CellPage, TableError},
         },
-        pend::{MAX_DEPTH, Registration, UseTarget},
+        pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH, Registration, UseTarget},
     },
     metal::{
         identity::treaty::Key,
@@ -23,6 +23,23 @@ use crate::{
 };
 use core::ptr;
 use limen_treaty::model::InternalRange;
+
+/// Selection by the original address owner of one additional CPU projection
+/// and one revision. The receiving processor validates the operation holding
+/// together with the live projection dependencies when admitting the change.
+#[derive(Clone, Copy)]
+pub struct ProtectRequest {
+    id: ProjectionId,
+    revision: u64,
+    rights: Rights,
+    permit: HoldingAccess<ContextPermit>,
+}
+
+impl ProtectRequest {
+    pub fn context(self) -> ContextId {
+        self.id.context()
+    }
+}
 
 /// One independently identified Projection between the exact endpoints.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -316,7 +333,9 @@ impl Binding {
                 }
             }
             let (state, mut cell) = slot.together(held, self.state());
-            let nest_open = state.record(self.id())?.phase != Phase::Draining;
+            let parent = state.record(self.id())?.phase;
+            let nest_open =
+                parent == Phase::Open || (id.context().is_local() && parent == Phase::Shutting);
             let mapping = state.mappings.original(id.mapping())?;
             let (placement, range) = (mapping.placement, mapping.range);
             let placement_open = match placement.check(state, self.id(), range) {
@@ -393,6 +412,29 @@ impl LocalNest<'_, '_> {
         })?
     }
 
+    /// Select the exact additional projection and current revision to change.
+    pub fn prepare_protect(
+        &self,
+        id: ProjectionId,
+        revision: u64,
+        rights: Rights,
+        permit: HoldingAccess<ContextPermit>,
+    ) -> Result<ProtectRequest, Error> {
+        if id.mapping().nest() != self.id() || id.context().is_local() {
+            return Err(Error::Scope);
+        }
+        let observed = self.observe_projection(id)?;
+        if observed.revision != revision {
+            return Err(Error::State);
+        }
+        Ok(ProtectRequest {
+            id,
+            revision,
+            rights,
+            permit,
+        })
+    }
+
     /// Admit one complete change of the exact Active revision. Pure
     /// narrowing reuses its accepted access; widening must provide a new
     /// live preparation for all target rights on the same Cell and range.
@@ -405,8 +447,14 @@ impl LocalNest<'_, '_> {
         replacement: Option<(&'static AccessPreparation, AccessId)>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
-        self.projection_editor()
-            .begin_protect(id, revision, rights, replacement, mode)
+        self.projection_editor().begin_protect::<{ 4 + MAX_DEPTH }>(
+            id,
+            revision,
+            rights,
+            replacement,
+            None,
+            mode,
+        )
     }
 
     /// Accept one discovered use of an exactly closed Cell into the same
@@ -496,12 +544,29 @@ impl Editor<'_, '_, '_> {
         }
         Ok(())
     }
-    pub(in super::super) fn begin_protect(
+    pub(in super::super) fn protect_selected(
+        &mut self,
+        request: ProtectRequest,
+        replacement: Option<(&'static AccessPreparation, AccessId)>,
+        mode: TurnMode,
+    ) -> Result<u64, Error> {
+        self.begin_protect::<{ 4 + 2 * MAX_DEPTH + HOLDING_TURNS }>(
+            request.id,
+            request.revision,
+            request.rights,
+            replacement,
+            Some(request.permit),
+            mode,
+        )
+    }
+
+    fn begin_protect<const TURNS: usize>(
         &mut self,
         id: ProjectionId,
         revision: u64,
         rights: Rights,
         replacement: Option<(&'static AccessPreparation, AccessId)>,
+        operation: Option<HoldingAccess<ContextPermit>>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
         if id.context() != self.binding.context() {
@@ -518,13 +583,10 @@ impl Editor<'_, '_, '_> {
             return Err(Error::Scope);
         }
         let binding = self.binding;
-        let (slot, authorization) = binding.state().acquire(|state| {
+        let (slot, grants) = binding.state().acquire(|state| {
             state.record(binding.id())?;
-            let original = state.view(id)?;
-            Ok::<_, Error>((
-                original.projection.access.slot(),
-                original.projection.authorization,
-            ))
+            let slot = state.view(id)?.projection.access.slot();
+            Ok::<_, Error>((slot, state.projection_grants(id)?))
         })??;
         let input = replacement
             .map(|(receiver, id)| projection_input(receiver, id).map(|(input, _)| input))
@@ -536,25 +598,45 @@ impl Editor<'_, '_, '_> {
         {
             return Err(Error::Scope);
         }
-        let mut workspace = TurnWorkspace::<{ 4 + MAX_DEPTH }>::new();
+        let mut workspace = TurnWorkspace::<TURNS>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         slot.plan(&mut plan);
         if let Some(input) = input.as_ref() {
             input.plan(&mut plan);
         }
-        if let Some(authorization) = authorization {
+        for authorization in grants.into_iter().flatten() {
             authorization
                 .plan_admission(&mut plan)
                 .map_err(Error::Pend)?;
         }
+        if let Some(permit) = operation {
+            permit.plan(&mut plan).map_err(Error::Pend)?;
+        }
         plan.acquire(mode, |held| {
-            if let Some(authorization) = authorization {
+            if let Some(permit) = operation
+                && !permit
+                    .resolve(held)
+                    .map_err(Error::Pend)?
+                    .admits_protect(id.context())
+            {
+                return Err(Error::Scope);
+            }
+            for authorization in grants.into_iter().flatten() {
                 authorization.check_admission(held).map_err(Error::Pend)?;
             }
             let (next, protection) = {
                 let (state, mut cell) = slot.together(held, binding.state());
-                if state.record(binding.id())?.phase == Phase::Draining {
+                let parent = state.record(binding.id())?.phase;
+                if operation.is_some() {
+                    let (phase, native) = state.active_context(id.context())?;
+                    if parent != Phase::Open || phase != Phase::Open {
+                        return Err(Error::Shut);
+                    }
+                    if !native.is_current() {
+                        return Err(Error::Scope);
+                    }
+                } else if parent == Phase::Draining {
                     return Err(Error::Shut);
                 }
                 let original = state.view(id)?;

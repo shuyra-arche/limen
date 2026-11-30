@@ -15,6 +15,8 @@ pub enum ContextRights {
     InspectBindAndShut,
     Project,
     InspectProjectBindAndShut,
+    Protect,
+    InspectProjectProtectBindAndShut,
 }
 
 impl ContextRights {
@@ -28,6 +30,8 @@ impl ContextRights {
                 ContextRights::InspectBindAndShut => 7,
                 ContextRights::Project => 8,
                 ContextRights::InspectProjectBindAndShut => 15,
+                ContextRights::Protect => 16,
+                ContextRights::InspectProjectProtectBindAndShut => 31,
             }
         }
         bits(self) & bits(required) == bits(required)
@@ -43,6 +47,10 @@ pub struct ContextPermit {
 impl ContextPermit {
     pub(in crate::basis::nest::internal) fn admits_project(self, context: ContextId) -> bool {
         self.id == context && self.rights.covers(ContextRights::Project)
+    }
+
+    pub(in crate::basis::nest::internal) fn admits_protect(self, context: ContextId) -> bool {
+        self.id == context && self.rights.covers(ContextRights::Protect)
     }
 
     pub(crate) fn admits_unit(self, context: ContextId) -> bool {

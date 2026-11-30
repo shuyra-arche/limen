@@ -7,7 +7,9 @@ pub use secondary::{ProjectRequest, ProjectionStorage};
 
 pub(super) use projection::Editor;
 use projection::{Projection, projection_input};
-pub use projection::{ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress};
+pub use projection::{
+    ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress, ProtectRequest,
+};
 
 use super::{
     Error, LocalNest, MappingRetired, MappingRetirement, NestId, Phase, Progress, SpanId, SpanPhase,

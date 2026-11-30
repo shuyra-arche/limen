@@ -25,7 +25,13 @@ const ADDRESS: u64 = ALIAS + PAGE;
 
 enum Command {
     Project(ProjectRequest, AccessId),
+    Protect(
+        nest::ProtectRequest,
+        Option<AccessId>,
+        Result<u64, nest::Error>,
+    ),
     Advance(ProjectionId, ProjectionProgress),
+    Write(u64),
     Read(u64),
 }
 
@@ -55,6 +61,13 @@ pub(super) fn on_peer(slot: &CpuContextSlot) {
         Command::Advance(id, expected) => {
             assert_eq!(unsafe { slot.advance_projection(id, Fast) }, Ok(expected));
         }
+        Command::Protect(request, input, expected) => {
+            assert_eq!(
+                slot.begin_protect(request, input.map(|id| (&PEER, id)), Fast),
+                expected
+            );
+        }
+        Command::Write(value) => unsafe { (ADDRESS as *mut u64).write_volatile(value) },
         Command::Read(expected) => {
             unsafe { mapping::image::expect_store_fault(ADDRESS) };
             assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, expected);
@@ -73,7 +86,7 @@ pub(super) fn check(
     inspect: HoldingAccess<nest::ContextPermit>,
     admin: HoldingAccess<nest::ContextPermit>,
     revoker: BranchRevoker,
-    close_context: impl FnOnce(&mut LocalNest<'_, '_>, ProjectionId),
+    close_context: impl FnOnce(&mut LocalNest<'_, '_>, ProjectionId, nest::ProtectRequest, AccessId),
 ) {
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     assert!(start >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
@@ -98,7 +111,7 @@ pub(super) fn check(
     let primary_table = tree.find(0, ADDRESS).unwrap();
     let peer_table = other.find(0, ADDRESS).unwrap();
     let descriptor = |table: Node| unsafe { mapping::descriptor((table.store, table.id), ADDRESS) };
-    check_reserved(owner, issuer, cell, context, grant, admin);
+    check_reserved(owner, issuer, cell, context, grant, admin, peer_table);
     for primary_first in [true, false] {
         let access = SOURCE
             .prepare(
@@ -179,13 +192,32 @@ pub(super) fn check(
             assert!(owner.mapping_at(address).unwrap().is_some());
             assert!(RECEIPT.observe(mapping).unwrap().is_none());
             issue(Command::Read(value));
-            owner.unproject(additional, 1).unwrap();
+            let widen = owner
+                .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
+                .unwrap();
+            let input = writable(cell, bytes, context);
+            issue(Command::Protect(widen, Some(input), Ok(2)));
+            issue(Command::Advance(additional, ProjectionProgress::Pending));
+            issue(Command::Advance(additional, ProjectionProgress::Active));
+            issue(Command::Write(value + 2));
+            assert_eq!(unsafe { (start as *const u64).read_volatile() }, value + 2);
+            owner.unproject(additional, 2).unwrap();
             let closed = prepare(bytes);
             assert!(matches!(project(request, closed), Err(nest::Error::Shut)));
             PEER.cancel(closed, Fast).unwrap();
             issue(Command::Advance(additional, ProjectionProgress::Removed));
         } else {
+            let widen = owner
+                .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
+                .unwrap();
+            let input = writable(cell, bytes, context);
             let sweep = revoker.revoke().unwrap();
+            issue(Command::Protect(
+                widen,
+                Some(input),
+                Err(nest::Error::Pend(pend::Error::Revoked)),
+            ));
+            PEER.cancel(input, Fast).unwrap();
             for _ in 0..12 {
                 owner.advance_revoke(&sweep, Fast).unwrap();
                 if owner.observe_projection(additional).unwrap().phase
@@ -223,6 +255,9 @@ pub(super) fn check(
         assert_eq!(receipt.mapping, mapping);
         RECEIPT.acknowledge(receipt).unwrap();
     }
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS cpu-protect-standalone primary-first=1 peer-write=1 project-ancestor-denied=1 replacement-returned=1\n",
+    );
     // Retain a third pair while a genuine accepted Unit reaches Ending. The
     // scheduler can discover the original leaf and withdraw it during close.
     let access = SOURCE
@@ -266,7 +301,11 @@ pub(super) fn check(
         .unwrap();
     let additional = project(request, read).unwrap();
     issue(Command::Advance(additional, ProjectionProgress::Active));
-    close_context(owner, additional);
+    let change = owner
+        .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
+        .unwrap();
+    let input = writable(cell, bytes, context);
+    close_context(owner, additional, change, input);
     assert_eq!(owner.observe_projection(additional), Err(nest::Error::Gone));
     assert_eq!(owner.mapping_at(address).unwrap().unwrap().id, mapping);
     unsafe { (ADDRESS as *mut u64).write_volatile(0xca11) };
@@ -303,6 +342,7 @@ fn check_reserved(
     context: nest::ContextId,
     project_grant: HoldingAccess<nest::ContextPermit>,
     admin: HoldingAccess<nest::ContextPermit>,
+    peer_table: Node,
 ) {
     static ROOT: DirectSlot<nest::NestReserve> = DirectSlot::new();
     static LEAF: DirectSlot<nest::NestReserve> = DirectSlot::new();
@@ -350,6 +390,7 @@ fn check_reserved(
     issue(Command::Advance(extra, ProjectionProgress::Active));
     unsafe { (ADDRESS as *mut u64).write_volatile(71) };
     issue(Command::Read(71));
+    check_protect(owner, extra, cell, project_grant, admin, peer_table);
     let _context_sweep = revoker.revoke().unwrap();
     issue(Command::Advance(extra, ProjectionProgress::Removed));
     assert_eq!(
@@ -364,6 +405,18 @@ fn check_reserved(
     let extra = project(next, access()).unwrap();
     issue(Command::Advance(extra, ProjectionProgress::Active));
     issue(Command::Read(72));
+    // A closed reservation blocks the pending Make. The accepted replacement
+    // remains with the original view until that processor settles removal.
+    let widening = owner
+        .prepare_protect(extra, 1, Rights::READ_WRITE, admin)
+        .unwrap();
+    let replacement = writable(cell, bytes, context);
+    issue(Command::Protect(widening, Some(replacement), Ok(2)));
+    issue(Command::Advance(extra, ProjectionProgress::Pending));
+    assert_eq!(
+        unsafe { mapping::descriptor((peer_table.store, peer_table.id), ADDRESS) },
+        0
+    );
     let sweep = ancestor.revoke().unwrap();
     for _ in 0..32 {
         owner.advance_revoke(&sweep, Fast).unwrap();
@@ -397,10 +450,131 @@ fn check_reserved(
         Ok(Progress::Retired)
     );
     assert_eq!(owner.mapping_at(address), Ok(None));
+    assert_eq!(
+        unsafe { mapping::descriptor((peer_table.store, peer_table.id), ADDRESS) },
+        0
+    );
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS cpu-protect revision=1 narrow=1 expand=1 wrong-operation=1 wrong-audience=1 wrong-range=1 stale=1 one-shot=1 reserved-revoke-after-break=1 primary-live=1\n",
+    );
     grant.release().unwrap();
     leaf.release().unwrap();
     root.release().unwrap();
     limen_server::metal::platform::boot::treaty::write(
         "PASS reserved-dual context-only=1 original-span=1 ancestor-denied=1 independent-drain=1 span-retired=1\n",
+    );
+}
+
+fn writable(cell: cell::CellId, bytes: ByteRange, context: nest::ContextId) -> AccessId {
+    SOURCE
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(context, Rights::READ_WRITE),
+            &PEER,
+            Fast,
+        )
+        .unwrap()
+}
+
+#[inline(never)]
+fn check_protect(
+    owner: &mut LocalNest<'_, '_>,
+    extra: ProjectionId,
+    cell: cell::CellId,
+    project: HoldingAccess<nest::ContextPermit>,
+    admin: HoldingAccess<nest::ContextPermit>,
+    table: Node,
+) {
+    static PARENT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let (parent, revoke) = owner
+        .derive_context(admin, &PARENT, nest::ContextRights::Protect, Fast)
+        .unwrap();
+    let (protect, _) = owner
+        .derive_context(parent, &CHILD, nest::ContextRights::Protect, Fast)
+        .unwrap();
+    let denied = owner
+        .prepare_protect(extra, 1, Rights::READ_WRITE, project)
+        .unwrap();
+    let widen = owner
+        .prepare_protect(extra, 1, Rights::READ_WRITE, protect)
+        .unwrap();
+    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
+    let other = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
+    let wrong = writable(cell, other, extra.context());
+    issue(Command::Protect(
+        widen,
+        Some(wrong),
+        Err(nest::Error::Cell(cell::Error::Scope)),
+    ));
+    PEER.cancel(wrong, Fast).unwrap();
+    let wrong = writable(cell, bytes, owner.context());
+    issue(Command::Protect(
+        widen,
+        Some(wrong),
+        Err(nest::Error::Cell(cell::Error::Scope)),
+    ));
+    PEER.cancel(wrong, Fast).unwrap();
+    let input = writable(cell, bytes, extra.context());
+    issue(Command::Protect(
+        denied,
+        Some(input),
+        Err(nest::Error::Scope),
+    ));
+    assert_eq!(PEER.observe(), Ok(Some(input)));
+    let original = owner.observe_projection(extra).unwrap();
+    issue(Command::Protect(widen, Some(input), Ok(2)));
+    let accepted = owner.observe_projection(extra).unwrap();
+    assert_eq!(accepted.access, original.access);
+    assert_eq!(accepted.target_access, Some(input));
+    revoke.revoke().unwrap();
+    issue(Command::Advance(extra, ProjectionProgress::Pending));
+    let descriptor = || unsafe { mapping::descriptor((table.store, table.id), ADDRESS) };
+    assert_eq!(descriptor(), 0);
+    assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, 71);
+    issue(Command::Advance(extra, ProjectionProgress::Active));
+    issue(Command::Write(73));
+    assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, 73);
+    let wide = owner.observe_projection(extra).unwrap();
+    assert_eq!(
+        (wide.revision, wide.rights, wide.access),
+        (2, Rights::READ_WRITE, input)
+    );
+    let closed = owner
+        .prepare_protect(extra, 2, Rights::READ, protect)
+        .unwrap();
+    issue(Command::Protect(
+        closed,
+        None,
+        Err(nest::Error::Pend(pend::Error::Revoked)),
+    ));
+    let narrow = owner
+        .prepare_protect(extra, 2, Rights::READ, admin)
+        .unwrap();
+    issue(Command::Protect(narrow, None, Ok(3)));
+    issue(Command::Advance(extra, ProjectionProgress::Pending));
+    assert_eq!(descriptor(), 0);
+    issue(Command::Advance(extra, ProjectionProgress::Active));
+    issue(Command::Read(73));
+    let narrow_view = owner.observe_projection(extra).unwrap();
+    assert_eq!(
+        (narrow_view.revision, narrow_view.rights, narrow_view.access),
+        (3, Rights::READ, input)
+    );
+    issue(Command::Protect(narrow, None, Err(nest::Error::State)));
+    protect.release().unwrap();
+    parent.release().unwrap();
+}
+
+pub(super) fn reject_closed_context(request: nest::ProtectRequest, input: AccessId) {
+    issue(Command::Protect(
+        request,
+        Some(input),
+        Err(nest::Error::Shut),
+    ));
+    PEER.cancel(input, Fast).unwrap();
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS cpu-protect-close accepted-unit-ended=1 change-denied=1 preparation-returned=1\n",
     );
 }

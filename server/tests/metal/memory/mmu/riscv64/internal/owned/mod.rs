@@ -549,9 +549,13 @@ fn check_contexts(nest: &Nest, owner: &mut LocalNest<'_, '_>, tree: &Tree<'_>) {
     inspect.release().unwrap();
     admin.release().unwrap();
     let (next, next_admin, _) = owner
-        .create_context(root, &SUCCESSOR_ADMIN, Fast)
+        .create_projectable_context(root, &SUCCESSOR_ADMIN, Fast)
         .ok()
         .unwrap();
+    assert!(matches!(
+        owner.derive_context(next_admin, &LAST_ADMIN, nest::ContextRights::Protect, Fast),
+        Err(nest::Error::Scope)
+    ));
     assert_ne!(id, next);
     assert_eq!(owner.shut_context(id), Err(nest::Error::Gone));
     assert_eq!(nest.observe_context(next).unwrap().root, second.id);
@@ -645,7 +649,7 @@ fn check_processor_context(
     let address = node.store.material(node.id).unwrap().1.start();
     let root = unsafe { RetainedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     let (id, admin, _) = owner
-        .create_projectable_context(root, &ADMIN, Fast)
+        .create_editable_context(root, &ADMIN, Fast)
         .ok()
         .unwrap();
     let (bind, revoke) = owner
@@ -659,7 +663,7 @@ fn check_processor_context(
         Err(nest::Error::Scope)
     ));
     let (closing, ancestor) = owner
-        .derive_context(admin, &CLOSED, nest::ContextRights::BindUnit, Fast)
+        .derive_context(bind, &CLOSED, nest::ContextRights::BindUnit, Fast)
         .unwrap();
     let (descendant, _) = owner
         .derive_context(closing, &CHILD, nest::ContextRights::BindUnit, Fast)
@@ -704,7 +708,7 @@ fn check_processor_context(
         inspect,
         admin,
         project_revoker,
-        |owner, additional| {
+        |owner, additional, change, input| {
             smp::check_unit_commit(issuer, window, id);
             let unit = smp::start_ending_unit(smp::UnitGrants {
                 nest,
@@ -736,6 +740,7 @@ fn check_processor_context(
                 nest::ProjectionPhase::Active
             );
             smp::finish_ending_unit();
+            projections::reject_closed_context(change, input);
             assert_eq!(owner.context_member_at(id, 0), Ok(None));
             assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 0);
             smp::withdraw_context(id);
