@@ -8,7 +8,7 @@ use crate::metal::memory::mmu::treaty::{
 };
 
 macro_rules! queued_binding {
-    ($backend:ident) => {
+    ($backend:ident, $context:ty) => {
         impl From<$backend::Effect> for BindingEffect<$backend::Binding, $backend::Refresh> {
             fn from(effect: $backend::Effect) -> Self {
                 match effect {
@@ -22,15 +22,18 @@ macro_rules! queued_binding {
         impl Sealed for $backend::Controller<'_> {}
 
         impl BindingControl for $backend::Controller<'_> {
-            type Context = $backend::Context;
+            type Context = $context;
             type Binding = $backend::Binding;
             type Refresh = $backend::Refresh;
             type Command = $backend::Command;
             type Error = $backend::Error;
 
-            unsafe fn begin_binding(&mut self, context: Self::Context) -> BindingSubmission<Self> {
-                let command =
-                    unsafe { self.begin_bind(context) }.map_err(BindingRejection::Rejected)?;
+            unsafe fn begin_binding(
+                &mut self,
+                context: impl Into<Self::Context>,
+            ) -> BindingSubmission<Self> {
+                let command = unsafe { self.begin_bind(context.into()) }
+                    .map_err(BindingRejection::Rejected)?;
                 let effect = self.unsettled_effect().expect("accepted binding");
                 Ok(BindingCommand::new(command, effect.into()))
             }
@@ -76,5 +79,5 @@ macro_rules! queued_binding {
     };
 }
 
-queued_binding!(iommu);
-queued_binding!(smmu);
+queued_binding!(iommu, iommu::Context<iommu::translation::Roots>);
+queued_binding!(smmu, smmu::Context);

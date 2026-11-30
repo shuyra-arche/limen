@@ -17,6 +17,7 @@ pub fn registers(node: Node<'_, '_>) -> Result<Option<PhysicalRange>, TreeError>
 #[derive(Clone, Copy, Debug)]
 pub struct Profile {
     pub sv39: bool,
+    pub sv39x4: bool,
     pub debug_translation: bool,
     pub(super) extended_context: bool,
     pub little_endian_tables: bool,
@@ -65,7 +66,8 @@ impl Description {
             debug_translation: self.debug_translation(),
             little_endian_tables: self.control & 1 == 0,
             address_bits: self.address_bits(),
-            sv39: self.capabilities & (1 << 9) != 0,
+            sv39: self.capabilities & (1 << 9) != 0 && self.control & (1 << 2) == 0,
+            sv39x4: self.capabilities & (1 << 17) != 0 && self.control & (1 << 2) == 0,
             directory,
         }
     }
