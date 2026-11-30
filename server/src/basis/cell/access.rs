@@ -157,6 +157,18 @@ impl AcceptedAccess {
         self.slot
     }
 
+    pub(in crate::basis) fn admission_open(
+        &self,
+        held: &super::CellTurn<'_>,
+    ) -> Result<bool, Error> {
+        if !ptr::eq(held.slot, self.slot)
+            || held.state.generation != Some(self.id().0.scope().generation)
+        {
+            return Err(Error::Scope);
+        }
+        Ok(held.state.cell.as_ref().ok_or(Error::Scope)?.admission == Admission::Open)
+    }
+
     fn original_locked<'a>(
         &self,
         held: &'a mut super::CellTurn<'_>,

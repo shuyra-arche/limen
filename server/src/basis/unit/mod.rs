@@ -14,7 +14,7 @@ use crate::metal::identity::treaty::Slot;
 use crate::{
     basis::{
         cage::{CageBinding, CageRef},
-        nest::{NestId, NestRef},
+        nest::{ContextId, ExecutionRef, NestId},
         room::FundId,
     },
     metal::processor::treaty::{ProcessorId, extension::Lease},
@@ -115,7 +115,7 @@ pub struct KernelBinding<Entry> {
     pub(crate) entry: Entry,
     pub(crate) affinity: Option<ProcessorId>,
     pub(crate) queue: Queue,
-    pub(crate) nest: Option<NestRef>,
+    pub(crate) nest: Option<ExecutionRef>,
     pub(crate) cage: Option<CageBinding>,
     pub(crate) span: Option<(usize, usize)>,
     pub(crate) extension: Option<Lease>,
@@ -150,10 +150,15 @@ impl<Binding: 'static> Pool<Binding> {
 impl<Entry: 'static> Pool<KernelBinding<Entry>> {
     /// Observe the original Nest while the exact Unit retains its binding.
     pub fn nest(&self, unit: UnitId) -> Result<Option<NestId>, Error> {
+        Ok(self.context(unit)?.map(ContextId::nest))
+    }
+
+    /// Logical access environment retained until the Unit's original Ended commit.
+    pub fn context(&self, unit: UnitId) -> Result<Option<ContextId>, Error> {
         self.state.acquire(|units| {
             Ok(units
                 .binding(unit)?
-                .and_then(|binding| binding.nest.as_ref().map(NestRef::id)))
+                .and_then(|binding| binding.nest.as_ref().map(ExecutionRef::context)))
         })?
     }
 

@@ -486,6 +486,10 @@ pub(super) unsafe fn check(
     let mapping = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) }.unwrap();
     assert_eq!(FIRST_ACCESS.observe(), Ok(None));
     let accepted = owner.observe_mapping(mapping).unwrap();
+    let first_projection = mapping.projection();
+    assert_eq!(first_projection.mapping(), mapping);
+    assert_eq!(first_projection.context(), owner.context());
+    assert_eq!(first_projection.context().nest(), owner.id());
     assert_eq!(accepted.phase, MappingPhase::Installing);
     assert_eq!(accepted.access, first);
     assert_eq!(accepted.rights, Rights::READ_WRITE);
@@ -517,7 +521,9 @@ pub(super) unsafe fn check(
         unsafe { owner.begin_prune(virtual_address, Fast) },
         Err(nest::Error::Busy)
     );
-    owner.begin_unmap(mapping).unwrap();
+    assert_eq!(owner.unproject(first_projection, accepted.revision + 1), Err(nest::Error::State));
+    assert_eq!(owner.observe_mapping(mapping), Ok(accepted));
+    owner.unproject(first_projection, accepted.revision).unwrap();
     assert_eq!(
         unsafe { owner.advance_mapping(mapping, Fast) },
         Ok(MappingProgress::Pending)
@@ -551,6 +557,8 @@ pub(super) unsafe fn check(
         Ok(MappingProgress::Active)
     );
     let mapping = complete;
+    assert_ne!(mapping.projection(), first_projection);
+    assert_eq!(owner.unproject(first_projection, accepted.revision), Err(nest::Error::Gone));
     assert_eq!(load(address), 0);
     assert_eq!(load(address + PAGE), 0);
     let written = 0x1742_ace0_dad0_3210u64;
@@ -784,6 +792,13 @@ pub(super) unsafe fn check(
         Err(nest::Error::Pend(pend::Error::Revoked)),
     );
     assert_eq!(owner.observe_mapping(replacement), Ok(before));
+    // Even before the ancestor's discovery cursor reaches this projection,
+    // a fresh native step retires it and cannot report the old access Active.
+    assert_eq!(
+        unsafe { owner.advance_mapping(replacement, Fast) },
+        Ok(MappingProgress::Pending)
+    );
+    assert_eq!(owner.observe_mapping(replacement).unwrap().phase, MappingPhase::Removing);
     // Successor retains only the original root position. Lose each dispatch
     // hint, including the first handoff of the child.
     for _ in 0..3 {
@@ -817,10 +832,6 @@ pub(super) unsafe fn check(
         Err(nest::Error::Shut)
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
-    assert_eq!(
-        unsafe { owner.advance_mapping(replacement, Fast) },
-        Ok(MappingProgress::Pending)
-    );
     assert_eq!(owner.finish_release_span(span), Err(nest::Error::Busy));
     assert_eq!(
         unsafe { owner.advance_mapping(replacement, Fast) },
@@ -1249,6 +1260,13 @@ unsafe fn check_cell_closure(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
         Err(cell::Error::Shut)
     );
+    // Before any discovery handoff, closure wins over the remaining Make.
+    assert_eq!(
+        unsafe { owner.advance_mapping(mapping, Fast) },
+        Ok(MappingProgress::Pending)
+    );
+    assert_eq!(unsafe { descriptor(tables[1], address + PAGE) }, 0);
+    assert_eq!(owner.observe_mapping(mapping).unwrap().phase, MappingPhase::Removing);
     let mut cursor = cell_return.closed_accesses(cell).unwrap();
     let mut visited = [None; 2];
     for entry in &mut visited {
@@ -1295,10 +1313,6 @@ unsafe fn check_cell_closure(
     assert_eq!(
         allowance.balance().unwrap().occupied().get(),
         balance.occupied().get() + 2 * PAGE
-    );
-    assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Pending)
     );
     assert_eq!(
         unsafe { cell_return.retire(cell, &mut retired, Fast) },

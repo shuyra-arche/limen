@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        nest::{Binding as NestBinding, NestRef},
+        nest::{Binding as NestBinding, ExecutionRef},
         room::{LeaveDestination, Occupancy, Room},
         unit::{End, KernelProfile},
     },
@@ -37,7 +37,10 @@ pub fn enter(
             return Ok(None);
         };
         let (binding, _) = units.live(unit)?;
-        Ok(Some((unit, binding.nest.as_ref().map(NestRef::binding))))
+        Ok(Some((
+            unit,
+            binding.nest.as_ref().map(ExecutionRef::binding),
+        )))
     })?
     else {
         return Ok(None);
@@ -60,7 +63,7 @@ pub fn enter(
             return Err(Error::Busy);
         }
         let (binding, context) = units.live(unit)?;
-        if binding.nest.as_ref().map(NestRef::id) != nest.map(NestBinding::id) {
+        if binding.nest.as_ref().map(ExecutionRef::context) != nest.map(NestBinding::context) {
             return Err(Error::State);
         }
         if unsafe { context.suspended() }

@@ -3,8 +3,10 @@
 Flat gives a Cell disposition a sparse logical position. Its Holding identifies
 that position and retains any active maintenance request and operation receiver.
 Cell owns the original physical instance, admission gate, drain and access
-register. Nest owns Mapping and retains the original MMU translation use until
-its effects settle. Metal Allocator owns physical allocation, conversion and refund.
+register. In a LocalRoot Nest, each Mapping owns its range and one inline
+projection for the original logical Context. That projection owns the accepted
+access, any replacement, the continuous reservation registration and the native
+translation until its effects settle. Metal Allocator owns physical allocation, conversion and refund.
 
 ## Flat modules
 
@@ -161,7 +163,18 @@ error. A root retains the original borrowed firmware
 branch alongside its exposure, under the same node protection. An empty
 descriptor is eligible for admission only after checking existing claims,
 borrowed entries and retained child custody. Nest owns authorized spans and
-Mappings and retains the original MMU use.
+Mappings. The local Context shares the exact Nest generation. Each projection
+shares its Mapping generation because closing that sole projection retires the
+Mapping. The Unit retains this Context through Ended. Independent Cage custody
+and Metal root installation continue to follow their original owners.
+
+A native step claim and a positive Active result check the Cell gate, Span
+and continuous grant ancestry under joint protection. Work claimed before
+closure remains covered by the original access. A late completion advances
+retirement if closure won. `unproject` checks the exact projection and current
+committed revision under the Nest Turn. This LocalRoot has one Context per
+Nest, no independently selectable second execution or device environment,
+and no storage for an exclusion that outlives address retirement.
 
 The dedicated Cell adapter checks the original issuer, allocation layout,
 Cell slot and TableStore generation under one Turn. It publishes the

@@ -849,6 +849,8 @@ fn schedule(initial: &'static Initial) -> ! {
     let unit = initial.unit;
     assert_eq!(execution.units.nest(dormant), Ok(Some(id)));
     assert_eq!(execution.units.nest(unit), Ok(Some(id)));
+    assert_eq!(execution.units.context(dormant), Ok(Some(owner.context())));
+    assert_eq!(execution.units.context(unit), Ok(Some(owner.context())));
     check_refs(id, Phase::Open, 2);
     assert_eq!(
         unsafe { handoff::create_local(&execution.units, never, &owner, None) },
@@ -886,6 +888,7 @@ fn schedule(initial: &'static Initial) -> ! {
     handoff::finish_end(&execution.units, &execution.room, dormant).unwrap();
     handoff::finish_end(&execution.units, &execution.room, dormant).unwrap();
     assert_eq!(execution.units.nest(dormant), Ok(None));
+    assert_eq!(execution.units.context(dormant), Ok(None));
     assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
     check_refs(id, Phase::Shutting, 1);
     // Existing Dormant references can still Submit after closure.

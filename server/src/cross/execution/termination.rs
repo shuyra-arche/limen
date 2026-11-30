@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cage::CageBinding,
-        nest::NestRef,
+        nest::ExecutionRef,
         room::Room,
         unit::{self, End, UnitId},
     },
@@ -29,7 +29,7 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
     let (nest, space) = units.state.acquire(|units| {
         Ok::<_, unit::Error>(units.binding(unit)?.map_or((None, None), |binding| {
             (
-                binding.nest.as_ref().map(NestRef::binding),
+                binding.nest.as_ref().map(ExecutionRef::binding),
                 binding.cage.as_ref().map(CageBinding::reference),
             )
         }))
@@ -53,15 +53,15 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
             return Err(Error::Busy);
         }
         // The same joint commit publishes Ended, returns the native
-        // continuation, and releases its one recoverable NestRef.
+        // continuation, and releases its one recoverable ExecutionRef.
         let binding = unsafe { units.finish_end(unit) }?;
         if let Some(binding) = binding {
             if let Some(reference) = binding.nest {
                 let nest = nest.expect("bound Unit retains its original Nest");
-                assert_eq!(reference.id(), nest.id());
+                assert_eq!(reference.context(), nest.context());
                 held.access(nest.state())
                     .expect("original Nest protection")
-                    .release(reference.id())
+                    .release(reference.context().nest())
                     .expect("original retained reference");
             }
             if let Some(binding) = binding.cage {

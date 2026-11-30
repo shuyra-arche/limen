@@ -6,10 +6,11 @@ mod internal;
 #[cfg(limen_cooperative)]
 pub(crate) use internal::check_span_alignment;
 #[cfg(limen_cooperative)]
-pub(crate) use internal::{Binding, NestRef};
+pub(crate) use internal::{Binding, ExecutionRef};
 #[cfg(limen_cooperative)]
 pub use internal::{
-    Error, LocalNest, MappingId, MappingObservation, MappingPhase, MappingProgress, MappingRetired,
-    MappingRetirement, MappingStorage, Nest, NestId, NestIssuer, NestReserve, Observation, Phase,
-    Progress, RevocationProgress, SpanId, SpanObservation, SpanPhase, SpanStorage,
+    ContextId, Error, LocalNest, MappingId, MappingObservation, MappingPhase, MappingProgress,
+    MappingRetired, MappingRetirement, MappingStorage, Nest, NestId, NestIssuer, NestReserve,
+    Observation, Phase, Progress, ProjectionId, RevocationProgress, SpanId, SpanObservation,
+    SpanPhase, SpanStorage,
 };
