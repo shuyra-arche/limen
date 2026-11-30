@@ -8,7 +8,9 @@ use limen_treaty::model::{ByteLength, InternalAddress, InternalRange};
 
 mod authority;
 mod context;
-pub use context::{ContextId, ContextObservation, ContextPermit, ContextRights, ContextStorage};
+pub use context::{
+    ContextId, ContextObservation, ContextPermit, ContextRights, ContextStorage, MemberStorage,
+};
 use context::{ContextIndex, Material};
 mod mapping;
 mod retirement;
@@ -121,6 +123,7 @@ pub(crate) struct State {
     generation: Option<Generation>,
     record: Option<Record>,
     contexts: Option<ContextIndex>,
+    members: Option<context::members::Members>,
     spans: SpanIndex,
     mappings: MappingIndex,
 }
@@ -152,6 +155,7 @@ impl State {
         &mut self,
         binding: Binding,
         processor: usize,
+        unit: crate::basis::unit::UnitId,
     ) -> Result<ExecutionRef, Error> {
         let record = self.record(binding.id)?;
         if record.phase != Phase::Open {
@@ -160,31 +164,61 @@ impl State {
         if record.context.processor() != processor || !record.context.is_current() {
             return Err(Error::Scope);
         }
-        record.recoverable_refs = record
+        let count = record
             .recoverable_refs
             .checked_add(1)
             .ok_or(Error::Exhausted)?;
-        Ok(ExecutionRef(binding))
+        let position = self
+            .members
+            .as_mut()
+            .map(|members| members.insert(binding.context(), unit))
+            .transpose()?;
+        self.record(binding.id())
+            .expect("checked Nest")
+            .recoverable_refs = count;
+        Ok(ExecutionRef { binding, position })
     }
 
-    pub(crate) fn release(&mut self, id: NestId) -> Result<(), Error> {
-        let record = self.record(id)?;
-        record.recoverable_refs = record.recoverable_refs.checked_sub(1).ok_or(Error::State)?;
+    pub(crate) fn release(
+        &mut self,
+        id: NestId,
+        unit: crate::basis::unit::UnitId,
+        position: Option<Key<usize>>,
+    ) -> Result<(), Error> {
+        let count = self
+            .record(id)?
+            .recoverable_refs
+            .checked_sub(1)
+            .ok_or(Error::State)?;
+        match (&mut self.members, position) {
+            (Some(members), Some(position)) => {
+                members.remove(position, ContextId::local(id), unit)?
+            }
+            (None, None) => {}
+            _ => return Err(Error::State),
+        }
+        self.record(id).expect("checked Nest").recoverable_refs = count;
         Ok(())
     }
 }
 
 /// A non-cloneable execution-lifetime relation. Only Unit publication can
 /// commit it; the original Ended commit explicitly consumes its count.
-pub(crate) struct ExecutionRef(Binding);
+pub(crate) struct ExecutionRef {
+    binding: Binding,
+    position: Option<Key<usize>>,
+}
 
 impl ExecutionRef {
     pub(crate) fn context(&self) -> ContextId {
-        self.0.context()
+        self.binding.context()
     }
 
     pub(crate) fn binding(&self) -> Binding {
-        self.0
+        self.binding
+    }
+    pub(crate) fn position(&self) -> Option<Key<usize>> {
+        self.position
     }
 }
 
@@ -250,6 +284,7 @@ impl Nest {
                 generation: None,
                 record: None,
                 contexts,
+                members: None,
                 spans: SpanIndex::new(spans)?,
                 mappings: MappingIndex::new(mappings)?,
             }),

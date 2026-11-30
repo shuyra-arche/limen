@@ -57,6 +57,7 @@ static WINDOW: window::Window<{ tree::PAGES }> = window::Window::new();
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<2> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
+static mut MEMBERS: nest::MemberStorage<3> = nest::MemberStorage::new();
 static ALIAS: AtomicUsize = AtomicUsize::new(0);
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
 static mut STACKS: Stacks = Stacks::new();
@@ -574,8 +575,9 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     ALIAS.store(slot << 39, Ordering::Relaxed);
     let prepared = unsafe { prepare_borrowed(root, control, old) };
     unsafe {
-        (&mut *(&raw mut NEST))
+        let first = (&mut *(&raw mut NEST))
             .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap());
+        first.track_members(&mut *(&raw mut MEMBERS)).unwrap();
     }
     // A prepared root is not a real installed Nest.
     let (mut prepared, failure) = nest().publish(prepared).err().unwrap();
@@ -861,6 +863,10 @@ fn schedule(initial: &'static Initial) -> ! {
     check_open_receipt_retirement(execution, &owner, &fixture.issuer, base);
     let dormant = unsafe { handoff::create_local(&execution.units, never, &owner, None) }.unwrap();
     let unit = initial.unit;
+    let members = core::array::from_fn::<_, 3, _>(|i| owner.member_at(i).unwrap());
+    assert!(members.contains(&Some(unit)) && members.contains(&Some(dormant)));
+    assert!(members.contains(&None));
+    assert_eq!(owner.member_at(3), Err(nest::Error::Scope));
     assert_eq!(execution.units.nest(dormant), Ok(Some(id)));
     assert_eq!(execution.units.nest(unit), Ok(Some(id)));
     assert_eq!(execution.units.context(dormant), Ok(Some(owner.context())));
@@ -873,6 +879,11 @@ fn schedule(initial: &'static Initial) -> ! {
     assert_eq!(
         unsafe { handoff::create(&execution.units, never) },
         Err(Error::Unsupported)
+    );
+    // Failed Unit publication must return its exact prepaid membership slot.
+    assert_eq!(
+        core::array::from_fn::<_, 3, _>(|i| owner.member_at(i).unwrap()),
+        members
     );
     // This local root cannot provide a migratable execution profile.
     assert_eq!(
@@ -904,7 +915,13 @@ fn schedule(initial: &'static Initial) -> ! {
     assert_eq!(execution.units.nest(dormant), Ok(None));
     assert_eq!(execution.units.context(dormant), Ok(None));
     assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
+    let remaining = core::array::from_fn::<_, 3, _>(|i| owner.member_at(i).unwrap());
+    assert!(remaining.contains(&Some(unit)) && !remaining.contains(&Some(dormant)));
+    assert_eq!(remaining.iter().flatten().count(), 1);
     check_refs(id, Phase::Shutting, 1);
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS nest-members original-units=2 rollback=1 ended-removed=1 other-retained=1\n",
+    );
     // Existing Dormant references can still Submit after closure.
     handoff::submit(&execution.units, &execution.room, unit).unwrap();
     let yielded = handoff::enter(
