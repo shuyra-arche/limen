@@ -48,7 +48,7 @@ impl LocalNest<'_, '_> {
             }
             let state = held.access(binding.state()).expect("original Nest");
             if state.record(binding.id())?.phase != Phase::Open
-                || state.additional(parent.id)?.phase != Phase::Open
+                || state.additional(parent.id)?.view.phase != Phase::Open
             {
                 return Err(Error::Shut);
             }
@@ -75,10 +75,11 @@ impl Nest {
             if !grant.rights.covers(ContextRights::Inspect) {
                 return Err(Error::Scope);
             }
-            Ok(*held
+            Ok(held
                 .access(&self.state)
                 .expect("original Nest")
-                .additional(grant.id)?)
+                .additional(grant.id)?
+                .view)
         })?
     }
 

@@ -9,7 +9,8 @@ use limen_treaty::model::{ByteLength, InternalAddress, InternalRange};
 mod authority;
 mod context;
 pub use context::{
-    ContextId, ContextObservation, ContextPermit, ContextRights, ContextStorage, MemberStorage,
+    ContextId, ContextObservation, ContextPermit, ContextRights, ContextStorage, CpuContextSlot,
+    CpuProgress, CpuUse, MemberStorage,
 };
 use context::{ContextIndex, Material};
 mod mapping;

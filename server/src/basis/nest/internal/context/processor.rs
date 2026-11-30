@@ -1,0 +1,272 @@
+//! An additional Context's exclusive use on one original processor.
+use core::cell::RefCell;
+
+use super::{CellPage, ContextId, Error, LocalNest, Material, Nest, Phase, TurnMode};
+use crate::metal::memory::mmu::{
+    internal::{LocalRoot, RetainedRoot},
+    treaty::LocalContext,
+};
+
+/// Bounded discovery for the original processor's installation and stop duties.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CpuUse {
+    Offered(usize),
+    Starting(usize),
+    Installed(usize),
+    Withdrawing(usize),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CpuProgress {
+    Pending,
+    Installed,
+    Returned,
+}
+
+impl LocalNest<'_, '_> {
+    /// Offer the exact frozen tree to a single processor under the trusted
+    /// Nest owner. An unclaimed offer is recoverable directly by parent close.
+    pub fn offer_cpu_context(&mut self, id: ContextId, processor: usize) -> Result<(), Error> {
+        let binding = self.binding;
+        if id.nest() != binding.id() {
+            return Err(Error::Scope);
+        }
+        binding.state().acquire(|state| {
+            if state.record(binding.id())?.phase != Phase::Open {
+                return Err(Error::Shut);
+            }
+            let index = state.contexts.as_mut().ok_or(Error::Gone)?;
+            let key = index.key(id)?;
+            let record = index.records.get_mut(key).ok_or(Error::Gone)?;
+            if record.view.phase != Phase::Open {
+                return Err(Error::Shut);
+            }
+            let slot = &mut self.context_material.as_mut().expect("published Contexts")
+                [key.slot().index()];
+            if !matches!(slot, Some(Material::Frozen(_))) {
+                return Err(Error::Busy);
+            }
+            let Some(Material::Frozen(tree)) = slot.replace(Material::Processor) else {
+                unreachable!()
+            };
+            assert!(record.transfer.replace(tree).is_none());
+            record.cpu = Some(CpuUse::Offered(processor));
+            Ok(())
+        })?
+    }
+}
+
+impl Nest {
+    pub fn context_cpu_use(&self, id: ContextId) -> Result<Option<CpuUse>, Error> {
+        self.state.acquire(|state| Ok(state.additional(id)?.cpu))?
+    }
+}
+
+type Frozen = RetainedRoot<CellPage>;
+type Bound = LocalRoot<'static, 'static, CellPage>;
+type Control = &'static mut LocalContext<'static>;
+
+#[derive(Clone, Copy)]
+enum Step {
+    Prepared,
+    Installing,
+    Installed,
+    Restoring,
+    Restored,
+}
+
+struct Original {
+    nest: &'static Nest,
+    id: ContextId,
+    processor: usize,
+}
+
+impl Original {
+    /// Check the complete admission gate and publish the discovered use under
+    /// the same Nest Turn. Close can always see an earlier incomplete claim.
+    fn gate(&self, installed: bool) -> Result<bool, Error> {
+        self.nest.state.acquire(|state| {
+            let parent = state.record(self.id.nest())?.phase;
+            let record = state.additional(self.id)?;
+            let open = parent == Phase::Open && record.view.phase == Phase::Open;
+            record.cpu = Some(if !open {
+                CpuUse::Withdrawing(self.processor)
+            } else if installed {
+                CpuUse::Installed(self.processor)
+            } else {
+                CpuUse::Starting(self.processor)
+            });
+            Ok(open)
+        })?
+    }
+}
+
+enum Native {
+    Frozen(Frozen),
+    Bound(Bound, Step),
+    Returning(Frozen),
+}
+
+struct Resident {
+    control: Option<Control>,
+    owner: Option<Original>,
+    native: Option<Native>,
+}
+
+/// Prepaid processor-local storage. The scheduler retains this static slot,
+/// including the control during unconfirmed writes, independently of a Unit.
+/// RefCell and the native control keep it local to the original processor.
+pub struct CpuContextSlot(RefCell<Resident>);
+
+impl CpuContextSlot {
+    pub fn new(control: Control) -> Self {
+        Self(RefCell::new(Resident {
+            control: Some(control),
+            owner: None,
+            native: None,
+        }))
+    }
+
+    /// Receive an offered frozen tree into the resident slot. No native write
+    /// is attempted here. The caller must own the original processor control.
+    pub fn claim(&'static self, nest: &'static Nest, id: ContextId) -> Result<(), Error> {
+        let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
+        if local.owner.is_some() {
+            return Err(Error::Busy);
+        }
+        let current = local
+            .control
+            .as_ref()
+            .expect("idle CPU control")
+            .current()
+            .ok_or(Error::State)?;
+        if !current.is_current() {
+            return Err(Error::Scope);
+        }
+        let processor = current.processor();
+        nest.state.acquire(|state| {
+            if state.record(id.nest())?.phase != Phase::Open {
+                return Err(Error::Shut);
+            }
+            let record = state.additional(id)?;
+            if record.view.phase != Phase::Open {
+                return Err(Error::Shut);
+            }
+            if record.cpu != Some(CpuUse::Offered(processor)) {
+                return Err(Error::Scope);
+            }
+            local.native = Some(Native::Frozen(
+                record.transfer.take().expect("offered CPU tree"),
+            ));
+            local.owner = Some(Original {
+                nest,
+                id,
+                processor,
+            });
+            record.cpu = Some(CpuUse::Starting(processor));
+            Ok(())
+        })?
+    }
+
+    /// Drive one local step. Closing either gate returns the original tree
+    /// only after any accepted install and subsequent withdrawal are settled.
+    ///
+    /// # Safety
+    /// The trusted scheduler preserves the code, stacks, handlers, live data
+    /// and page-table visibility required across both native switches. Only
+    /// this processor uses the offered tree, through this resident slot.
+    pub unsafe fn advance(
+        &'static self,
+        id: ContextId,
+        mode: TurnMode,
+    ) -> Result<CpuProgress, Error> {
+        let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
+        let Resident {
+            owner,
+            control,
+            native,
+        } = &mut *local;
+        let original = owner
+            .as_ref()
+            .filter(|original| original.id == id)
+            .ok_or(Error::Gone)?;
+        match native.as_mut().expect("claimed CPU use") {
+            Native::Frozen(_) => {
+                let open = original.gate(false)?;
+                let Some(Native::Frozen(tree)) = native.take() else {
+                    unreachable!()
+                };
+                if !open {
+                    *native = Some(Native::Returning(tree));
+                } else {
+                    let cpu = control.take().expect("unbound CPU control");
+                    match unsafe { tree.bind_control(cpu, mode) } {
+                        Ok(bound) => *native = Some(Native::Bound(bound, Step::Prepared)),
+                        Err((tree, cpu, e)) => {
+                            *control = Some(cpu);
+                            *native = Some(Native::Frozen(tree));
+                            return Err(e.into());
+                        }
+                    }
+                }
+            }
+            Native::Bound(root, step) => match step {
+                Step::Prepared | Step::Installing => {
+                    if matches!(step, Step::Prepared) && !original.gate(false)? {
+                        *step = Step::Restored;
+                    } else {
+                        // Publish a durable retry position before the first
+                        // possible write. An unconfirmed write must settle
+                        // even if the parent closes before a retry.
+                        *step = Step::Installing;
+                        unsafe { root.install() }.map_err(Error::Switch)?;
+                        *step = Step::Installed;
+                    }
+                }
+                Step::Installed => {
+                    if root.installed().is_none() {
+                        return Err(Error::State);
+                    }
+                    if original.gate(true)? {
+                        return Ok(CpuProgress::Installed);
+                    }
+                    *step = Step::Restoring;
+                }
+                Step::Restoring => {
+                    unsafe { root.restore() }.map_err(Error::Switch)?;
+                    *step = Step::Restored;
+                }
+                Step::Restored => {
+                    let Some(Native::Bound(bound, _)) = native.take() else {
+                        unreachable!()
+                    };
+                    match bound.detach_control(mode) {
+                        Ok((tree, cpu)) => {
+                            *control = Some(cpu);
+                            *native = Some(Native::Returning(tree));
+                        }
+                        Err((bound, e)) => {
+                            *native = Some(Native::Bound(bound, Step::Restored));
+                            return Err(Error::Table(e));
+                        }
+                    }
+                }
+            },
+            Native::Returning(_) => {
+                original.nest.state.acquire(|state| {
+                    let record = state.additional(id)?;
+                    let Some(Native::Returning(tree)) = native.take() else {
+                        unreachable!()
+                    };
+                    assert_eq!(tree.id(), record.view.root);
+                    assert!(record.transfer.replace(tree).is_none());
+                    record.cpu = None;
+                    Ok::<_, Error>(())
+                })??;
+                *owner = None;
+                return Ok(CpuProgress::Returned);
+            }
+        }
+        Ok(CpuProgress::Pending)
+    }
+}

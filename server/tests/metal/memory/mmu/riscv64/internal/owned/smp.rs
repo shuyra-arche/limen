@@ -128,7 +128,92 @@ fn use_root(root: FrozenRoot, firmware: core::ops::Range<usize>) {
         .unwrap();
 }
 
+use limen_server::basis::nest::{ContextId, CpuContextSlot, CpuProgress, Nest};
+use limen_server::metal::memory::mmu::treaty::LocalContext;
+use limen_treaty::model::PhysicalAddress;
+
+static mut PEER_CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
+static mut PEER_CONTEXT: MaybeUninit<CpuContextSlot> = MaybeUninit::uninit();
+
+pub(super) fn peer() -> usize {
+    PEER.load(Relaxed)
+}
+
+pub(super) fn start_context(
+    nest: &'static Nest,
+    id: ContextId,
+    firmware: core::ops::Range<usize>,
+    address: PhysicalAddress,
+) {
+    issue(Work::StartContext(nest, id, firmware, address));
+    await_flag(&DONE, "peer installed independent Context");
+}
+
+pub(super) fn claim_context(nest: &'static Nest, id: ContextId) {
+    issue(Work::ClaimContext(nest, id));
+    await_flag(&DONE, "peer claimed original Context");
+}
+
+pub(super) fn withdraw_context(id: ContextId) {
+    issue(Work::WithdrawContext(id));
+    await_flag(&DONE, "peer returned independent Context");
+}
+
+fn install_context(
+    nest: &'static Nest,
+    id: ContextId,
+    firmware: core::ops::Range<usize>,
+    address: PhysicalAddress,
+) {
+    use limen_server::metal::{
+        memory::mmu::internal::riscv64::{
+            context::Context, description::RiscvMmu, installation::admit_context,
+        },
+        platform::description::treaty::devicetree::DeviceTree,
+        processor::treaty::RiscvCpus,
+    };
+    // The boot owner retains the original firmware bytes throughout all
+    // peer operations and both working trees cover the same stable image.
+    let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
+    let tree = DeviceTree::new(bytes).unwrap();
+    let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
+    let cpu = cpus.cpu(peer() as u64).unwrap();
+    let control = unsafe { admit_context(RiscvMmu::describe(&cpu).unwrap().unwrap()) }.unwrap();
+    let control = unsafe { (&mut *(&raw mut PEER_CONTROL)).write(control) };
+    let slot = unsafe { (&mut *(&raw mut PEER_CONTEXT)).write(CpuContextSlot::new(control)) };
+    slot.claim(nest, id).unwrap();
+    assert!(matches!(
+        slot.claim(nest, id),
+        Err(limen_server::basis::nest::Error::Busy)
+    ));
+    assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Installed));
+    assert_eq!(Context::current(), Context::paged(super::FORMAT, address));
+    assert_eq!(
+        unsafe { (super::ALIAS as *const u64).read_volatile() },
+        super::WITNESS.0[0]
+    );
+}
+
+fn return_context(id: ContextId) {
+    use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+    let slot = unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() };
+    assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Returned));
+    assert_eq!(Context::current(), Some(Context::BARE));
+    assert_eq!(
+        unsafe { slot.advance(id, Fast) },
+        Err(limen_server::basis::nest::Error::Gone)
+    );
+}
+
 enum Work {
+    StartContext(
+        &'static Nest,
+        ContextId,
+        core::ops::Range<usize>,
+        PhysicalAddress,
+    ),
+    WithdrawContext(ContextId),
+    ClaimContext(&'static Nest, ContextId),
     UseRoot(FrozenRoot, core::ops::Range<usize>),
     HoldPool(&'static CagePool),
     HoldPendPool(&'static PendPool),
@@ -230,6 +315,14 @@ fn dispatch(_: &'static ()) -> ! {
         }
         let work = WORK.acquire(|slot| slot.take().unwrap()).unwrap();
         match work {
+            Work::StartContext(nest, id, firmware, address) => {
+                install_context(nest, id, firmware, address)
+            }
+            Work::ClaimContext(nest, id) => {
+                let slot = unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() };
+                slot.claim(nest, id).unwrap();
+            }
+            Work::WithdrawContext(id) => return_context(id),
             Work::UseRoot(root, firmware) => use_root(root, firmware),
             Work::HoldPool(pool) => hold_pool(pool),
             Work::HoldPendPool(pool) => hold_pool(pool),
