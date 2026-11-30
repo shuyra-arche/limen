@@ -116,8 +116,25 @@ impl<M: TableMaterial> RetainedRoot<M> {
         control: &'control mut LocalContext<'scope>,
         mode: TurnMode,
     ) -> Result<LocalRoot<'control, 'scope, M>, (Self, LocalTableError<M::Error>)> {
+        unsafe { self.bind_control(control, mode) }.map_err(|(tree, _, error)| (tree, error))
+    }
+
+    /// Bind while retaining the original control position on rejection.
+    /// The caller upholds the same continuity requirements as bind.
+    pub(crate) unsafe fn bind_control<'control, 'scope>(
+        self,
+        control: &'control mut LocalContext<'scope>,
+        mode: TurnMode,
+    ) -> Result<
+        LocalRoot<'control, 'scope, M>,
+        (
+            Self,
+            &'control mut LocalContext<'scope>,
+            LocalTableError<M::Error>,
+        ),
+    > {
         let Some(previous) = control.current() else {
-            return Err((self, SwitchError::Unconfirmed.into()));
+            return Err((self, control, SwitchError::Unconfirmed.into()));
         };
         let next = self.table.with_node(self.id, mode, |node, _| {
             let Node::Admitted(page) = node else {
@@ -130,8 +147,8 @@ impl<M: TableMaterial> RetainedRoot<M> {
         });
         match next {
             Ok(Ok(next)) => Ok(LocalRoot::from_tree(self, control, previous, next)),
-            Ok(Err(e)) => Err((self, e.into())),
-            Err(e) => Err((self, e.into())),
+            Ok(Err(e)) => Err((self, control, e.into())),
+            Err(e) => Err((self, control, e.into())),
         }
     }
 
@@ -182,11 +199,20 @@ impl<M: TableMaterial> RootRetirement<M> {
     }
 }
 
-impl<M: TableMaterial> LocalRoot<'_, '_, M> {
+impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
     /// Transfer a never-installed or fully withdrawn private tree. A live
     /// installation, pending write or borrowed predecessor stays with its
     /// original local owner. Failure returns that owner for retry/retirement.
     pub fn detach(self, mode: TurnMode) -> Result<RetainedRoot<M>, (Self, TableError<M::Error>)> {
+        self.detach_control(mode).map(|(tree, _)| tree)
+    }
+
+    /// Recover both the withdrawn tree and its original processor control.
+    pub(crate) fn detach_control(
+        self,
+        mode: TurnMode,
+    ) -> Result<(RetainedRoot<M>, &'control mut LocalContext<'scope>), (Self, TableError<M::Error>)>
+    {
         if !matches!(self.stage, Stage::Prepared | Stage::Restored) {
             return Err((self, TableError::State));
         }
@@ -200,11 +226,14 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         if let Err(error) = transferable {
             return Err((self, error));
         }
-        Ok(RetainedRoot {
-            table: self.table,
-            id: self.id,
-            #[cfg(limen_cooperative)]
-            available: self.available,
-        })
+        Ok((
+            RetainedRoot {
+                table: self.table,
+                id: self.id,
+                #[cfg(limen_cooperative)]
+                available: self.available,
+            },
+            self.control,
+        ))
     }
 }

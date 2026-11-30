@@ -1,6 +1,8 @@
 //! Additional logical CPU contexts and the native trees retained on their behalf.
 
 mod authority;
+mod processor;
+pub use processor::{CpuContextSlot, CpuProgress, CpuUse};
 pub(super) mod members;
 pub use authority::{ContextPermit, ContextRights};
 pub use members::MemberStorage;
@@ -49,7 +51,14 @@ pub struct ContextObservation {
     pub phase: Phase,
 }
 
+struct ContextRecord {
+    view: ContextObservation,
+    cpu: Option<CpuUse>,
+    transfer: Option<RetainedRoot<CellPage>>,
+}
+
 pub(super) enum Material {
+    Processor,
     Frozen(RetainedRoot<CellPage>),
     Retiring(RootRetirement<CellPage>),
 }
@@ -58,7 +67,7 @@ type Materials = &'static mut [Option<Material>];
 
 /// Caller-paid directory positions and independent native return positions.
 pub struct ContextStorage<const N: usize> {
-    records: [Entry<ContextObservation>; N],
+    records: [Entry<ContextRecord>; N],
     material: [Option<Material>; N],
 }
 
@@ -79,7 +88,7 @@ impl<const N: usize> Default for ContextStorage<N> {
 
 pub(super) struct ContextIndex {
     scope: usize,
-    records: GenerationTable<'static, usize, ContextObservation>,
+    records: GenerationTable<'static, usize, ContextRecord>,
     materials: Option<Materials>,
     live: usize,
     cursor: usize,
@@ -122,7 +131,7 @@ impl ContextIndex {
 }
 
 impl super::State {
-    fn additional(&mut self, id: ContextId) -> Result<&mut ContextObservation, Error> {
+    fn additional(&mut self, id: ContextId) -> Result<&mut ContextRecord, Error> {
         self.record(id.nest())?;
         let index = self.contexts.as_mut().ok_or(Error::Gone)?;
         let key = index.key(id)?;
@@ -131,8 +140,8 @@ impl super::State {
 
     fn close_context(&mut self, id: ContextId) -> Result<(), Error> {
         let record = self.additional(id)?;
-        if record.phase == Phase::Open {
-            record.phase = Phase::Shutting;
+        if record.view.phase == Phase::Open {
+            record.view.phase = Phase::Shutting;
         }
         Ok(())
     }
@@ -153,7 +162,7 @@ impl Nest {
             index
                 .records
                 .get(index.key(id)?)
-                .copied()
+                .map(|record| record.view)
                 .ok_or(Error::Gone)
         })?
     }
@@ -224,7 +233,19 @@ impl LocalNest<'_, '_> {
                     .as_mut()
                     .expect("published Context storage")[key.slot().index()];
                 assert!(slot.replace(Material::Frozen(root)).is_none());
-                assert!(index.records.publish(reservation, observation).is_ok());
+                assert!(
+                    index
+                        .records
+                        .publish(
+                            reservation,
+                            ContextRecord {
+                                view: observation,
+                                cpu: None,
+                                transfer: None
+                            }
+                        )
+                        .is_ok()
+                );
                 index.live += 1;
                 Ok((id, holding, revoker))
             })
@@ -260,10 +281,10 @@ impl LocalNest<'_, '_> {
             let index = state.contexts.as_mut().ok_or(Error::Gone)?;
             let key = index.key(id)?;
             let record = index.records.get_mut(key).ok_or(Error::Gone)?;
-            if record.phase == Phase::Open {
+            if record.view.phase == Phase::Open {
                 return Err(Error::State);
             }
-            record.phase = Phase::Draining;
+            record.view.phase = Phase::Draining;
             Ok(key)
         })??;
         // Material is accessed only through the exclusive LocalNest. No Nest
@@ -273,6 +294,20 @@ impl LocalNest<'_, '_> {
             .as_mut()
             .expect("published Context storage")[key.slot().index()];
         match slot.as_mut().expect("retained Context material") {
+            Material::Processor => {
+                binding.state().acquire(|state| {
+                    let record = state.additional(id)?;
+                    // A claimed use stays with the native processor until its
+                    // original control has confirmed withdrawal.
+                    if matches!(record.cpu, None | Some(CpuUse::Offered(_))) {
+                        let tree = record.transfer.take().expect("original CPU transfer");
+                        *slot = Some(Material::Frozen(tree));
+                        record.cpu = None;
+                    }
+                    Ok::<_, Error>(())
+                })??;
+                return Ok(Progress::Pending);
+            }
             Material::Frozen(_) => {
                 let Some(Material::Frozen(root)) = slot.take() else {
                     unreachable!()
@@ -324,7 +359,7 @@ impl LocalNest<'_, '_> {
                             key.slot(),
                             key.generation(),
                         ))),
-                        record.phase,
+                        record.view.phase,
                     )
                 });
             if step.is_none() {

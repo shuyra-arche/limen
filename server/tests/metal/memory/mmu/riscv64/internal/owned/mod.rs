@@ -69,9 +69,10 @@ mod mapping;
 const PAGE: u64 = 4096;
 const BASE: u64 = 0x8460_0000;
 const PEND_BASE: u64 = 0x8430_0000;
-const PAGES: usize = 32;
-const BACKING: usize = 8;
+const PAGES: usize = 64;
+const BACKING: usize = 16;
 const CAPACITY: usize = 19;
+const TABLE_SLOTS: usize = 2 * CAPACITY;
 const FORMAT: Format = Format::Sv39;
 const ALIAS: u64 = 0xffff_ffc0_0000_0000;
 
@@ -108,13 +109,13 @@ static EXTRA_SPACE: CageStorage = CageStorage::new();
 static RESERVE_SPACE: CageStorage = CageStorage::new();
 static PEER_SPACE: CageStorage = CageStorage::new();
 static SPENDING: InitialSpend = InitialSpend::for_page_tables();
-static CONSTRUCTION: [AllocationConstruction; CAPACITY] =
-    [const { AllocationConstruction::new() }; CAPACITY];
-static CELLS: [CellSlot; CAPACITY] = [const { CellSlot::new() }; CAPACITY];
-static mut BRANCHES: [[TableBranch; CAPACITY]; CAPACITY] =
-    [const { [const { TableBranch::EMPTY }; CAPACITY] }; CAPACITY];
-static mut TABLES: [MaybeUninit<TableStore>; CAPACITY] =
-    [const { MaybeUninit::uninit() }; CAPACITY];
+static CONSTRUCTION: [AllocationConstruction; TABLE_SLOTS] =
+    [const { AllocationConstruction::new() }; TABLE_SLOTS];
+static CELLS: [CellSlot; TABLE_SLOTS] = [const { CellSlot::new() }; TABLE_SLOTS];
+static mut BRANCHES: [[TableBranch; CAPACITY]; TABLE_SLOTS] =
+    [const { [const { TableBranch::EMPTY }; CAPACITY] }; TABLE_SLOTS];
+static mut TABLES: [MaybeUninit<TableStore>; TABLE_SLOTS] =
+    [const { MaybeUninit::uninit() }; TABLE_SLOTS];
 
 #[derive(Clone, Copy)]
 struct Node {
@@ -126,6 +127,7 @@ struct Node {
 }
 
 struct Tree<'a> {
+    first_slot: usize,
     allowance: &'a Allowance,
     handle: Handle,
     nodes: [Option<Node>; CAPACITY],
@@ -161,6 +163,7 @@ impl Tree<'_> {
 
     fn allocate_node(&self, slot: usize, level: usize, address: u64) -> Node {
         assert!(slot < CAPACITY && self.nodes[slot].is_none());
+        let slot = self.first_slot + slot;
         let physical = BASE + (BACKING + slot) as u64 * PAGE;
         let range = extent(physical, physical + PAGE);
         let request = Request::new(
@@ -291,6 +294,47 @@ impl Tree<'_> {
             }
         }
     }
+}
+
+#[inline(never)]
+fn prepare_working_tree(tree: &mut Tree<'_>, boot: &Boot<'_>, range: PhysicalRange) -> Node {
+    let image = boot.image();
+    let text = (&raw const limen_test_text_start).addr() as u64;
+    let read_only = (&raw const limen_test_read_only).addr() as u64;
+    let writable = (&raw const limen_test_writable).addr() as u64;
+    assert_eq!(text, image.start().get());
+    assert!(text < read_only && read_only < writable && writable < image.end().get());
+    tree.identity(extent(text, read_only), LeafAccess::ReadExecute);
+    tree.identity(extent(read_only, writable), LeafAccess::ReadOnly);
+    tree.identity(extent(writable, image.end().get()), LeafAccess::ReadWrite);
+    tree.identity(range, LeafAccess::ReadWrite);
+    tree.identity(
+        extent(PEND_BASE, PEND_BASE + 2 * PAGE),
+        LeafAccess::ReadWrite,
+    );
+
+    // The original firmware description stays readable through the switch.
+    // Its whole pages belong to the retained, independently described RAM.
+    let dtb = boot.device_tree().expect("retained DTB");
+    let first = PhysicalAddress::new(dtb.start as u64).align_down(Alignment::new(PAGE).unwrap());
+    let end = PhysicalAddress::new(dtb.end as u64)
+        .align_up(Alignment::new(PAGE).unwrap())
+        .unwrap();
+    let retained = PhysicalRange::new(first, end).unwrap();
+    assert!(
+        boot.dtb_memory()
+            .unwrap()
+            .ram()
+            .any(|ram| ram.covers(retained))
+    );
+    assert!(!image.overlaps(retained) && !range.overlaps(retained));
+    tree.identity(retained, LeafAccess::ReadOnly);
+
+    let witness = ptr::from_ref(&WITNESS).addr() as u64;
+    assert!(extent(read_only, writable).covers(extent(witness, witness + PAGE)));
+    tree.map(ALIAS, PhysicalAddress::new(witness), LeafAccess::ReadOnly);
+    tree.link();
+    tree.find(2, text).unwrap()
 }
 
 #[inline(never)]
@@ -471,6 +515,8 @@ fn check_contexts(nest: &Nest, owner: &mut LocalNest<'_, '_>, tree: &Tree<'_>) {
         nest.shut_context_authorized(inspect, Fast),
         Err(nest::Error::Scope)
     );
+    // Closing an unclaimed offer recovers the exact original tree locally.
+    owner.offer_cpu_context(id, smp::peer()).unwrap();
     nest.shut_context_authorized(admin, Fast).unwrap();
     revoker.revoke().unwrap();
     assert_eq!(
@@ -525,6 +571,76 @@ fn check_contexts(nest: &Nest, owner: &mut LocalNest<'_, '_>, tree: &Tree<'_>) {
 }
 
 #[inline(never)]
+fn check_processor_context(
+    nest: &'static Nest,
+    owner: &mut LocalNest<'_, '_>,
+    primary: &Tree<'_>,
+    boot: &Boot<'_>,
+    range: PhysicalRange,
+) {
+    static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let before = primary.allowance.balance().unwrap();
+    let mut peer = Tree {
+        first_slot: CAPACITY,
+        allowance: primary.allowance,
+        handle: primary.handle,
+        nodes: [None; CAPACITY],
+        count: 0,
+    };
+    let node = prepare_working_tree(&mut peer, boot, range);
+    let address = node.store.material(node.id).unwrap().1.start();
+    let root = unsafe { RetainedRoot::prepare(node.store, node.id, Fast) }.unwrap();
+    let (id, admin, _) = owner.create_context(root, &ADMIN, Fast).ok().unwrap();
+    let processor = smp::peer();
+    let current = Context::current();
+    assert_ne!(current, Context::paged(FORMAT, address));
+    owner.offer_cpu_context(id, processor).unwrap();
+    assert_eq!(
+        nest.context_cpu_use(id),
+        Ok(Some(nest::CpuUse::Offered(processor)))
+    );
+    assert_eq!(
+        owner.offer_cpu_context(id, processor),
+        Err(nest::Error::Busy)
+    );
+    smp::start_context(nest, id, boot.device_tree().unwrap(), address);
+    assert_eq!(
+        nest.context_cpu_use(id),
+        Ok(Some(nest::CpuUse::Installed(processor)))
+    );
+    assert_eq!(Context::current(), current);
+    assert_eq!(
+        unsafe { (ALIAS as *const u64).read_volatile() },
+        WITNESS.0[0]
+    );
+    let charged = primary.allowance.balance().unwrap();
+    nest.shut_context_authorized(admin, Fast).unwrap();
+    assert_eq!(
+        owner.advance_context_retirement(id, Fast),
+        Ok(Progress::Pending)
+    );
+    assert_eq!(node.store.locate(node.allocation), Ok(Some(node.id)));
+    assert_eq!(primary.allowance.balance(), Ok(charged));
+    smp::withdraw_context(id);
+    assert_eq!(nest.context_cpu_use(id), Ok(None));
+    for _ in 0..(CAPACITY * 8 + 4) {
+        if owner.advance_context_retirement(id, Fast).unwrap() == Progress::Retired {
+            break;
+        }
+    }
+    assert_eq!(nest.observe_context(id), Err(nest::Error::Gone));
+    assert_eq!(Context::current(), current);
+    for node in peer.nodes.iter().flatten() {
+        assert_eq!(node.store.locate(node.allocation), Ok(None));
+    }
+    assert_eq!(primary.allowance.balance(), Ok(before));
+    admin.release().unwrap();
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS nest-cpu contexts=2 harts=2 concurrent-roots=1 delayed-refund=1 peer-withdrawn=1 primary-retained=1\n",
+    );
+}
+
+#[inline(never)]
 fn retain_other_context(
     owner: &mut LocalNest<'_, '_>,
     tree: &Tree<'_>,
@@ -540,7 +656,7 @@ fn retain_other_context(
 
 #[inline(never)]
 fn drain_last_context(
-    nest: &Nest,
+    nest: &'static Nest,
     owner: &mut LocalNest<'_, '_>,
     other: (
         Node,
@@ -549,8 +665,19 @@ fn drain_last_context(
     ),
 ) {
     let (last, last_context, last_admin) = other;
+    owner.offer_cpu_context(last_context, smp::peer()).unwrap();
+    smp::claim_context(nest, last_context);
+    assert_eq!(
+        nest.context_cpu_use(last_context),
+        Ok(Some(nest::CpuUse::Starting(smp::peer())))
+    );
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
+    smp::withdraw_context(last_context);
+    assert_eq!(nest.context_cpu_use(last_context), Ok(None));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS nest-cpu parent-close-before-install=1 resident-reused=1\n",
+    );
     // Parent retirement discovers the open child and carries the original
     // tree through its own return before withdrawing the primary installation.
     for _ in 0..18 {
@@ -611,12 +738,12 @@ pub fn check(boot: &mut Boot<'_>) {
                 regions: 1,
                 grains: PAGES,
                 roots: 8,
-                allocations: CAPACITY + 3,
-                returns: CAPACITY + 3,
+                allocations: TABLE_SLOTS + 3,
+                returns: TABLE_SLOTS + 3,
                 allowances: 1,
                 edits: 128,
             },
-            (CAPACITY as u64 + 3) * PAGE,
+            (TABLE_SLOTS as u64 + 3) * PAGE,
             &mut allowance,
             &mut [],
         )
@@ -644,48 +771,17 @@ pub fn check(boot: &mut Boot<'_>) {
     let original = allowance.balance().unwrap();
 
     let mut tree = Tree {
+        first_slot: 0,
         allowance,
         handle,
         nodes: [None; CAPACITY],
         count: 0,
     };
-    let image = boot.image();
+    let root = prepare_working_tree(&mut tree, boot, range);
     let text = (&raw const limen_test_text_start).addr() as u64;
     let read_only = (&raw const limen_test_read_only).addr() as u64;
     let writable = (&raw const limen_test_writable).addr() as u64;
-    assert_eq!(text, image.start().get());
-    assert!(text < read_only && read_only < writable && writable < image.end().get());
-    tree.identity(extent(text, read_only), LeafAccess::ReadExecute);
-    tree.identity(extent(read_only, writable), LeafAccess::ReadOnly);
-    tree.identity(extent(writable, image.end().get()), LeafAccess::ReadWrite);
-    tree.identity(range, LeafAccess::ReadWrite);
-    tree.identity(
-        extent(PEND_BASE, PEND_BASE + 2 * PAGE),
-        LeafAccess::ReadWrite,
-    );
-
-    // The original firmware description stays readable through the switch.
-    // Its whole pages belong to the retained, independently described RAM.
-    let dtb = boot.device_tree().expect("retained DTB");
-    let first = PhysicalAddress::new(dtb.start as u64).align_down(Alignment::new(PAGE).unwrap());
-    let end = PhysicalAddress::new(dtb.end as u64)
-        .align_up(Alignment::new(PAGE).unwrap())
-        .unwrap();
-    let retained = PhysicalRange::new(first, end).unwrap();
-    assert!(
-        boot.dtb_memory()
-            .unwrap()
-            .ram()
-            .any(|ram| ram.covers(retained))
-    );
-    assert!(!image.overlaps(retained) && !range.overlaps(retained));
-    tree.identity(retained, LeafAccess::ReadOnly);
-
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
-    assert!(extent(read_only, writable).covers(extent(witness, witness + PAGE)));
-    tree.map(ALIAS, PhysicalAddress::new(witness), LeafAccess::ReadOnly);
-    tree.link();
-    let root = tree.find(2, text).unwrap();
     let physical = root.store.material(root.id).unwrap().1.start();
     let charged = allowance.balance().unwrap();
     assert_eq!(charged.occupied().get(), tree.count as u64 * PAGE);
@@ -722,11 +818,12 @@ pub fn check(boot: &mut Boot<'_>) {
     };
     let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
     check_contexts(nest, &mut owner, &tree);
+    check_processor_context(nest, &mut owner, &tree, boot, range);
     let other = retain_other_context(&mut owner, &tree);
     let charged = allowance.balance().unwrap();
     let issuer = unsafe { (&mut *(&raw mut ISSUER)).write(issuer) };
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
-    assert!(data_start - PAGE >= BASE + (BACKING + CAPACITY) as u64 * PAGE);
+    assert!(data_start - PAGE >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
     // Cross the boundary between two absent Sv39 root entries. Both
     // private chains are required by the same two-page Mapping.
     let dynamic_address = ALIAS + (2 << 30) - PAGE;
