@@ -2,7 +2,7 @@
 
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 
-use super::{CageSource, Error};
+use super::{CageSource, Error, cage::CapturedCageSource};
 use crate::basis::{cage::LocalHandle, pend::HoldingAccess};
 
 /// A trusted source for an operation that uses a Pend. Domain admission
@@ -27,27 +27,27 @@ impl<'a, Permit: Copy> From<(CageSource<'a>, LocalHandle)> for HoldingSource<'a,
 }
 
 impl<'a, Permit: Copy> HoldingSource<'a, Permit> {
-    pub(crate) fn discover(self) -> Result<Admission<'a, Permit>, Error> {
-        let holding = match self.0 {
-            Origin::Direct(holding) => holding,
-            Origin::Cage(cage, handle) => cage.holding(handle)?,
+    pub(crate) fn discover(self) -> Result<Admission<Permit>, Error> {
+        let (holding, source) = match self.0 {
+            Origin::Direct(holding) => (holding, None),
+            Origin::Cage(cage, handle) => {
+                let (holding, source) = cage.discover_holding(handle)?;
+                (holding, Some(source))
+            }
         };
-        Ok(Admission {
-            holding,
-            source: self,
-        })
+        Ok(Admission { holding, source })
     }
 }
 
-pub(crate) struct Admission<'a, Permit: 'static> {
+pub(crate) struct Admission<Permit: 'static> {
     holding: HoldingAccess<Permit>,
-    source: HoldingSource<'a, Permit>,
+    source: Option<CapturedCageSource>,
 }
 
-impl<Permit: Copy> Admission<'_, Permit> {
+impl<Permit: Copy> Admission<Permit> {
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        if let Origin::Cage(cage, _) = self.source.0 {
-            cage.plan(plan);
+        if let Some(source) = &self.source {
+            source.plan(plan);
         }
         Ok(self.holding.plan(plan)?)
     }
@@ -56,8 +56,8 @@ impl<Permit: Copy> Admission<'_, Permit> {
         &self,
         held: &mut TurnAccess<'_>,
     ) -> Result<HoldingAccess<Permit>, Error> {
-        if let Origin::Cage(cage, handle) = self.source.0 {
-            cage.check_holding(held, handle, self.holding)?;
+        if let Some(source) = &self.source {
+            source.check(held, self.holding)?;
         }
         Ok(self.holding)
     }

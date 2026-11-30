@@ -2,13 +2,17 @@
 
 use crate::{
     basis::{
-        cage::{self, CageBindingRef, CageOwner, CageRef, Cancel, LocalHandle, LocalReceive},
+        cage::{
+            self, CageBinding, CageBindingRef, CageOwner, CageRef, Cancel, LocalHandle,
+            LocalReceive,
+        },
         pend::HoldingAccess,
+        unit::UnitId,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::{Current, Error};
+use super::{Current, Error, Execution};
 
 /// A trusted open-space owner or the original currently executing Unit.
 /// Only the latter can use an already installed source during closure.
@@ -49,44 +53,41 @@ impl CageSource<'_> {
             return Ok(None);
         };
         current.occupancy()?;
-        let units = held
-            .access(&current.execution.units)
-            .ok_or(Error::Protection)?;
-        let (binding, _) = units.live(current.unit)?;
-        let space = binding
-            .cage
-            .as_ref()
-            .ok_or(Error::Cage(cage::Error::StaleBinding))?;
+        let space = live_binding(held, current.execution, current.unit)?;
         if space.reference() != self.reference {
             return Err(cage::Error::StaleBinding.into());
         }
         Ok(Some(space.proof()))
     }
 
-    pub(crate) fn holding<Permit: Copy>(
+    pub(crate) fn discover_holding<Permit: Copy>(
         self,
         handle: LocalHandle,
-    ) -> Result<HoldingAccess<Permit>, Error> {
+    ) -> Result<(HoldingAccess<Permit>, CapturedCageSource), Error> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
         plan.acquire(TurnMode::Fast, |held| {
             let origin = self.origin(held)?;
-            Ok(self.reference.holding(held, handle, origin)?)
+            let holding = self.reference.holding(held, handle, origin)?;
+            let unit = if let Some(current) = self.current {
+                Some(BoundUnit {
+                    execution: current.execution,
+                    unit: current.unit,
+                    binding: origin.ok_or(Error::Protection)?,
+                })
+            } else {
+                None
+            };
+            Ok((
+                holding,
+                CapturedCageSource {
+                    reference: self.reference,
+                    handle,
+                    unit,
+                },
+            ))
         })?
-    }
-
-    pub(crate) fn check_holding<Permit: Copy>(
-        self,
-        held: &mut TurnAccess<'_>,
-        handle: LocalHandle,
-        original: HoldingAccess<Permit>,
-    ) -> Result<(), Error> {
-        let origin = self.origin(held)?;
-        if self.reference.holding(held, handle, origin)? != original {
-            return Err(cage::Error::StaleHandle.into());
-        }
-        Ok(())
     }
 
     /// Settle the exact holding even if its namespace or branch is closed.
@@ -142,5 +143,61 @@ impl CageSource<'_> {
             let binding = self.origin(held)?.ok_or(Error::Protection)?;
             Ok(self.reference.forget_bound(held, binding, receive)?)
         })?
+    }
+}
+
+fn live_binding<'a>(
+    held: &'a mut TurnAccess<'_>,
+    execution: &'static Execution,
+    unit: UnitId,
+) -> Result<&'a CageBinding, Error> {
+    let units = held.access(&execution.units).ok_or(Error::Protection)?;
+    let (binding, _) = units.live(unit)?;
+    binding
+        .cage
+        .as_ref()
+        .ok_or(Error::Cage(cage::Error::StaleBinding))
+}
+
+struct BoundUnit {
+    execution: &'static Execution,
+    unit: UnitId,
+    binding: CageBindingRef,
+}
+
+/// Exact original identity discovered under the issuing Unit's Current.
+/// A later worker must still prove that this Unit and binding are live.
+pub(crate) struct CapturedCageSource {
+    reference: CageRef,
+    handle: LocalHandle,
+    unit: Option<BoundUnit>,
+}
+
+impl CapturedCageSource {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+        self.reference.plan(plan);
+        if let Some(unit) = &self.unit {
+            let _ = plan.insert(&unit.execution.units);
+        }
+    }
+
+    pub(crate) fn check<Permit: Copy>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        original: HoldingAccess<Permit>,
+    ) -> Result<(), Error> {
+        let origin = if let Some(unit) = &self.unit {
+            let binding = live_binding(held, unit.execution, unit.unit)?.proof();
+            if binding != unit.binding {
+                return Err(cage::Error::StaleBinding.into());
+            }
+            Some(binding)
+        } else {
+            None
+        };
+        if self.reference.holding(held, self.handle, origin)? != original {
+            return Err(cage::Error::StaleHandle.into());
+        }
+        Ok(())
     }
 }

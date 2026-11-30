@@ -33,15 +33,16 @@ pub fn transfer_reserve_to_cage<'a>(
 }
 
 /// An exact source and destination discovered for reservation delivery.
-/// Commit rechecks both positions, their live authorities and Nest admission.
-pub struct ReserveDelivery<'issuer, 'source> {
+/// It may outlive the current dispatch. Commit rechecks both positions,
+/// the exact live Unit and binding, and the Nest's native admission.
+pub struct ReserveDelivery<'issuer> {
     issuer: &'issuer NestIssuer,
-    source: Admission<'source, NestReserve>,
+    source: Admission<NestReserve>,
     destination: Delivery,
 }
 
-impl<'issuer, 'source> ReserveDelivery<'issuer, 'source> {
-    pub fn prepare(
+impl<'issuer> ReserveDelivery<'issuer> {
+    pub fn prepare<'source>(
         issuer: &'issuer NestIssuer,
         source: impl Into<HoldingSource<'source, NestReserve>>,
         owner: &CageOwner,
