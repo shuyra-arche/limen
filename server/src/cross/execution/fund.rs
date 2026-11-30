@@ -519,6 +519,7 @@ pub fn enter_funded<const N: usize>(
         }
     };
     let start = Start {
+        native: None,
         units,
         room,
         dispatchers: dispatchers.records,

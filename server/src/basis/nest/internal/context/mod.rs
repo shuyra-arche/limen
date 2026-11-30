@@ -2,6 +2,7 @@
 
 mod authority;
 mod processor;
+use processor::ProcessorState;
 pub use processor::{CpuContextSlot, CpuProgress, CpuUse};
 pub(super) mod members;
 pub use authority::{ContextPermit, ContextRights};
@@ -53,7 +54,8 @@ pub struct ContextObservation {
 
 struct ContextRecord {
     view: ContextObservation,
-    cpu: Option<CpuUse>,
+    cpu: Option<ProcessorState>,
+    units: usize,
     transfer: Option<RetainedRoot<CellPage>>,
 }
 
@@ -136,6 +138,31 @@ impl super::State {
         let index = self.contexts.as_mut().ok_or(Error::Gone)?;
         let key = index.key(id)?;
         index.records.get_mut(key).ok_or(Error::Gone)
+    }
+
+    pub(super) fn active_context(
+        &mut self,
+        id: ContextId,
+    ) -> Result<(Phase, crate::metal::memory::mmu::treaty::Context), Error> {
+        if id.is_local() {
+            let r = self.record(id.nest())?;
+            return Ok((r.phase, r.context));
+        }
+        let r = self.additional(id)?;
+        let Some(ProcessorState::Installed(native)) = r.cpu else {
+            return Err(Error::Scope);
+        };
+        Ok((r.view.phase, native))
+    }
+
+    pub(super) fn context_unit_count(
+        &mut self,
+        id: ContextId,
+    ) -> Result<Option<&mut usize>, Error> {
+        if id.is_local() {
+            return Ok(None);
+        }
+        Ok(Some(&mut self.additional(id)?.units))
     }
 
     fn close_context(&mut self, id: ContextId) -> Result<(), Error> {
@@ -241,6 +268,7 @@ impl LocalNest<'_, '_> {
                             ContextRecord {
                                 view: observation,
                                 cpu: None,
+                                units: 0,
                                 transfer: None
                             }
                         )
@@ -284,9 +312,15 @@ impl LocalNest<'_, '_> {
             if record.view.phase == Phase::Open {
                 return Err(Error::State);
             }
+            if record.units != 0 {
+                return Ok(None);
+            }
             record.view.phase = Phase::Draining;
-            Ok(key)
+            Ok(Some(key))
         })??;
+        let Some(key) = key else {
+            return Ok(Progress::Pending);
+        };
         // Material is accessed only through the exclusive LocalNest. No Nest
         // Turn is held while the original table and allocator Turns are acquired.
         let slot = &mut self
@@ -299,7 +333,7 @@ impl LocalNest<'_, '_> {
                     let record = state.additional(id)?;
                     // A claimed use stays with the native processor until its
                     // original control has confirmed withdrawal.
-                    if matches!(record.cpu, None | Some(CpuUse::Offered(_))) {
+                    if matches!(record.cpu, None | Some(ProcessorState::Offered(_))) {
                         let tree = record.transfer.take().expect("original CPU transfer");
                         *slot = Some(Material::Frozen(tree));
                         record.cpu = None;

@@ -8,8 +8,8 @@ mod segment;
 mod termination;
 mod wait;
 pub use admission::{
-    EstablishError, EstablishFailure, attach, create, create_in_cage, create_local,
-    create_migratable, establish, submit,
+    EstablishError, EstablishFailure, attach, create, create_in_cage, create_in_cpu_context,
+    create_local, create_migratable, establish, submit,
 };
 pub use current::Current;
 pub use dispatch::{enter, enter_discardable_segment, enter_recoverable, vacate};

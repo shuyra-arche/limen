@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cage::CageRef,
-        nest::{Binding as NestBinding, LocalNest},
+        nest::{Binding as NestBinding, ContextId, CpuContextSlot, LocalNest},
         room::{AdmissionId, Admissions, Occupancy, Participants, Processors, Room},
         unit::{self, KernelProfile, Queue, Stacks, UnitId, UnitRecord, Units},
     },
@@ -156,6 +156,31 @@ pub unsafe fn create_local(
     create_unit(units, entry, Some(processor), cage, Some(nest.binding()))
 }
 
+/// Publish a fixed-local supervisor Unit under the exact independently
+/// installed Context. The resident slot is the trusted processor owner's
+/// authority. The joint publication rechecks both gates and hardware.
+///
+/// # Safety
+/// The trusted entry and all stack, code, suspension and Cage obligations
+/// are identical to create_local. Keep the complete working environment
+/// available to this Unit through its original Ended commit.
+pub unsafe fn create_in_cpu_context(
+    units: &UnitPool,
+    entry: Entry,
+    slot: &CpuContextSlot,
+    context: ContextId,
+    cage: Option<CageRef>,
+) -> Result<UnitId, Error> {
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    create_unit(
+        units,
+        entry,
+        Some(processor),
+        cage,
+        Some(slot.execution_binding(context)?),
+    )
+}
+
 fn create_unit(
     units: &UnitPool,
     entry: Entry,
@@ -236,7 +261,7 @@ pub(super) fn publish_unit_with_space(
         {
             held.access(nest.state())
                 .expect("original Nest owner")
-                .release(nest.id(), unit, position)
+                .release(nest.context(), unit, position)
                 .expect("original unpublished Nest reference");
         }
         result

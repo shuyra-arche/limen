@@ -31,8 +31,13 @@ pub fn enter(
     dispatchers: &DispatchSet<Occupancy>,
     terminal: Terminal,
 ) -> Result<Option<Occupancy>, Error> {
-    let (id, local) = dispatcher(room, dispatchers)?;
-    let Some((unit, memory)) = with_unit_room(units, room, |units, room| {
+    let (id, local) = if units.profile == KernelProfile::LocalNest {
+        check_dispatchers(room, dispatchers)?;
+        dispatchers.resident_dispatcher()?
+    } else {
+        dispatcher(room, dispatchers)?
+    };
+    let candidate = with_unit_room(units, room, |units, room| {
         let Some(unit) = room.candidate(id)? else {
             return Ok(None);
         };
@@ -41,10 +46,14 @@ pub fn enter(
             unit,
             binding.memory.as_ref().map(ExecutionRef::binding),
         )))
-    })?
-    else {
+    })?;
+    let Some((unit, memory)) = candidate else {
         return Ok(None);
     };
+    let native = memory.map(NestBinding::native).transpose()?;
+    if native.is_some() && !crate::metal::processor::treaty::cooperative_ready_in(native) {
+        return Err(Error::Unsupported);
+    }
     let mut workspace = TurnWorkspace::<3>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
@@ -83,6 +92,7 @@ pub fn enter(
         ))
     })??;
     let start = Start {
+        native,
         units,
         room,
         dispatchers: dispatchers.records,
@@ -174,6 +184,7 @@ unsafe fn enter_with_stop(
         return Ok(None);
     };
     let start = Start {
+        native: None,
         units,
         room,
         dispatchers: dispatchers.records,

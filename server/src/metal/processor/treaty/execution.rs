@@ -6,7 +6,10 @@ use crate::metal::{interrupt::treaty::TimerReceipt, processor::executor::local};
 
 pub(crate) use crate::metal::processor::execution::{
     continuation::Continuation,
-    dispatcher::{DispatchIdentity, Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready},
+    dispatcher::{
+        DispatchIdentity, Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready,
+        cooperative_ready_in,
+    },
 };
 
 pub use crate::metal::processor::execution::dispatcher::{

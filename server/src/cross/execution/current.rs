@@ -19,6 +19,7 @@ use crate::cross::cage::CageSource;
 
 /// The currently running trusted Unit, scoped to its entry and continuation.
 pub struct Current {
+    native: Option<crate::metal::memory::mmu::treaty::Context>,
     pub(super) units: &'static UnitPool,
     pub(super) room: &'static Room,
     pub(super) dispatchers: &'static [Dispatcher<Occupancy>],
@@ -141,7 +142,7 @@ impl Current {
     }
 
     fn leave(&self, end: Option<u64>) -> Result<(), Error> {
-        if !treaty::cooperative_ready() {
+        if !treaty::cooperative_ready_in(self.native) {
             return Err(Error::Unsupported);
         }
         if !treaty::can_switch() {
@@ -195,6 +196,7 @@ impl Current {
 }
 
 pub(super) struct Start {
+    pub(super) native: Option<crate::metal::memory::mmu::treaty::Context>,
     pub(super) terminal: Terminal,
     pub(super) units: &'static UnitPool,
     pub(super) room: &'static Room,
@@ -210,6 +212,7 @@ pub(super) extern "C" fn start(argument: *const ()) -> ! {
     let (_, local) = local(start.dispatchers).expect("attached processor");
     let unit = local.running().expect("authorized Kernel Unit").unit();
     let mut current = Current {
+        native: start.native,
         units: start.units,
         room: start.room,
         dispatchers: start.dispatchers,
