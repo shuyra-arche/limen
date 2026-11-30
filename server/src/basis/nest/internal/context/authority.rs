@@ -16,11 +16,14 @@ pub enum ContextRights {
     Project,
     InspectProjectBindAndShut,
     Protect,
+    Unproject,
     InspectProjectProtectBindAndShut,
+    /// Inspect, Shut, BindUnit, Project, Protect and Unproject.
+    ManageCpuContext,
 }
 
 impl ContextRights {
-    fn covers(self, required: Self) -> bool {
+    pub(super) fn covers(self, required: Self) -> bool {
         fn bits(right: ContextRights) -> u8 {
             match right {
                 ContextRights::Inspect => 1,
@@ -32,6 +35,8 @@ impl ContextRights {
                 ContextRights::InspectProjectBindAndShut => 15,
                 ContextRights::Protect => 16,
                 ContextRights::InspectProjectProtectBindAndShut => 31,
+                ContextRights::Unproject => 32,
+                ContextRights::ManageCpuContext => 63,
             }
         }
         bits(self) & bits(required) == bits(required)
@@ -51,6 +56,10 @@ impl ContextPermit {
 
     pub(in crate::basis::nest::internal) fn admits_protect(self, context: ContextId) -> bool {
         self.id == context && self.rights.covers(ContextRights::Protect)
+    }
+
+    pub(in crate::basis::nest::internal) fn admits_unproject(self, context: ContextId) -> bool {
+        self.id == context && self.rights.covers(ContextRights::Unproject)
     }
 
     pub(crate) fn admits_unit(self, context: ContextId) -> bool {

@@ -141,6 +141,10 @@ pub(super) fn map_peer(test: Peer) {
     assert_ne!(owner.id(), test.major.nest());
     PEER.map(owner, test.cell);
     assert_eq!(owner.observe_mapping(test.major), Err(nest::Error::Gone));
+    assert!(matches!(
+        owner.mapping_projections(test.major),
+        Err(nest::Error::Gone)
+    ));
     let word = ADDRESS as *mut u64;
     assert_eq!(unsafe { word.read_volatile() }, 0);
     unsafe { word.write_volatile(PEER_WORD) };

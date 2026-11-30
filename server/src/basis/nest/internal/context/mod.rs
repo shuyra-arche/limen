@@ -257,7 +257,7 @@ impl LocalNest<'_, '_> {
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
         (RetainedRoot<CellPage>, Error),
     > {
-        self.create_with_rights(root, receiver, ContextRights::InspectAndShut, mode)
+        self.create_managed_context(root, receiver, ContextRights::InspectAndShut, mode)
     }
 
     /// Publish the original tree and the first management grant together,
@@ -271,7 +271,7 @@ impl LocalNest<'_, '_> {
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
         (RetainedRoot<CellPage>, Error),
     > {
-        self.create_with_rights(root, receiver, ContextRights::InspectBindAndShut, mode)
+        self.create_managed_context(root, receiver, ContextRights::InspectBindAndShut, mode)
     }
 
     /// Opt in to independently delegated Unit and ordinary projection admission.
@@ -284,7 +284,7 @@ impl LocalNest<'_, '_> {
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
         (RetainedRoot<CellPage>, Error),
     > {
-        self.create_with_rights(
+        self.create_managed_context(
             root,
             receiver,
             ContextRights::InspectProjectBindAndShut,
@@ -302,7 +302,7 @@ impl LocalNest<'_, '_> {
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
         (RetainedRoot<CellPage>, Error),
     > {
-        self.create_with_rights(
+        self.create_managed_context(
             root,
             receiver,
             ContextRights::InspectProjectProtectBindAndShut,
@@ -310,7 +310,10 @@ impl LocalNest<'_, '_> {
         )
     }
 
-    fn create_with_rights(
+    /// Issue an explicit initial management grant for this new Context. It
+    /// must carry Shut so the recipient can close admission. Narrower
+    /// operation holdings can be derived after publication.
+    pub fn create_managed_context(
         &mut self,
         root: RetainedRoot<CellPage>,
         receiver: &'static DirectSlot<ContextPermit>,
@@ -320,6 +323,9 @@ impl LocalNest<'_, '_> {
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
         (RetainedRoot<CellPage>, Error),
     > {
+        if !rights.covers(ContextRights::Shut) {
+            return Err((root, Error::Scope));
+        }
         let binding = self.binding;
         let mut original = Some(root);
         let mut workspace = TurnWorkspace::<3>::new();
