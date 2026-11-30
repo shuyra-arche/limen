@@ -37,7 +37,44 @@ impl<Permit> PartialEq for HoldingLocator<Permit> {
 
 impl<Permit> Eq for HoldingLocator<Permit> {}
 
+/// A position observation without the domain's permit type.
+#[cfg(any(limen_cooperative, test))]
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::basis) struct ErasedLocator {
+    slot: PositionRef,
+    generation: Generation,
+    pend: PendLocator,
+}
+
+#[cfg(any(limen_cooperative, test))]
+impl Eq for ErasedLocator {}
+
+#[cfg(any(limen_cooperative, test))]
+impl ErasedLocator {
+    pub(in crate::basis) fn pend_id(self) -> PendId {
+        self.pend.id()
+    }
+
+    pub(in crate::basis) fn typed<Permit: Copy>(self) -> Option<HoldingLocator<Permit>> {
+        self.pend.has_permit::<Permit>().then_some(HoldingLocator {
+            slot: self.slot,
+            generation: self.generation,
+            pend: self.pend,
+            permit: core::marker::PhantomData,
+        })
+    }
+}
+
 impl<Permit: Copy> HoldingLocator<Permit> {
+    #[cfg(any(limen_cooperative, test))]
+    pub(in crate::basis) fn erase(self) -> ErasedLocator {
+        ErasedLocator {
+            slot: self.slot,
+            generation: self.generation,
+            pend: self.pend,
+        }
+    }
+
     pub fn pend_id(self) -> PendId {
         self.pend.id()
     }

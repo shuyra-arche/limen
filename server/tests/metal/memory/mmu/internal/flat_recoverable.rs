@@ -5,10 +5,9 @@ use limen_server::{
     basis::{
         cell::{
             self, AccessDiscovery, AccessId, AccessPreparation, AccessStorage, CellConstruction,
-            CellId, CellSlot, MaintenanceControl, MaintenanceCopy, MaintenanceId, MaintenanceMode,
-            MaintenanceOutcome, MaintenancePhase, MaintenanceReceipt, MaintenanceRequest,
-            MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult, MaintenanceSlice,
-            Rights,
+            CellId, CellSlot, MaintenanceCopy, MaintenanceId, MaintenanceMode, MaintenanceOutcome,
+            MaintenancePhase, MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestId,
+            MaintenanceRequestState, MaintenanceResult, Rights,
         },
         flat::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentDecisionId,
@@ -18,6 +17,7 @@ use limen_server::{
             HoldingResult, HoldingStorage, Phase, RECOVERY_ROLE_COUNT, RecoveryHolding,
             RecoveryIssue, RecoveryReceiver,
         },
+        flat::{MaintenanceControl, MaintenanceSlice},
         nest::{LocalNest, MappingId, MappingProgress, SpanId},
         pend::{
             self, DirectSlot,

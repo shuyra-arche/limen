@@ -6,9 +6,10 @@ use limen_server::{
     basis::{
         cell::{
             self, AccessDiscovery, AccessPreparation, AccessStorage, CellConstruction, CellSlot,
-            ConversionSource, MaintenanceMode, MaintenancePhase, MaintenanceReceipt,
-            MaintenanceRequest, MaintenanceRequestState, MaintenanceResult, Rights,
+            MaintenanceMode, MaintenancePhase, MaintenanceReceipt, MaintenanceRequest,
+            MaintenanceRequestState, MaintenanceResult, Rights,
         },
+        flat::ConversionSource,
         flat::{
             self, ConversionReceipt, Flat, FlatConversion, FlatIssuer, FlatPermit, FlatRetirement,
             FlatRight, FlatSlot, HeldAt, HoldingOperation, HoldingRequest, HoldingResult,

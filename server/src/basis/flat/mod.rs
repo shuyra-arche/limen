@@ -7,9 +7,9 @@ use limen_treaty::model::{ByteRange, PageCount, PageOffset, PageRange, PageSize,
 use super::{
     cell::{
         self, AccessCursor, AccessId, AccessPreparation, Cell, CellConstruction, CellId, CellRef,
-        CellReturn, MaintenanceAccess, MaintenanceControl, MaintenanceCopy, MaintenanceId,
-        MaintenanceMode, MaintenancePhase, MaintenanceReceiver, MaintenanceRequest,
-        MaintenanceRequestId, MaintenanceSlice, ObservedSlice, Rights,
+        CellReturn, MaintenanceAccess, MaintenanceCopy, MaintenanceId, MaintenanceMode,
+        MaintenancePhase, MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId,
+        ObservedSlice, Rights,
     },
     pend::{self, BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, HoldingLocator},
 };
@@ -22,6 +22,7 @@ use crate::metal::{
 
 mod content;
 mod content_operations;
+mod control;
 mod conversion;
 mod holding_request;
 mod maintenance;
@@ -32,6 +33,7 @@ mod recovery_cells;
 mod recovery_maintenance;
 mod retirement;
 
+pub use super::holding_identity::{FlatId, HeldAt, HoldingId};
 pub use content::{
     ContentAction, ContentBoundary, ContentDecision, ContentDecisionId, ContentDisposition,
     ContentError, ContentEvidence, ContentEvidenceConsent, ContentEvidenceIssue,
@@ -39,10 +41,14 @@ pub use content::{
     ContentEvidenceRole, ContentPublication, ContentSpec, ContentState, ContentStorage,
 };
 pub use content_operations::{ContentConfirmation, ContentConfirmationReceipt};
-pub use conversion::{ConversionReceipt, FlatConversion};
+pub use control::MaintenanceControl;
+#[cfg(limen_cooperative)]
+pub(crate) use control::maintenance_successor;
+pub use conversion::{ConversionReceipt, ConversionSource, FlatConversion};
 pub use holding_request::{
     HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
 };
+pub use maintenance::{MaintenanceSlice, cancel_maintenance_offer};
 use recoverable::Disposition;
 pub use recoverable::{
     RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoveryConsent, RecoveryHolding, RecoveryIssue,
@@ -52,23 +58,6 @@ pub use recovery_cells::RecoveryReference;
 pub use retirement::{
     DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn, RecoveryDeleteReceiver,
 };
-
-/// Exact logical space identity at one generation of its resident slot.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FlatId {
-    slot: usize,
-    generation: Generation,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HoldingId(Key<FlatId>, Generation);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HeldAt {
-    pub flat: FlatId,
-    pub start: PageOffset,
-    pub holding: HoldingId,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HoldingInfo {
@@ -985,7 +974,7 @@ impl Flat {
                     after: slice.after,
                 };
                 let cancellation = self.plan_content_access_locked(held, boundary)?;
-                let access = cell.prepare_zero(held, slice, control, receiver)?;
+                let access = cell.prepare_zero(held, slice, control.reference(), receiver)?;
                 self.publish_content_access_locked(held, boundary, cancellation);
                 Ok(access)
             },
@@ -1017,7 +1006,9 @@ impl Flat {
             original.authority,
             receiver,
             mode,
-            |held, cell| Ok(cell.accept_zero(held, expected, id, access, control, receiver)?),
+            |held, cell| {
+                Ok(cell.accept_zero(held, expected, id, access, control.reference(), receiver)?)
+            },
         )
     }
 
@@ -1151,7 +1142,12 @@ impl Flat {
                 let read_cancellation = self.plan_content_access_locked(held, read_boundary)?;
                 let write_cancellation =
                     destination.plan_content_access_locked(held, write_boundary)?;
-                let accesses = receiver.prepare(held, cells, [read, write], controls)?;
+                let accesses = receiver.prepare(
+                    held,
+                    cells,
+                    [read, write],
+                    controls.map(MaintenanceControl::reference),
+                )?;
                 self.publish_content_access_locked(held, read_boundary, read_cancellation);
                 destination.publish_content_access_locked(held, write_boundary, write_cancellation);
                 Ok(accesses)
@@ -1180,7 +1176,14 @@ impl Flat {
             receiver,
             Some(controls),
             mode,
-            |held, cells| Ok(receiver.accept(held, cells, accesses, controls)?),
+            |held, cells| {
+                Ok(receiver.accept(
+                    held,
+                    cells,
+                    accesses,
+                    controls.map(MaintenanceControl::reference),
+                )?)
+            },
         )
     }
 
@@ -1251,7 +1254,15 @@ impl Flat {
                     FlatRight::Maintain,
                     true,
                 )?;
-                Ok(cell.finish_maintenance(held, expected, id, after, ticket, current, false)?)
+                Ok(cell.finish_maintenance(
+                    held,
+                    expected,
+                    id,
+                    after,
+                    ticket,
+                    control::ordinary(current.reference()),
+                    false,
+                )?)
             },
         )
     }
@@ -1296,7 +1307,15 @@ impl Flat {
                     false,
                 )?;
                 receiver.check_empty(held)?;
-                cell.finish_maintenance(held, expected, id, after, ticket, current, true)?;
+                cell.finish_maintenance(
+                    held,
+                    expected,
+                    id,
+                    after,
+                    ticket,
+                    control::ordinary(current.reference()),
+                    true,
+                )?;
                 let state = self.locked(held)?;
                 let disposition = state.remove(expected);
                 receiver.receive(held, disposition);

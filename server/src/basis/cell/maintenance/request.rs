@@ -3,16 +3,13 @@
 use core::{fmt, marker::PhantomData, ptr};
 
 use crate::{
-    basis::{
-        flat::{FlatPermit, HeldAt},
-        pend::HoldingLocator,
-    },
+    basis::holding_identity::HeldAt,
     metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
 use super::{
-    AccessId, CellId, Control, ControlRef, Error, Generation, Maintenance, MaintenanceId,
-    MaintenanceMode, MaintenancePhase,
+    AccessId, CellId, ControlRef, Error, Generation, Maintenance, MaintenanceId, MaintenanceMode,
+    MaintenancePhase,
 };
 
 /// Caller-supplied resident storage for one offer, accepted round or
@@ -114,19 +111,17 @@ impl MaintenanceRequest {
         at: HeldAt,
         cell: CellId,
         mode: MaintenanceMode,
-        current: impl Into<Control>,
-        successor: impl Into<ControlRef>,
+        current: ControlRef,
+        successor: ControlRef,
     ) -> Result<MaintenanceRequestId, Error> {
-        let current = current.into();
-        let successor = successor.into();
-        if current.reference().same_authority(successor) {
+        if current.same_authority(successor) {
             return Err(Error::Scope);
         }
         let offer = Offer {
             held: at,
             cell,
             mode,
-            current: current.reference(),
+            current,
             successor: Some(successor),
         };
         let request = held.access(&self.0).expect("original maintenance request");
@@ -156,9 +151,8 @@ impl MaintenanceRequest {
         held: &mut TurnAccess<'held>,
         at: HeldAt,
         cell: CellId,
-        current: Control,
+        current: ControlRef,
     ) -> Result<PreparedInitialMaintenance<'held>, Error> {
-        current.validate_initial(held, at.flat)?;
         let request = held.access(&self.0).ok_or(Error::Scope)?;
         if !matches!(request.phase, Phase::Empty) {
             return Err(Error::Occupied);
@@ -173,7 +167,7 @@ impl MaintenanceRequest {
                 held: at,
                 cell,
                 mode: MaintenanceMode::ReadWrite,
-                current: current.reference(),
+                current,
                 successor: None,
             },
             round: MaintenanceId {
@@ -295,51 +289,44 @@ impl MaintenanceRequestId {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         cell: CellId,
-        successor: impl Into<Control>,
+        successor: ControlRef,
     ) -> Result<(), Error> {
-        let successor = successor.into();
-        successor.validate(held, at.flat)?;
         let request = self.original(held)?;
         let offer = match request.phase {
             Phase::Offered(offer) | Phase::Ready(offer) => offer,
             _ => return Err(Error::Access),
         };
-        if offer.held != at || offer.cell != cell || offer.successor != Some(successor.reference())
-        {
+        if offer.held != at || offer.cell != cell || offer.successor != Some(successor) {
             return Err(Error::Scope);
         }
         request.phase = Phase::Ready(offer);
         Ok(())
     }
 
-    /// Revalidate both recorded roots in the begin Turn. This proof is
-    /// required even if the successor previously accepted the offer.
+    /// Match both roots revalidated by Flat in this same Turn to the
+    /// actual offer and consent.
     pub(super) fn ready(
         self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         cell: CellId,
-        current: Control,
+        current: ControlRef,
+        successor: ControlRef,
     ) -> Result<Offer, Error> {
         let Phase::Ready(offer) = self.original(held)?.phase else {
             return Err(Error::Access);
         };
-        if offer.held != at || offer.cell != cell || offer.current != current.reference() {
+        if offer.held != at
+            || offer.cell != cell
+            || offer.current != current
+            || offer.successor != Some(successor)
+        {
             return Err(Error::Scope);
         }
-        current.validate(held, at.flat)?;
-        offer
-            .successor
-            .ok_or(Error::Scope)?
-            .validate(held, at.flat)?;
         Ok(offer)
     }
 
-    pub(crate) fn successor(self) -> Result<HoldingLocator<FlatPermit>, Error> {
-        self.control_successor()?.ordinary()
-    }
-
-    pub fn control_successor(self) -> Result<ControlRef, Error> {
+    pub(in crate::basis) fn control_successor(self) -> Result<ControlRef, Error> {
         self.request.0.acquire(|request| {
             self.check(request)?;
             match request.phase {
@@ -423,14 +410,11 @@ impl MaintenanceRequestId {
 
     /// An unbegun offer carries no accepted obligation and can be withdrawn
     /// by the original offerer even when the Holding or its grant is gone.
-    pub fn cancel_offer(self, current: impl Into<Control>) -> Result<(), Error> {
-        let current = current.into();
+    pub(in crate::basis) fn cancel_offer(self, current: ControlRef) -> Result<(), Error> {
         self.request.0.acquire(|request| {
             self.check(request)?;
             match request.phase {
-                Phase::Offered(offer) | Phase::Ready(offer)
-                    if offer.current == current.reference() =>
-                {
+                Phase::Offered(offer) | Phase::Ready(offer) if offer.current == current => {
                     request.phase = Phase::Empty;
                     Ok(())
                 }

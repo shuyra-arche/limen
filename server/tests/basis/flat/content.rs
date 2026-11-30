@@ -9,8 +9,9 @@ use crate::{
     basis::{
         cell::{
             AccessStorage, CellConstruction, CellSlot, MaintenanceAccess, MaintenanceMode,
-            MaintenanceRequest, MaintenanceSlice,
+            MaintenanceRequest,
         },
+        flat::MaintenanceSlice,
         flat::{
             FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingStorage,
         },

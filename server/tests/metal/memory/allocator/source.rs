@@ -892,10 +892,9 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         basis::cell::{
             AccessDiscovery, AccessPreparation, AccessStorage, CellConstruction, CellReturn,
             CellSlot, Error as CellError, MaintenanceAccess, MaintenanceOutcome, MaintenancePhase,
-            MaintenanceReceiver, MaintenanceRequestState, MaintenanceResult, MaintenanceSlice,
-            Rights,
+            MaintenanceReceiver, MaintenanceRequestState, MaintenanceResult, Rights,
         },
-        basis::flat::{self, Phase as FlatPhase},
+        basis::flat::{self, MaintenanceSlice, Phase as FlatPhase},
         metal::memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
     };
     use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize};
@@ -1225,7 +1224,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_eq!(challenged.observe(), Ok(MaintenanceRequestState::Ready));
             assert_eq!(first.observe(), Ok(Some(c)));
             assert_eq!(second.observe(), Ok(Some(b)));
-            challenged.cancel_offer(initial).unwrap();
+            flat::cancel_maintenance_offer(challenged, initial).unwrap();
             retired.release().unwrap();
 
             let ticket = right
@@ -3009,9 +3008,9 @@ fn check_maintenance_copy<const N: usize>() {
         cell::{
             AccessStorage, CellConstruction, CellReturn, CellSlot, Error as CellError,
             MaintenanceCopy, MaintenanceOutcome, MaintenancePhase, MaintenanceReceiver,
-            MaintenanceSlice,
         },
         flat,
+        flat::MaintenanceSlice,
     };
     use crate::metal::memory::allocator::treaty::{
         AllocationConstruction, MappedStorage, RamPurpose,

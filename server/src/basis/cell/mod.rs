@@ -738,16 +738,14 @@ impl Cell {
         mapping.bytes().get_mut(start..end).ok_or(Error::Scope)
     }
 
-    /// Locate one descriptor of this exact accepted, retained table use.
-    /// The caller must keep the TableStore and Cell protected during the
-    /// actual native access. The pointer does not grant a Rust byte borrow.
+    /// Locate the bytes of this exact accepted, retained table use. The
+    /// caller keeps both owners protected during any native access.
     #[cfg(limen_cooperative)]
-    pub(crate) fn retained_word(
+    pub(crate) fn retained_table(
         &self,
         held: &mut CellTurn<'_>,
         access: &CellAccess,
-        index: usize,
-    ) -> Result<core::ptr::NonNull<u64>, Error> {
+    ) -> Result<core::ptr::NonNull<[MaybeUninit<u8>]>, Error> {
         let state = self.state(held)?;
         let registered = state.accesses.table_accepted(access)?;
         if registered.range != full_range(self.0.physical)
@@ -759,7 +757,7 @@ impl Cell {
         let Storage::Retained(storage) = &record.storage else {
             return Err(Error::Access);
         };
-        storage.word(index).ok_or(Error::Scope)
+        Ok(storage.bytes())
     }
 
     /// Retain the exact storage while ending its exclusive byte reference.
@@ -1133,17 +1131,15 @@ mod disposition;
 mod maintenance;
 pub use closing::{AccessCursor, AccessDiscovery};
 #[cfg(any(limen_cooperative, test))]
-pub use conversion::ConversionSource;
 #[cfg(any(limen_cooperative, test))]
 pub use disposition::CellReturn;
 #[cfg(any(limen_cooperative, test))]
-pub(in crate::basis) use maintenance::ObservedSlice;
+pub(in crate::basis) use maintenance::{ControlRef, ObservedSlice};
 #[cfg(any(limen_cooperative, test))]
 pub use maintenance::{
-    MaintenanceAccess, MaintenanceControl, MaintenanceControlRef, MaintenanceCopy, MaintenanceId,
-    MaintenanceMode, MaintenanceOutcome, MaintenancePhase, MaintenanceReceipt, MaintenanceReceiver,
-    MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
-    MaintenanceSlice, PreparedInitialMaintenance,
+    MaintenanceAccess, MaintenanceCopy, MaintenanceId, MaintenanceMode, MaintenanceOutcome,
+    MaintenancePhase, MaintenanceReceipt, MaintenanceReceiver, MaintenanceRequest,
+    MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult, PreparedInitialMaintenance,
 };
 
 #[cfg(limen_cooperative)]

@@ -4,15 +4,14 @@ use limen_treaty::model::PageRange;
 
 use crate::{
     basis::cell::{
-        MaintenanceControl, MaintenanceControlRef, MaintenanceId, MaintenanceMode,
-        MaintenanceRequest, MaintenanceRequestId,
+        ControlRef, MaintenanceId, MaintenanceMode, MaintenanceRequest, MaintenanceRequestId,
     },
     metal::sync::treaty::{TurnAccess, TurnMode},
 };
 
 use super::{
-    Error, Flat, FlatDelete, HeldAt, RecoveryHolding, RecoveryReference, RecoveryRole,
-    content::ContentDisposition,
+    Error, Flat, FlatDelete, HeldAt, MaintenanceControl, RecoveryHolding, RecoveryReference,
+    RecoveryRole, content::ContentDisposition, control,
 };
 
 impl Flat {
@@ -75,8 +74,8 @@ impl Flat {
                     expected,
                     cell.id(),
                     MaintenanceMode::ReadOnly,
-                    MaintenanceControl::recovery(*current, issue),
-                    MaintenanceControlRef::recovery(successor, issue),
+                    MaintenanceControl::recovery(*current, issue).reference(),
+                    control::recovery(successor, issue),
                 )?)
             },
         )
@@ -109,7 +108,7 @@ impl Flat {
                     held,
                     expected,
                     cell.id(),
-                    MaintenanceControl::recovery(*successor, issue),
+                    MaintenanceControl::recovery(*successor, issue).reference(),
                 )?)
             },
         )
@@ -122,7 +121,11 @@ impl Flat {
         current: &RecoveryHolding,
         mode: TurnMode,
     ) -> Result<MaintenanceId, Error> {
-        let successor = ticket.control_successor()?;
+        let original = ticket.control_successor()?;
+        let ControlRef::Recovery(reference, original_issue) = original else {
+            return Err(Error::Scope);
+        };
+        let successor: RecoveryReference = reference.typed().ok_or(Error::Scope)?;
         self.with_holding_plan::<5, _>(
             expected,
             mode,
@@ -140,11 +143,21 @@ impl Flat {
                     RecoveryRole::CurrentMaintain,
                     range,
                 )?;
+                if issue != original_issue {
+                    return Err(Error::Scope);
+                }
+                self.check_recovery_reference_locked(
+                    held,
+                    &successor,
+                    RecoveryRole::SettlementMaintain,
+                    range,
+                )?;
                 Ok(cell.begin_maintenance(
                     held,
                     expected,
                     ticket,
-                    MaintenanceControl::recovery(*current, issue),
+                    MaintenanceControl::recovery(*current, issue).reference(),
+                    original,
                 )?)
             },
         )
@@ -181,7 +194,7 @@ impl Flat {
                     expected,
                     round,
                     ticket,
-                    MaintenanceControl::recovery(*successor, issue),
+                    MaintenanceControl::recovery(*successor, issue).reference(),
                 )?)
             },
         )
@@ -221,7 +234,7 @@ impl Flat {
                     held,
                     expected,
                     request,
-                    MaintenanceControl::recovery(*settlement, issue),
+                    MaintenanceControl::recovery(*settlement, issue).reference(),
                 )?)
             },
         )

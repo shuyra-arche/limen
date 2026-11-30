@@ -5,14 +5,11 @@ use core::{marker::PhantomData, ptr};
 use limen_treaty::model::PhysicalRange;
 
 use super::{
-    AccessId, AccessStore, Admission, Cell, CellId, CellRef, CellSlot, Error, Generation,
-    MaintenanceId, MaintenanceRequestId, Record, Role, State, Storage, TurnAccess, TurnPlan,
+    AccessId, AccessStore, Admission, Cell, CellId, CellRef, CellSlot, ControlRef, Error,
+    Generation, MaintenanceId, MaintenanceRequestId, Record, Role, State, Storage, TurnAccess,
 };
 use crate::{
-    basis::{
-        flat::{FlatPermit, HeldAt},
-        pend::HoldingAccess,
-    },
+    basis::holding_identity::HeldAt,
     metal::memory::{
         access::treaty::ram::{RetainedRange, RetainedSnapshot},
         allocator::treaty::{Allocation, ConversionInput, MAX_CONVERSION_PARTS, Retired},
@@ -22,19 +19,12 @@ use crate::{
 /// The exact maintenance boundary that makes an old Holding eligible for
 /// conversion. Flat independently checks the original disposition authority.
 #[derive(Clone, Copy)]
-pub struct ConversionSource {
+pub(in crate::basis) struct ConversionSource {
     pub held: HeldAt,
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
     pub request: MaintenanceRequestId,
-    pub control: HoldingAccess<FlatPermit>,
-}
-
-impl ConversionSource {
-    pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        self.request.plan(plan);
-        Ok(self.control.plan(plan)?)
-    }
+    pub control: ControlRef,
 }
 
 impl CellRef {

@@ -8,9 +8,10 @@ use crate::{
     basis::{
         cell::{
             AccessPreparation, AccessStorage, CellConstruction, CellReturn, CellSlot,
-            ConversionSource, Error as CellError, MaintenanceMode, MaintenancePhase,
-            MaintenanceRequest, MaintenanceRequestState, MaintenanceResult, Rights,
+            Error as CellError, MaintenanceMode, MaintenancePhase, MaintenanceRequest,
+            MaintenanceRequestState, MaintenanceResult, Rights,
         },
+        flat::ConversionSource,
         flat::{
             self, ConversionReceipt, Flat, FlatConversion, FlatRight, HeldAt, HoldingOperation,
         },

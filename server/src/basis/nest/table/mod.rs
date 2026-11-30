@@ -104,6 +104,16 @@ struct TablePage {
 }
 
 impl TablePage {
+    #[cfg(limen_cooperative)]
+    fn live_entry(
+        &self,
+        held: &mut CellTurn<'_>,
+        index: usize,
+    ) -> Result<descriptor::LiveEntry, TableError> {
+        let bytes = self.cell.retained_table(held, &self.access)?;
+        descriptor::LiveEntry::locate(bytes, index).ok_or(TableError::Layout)
+    }
+
     fn entry<'held>(
         &self,
         held: &'held mut CellTurn<'_>,

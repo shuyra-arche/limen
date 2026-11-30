@@ -2,13 +2,13 @@
 //! Both Cells are independently drained, synchronized and authorized.
 
 use super::{
-    MaintenanceControl,
+    ControlRef,
     access::{MaintenanceOutcome, MaintenanceReceiver, ObservedSlice, Resident},
 };
 use crate::{
     basis::{
         cell::{AccessId, CellRef, Error, Rights, TurnAccess},
-        flat::FlatId,
+        holding_identity::FlatId,
     },
     metal::sync::treaty::TurnPlan,
 };
@@ -67,7 +67,7 @@ impl MaintenanceCopy {
         held: &mut TurnAccess<'_>,
         [source, destination]: [CellRef; 2],
         [read, write]: [ObservedSlice; 2],
-        [read_control, write_control]: [MaintenanceControl; 2],
+        [read_control, write_control]: [ControlRef; 2],
     ) -> Result<[AccessId; 2], Error> {
         self.0.check_empty(held)?;
         if source.id() == destination.id()
@@ -91,7 +91,7 @@ impl MaintenanceCopy {
         held: &mut TurnAccess<'_>,
         cells: [CellRef; 2],
         accesses: [AccessId; 2],
-        controls: [MaintenanceControl; 2],
+        controls: [ControlRef; 2],
     ) -> Result<(), Error> {
         self.0.accept(
             held,

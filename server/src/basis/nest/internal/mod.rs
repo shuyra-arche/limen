@@ -25,7 +25,7 @@ use crate::basis::{
 
 use crate::metal::{
     identity::treaty::{Generation, Key},
-    memory::mmu::treaty::Context,
+    memory::mmu::treaty::{Context, descriptor::PAGE_BYTES},
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnWorkspace},
 };
 
@@ -318,7 +318,9 @@ impl LocalNest<'_, '_> {
         if self.work.prepared.is_some() || self.work.active.is_some() {
             return Err(Error::Busy);
         }
-        if !range.start().get().is_multiple_of(4096) || !range.end().get().is_multiple_of(4096) {
+        if !range.start().get().is_multiple_of(PAGE_BYTES)
+            || !range.end().get().is_multiple_of(PAGE_BYTES)
+        {
             return Err(Error::Scope);
         }
         self.binding.state().acquire(|state| {
@@ -336,7 +338,9 @@ impl LocalNest<'_, '_> {
         address: InternalAddress,
         mode: TurnMode,
     ) -> Result<Option<usize>, Error> {
-        let range = address.range(ByteLength::new(4096)).ok_or(Error::Scope)?;
+        let range = address
+            .range(ByteLength::new(PAGE_BYTES))
+            .ok_or(Error::Scope)?;
         self.check_supply(span, range)?;
         self.root.missing_table(address, mode).map_err(Error::Table)
     }
@@ -562,7 +566,9 @@ impl LocalNest<'_, '_> {
 }
 
 pub(crate) fn check_span_alignment(range: InternalRange) -> Result<(), Error> {
-    if !range.start().get().is_multiple_of(4096) || !range.end().get().is_multiple_of(4096) {
+    if !range.start().get().is_multiple_of(PAGE_BYTES)
+        || !range.end().get().is_multiple_of(PAGE_BYTES)
+    {
         return Err(Error::Scope);
     }
     Ok(())

@@ -6,8 +6,7 @@ use crate::{
 };
 
 use super::{
-    Current, Entry, Error, KernelBinding, Queue, Terminal, UnitPool, publish_unit_with_space,
-    with_unit_room,
+    Current, Entry, Error, KernelBinding, Queue, UnitPool, publish_unit_with_space, with_unit_room,
 };
 
 /// Construct an ordinary Unit with one exclusive native
@@ -61,6 +60,7 @@ impl Current {
         if !treaty::cooperative_ready() || !treaty::can_switch() {
             return Err(Error::Unsupported);
         }
+        let terminal = self.segment_terminal.ok_or(Error::Unsupported)?;
         let occupancy = self.occupancy()?;
         let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
         if let Some(fund) = self.fund {
@@ -85,7 +85,6 @@ impl Current {
             }
             Ok(supply)
         })?;
-        let terminal = Terminal::early();
         // The lease remains in the original Live/Ending Unit record. Only
         // this actual occupancy may enter its resident native material.
         unsafe {

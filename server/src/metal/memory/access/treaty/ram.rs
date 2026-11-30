@@ -115,7 +115,7 @@ impl<'a> RetainedRange<'a> {
         self.physical
     }
 
-    fn bytes(&self) -> NonNull<[MaybeUninit<u8>]> {
+    pub(crate) fn bytes(&self) -> NonNull<[MaybeUninit<u8>]> {
         let offset = usize::try_from(self.physical.start().get() - self.origin.start.get())
             .expect("retained offset fits the original borrow");
         let length = self
@@ -192,23 +192,6 @@ impl<'a> RetainedRange<'a> {
             return Err((self, right, Error::Range));
         };
         Ok(Self { physical, ..self })
-    }
-
-    /// Locate one naturally aligned descriptor without recreating a Rust
-    /// reference to storage that the original hardware may still access.
-    #[cfg(limen_cooperative)]
-    pub(crate) fn word(&self, index: usize) -> Option<NonNull<u64>> {
-        let offset = index.checked_mul(core::mem::size_of::<u64>())?;
-        let end = offset.checked_add(core::mem::size_of::<u64>())?;
-        let bytes = self.bytes();
-        if end > bytes.len() {
-            return None;
-        }
-        let pointer = bytes.as_ptr().cast::<u8>().wrapping_add(offset);
-        if !pointer.addr().is_multiple_of(core::mem::align_of::<u64>()) {
-            return None;
-        }
-        NonNull::new(pointer.cast())
     }
 
     /// Locate a checked byte span without borrowing the underlying bytes.

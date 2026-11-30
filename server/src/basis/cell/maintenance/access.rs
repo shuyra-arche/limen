@@ -8,8 +8,7 @@ use core::{
 use limen_treaty::model::ByteRange;
 
 use super::{
-    MaintenanceControl, MaintenanceControlRef, MaintenanceCopy, MaintenanceId, MaintenanceMode,
-    MaintenancePhase, phase, set_phase,
+    ControlRef, MaintenanceCopy, MaintenanceId, MaintenanceMode, MaintenancePhase, phase, set_phase,
 };
 use crate::{
     basis::{
@@ -18,8 +17,7 @@ use crate::{
             CellRef, Error, Generation, Key, Rights, Role, Slot, State, Storage, TurnAccess,
             full_range,
         },
-        flat::{FlatPermit, HeldAt},
-        pend::HoldingAccess,
+        holding_identity::HeldAt,
     },
     metal::{
         memory::access::treaty::ram::{RetainedBytes, RetainedRange},
@@ -29,33 +27,15 @@ use crate::{
 
 const MAX_BYTES: u64 = 4096;
 
-/// An exact stable boundary and independently authorized byte range.
-/// This is an input to joint admission, not itself byte authority.
+/// Original boundary, control identity, and physical byte grant.
 #[derive(Clone, Copy)]
-pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>> {
-    pub held: HeldAt,
-    pub round: MaintenanceId,
-    pub after: Option<AccessId>,
-    pub control: C,
-    pub authority: &'static CellConstruction,
-    pub range: ByteRange,
-}
-
-pub(in crate::basis) type ObservedSlice = MaintenanceSlice<MaintenanceControlRef>;
-
-impl<C: Into<MaintenanceControl>> MaintenanceSlice<C> {
-    pub(in crate::basis) fn observe_control(self) -> (ObservedSlice, MaintenanceControl) {
-        let control = self.control.into();
-        let observed = ObservedSlice {
-            held: self.held,
-            round: self.round,
-            after: self.after,
-            control: control.reference(),
-            authority: self.authority,
-            range: self.range,
-        };
-        (observed, control)
-    }
+pub(in crate::basis) struct ObservedSlice {
+    pub(in crate::basis) held: HeldAt,
+    pub(in crate::basis) round: MaintenanceId,
+    pub(in crate::basis) after: Option<AccessId>,
+    pub(in crate::basis) control: ControlRef,
+    pub(in crate::basis) authority: &'static CellConstruction,
+    pub(in crate::basis) range: ByteRange,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -275,7 +255,7 @@ impl<const SIDES: usize> Resident<SIDES> {
         held: &mut TurnAccess<'_>,
         cells: [CellRef; SIDES],
         accesses: [AccessId; SIDES],
-        controls: [MaintenanceControl; SIDES],
+        controls: [ControlRef; SIDES],
         receiver: MaintenanceReceiver,
     ) -> Result<(), Error> {
         let originals = {
@@ -509,10 +489,10 @@ impl CellRef {
         self,
         held: &mut TurnAccess<'_>,
         slice: ObservedSlice,
-        control: MaintenanceControl,
+        control: ControlRef,
         rights: Rights,
     ) -> Result<Plan, Error> {
-        if slice.control != control.reference()
+        if slice.control != control
             || !full_range(self.physical()).covers(slice.range)
             || slice.range.length().get() > MAX_BYTES
         {
@@ -580,10 +560,10 @@ impl CellRef {
         self,
         held: &mut TurnAccess<'_>,
         original: Original,
-        control: MaintenanceControl,
+        control: ControlRef,
         receiver: MaintenanceReceiver,
     ) -> Result<(), Error> {
-        if original.slice.control != control.reference() {
+        if original.slice.control != control {
             return Err(Error::Scope);
         }
         self.check_maintenance_control(held, original.slice.held, original.slice.round, control)?;
@@ -689,7 +669,7 @@ impl CellRef {
         self,
         held: &mut TurnAccess<'_>,
         slice: ObservedSlice,
-        control: MaintenanceControl,
+        control: ControlRef,
         receiver: &'static MaintenanceAccess,
     ) -> Result<AccessId, Error> {
         receiver.0.check_empty(held)?;
@@ -704,7 +684,7 @@ impl CellRef {
         at: HeldAt,
         id: MaintenanceId,
         access: AccessId,
-        control: MaintenanceControl,
+        control: ControlRef,
         receiver: &'static MaintenanceAccess,
     ) -> Result<(), Error> {
         let original = receiver.0.position(held).active([access])?[0].original;

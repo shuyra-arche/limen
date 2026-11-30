@@ -8,18 +8,15 @@ pub(super) mod access;
 mod control;
 mod copy;
 mod request;
-use crate::basis::flat::HeldAt;
+use crate::basis::holding_identity::HeldAt;
 pub(in crate::basis) use access::ObservedSlice;
-pub use access::{MaintenanceAccess, MaintenanceOutcome, MaintenanceReceiver, MaintenanceSlice};
-pub use control::{MaintenanceControl, MaintenanceControlRef};
+pub use access::{MaintenanceAccess, MaintenanceOutcome, MaintenanceReceiver};
+pub(in crate::basis) use control::ControlRef;
 pub use copy::MaintenanceCopy;
 pub use request::{
     MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
     MaintenanceResult, PreparedInitialMaintenance,
 };
-
-type Control = MaintenanceControl;
-type ControlRef = MaintenanceControlRef;
 
 /// Never reused within a Cell instance. A later Holding or maintenance
 /// round cannot consume an earlier drain or synchronization decision.
@@ -79,10 +76,10 @@ impl CellRef {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         request: MaintenanceRequestId,
-        current: impl Into<Control>,
+        current: ControlRef,
+        successor: ControlRef,
     ) -> Result<MaintenanceId, Error> {
-        let current = current.into();
-        let offer = request.ready(held, at, self.id, current)?;
+        let offer = request.ready(held, at, self.id, current, successor)?;
         let id = self.preflight_round(held)?;
         self.install_round(
             held,
@@ -92,7 +89,7 @@ impl CellRef {
                 mode: offer.mode,
                 phase: MaintenancePhase::Draining { next: 0 },
                 request,
-                current: current.reference(),
+                current,
                 successor: offer.successor,
             },
         );
@@ -108,12 +105,10 @@ impl CellRef {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         request: &'static MaintenanceRequest,
-        actor: Control,
+        actor: ControlRef,
     ) -> Result<(MaintenanceRequestId, MaintenanceId), Error> {
-        actor.validate_settlement(held, at.flat)?;
         let id = self.preflight_round(held)?;
-        let current = actor.reference();
-        let request = request.start_for_delete(held, at, id, current)?;
+        let request = request.start_for_delete(held, at, id, actor)?;
         self.install_round(
             held,
             Maintenance {
@@ -122,7 +117,7 @@ impl CellRef {
                 mode: MaintenanceMode::ReadOnly,
                 phase: MaintenancePhase::Draining { next: 0 },
                 request,
-                current,
+                current: actor,
                 successor: None,
             },
         );
@@ -162,18 +157,16 @@ impl CellRef {
         held: &mut TurnAccess<'_>,
         at: HeldAt,
         id: MaintenanceId,
-        current: impl Into<Control>,
+        current: ControlRef,
     ) -> Result<(), Error> {
-        let current = current.into();
         let state = self.maintained(held, at, id)?;
         let Admission::Maintaining(maintenance) = state.cell.as_ref().expect("live Cell").admission
         else {
             unreachable!("validated maintenance round");
         };
-        if maintenance.current != current.reference() {
+        if maintenance.current != current {
             return Err(Error::Scope);
         }
-        current.validate(held, at.flat)?;
         Ok(())
     }
 
@@ -183,10 +176,8 @@ impl CellRef {
         at: HeldAt,
         id: MaintenanceId,
         request: MaintenanceRequestId,
-        successor: impl Into<Control>,
+        successor: ControlRef,
     ) -> Result<(), Error> {
-        let successor = successor.into();
-        successor.validate(held, at.flat)?;
         request.check_active(held, at, self.id, id)?;
         let state = self.maintained(held, at, id)?;
         let Admission::Maintaining(maintenance) =
@@ -194,13 +185,13 @@ impl CellRef {
         else {
             unreachable!("validated maintenance round");
         };
-        if maintenance.request != request || maintenance.successor != Some(successor.reference()) {
+        if maintenance.request != request || maintenance.successor != Some(successor) {
             return Err(Error::Scope);
         }
         if matches!(maintenance.phase, MaintenancePhase::Accessing { .. }) {
             return Err(Error::Access);
         }
-        maintenance.current = successor.reference();
+        maintenance.current = successor;
         maintenance.successor = None;
         request.record_takeover(held);
         Ok(())
@@ -291,7 +282,7 @@ impl CellRef {
         id: MaintenanceId,
         after: Option<AccessId>,
         request: MaintenanceRequestId,
-        current: impl Into<Control>,
+        current: ControlRef,
         release: bool,
     ) -> Result<(), Error> {
         self.check_maintenance_control(held, at, id, current)?;

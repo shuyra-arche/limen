@@ -1044,7 +1044,7 @@ pub struct Current {
     unit: UnitId,
     local: PhantomData<*mut ()>,
     fund: Option<&'static Fund<'static>>,
-    segment: bool,
+    segment_terminal: Option<Terminal>,
 }
 
 /// One observed local occupancy on the original dispatcher. An ordinary
@@ -1115,7 +1115,7 @@ impl Current {
             return Err(Error::Protection);
         }
         // The integer-only stop contract cannot abandon a native segment.
-        if self.segment {
+        if self.segment_terminal.is_some() {
             return Err(Error::Unsupported);
         }
         let running = self.running()?;
@@ -1190,7 +1190,7 @@ extern "C" fn start(argument: *const ()) -> ! {
         unit,
         local: PhantomData,
         fund: start.fund,
-        segment: start.segment,
+        segment_terminal: start.segment.then_some(start.terminal),
     };
     let value = (start.entry)(&mut current);
     if let Some(fund) = start.fund {

@@ -75,6 +75,7 @@ static SOURCE: CageStorage = CageStorage::new();
 static TARGET: CageStorage = CageStorage::new();
 static mut TARGET_OWNER: MaybeUninit<CageOwner> = MaybeUninit::uninit();
 static ROOT: DirectSlot<NestReserve> = DirectSlot::new();
+static PATH: [DirectSlot<NestReserve>; 3] = [const { DirectSlot::new() }; 3];
 static UNIT: TurnLock<Option<UnitWork>> = TurnLock::new(None);
 static PREPARED: TurnLock<Option<[ReserveDelivery<'static>; 2]>> = TurnLock::new(None);
 
@@ -286,7 +287,13 @@ fn prepare_on_peer(current: &mut Current) -> u64 {
 pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRange) {
     let source = SOURCE.create().unwrap();
     let target = unsafe { (&mut *(&raw mut TARGET_OWNER)).write(TARGET.create().unwrap()) };
-    let (holding, _) = issuer.issue_reserve(&ROOT, window, Fast).unwrap();
+    let (root, _) = issuer.issue_reserve(&ROOT, window, Fast).unwrap();
+    let mut holding = root;
+    let mut chain = [root; PATH.len()];
+    for (slot, child) in PATH.iter().zip(&mut chain) {
+        (holding, _) = issuer.derive_reserve(holding, slot, window, Fast).unwrap();
+        *child = holding;
+    }
     for order in 0..10 {
         let original = source.reserve().unwrap();
         let handle = share_reserve_to_cage(issuer, holding, &source, original, Fast).unwrap();
@@ -355,13 +362,19 @@ pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRan
             })
             .unwrap();
     }
-    holding.release().unwrap();
-    ROOT.reclaim(holding.branch_id(), Fast).unwrap();
+    for (slot, holding) in PATH.iter().zip(chain).rev() {
+        holding.release().unwrap();
+        slot.reclaim(holding.branch_id(), Fast).unwrap();
+    }
+    root.release().unwrap();
+    ROOT.reclaim(root.branch_id(), Fast).unwrap();
     source.begin_close().unwrap();
     target.begin_close().unwrap();
     retire(&SOURCE, 8);
     retire(&TARGET, 8);
-    write("PASS pend-cage-smp harts=2 commit-first=1 ending-first=1 concurrent=8 holdings=exact\n");
+    write(
+        "PASS pend-cage-smp harts=2 depth=4 commit-first=1 ending-first=1 concurrent=8 holdings=exact\n",
+    );
 }
 
 fn retire(storage: &'static CageStorage, positions: usize) {

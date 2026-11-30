@@ -1,6 +1,6 @@
 //! Grouped FirstIssue for trusted domain owners and resident kernel receivers.
 
-use core::ptr;
+use core::{any::Any, ptr};
 
 use crate::metal::{
     identity::treaty::Generation,
@@ -644,6 +644,45 @@ pub struct Reference<Source: 'static, Permit: 'static> {
     position: &'static FirstReceiver<Source, Permit>,
     id: ReceiveId,
     issued_by: IssueId,
+}
+
+/// Opaque reference to a grouped receipt. It carries no acting authority.
+#[derive(Clone, Copy)]
+pub(in crate::basis) struct ErasedReference {
+    position: &'static (dyn Any + Sync),
+    id: ReceiveId,
+    issued_by: IssueId,
+}
+
+impl PartialEq for ErasedReference {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.issued_by == other.issued_by
+    }
+}
+
+impl Eq for ErasedReference {}
+
+impl ErasedReference {
+    pub(in crate::basis) fn typed<Source: Send, Permit: Send>(
+        self,
+    ) -> Option<Reference<Source, Permit>> {
+        let position = (self.position as &dyn Any).downcast_ref()?;
+        Some(Reference {
+            position,
+            id: self.id,
+            issued_by: self.issued_by,
+        })
+    }
+}
+
+impl<Source: Send, Permit: Send> Reference<Source, Permit> {
+    pub(in crate::basis) fn erase(self) -> ErasedReference {
+        ErasedReference {
+            position: self.position,
+            id: self.id,
+            issued_by: self.issued_by,
+        }
+    }
 }
 
 impl<Source, Permit> PartialEq for Reference<Source, Permit> {

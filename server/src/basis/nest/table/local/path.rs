@@ -82,8 +82,8 @@ impl LocalRoot<'_, '_> {
             let Some(branch) = branch else {
                 return table.with_node(position.id, mode, |node, held| {
                     let page = position.page(node)?;
-                    let word = page.cell.retained_word(held, &page.access, index)?;
-                    if unsafe { word.as_ptr().read_volatile() } != 0 {
+                    let word = page.live_entry(held, index)?;
+                    if unsafe { word.read() } != 0 {
                         return Err(TableError::Scope);
                     }
                     Ok((
@@ -104,8 +104,8 @@ impl LocalRoot<'_, '_> {
             let physical = branch.child.cell(branch.id)?.1.start();
             table.with_node(position.id, mode, |node, held| {
                 let page = position.page(node)?;
-                let word = page.cell.retained_word(held, &page.access, index)?;
-                let observed = u64::from_le(unsafe { word.as_ptr().read_volatile() });
+                let word = page.live_entry(held, index)?;
+                let observed = unsafe { word.read() };
                 if !table.format.matches_branch(physical, observed) {
                     return Err(TableError::Scope);
                 }
@@ -177,8 +177,8 @@ impl LocalRoot<'_, '_> {
                 position.store.with_node(position.id, mode, |node, held| {
                     let page = position.page(node)?;
                     for index in start..=end {
-                        let word = page.cell.retained_word(held, &page.access, index)?;
-                        if claim(page, index) || unsafe { word.as_ptr().read_volatile() } != 0 {
+                        let word = page.live_entry(held, index)?;
+                        if claim(page, index) || unsafe { word.read() } != 0 {
                             return Ok(false);
                         }
                     }

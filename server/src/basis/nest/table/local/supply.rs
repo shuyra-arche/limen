@@ -1,6 +1,5 @@
 //! Joint supply of the complete private empty-leaf forest for a bounded range.
 
-use core::ptr::NonNull;
 use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
 
 use super::super::{
@@ -87,8 +86,8 @@ fn check_page(
         }
     } else {
         for index in 0..TABLE_ENTRIES {
-            let word = page.cell.retained_word(held, &page.access, index)?;
-            if u64::from_le(unsafe { word.as_ptr().read_volatile() }) != descriptor(index) {
+            let word = page.live_entry(held, index)?;
+            if unsafe { word.read() } != descriptor(index) {
                 return Err(TableError::Occupied);
             }
         }
@@ -220,7 +219,7 @@ struct Commit {
     publication: Publication,
     slot: usize,
     children: usize,
-    word: NonNull<u64>,
+    word: descriptor::LiveEntry,
     descriptor: u64,
 }
 
@@ -253,8 +252,8 @@ impl Candidate {
             .children
             .checked_add(1 + usize::from(prior.is_some()))
             .ok_or(TableError::Exhausted)?;
-        let word = page.cell.retained_word(&mut locked, &page.access, index)?;
-        if unsafe { word.as_ptr().read_volatile() } != 0 {
+        let word = page.live_entry(&mut locked, index)?;
+        if unsafe { word.read() } != 0 {
             return Err(TableError::Occupied);
         }
 
@@ -365,10 +364,8 @@ impl LocalRoot<'_, '_> {
                         .ok_or(TableError::Layout)?;
                     position.store.with_node(position.id, mode, |node, held| {
                         let page = position.page(node)?;
-                        let word = page.cell.retained_word(held, &page.access, index)?;
-                        if super::translation::claim(page, index)
-                            || unsafe { word.as_ptr().read_volatile() } != 0
-                        {
+                        let word = page.live_entry(held, index)?;
+                        if super::translation::claim(page, index) || unsafe { word.read() } != 0 {
                             return Err(TableError::Occupied);
                         }
                         Ok(())
@@ -450,12 +447,7 @@ impl LocalRoot<'_, '_> {
             });
             unsafe { self.control.order_table() };
             for change in changes.iter().flatten() {
-                unsafe {
-                    change
-                        .word
-                        .as_ptr()
-                        .write_volatile(change.descriptor.to_le())
-                };
+                unsafe { change.word.write(change.descriptor) };
             }
             Ok(())
         })?
@@ -495,10 +487,8 @@ impl LocalRoot<'_, '_> {
                         return Err(TableError::Scope);
                     }
                     let page = parent.page(&mut state.node)?;
-                    let word = page
-                        .cell
-                        .retained_word(&mut locked, &page.access, branch.index)?;
-                    let observed = u64::from_le(unsafe { word.as_ptr().read_volatile() });
+                    let word = page.live_entry(&mut locked, branch.index)?;
+                    let observed = unsafe { word.read() };
                     if !parent.store.format.matches_branch(physical, observed) {
                         return Err(TableError::State);
                     }

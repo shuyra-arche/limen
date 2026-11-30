@@ -222,10 +222,8 @@ impl LocalRoot<'_, '_> {
                 let (state, mut cell) = leaf.slot.together(held, &position.store.state);
                 position.store.check(state, position.id)?;
                 let page = position.page(&mut state.node)?;
-                let word = page
-                    .cell
-                    .retained_word(&mut cell, &page.access, leaf.index)?;
-                if claim(page, leaf.index) || unsafe { word.as_ptr().read_volatile() } != 0 {
+                let word = page.live_entry(&mut cell, leaf.index)?;
+                if claim(page, leaf.index) || unsafe { word.read() } != 0 {
                     return Err(TableError::Occupied);
                 }
             }
@@ -306,12 +304,12 @@ impl LocalRoot<'_, '_> {
                 let position = leaf.position;
                 position.store.with_node(position.id, mode, |node, held| {
                     let page = position.page(node)?;
-                    let word = page.cell.retained_word(held, &page.access, leaf.index)?;
-                    if !claim(page, leaf.index) || unsafe { word.as_ptr().read_volatile() } != 0 {
+                    let word = page.live_entry(held, leaf.index)?;
+                    if !claim(page, leaf.index) || unsafe { word.read() } != 0 {
                         return Err(TableError::State);
                     }
                     leaf.phase = TranslationPhase::Installing;
-                    unsafe { word.as_ptr().write_volatile(leaf.descriptor.to_le()) };
+                    unsafe { word.write(leaf.descriptor) };
                     Ok(())
                 })?;
             }
@@ -322,8 +320,8 @@ impl LocalRoot<'_, '_> {
         let position = leaf.position;
         position.store.with_node(position.id, mode, |node, held| {
             let page = position.page(node)?;
-            let word = page.cell.retained_word(held, &page.access, leaf.index)?;
-            let observed = u64::from_le(unsafe { word.as_ptr().read_volatile() });
+            let word = page.live_entry(held, leaf.index)?;
+            let observed = unsafe { word.read() };
             if !claim(page, leaf.index)
                 || !position
                     .store
@@ -416,8 +414,8 @@ impl LocalRoot<'_, '_> {
         ) {
             position.store.with_node(position.id, mode, |node, held| {
                 let page = position.page(node)?;
-                let word = page.cell.retained_word(held, &page.access, leaf.index)?;
-                let observed = u64::from_le(unsafe { word.as_ptr().read_volatile() });
+                let word = page.live_entry(held, leaf.index)?;
+                let observed = unsafe { word.read() };
                 if !claim(page, leaf.index)
                     || !position
                         .store
@@ -427,7 +425,7 @@ impl LocalRoot<'_, '_> {
                     return Err(TableError::State);
                 }
                 leaf.phase = TranslationPhase::Removing;
-                unsafe { word.as_ptr().write_volatile(0) };
+                unsafe { word.write(0) };
                 Ok(())
             })?;
         }
@@ -439,8 +437,8 @@ impl LocalRoot<'_, '_> {
         }
         position.store.with_node(position.id, mode, |node, held| {
             let page = position.page(node)?;
-            let word = page.cell.retained_word(held, &page.access, leaf.index)?;
-            if !claim(page, leaf.index) || unsafe { word.as_ptr().read_volatile() } != 0 {
+            let word = page.live_entry(held, leaf.index)?;
+            if !claim(page, leaf.index) || unsafe { word.read() } != 0 {
                 return Err(TableError::State);
             }
             Ok(())
@@ -483,8 +481,8 @@ impl LocalRoot<'_, '_> {
         unsafe { self.break_leaf(leaf, address, mode) }?;
         position.store.with_node(position.id, mode, |node, held| {
             let page = position.page(node)?;
-            let word = page.cell.retained_word(held, &page.access, leaf.index)?;
-            if !claim(page, leaf.index) || unsafe { word.as_ptr().read_volatile() } != 0 {
+            let word = page.live_entry(held, leaf.index)?;
+            if !claim(page, leaf.index) || unsafe { word.read() } != 0 {
                 return Err(TableError::State);
             }
             set_claim(page, leaf.index, false);

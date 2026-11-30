@@ -85,7 +85,7 @@ pub fn begin_flat_maintenance(
     ticket: MaintenanceRequestId,
     mode: TurnMode,
 ) -> Result<MaintenanceId, Error> {
-    let successor = ticket.successor().map_err(flat::Error::Cell)?;
+    let successor = flat::maintenance_successor(ticket).map_err(flat::Error::Cell)?;
     let source = HoldingSource::from(source).discover()?;
     let original = flat.prepare_holding(expected)?;
     let mut work = TurnWorkspace::<{ PAIR_MAINTENANCE_TURNS + 2 }>::new();

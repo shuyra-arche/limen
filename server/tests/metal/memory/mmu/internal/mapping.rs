@@ -20,8 +20,9 @@ use limen_server::{
             CellConstruction, CellId, CellReturn, CellSlot, MaintenanceAccess, MaintenanceCopy,
             MaintenanceId, MaintenanceMode, MaintenanceOutcome, MaintenancePhase,
             MaintenanceReceipt, MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId,
-            MaintenanceRequestState, MaintenanceResult, MaintenanceSlice, Rights,
+            MaintenanceRequestState, MaintenanceResult, Rights,
         },
+        flat::MaintenanceSlice,
         flat::{
             self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot,
             HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
@@ -89,6 +90,8 @@ static HOLDING_REQUEST: HoldingRequest = HoldingRequest::new();
 static TRANSFER_REPLAY: HoldingRequest = HoldingRequest::new();
 static DATA_CONTROL: DirectSlot<FlatPermit> = DirectSlot::new();
 static DATA_SUCCESSOR: DirectSlot<FlatPermit> = DirectSlot::new();
+static CONTROL_PATH: [DirectSlot<FlatPermit>; 3] = [const { DirectSlot::new() }; 3];
+static SUCCESSOR_PATH: [DirectSlot<FlatPermit>; 3] = [const { DirectSlot::new() }; 3];
 static DATA_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static MAPPING_ROOT: DirectSlot<NestReserve> = DirectSlot::new();
 static MAPPING_CHILD: DirectSlot<NestReserve> = DirectSlot::new();
@@ -1352,10 +1355,10 @@ unsafe fn check_maintenance(
     let address = original.range.start();
     let last = address.get() + 4096;
     let before = flat.inspect(held.start).unwrap().unwrap();
-    let (current, original_revoker) = issuer
+    let (current_root, original_revoker) = issuer
         .issue(flat, &DATA_CONTROL, before.range, FlatRight::Maintain, Fast)
         .unwrap();
-    let (successor, _) = issuer
+    let (successor_root, _) = issuer
         .issue(
             flat,
             &DATA_SUCCESSOR,
@@ -1364,6 +1367,20 @@ unsafe fn check_maintenance(
             Fast,
         )
         .unwrap();
+    let deepen = |root, path: &'static [DirectSlot<FlatPermit>; 3]| {
+        let mut chain = [root; 4];
+        for (index, receiver) in path.iter().enumerate() {
+            chain[index + 1] = issuer
+                .derive_maintenance(flat, chain[index], receiver, before.range, Fast)
+                .unwrap()
+                .0;
+        }
+        chain
+    };
+    let current_chain = deepen(current_root, &CONTROL_PATH);
+    let successor_chain = deepen(successor_root, &SUCCESSOR_PATH);
+    let current = current_chain[3];
+    let successor = successor_chain[3];
     let space = MAINTENANCE_SPACE.create().unwrap();
     let receive = space.reserve().unwrap();
     let handle = share_maintenance_to_cage(&issuer, flat, current, &space, receive, Fast).unwrap();
@@ -1505,7 +1522,6 @@ unsafe fn check_maintenance(
         Err(flat::Error::Cell(cell::Error::Scope))
     );
     original_revoker.revoke().unwrap();
-    current.release().unwrap();
     source.0.release(handle, Fast).unwrap();
     space.receipts().forget(receive).unwrap();
     space.begin_close().unwrap();
@@ -1513,6 +1529,7 @@ unsafe fn check_maintenance(
         assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
     }
     assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Retired));
+    release_maintenance_chain(&DATA_CONTROL, &CONTROL_PATH, current_chain);
 
     // Both receivers refer to the one persisted drain cursor.
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
@@ -1601,7 +1618,7 @@ unsafe fn check_maintenance(
     };
     assert_eq!(ticket.observe(), Ok(MaintenanceRequestState::Done(receipt)));
     ticket.acknowledge(receipt).unwrap();
-    successor.release().unwrap();
+    release_maintenance_chain(&DATA_SUCCESSOR, &SUCCESSOR_PATH, successor_chain);
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
     assert_eq!(resumed.advance(Fast), Err(cell::Error::Scope));
     let read = DATA_CONSTRUCTION
@@ -1630,9 +1647,21 @@ unsafe fn check_maintenance(
     assert_eq!(load(address.get() + 16), 0x5678);
     assert_eq!(load(last), 0xabcd);
     limen_server::metal::platform::boot::treaty::write(
-        "PASS cell-maintenance drain=1 sync=1 reopen=1 retained-holding=1 stale-round=1 zero=1 bounded=1 after=1 copy=1 staging=1 takeover=1 receipts=1 delete=1\n",
+        "PASS cell-maintenance drain=1 sync=1 reopen=1 retained-holding=1 stale-round=1 zero=1 bounded=1 after=1 copy=1 staging=1 takeover=1 receipts=1 delete=1 cage-depth=4 successor-depth=4\n",
     );
     (next, read, next_write)
+}
+
+fn release_maintenance_chain(
+    root: &'static DirectSlot<FlatPermit>,
+    path: &'static [DirectSlot<FlatPermit>; 3],
+    chain: [HoldingAccess<FlatPermit>; 4],
+) {
+    let positions = [root, &path[0], &path[1], &path[2]];
+    for (position, holding) in positions.into_iter().zip(chain).rev() {
+        holding.release().unwrap();
+        position.reclaim(holding.branch_id(), Fast).unwrap();
+    }
 }
 
 /// Save real bytes to an independently allocated staging Cell, clear
@@ -2198,7 +2227,7 @@ unsafe fn check_flat_reuse(
             Fast,
         )
         .unwrap();
-    ticket.cancel_offer(control).unwrap();
+    limen_server::basis::flat::cancel_maintenance_offer(ticket, control).unwrap();
     old_permit.release().unwrap();
     control.release().unwrap();
     successor.release().unwrap();

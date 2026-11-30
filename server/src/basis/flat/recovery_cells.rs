@@ -4,8 +4,8 @@ use limen_treaty::model::{ByteRange, PageCount, PageOffset, PageRange};
 
 use super::{
     AccessId, AccessPreparation, CellConstruction, Error, Flat, FlatDelete, HeldAt, HoldingId,
-    MaintenanceId, MaintenanceRequest, MaintenanceRequestId, Phase, RecoveryHolding,
-    RecoveryPermit, RecoveryRole, Rights, TurnAccess, TurnMode, TurnWorkspace,
+    MaintenanceControl, MaintenanceId, MaintenanceRequest, MaintenanceRequestId, Phase,
+    RecoveryHolding, RecoveryPermit, RecoveryRole, Rights, TurnAccess, TurnMode, TurnWorkspace,
     content::{
         ContentBoundary, ContentCancellation, ContentDecisionId, ContentDisposition,
         ContentEvidence, ContentExit, ContentHolding, ContentPublication,
@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{CellSlot, MaintenanceControl, construction::ClearedCell},
+        cell::{CellSlot, construction::ClearedCell},
         pend::{first_issue::Reference, initial::Handle},
     },
     metal::{identity::treaty::Generation, memory::allocator::treaty::MappedStorage},
@@ -137,7 +137,8 @@ impl Flat {
                     cleared.as_ref().expect("unpublished original bytes"),
                 )?;
                 let current = MaintenanceControl::recovery(*current, issue);
-                let prepared = request.preflight_initial(held, at, candidate.id(), current)?;
+                let prepared =
+                    request.preflight_initial(held, at, candidate.id(), current.reference())?;
                 let ticket = prepared.ticket();
 
                 let (cell, round) = candidate.publish_candidate(
@@ -255,7 +256,7 @@ impl Flat {
                     boundary.maintenance,
                     boundary.after,
                     ticket,
-                    control,
+                    control.reference(),
                     false,
                 )?;
                 let state = self.locked(held).expect("preflighted original Flat");
@@ -330,7 +331,7 @@ impl Flat {
                     boundary.maintenance,
                     boundary.after,
                     ticket,
-                    control,
+                    control.reference(),
                     true,
                 )?;
                 let state = self.locked(held).expect("preflighted original Flat");

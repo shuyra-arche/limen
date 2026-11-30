@@ -31,8 +31,8 @@ fn empty(page: &TablePage, held: &mut CellTurn<'_>) -> Result<bool, TableError> 
         return Ok(false);
     }
     for index in 0..TABLE_ENTRIES {
-        let word = page.cell.retained_word(held, &page.access, index)?;
-        if unsafe { word.as_ptr().read_volatile() } != 0 {
+        let word = page.live_entry(held, index)?;
+        if unsafe { word.read() } != 0 {
             return Ok(false);
         }
     }
@@ -96,8 +96,8 @@ impl LocalRoot<'_, '_> {
                 return Err(TableError::State);
             }
             let exposure = page.exposure;
-            let word = page.cell.retained_word(&mut locked, &page.access, index)?;
-            let observed = u64::from_le(unsafe { word.as_ptr().read_volatile() });
+            let word = page.live_entry(&mut locked, index)?;
+            let observed = unsafe { word.read() };
 
             let (state, mut locked) = child_slot.together(held, &child.store.state);
             if state.first_branch().is_some() {
@@ -128,7 +128,7 @@ impl LocalRoot<'_, '_> {
             });
             let (state, _) = parent_slot.together(held, &table.state);
             state.set_branch(slot, Some(branch));
-            unsafe { word.as_ptr().write_volatile(0) };
+            unsafe { word.write(0) };
             Ok(Some(child.id))
         })
     }
@@ -172,10 +172,8 @@ impl LocalRoot<'_, '_> {
                         if page.exposure != exposure {
                             return Err(TableError::State);
                         }
-                        let word =
-                            page.cell
-                                .retained_word(&mut locked, &page.access, branch.index)?;
-                        if unsafe { word.as_ptr().read_volatile() } != 0 {
+                        let word = page.live_entry(&mut locked, branch.index)?;
+                        if unsafe { word.read() } != 0 {
                             return Err(TableError::State);
                         }
                         let (state, mut locked) = child_slot.together(held, &branch.child.state);

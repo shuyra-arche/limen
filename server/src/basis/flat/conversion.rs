@@ -6,15 +6,43 @@ use limen_treaty::model::{PageOffset, PageRange, PhysicalAddress};
 
 use super::{
     Error, Flat, FlatPermit, FlatRight, HOLDING_TURNS, HeldAt, HoldingAccess, HoldingInfo,
-    HoldingLocator, State, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, reserve_error,
+    HoldingLocator, State, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, control,
+    reserve_error,
 };
 use crate::basis::cell::{
-    AccessId, Cell, CellSlot, ConversionSource, MaintenanceId, MaintenanceRequestId, conversion,
+    AccessId, Cell, CellSlot, MaintenanceId, MaintenanceRequestId, conversion,
 };
 use crate::metal::{
     identity::treaty::Generation,
     memory::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS},
 };
+
+/// The original maintained Holding and its live controller for conversion.
+#[derive(Clone, Copy)]
+pub struct ConversionSource {
+    pub held: HeldAt,
+    pub round: MaintenanceId,
+    pub after: Option<AccessId>,
+    pub request: MaintenanceRequestId,
+    pub control: HoldingAccess<FlatPermit>,
+}
+
+impl ConversionSource {
+    fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.request.plan(plan);
+        Ok(self.control.plan(plan)?)
+    }
+
+    fn physical(self) -> conversion::ConversionSource {
+        conversion::ConversionSource {
+            held: self.held,
+            round: self.round,
+            after: self.after,
+            request: self.request,
+            control: control::ordinary(self.control.reference()),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct Boundary {
@@ -269,13 +297,21 @@ impl Flat {
                 FlatRight::Split,
                 true,
             )?;
+            self.check_right(
+                held,
+                source.held,
+                source.control.reference(),
+                FlatRight::Maintain,
+                true,
+            )?;
             let state = self.locked(held)?;
             let original = state.original(source.held)?;
             if original.cell.id() != cell.id() || original.range != extent {
                 return Err(Error::Scope);
             }
             state.check_replacement::<1, N>()?;
-            let inputs = conversion::check_split_many(held, (cell, source), physical)?;
+            let physical_source = source.physical();
+            let inputs = conversion::check_split_many(held, (cell, physical_source), physical)?;
             let output_slots = conversion::check_outputs(held, outputs)?;
             let ready = allocator.preflight(held, inputs)?;
 
@@ -285,8 +321,9 @@ impl Flat {
                 .remove(source.held);
             // All source, Cell, Flat, and resident result checks precede the
             // first write, and the output slots stay in this same Turn.
-            let (retired, mappings) =
-                unsafe { conversion::split_material_many(held, (original, source), physical) };
+            let (retired, mappings) = unsafe {
+                conversion::split_material_many(held, (original, physical_source), physical)
+            };
             let allocations = unsafe { ready.commit(held, retired) };
             let mut outputs = output_slots
                 .into_iter()
@@ -386,6 +423,13 @@ impl Flat {
                     FlatRight::Merge,
                     true,
                 )?;
+                self.check_right(
+                    held,
+                    source.held,
+                    source.control.reference(),
+                    FlatRight::Maintain,
+                    true,
+                )?;
             }
             let state = self.locked(held)?;
             let start = sources[0].held.start;
@@ -405,13 +449,14 @@ impl Flat {
             }
             let range = PageRange::new(start, end).expect("ordered inputs");
             state.check_replacement::<N, 1>()?;
-            let witnesses: [_; N] = array::from_fn(|index| (cells[index], sources[index]));
+            let witnesses: [_; N] =
+                array::from_fn(|index| (cells[index], sources[index].physical()));
             let inputs = conversion::check_merge_many(held, witnesses, physical)?;
             let [slot] = conversion::check_outputs(held, [output])?;
             let ready = allocator.preflight(held, inputs)?;
 
             let state = self.locked(held).expect("original Flat");
-            let originals = sources.map(|source| (state.remove(source.held), source));
+            let originals = sources.map(|source| (state.remove(source.held), source.physical()));
             // The exact sources and output owner are preflighted and protected.
             let (retired, [mapping]) = unsafe { conversion::merge_material_many(held, originals) };
             let [allocation] = unsafe { ready.commit(held, retired) };
