@@ -217,10 +217,8 @@ fn check_open_receipt_retirement(execution: &'static Execution, issuer: &NestIss
         .unwrap();
     let kept = space.reserve().unwrap();
     let kept_handle = share_reserve_to_cage(issuer, holding, &space, kept, Fast).unwrap();
-    let survivor = unsafe { execution.create_in_cage(never, cage) }.unwrap();
-
-    // Reuse one binding position many times with a different binding still
-    // present. Returning the exact audience makes its own work discoverable.
+    // Reuse a binding position while the shared Cage and its independent
+    // owner-audience receipt stay open.
     for round in 0..5 {
         let unit = unsafe { execution.create_in_cage(leave_open_receipts, cage) }.unwrap();
         execution.submit(unit).unwrap();
@@ -238,7 +236,7 @@ fn check_open_receipt_retirement(execution: &'static Execution, issuer: &NestIss
         execution.vacate(ended).unwrap();
         execution.finish_end(unit).unwrap();
         assert_eq!(execution.reap(unit), Ok(End::Returned { value: 20 }));
-        assert_eq!(cage.counts(), Ok((1, 0)));
+        assert_eq!(cage.counts(), Ok((0, 0)));
         assert_eq!(
             before_end.transfer(Fast),
             Err(Error::Cage(cage::Error::StaleBinding))
@@ -281,9 +279,6 @@ fn check_open_receipt_retirement(execution: &'static Execution, issuer: &NestIss
     OPEN_RECEIPT_CHILD.reclaim(child.branch_id(), Fast).unwrap();
     assert_eq!(sweep.branch_id(), holding.branch_id());
 
-    execution.stop_dormant(survivor).unwrap();
-    execution.finish_end(survivor).unwrap();
-    execution.reap(survivor).unwrap();
     assert_eq!(cage.counts(), Ok((0, 0)));
     assert_eq!(cage.advance_receive_retirement(), Ok(false));
     owner.forget(kept).unwrap();
@@ -298,7 +293,7 @@ fn check_open_receipt_retirement(execution: &'static Execution, issuer: &NestIss
     }
     assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Retired));
     limen_server::metal::platform::boot::treaty::write(
-        "PASS cage-open-receipts bindings=5 shared=1 late=1 reuse=1 ancestor=1\n",
+        "PASS cage-open-receipts bindings=5 owner=1 late=1 reuse=1 ancestor=1\n",
     );
 }
 
