@@ -301,25 +301,31 @@ fn schedule(initial: &'static Initial) -> ! {
     finish(b, leaving, 41);
     let space_ref = space.reference();
     assert_eq!(space_ref.counts(), Ok((1, 0)));
-    let borrow = space_ref.borrow().unwrap();
-    space.begin_close().unwrap();
-    let successor = PEND_SPACE.resume_close().unwrap().unwrap();
-    for _ in 0..9 {
+    let successor = space_ref
+        .with_borrow(|| {
+            space.begin_close().unwrap();
+            let successor = PEND_SPACE.resume_close().unwrap().unwrap();
+            for _ in 0..9 {
+                assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
+            }
+            assert_eq!(
+                unsafe { execution.create_in_pend_space(run_replacement, space_ref) },
+                Err(Error::Pend(pend::Error::Revoked)),
+            );
+
+            let resumed = dispatch(a);
+            assert_ne!(resumed, initial);
+            assert_eq!(resumed.admission(), a_admission);
+            assert_eq!(execution.vacate(initial), Err(Error::Gone));
+            finish(a, resumed, 0x1234_5678);
+            assert_eq!(space_ref.counts(), Ok((0, 1)));
+            assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
+            successor
+        })
+        .unwrap();
+    for _ in 0..4 {
         assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
     }
-    assert_eq!(
-        unsafe { execution.create_in_pend_space(run_replacement, space_ref) },
-        Err(Error::Pend(pend::Error::Revoked)),
-    );
-
-    let resumed = dispatch(a);
-    assert_ne!(resumed, initial);
-    assert_eq!(resumed.admission(), a_admission);
-    assert_eq!(execution.vacate(initial), Err(Error::Gone));
-    finish(a, resumed, 0x1234_5678);
-    assert_eq!(space_ref.counts(), Ok((0, 1)));
-    assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
-    assert!(borrow.release().is_ok());
     assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Retired));
     assert_eq!(space_ref.counts(), Err(pend::Error::Receiver));
     write("PASS pendspace-binding zero=1 shared=2 one-exit=1 closing=1 last-borrow=1 stale=1\n");

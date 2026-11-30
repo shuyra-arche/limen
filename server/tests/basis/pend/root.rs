@@ -29,50 +29,53 @@ fn physical_receivers_share_and_move_the_original_ledger() {
     let original = place();
     let destination = place();
     let (first, revoker) = issue(original).unwrap();
-    let borrow = first.borrow(TurnMode::Slow).unwrap();
+    let moved = first
+        .with_borrow(TurnMode::Slow, |borrow| {
+            assert!(matches!(
+                change(first, original, |held| first.deliver(held, original, false)),
+                Err(Error::Installed),
+            ));
+            let second = change(first, destination, |held| {
+                first.deliver(held, destination, false)
+            })
+            .unwrap();
+            assert_eq!(first.pend_id(), second.pend_id());
+            assert_eq!(borrow.observe().unwrap().holdings, 2);
+            first.release().unwrap();
+            assert_eq!(first.release(), Err(Error::Exhausted));
+            assert!(matches!(issue(original), Err(Error::Installed)));
 
-    assert!(matches!(
-        change(first, original, |held| first.deliver(held, original, false)),
-        Err(Error::Installed),
-    ));
-    let second = change(first, destination, |held| {
-        first.deliver(held, destination, false)
-    })
-    .unwrap();
-    assert_eq!(first.pend_id(), second.pend_id());
-    assert_eq!(borrow.observe().unwrap().holdings, 2);
-    first.release().unwrap();
-    assert_eq!(first.release(), Err(Error::Exhausted));
-    assert!(matches!(issue(original), Err(Error::Installed)));
-
-    let moved = change(second, original, |held| {
-        second.deliver(held, original, true)
-    })
-    .unwrap();
-    assert_eq!(moved.pend_id(), second.pend_id());
-    assert_eq!(borrow.observe().unwrap().holdings, 1);
-    assert_eq!(second.release(), Err(Error::Exhausted));
-    revoker.revoke().unwrap();
-    assert_eq!(
-        change(moved, destination, |held| moved.resolve(held)),
-        Err(Error::Revoked)
-    );
-    moved.release().unwrap();
-    assert_eq!(
-        borrow.observe(),
-        Ok(RootObservation {
-            holdings: 0,
-            revoked: true
+            let moved = change(second, original, |held| {
+                second.deliver(held, original, true)
+            })
+            .unwrap();
+            assert_eq!(moved.pend_id(), second.pend_id());
+            assert_eq!(borrow.observe().unwrap().holdings, 1);
+            assert_eq!(second.release(), Err(Error::Exhausted));
+            revoker.revoke().unwrap();
+            assert_eq!(
+                change(moved, destination, |held| moved.resolve(held)),
+                Err(Error::Revoked)
+            );
+            moved.release().unwrap();
+            assert_eq!(
+                borrow.observe(),
+                Ok(RootObservation {
+                    holdings: 0,
+                    revoked: true
+                })
+            );
+            let branch = first.branch_id();
+            assert_eq!(
+                std::thread::spawn(move || original.reclaim(branch, TurnMode::Slow))
+                    .join()
+                    .unwrap(),
+                Err(Error::References),
+            );
+            moved
         })
-    );
+        .unwrap();
     let branch = first.branch_id();
-    assert_eq!(
-        std::thread::spawn(move || original.reclaim(branch, TurnMode::Slow))
-            .join()
-            .unwrap(),
-        Err(Error::References),
-    );
-    assert!(borrow.release().is_ok());
     let other = std::thread::spawn(move || original.reclaim(branch, TurnMode::Slow));
     let local = original.reclaim(branch, TurnMode::Slow);
     let remote = other.join().unwrap();
@@ -297,6 +300,24 @@ fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
     original
         .reclaim(holding.branch_id(), TurnMode::Slow)
         .unwrap();
+    let (new_holding, new_revoker) = issue(original).unwrap();
+    new_revoker.revoke().unwrap();
+    assert!(matches!(
+        resumed.discover(TurnMode::Fast),
+        Err(Error::Receiver)
+    ));
+    assert!(matches!(
+        original
+            .resume_revocation()
+            .unwrap()
+            .unwrap()
+            .discover(TurnMode::Fast),
+        Ok(Discovery::Settled)
+    ));
+    new_holding.release().unwrap();
+    original
+        .reclaim(new_holding.branch_id(), TurnMode::Slow)
+        .unwrap();
 }
 
 #[test]
@@ -382,7 +403,8 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
 }
 
 #[test]
-fn busy_child_discovery_retries_the_same_edge_before_advancing() {
+fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
+    use crate::metal::identity::treaty::Slot as IdentitySlot;
     use crate::metal::sync::treaty::TurnAcquireError;
     use std::{sync::mpsc, thread};
 
@@ -391,6 +413,18 @@ fn busy_child_discovery_retries_the_same_edge_before_advancing() {
     let (parent, revoke) = issue(original).unwrap();
     let (child, _) = change(parent, child_slot, |held| {
         parent.derive(held, child_slot, 3)
+    })
+    .unwrap();
+    let independent = change(parent, original, |held| {
+        parent.register_use(
+            held,
+            UseTarget::new::<u8>(
+                ptr::from_ref(original).addr(),
+                Generation::FIRST,
+                IdentitySlot::new(0).unwrap(),
+                Generation::FIRST,
+            ),
+        )
     })
     .unwrap();
     revoke.revoke().unwrap();
@@ -407,6 +441,7 @@ fn busy_child_discovery_retries_the_same_edge_before_advancing() {
     });
     waiting.recv().unwrap();
     let attempt = revoke.discover(TurnMode::Fast);
+    let use_attempt = revoke.discover(TurnMode::Fast);
     resume.send(()).unwrap();
     locked.join().unwrap();
 
@@ -414,6 +449,16 @@ fn busy_child_discovery_retries_the_same_edge_before_advancing() {
         attempt,
         Err(Error::Acquire(TurnAcquireError::Busy))
     ));
+    let Discovery::Use(candidate) = use_attempt.unwrap() else {
+        panic!("Busy child stopped an independent use");
+    };
+    assert!(candidate == independent);
+    change(parent, original, |held| {
+        assert!(candidate.check_handoff(held)?);
+        candidate.acknowledge_handoff(held);
+        candidate.unregister(held)
+    })
+    .unwrap();
     assert!(child_slot.resume_revocation().unwrap().is_none());
     assert!(matches!(
         revoke.discover(TurnMode::Fast),
@@ -422,12 +467,16 @@ fn busy_child_discovery_retries_the_same_edge_before_advancing() {
     assert!(child_slot.resume_revocation().unwrap().is_some());
     assert!(matches!(
         revoke.discover(TurnMode::Fast),
-        Ok(Discovery::Scanned)
+        Ok(Discovery::Progress)
     ));
     child.release().unwrap();
     child_slot
         .reclaim(child.branch_id(), TurnMode::Slow)
         .unwrap();
+    assert!(matches!(
+        revoke.discover(TurnMode::Fast),
+        Ok(Discovery::Settled)
+    ));
     parent.release().unwrap();
     original
         .reclaim(parent.branch_id(), TurnMode::Slow)

@@ -76,10 +76,15 @@ impl<T: Copy + Eq, const N: usize> Index<T, N> {
     /// One complete pass over the prepaid array, including empty entries.
     #[cfg(any(limen_cooperative, test))]
     pub(super) fn after(&self, after: u64) -> Option<Edge<T>> {
+        self.after_through(after, u64::MAX)
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    pub(super) fn after_through(&self, after: u64, through: u64) -> Option<Edge<T>> {
         self.edges
             .iter()
             .flatten()
-            .filter(|edge| edge.ordinal > after)
+            .filter(|edge| edge.ordinal > after && edge.ordinal <= through)
             .min_by_key(|edge| edge.ordinal)
             .copied()
     }

@@ -595,7 +595,7 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     owner.finish_release_span(next).unwrap();
 
     let space = RESERVE_SPACE.create().unwrap();
-    let reference = space.reference();
+    let source = space.source();
     let receive = space.reserve().unwrap();
     let shared = issuer
         .share_reserve(reissued, &SHARE_RECEIVER, Fast)
@@ -628,17 +628,18 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
         space.forget(slot).unwrap();
     }
     let peer = PEER_SPACE.create().unwrap();
-    let peer_ref = peer.reference();
+    let peer_source = peer.source();
     let peer_receive = peer.reserve().unwrap();
     let transferred = issuer
-        .transfer_reserve_between_spaces((reference, moved), &peer, peer_receive, Fast)
+        .transfer_reserve_between_spaces((source, moved), &peer, peer_receive, Fast)
         .unwrap();
     let authorized = owner
-        .reserve_span_in_space(window, peer_ref, transferred, Fast)
+        .reserve_span_in_space(window, peer_source, transferred, Fast)
         .unwrap();
     owner.begin_release_span(authorized).unwrap();
     owner.finish_release_span(authorized).unwrap();
-    peer_ref.release(transferred, Fast).unwrap();
+    peer_source.release(transferred, Fast).unwrap();
+    peer.forget(peer_receive).unwrap();
     peer.begin_close().unwrap();
     for _ in 0..8 {
         assert_eq!(peer.advance_close(Fast), Ok(CloseProgress::Pending));
@@ -646,11 +647,11 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     assert_eq!(peer.advance_close(Fast), Ok(CloseProgress::Retired));
     assert_eq!(space.result(receive), Ok(Some(moved)));
     assert_eq!(
-        owner.reserve_span_in_space(window, reference, moved, Fast),
+        owner.reserve_span_in_space(window, source, moved, Fast),
         Err(nest::Error::Pend(pend::Error::Receiver)),
     );
     let authorized = owner
-        .reserve_span_in_space(window, reference, child, Fast)
+        .reserve_span_in_space(window, source, child, Fast)
         .unwrap();
     child_revocation.revoke().unwrap();
     assert_eq!(
@@ -661,6 +662,8 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
         unsafe { owner.advance_revoked_span(authorized, Fast) },
         Ok(Progress::Retired),
     );
+    space.forget(receive).unwrap();
+    space.forget(child_receive).unwrap();
     space.begin_close().unwrap();
     let successor = RESERVE_SPACE.resume_close().unwrap().unwrap();
     for _ in 0..8 {

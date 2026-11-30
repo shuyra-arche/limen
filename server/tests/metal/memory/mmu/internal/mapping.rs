@@ -760,22 +760,14 @@ pub(super) unsafe fn check(
         Err(nest::Error::Pend(pend::Error::Revoked)),
     );
     assert_eq!(owner.observe_mapping(replacement), Ok(before));
-    assert_eq!(
-        owner.advance_authorization_revoke(&MAPPING_ROOT, Fast),
-        Ok(RevocationProgress::Pending),
-    );
-    assert_eq!(
-        owner.advance_authorization_revoke(&MAPPING_CHILD, Fast),
-        Ok(RevocationProgress::Pending),
-    );
-    assert_eq!(
-        owner.advance_authorization_revoke(&MAPPING_CHILD, Fast),
-        Ok(RevocationProgress::Pending),
-    );
-    assert_eq!(
-        owner.advance_authorization_revoke(&MAPPING_CHILD, Fast),
-        Ok(RevocationProgress::Discovered),
-    );
+    // Successor retains only the original root position. Lose each dispatch
+    // hint, including the first handoff of the child.
+    for _ in 0..3 {
+        assert_eq!(
+            owner.advance_authorization_revoke(&MAPPING_ROOT, Fast),
+            Ok(RevocationProgress::Pending),
+        );
+    }
     assert_eq!(
         owner.observe_mapping(replacement).unwrap().phase,
         MappingPhase::Removing
@@ -812,6 +804,10 @@ pub(super) unsafe fn check(
         .reclaim(authorization.branch_id(), Fast)
         .unwrap();
     parent_holding.release().unwrap();
+    assert_eq!(
+        owner.advance_authorization_revoke(&MAPPING_ROOT, Fast),
+        Ok(RevocationProgress::Settled),
+    );
     MAPPING_ROOT
         .reclaim(parent_holding.branch_id(), Fast)
         .unwrap();
@@ -1348,8 +1344,7 @@ unsafe fn check_maintenance(
     let handle = issuer
         .share_maintenance_to_space(flat, current, &space, receive, Fast)
         .unwrap();
-    let reference = space.reference();
-    let source = (reference, handle);
+    let source = (space.source(), handle);
     assert_eq!(
         flat.prepare_maintenance_in_space(
             held,
@@ -1404,7 +1399,8 @@ unsafe fn check_maintenance(
     );
     original_revoker.revoke().unwrap();
     current.release().unwrap();
-    reference.release(handle, Fast).unwrap();
+    source.0.release(handle, Fast).unwrap();
+    space.forget(receive).unwrap();
     space.begin_close().unwrap();
     for _ in 0..8 {
         assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));

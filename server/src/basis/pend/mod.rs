@@ -17,8 +17,8 @@ mod space;
 pub(crate) use space::SpaceBinding;
 #[cfg(limen_cooperative)]
 pub use space::{
-    CloseProgress, LocalHandle, LocalReceive, PendSpaceRef, PendSpaceStorage, SpaceBorrow, SpaceId,
-    SpaceOwner,
+    CloseProgress, LocalHandle, LocalReceive, PendSpaceRef, PendSpaceStorage, SpaceId, SpaceOwner,
+    SpaceSource,
 };
 
 use crate::metal::{

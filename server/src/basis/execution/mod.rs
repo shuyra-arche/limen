@@ -12,7 +12,7 @@ pub use fund::{
 use crate::{
     basis::{
         nest::{self, Binding as NestBinding, LocalNest, NestId, NestRef},
-        pend::{self, PendSpaceRef, SpaceBinding},
+        pend::{self, PendSpaceRef, SpaceBinding, SpaceSource},
         room::{
             self, AdmissionId, IdleObservation, LeaveDestination, Occupancy, Participants,
             Processors, Queue, Room,
@@ -27,7 +27,10 @@ use crate::{
             self, Dispatcher, Dispatchers, LeaveReceipt, LocalExecution, Major, ProcessorId,
             Terminal,
         },
-        sync::treaty::{TurnAcquireError, TurnLock, TurnMode, TurnWorkspace, turn_capacity},
+        sync::treaty::{
+            TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
+            turn_capacity,
+        },
     },
 };
 
@@ -951,6 +954,32 @@ impl Current {
             let (binding, _) = units.live(self.unit)?;
             Ok(binding.pend_space.as_ref().map(SpaceBinding::reference))
         })?
+    }
+
+    pub fn pend_space_source(&self) -> Result<Option<SpaceSource<'_>>, Error> {
+        Ok(self
+            .pend_space()?
+            .map(|space| SpaceSource::bound(space, self)))
+    }
+
+    pub(crate) fn plan_pend_space(&self, plan: &mut TurnPlan<'_, '_>) {
+        let _ = plan.insert(&self.execution.units);
+    }
+
+    pub(crate) fn check_pend_space(
+        &self,
+        held: &mut TurnAccess<'_>,
+        space: PendSpaceRef,
+    ) -> Result<(), pend::Error> {
+        self.occupancy().map_err(|_| pend::Error::Receiver)?;
+        let units = held
+            .access(&self.execution.units)
+            .ok_or(pend::Error::Protection)?;
+        let (binding, _) = units.live(self.unit).map_err(|_| pend::Error::Receiver)?;
+        if binding.pend_space.as_ref().map(SpaceBinding::reference) != Some(space) {
+            return Err(pend::Error::Receiver);
+        }
+        Ok(())
     }
 
     /// Observe the exact current dispatch, not the previous suspended one.

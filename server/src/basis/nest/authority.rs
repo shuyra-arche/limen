@@ -5,8 +5,8 @@ use limen_treaty::model::InternalRange;
 use crate::{
     basis::{
         pend::{
-            Discovery, LocalHandle, LocalReceive, MAX_DEPTH, PendSpaceRef, RootHolding,
-            RootRevoker, RootSlot, SpaceOwner,
+            Discovery, LocalHandle, LocalReceive, MAX_DEPTH, RootHolding, RootRevoker, RootSlot,
+            SpaceOwner, SpaceSource,
         },
         table::LocalRoot,
     },
@@ -33,6 +33,7 @@ pub struct NestIssuer(Binding);
 pub enum RevocationProgress {
     Pending,
     Discovered,
+    Settled,
 }
 
 impl Nest {
@@ -132,7 +133,7 @@ impl NestIssuer {
     /// Move a held local capability between actual namespaces in one Turn.
     pub fn transfer_reserve_between_spaces(
         &self,
-        source: (PendSpaceRef, LocalHandle),
+        source: (SpaceSource<'_>, LocalHandle),
         owner: &SpaceOwner,
         receive: LocalReceive,
         mode: TurnMode,
@@ -144,7 +145,7 @@ impl NestIssuer {
     fn deliver_reserve_to_space(
         &self,
         source: RootHolding<NestReserve>,
-        original_space: Option<(PendSpaceRef, LocalHandle)>,
+        original_space: Option<(SpaceSource<'_>, LocalHandle)>,
         owner: &SpaceOwner,
         receive: LocalReceive,
         transfer: bool,
@@ -152,7 +153,7 @@ impl NestIssuer {
     ) -> Result<LocalHandle, Error> {
         let delivery = owner.delivery(receive).map_err(Error::Pend)?;
         let binding = self.0;
-        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 5 }>::new();
+        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 6 }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         source.plan(&mut plan);
@@ -285,6 +286,7 @@ impl NestIssuer {
         let use_record = match revoker.discover(mode).map_err(Error::Pend)? {
             Discovery::Progress => return Ok(RevocationProgress::Pending),
             Discovery::Scanned => return Ok(RevocationProgress::Discovered),
+            Discovery::Settled => return Ok(RevocationProgress::Settled),
             Discovery::Use(original) => original,
         };
         let binding = self.0;
@@ -345,7 +347,7 @@ impl LocalNest<'_, '_> {
     pub fn reserve_span_in_space(
         &mut self,
         range: InternalRange,
-        space: PendSpaceRef,
+        space: SpaceSource<'_>,
         handle: LocalHandle,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
@@ -357,12 +359,12 @@ impl LocalNest<'_, '_> {
         &mut self,
         range: InternalRange,
         reserve: RootHolding<NestReserve>,
-        namespace: Option<(PendSpaceRef, LocalHandle)>,
+        namespace: Option<(SpaceSource<'_>, LocalHandle)>,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
         let binding = self.binding();
-        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 3 }>::new();
+        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 4 }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state())
             .expect("original installed Nest");

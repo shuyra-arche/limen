@@ -189,65 +189,183 @@ pub(crate) enum Discovery<Permit: 'static> {
     Progress,
     Use(Registration<Permit>),
     Scanned,
+    Settled,
+}
+
+#[derive(Clone, Copy)]
+enum Lane {
+    Child,
+    Use,
+    Transferred,
+}
+
+impl Lane {
+    const fn next(self) -> Self {
+        match self {
+            Self::Child => Self::Use,
+            Self::Use => Self::Transferred,
+            Self::Transferred => Self::Child,
+        }
+    }
+}
+
+/// Scheduling positions are separate from both evidence cursors. Selecting
+/// a Busy candidate gives the other lanes a turn without acknowledging it.
+pub(super) struct Schedule {
+    lane: Lane,
+    visit_after: u64,
+}
+
+impl Schedule {
+    pub(super) const NEW: Self = Self {
+        lane: Lane::Child,
+        visit_after: 0,
+    };
 }
 
 enum Candidate<Permit: 'static> {
     Child(index::Edge<Authority<Permit>>),
     Use(index::Edge<UseTarget>),
-    None,
+    Transferred(index::Edge<Authority<Permit>>),
+    Idle,
+    Settled,
+}
+
+impl<Permit: Copy> Record<Permit> {
+    fn select(&mut self) -> Candidate<Permit> {
+        for _ in 0..3 {
+            let lane = self.schedule.lane;
+            self.schedule.lane = lane.next();
+            match lane {
+                Lane::Child => {
+                    if let Some(edge) = self.children.after(self.child_after) {
+                        return Candidate::Child(edge);
+                    }
+                }
+                Lane::Use => {
+                    if let Some(edge) = self.uses.after(self.use_after) {
+                        return Candidate::Use(edge);
+                    }
+                }
+                Lane::Transferred => {
+                    let after = self.schedule.visit_after;
+                    if let Some(edge) = self
+                        .children
+                        .after_through(after, self.child_after)
+                        .or_else(|| self.children.after_through(0, after.min(self.child_after)))
+                    {
+                        self.schedule.visit_after = edge.ordinal;
+                        return Candidate::Transferred(edge);
+                    }
+                }
+            }
+        }
+        if self.children.is_empty() && self.uses.is_empty() {
+            Candidate::Settled
+        } else {
+            Candidate::Idle
+        }
+    }
 }
 
 impl<Permit: Copy> RootRevoker<Permit> {
-    /// One invocation scans at most one fixed child and use index and
-    /// validates at most one handoff. An unacknowledged use remains visible.
+    /// Visit at most MAX_DEPTH resident branches and perform at most one
+    /// handoff. Transferred children remain discoverable in their original
+    /// index until exact reclamation unlinks them.
     pub(crate) fn discover(&self, mode: TurnMode) -> Result<Discovery<Permit>, Error> {
-        let target = self.target;
-        let candidate = target.position.0.acquire(|state| {
-            if state.record.root.get(target.generation)?.check_open() != Err(Error::Revoked) {
-                return Err(Error::Protection);
+        let root = self.target;
+        let mut target = root;
+        let mut via: Option<(Authority<Permit>, index::Edge<Authority<Permit>>)> = None;
+        for _ in 0..MAX_DEPTH {
+            let mut work = TurnWorkspace::<3>::new();
+            let mut plan = work.plan();
+            root.position.plan(&mut plan);
+            if let Some((parent, _)) = via {
+                parent.position.plan(&mut plan);
             }
-            let record = &state.record;
-            Ok(record.children.after(record.child_after).map_or_else(
-                || {
-                    record
-                        .uses
-                        .after(record.use_after)
-                        .map_or(Candidate::None, Candidate::Use)
-                },
-                Candidate::Child,
-            ))
-        })??;
-        let edge = match candidate {
-            Candidate::None => return Ok(Discovery::Scanned),
-            Candidate::Use(edge) => {
-                return Ok(Discovery::Use(Registration {
-                    branch: target,
-                    ordinal: edge.ordinal,
-                    target: edge.value,
-                }));
+            target.position.plan(&mut plan);
+            let candidate = plan.acquire(mode, |held| {
+                root.record(held)?;
+                if let Some((parent, edge)) = via {
+                    let original = match parent.record(held) {
+                        Ok(original) => original,
+                        Err(Error::Receiver) => return Ok(None),
+                        Err(error) => return Err(error),
+                    };
+                    if original.child_after < edge.ordinal
+                        || !original.children.contains(edge.ordinal, target)
+                    {
+                        return Ok(None);
+                    }
+                }
+                let record = target.record(held)?;
+                if record.root.get(target.generation)?.check_open() != Err(Error::Revoked) {
+                    return Err(Error::Protection);
+                }
+                Ok(Some(record.select()))
+            })??;
+            match candidate {
+                None => return Ok(Discovery::Progress),
+                Some(Candidate::Idle) => {
+                    return Ok(if via.is_none() {
+                        Discovery::Scanned
+                    } else {
+                        Discovery::Progress
+                    });
+                }
+                Some(Candidate::Settled) => {
+                    return Ok(if via.is_none() {
+                        Discovery::Settled
+                    } else {
+                        Discovery::Progress
+                    });
+                }
+                Some(Candidate::Use(edge)) => {
+                    return Ok(Discovery::Use(Registration {
+                        branch: target,
+                        ordinal: edge.ordinal,
+                        target: edge.value,
+                    }));
+                }
+                Some(Candidate::Transferred(edge)) => {
+                    via = Some((target, edge));
+                    target = edge.value;
+                }
+                Some(Candidate::Child(edge)) => {
+                    let mut work = TurnWorkspace::<3>::new();
+                    let mut plan = work.plan();
+                    root.position.plan(&mut plan);
+                    target.position.plan(&mut plan);
+                    edge.value.position.plan(&mut plan);
+                    return plan.acquire(mode, |held| {
+                        root.record(held)?;
+                        let parent = match target.record(held) {
+                            Ok(original) => original,
+                            Err(Error::Receiver) => return Ok(Discovery::Progress),
+                            Err(error) => return Err(error),
+                        };
+                        if !parent
+                            .children
+                            .after(parent.child_after)
+                            .is_some_and(|next| {
+                                next.ordinal == edge.ordinal && next.value == edge.value
+                            })
+                        {
+                            return Ok(Discovery::Progress);
+                        }
+                        let child = edge.value.record(held)?;
+                        if child.parent != Some(target) {
+                            return Err(Error::Receiver);
+                        }
+                        child.root.get_mut(edge.value.generation)?.shut();
+                        target.record(held)?.child_after = edge.ordinal;
+                        Ok(Discovery::Progress)
+                    })?;
+                }
             }
-            Candidate::Child(edge) => edge,
-        };
-        let mut work = TurnWorkspace::<2>::new();
-        let mut plan = work.plan();
-        target.position.plan(&mut plan);
-        edge.value.position.plan(&mut plan);
-        plan.acquire(mode, |held| {
-            let parent = target.record(held)?;
-            if parent.child_after >= edge.ordinal
-                || !parent.children.contains(edge.ordinal, edge.value)
-            {
-                // Another worker advanced or reclaimed this exact edge.
-                return Ok(Discovery::Progress);
-            }
-            let child = edge.value.record(held)?;
-            if child.parent != Some(target) {
-                return Err(Error::Receiver);
-            }
-            child.root.get_mut(edge.value.generation)?.shut();
-            target.record(held)?.child_after = edge.ordinal;
-            Ok(Discovery::Progress)
-        })?
+        }
+        // Published paths are limited to MAX_DEPTH. No longer path is valid.
+        Err(Error::Protection)
     }
 }
 

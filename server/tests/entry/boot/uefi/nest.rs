@@ -11,7 +11,12 @@ use limen_server::{
     basis::{
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
         nest::{
-            self, LocalNest, MappingStorage, Nest, NestId, Phase, Progress, SpanPhase, SpanStorage,
+            self, LocalNest, MappingStorage, Nest, NestId, NestIssuer, NestReserve, Phase,
+            Progress, SpanPhase, SpanStorage,
+        },
+        pend::{
+            self, BranchId, CloseProgress, LocalHandle, LocalReceive, PendSpaceStorage, RootSlot,
+            SpaceOwner,
         },
         room::{Occupancy, Participants},
         table::TableError,
@@ -52,6 +57,10 @@ static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY 
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
 static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static PROBE_SPACE: PendSpaceStorage = PendSpaceStorage::new();
+static PEER_SPACE: PendSpaceStorage = PendSpaceStorage::new();
+static PROBE_ROOT: RootSlot<NestReserve> = RootSlot::new();
+static mut PROBE: MaybeUninit<CloseProbe> = MaybeUninit::uninit();
 static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 
 #[repr(C, align(4096))]
@@ -65,6 +74,7 @@ pub fn prepare() -> Result<(), Status> {
 
 struct Prepared {
     owner: LocalNest<'static, 'static>,
+    issuer: NestIssuer,
     tree: Tree,
     original: Controls,
     span: nest::SpanId,
@@ -77,7 +87,47 @@ struct Initial {
     id: NestId,
     span: nest::SpanId,
     unit: UnitId,
+    probe: UnitId,
     complete: fn() -> !,
+}
+
+struct CloseProbe {
+    issuer: NestIssuer,
+    space: SpaceOwner,
+    peer: SpaceOwner,
+    receipts: [LocalReceive; 3],
+    pending: LocalReceive,
+    handles: [LocalHandle; 3],
+    peer_receive: LocalReceive,
+    branch: BranchId,
+}
+
+fn close_probe() -> &'static CloseProbe {
+    unsafe { (&*(&raw const PROBE)).assume_init_ref() }
+}
+
+fn use_closing_space(current: &mut Current) -> u64 {
+    let probe = close_probe();
+    let source = current.pend_space_source().unwrap().unwrap();
+    probe
+        .issuer
+        .transfer_reserve_between_spaces(
+            (source, probe.handles[0]),
+            &probe.peer,
+            probe.peer_receive,
+            Fast,
+        )
+        .unwrap();
+    source.release(probe.handles[1], Fast).unwrap();
+    assert_eq!(
+        source.release(probe.handles[1], Fast),
+        Err(pend::Error::Receiver)
+    );
+    assert_eq!(
+        probe.space.result(probe.receipts[0]),
+        Ok(Some(probe.handles[0]))
+    );
+    17
 }
 
 fn execution() -> &'static Execution {
@@ -295,6 +345,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     uefi_fixture::check_major_guard();
     Prepared {
         owner,
+        issuer,
         tree,
         original,
         span: remaining,
@@ -304,7 +355,8 @@ fn construct(boot: &Boot<'_>) -> Prepared {
 #[inline(never)]
 fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     let Prepared {
-        mut owner,
+        owner,
+        issuer,
         tree,
         original,
         span: remaining,
@@ -322,8 +374,100 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     .map_err(|failure| failure.reason)
     .unwrap();
     execution.bind_nest(&owner).unwrap();
+    let space = PROBE_SPACE.create().unwrap();
+    let peer = PEER_SPACE.create().unwrap();
+    let peer_receive = peer.reserve().unwrap();
+    let (holding, revoker) = issuer
+        .issue_reserve(&PROBE_ROOT, range(base, base + 4096), Fast)
+        .unwrap();
+    let receipts = core::array::from_fn(|_| space.reserve().unwrap());
+    let handles = receipts.map(|receive| {
+        issuer
+            .share_reserve_to_space(holding, &space, receive, Fast)
+            .unwrap()
+    });
+    let pending = space.reserve().unwrap();
+    let probe =
+        unsafe { execution.create_in_pend_space(use_closing_space, space.reference()) }.unwrap();
+    let unit = unsafe { execution.create_in_pend_space(continuation, space.reference()) }.unwrap();
+    assert_eq!(unsafe { execution.create(never) }, Err(Error::Capacity));
+    space.begin_close().unwrap();
+    assert_eq!(space.reserve(), Err(pend::Error::Revoked));
+    assert_eq!(
+        unsafe { execution.create_in_pend_space(never, space.reference()) },
+        Err(Error::Pend(pend::Error::Revoked))
+    );
+    assert_eq!(
+        issuer.share_reserve_to_space(holding, &space, pending, Fast),
+        Err(nest::Error::Pend(pend::Error::Revoked))
+    );
+    holding.release().unwrap();
+    assert_eq!(space.result(pending), Ok(None));
+    for _ in 0..9 {
+        assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(space.result(pending), Err(pend::Error::Revoked));
+    unsafe {
+        (&mut *(&raw mut PROBE)).write(CloseProbe {
+            issuer,
+            space,
+            peer,
+            receipts,
+            pending,
+            handles,
+            peer_receive,
+            branch: revoker.branch_id(),
+        })
+    };
+    execution.submit(probe).unwrap();
+    let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
+    let initial = Initial {
+        owner: RefCell::new(owner),
+        tree: RefCell::new(Some(tree)),
+        original,
+        id,
+        span: remaining,
+        unit,
+        probe,
+        complete,
+    };
+    let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
+    uefi_fixture::check_major_guard();
+    unsafe { execution.run(entry) }.expect("resident dispatcher")
+}
+
+fn schedule(initial: &'static Initial) -> ! {
+    let execution = execution();
+    let mut owner = initial.owner.borrow_mut();
+    execution.attach().unwrap();
+    let fixture = close_probe();
+    let left = execution.enter().unwrap().unwrap();
+    assert_eq!(left.unit(), initial.probe);
+    execution.vacate(left).unwrap();
+    execution.finish_end(initial.probe).unwrap();
+    assert_eq!(
+        execution.reap(initial.probe),
+        Ok(End::Returned { value: 17 })
+    );
+    assert_eq!(fixture.space.reference().counts(), Ok((1, 0)));
+    assert_eq!(
+        fixture.space.advance_close(Fast),
+        Ok(CloseProgress::Pending)
+    );
+    assert_eq!(
+        fixture.space.result(fixture.pending),
+        Err(pend::Error::Revoked)
+    );
+
+    let id = initial.id;
+    let base = owner
+        .observe_span(initial.span)
+        .unwrap()
+        .range
+        .start()
+        .get();
     let dormant = unsafe { execution.create(never) }.unwrap();
-    let unit = unsafe { execution.create(continuation) }.unwrap();
+    let unit = initial.unit;
     assert_eq!(execution.unit_nest(dormant), Ok(Some(id)));
     assert_eq!(execution.unit_nest(unit), Ok(Some(id)));
     check_refs(id, Phase::Open, 2);
@@ -360,25 +504,6 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     check_refs(id, Phase::Shutting, 1);
     // Existing Dormant references can still Submit after closure.
     execution.submit(unit).unwrap();
-    let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
-    let initial = Initial {
-        owner: RefCell::new(owner),
-        tree: RefCell::new(Some(tree)),
-        original,
-        id,
-        span: remaining,
-        unit,
-        complete,
-    };
-    let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
-    uefi_fixture::check_major_guard();
-    unsafe { execution.run(entry) }.expect("resident dispatcher")
-}
-
-fn schedule(initial: &'static Initial) -> ! {
-    let execution = execution();
-    let mut owner = initial.owner.borrow_mut();
-    execution.attach().unwrap();
     let yielded = execution.enter().unwrap().unwrap();
     assert_eq!(yielded.unit(), initial.unit);
     assert_eq!(execution.lifecycle(initial.unit), Ok(Lifecycle::Live));
@@ -405,6 +530,44 @@ fn schedule(initial: &'static Initial) -> ! {
         Ok(End::Returned { value: 42 })
     );
     check_refs(initial.id, Phase::Shutting, 0);
+
+    assert_eq!(fixture.space.reference().counts(), Ok((0, 0)));
+    for _ in 0..4 {
+        assert_eq!(
+            fixture.space.advance_close(Fast),
+            Ok(CloseProgress::Pending)
+        );
+    }
+    assert_eq!(
+        fixture.space.result(fixture.pending),
+        Err(pend::Error::Revoked)
+    );
+    assert_eq!(
+        fixture.space.result(fixture.receipts[2]),
+        Ok(Some(fixture.handles[2]))
+    );
+    assert_eq!(
+        fixture.space.source().release(fixture.handles[2], Fast),
+        Err(pend::Error::Receiver)
+    );
+    assert_eq!(
+        fixture.space.advance_close(Fast),
+        Ok(CloseProgress::Pending)
+    );
+    for receive in fixture.receipts.into_iter().chain([fixture.pending]) {
+        fixture.space.forget(receive).unwrap();
+    }
+    assert_eq!(
+        fixture.space.advance_close(Fast),
+        Ok(CloseProgress::Retired)
+    );
+    let moved = fixture.peer.result(fixture.peer_receive).unwrap().unwrap();
+    fixture.peer.source().release(moved, Fast).unwrap();
+    fixture.peer.forget(fixture.peer_receive).unwrap();
+    PROBE_ROOT.reclaim(fixture.branch, Fast).unwrap();
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS pendspace-shutting bound-source=1 transfer=1 release=1 last-binding=1 receipts=1\n",
+    );
 
     owner.begin_drain().unwrap();
     check_refs(initial.id, Phase::Draining, 0);

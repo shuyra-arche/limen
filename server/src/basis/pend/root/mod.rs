@@ -1,6 +1,9 @@
 //! Permanently supplied authority and independently reusable receiving positions.
 
-use core::ptr;
+use core::{
+    ptr,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 mod index;
 use index::Index;
 #[cfg(any(limen_cooperative, test))]
@@ -32,15 +35,16 @@ struct Record<Permit: 'static> {
     uses: Index<UseTarget, 4>,
     #[cfg(any(limen_cooperative, test))]
     use_after: u64,
-    references: usize,
+    #[cfg(any(limen_cooperative, test))]
+    schedule: revocation::Schedule,
 }
 
 impl<Permit: Copy> Record<Permit> {
-    fn ready_to_reclaim(&self, generation: Generation) -> Result<(), Error> {
+    fn ready_to_reclaim(&self, generation: Generation, references: usize) -> Result<(), Error> {
         if self.root.get(generation)?.is_held() {
             return Err(Error::Installed);
         }
-        if self.references != 0 || !self.children.is_empty() {
+        if references != 0 || !self.children.is_empty() {
             return Err(Error::References);
         }
         #[cfg(any(limen_cooperative, test))]
@@ -67,10 +71,10 @@ impl<Permit: Copy> Slot<Permit> {
     }
 
     #[cfg(any(limen_cooperative, test))]
-    fn next_root(&self) -> Result<Generation, Error> {
+    fn next_root(&self, references: usize) -> Result<Generation, Error> {
         if let Some(generation) = self.record.root.generation {
             if self.record.root.record.is_some() {
-                self.record.ready_to_reclaim(generation)?;
+                self.record.ready_to_reclaim(generation, references)?;
                 if self.record.parent.is_some() {
                     return Err(Error::References);
                 }
@@ -83,26 +87,30 @@ impl<Permit: Copy> Slot<Permit> {
 /// The kernel supplies this position before issuance. Its one local authority
 /// record and one receiving position have distinct generations and may refer
 /// to different roots. The Turn remains resident across reuse of either.
-pub struct RootSlot<Permit: 'static>(TurnLock<Slot<Permit>>);
+pub struct RootSlot<Permit: 'static>(TurnLock<Slot<Permit>>, AtomicUsize);
 
 impl<Permit: Copy> RootSlot<Permit> {
     pub const fn new() -> Self {
-        Self(TurnLock::new(Slot {
-            generation: None,
-            holding: None,
-            record: Record {
-                root: ResidentRoot::EMPTY,
-                parent: None,
-                children: Index::new(),
-                #[cfg(any(limen_cooperative, test))]
-                child_after: 0,
-                #[cfg(any(limen_cooperative, test))]
-                uses: Index::new(),
-                #[cfg(any(limen_cooperative, test))]
-                use_after: 0,
-                references: 0,
-            },
-        }))
+        Self(
+            TurnLock::new(Slot {
+                generation: None,
+                holding: None,
+                record: Record {
+                    root: ResidentRoot::EMPTY,
+                    parent: None,
+                    children: Index::new(),
+                    #[cfg(any(limen_cooperative, test))]
+                    child_after: 0,
+                    #[cfg(any(limen_cooperative, test))]
+                    uses: Index::new(),
+                    #[cfg(any(limen_cooperative, test))]
+                    use_after: 0,
+                    #[cfg(any(limen_cooperative, test))]
+                    schedule: revocation::Schedule::NEW,
+                },
+            }),
+            AtomicUsize::new(0),
+        )
     }
 
     pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
@@ -114,7 +122,7 @@ impl<Permit: Copy> RootSlot<Permit> {
     pub(crate) fn check_publication(&'static self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let slot = held.access(&self.0).ok_or(Error::Protection)?;
         slot.next_holding()?;
-        slot.next_root()?;
+        slot.next_root(self.1.load(Ordering::Acquire))?;
         Ok(())
     }
 
@@ -162,7 +170,7 @@ impl<Permit: Copy> RootSlot<Permit> {
         parent: Option<Authority<Permit>>,
     ) -> Result<Authority<Permit>, Error> {
         let slot = held.access(&self.0).ok_or(Error::Protection)?;
-        let root_id = slot.next_root()?;
+        let root_id = slot.next_root(self.1.load(Ordering::Acquire))?;
         let target = Authority {
             position: self,
             generation: root_id,
@@ -176,6 +184,7 @@ impl<Permit: Copy> RootSlot<Permit> {
             slot.record.child_after = 0;
             slot.record.uses = Index::new();
             slot.record.use_after = 0;
+            slot.record.schedule = revocation::Schedule::NEW;
         }
         Ok(target)
     }
@@ -206,7 +215,9 @@ impl<Permit: Copy> RootSlot<Permit> {
         }
         let generation = original.generation;
         let parent = self.0.acquire(|state| {
-            state.record.ready_to_reclaim(generation)?;
+            state
+                .record
+                .ready_to_reclaim(generation, self.1.load(Ordering::Acquire))?;
             Ok::<_, Error>(state.record.parent)
         })??;
         let mut work = TurnWorkspace::<2>::new();
@@ -217,7 +228,9 @@ impl<Permit: Copy> RootSlot<Permit> {
         }
         plan.acquire(mode, |held| {
             let state = held.access(&self.0).ok_or(Error::Protection)?;
-            state.record.ready_to_reclaim(generation)?;
+            state
+                .record
+                .ready_to_reclaim(generation, self.1.load(Ordering::Acquire))?;
             if let Some(parent) = parent {
                 let original = parent.record(held)?;
                 assert!(original.children.remove(Authority {
@@ -516,29 +529,33 @@ impl<Permit: Copy> RootHolding<Permit> {
         self.0.authority.position.plan(plan);
     }
 
-    /// Retain the original authorization storage across held-slot release.
-    /// The returned borrow cannot be turned into a holding.
-    pub fn borrow(self, mode: TurnMode) -> Result<RootBorrow<Permit>, Error> {
+    /// Retain the original storage for a scoped observation. The borrow is
+    /// returned on scope exit and cannot escape. An unsafe stack-abandonment
+    /// entry must not cover this scope.
+    pub fn with_borrow<R>(
+        self,
+        mode: TurnMode,
+        observe: impl FnOnce(&RootBorrow<Permit>) -> R,
+    ) -> Result<R, Error> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         self.0.slot.plan(&mut plan);
         let original = self.0.authority;
         original.position.plan(&mut plan);
-        plan.acquire(mode, |held| {
+        let borrow = plan.acquire(mode, |held| {
             self.0.check_holding(held)?;
-            let record = original.record(held)?;
-            if record.references == REFERENCE_LIMIT {
+            original.record(held)?;
+            if original.position.1.load(Ordering::Relaxed) == REFERENCE_LIMIT {
                 return Err(Error::References);
             }
-            record.references += 1;
+            original.position.1.fetch_add(1, Ordering::Relaxed);
             Ok(RootBorrow(original))
-        })?
+        })??;
+        Ok(observe(&borrow))
     }
 }
 
-/// A storage borrow with an explicit, retryable settlement. No destructor
-/// acquires another owner's Turn.
-#[must_use = "return the original authorization borrow"]
+/// Observation limited to the scope of `RootHolding::with_borrow`.
 pub struct RootBorrow<Permit: 'static>(Authority<Permit>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -558,20 +575,11 @@ impl<Permit: Copy> RootBorrow<Permit> {
             })
         })?
     }
+}
 
-    pub fn release(self) -> Result<(), (Self, Error)> {
-        let authority = self.0;
-        authority
-            .position
-            .0
-            .acquire(|slot| {
-                slot.record
-                    .root
-                    .get(authority.generation)
-                    .expect("retained root");
-                slot.record.references -= 1;
-            })
-            .map_err(|error| (self, error.into()))
+impl<Permit> Drop for RootBorrow<Permit> {
+    fn drop(&mut self) {
+        self.0.position.1.fetch_sub(1, Ordering::Release);
     }
 }
 

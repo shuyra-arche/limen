@@ -1,6 +1,6 @@
 //! Actual local-space delivery and admission for Flat maintenance.
 
-use crate::basis::pend::{LocalHandle, LocalReceive, PendSpaceRef, SpaceOwner};
+use crate::basis::pend::{LocalHandle, LocalReceive, SpaceOwner, SpaceSource};
 
 use super::*;
 
@@ -41,14 +41,14 @@ impl Flat {
         &self,
         expected: HeldAt,
         maintenance: MaintenanceMode,
-        source: (PendSpaceRef, LocalHandle),
+        source: (SpaceSource<'_>, LocalHandle),
         successor: RootRef<FlatPermit>,
         request: &'static MaintenanceRequest,
         mode: TurnMode,
     ) -> Result<MaintenanceRequestId, Error> {
         let (space, handle) = source;
         let current = space.holding(handle)?;
-        self.with_holding_plan::<{ 5 + 2 }, _>(
+        self.with_holding_plan::<{ 5 + 3 }, _>(
             expected,
             mode,
             |plan| {
@@ -78,13 +78,13 @@ impl Flat {
         &self,
         expected: HeldAt,
         ticket: MaintenanceRequestId,
-        source: (PendSpaceRef, LocalHandle),
+        source: (SpaceSource<'_>, LocalHandle),
         mode: TurnMode,
     ) -> Result<MaintenanceId, Error> {
         let (space, handle) = source;
         let current = space.holding(handle)?;
         let successor = ticket.successor()?;
-        self.with_holding_plan::<{ 5 + 2 }, _>(
+        self.with_holding_plan::<{ 5 + 3 }, _>(
             expected,
             mode,
             |plan| {

@@ -1,9 +1,13 @@
 //! Independently live internal handle namespaces and their preallocated receivers.
 
-use core::{marker::PhantomData, ptr};
+use core::{
+    marker::PhantomData,
+    ptr,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 use crate::{
-    basis::{flat::FlatPermit, nest::NestReserve},
+    basis::{execution::Current, flat::FlatPermit, nest::NestReserve},
     metal::{
         identity::treaty::Generation,
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -114,6 +118,7 @@ enum ReceiveState {
     Vacant,
     Reserved(LocalHandle),
     Delivered(LocalHandle),
+    Cancelled,
 }
 
 struct ReceivePosition {
@@ -125,7 +130,6 @@ struct State {
     generation: Option<Generation>,
     phase: Phase,
     bindings: usize,
-    borrows: usize,
     handles: [HandlePosition; HANDLES],
     receives: [ReceivePosition; RECEIVES],
     closing_at: usize,
@@ -136,7 +140,6 @@ impl State {
         generation: None,
         phase: Phase::Vacant,
         bindings: 0,
-        borrows: 0,
         handles: [const {
             HandlePosition {
                 generation: None,
@@ -187,6 +190,7 @@ impl State {
 /// Caller-owned resident storage. Only the trusted constructor can create a
 /// fresh generation; all four receive and handle slots are prepaid here.
 pub struct PendSpaceStorage {
+    borrows: AtomicUsize,
     state: TurnLock<State>,
     reserves: [RootSlot<NestReserve>; HANDLES],
     maintenance: [RootSlot<FlatPermit>; HANDLES],
@@ -195,6 +199,7 @@ pub struct PendSpaceStorage {
 impl PendSpaceStorage {
     pub const fn new() -> Self {
         Self {
+            borrows: AtomicUsize::new(0),
             state: TurnLock::new(State::EMPTY),
             reserves: [const { RootSlot::new() }; HANDLES],
             maintenance: [const { RootSlot::new() }; HANDLES],
@@ -295,75 +300,27 @@ impl PendSpaceRef {
         self.locked(held).expect("original bound space").bindings -= 1;
     }
 
-    pub fn borrow(self) -> Result<SpaceBorrow, Error> {
-        self.storage.state.acquire(|state| {
+    /// Retain the table for a scoped access. The scope must obey the
+    /// trusted execution contract for guards and external borrows.
+    pub fn with_borrow<R>(self, access: impl FnOnce() -> R) -> Result<R, Error> {
+        let count = &self.storage.borrows;
+        let _borrow = self.storage.state.acquire(|state| {
             self.check(state)?;
             state.live()?;
-            if state.borrows == BORROWS {
+            if count.load(Ordering::Relaxed) == BORROWS {
                 return Err(Error::References);
             }
-            state.borrows += 1;
-            Ok(SpaceBorrow(self))
-        })?
+            count.fetch_add(1, Ordering::Relaxed);
+            Ok(SpaceBorrow(count))
+        })??;
+        Ok(access())
     }
 
     pub fn counts(self) -> Result<(usize, usize), Error> {
         self.storage.state.acquire(|state| {
             self.check(state)?;
-            Ok((state.bindings, state.borrows))
+            Ok((state.bindings, self.storage.borrows.load(Ordering::Acquire)))
         })?
-    }
-
-    pub(crate) fn holding<Permit: SpacePermit>(
-        self,
-        handle: LocalHandle,
-    ) -> Result<RootHolding<Permit>, Error> {
-        if handle.space != self.id() {
-            return Err(Error::Receiver);
-        }
-        self.storage.state.acquire(|state| {
-            self.check(state)?;
-            state.live()?;
-            Permit::unpack(state.holding(handle)?).ok_or(Error::Receiver)
-        })?
-    }
-
-    pub(crate) fn check_holding<Permit: SpacePermit>(
-        self,
-        held: &mut TurnAccess<'_>,
-        handle: LocalHandle,
-        original: RootHolding<Permit>,
-    ) -> Result<(), Error> {
-        let state = self.locked(held)?;
-        state.live()?;
-        if handle.space != self.id() || state.holding(handle)? != Permit::pack(original) {
-            return Err(Error::Receiver);
-        }
-        Ok(())
-    }
-
-    pub(crate) fn complete_transfer(self, held: &mut TurnAccess<'_>, handle: LocalHandle) {
-        *self
-            .locked(held)
-            .expect("preflighted source space")
-            .handle(handle)
-            .expect("preflighted source handle") = HandleState::Vacant;
-    }
-
-    /// Settle a local holding even if the namespace or branch is closed.
-    pub fn release(self, handle: LocalHandle, mode: TurnMode) -> Result<(), Error> {
-        if handle.space != self.id() {
-            return Err(Error::Receiver);
-        }
-        let holding = self.storage.state.acquire(|state| {
-            self.check(state)?;
-            state.holding(handle)
-        })??;
-        let mut work = TurnWorkspace::<3>::new();
-        let mut plan = work.plan();
-        self.plan(&mut plan);
-        holding.plan_release(&mut plan);
-        plan.acquire(mode, |held| self.release_locked(held, handle, holding))?
     }
 
     fn release_locked(
@@ -381,6 +338,104 @@ impl PendSpaceRef {
     }
 }
 
+/// A source comes from the trusted owner of an open space or the exact
+/// currently executing Unit's binding. The latter can use its existing slots
+/// while the space closes. A bare space locator carries neither authority.
+#[derive(Clone, Copy)]
+pub struct SpaceSource<'current> {
+    reference: PendSpaceRef,
+    current: Option<&'current Current>,
+}
+
+impl<'current> SpaceSource<'current> {
+    pub(crate) fn bound(reference: PendSpaceRef, current: &'current Current) -> Self {
+        Self {
+            reference,
+            current: Some(current),
+        }
+    }
+
+    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+        self.reference.plan(plan);
+        if let Some(current) = self.current {
+            current.plan_pend_space(plan);
+        }
+    }
+
+    fn origin(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        if let Some(current) = self.current {
+            current.check_pend_space(held, self.reference)?;
+        }
+        Ok(())
+    }
+
+    fn admission<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut State, Error> {
+        self.origin(held)?;
+        let state = self.reference.locked(held)?;
+        if self.current.is_none() {
+            state.live()?;
+        }
+        Ok(state)
+    }
+
+    pub(crate) fn holding<Permit: SpacePermit>(
+        self,
+        handle: LocalHandle,
+    ) -> Result<RootHolding<Permit>, Error> {
+        if handle.space != self.reference.id() {
+            return Err(Error::Receiver);
+        }
+        let mut work = TurnWorkspace::<2>::new();
+        let mut plan = work.plan();
+        self.plan(&mut plan);
+        plan.acquire(TurnMode::Fast, |held| {
+            Permit::unpack(self.admission(held)?.holding(handle)?).ok_or(Error::Receiver)
+        })?
+    }
+
+    pub(crate) fn check_holding<Permit: SpacePermit>(
+        self,
+        held: &mut TurnAccess<'_>,
+        handle: LocalHandle,
+        original: RootHolding<Permit>,
+    ) -> Result<(), Error> {
+        let state = self.admission(held)?;
+        if handle.space != self.reference.id() || state.holding(handle)? != Permit::pack(original) {
+            return Err(Error::Receiver);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn complete_transfer(self, held: &mut TurnAccess<'_>, handle: LocalHandle) {
+        *self
+            .reference
+            .locked(held)
+            .expect("preflighted source space")
+            .handle(handle)
+            .expect("preflighted source handle") = HandleState::Vacant;
+    }
+
+    /// Settle a local holding even if the namespace or branch is closed.
+    pub fn release(self, handle: LocalHandle, mode: TurnMode) -> Result<(), Error> {
+        let reference = self.reference;
+        if handle.space != reference.id() {
+            return Err(Error::Receiver);
+        }
+        let holding = reference.storage.state.acquire(|state| {
+            reference.check(state)?;
+            state.holding(handle)
+        })??;
+        let mut work = TurnWorkspace::<4>::new();
+        let mut plan = work.plan();
+        self.plan(&mut plan);
+        holding.plan_release(&mut plan);
+        plan.acquire(mode, |held| {
+            self.origin(held)?;
+            reference.release_locked(held, handle, holding)
+        })?
+    }
+}
+
 pub(crate) struct SpaceBinding(PendSpaceRef);
 
 impl SpaceBinding {
@@ -392,19 +447,11 @@ impl SpaceBinding {
     }
 }
 
-#[must_use = "return the original space borrow"]
-pub struct SpaceBorrow(PendSpaceRef);
+struct SpaceBorrow(&'static AtomicUsize);
 
-impl SpaceBorrow {
-    pub fn release(self) -> Result<(), (Self, Error)> {
-        self.0
-            .storage
-            .state
-            .acquire(|state| {
-                self.0.check(state).expect("retained space");
-                state.borrows -= 1;
-            })
-            .map_err(|error| (self, error.into()))
+impl Drop for SpaceBorrow {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -413,6 +460,13 @@ pub struct SpaceOwner(PendSpaceRef);
 impl SpaceOwner {
     pub fn reference(&self) -> PendSpaceRef {
         self.0
+    }
+
+    pub fn source(&self) -> SpaceSource<'_> {
+        SpaceSource {
+            reference: self.0,
+            current: None,
+        }
     }
 
     pub fn reserve(&self) -> Result<LocalReceive, Error> {
@@ -470,6 +524,7 @@ impl SpaceOwner {
             match *state.receive(receive)? {
                 ReceiveState::Delivered(handle) => Ok(Some(handle)),
                 ReceiveState::Reserved(_) => Ok(None),
+                ReceiveState::Cancelled => Err(Error::Revoked),
                 ReceiveState::Vacant => Err(Error::Receiver),
             }
         })?
@@ -487,7 +542,7 @@ impl SpaceOwner {
                 ReceiveState::Reserved(handle) => {
                     *state.handle(handle)? = HandleState::Vacant;
                 }
-                ReceiveState::Delivered(_) => {}
+                ReceiveState::Delivered(_) | ReceiveState::Cancelled => {}
             }
             *state.receive(receive)? = ReceiveState::Vacant;
             Ok(())
@@ -534,14 +589,25 @@ impl SpaceOwner {
             if state.phase != Phase::Shutting {
                 return Err(Error::Protection);
             }
-            let slot = state.closing_at;
-            if slot >= HANDLES {
-                if let Some(receive) = state.receives.get_mut(slot - HANDLES) {
-                    receive.state = ReceiveState::Vacant;
-                    state.closing_at += 1;
-                    return Ok(CloseStep::Pending);
+            let cursor = state.closing_at;
+            if let Some(receive) = state.receives.get(cursor) {
+                if let ReceiveState::Reserved(handle) = receive.state {
+                    *state.handle(handle)? = HandleState::Vacant;
+                    state.receives[cursor].state = ReceiveState::Cancelled;
                 }
-                if state.bindings != 0 || state.borrows != 0 {
+                state.closing_at += 1;
+                return Ok(CloseStep::Pending);
+            }
+            if state.bindings != 0 || reference.storage.borrows.load(Ordering::Acquire) != 0 {
+                return Ok(CloseStep::Pending);
+            }
+            let slot = cursor - RECEIVES;
+            if slot >= HANDLES {
+                if state
+                    .receives
+                    .iter()
+                    .any(|entry| !matches!(entry.state, ReceiveState::Vacant))
+                {
                     return Ok(CloseStep::Pending);
                 }
                 state.phase = Phase::Vacant;
@@ -558,7 +624,6 @@ impl SpaceOwner {
                     holding,
                 ));
             }
-            position.state = HandleState::Vacant;
             state.closing_at += 1;
             Ok(CloseStep::Pending)
         })??;
@@ -573,7 +638,7 @@ impl SpaceOwner {
         holding.plan_release(&mut plan);
         plan.acquire(mode, |held| {
             let state = reference.locked(held)?;
-            if state.closing_at != handle.slot
+            if state.closing_at != RECEIVES + handle.slot
                 || !matches!(*state.handle(handle)?, HandleState::Held(_))
             {
                 return Ok(CloseProgress::Pending);
