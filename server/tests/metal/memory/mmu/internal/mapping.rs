@@ -247,7 +247,7 @@ pub(super) unsafe fn descriptor(table: Table, address: u64) -> u64 {
 /// has its own original spending holding and allocation receiver; the
 /// stable CellSlot is reused only after the previous source is settled.
 #[inline(never)]
-unsafe fn publish_data(
+pub(super) unsafe fn publish_data(
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -395,6 +395,83 @@ pub(super) unsafe fn check(
     store: impl Fn(u64, u64),
     read_only: impl Fn(u64, PhysicalAddress, u64),
 ) {
+    let balance = allowance.balance().unwrap();
+    let (slot, cursor, cell) = unsafe {
+        check_translations(
+            owner,
+            other_context,
+            nest_issuer,
+            allowance,
+            physical,
+            address,
+            roots,
+            links,
+            mapped,
+            &load,
+            &store,
+            &read_only,
+        )
+    };
+    let (left, right) = (links[0].2, links[1].2);
+    unsafe {
+        check_cell_closure(
+            owner,
+            nest_issuer,
+            allowance,
+            physical,
+            mapped,
+            slot,
+            cursor,
+            cell,
+            staging,
+            [left, right],
+            address,
+            &load,
+            &store,
+        )
+    };
+    unsafe { flat_conversion::check(owner, allowance, physical, mapped, address, &load, &store) };
+    unsafe { flat_recoverable::check(owner, allowance, physical, mapped, address, &load, &store) };
+    static IMAGE: image::Image = image::Image::new();
+    unsafe {
+        image::check(
+            &IMAGE,
+            owner,
+            allowance,
+            physical,
+            mapped,
+            slot,
+            address,
+            links[0].2,
+            |_| {},
+        )
+    };
+    assert_eq!(allowance.balance(), Ok(balance));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS pend-revoke native-retirement=1 deregistered=1 source-refunded=1 ancestor-settlement=1\n",
+    );
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1 protect=1 protect-cancel=1 expand=1 expand-cancel=1 cell-close=1\n",
+    );
+}
+
+// Release the mapping scenario frame before exercising the independent
+// maintenance, recovery and retirement paths on the funded guest stack.
+#[inline(never)]
+unsafe fn check_translations(
+    owner: &mut LocalNest<'_, '_>,
+    other_context: Option<nest::ContextId>,
+    nest_issuer: &NestIssuer,
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    address: u64,
+    roots: &[Table],
+    links: &[(Table, usize, Table)],
+    mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+    load: impl Fn(u64) -> u64,
+    store: impl Fn(u64, u64),
+    read_only: impl Fn(u64, PhysicalAddress, u64),
+) -> (&'static CellSlot, AccessCursor, CellId) {
     const PAGE: u64 = 4096;
     const LENGTH: u64 = 2 * PAGE;
     assert_eq!(physical.length(), ByteLength::new(LENGTH));
@@ -1038,46 +1115,7 @@ pub(super) unsafe fn check(
     assert_eq!(returned.physical, physical);
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
-    unsafe {
-        check_cell_closure(
-            owner,
-            nest_issuer,
-            allowance,
-            physical,
-            mapped,
-            slot,
-            cursor,
-            cell,
-            staging,
-            [left, right],
-            address,
-            &load,
-            &store,
-        )
-    };
-    unsafe { flat_conversion::check(owner, allowance, physical, mapped, address, &load, &store) };
-    unsafe { flat_recoverable::check(owner, allowance, physical, mapped, address, &load, &store) };
-    static IMAGE: image::Image = image::Image::new();
-    unsafe {
-        image::check(
-            &IMAGE,
-            owner,
-            allowance,
-            physical,
-            mapped,
-            slot,
-            address,
-            links[0].2,
-            |_| {},
-        )
-    };
-    assert_eq!(allowance.balance(), Ok(balance));
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS pend-revoke native-retirement=1 deregistered=1 source-refunded=1 ancestor-settlement=1\n",
-    );
-    limen_server::metal::platform::boot::treaty::write(
-        "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1 protect=1 protect-cancel=1 expand=1 expand-cancel=1 cell-close=1\n",
-    );
+    (slot, cursor, cell)
 }
 
 /// Reuse the exact refunded physical range with a new Cell generation.

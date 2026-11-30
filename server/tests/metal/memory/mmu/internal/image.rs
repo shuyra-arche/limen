@@ -6,7 +6,7 @@ use super::*;
 mod riscv64;
 
 #[cfg(target_arch = "riscv64")]
-pub(crate) use riscv64::expect_fetch_fault;
+pub(crate) use riscv64::{expect_fetch_fault, expect_store_fault};
 
 macro_rules! witness {
     ($result:literal) => {

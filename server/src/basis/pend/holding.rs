@@ -402,6 +402,16 @@ impl<Permit: Copy> HoldingAccess<Permit> {
 
 #[cfg(any(limen_cooperative, test))]
 impl<Permit: Copy> HoldingAccess<Permit> {
+    #[cfg(limen_cooperative)]
+    pub(crate) fn prepare_use(
+        self,
+        held: &mut TurnAccess<'_>,
+        target: UseTarget,
+    ) -> Result<super::branch::PreparedUse, Error> {
+        self.resolve(held)?;
+        self.0.pend.branch().prepare_use(held, target)
+    }
+
     pub(crate) fn register_use(
         self,
         held: &mut TurnAccess<'_>,

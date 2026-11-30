@@ -12,6 +12,7 @@ pub use internal::{
     ContextId, ContextObservation, ContextPermit, ContextRights, ContextStorage, CpuContextSlot,
     CpuProgress, CpuUse, Error, LocalNest, MappingId, MappingObservation, MappingRetired,
     MappingRetirement, MappingStorage, MemberStorage, Nest, NestId, NestIssuer, NestReserve,
-    Observation, Phase, Placement, Progress, ProjectionId, ProjectionObservation, ProjectionPhase,
-    ProjectionProgress, RevocationProgress, SpanId, SpanObservation, SpanPhase, SpanStorage,
+    Observation, Phase, Placement, Progress, ProjectRequest, ProjectionId, ProjectionObservation,
+    ProjectionPhase, ProjectionProgress, ProjectionStorage, RevocationProgress, SpanId,
+    SpanObservation, SpanPhase, SpanStorage,
 };

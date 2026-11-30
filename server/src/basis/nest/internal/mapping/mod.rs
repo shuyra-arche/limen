@@ -1,7 +1,11 @@
 //! Address ownership and retirement of ordinary LocalRoot Mappings.
 
 mod projection;
+mod secondary;
+pub(super) use secondary::Secondaries;
+pub use secondary::{ProjectRequest, ProjectionStorage};
 
+pub(super) use projection::Editor;
 use projection::{Projection, projection_input};
 pub use projection::{ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress};
 
@@ -32,7 +36,7 @@ impl MappingId {
     }
 
     pub fn projection(self) -> ProjectionId {
-        ProjectionId(self.0)
+        ProjectionId::primary(self)
     }
 }
 
@@ -79,11 +83,17 @@ pub struct MappingObservation {
 
 struct Mapping {
     target: cell::CellRegion,
+    secondary: Option<ProjectionId>,
     id: MappingId,
     placement: Placement,
     range: InternalRange,
     retirement: Option<&'static MappingRetirement>,
-    projection: Projection,
+    primary: Inline,
+}
+
+enum Inline {
+    Live(Projection),
+    Settled(ProjectionObservation),
 }
 
 impl Mapping {
@@ -256,6 +266,10 @@ impl MappingIndex {
             .ok_or(Error::Gone)
     }
 
+    pub(super) fn has_primary(&mut self, id: MappingId) -> Result<bool, Error> {
+        Ok(matches!(self.original(id)?.primary, Inline::Live(_)))
+    }
+
     fn settle(&mut self, id: MappingId) {
         let key = self.key(id);
         self.tree.remove(key.slot());
@@ -395,11 +409,12 @@ impl LocalNest<'_, '_> {
                     position,
                     Mapping {
                         target: input.region(),
+                        secondary: None,
                         id,
                         placement,
                         range,
                         retirement: None,
-                        projection: Projection::installing(
+                        primary: Inline::Live(Projection::installing(
                             input.rights(),
                             accepted,
                             authorization,
@@ -407,7 +422,7 @@ impl LocalNest<'_, '_> {
                                 .prepared
                                 .take()
                                 .expect("original leaf preparation"),
-                        ),
+                        )),
                     },
                 );
                 Ok(id)
@@ -442,7 +457,7 @@ impl LocalNest<'_, '_> {
             let state = held.access(binding.state()).expect("original Nest");
             state.record(binding.id())?;
             let mapping = state.mappings.original(id)?;
-            if mapping.projection.revision != revision {
+            if mapping.primary_observation().revision != revision {
                 return Err(Error::Scope);
             }
             if mapping
@@ -467,7 +482,13 @@ impl LocalNest<'_, '_> {
     pub fn begin_unmap(&mut self, id: MappingId) -> Result<(), Error> {
         self.binding.state().acquire(|state| {
             state.record(self.id())?;
-            state.mappings.original(id)?.projection.phase = ProjectionPhase::Removing;
+            let mapping = state.mappings.original(id)?;
+            if let Inline::Live(projection) = &mut mapping.primary {
+                projection.phase = ProjectionPhase::Removing;
+            }
+            if let Some(peer) = mapping.secondary {
+                state.view(peer)?.projection.phase = ProjectionPhase::Removing;
+            }
             Ok(())
         })?
     }
@@ -498,21 +519,25 @@ impl LocalNest<'_, '_> {
         self.finish_release_span(id)?;
         Ok(Progress::Retired)
     }
+}
 
-    // Release the index and publish its receipt in the same commit that
-    // settles the final projection's accesses and continuous registration.
-    fn settle_mapping(
+impl Editor<'_, '_, '_> {
+    // Release only the original projection. The last native withdrawal owns
+    // the address index and any observation of the original Mapping.
+    fn settle_projection(
         &mut self,
-        id: MappingId,
+        id: ProjectionId,
         mode: TurnMode,
     ) -> Result<ProjectionProgress, Error> {
         let binding = self.binding;
+        let mapping_id = id.mapping();
         let (slot, retirement, authorization) = binding.state().acquire(|state| {
-            let original = state.mappings.original(id)?;
+            let retirement = state.mappings.original(mapping_id)?.retirement;
+            let projection = state.view(id)?.projection;
             Ok::<_, Error>((
-                original.projection.access.slot(),
-                original.retirement,
-                original.projection.authorization,
+                projection.access.slot(),
+                retirement,
+                projection.authorization,
             ))
         })??;
         let mut workspace = TurnWorkspace::<4>::new();
@@ -522,64 +547,88 @@ impl LocalNest<'_, '_> {
         if let Some(receiver) = retirement {
             receiver.plan(&mut plan);
         }
-        if let Some(authorization) = authorization {
-            authorization.plan_branch(&mut plan);
+        if let Some(grant) = authorization {
+            grant.plan_branch(&mut plan);
         }
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
-            let original = state.mappings.original(id)?;
-            if original.projection.phase != ProjectionPhase::Removing {
-                return Err(Error::State);
-            }
-            if original.retirement.map(ptr::from_ref) != retirement.map(ptr::from_ref) {
-                // An observer attached since the snapshot. Retry with its
-                // actual Turn before changing any of the original records.
+            let mapping = state.mappings.original(mapping_id)?;
+            if mapping.retirement.map(ptr::from_ref) != retirement.map(ptr::from_ref) {
                 return Err(Error::Busy);
             }
-            let observed_revision = retirement
-                .map(|receiver| receiver.pending_revision(held, id))
-                .transpose()?;
-            let receipt = {
-                let (state, mut cell_locked) = slot.together(held, binding.state());
-                let original = state
-                    .mappings
-                    .original(id)
-                    .expect("validated original Mapping");
-                let work = self.work.active.as_ref().expect("removed original work");
-                if work.translation.range() != original.range {
-                    return Err(Error::Scope);
-                }
-                original.projection.finish_access(
-                    &mut cell_locked,
-                    id.projection(),
-                    &work.translation,
-                )?;
-                observed_revision.map(|observed_revision| {
-                    let snapshot = original.observation();
-                    MappingRetired {
-                        mapping: id,
-                        placement: snapshot.placement,
-                        range: snapshot.range,
-                        observed_revision,
-                        revision: snapshot.revision,
-                        target_revision: snapshot.target.map(|(revision, _)| revision),
-                        access: snapshot.access,
-                        target_access: snapshot.target_access,
-                    }
-                })
+            let last = match id.secondary {
+                None => mapping.secondary.is_none(),
+                Some(_) => matches!(mapping.primary, Inline::Settled(_)),
             };
-            // Completion is retained in the same Turn as both accepted
-            // uses settle and the original Mapping index entry is removed.
-            if let Some((receiver, receipt)) = retirement.zip(receipt) {
-                receiver.complete(held, receipt);
+            let view = state.view(id)?;
+            let work = self
+                .work
+                .active
+                .as_ref()
+                .filter(|work| work.id == id)
+                .ok_or(Error::State)?;
+            if view.projection.phase != ProjectionPhase::Removing
+                || view.range != work.translation.range()
+            {
+                return Err(Error::State);
             }
-            if let Some(authorization) = authorization {
-                authorization
+            let snapshot = view.projection.observation(view.placement, view.range);
+            // The preflighted retirement position is immutable under these Turns.
+            let observed = if last {
+                retirement
+                    .map(|r| r.pending_revision(held, mapping_id))
+                    .transpose()?
+            } else {
+                None
+            };
+            let (state, mut cell) = slot.together(held, binding.state());
+            let view = state.view(id)?;
+            view.projection
+                .finish_access(&mut cell, id, &work.translation)?;
+            let mapping = state
+                .mappings
+                .original(mapping_id)
+                .expect("retained address");
+            match id.secondary {
+                None => mapping.primary = Inline::Settled(snapshot),
+                Some(_) => {
+                    mapping.secondary = None;
+                    state
+                        .secondaries
+                        .as_mut()
+                        .expect("original directory")
+                        .reclaim(id);
+                    state.clear_context_projection(id);
+                }
+            }
+            let mapping = state
+                .mappings
+                .original(mapping_id)
+                .expect("retained address");
+            let receipt = observed.map(|revision| {
+                let origin = mapping.primary_observation();
+                MappingRetired {
+                    mapping: mapping_id,
+                    placement: origin.placement,
+                    range: origin.range,
+                    observed_revision: revision,
+                    revision: origin.revision,
+                    target_revision: origin.target.map(|(r, _)| r),
+                    access: origin.access,
+                    target_access: origin.target_access,
+                }
+            });
+            if last {
+                state.mappings.settle(mapping_id);
+            }
+            if let Some(grant) = authorization {
+                grant
                     .unregister(held)
                     .expect("original Projection registration");
             }
-            let state = held.access(binding.state()).expect("original Nest");
-            state.mappings.settle(id);
+            if let Some((receiver, receipt)) = retirement.zip(receipt) {
+                receiver.complete(held, receipt);
+            }
             self.work.active = None;
             Ok(ProjectionProgress::Removed)
         })?

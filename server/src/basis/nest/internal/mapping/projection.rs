@@ -1,7 +1,8 @@
 //! The one inline LocalRoot projection and its native access lifecycle.
 
+use super::super::State;
 use super::super::{Binding, ContextId, Error, LocalNest, NestId, Phase};
-use super::{ActiveWork, Mapping, MappingId, MappingIndex, Placement};
+use super::{ActiveWork, Inline, Mapping, MappingId, Placement};
 use crate::{
     basis::{
         cell::{
@@ -23,28 +24,49 @@ use crate::{
 use core::ptr;
 use limen_treaty::model::InternalRange;
 
-/// LocalRoot admits one projection for the entire life of its Mapping.
-/// Map publishes the pair together. No second projection can join or replace
-/// the first: removal holds the address slot until the original effect,
-/// both accesses and its receipt settle. Slot reuse advances the generation.
+/// One independently identified Projection between the exact endpoints.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ProjectionId(pub(super) Key<NestId>);
+pub struct ProjectionId {
+    pub(super) mapping: MappingId,
+    // Both positions belong to the original Mapping's Nest generation.
+    pub(super) secondary: Option<(Key<()>, Key<()>)>,
+}
 
 impl ProjectionId {
+    pub(super) fn primary(mapping: MappingId) -> Self {
+        Self {
+            mapping,
+            secondary: None,
+        }
+    }
+
     pub fn mapping(self) -> MappingId {
-        MappingId(self.0)
+        self.mapping
     }
 
     pub fn context(self) -> ContextId {
-        ContextId::local(self.0.scope())
+        self.secondary.map_or_else(
+            || ContextId::local(self.mapping.nest()),
+            |(context, _)| ContextId::at(self.mapping.nest(), context),
+        )
     }
 
-    pub(in super::super) fn from_target(nest: NestId, target: UseTarget) -> Option<Self> {
-        nest.use_identity::<Self>(target).map(Self)
+    fn accepts_target(nest: NestId, target: UseTarget) -> bool {
+        nest.use_identity::<Self>(target).is_some()
+            || nest
+                .use_identity::<super::secondary::Secondary>(target)
+                .is_some()
     }
 
     pub(super) fn target(self) -> UseTarget {
-        NestId::use_target::<Self>(self.0)
+        match self.secondary {
+            None => NestId::use_target::<Self>(self.mapping.0),
+            Some((_, key)) => NestId::use_target::<super::secondary::Secondary>(Key::new(
+                self.mapping.nest(),
+                key.slot(),
+                key.generation(),
+            )),
+        }
     }
 
     pub fn consumer(self) -> AccessConsumer {
@@ -120,7 +142,7 @@ struct Protection {
     replacement: Option<AcceptedAccess>,
 }
 
-pub(super) struct Projection {
+pub(in super::super) struct Projection {
     rights: Rights,
     pub(super) access: AcceptedAccess,
     pub(super) revision: u64,
@@ -178,39 +200,82 @@ impl Projection {
     }
 }
 
+pub(super) struct View<'a> {
+    pub(super) placement: Placement,
+    pub(super) range: InternalRange,
+    pub(super) projection: &'a mut Projection,
+}
+
 impl Mapping {
-    pub(super) fn observation(&self) -> ProjectionObservation {
-        let projection = &self.projection;
-        ProjectionObservation {
-            placement: self.placement,
-            range: self.range,
-            rights: projection.rights,
-            access: projection.access.id(),
-            revision: projection.revision,
-            target: projection
-                .target
-                .as_ref()
-                .map(|target| (target.revision, target.rights)),
-            target_access: projection
-                .target
-                .as_ref()
-                .and_then(|target| target.replacement.as_ref().map(AcceptedAccess::id)),
-            phase: projection.phase,
+    pub(super) fn primary_observation(&self) -> ProjectionObservation {
+        match &self.primary {
+            Inline::Live(projection) => projection.observation(self.placement, self.range),
+            Inline::Settled(observation) => *observation,
         }
     }
 }
 
-impl MappingIndex {
-    pub(in super::super) fn revoke(
+impl Projection {
+    pub(super) fn observation(
+        &self,
+        placement: Placement,
+        range: InternalRange,
+    ) -> ProjectionObservation {
+        ProjectionObservation {
+            placement,
+            range,
+            rights: self.rights,
+            access: self.access.id(),
+            revision: self.revision,
+            target: self
+                .target
+                .as_ref()
+                .map(|target| (target.revision, target.rights)),
+            target_access: self
+                .target
+                .as_ref()
+                .and_then(|target| target.replacement.as_ref().map(AcceptedAccess::id)),
+            phase: self.phase,
+        }
+    }
+}
+
+impl State {
+    pub(super) fn view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
+        let mapping = self.mappings.original(id.mapping())?;
+        let (placement, range) = (mapping.placement, mapping.range);
+        let projection = match id.secondary {
+            None => match &mut mapping.primary {
+                Inline::Live(projection) => projection,
+                Inline::Settled(_) => return Err(Error::Gone),
+            },
+            Some(_) if mapping.secondary == Some(id) => {
+                &mut self
+                    .secondaries
+                    .as_mut()
+                    .ok_or(Error::Gone)?
+                    .original(id)?
+                    .projection
+            }
+            Some(_) => return Err(Error::Gone),
+        };
+        Ok(View {
+            placement,
+            range,
+            projection,
+        })
+    }
+
+    pub(in super::super) fn revoke_projection(
         &mut self,
         id: ProjectionId,
         authorization: Registration,
     ) -> Result<(), Error> {
-        let mapping = self.original(id.mapping())?;
-        if mapping.projection.authorization != Some(authorization) {
+        let projection = self.view(id)?.projection;
+        if projection.authorization != Some(authorization) {
             return Err(Error::Scope);
         }
-        mapping.projection.phase = ProjectionPhase::Removing;
+        projection.phase = ProjectionPhase::Removing;
         Ok(())
     }
 }
@@ -223,10 +288,10 @@ impl Binding {
         self,
         id: ProjectionId,
         mode: TurnMode,
-        operation: impl FnOnce(&mut Mapping, &mut cell::CellTurn<'_>) -> Result<R, Error>,
+        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let (slot, grant) = self.state().acquire(|state| {
-            let projection = &state.mappings.original(id.mapping())?.projection;
+            let projection = state.view(id)?.projection;
             Ok::<_, Error>((
                 projection.access.slot(),
                 if projection.phase == ProjectionPhase::Removing {
@@ -258,8 +323,11 @@ impl Binding {
                 Err(Error::Shut) => false,
                 Err(error) => return Err(error),
             };
-            let mapping = state.mappings.original(id.mapping())?;
-            if !grant_open
+            let context_open =
+                id.context().is_local() || state.active_context(id.context())?.0 == Phase::Open;
+            let mapping = state.view(id)?;
+            if !context_open
+                || !grant_open
                 || !nest_open
                 || !placement_open
                 || !mapping
@@ -275,22 +343,27 @@ impl Binding {
     }
 }
 
+pub(in super::super) struct Editor<'a, 'control, 'scope> {
+    pub(in super::super) binding: Binding,
+    pub(in super::super) root:
+        &'a mut crate::metal::memory::mmu::internal::LocalRoot<'control, 'scope, CellPage>,
+    pub(in super::super) work: &'a mut super::Work,
+}
+
+impl<'control, 'scope> LocalNest<'control, 'scope> {
+    fn projection_editor(&mut self) -> Editor<'_, 'control, 'scope> {
+        Editor {
+            binding: self.binding,
+            root: &mut self.root,
+            work: &mut self.work,
+        }
+    }
+}
+
 impl LocalNest<'_, '_> {
     /// Settle an unaccepted native preparation. It never wrote a leaf.
     pub fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
-        if let Some(translation) = self.work.prepared.as_mut() {
-            assert!(matches!(
-                translation.phase(),
-                TranslationPhase::Prepared | TranslationPhase::Removing
-            ));
-            // At most four original, never-written leaves. A failed step
-            // retains the exact remaining claims for a later cancellation.
-            while translation.phase() != TranslationPhase::Removed {
-                unsafe { self.root.remove_translation(translation, mode) }.map_err(Error::from)?;
-            }
-            self.work.prepared = None;
-        }
-        Ok(())
+        self.projection_editor().cancel_preparation(mode)
     }
 
     /// Snapshot of the stored revision, accesses and last recorded phase.
@@ -300,7 +373,8 @@ impl LocalNest<'_, '_> {
     pub fn observe_projection(&self, id: ProjectionId) -> Result<ProjectionObservation, Error> {
         self.binding.state().acquire(|state| {
             state.record(self.id())?;
-            Ok(state.mappings.original(id.mapping())?.observation())
+            let view = state.view(id)?;
+            Ok(view.projection.observation(view.placement, view.range))
         })?
     }
 
@@ -309,7 +383,7 @@ impl LocalNest<'_, '_> {
     pub fn unproject(&mut self, id: ProjectionId, revision: u64) -> Result<(), Error> {
         self.binding.state().acquire(|state| {
             state.record(self.id())?;
-            let projection = &mut state.mappings.original(id.mapping())?.projection;
+            let projection = state.view(id)?.projection;
             if projection.revision != revision {
                 return Err(Error::State);
             }
@@ -330,6 +404,109 @@ impl LocalNest<'_, '_> {
         replacement: Option<(&'static AccessPreparation, AccessId)>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
+        self.projection_editor()
+            .begin_protect(id, revision, rights, replacement, mode)
+    }
+
+    /// Accept one discovered use of an exactly closed Cell into the same
+    /// monotonic Mapping retirement as Unmap for the sole projection. An in-flight Protect may
+    /// have two uses, both of which remain owned until native settlement.
+    /// This is a trusted discovery handoff, not ordinary DELETE authority.
+    pub fn accept_closed_access(
+        &mut self,
+        cursor: &mut AccessCursor,
+        consumer: AccessConsumer,
+        access: AccessId,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        if !ProjectionId::accepts_target(self.id(), consumer.0) {
+            return Err(Error::Scope);
+        }
+        let binding = self.binding;
+        let slot = cursor.slot();
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        slot.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let (state, mut cell) = slot.together(held, binding.state());
+            state.record(binding.id())?;
+            if cursor
+                .check_consumer(&mut cell, consumer, access)
+                .map_err(Error::Cell)?
+            {
+                // A live original AccessRecord with no matching Mapping
+                // is an invariant failure, not a Gone completion receipt.
+                let projection = state
+                    .projection_target(binding.id(), consumer.0)
+                    .ok_or(Error::Scope)?;
+                let original = state.view(projection).map_err(|_| Error::State)?;
+                let owns = |original: &AcceptedAccess| {
+                    original.id() == access && ptr::eq(original.slot(), slot)
+                };
+                if !owns(&original.projection.access)
+                    && !original
+                        .projection
+                        .target
+                        .as_ref()
+                        .and_then(|target| target.replacement.as_ref())
+                        .is_some_and(owns)
+                {
+                    return Err(Error::State);
+                }
+                original.projection.phase = ProjectionPhase::Removing;
+            }
+            // The exact owner has accepted retirement or the original
+            // record has gone. Only now may the discovery pass advance.
+            cursor.acknowledge(&mut cell, access);
+            Ok(())
+        })?
+    }
+
+    /// Drive the actual native effect outside Nest/Cell Turns, then settle
+    /// its original Mapping. A Busy acknowledgement retains the work.
+    ///
+    /// # Safety
+    /// All independent users of a removing or protecting mapping have
+    /// stopped and cannot reenter the old revision. Retain the original
+    /// local root, backing RAM and native control scope.
+    pub unsafe fn advance_projection(
+        &mut self,
+        id: ProjectionId,
+        mode: TurnMode,
+    ) -> Result<ProjectionProgress, Error> {
+        unsafe { self.projection_editor().advance_projection(id, mode) }
+    }
+}
+
+impl Editor<'_, '_, '_> {
+    pub(in super::super) fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
+        if let Some(translation) = self.work.prepared.as_mut() {
+            assert!(matches!(
+                translation.phase(),
+                TranslationPhase::Prepared | TranslationPhase::Removing
+            ));
+            // At most four original, never-written leaves. A failed step
+            // retains the exact remaining claims for a later cancellation.
+            while translation.phase() != TranslationPhase::Removed {
+                unsafe { self.root.remove_translation(translation, mode) }.map_err(Error::from)?;
+            }
+            self.work.prepared = None;
+        }
+        Ok(())
+    }
+    pub(in super::super) fn begin_protect(
+        &mut self,
+        id: ProjectionId,
+        revision: u64,
+        rights: Rights,
+        replacement: Option<(&'static AccessPreparation, AccessId)>,
+        mode: TurnMode,
+    ) -> Result<u64, Error> {
+        if id.context() != self.binding.context() {
+            return Err(Error::Scope);
+        }
+
         if self.work.prepared.is_some()
             || self.work.active.is_some()
             || self.root.has_pending_edit()
@@ -342,7 +519,7 @@ impl LocalNest<'_, '_> {
         let binding = self.binding;
         let (slot, authorization) = binding.state().acquire(|state| {
             state.record(binding.id())?;
-            let original = state.mappings.original(id.mapping())?;
+            let original = state.view(id)?;
             Ok::<_, Error>((
                 original.projection.access.slot(),
                 original.projection.authorization,
@@ -379,7 +556,7 @@ impl LocalNest<'_, '_> {
                 if state.record(binding.id())?.phase == Phase::Draining {
                     return Err(Error::Shut);
                 }
-                let original = state.mappings.original(id.mapping())?;
+                let original = state.view(id)?;
                 if !original
                     .projection
                     .access
@@ -390,7 +567,7 @@ impl LocalNest<'_, '_> {
                 }
                 let (placement, range) = (original.placement, original.range);
                 placement.check(state, binding.id(), range)?;
-                let original = state.mappings.original(id.mapping())?;
+                let original = state.view(id)?;
                 if original.projection.phase != ProjectionPhase::Active {
                     return Err(Error::Busy);
                 }
@@ -441,10 +618,7 @@ impl LocalNest<'_, '_> {
                 .transpose()
                 .map_err(Error::Cell)?;
             let state = held.access(binding.state()).expect("original Nest");
-            let original = state
-                .mappings
-                .original(id.mapping())
-                .expect("validated Mapping");
+            let original = state.view(id).expect("validated Mapping");
             original
                 .projection
                 .translation
@@ -460,72 +634,15 @@ impl LocalNest<'_, '_> {
             Ok(next)
         })?
     }
-
-    /// Accept one discovered use of an exactly closed Cell into the same
-    /// monotonic Mapping retirement as Unmap for the sole projection. An in-flight Protect may
-    /// have two uses, both of which remain owned until native settlement.
-    /// This is a trusted discovery handoff, not ordinary DELETE authority.
-    pub fn accept_closed_access(
-        &mut self,
-        cursor: &mut AccessCursor,
-        consumer: AccessConsumer,
-        access: AccessId,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        let projection = ProjectionId::from_target(self.id(), consumer.0).ok_or(Error::Scope)?;
-        let binding = self.binding;
-        let slot = cursor.slot();
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
-        slot.plan(&mut plan);
-        plan.acquire(mode, |held| {
-            let (state, mut cell) = slot.together(held, binding.state());
-            state.record(binding.id())?;
-            if cursor
-                .check_consumer(&mut cell, consumer, access)
-                .map_err(Error::Cell)?
-            {
-                // A live original AccessRecord with no matching Mapping
-                // is an invariant failure, not a Gone completion receipt.
-                let original = state
-                    .mappings
-                    .original(projection.mapping())
-                    .map_err(|_| Error::State)?;
-                let owns = |original: &AcceptedAccess| {
-                    original.id() == access && ptr::eq(original.slot(), slot)
-                };
-                if !owns(&original.projection.access)
-                    && !original
-                        .projection
-                        .target
-                        .as_ref()
-                        .and_then(|target| target.replacement.as_ref())
-                        .is_some_and(owns)
-                {
-                    return Err(Error::State);
-                }
-                original.projection.phase = ProjectionPhase::Removing;
-            }
-            // The exact owner has accepted retirement or the original
-            // record has gone. Only now may the discovery pass advance.
-            cursor.acknowledge(&mut cell, access);
-            Ok(())
-        })?
-    }
-
-    /// Drive the actual native effect outside Nest/Cell Turns, then settle
-    /// its original Mapping. A Busy acknowledgement retains the work.
-    ///
-    /// # Safety
-    /// All independent users of a removing or protecting mapping have
-    /// stopped and cannot reenter the old revision. Retain the original
-    /// local root, backing RAM and native control scope.
-    pub unsafe fn advance_projection(
+    pub(in super::super) unsafe fn advance_projection(
         &mut self,
         id: ProjectionId,
         mode: TurnMode,
     ) -> Result<ProjectionProgress, Error> {
+        if id.context() != self.binding.context() {
+            return Err(Error::Scope);
+        }
+
         if self.root.has_pending_edit() {
             return Err(Error::Busy);
         }
@@ -665,6 +782,6 @@ impl LocalNest<'_, '_> {
         if work.translation.phase() != TranslationPhase::Removed {
             return Ok(ProjectionProgress::Pending);
         }
-        self.settle_mapping(id.mapping(), mode)
+        self.settle_projection(id, mode)
     }
 }
