@@ -7,7 +7,9 @@ pub(super) unsafe fn check(
     span: nest::SpanId,
     address: InternalAddress,
     cell: CellId,
-    load: &impl Fn(u64) -> u64,
+    read_only: &impl Fn(u64, PhysicalAddress, u64),
+    table: Table,
+    cell_base: PhysicalAddress,
     second_word: u64,
 ) {
     const PAGE: u64 = 4096;
@@ -66,7 +68,14 @@ pub(super) unsafe fn check(
         unsafe { owner.advance_projection(replacement.projection(), Fast) },
         Ok(ProjectionProgress::Active)
     );
-    assert_eq!(load(start), second_word);
+    let original_page = cell_base.advance(ByteLength::new(PAGE)).unwrap();
+    read_only(start, original_page, unsafe { descriptor(table, start) });
+    // The fixture owns the installed, naturally aligned RAM mapping and keeps
+    // the accepted Cell alive until after this load and native withdrawal.
+    assert_eq!(
+        unsafe { (start as *const u64).read_volatile() },
+        second_word
+    );
     owner.begin_unmap(replacement).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(replacement.projection(), Fast) },

@@ -810,7 +810,18 @@ pub(super) unsafe fn check(
     );
     assert_eq!(owner.observe_projection(projection), Err(nest::Error::Gone));
 
-    unsafe { mapping_target::check(owner, span, virtual_address, cell, &load, adjacent) };
+    unsafe {
+        mapping_target::check(
+            owner,
+            span,
+            virtual_address,
+            cell,
+            &read_only,
+            left,
+            physical.start(),
+            adjacent,
+        )
+    };
 
     // A second change loses to Unmap after the first target Make.
     // Both the old and possible target effects must be retired by the
