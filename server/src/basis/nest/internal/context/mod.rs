@@ -29,6 +29,10 @@ impl ContextId {
         Self(Identity::Local(nest))
     }
 
+    pub(in crate::basis) fn is_local(self) -> bool {
+        matches!(self.0, Identity::Local(_))
+    }
+
     pub fn nest(self) -> NestId {
         match self.0 {
             Identity::Local(nest) => nest,

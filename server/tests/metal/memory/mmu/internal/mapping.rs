@@ -309,11 +309,44 @@ unsafe fn publish_data(
     (cell, allocation)
 }
 
+#[inline(never)]
+unsafe fn check_denied_audience(
+    owner: &mut LocalNest<'_, '_>,
+    span: nest::SpanId,
+    virtual_address: InternalAddress,
+    cell: CellId,
+    bytes: ByteRange,
+    first: AccessId,
+) -> AccessId {
+    // Both Contexts are open. Only the primary has this installed tree.
+    // A valid physical grant for the other Context cannot reach it.
+    assert_eq!(
+        unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) },
+        Err(nest::Error::Cell(cell::Error::Scope))
+    );
+    assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
+    owner.cancel_preparation(Fast).unwrap();
+    FIRST_ACCESS.cancel(first, Fast).unwrap();
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS cell-audience other-context-denied=1 original-returned=1\n",
+    );
+    DATA_CONSTRUCTION
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            &FIRST_ACCESS,
+            Fast,
+        )
+        .unwrap()
+}
+
 /// The fixture retains the original RAM, compatible Normal identity
 /// mapping and exclusive local native scope until all accesses settle.
 #[inline(never)]
 pub(super) unsafe fn check(
     owner: &mut LocalNest<'_, '_>,
+    other_context: Option<nest::ContextId>,
     nest_issuer: &NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
@@ -377,8 +410,15 @@ pub(super) unsafe fn check(
         ),
         Err(nest::Error::Conflict)
     );
+    let audience = other_context.unwrap_or(owner.context());
     let first = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(audience, Rights::READ_WRITE),
+            &FIRST_ACCESS,
+            Fast,
+        )
         .unwrap();
     let second = DATA_CONSTRUCTION
         .prepare(cell, bytes, Rights::READ, &SECOND_ACCESS, Fast)
@@ -514,6 +554,12 @@ pub(super) unsafe fn check(
         unsafe { owner.supply_paths(span, extent, roots, Fast) },
         Err(nest::Error::Table(TableError::Occupied))
     );
+    let first = match other_context {
+        Some(_) => unsafe {
+            check_denied_audience(owner, span, virtual_address, cell, bytes, first)
+        },
+        None => first,
+    };
     let mapping = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) }.unwrap();
     assert_eq!(FIRST_ACCESS.observe(), Ok(None));
     let first_projection = mapping.projection();
