@@ -221,7 +221,7 @@ fn execution() -> &'static Resident {
 
 fn minor(processor: usize, index: usize) -> ! {
     assert!((1..3).contains(&index));
-    assert_eq!(LOCALS[1].processor.load(Relaxed), processor);
+    assert_eq!(LOCALS[index].processor.load(Relaxed), processor);
     let line = Supervisor::take().expect("original minor reception").timer;
     assert_eq!(line.hart(), processor as u64);
     assert!(matches!(Supervisor::take(), Err(ReceptionError::Busy)));

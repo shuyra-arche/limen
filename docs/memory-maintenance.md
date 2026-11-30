@@ -75,8 +75,10 @@ receipt remains readable after the Holdings and Cells retire, until acknowledged
 
 Zero uses at most nine locks. Copy uses at most seventeen with two disjoint
 depth-four logical grants at independent positions and both physical grant
-positions. Effect recovery uses at most five locks and needs the original
-Flat and Cell positions and receiver. No per-access allocation is required.
+positions. Each byte grant comes from the originating Cell construction's
+direct authorization. Effect recovery uses at most five locks and needs the
+original Flat and Cell positions and receiver. No per-access allocation is
+required.
 
 The RV64 layout comparison uses the compiler's type-size output. Sizes are
 bytes under the repository's pinned target configuration.

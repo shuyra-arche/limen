@@ -278,7 +278,8 @@ single-dispatcher profile and the same qualified Sign and clock.
 Period advance closes the old account using its exact key and retains its
 settlement. Each funded participation has its own schedule and comparator.
 The RV64 and AArch64 guests exercise actual interrupt and settlement
-sequencing. Hardware worst-case time bounds remain independently qualified.
+sequencing. Hardware worst-case time bounds require separate platform
+qualification.
 
 ## Same-level IRQ entry
 
