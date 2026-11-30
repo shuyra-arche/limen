@@ -1,11 +1,24 @@
 //! Native geometry and descriptor rules for owned CPU tables.
 
-use limen_treaty::model::PhysicalAddress;
+use limen_treaty::model::{ByteLength, PhysicalAddress};
 #[cfg(limen_cooperative)]
 use limen_treaty::model::{InternalAddress, InternalRange};
 
 use super::{aarch64, riscv64, x86_64};
-use crate::metal::memory::mmu::treaty::{LeafAccess, Memory, Privilege};
+use crate::metal::memory::mmu::treaty::{
+    LeafAccess, Memory, Privilege,
+    descriptor::{PAGE_BYTES, TABLE_ENTRIES},
+};
+
+pub(crate) struct TablePageLayout {
+    pub(crate) bytes: ByteLength,
+    pub(crate) alignment: usize,
+    pub(crate) entries: usize,
+}
+
+#[cfg(limen_cooperative)]
+pub(in crate::metal::memory::mmu) const CLAIM_WORDS: usize =
+    TABLE_ENTRIES.div_ceil(u64::BITS as usize);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TableFormat {
@@ -15,6 +28,16 @@ pub enum TableFormat {
 }
 
 impl TableFormat {
+    /// Geometry of a native CPU table at the given level. The existing
+    /// internal profiles use the same base table shape at each valid level.
+    pub(crate) fn table_page(self, level: usize) -> Option<TablePageLayout> {
+        (level < self.levels()).then_some(TablePageLayout {
+            bytes: ByteLength::new(PAGE_BYTES),
+            alignment: PAGE_BYTES as usize,
+            entries: TABLE_ENTRIES,
+        })
+    }
+
     pub(crate) const fn levels(self) -> usize {
         match self {
             Self::Riscv64(format) => format.levels(),

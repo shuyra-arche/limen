@@ -4,7 +4,7 @@ use limen_treaty::model::InternalRange;
 
 use crate::{
     basis::{
-        nest::table::LocalRoot,
+        cell::table::LocalRoot,
         pend::{
             BranchRevoker, DeliveryMode, DirectSlot, Discovery, HOLDING_TURNS, HoldingAccess, Sweep,
         },

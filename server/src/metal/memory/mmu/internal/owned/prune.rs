@@ -2,12 +2,17 @@
 
 use limen_treaty::model::InternalAddress;
 
-use super::super::{Exposure, TABLE_ENTRIES, TablePage, branch::Branch, retirement::TableProgress};
 use super::{
     LocalRoot, TableError, TableId,
     path::{Path, Position},
 };
-use crate::{basis::cell::CellTurn, metal::sync::treaty::TurnMode};
+use crate::metal::memory::mmu::{
+    table::{Exposure, TablePage, branch::Branch, retirement::TableProgress},
+    treaty::descriptor::TABLE_ENTRIES,
+};
+use crate::metal::sync::treaty::TurnMode;
+
+use crate::metal::memory::mmu::treaty::TableMaterial;
 
 #[derive(Clone, Copy)]
 enum Phase {
@@ -18,15 +23,17 @@ enum Phase {
 
 /// The exact original branch remains discoverable from its live parent
 /// until the already prepaid source Return is fully acknowledged.
-#[derive(Clone, Copy)]
-pub(super) struct Pruning {
-    parent: Position,
+pub(super) struct Pruning<M: TableMaterial> {
+    parent: Position<M>,
     exposure: Exposure,
-    branch: Branch,
+    branch: Branch<M>,
     phase: Phase,
 }
 
-fn empty(page: &TablePage, held: &mut CellTurn<'_>) -> Result<bool, TableError> {
+fn empty<M: TableMaterial>(
+    page: &TablePage<M>,
+    held: &mut M::Turn<'_>,
+) -> Result<bool, TableError<M::Error>> {
     if page.children != 0 || page.claims.iter().any(|&bits| bits != 0) {
         return Ok(false);
     }
@@ -39,7 +46,7 @@ fn empty(page: &TablePage, held: &mut CellTurn<'_>) -> Result<bool, TableError> 
     Ok(true)
 }
 
-impl LocalRoot<'_, '_> {
+impl<M: TableMaterial> LocalRoot<'_, '_, M> {
     pub(crate) fn has_pending_prune(&self) -> bool {
         self.pruning.is_some()
     }
@@ -59,7 +66,7 @@ impl LocalRoot<'_, '_> {
         &mut self,
         address: InternalAddress,
         mode: TurnMode,
-    ) -> Result<Option<TableId>, TableError> {
+    ) -> Result<Option<TableId>, TableError<M::Error>> {
         let (path, previous) = self.walk(address, mode)?;
         let child = match path {
             Path::Missing { parent, .. } => parent,
@@ -83,7 +90,7 @@ impl LocalRoot<'_, '_> {
             Ok(branch)
         })??;
         table.with_branch(parent.id, branch, mode, |held, parent_slot, child_slot| {
-            let (state, mut locked) = parent_slot.together(held, &table.state);
+            let (state, mut locked) = M::together(parent_slot, held, &table.state);
             let (slot, original) = state.branch(index).ok_or(TableError::State)?;
             if original.id != child.id
                 || original.detached
@@ -98,24 +105,26 @@ impl LocalRoot<'_, '_> {
             let exposure = page.exposure;
             let word = page.live_entry(&mut locked, index)?;
             let observed = unsafe { word.read() };
+            drop(locked);
 
-            let (state, mut locked) = child_slot.together(held, &child.store.state);
+            let (state, mut locked) = M::together(child_slot, held, &child.store.state);
             if state.first_branch().is_some() {
                 return Ok(None);
             }
             let page = child.page(&mut state.node)?;
             if !table
                 .format
-                .matches_branch(page.cell.physical().start(), observed)
+                .matches_branch(page.physical().start(), observed)
             {
                 return Err(TableError::State);
             }
             if !empty(page, &mut locked)? {
                 return Ok(None);
             }
+            drop(locked);
 
             // Retain the exact detached position before the first native
-            // effect. The child's hardware Cell access remains accepted.
+            // effect. The child's original hardware-visible material remains retained.
             let branch = Branch {
                 detached: true,
                 ..branch
@@ -126,7 +135,7 @@ impl LocalRoot<'_, '_> {
                 branch,
                 phase: Phase::Breaking,
             });
-            let (state, _) = parent_slot.together(held, &table.state);
+            let (state, _) = M::together(parent_slot, held, &table.state);
             state.set_branch(slot, Some(branch));
             unsafe { word.write(0) };
             Ok(Some(child.id))
@@ -139,7 +148,10 @@ impl LocalRoot<'_, '_> {
     ///
     /// # Safety
     /// Keep the exclusive local context and actual table storage live.
-    pub unsafe fn advance_prune(&mut self, mode: TurnMode) -> Result<TableProgress, TableError> {
+    pub unsafe fn advance_prune(
+        &mut self,
+        mode: TurnMode,
+    ) -> Result<TableProgress, TableError<M::Error>> {
         let Some(pruning) = self.pruning else {
             return Ok(TableProgress::Complete);
         };
@@ -160,7 +172,8 @@ impl LocalRoot<'_, '_> {
                     branch,
                     mode,
                     |held, parent_slot, child_slot| {
-                        let (state, mut locked) = parent_slot.together(held, &parent.store.state);
+                        let (state, mut locked) =
+                            M::together(parent_slot, held, &parent.store.state);
                         let original = state.branch(branch.index).ok_or(TableError::State)?.1;
                         if original.id != branch.id
                             || !original.detached
@@ -176,7 +189,9 @@ impl LocalRoot<'_, '_> {
                         if unsafe { word.read() } != 0 {
                             return Err(TableError::State);
                         }
-                        let (state, mut locked) = child_slot.together(held, &branch.child.state);
+                        drop(locked);
+                        let (state, mut locked) =
+                            M::together(child_slot, held, &branch.child.state);
                         if state.first_branch().is_some() {
                             return Err(TableError::State);
                         }
@@ -191,7 +206,7 @@ impl LocalRoot<'_, '_> {
                         }
                         // The original non-leaf path is gone and native
                         // completion excludes old traversal of this page.
-                        unsafe { page.cell.thaw(&mut locked, &page.access) }?;
+                        unsafe { page.material.thaw(&mut locked) }.map_err(TableError::Material)?;
                         page.exposure = Exposure::Retiring(self.id);
                         Ok(())
                     },
@@ -211,5 +226,12 @@ impl LocalRoot<'_, '_> {
             }
         }
         Ok(TableProgress::Pending)
+    }
+}
+
+impl<M: TableMaterial> Copy for Pruning<M> {}
+impl<M: TableMaterial> Clone for Pruning<M> {
+    fn clone(&self) -> Self {
+        *self
     }
 }

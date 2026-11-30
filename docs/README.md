@@ -27,8 +27,8 @@ the Cell transition. Cell retains the physical round, current control identity,
 drain and access registration. A completed Mapping settles its original Cell
 access and any persistent Pend registration in the retirement commit.
 
-The owned CPU translation tree is in `basis/nest/table`. Metal MMU interprets
-its descriptor layout, native reads and writes, installation and visibility
+The owned translation tree is in `metal/memory/mmu/table`. Internal MMU owns
+CPU geometry, native descriptor access, installation and visibility
 effects. An inherited branch keeps its original owner. Device directories,
 queues and the existing IOMMU binding contracts live in Metal. Only a real
 translated context has an owned page tree.

@@ -6,8 +6,9 @@ use core::{
 };
 
 use limen_server::{
-    basis::nest::table::{TableError, TableProgress},
+    basis::cell::table::TableError,
     entry::boot::{Boot, Retirement},
+    metal::memory::mmu::table::TableProgress,
     metal::{
         memory::mmu::{
             internal::x86_64::{context::Controls, installation::admit_root},
@@ -81,7 +82,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     .unwrap();
     tree.link([0, 0, slot]);
     let charged = tree.allowance.balance().unwrap();
-    let physical = root.store.cell(root.id).unwrap().1.start();
+    let physical = root.store.material(root.id).unwrap().1.start();
 
     // Wrong source and empty original slot cannot publish a shared
     // relation or freeze the private root.
@@ -131,7 +132,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
 
     // Retain the actual live leaf slot, not a second private byte borrow.
     use limen_server::{
-        basis::nest::table::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
+        metal::memory::mmu::internal::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
     };
     let address = InternalAddress::new(alias + PAGE);
     let target = PhysicalAddress::new(witness);
@@ -153,7 +154,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             LeafAccess::ReadOnly,
             Fast
         ),
-        Err(limen_server::basis::nest::table::TableError::Occupied)
+        Err(limen_server::basis::cell::table::TableError::Occupied)
     ));
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
     unsafe { active.install_translation(&mut edit, Fast) }.unwrap();

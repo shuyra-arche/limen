@@ -86,3 +86,25 @@ bytes under the repository's pinned target configuration.
 | CellSlot | 592 | 432 |
 | AccessStore | 176 | 168 |
 | AccessRecord | 96 | 96 |
+
+## Owned translation tables
+
+The Metal MMU table owns stable node generations, child custody, private
+preparation and original retirement. Internal MMU owns local root install
+and restore, descriptor accesses, translations and hardware synchronization.
+Nest owns authorized spans and Mappings and retains the original MMU use.
+
+The dedicated Cell adapter checks the original issuer, allocation layout,
+Cell slot and TableStore generation under one Turn. It publishes the
+private page and its original HeldPend together. Accept consumes that
+HeldPend and leaves the original Cell and its unique accepted access in the
+node. The MMU material contract permits initialization only through the
+original private access. Hardware-visible access retains its original
+physical mapping until traversal and software custody have ended.
+
+Private abort or post-order retirement returns the exact allocation through
+the allocator's original receiver. An inherited hardware branch remains
+borrowed through the original installation. The supplied storage retains
+detached nodes through actual synchronization, refund and acknowledgment.
+Existing CPU profiles supply their own 4 KiB table geometry and bounded leaf
+workspaces. External controller mechanisms retain their existing contracts.

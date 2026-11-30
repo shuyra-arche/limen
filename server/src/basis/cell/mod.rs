@@ -17,6 +17,8 @@ use crate::metal::{
 
 use super::pend::{self, LeafAuthorization, initial::Handle};
 
+pub mod table;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CellId {
     slot: usize,

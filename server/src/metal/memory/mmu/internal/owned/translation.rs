@@ -4,16 +4,17 @@ use limen_treaty::model::{
     ByteLength, InternalAddress, InternalRange, PhysicalAddress, PhysicalRange,
 };
 
-use super::super::{PAGE_BYTES, TABLE_ENTRIES};
 use super::{
     LocalRoot, TableError, TableId, TablePage,
     path::{Path, Position},
 };
-use crate::basis::cell::CellSlot;
+use crate::metal::memory::mmu::treaty::descriptor::{PAGE_BYTES, TABLE_ENTRIES};
 use crate::metal::{
     memory::mmu::treaty::{LeafAccess, Memory},
     sync::treaty::{TurnMode, TurnWorkspace},
 };
+
+use crate::metal::memory::mmu::treaty::TableMaterial;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TranslationPhase {
@@ -26,7 +27,7 @@ pub enum TranslationPhase {
 }
 
 // Four contiguous base pages can require at most two leaf tables, hence
-// four distinct TableStore/Cell Turns. This is a fixed first profile.
+// four distinct table and material locks in this CPU profile.
 pub(super) const LEAVES: usize = 4;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -41,9 +42,9 @@ pub(crate) struct Protection {
     phase: ProtectionPhase,
 }
 
-struct Leaf {
-    position: Position,
-    slot: &'static CellSlot,
+struct Leaf<M: TableMaterial> {
+    position: Position<M>,
+    slot: &'static M::Slot,
     index: usize,
     descriptor: u64,
     phase: TranslationPhase,
@@ -52,17 +53,17 @@ struct Leaf {
 /// One original bounded native effect. All leaf claims are reserved before
 /// acceptance. Their separate phases retain exact partial native effects.
 #[must_use]
-pub struct LocalTranslation {
+pub struct LocalTranslation<M: TableMaterial> {
     root: TableId,
     range: InternalRange,
     physical: PhysicalRange,
     access: LeafAccess,
-    leaves: [Option<Leaf>; LEAVES],
+    leaves: [Option<Leaf<M>>; LEAVES],
     phase: TranslationPhase,
     protection: Option<Protection>,
 }
 
-impl LocalTranslation {
+impl<M: TableMaterial> LocalTranslation<M> {
     pub fn phase(&self) -> TranslationPhase {
         self.phase
     }
@@ -81,7 +82,10 @@ impl LocalTranslation {
 
     /// Compute the complete target descriptor set before any joint
     /// admission writes. Existing claims already provide all edit capacity.
-    pub(crate) fn prepare_protection(&self, target: LeafAccess) -> Result<Protection, TableError> {
+    pub(crate) fn prepare_protection(
+        &self,
+        target: LeafAccess,
+    ) -> Result<Protection, TableError<M::Error>> {
         if self.phase != TranslationPhase::Active || self.protection.is_some() {
             return Err(TableError::State);
         }
@@ -134,11 +138,11 @@ impl LocalTranslation {
     }
 }
 
-pub(super) fn claim(page: &TablePage, index: usize) -> bool {
+pub(super) fn claim<M: TableMaterial>(page: &TablePage<M>, index: usize) -> bool {
     page.claims[index / 64] & (1 << (index % 64)) != 0
 }
 
-fn set_claim(page: &mut TablePage, index: usize, value: bool) {
+fn set_claim<M: TableMaterial>(page: &mut TablePage<M>, index: usize, value: bool) {
     let bit = 1 << (index % 64);
     if value {
         page.claims[index / 64] |= bit;
@@ -147,7 +151,7 @@ fn set_claim(page: &mut TablePage, index: usize, value: bool) {
     }
 }
 
-impl LocalRoot<'_, '_> {
+impl<M: TableMaterial> LocalRoot<'_, '_, M> {
     /// Prepare the complete contiguous base-page range. The original
     /// caller supplies all actual intermediate table paths before this
     /// operation. No descriptor or claim is changed if any check fails.
@@ -158,7 +162,7 @@ impl LocalRoot<'_, '_> {
         length: ByteLength,
         access: LeafAccess,
         mode: TurnMode,
-    ) -> Result<LocalTranslation, TableError> {
+    ) -> Result<LocalTranslation<M>, TableError<M::Error>> {
         if !address.get().is_multiple_of(PAGE_BYTES)
             || !physical.get().is_multiple_of(PAGE_BYTES)
             || length.get() == 0
@@ -201,7 +205,7 @@ impl LocalRoot<'_, '_> {
                 .ok_or(TableError::Layout)?;
             *target = Some(Leaf {
                 position,
-                slot: position.store.cell_slot(position.id)?,
+                slot: position.store.material_slot(position.id)?,
                 index,
                 descriptor,
                 phase: TranslationPhase::Prepared,
@@ -213,13 +217,13 @@ impl LocalRoot<'_, '_> {
         for leaf in leaves.iter().flatten() {
             plan.insert(&leaf.position.store.state)
                 .expect("at most two original leaf tables");
-            leaf.slot.plan(&mut plan);
+            M::plan(leaf.slot, &mut plan);
         }
         plan.acquire(mode, |held| {
             // Recheck every actual claim under the same complete protection.
             for leaf in leaves.iter().flatten() {
                 let position = leaf.position;
-                let (state, mut cell) = leaf.slot.together(held, &position.store.state);
+                let (state, mut cell) = M::together(leaf.slot, held, &position.store.state);
                 position.store.check(state, position.id)?;
                 let page = position.page(&mut state.node)?;
                 let word = page.live_entry(&mut cell, leaf.index)?;
@@ -231,11 +235,11 @@ impl LocalRoot<'_, '_> {
             // follows. The same original protection covers the entire range.
             for leaf in leaves.iter().flatten() {
                 let position = leaf.position;
-                let (state, _) = leaf.slot.together(held, &position.store.state);
+                let (state, _) = M::together(leaf.slot, held, &position.store.state);
                 let page = position.page(&mut state.node).expect("preflighted table");
                 set_claim(page, leaf.index, true);
             }
-            Ok::<(), TableError>(())
+            Ok::<(), TableError<M::Error>>(())
         })??;
         self.translations = count;
         Ok(LocalTranslation {
@@ -249,7 +253,10 @@ impl LocalRoot<'_, '_> {
         })
     }
 
-    fn check_translation(&self, translation: &LocalTranslation) -> Result<(), TableError> {
+    fn check_translation(
+        &self,
+        translation: &LocalTranslation<M>,
+    ) -> Result<(), TableError<M::Error>> {
         if self.has_pending_edit() {
             return Err(TableError::State);
         }
@@ -268,9 +275,9 @@ impl LocalRoot<'_, '_> {
     /// until removal completes; no leaf is needed for execution continuity.
     pub unsafe fn install_translation(
         &mut self,
-        translation: &mut LocalTranslation,
+        translation: &mut LocalTranslation<M>,
         mode: TurnMode,
-    ) -> Result<(), TableError> {
+    ) -> Result<(), TableError<M::Error>> {
         self.check_translation(translation)?;
         match translation.phase {
             TranslationPhase::Prepared | TranslationPhase::Installing => {}
@@ -286,9 +293,9 @@ impl LocalRoot<'_, '_> {
 
     unsafe fn install_step(
         &mut self,
-        translation: &mut LocalTranslation,
+        translation: &mut LocalTranslation<M>,
         mode: TurnMode,
-    ) -> Result<bool, TableError> {
+    ) -> Result<bool, TableError<M::Error>> {
         let offset = translation
             .leaves
             .iter()
@@ -349,9 +356,9 @@ impl LocalRoot<'_, '_> {
     /// native scope and all table storage until completion or removal.
     pub unsafe fn advance_protection(
         &mut self,
-        translation: &mut LocalTranslation,
+        translation: &mut LocalTranslation<M>,
         mode: TurnMode,
-    ) -> Result<(), TableError> {
+    ) -> Result<(), TableError<M::Error>> {
         self.check_translation(translation)?;
         if translation.phase == TranslationPhase::Active && translation.protection.is_none() {
             return Ok(());
@@ -403,10 +410,10 @@ impl LocalRoot<'_, '_> {
     // descriptor. Only retirement subsequently releases the original claim.
     unsafe fn break_leaf(
         &mut self,
-        leaf: &mut Leaf,
+        leaf: &mut Leaf<M>,
         address: InternalAddress,
         mode: TurnMode,
-    ) -> Result<(), TableError> {
+    ) -> Result<(), TableError<M::Error>> {
         let position = leaf.position;
         if matches!(
             leaf.phase,
@@ -455,9 +462,9 @@ impl LocalRoot<'_, '_> {
     /// the backing material and table storage until Removed.
     pub unsafe fn remove_translation(
         &mut self,
-        translation: &mut LocalTranslation,
+        translation: &mut LocalTranslation<M>,
         mode: TurnMode,
-    ) -> Result<(), TableError> {
+    ) -> Result<(), TableError<M::Error>> {
         if translation.root != self.id {
             return Err(TableError::Scope);
         }

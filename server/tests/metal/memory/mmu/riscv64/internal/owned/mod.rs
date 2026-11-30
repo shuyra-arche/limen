@@ -3,6 +3,7 @@
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::cross::execution::{CageSource, Error as ExecutionError};
+use limen_server::metal::memory::mmu::table::TableId;
 
 use limen_server::cross::delivery::{
     Error as DeliveryError, derive_reserve_to_cage, reserve_nest_span, transfer_reserve_to_cage,
@@ -11,7 +12,9 @@ use limen_server::{
     basis::{
         cage::{self, CageStorage, Cancel, CloseProgress},
         cell::CellSlot,
-        nest::table::{LocalRoot, TableBranch, TableError, TableId, TableStore},
+        cell::table::{
+            LocalRoot, TableBranch, TableError, TableStore, publish as publish_table_cell,
+        },
         nest::{
             self, LocalNest, MappingStorage, Nest, NestIssuer, NestReserve, Progress, SpanStorage,
         },
@@ -194,8 +197,7 @@ impl Tree<'_> {
         };
         let store =
             table.write(TableStore::for_level(TableFormat::Riscv64(FORMAT), level, links).unwrap());
-        let id = store
-            .publish_cell(&CELLS[slot], self.handle, material, Fast)
+        let id = publish_table_cell(store, &CELLS[slot], self.handle, material, Fast)
             .ok()
             .unwrap();
         store.prepare(id, Fast).unwrap();
@@ -274,7 +276,7 @@ impl Tree<'_> {
 fn check_leaf(active: &mut LocalRoot<'_, '_>, witness: u64, read_only: u64, writable: u64) {
     // Retain the actual live leaf slot, not a second private byte borrow.
     use limen_server::{
-        basis::nest::table::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
+        metal::memory::mmu::internal::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
     };
     let address = InternalAddress::new(ALIAS + PAGE);
     let target = PhysicalAddress::new(witness);
@@ -296,7 +298,7 @@ fn check_leaf(active: &mut LocalRoot<'_, '_>, witness: u64, read_only: u64, writ
             LeafAccess::ReadOnly,
             Fast
         ),
-        Err(limen_server::basis::nest::table::TableError::Occupied)
+        Err(limen_server::basis::cell::table::TableError::Occupied)
     ));
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
     unsafe { active.install_translation(&mut edit, Fast) }.unwrap();
@@ -466,7 +468,7 @@ pub fn check(boot: &mut Boot<'_>) {
     tree.map(ALIAS, PhysicalAddress::new(witness), LeafAccess::ReadOnly);
     tree.link();
     let root = tree.find(2, text).unwrap();
-    let physical = root.store.cell(root.id).unwrap().1.start();
+    let physical = root.store.material(root.id).unwrap().1.start();
     let charged = allowance.balance().unwrap();
     assert_eq!(charged.occupied().get(), tree.count as u64 * PAGE);
 

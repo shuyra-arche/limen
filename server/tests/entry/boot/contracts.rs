@@ -128,3 +128,28 @@ pub fn reconstruct_dispatchers(
 ) -> limen_server::metal::processor::treaty::DispatchSet<limen_server::basis::room::Occupancy> {
     limen_server::metal::processor::treaty::DispatchSet { ..original }
 }
+
+#[cfg(contract = "local-qualification")]
+pub fn expose_local_qualification(
+    _: limen_server::metal::processor::treaty::LocalExecution<
+        '_,
+        limen_server::basis::room::Occupancy,
+    >,
+) {
+}
+
+#[cfg(contract = "table-material-publication")]
+pub fn publish_unaccepted(
+    table: &limen_server::basis::cell::table::TableStore,
+    held: &mut limen_server::metal::sync::treaty::TurnAccess<'_>,
+    id: limen_server::metal::memory::mmu::table::TableId,
+    material: limen_server::basis::cell::table::PreparedPage,
+) {
+    table.publish_preparation(held, id, material);
+}
+
+#[cfg(contract = "table-native-descriptor")]
+pub fn raw_descriptor(
+    _: limen_server::metal::memory::mmu::treaty::descriptor::LiveEntry,
+) {
+}

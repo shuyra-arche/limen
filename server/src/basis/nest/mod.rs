@@ -1,8 +1,7 @@
-//! Address-space owners and their resident translation trees.
+//! Address-space owners and their actual translation relations.
 
 #[cfg(limen_cooperative)]
 mod internal;
-pub mod table;
 
 #[cfg(limen_cooperative)]
 pub(crate) use internal::check_span_alignment;

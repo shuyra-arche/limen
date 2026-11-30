@@ -2,22 +2,26 @@
 
 use limen_treaty::model::InternalAddress;
 
-use super::super::{Exposure, Node};
 use super::{LocalRoot, TableError, TableId, TablePage, TableStore, translation::claim};
+use crate::metal::memory::mmu::table::{Exposure, Node};
 use crate::metal::{
     memory::mmu::treaty::descriptor::{LEVEL_BITS, PAGE_SHIFT},
     sync::treaty::TurnMode,
 };
 
-#[derive(Clone, Copy)]
-pub(super) struct Position {
-    pub(super) store: &'static TableStore,
+use crate::metal::memory::mmu::treaty::TableMaterial;
+
+pub(super) struct Position<M: TableMaterial> {
+    pub(super) store: &'static TableStore<M>,
     pub(super) id: TableId,
     pub(super) parent: Option<(TableId, usize)>,
 }
 
-impl Position {
-    pub(super) fn page(self, node: &mut Node) -> Result<&mut TablePage, TableError> {
+impl<M: TableMaterial> Position<M> {
+    pub(super) fn page(
+        self,
+        node: &mut Node<M>,
+    ) -> Result<&mut TablePage<M>, TableError<M::Error>> {
         let Node::Admitted(page) = node else {
             return Err(TableError::State);
         };
@@ -32,12 +36,12 @@ impl Position {
     }
 }
 
-pub(super) enum Path {
-    Missing { parent: Position, index: usize },
-    Leaf(Position),
+pub(super) enum Path<M: TableMaterial> {
+    Missing { parent: Position<M>, index: usize },
+    Leaf(Position<M>),
 }
 
-impl LocalRoot<'_, '_> {
+impl<M: TableMaterial> LocalRoot<'_, '_, M> {
     /// Inspect the exact owned branch and descriptor at every level. An
     /// invalid descriptor is a usable hole only when no original child
     /// occupies that entry. A nonzero descriptor without an owned branch
@@ -46,7 +50,7 @@ impl LocalRoot<'_, '_> {
         &self,
         address: InternalAddress,
         mode: TurnMode,
-    ) -> Result<Path, TableError> {
+    ) -> Result<Path<M>, TableError<M::Error>> {
         self.walk(address, mode).map(|(path, _)| path)
     }
 
@@ -56,7 +60,7 @@ impl LocalRoot<'_, '_> {
         &self,
         address: InternalAddress,
         mode: TurnMode,
-    ) -> Result<(Path, Option<Position>), TableError> {
+    ) -> Result<(Path<M>, Option<Position<M>>), TableError<M::Error>> {
         if self.installed().is_none() || self.has_pending_edit() {
             return Err(TableError::State);
         }
@@ -77,7 +81,7 @@ impl LocalRoot<'_, '_> {
             }
             let branch = table.state.acquire(|state| {
                 table.check(state, position.id)?;
-                Ok::<_, TableError>(state.branch(index).map(|(_, branch)| branch))
+                Ok::<_, TableError<M::Error>>(state.branch(index).map(|(_, branch)| branch))
             })??;
             let Some(branch) = branch else {
                 return table.with_node(position.id, mode, |node, held| {
@@ -101,7 +105,7 @@ impl LocalRoot<'_, '_> {
             {
                 return Err(TableError::Scope);
             }
-            let physical = branch.child.cell(branch.id)?.1.start();
+            let physical = branch.child.material(branch.id)?.1.start();
             table.with_node(position.id, mode, |node, held| {
                 let page = position.page(node)?;
                 let word = page.live_entry(held, index)?;
@@ -129,7 +133,7 @@ impl LocalRoot<'_, '_> {
         first: InternalAddress,
         last: InternalAddress,
         mode: TurnMode,
-    ) -> Result<bool, TableError> {
+    ) -> Result<bool, TableError<M::Error>> {
         if self.vacant_interval(first, last, mode)? {
             return Ok(true);
         }
@@ -152,7 +156,7 @@ impl LocalRoot<'_, '_> {
         first: InternalAddress,
         last: InternalAddress,
         mode: TurnMode,
-    ) -> Result<bool, TableError> {
+    ) -> Result<bool, TableError<M::Error>> {
         match self.path(first, mode) {
             Ok(Path::Missing { parent, .. }) => {
                 let shift = PAGE_SHIFT + LEVEL_BITS * parent.store.level as u32;
@@ -188,5 +192,12 @@ impl LocalRoot<'_, '_> {
             Err(TableError::Layout | TableError::Scope) => Ok(false),
             Err(error) => Err(error),
         }
+    }
+}
+
+impl<M: TableMaterial> Copy for Position<M> {}
+impl<M: TableMaterial> Clone for Position<M> {
+    fn clone(&self) -> Self {
+        *self
     }
 }

@@ -742,7 +742,7 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
     use crate::{
         basis::{
             cell::CellSlot,
-            nest::table::{TableError, TableStore},
+            cell::table::{MaterialError, TableError, TableStore, publish as publish_table_cell},
         },
         metal::{
             memory::{
@@ -837,13 +837,12 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
     let tables = Box::leak(Box::new(TableStore::new(TableFormat::Riscv64(
         Format::Sv39,
     ))));
-    let (storage, error) = tables
-        .publish_cell(cell, spending, storage, Fast)
+    let (storage, error) = publish_table_cell(tables, cell, spending, storage, Fast)
         .err()
         .unwrap();
     assert_eq!(
         error,
-        TableError::Pend(PendError::Source(Error::PermitLimit))
+        TableError::Material(MaterialError::Pend(PendError::Source(Error::PermitLimit)))
     );
     assert_eq!(storage.id(), id);
     assert_eq!(tables.locate(id), Ok(None));
@@ -1822,7 +1821,7 @@ fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocati
     use crate::{
         basis::{
             cell::CellSlot,
-            nest::table::{TableError, TableStore},
+            cell::table::{MaterialError, TableError, TableStore, publish as publish_table_cell},
         },
         metal::memory::{
             allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose::PageTable},
@@ -1884,11 +1883,13 @@ fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocati
     let tables = Box::leak(Box::new(TableStore::new(TableFormat::Riscv64(
         Format::Sv39,
     ))));
-    let (storage, error) = tables
-        .publish_cell(cell, spending, storage, Fast)
+    let (storage, error) = publish_table_cell(tables, cell, spending, storage, Fast)
         .err()
         .unwrap();
-    assert_eq!(error, TableError::Pend(PendError::Source(Error::Shut)));
+    assert_eq!(
+        error,
+        TableError::Material(MaterialError::Pend(PendError::Source(Error::Shut)))
+    );
     assert_eq!(storage.id(), id);
     let (material, _) = storage.into_parts();
     let receipt = begin_return(unsafe { material.retire() });

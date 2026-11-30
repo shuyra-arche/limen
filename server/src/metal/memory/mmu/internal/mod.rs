@@ -6,6 +6,12 @@ pub mod x86_64;
 
 pub(super) mod format;
 pub(super) mod installation;
+#[cfg(limen_target)]
+mod owned;
+#[cfg(limen_target)]
+pub use owned::LocalRoot;
+#[cfg(limen_cooperative)]
+pub use owned::{LocalTranslation, TranslationPhase};
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 type Native<'scope> = aarch64::installation::NativeRoot;

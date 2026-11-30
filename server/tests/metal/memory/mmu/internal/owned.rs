@@ -1,11 +1,12 @@
 //! Common material for the two real four-level owned-root UEFI scenarios.
 
 use core::{mem::MaybeUninit, ptr};
+use limen_server::metal::memory::mmu::table::TableId;
 
 use limen_server::{
     basis::{
         cell::CellSlot,
-        nest::table::{TableBranch, TableId, TableStore},
+        cell::table::{TableBranch, TableStore, publish as publish_table_cell},
         pend::{
             self,
             initial::{Initial, InitialSpend, Revoker},
@@ -83,8 +84,7 @@ unsafe fn make_table(
     let material = unsafe { MappedStorage::prepare(original.take().unwrap(), mapped(range)) }
         .ok()
         .unwrap();
-    let id = store
-        .publish_cell(&CELLS[slot], handle, material, Fast)
+    let id = publish_table_cell(store, &CELLS[slot], handle, material, Fast)
         .ok()
         .unwrap();
     store.prepare(id, Fast).unwrap();

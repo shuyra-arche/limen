@@ -1,13 +1,14 @@
 //! Retain an owned tree through its original local native root installation.
 
 #[cfg(limen_cooperative)]
-use super::retirement::{Retirement, TableProgress};
-use super::{Exposure, Node, TableError, TableId, TablePage, TableStore};
+use crate::metal::memory::mmu::table::retirement::{Retirement, TableProgress};
+use crate::metal::memory::mmu::table::{
+    BorrowedBranch, Exposure, Node, TableError, TableId, TablePage, TableStore,
+};
 use crate::metal::{
     memory::mmu::treaty::{Context, LocalContext, SwitchError},
     sync::treaty::TurnMode,
 };
-use limen_treaty::model::PhysicalAddress;
 #[cfg(limen_cooperative)]
 use limen_treaty::model::{InternalAddress, InternalRange};
 
@@ -21,6 +22,8 @@ mod supply;
 mod translation;
 #[cfg(limen_cooperative)]
 pub use translation::{LocalTranslation, TranslationPhase};
+
+use crate::metal::memory::mmu::treaty::TableMaterial;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Stage {
@@ -36,38 +39,29 @@ enum Stage {
     Retired,
 }
 
-/// An actual original firmware subtree retained through a local successor.
-/// Its storage is never a second owned TablePage.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) struct BorrowedBranch {
-    original: PhysicalAddress,
-    index: usize,
-    descriptor: u64,
-}
-
 /// The original owned root and its exclusive Processor control scope.
 /// Dropping the handle leaves the table retained.
 #[must_use]
-pub struct LocalRoot<'control, 'scope> {
-    table: &'static TableStore,
+pub struct LocalRoot<'control, 'scope, M: TableMaterial> {
+    table: &'static TableStore<M>,
     id: TableId,
     control: &'control mut LocalContext<'scope>,
     previous: Context,
     next: Context,
     stage: Stage,
     #[cfg(limen_cooperative)]
-    available: [u64; super::CLAIM_WORDS],
+    available: [u64; super::format::CLAIM_WORDS],
     #[cfg(limen_cooperative)]
     translations: usize,
     #[cfg(limen_cooperative)]
-    supply: Option<supply::Pending>,
+    supply: Option<supply::Pending<M>>,
     #[cfg(limen_cooperative)]
-    pruning: Option<prune::Pruning>,
+    pruning: Option<prune::Pruning<M>>,
     #[cfg(limen_cooperative)]
-    retirement: Retirement,
+    retirement: Retirement<M>,
 }
 
-impl TableStore {
+impl<M: TableMaterial> TableStore<M> {
     /// Retain the original owned tree before publishing its native address.
     ///
     /// # Safety
@@ -82,7 +76,7 @@ impl TableStore {
         id: TableId,
         control: &'control mut LocalContext<'scope>,
         mode: TurnMode,
-    ) -> Result<LocalRoot<'control, 'scope>, TableError> {
+    ) -> Result<LocalRoot<'control, 'scope, M>, TableError<M::Error>> {
         unsafe { self.retain_local(id, control, mode, None) }
     }
 
@@ -105,7 +99,7 @@ impl TableStore {
         original: core::ptr::NonNull<u64>,
         index: usize,
         mode: TurnMode,
-    ) -> Result<LocalRoot<'control, 'scope>, TableError> {
+    ) -> Result<LocalRoot<'control, 'scope, M>, TableError<M::Error>> {
         let previous = control.current().ok_or(TableError::State)?;
         let root = previous.root().ok_or(TableError::Scope)?;
         let descriptor =
@@ -124,24 +118,25 @@ impl TableStore {
         control: &'control mut LocalContext<'scope>,
         mode: TurnMode,
         borrowed: Option<BorrowedBranch>,
-    ) -> Result<LocalRoot<'control, 'scope>, TableError> {
+    ) -> Result<LocalRoot<'control, 'scope, M>, TableError<M::Error>> {
         let previous = control.current().ok_or(TableError::State)?;
         if self.level + 1 != self.format.levels() {
             return Err(TableError::Layout);
         }
         #[cfg(limen_cooperative)]
-        let mut available = [0u64; super::CLAIM_WORDS];
+        let mut available = [0u64; super::format::CLAIM_WORDS];
         let next = self.with_node(id, mode, |node, held| {
             let page = node.private()?;
-            let next = unsafe { control.prepare_table(self.format, page.cell.physical().start()) }
+            let next = unsafe { control.prepare_table(self.format, page.physical().start()) }
                 .map_err(|_| TableError::Scope)?;
             #[cfg(limen_cooperative)]
             {
-                let bytes = page.cell.bytes(held, &page.access)?;
-                let entries = super::descriptor::entries(bytes).ok_or(TableError::Layout)?;
+                let bytes = page.material.bytes(held).map_err(TableError::Material)?;
+                let entries = crate::metal::memory::mmu::treaty::descriptor::entries(bytes)
+                    .ok_or(TableError::Layout)?;
                 for (index, entry) in entries.iter().enumerate() {
                     if borrowed.is_none_or(|branch| branch.index != index)
-                        && TablePage::read(entry) == 0
+                        && TablePage::<M>::read(entry) == 0
                     {
                         available[index / 64] |= 1 << (index % 64);
                     }
@@ -152,20 +147,20 @@ impl TableStore {
                     return Err(TableError::Scope);
                 }
                 let entry = page.entry(held, branch.index)?;
-                if TablePage::read(entry) != 0 {
+                if TablePage::<M>::read(entry) != 0 {
                     return Err(TableError::Occupied);
                 }
-                TablePage::write(entry, branch.descriptor);
+                TablePage::<M>::write(entry, branch.descriptor);
             }
-            if let Err(error) = page.cell.freeze(held, &page.access) {
+            if let Err(error) = page.material.freeze(held) {
                 if let Some(branch) = borrowed {
-                    TablePage::write(
+                    TablePage::<M>::write(
                         page.entry(held, branch.index)
                             .expect("unchanged private root"),
                         0,
                     );
                 }
-                return Err(error.into());
+                return Err(TableError::Material(error));
             }
             page.exposure = Exposure::Local { borrowed };
             Ok(next)
@@ -191,7 +186,7 @@ impl TableStore {
     }
 }
 
-impl LocalRoot<'_, '_> {
+impl<M: TableMaterial> LocalRoot<'_, '_, M> {
     /// Evidence from this original installed and retained root.
     #[cfg(limen_cooperative)]
     pub(crate) fn installed(&self) -> Option<(TableId, Context)> {
@@ -215,7 +210,7 @@ impl LocalRoot<'_, '_> {
         &self,
         range: InternalRange,
         mode: TurnMode,
-    ) -> Result<bool, TableError> {
+    ) -> Result<bool, TableError<M::Error>> {
         if self.installed().is_none() || self.has_pending_edit() {
             return Ok(false);
         }
@@ -231,7 +226,7 @@ impl LocalRoot<'_, '_> {
             return Ok(false);
         };
         if start <= end
-            && end < super::TABLE_ENTRIES
+            && end < crate::metal::memory::mmu::treaty::descriptor::TABLE_ENTRIES
             && (start..=end).all(|index| self.available[index / 64] & (1 << (index % 64)) != 0)
         {
             return Ok(true);
@@ -251,7 +246,7 @@ impl LocalRoot<'_, '_> {
     pub unsafe fn advance_retirement(
         &mut self,
         mode: TurnMode,
-    ) -> Result<TableProgress, TableError> {
+    ) -> Result<TableProgress, TableError<M::Error>> {
         if self.has_pending_supply() {
             unsafe { self.advance_supply(mode) }?;
             return Ok(TableProgress::Pending);
@@ -331,7 +326,7 @@ impl LocalRoot<'_, '_> {
     }
 
     /// Reopen the original access after withdrawal, or cancel before any write.
-    pub fn finish(&mut self, mode: TurnMode) -> Result<(), TableError> {
+    pub fn finish(&mut self, mode: TurnMode) -> Result<(), TableError<M::Error>> {
         if !matches!(self.stage, Stage::Prepared | Stage::Restored) {
             return Err(TableError::State);
         }
@@ -340,7 +335,11 @@ impl LocalRoot<'_, '_> {
         Ok(())
     }
 
-    fn release_exposure(&mut self, mode: TurnMode, next: Exposure) -> Result<(), TableError> {
+    fn release_exposure(
+        &mut self,
+        mode: TurnMode,
+        next: Exposure,
+    ) -> Result<(), TableError<M::Error>> {
         self.table.with_node(self.id, mode, |node, held| {
             let Node::Admitted(page) = node else {
                 return Err(TableError::State);
@@ -354,9 +353,9 @@ impl LocalRoot<'_, '_> {
             // Either the native write never started, or the original control
             // has completed maintenance and confirmed withdrawal. Detach the
             // inherited descriptor before reopening ordinary root operations.
-            unsafe { page.cell.thaw(held, &page.access) }?;
+            unsafe { page.material.thaw(held) }.map_err(TableError::Material)?;
             if let Some(branch) = borrowed {
-                TablePage::write(
+                TablePage::<M>::write(
                     page.entry(held, branch.index)
                         .expect("original retained branch"),
                     0,

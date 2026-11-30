@@ -9,14 +9,17 @@ use crate::{
         cell::{
             self, AcceptedAccess, AccessConsumer, AccessCursor, AccessId, AccessPreparation,
             PreparedAccess, Rights,
+            table::{LocalTranslation, TableError},
         },
-        nest::table::{LocalTranslation, TableError, TranslationPhase},
         pend::{MAX_DEPTH, Registration},
     },
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Insertion, Link, Tree},
-        memory::mmu::treaty::{LeafAccess, descriptor::PAGE_BYTES},
+        memory::mmu::{
+            internal::TranslationPhase,
+            treaty::{LeafAccess, descriptor::PAGE_BYTES},
+        },
         sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
     },
 };

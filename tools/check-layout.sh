@@ -18,4 +18,17 @@ for stem in "${!sources[@]}"; do
         status=1
     fi
 done
+
+if git grep --cached -nE \
+    'crate::(basis|cross|entry)::|^[[:space:]]*(basis|cross)([[:space:]]*[,}]|::)|^[[:space:]]*use[[:space:]].*(basis|cross)::' \
+    -- 'server/src/metal/*.rs'; then
+    printf '%s\n' 'Metal must not depend on Basis, Cross or Entry.' >&2
+    status=1
+fi
+if git grep --cached -nE \
+    'crate::(cross|entry)::|^[[:space:]]*(cross|entry)([[:space:]]*[,}]|::)|^[[:space:]]*use[[:space:]].*(cross|entry)::' \
+    -- 'server/src/basis/*.rs'; then
+    printf '%s\n' 'Basis must not depend on Cross or Entry.' >&2
+    status=1
+fi
 exit "$status"

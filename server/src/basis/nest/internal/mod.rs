@@ -17,15 +17,20 @@ pub use retirement::{MappingRetired, MappingRetirement};
 use span::SpanIndex;
 pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 
-use super::table::{LocalRoot, TableError, TableId, TableProgress, TableStore};
 use crate::basis::{
-    cell,
+    cell::{
+        self,
+        table::{LocalRoot, TableError, TableStore},
+    },
     pend::{self, UseTarget},
 };
 
 use crate::metal::{
     identity::treaty::{Generation, Key},
-    memory::mmu::treaty::{Context, descriptor::PAGE_BYTES},
+    memory::mmu::{
+        table::{TableId, TableProgress},
+        treaty::{Context, descriptor::PAGE_BYTES},
+    },
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnWorkspace},
 };
 

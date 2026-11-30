@@ -8,7 +8,7 @@ use core::{
 use limen_server::{
     basis::{
         cell::CellSlot,
-        nest::table::{TableError, TableStore},
+        cell::table::{MaterialError, TableError, TableStore, publish as publish_table_cell},
         pend::{
             self,
             initial::{Initial, InitialSpend, Revoker},
@@ -153,26 +153,26 @@ pub(super) unsafe fn check(boot: &Boot<'_>, allowance: &Allowance, range: Physic
             .ok()
             .unwrap();
         let node = if previous.is_none() {
-            let (material, error) = table
-                .publish_cell(&CELL, other_spending, material, Fast)
-                .err()
-                .unwrap();
+            let (material, error) =
+                publish_table_cell(table, &CELL, other_spending, material, Fast)
+                    .err()
+                    .unwrap();
             assert_eq!(
                 error,
-                TableError::Pend(pend::Error::Source(Error::PermitOrigin))
+                TableError::Material(MaterialError::Pend(pend::Error::Source(
+                    Error::PermitOrigin
+                )))
             );
             assert_eq!(material.id(), id);
-            table
-                .publish_cell(&CELL, handle, material, Fast)
+            publish_table_cell(table, &CELL, handle, material, Fast)
                 .ok()
                 .unwrap()
         } else {
-            table
-                .publish_cell(&CELL, handle, material, Fast)
+            publish_table_cell(table, &CELL, handle, material, Fast)
                 .ok()
                 .unwrap()
         };
-        let (cell, physical) = table.cell(node).unwrap();
+        let (cell, physical) = table.material(node).unwrap();
         assert_eq!(table.locate(id), Ok(Some(node)));
         assert_eq!(physical, range);
         assert_eq!(table.initialize(node, Fast), Err(TableError::State));
@@ -188,8 +188,12 @@ pub(super) unsafe fn check(boot: &Boot<'_>, allowance: &Allowance, range: Physic
             table.shut(node).unwrap();
             assert_eq!(
                 table.accept(node, Fast),
-                Err(TableError::Pend(pend::Error::Revoked))
+                Err(TableError::Material(MaterialError::Pend(
+                    pend::Error::Revoked
+                )))
             );
+            assert_eq!(table.material(node), Ok((cell, range)));
+            assert_eq!(table.locate(id), Ok(Some(node)));
             assert_eq!(table.initialize(node, Fast), Err(TableError::State));
         } else {
             closing.as_ref().unwrap().revoke().unwrap();
@@ -202,7 +206,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, allowance: &Allowance, range: Physic
             assert_eq!(table.descriptor(node, 512, Fast), Err(TableError::Layout));
         }
         unsafe { table.retire_private(node, retired, Fast) }.unwrap();
-        assert_eq!(table.cell(node), Err(TableError::State));
+        assert_eq!(table.material(node), Err(TableError::State));
         assert_eq!(table.locate(id), Ok(None));
         let material = retired.take().unwrap();
         unsafe { material.begin_return(receipt) }.ok().unwrap();

@@ -1,38 +1,36 @@
 //! A branch retains the exact initialized page that its descriptor reaches.
 
-use super::{Exposure, Node, State, TABLE_ENTRIES, TableError, TableId, TablePage, TableStore};
-use crate::{
-    basis::cell::CellSlot,
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
-};
+use super::{Exposure, Node, State, TableError, TableId, TablePage, TableStore};
+use crate::metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace};
 
-#[derive(Clone, Copy)]
-pub(super) struct Branch {
-    pub(super) index: usize,
-    pub(super) child: &'static TableStore,
-    pub(super) id: TableId,
+use crate::metal::memory::mmu::treaty::TableMaterial;
+
+pub(in crate::metal::memory::mmu) struct Branch<M: TableMaterial> {
+    pub(in crate::metal::memory::mmu) index: usize,
+    pub(in crate::metal::memory::mmu) child: &'static TableStore<M>,
+    pub(in crate::metal::memory::mmu) id: TableId,
     #[cfg(limen_cooperative)]
-    pub(super) detached: bool,
+    pub(in crate::metal::memory::mmu) detached: bool,
 }
 
 /// Prepaid custody for one actual child, held by its original parent.
-pub struct TableBranch(Option<Branch>);
+pub struct TableBranch<M: TableMaterial>(Option<Branch<M>>);
 
-impl TableBranch {
+impl<M: TableMaterial> TableBranch<M> {
     pub const EMPTY: Self = Self(None);
 
-    pub(super) fn is_empty(&self) -> bool {
+    pub(in crate::metal::memory::mmu) fn is_empty(&self) -> bool {
         self.0.is_none()
     }
 }
 
-impl State {
+impl<M: TableMaterial> State<M> {
     #[cfg(limen_cooperative)]
-    pub(super) fn first_branch(&self) -> Option<Branch> {
+    pub(in crate::metal::memory::mmu) fn first_branch(&self) -> Option<Branch<M>> {
         self.branches.as_deref()?.iter().find_map(|slot| slot.0)
     }
 
-    pub(super) fn branch(&self, index: usize) -> Option<(usize, Branch)> {
+    pub(in crate::metal::memory::mmu) fn branch(&self, index: usize) -> Option<(usize, Branch<M>)> {
         self.branches
             .as_deref()?
             .iter()
@@ -44,14 +42,18 @@ impl State {
             })
     }
 
-    pub(super) fn free_branch(&self) -> Option<usize> {
+    pub(in crate::metal::memory::mmu) fn free_branch(&self) -> Option<usize> {
         self.branches
             .as_deref()?
             .iter()
             .position(|slot| slot.0.is_none())
     }
 
-    pub(super) fn set_branch(&mut self, position: usize, branch: Option<Branch>) {
+    pub(in crate::metal::memory::mmu) fn set_branch(
+        &mut self,
+        position: usize,
+        branch: Option<Branch<M>>,
+    ) {
         self.branches
             .as_deref_mut()
             .expect("prepaid branch custody")[position]
@@ -59,27 +61,27 @@ impl State {
     }
 }
 
-impl TableStore {
-    pub(super) fn with_branch<R>(
+impl<M: TableMaterial> TableStore<M> {
+    pub(in crate::metal::memory::mmu) fn with_branch<R>(
         &self,
         id: TableId,
-        branch: Branch,
+        branch: Branch<M>,
         mode: TurnMode,
-        apply: impl FnOnce(&mut TurnAccess<'_>, &CellSlot, &CellSlot) -> Result<R, TableError>,
-    ) -> Result<R, TableError> {
+        apply: impl FnOnce(&mut TurnAccess<'_>, &M::Slot, &M::Slot) -> Result<R, TableError<M::Error>>,
+    ) -> Result<R, TableError<M::Error>> {
         let Branch {
             child,
             id: child_id,
             ..
         } = branch;
-        let parent_slot = self.cell_slot(id)?;
-        let child_slot = child.cell_slot(child_id)?;
+        let parent_slot = self.material_slot(id)?;
+        let child_slot = child.material_slot(child_id)?;
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
         plan.insert(&self.state).expect("parent metadata");
         plan.insert(&child.state).expect("child metadata");
-        parent_slot.plan(&mut plan);
-        child_slot.plan(&mut plan);
+        M::plan(parent_slot, &mut plan);
+        M::plan(child_slot, &mut plan);
         plan.acquire(mode, |held| {
             self.check(held.access(&self.state).expect("parent metadata"), id)?;
             child.check(held.access(&child.state).expect("child metadata"), child_id)?;
@@ -92,11 +94,17 @@ impl TableStore {
         &self,
         id: TableId,
         index: usize,
-        child: &'static TableStore,
+        child: &'static TableStore<M>,
         child_id: TableId,
         mode: TurnMode,
-    ) -> Result<(), TableError> {
-        if index >= TABLE_ENTRIES || self.level != child.level + 1 || self.format != child.format {
+    ) -> Result<(), TableError<M::Error>> {
+        if self
+            .format
+            .table_page(self.level)
+            .is_none_or(|shape| index >= shape.entries)
+            || self.level != child.level + 1
+            || self.format != child.format
+        {
             return Err(TableError::Layout);
         }
         let branch = Branch {
@@ -107,23 +115,27 @@ impl TableStore {
             detached: false,
         };
         self.with_branch(id, branch, mode, |held, parent_slot, child_slot| {
-            let (parent, mut cell) = parent_slot.together(held, &self.state);
-            if TablePage::read(parent.node.entry(&mut cell, index)?) != 0 {
+            let (parent, mut cell) = M::together(parent_slot, held, &self.state);
+            if TablePage::<M>::read(parent.node.entry(&mut cell, index)?) != 0 {
                 return Err(TableError::Occupied);
             }
             let position = parent.free_branch().ok_or(TableError::Exhausted)?;
-            let (stored_child, mut cell) = child_slot.together(held, &child.state);
+            drop(cell);
+            let (stored_child, mut cell) = M::together(child_slot, held, &child.state);
             let page = stored_child.node.private()?;
             let encoded = self
                 .format
-                .branch(page.cell.physical().start())
+                .branch(page.physical().start())
                 .ok_or(TableError::Layout)?;
-            page.cell.freeze(&mut cell, &page.access)?;
+            page.material
+                .freeze(&mut cell)
+                .map_err(TableError::Material)?;
             page.exposure = Exposure::Child { parent: id, index };
+            drop(cell);
 
-            let (parent, mut cell) = parent_slot.together(held, &self.state);
+            let (parent, mut cell) = M::together(parent_slot, held, &self.state);
             let page = parent.node.private().expect("validated private parent");
-            TablePage::write(
+            TablePage::<M>::write(
                 page.entry(&mut cell, index)
                     .expect("validated branch entry"),
                 encoded,
@@ -140,7 +152,7 @@ impl TableStore {
         id: TableId,
         index: usize,
         mode: TurnMode,
-    ) -> Result<TableId, TableError> {
+    ) -> Result<TableId, TableError<M::Error>> {
         let branch = self.state.acquire(|state| {
             self.check(state, id)?;
             state
@@ -150,31 +162,31 @@ impl TableStore {
         })??;
         let child = branch.child;
         self.with_branch(id, branch, mode, |held, parent_slot, child_slot| {
-            let (parent, mut cell) = parent_slot.together(held, &self.state);
+            let (parent, mut cell) = M::together(parent_slot, held, &self.state);
             let (position, retained) = parent.branch(index).ok_or(TableError::State)?;
             if retained.id != branch.id {
                 return Err(TableError::Scope);
             }
             // Access to these bytes requires that the original parent is offline.
-            let encoded = TablePage::read(parent.node.entry(&mut cell, index)?);
-            let (stored_child, mut cell) = child_slot.together(held, &child.state);
+            let encoded = TablePage::<M>::read(parent.node.entry(&mut cell, index)?);
+            drop(cell);
+            let (stored_child, mut cell) = M::together(child_slot, held, &child.state);
             let Node::Admitted(page) = &mut stored_child.node else {
                 return Err(TableError::State);
             };
             if page.exposure != (Exposure::Child { parent: id, index })
-                || !self
-                    .format
-                    .matches_branch(page.cell.physical().start(), encoded)
+                || !self.format.matches_branch(page.physical().start(), encoded)
             {
                 return Err(TableError::State);
             }
             // Both owners are locked. The inaccessible parent is the only
             // possible hardware path to the child, and cannot be installed.
-            unsafe { page.cell.thaw(&mut cell, &page.access) }?;
+            unsafe { page.material.thaw(&mut cell) }.map_err(TableError::Material)?;
             page.exposure = Exposure::Private;
-            let (parent, mut cell) = parent_slot.together(held, &self.state);
+            drop(cell);
+            let (parent, mut cell) = M::together(parent_slot, held, &self.state);
             let page = parent.node.private().expect("validated private parent");
-            TablePage::write(
+            TablePage::<M>::write(
                 page.entry(&mut cell, index)
                     .expect("validated branch entry"),
                 0,
@@ -183,5 +195,12 @@ impl TableStore {
             parent.set_branch(position, None);
             Ok(branch.id)
         })
+    }
+}
+
+impl<M: TableMaterial> Copy for Branch<M> {}
+impl<M: TableMaterial> Clone for Branch<M> {
+    fn clone(&self) -> Self {
+        *self
     }
 }

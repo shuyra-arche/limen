@@ -2,44 +2,45 @@
 
 use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
 
-use super::super::{
-    Exposure, PAGE_BYTES, State, TABLE_ENTRIES, TablePage, branch::Branch, descriptor,
-};
 use super::{
     LocalRoot, TableError, TableId, TableStore,
     path::{Path, Position},
     translation::LEAVES,
 };
-use crate::{
-    basis::cell::{CellSlot, CellTurn},
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+use crate::metal::memory::mmu::{
+    table::{Exposure, State, TablePage, branch::Branch},
+    treaty::descriptor::{self, PAGE_BYTES, TABLE_ENTRIES},
 };
+use crate::metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace};
 
 // The admitted contiguous range has at most two base-page table prefixes.
+use crate::metal::memory::mmu::treaty::TableMaterial;
+
 const ROOTS: usize = 2;
 
-#[derive(Clone, Copy)]
-struct Publication {
-    parent: Position,
-    branch: Branch,
+struct Publication<M: TableMaterial> {
+    parent: Position<M>,
+    branch: Branch<M>,
     physical: PhysicalAddress,
 }
 
 /// Every accepted root stays with its actual live parent. One retained
 /// synchronization responsibility covers the whole original publication.
-pub(super) struct Pending {
-    publications: [Option<Publication>; ROOTS],
+pub(super) struct Pending<M: TableMaterial> {
+    publications: [Option<Publication<M>>; ROOTS],
 }
 
-#[derive(Clone, Copy)]
-struct Expected {
-    branch: Branch,
+struct Expected<M: TableMaterial> {
+    branch: Branch<M>,
     descriptor: u64,
 }
 
-type Children = [Option<Expected>; ROOTS];
+type Children<M> = [Option<Expected<M>>; ROOTS];
 
-fn check_children(state: &State, expected: Children) -> Result<(), TableError> {
+fn check_children<M: TableMaterial>(
+    state: &State<M>,
+    expected: Children<M>,
+) -> Result<(), TableError<M::Error>> {
     let count = state.branches.as_deref().map_or(0, |slots| {
         slots.iter().filter(|slot| !slot.is_empty()).count()
     });
@@ -58,12 +59,12 @@ fn check_children(state: &State, expected: Children) -> Result<(), TableError> {
     Ok(())
 }
 
-fn check_page(
-    page: &TablePage,
-    held: &mut CellTurn<'_>,
-    expected: Children,
+fn check_page<M: TableMaterial>(
+    page: &TablePage<M>,
+    held: &mut M::Turn<'_>,
+    expected: Children<M>,
     private: bool,
-) -> Result<(), TableError> {
+) -> Result<(), TableError<M::Error>> {
     if page.children != expected.iter().flatten().count()
         || page.claims.iter().any(|&bits| bits != 0)
     {
@@ -77,10 +78,10 @@ fn check_page(
             .map_or(0, |entry| entry.descriptor)
     };
     if private {
-        let bytes = page.cell.bytes(held, &page.access)?;
+        let bytes = page.material.bytes(held).map_err(TableError::Material)?;
         let entries = descriptor::entries(bytes).ok_or(TableError::Layout)?;
         for (index, entry) in entries.iter().enumerate() {
-            if TablePage::read(entry) != descriptor(index) {
+            if TablePage::<M>::read(entry) != descriptor(index) {
                 return Err(TableError::Occupied);
             }
         }
@@ -95,16 +96,15 @@ fn check_page(
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-struct Anchor {
-    parent: Position,
+struct Anchor<M: TableMaterial> {
+    parent: Position<M>,
     index: usize,
     first: InternalAddress,
     last: InternalAddress,
 }
 
-impl Anchor {
-    fn same(self, parent: Position, index: usize) -> bool {
+impl<M: TableMaterial> Anchor<M> {
+    fn same(self, parent: Position<M>, index: usize) -> bool {
         self.parent.id == parent.id && self.index == index
     }
 }
@@ -114,12 +114,12 @@ impl Anchor {
 /// pages covers at most two leaf tables; the two walks cover the entire
 /// required private tree, even when they share a prefix. The caller keeps
 /// the private preparation exclusive through final acceptance.
-fn inspect_private(
-    root: &'static TableStore,
+fn inspect_private<M: TableMaterial>(
+    root: &'static TableStore<M>,
     id: TableId,
-    anchor: Anchor,
+    anchor: Anchor<M>,
     mode: TurnMode,
-) -> Result<Children, TableError> {
+) -> Result<Children<M>, TableError<M::Error>> {
     let mut head = [None; ROOTS];
     for address in [anchor.first, anchor.last] {
         let mut position = Position {
@@ -169,7 +169,7 @@ fn inspect_private(
             let mut expected = [None; ROOTS];
             for (slot, branch) in branches.into_iter().enumerate() {
                 if let Some(branch) = branch {
-                    let physical = branch.child.cell(branch.id)?.1.start();
+                    let physical = branch.child.material(branch.id)?.1.start();
                     expected[slot] = Some(Expected {
                         branch,
                         descriptor: store.format.branch(physical).ok_or(TableError::Layout)?,
@@ -205,33 +205,31 @@ fn inspect_private(
     Ok(head)
 }
 
-#[derive(Clone, Copy)]
-struct Candidate {
-    anchor: Anchor,
-    branch: Branch,
-    expected: Children,
-    parent_cell: &'static CellSlot,
-    child_cell: &'static CellSlot,
+struct Candidate<M: TableMaterial> {
+    anchor: Anchor<M>,
+    branch: Branch<M>,
+    expected: Children<M>,
+    parent_cell: &'static M::Slot,
+    child_cell: &'static M::Slot,
 }
 
-#[derive(Clone, Copy)]
-struct Commit {
-    publication: Publication,
+struct Commit<M: TableMaterial> {
+    publication: Publication<M>,
     slot: usize,
     children: usize,
     word: descriptor::LiveEntry,
     descriptor: u64,
 }
 
-impl Candidate {
+impl<M: TableMaterial> Candidate<M> {
     fn preflight(
         self,
         held: &mut TurnAccess<'_>,
-        prior: Option<Commit>,
-    ) -> Result<Commit, TableError> {
+        prior: Option<Commit<M>>,
+    ) -> Result<Commit<M>, TableError<M::Error>> {
         let parent = self.anchor.parent;
         let index = self.anchor.index;
-        let (state, mut locked) = self.parent_cell.together(held, &parent.store.state);
+        let (state, mut locked) = M::together(self.parent_cell, held, &parent.store.state);
         parent.store.check(state, parent.id)?;
         if state.branch(index).is_some() {
             return Err(TableError::Occupied);
@@ -256,17 +254,18 @@ impl Candidate {
         if unsafe { word.read() } != 0 {
             return Err(TableError::Occupied);
         }
+        drop(locked);
 
         let child = self.branch.child;
-        let (state, mut locked) = self.child_cell.together(held, &child.state);
+        let (state, mut locked) = M::together(self.child_cell, held, &child.state);
         child.check(state, self.branch.id)?;
         check_children(state, self.expected)?;
         let page = state.node.private()?;
         // A complete private-byte check also establishes the original
-        // accepted exclusive Cell access required by freeze. Nothing can
+        // accepted exclusive access required by freeze. Nothing can
         // change it before the commit while this plan remains held.
         check_page(page, &mut locked, self.expected, true)?;
-        let physical = page.cell.physical().start();
+        let physical = page.physical().start();
         let descriptor = parent
             .store
             .format
@@ -285,20 +284,21 @@ impl Candidate {
         })
     }
 
-    fn commit(self, held: &mut TurnAccess<'_>, change: Commit) {
+    fn commit(self, held: &mut TurnAccess<'_>, change: Commit<M>) {
         let parent = change.publication.parent;
         let child = self.branch.child;
-        let (state, mut locked) = self.child_cell.together(held, &child.state);
+        let (state, mut locked) = M::together(self.child_cell, held, &child.state);
         let page = state.node.private().expect("preflighted private page");
-        page.cell
-            .freeze(&mut locked, &page.access)
+        page.material
+            .freeze(&mut locked)
             .expect("preflighted exclusive access");
         page.exposure = Exposure::Child {
             parent: parent.id,
             index: self.branch.index,
         };
+        drop(locked);
 
-        let (state, _) = self.parent_cell.together(held, &parent.store.state);
+        let (state, _) = M::together(self.parent_cell, held, &parent.store.state);
         let page = parent
             .page(&mut state.node)
             .expect("preflighted retained parent");
@@ -307,7 +307,7 @@ impl Candidate {
     }
 }
 
-impl LocalRoot<'_, '_> {
+impl<M: TableMaterial> LocalRoot<'_, '_, M> {
     pub(crate) fn has_pending_supply(&self) -> bool {
         self.supply.is_some()
     }
@@ -318,7 +318,7 @@ impl LocalRoot<'_, '_> {
         &self,
         address: InternalAddress,
         mode: TurnMode,
-    ) -> Result<Option<usize>, TableError> {
+    ) -> Result<Option<usize>, TableError<M::Error>> {
         match self.path(address, mode)? {
             Path::Missing { parent, .. } => Ok(Some(parent.store.level - 1)),
             Path::Leaf(_) => Ok(None),
@@ -340,9 +340,9 @@ impl LocalRoot<'_, '_> {
     pub unsafe fn supply_paths(
         &mut self,
         range: InternalRange,
-        roots: &[(&'static TableStore, TableId)],
+        roots: &[(&'static TableStore<M>, TableId)],
         mode: TurnMode,
-    ) -> Result<(), TableError> {
+    ) -> Result<(), TableError<M::Error>> {
         let length = range.length().get();
         if !range.start().get().is_multiple_of(PAGE_BYTES) || !length.is_multiple_of(PAGE_BYTES) {
             return Err(TableError::Layout);
@@ -351,7 +351,7 @@ impl LocalRoot<'_, '_> {
         if pages > LEAVES as u64 || roots.len() > ROOTS {
             return Err(TableError::Exhausted);
         }
-        let mut anchors: [Option<Anchor>; ROOTS] = [None; ROOTS];
+        let mut anchors: [Option<Anchor<M>>; ROOTS] = [None; ROOTS];
         let mut count = 0;
         for page in 0..pages {
             let address = InternalAddress::new(range.start().get() + page * PAGE_BYTES);
@@ -415,22 +415,22 @@ impl LocalRoot<'_, '_> {
                     detached: false,
                 },
                 expected: inspect_private(child, id, anchor, mode)?,
-                parent_cell: parent.store.cell_slot(parent.id)?,
-                child_cell: child.cell_slot(id)?,
+                parent_cell: parent.store.material_slot(parent.id)?,
+                child_cell: child.material_slot(id)?,
             });
         }
 
-        // Each independent root contributes two actual TableStore/Cell
+        // Each independent root contributes two actual table and material
         // pairs. The shared-parent case deduplicates to six Turns.
         let mut workspace = TurnWorkspace::<8>::new();
         let mut plan = workspace.plan();
         for candidate in candidates.iter().flatten() {
             plan.insert(&candidate.anchor.parent.store.state)
                 .expect("bounded parent");
-            candidate.parent_cell.plan(&mut plan);
+            M::plan(candidate.parent_cell, &mut plan);
             plan.insert(&candidate.branch.child.state)
                 .expect("bounded child");
-            candidate.child_cell.plan(&mut plan);
+            M::plan(candidate.child_cell, &mut plan);
         }
         plan.acquire(mode, |held| {
             let mut changes = [None; ROOTS];
@@ -459,7 +459,7 @@ impl LocalRoot<'_, '_> {
     /// # Safety
     /// The original local context and retained table material remain live
     /// under the same platform qualifications.
-    pub unsafe fn advance_supply(&mut self, mode: TurnMode) -> Result<(), TableError> {
+    pub unsafe fn advance_supply(&mut self, mode: TurnMode) -> Result<(), TableError<M::Error>> {
         let Some(pending) = self.supply.as_ref() else {
             return Ok(());
         };
@@ -478,7 +478,7 @@ impl LocalRoot<'_, '_> {
                 branch,
                 mode,
                 |held, parent_slot, child_slot| {
-                    let (state, mut locked) = parent_slot.together(held, &parent.store.state);
+                    let (state, mut locked) = M::together(parent_slot, held, &parent.store.state);
                     let retained = state.branch(branch.index).ok_or(TableError::State)?.1;
                     if retained.id != branch.id
                         || !core::ptr::eq(retained.child, branch.child)
@@ -492,14 +492,15 @@ impl LocalRoot<'_, '_> {
                     if !parent.store.format.matches_branch(physical, observed) {
                         return Err(TableError::State);
                     }
+                    drop(locked);
 
-                    let (state, _) = child_slot.together(held, &branch.child.state);
+                    let (state, _) = M::together(child_slot, held, &branch.child.state);
                     let child = Position {
                         store: branch.child,
                         id: branch.id,
                         parent: Some((parent.id, branch.index)),
                     };
-                    if child.page(&mut state.node)?.cell.physical().start() != physical {
+                    if child.page(&mut state.node)?.physical().start() != physical {
                         return Err(TableError::Scope);
                     }
                     Ok(())
@@ -508,5 +509,40 @@ impl LocalRoot<'_, '_> {
         }
         self.supply = None;
         Ok(())
+    }
+}
+
+impl<M: TableMaterial> Copy for Publication<M> {}
+impl<M: TableMaterial> Clone for Publication<M> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<M: TableMaterial> Copy for Expected<M> {}
+impl<M: TableMaterial> Clone for Expected<M> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<M: TableMaterial> Copy for Anchor<M> {}
+impl<M: TableMaterial> Clone for Anchor<M> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<M: TableMaterial> Copy for Candidate<M> {}
+impl<M: TableMaterial> Clone for Candidate<M> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<M: TableMaterial> Copy for Commit<M> {}
+impl<M: TableMaterial> Clone for Commit<M> {
+    fn clone(&self) -> Self {
+        *self
     }
 }

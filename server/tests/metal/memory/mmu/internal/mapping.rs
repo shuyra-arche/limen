@@ -2,6 +2,7 @@
 
 use core::mem::MaybeUninit;
 use limen_server::cross::execution::{CageSource, Error as ExecutionError};
+use limen_server::metal::memory::mmu::table::{TableId, TableProgress};
 
 use limen_server::cross::{
     delivery::{
@@ -15,6 +16,7 @@ use limen_server::cross::{
 use limen_server::{
     basis::{
         cage::{self, CageStorage, CloseProgress},
+        cell::table::{TableError, TableStore},
         cell::{
             self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
             CellConstruction, CellId, CellReturn, CellSlot, MaintenanceId, MaintenanceMode,
@@ -31,7 +33,6 @@ use limen_server::{
             MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
             MaintenanceResult,
         },
-        nest::table::{TableError, TableId, TableProgress, TableStore},
         nest::{
             self, LocalNest, MappingId, MappingPhase, MappingProgress, NestIssuer, NestReserve,
             RevocationProgress,
@@ -229,7 +230,7 @@ fn range(start: u64, end: u64) -> InternalRange {
 // The actual supplied terminal table's original coherent identity mapping
 // stays resident. These diagnostics only read its real hardware descriptor.
 unsafe fn descriptor(table: Table, address: u64) -> u64 {
-    let physical = table.0.cell(table.1).unwrap().1.start();
+    let physical = table.0.material(table.1).unwrap().1.start();
     let words = core::ptr::with_exposed_provenance::<u64>(physical.get() as usize);
     let index = ((address >> 12) & 511) as usize;
     u64::from_le(unsafe { words.wrapping_add(index).read_volatile() })
@@ -2550,7 +2551,7 @@ pub(super) unsafe fn check_pruning(
                 .find(|&(_, candidate)| candidate == id)
                 .expect("only the original supplied forest is empty");
             assert_eq!(allowance.balance(), Ok(balance));
-            assert!(store.cell(id).is_ok());
+            assert!(store.material(id).is_ok());
             assert_eq!(store.descriptor(id, 0, Fast), Err(TableError::State));
             assert_eq!(
                 owner.missing_table(span, address, Fast),
@@ -2599,7 +2600,7 @@ pub(super) unsafe fn check_pruning(
                 assert!(retired.is_none());
             }
             assert!(refunded && complete);
-            assert!(store.cell(id).is_err());
+            assert!(store.material(id).is_err());
             assert_eq!(
                 unsafe { owner.advance_prune(Fast) },
                 Ok(TableProgress::Complete)

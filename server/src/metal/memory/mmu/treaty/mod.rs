@@ -3,8 +3,10 @@
 pub use super::internal::format::TableFormat;
 pub(crate) mod descriptor;
 pub use super::internal::installation::Installation;
+mod material;
 #[cfg(limen_target)]
 pub use super::internal::installation::{Context, LocalContext, LocalInstall};
+pub use material::{TableMaterial, TableMaterialInfo};
 
 #[cfg(limen_target)]
 mod installation;

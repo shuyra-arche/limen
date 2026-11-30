@@ -99,7 +99,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     tree.link([0, 0, 0]);
     let charged = tree.allowance.balance().unwrap();
 
-    let root_address = root.store.cell(root.id).unwrap().1.start().get();
+    let root_address = root.store.material(root.id).unwrap().1.start().get();
     let mut active = unsafe { root.store.prepare_local(root.id, &mut control, Fast) }.unwrap();
     let mut retired = None;
     assert!(
@@ -130,7 +130,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
 
     // Retain the actual live leaf slot, not a second private byte borrow.
     use limen_server::{
-        basis::nest::table::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
+        metal::memory::mmu::internal::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
     };
     let address = InternalAddress::new(UPPER + PAGE);
     let target = PhysicalAddress::new(witness);
@@ -152,7 +152,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             LeafAccess::ReadOnly,
             Fast
         ),
-        Err(limen_server::basis::nest::table::TableError::Occupied)
+        Err(limen_server::basis::cell::table::TableError::Occupied)
     ));
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
     unsafe { active.install_translation(&mut edit, Fast) }.unwrap();
