@@ -16,8 +16,9 @@ use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::execution::{
     self as handoff, ChargeSettlement, Current, DeadlineProgress, Error, Fund, FundConfig,
-    FundError, KernelBinding, PeriodRecord, RuntimeEntry,
+    FundError, KernelBinding, PeriodRecord,
 };
+use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
     basis::{
@@ -197,7 +198,7 @@ pub(crate) fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let runtime = unsafe {
         (&mut *(&raw mut MAJOR_RUNTIME)).write(RuntimeEntry::new(schedule_major, complete))
     };
-    unsafe { handoff::run(&execution.dispatchers, runtime) }.expect("major dispatcher")
+    unsafe { execution.dispatchers.run(runtime) }.expect("major dispatcher")
 }
 
 fn execution() -> &'static Resident {
@@ -211,7 +212,7 @@ fn minor(processor: usize, index: usize) -> ! {
     assert_eq!(line.hart(), processor as u64);
     assert!(matches!(Supervisor::take(), Err(ReceptionError::Busy)));
     unsafe { (&mut *LOCALS[1].line.get()).write(line) };
-    unsafe { handoff::run(&execution().dispatchers, &MINOR_RUNTIME) }.expect("minor dispatcher")
+    unsafe { execution().dispatchers.run(&MINOR_RUNTIME) }.expect("minor dispatcher")
 }
 
 fn schedule_major(complete: &'static fn() -> !) -> ! {
@@ -348,10 +349,7 @@ fn schedule(index: usize) {
     assert_eq!(first.unit(), unit);
     assert_eq!(first.admission(), admission);
     assert_eq!(first.processor(), local.processor.load(Relaxed));
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(first))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
     assert_eq!(local.overlap.load(Acquire), 1);
     assert_eq!(local.spans.load(Relaxed), 1);
     assert_eq!(local.interrupts.load(Relaxed), 1);
@@ -423,7 +421,7 @@ fn schedule(index: usize) {
     assert_eq!(closed.excess, Duration::ZERO);
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
-        handoff::reap(&execution.units, unit),
+        execution.units.reap(unit),
         Ok(End::Returned { value: RETURNED })
     );
     assert_eq!(

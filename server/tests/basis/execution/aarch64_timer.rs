@@ -3,7 +3,8 @@
 use core::{arch::asm, mem::MaybeUninit, ops::Range};
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{self as handoff, Error, KernelBinding, RuntimeEntry};
+use limen_server::cross::execution::{self as handoff, Error, KernelBinding};
+use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
     basis::{
@@ -94,7 +95,7 @@ pub(super) fn run(mut boot: Boot<'_>, scenario: fn(Prepared) -> !, complete: fn(
         handoff::attach(&execution.room, &execution.dispatchers),
         Err(Error::Unsupported)
     );
-    unsafe { handoff::run(&execution.dispatchers, entry) }.expect("resident dispatcher")
+    unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher")
 }
 
 fn window(range: PhysicalRange) -> DeviceWindow<'static> {

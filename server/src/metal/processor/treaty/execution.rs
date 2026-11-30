@@ -6,7 +6,11 @@ use crate::metal::{interrupt::treaty::TimerReceipt, processor::executor::local};
 
 pub(crate) use crate::metal::processor::execution::{
     continuation::Continuation,
-    dispatcher::{Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready, start_dispatcher},
+    dispatcher::{DispatchIdentity, Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready},
+};
+
+pub use crate::metal::processor::execution::dispatcher::{
+    DispatchError, DispatchSet, Dispatchers, RuntimeEntry,
 };
 
 use super::{Interrupt, ProcessorId};
@@ -41,50 +45,6 @@ pub(crate) fn interrupt_dispatcher<Occupancy: 'static>(
 ) -> Option<LocalExecution<'static, Occupancy>> {
     let slot = local::interrupt_cooperative_slot(records.as_ptr().addr(), interrupt.processor())?;
     Some(unsafe { records.get(slot)?.local() })
-}
-
-/// Resident storage for the machine records, supplied by the trusted image.
-pub struct Dispatchers<Occupancy, const CAPACITY: usize> {
-    records: [Dispatcher<Occupancy>; CAPACITY],
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct DispatchIdentity(usize);
-
-/// The original machine records, bound once from resident storage.
-pub struct DispatchSet<Occupancy: 'static> {
-    pub(crate) records: &'static [Dispatcher<Occupancy>],
-}
-
-impl<Occupancy: 'static> DispatchSet<Occupancy> {
-    pub(crate) fn identity(&self) -> DispatchIdentity {
-        DispatchIdentity(self.records.as_ptr().addr())
-    }
-}
-
-impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
-    pub const fn new() -> Self {
-        Self {
-            records: [const { Dispatcher::new() }; CAPACITY],
-        }
-    }
-
-    pub(crate) fn bind(&'static mut self) -> DispatchSet<Occupancy> {
-        DispatchSet {
-            records: &self.records,
-        }
-    }
-}
-
-impl<Occupancy, const CAPACITY: usize> Default for Dispatchers<Occupancy, CAPACITY> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-pub(crate) enum DispatchError {
-    Bound,
-    Capacity,
 }
 
 /// Ordinary ABI continuation operations for the actual linked save shape.

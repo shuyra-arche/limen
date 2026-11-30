@@ -42,10 +42,10 @@ pub(super) fn on_receipt(receipt: Option<TimerReceipt<'_>>) {
     let execution = unsafe { (&*(&raw const EXECUTION)).assume_init_ref() };
     let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
     assert_eq!(
-        handoff::request_stop(&execution.dispatchers, receipt, occupancy),
+        execution.dispatchers.request_stop(receipt, occupancy),
         match mode {
-            OUTSIDE => Err(Error::Unsupported),
-            STALE => Err(Error::Gone),
+            OUTSIDE => Err(limen_server::metal::processor::treaty::DispatchError::Unsupported),
+            STALE => Err(limen_server::metal::processor::treaty::DispatchError::Gone),
             STOP => Ok(()),
             _ => unreachable!(),
         }
@@ -97,10 +97,7 @@ pub(super) fn check(execution: &'static Resident) {
         assert_eq!(ordinary_state(), before);
         assert_eq!(leave.unit(), unit);
         assert_eq!(leave.admission(), admission);
-        assert_eq!(
-            handoff::pending_leave(&execution.dispatchers),
-            Ok(Some(leave))
-        );
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
         if let Some(previous) = prior {
             assert_ne!(leave, previous);
             assert_eq!(
@@ -119,7 +116,7 @@ pub(super) fn check(execution: &'static Resident) {
             Err(Error::Busy)
         );
         assert_eq!(
-            handoff::lifecycle(&execution.units, unit),
+            execution.units.lifecycle(unit),
             Ok(if mode == STOP {
                 Lifecycle::Live
             } else {
@@ -136,14 +133,14 @@ pub(super) fn check(execution: &'static Resident) {
         .unwrap();
         handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
         assert_eq!(
-            handoff::reap(&execution.units, unit),
+            execution.units.reap(unit),
             Ok(if mode == STOP {
                 End::Cancelled
             } else {
                 End::Returned { value: RETURNED }
             })
         );
-        assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
         assert_eq!(
             handoff::vacate(
                 &execution.units,
@@ -267,7 +264,7 @@ fn check_recovery(execution: &'static Resident) {
                 },
                 Err(Error::Unsupported)
             );
-            assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+            assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
             assert_eq!(
                 handoff::vacate(
                     &execution.units,
@@ -301,10 +298,7 @@ fn check_recovery(execution: &'static Resident) {
         }
         assert_eq!(leave.unit(), unit);
         assert_eq!(leave.admission(), admission);
-        assert_eq!(
-            handoff::pending_leave(&execution.dispatchers),
-            Ok(Some(leave))
-        );
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
         assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
         assert_eq!(usize::from(STAGES.load(Ordering::Relaxed)), stage);
         if let Some(previous) = prior {
@@ -320,7 +314,7 @@ fn check_recovery(execution: &'static Resident) {
             );
         }
         assert_eq!(
-            handoff::lifecycle(&execution.units, unit),
+            execution.units.lifecycle(unit),
             Ok(if stage < 2 {
                 Lifecycle::Live
             } else {
@@ -339,12 +333,12 @@ fn check_recovery(execution: &'static Resident) {
             leave,
         )
         .unwrap();
-        assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
         prior = Some(leave);
     }
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
-        handoff::reap(&execution.units, unit),
+        execution.units.reap(unit),
         Ok(End::Returned { value: RETURNED })
     );
     assert_eq!(

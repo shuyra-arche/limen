@@ -6,10 +6,9 @@ use core::{
     num::NonZeroU32,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
-use limen_server::cross::execution as handoff;
+use limen_server::metal::processor::treaty::DispatchError;
 
 use limen_server::{
-    cross::execution::Error,
     entry::{boot::Boot, hook::Binding},
     metal::{
         interrupt::{
@@ -76,8 +75,8 @@ pub(super) fn install(boot: &Boot<'_>) {
 
 fn interrupt(owner: &Local, mut irq: Interrupt<'_>) {
     assert_eq!(
-        handoff::pending_leave(&super::execution().dispatchers),
-        Err(Error::Protection)
+        super::execution().dispatchers.pending_leave(),
+        Err(DispatchError::Context)
     );
     assert_eq!(irq.vector(), VECTOR);
     let processor = irq.processor().get();
@@ -128,10 +127,7 @@ pub(super) fn receive(processor: usize) {
         assert_eq!(flags & IF, 0);
         assert_eq!(register, REGISTER);
     }
-    assert_eq!(
-        handoff::pending_leave(&super::execution().dispatchers),
-        Ok(None)
-    );
+    assert_eq!(super::execution().dispatchers.pending_leave(), Ok(None));
 
     let mut controller = owner.controller.take().unwrap();
     assert_eq!(controller.reception(), Reception::Idle);

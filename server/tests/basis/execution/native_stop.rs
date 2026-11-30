@@ -62,10 +62,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
         CAPTURED.store(ptr::null_mut(), Relaxed);
         assert_eq!(leave.unit(), unit);
         assert_eq!(leave.admission(), admission);
-        assert_eq!(
-            handoff::pending_leave(&execution.dispatchers),
-            Ok(Some(leave))
-        );
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
         assert_eq!(
             handoff::enter(
                 &execution.units,
@@ -95,7 +92,7 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
         previous = Some(leave);
         unsafe { (&raw mut EXPECTED).write(Some(leave)) };
         assert_eq!(
-            handoff::lifecycle(&execution.units, unit),
+            execution.units.lifecycle(unit),
             Ok(if mode == STOP {
                 Lifecycle::Live
             } else {
@@ -113,10 +110,10 @@ pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
             leave,
         )
         .unwrap();
-        assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
         handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
         assert_eq!(
-            handoff::reap(&execution.units, unit),
+            execution.units.reap(unit),
             Ok(if mode == STOP {
                 End::Cancelled
             } else {
@@ -151,10 +148,10 @@ fn after_receipt(receipt: TimerReceipt<'_>) {
     let execution = execution();
     let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
     assert_eq!(
-        handoff::request_stop(&execution.dispatchers, receipt, occupancy),
+        execution.dispatchers.request_stop(receipt, occupancy),
         match MODE.load(Relaxed) {
-            OUTSIDE => Err(Error::Unsupported),
-            STALE => Err(Error::Gone),
+            OUTSIDE => Err(limen_server::metal::processor::treaty::DispatchError::Unsupported),
+            STALE => Err(limen_server::metal::processor::treaty::DispatchError::Gone),
             STOP => Ok(()),
             _ => unreachable!(),
         }

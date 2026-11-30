@@ -185,14 +185,8 @@ fn dispatch(
     .expect("stopped occupancy");
     assert_eq!(first.unit(), unit);
     assert_eq!(first.admission(), admission);
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(first))
-    );
-    assert_eq!(
-        handoff::lifecycle(&execution.units, unit),
-        Ok(Lifecycle::Live)
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
     assert_eq!(
         handoff::finish_end(&execution.units, &execution.room, unit),
         Err(Error::Busy)
@@ -217,10 +211,7 @@ fn dispatch(
         ),
         Err(Error::Unsupported)
     );
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(first))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(SPAN_ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(INTERRUPTS.load(Ordering::Relaxed), 1);
@@ -243,7 +234,7 @@ fn dispatch(
     assert_eq!(first_charge.occupancy, first);
     assert_eq!(first_charge.spent, first_charge.evidence.maximum);
     check_charge(&first_charge);
-    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     assert!(matches!(
         handoff::vacate_funded(
             &execution.units,
@@ -270,14 +261,8 @@ fn dispatch(
     assert_eq!(second.unit(), unit);
     assert_eq!(second.admission(), admission);
     assert_eq!(second.processor(), first.processor());
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(second))
-    );
-    assert_eq!(
-        handoff::lifecycle(&execution.units, unit),
-        Ok(Lifecycle::Live)
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(second)));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(SPAN_ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(INTERRUPTS.load(Ordering::Relaxed), 1);
@@ -291,10 +276,7 @@ fn dispatch(
         ),
         Err(FundError::Execution(Error::Gone))
     ));
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(second))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(second)));
     let second_charge = settle(execution, owner, second);
     assert_eq!(second_charge.period, first_period);
     assert_eq!(second_charge.occupancy, second);
@@ -305,7 +287,7 @@ fn dispatch(
     assert!(second_charge.free < first_charge.free);
     check_charge(&second_charge);
 
-    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
     assert!(
         handoff::enter_funded(
@@ -322,7 +304,7 @@ fn dispatch(
     handoff::finish_end(&execution.units, &execution.room, unit)
         .expect("returned continuation retired");
     assert_eq!(
-        handoff::reap(&execution.units, unit),
+        execution.units.reap(unit),
         Ok(End::Returned { value: RETURNED })
     );
 
@@ -351,11 +333,8 @@ fn dispatch(
         ),
         Err(FundError::Execution(Error::Timing))
     ));
-    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
-    assert_eq!(
-        handoff::lifecycle(&execution.units, blocked),
-        Ok(Lifecycle::Live)
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+    assert_eq!(execution.units.lifecycle(blocked), Ok(Lifecycle::Live));
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(comparison(), u64::MAX);
     let last = handoff::funded_period(&execution.room, &execution.dispatchers, owner).unwrap();
@@ -424,10 +403,7 @@ fn extension_budget(
     .unwrap();
     assert_eq!(stopped.unit(), unit);
     assert_eq!(stopped.admission(), admission);
-    assert_eq!(
-        handoff::lifecycle(&execution.units, unit),
-        Ok(Lifecycle::Live)
-    );
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
     assert_eq!(INTERRUPTS.load(Ordering::Relaxed), interrupts + 1);
     let first = settle(execution, owner, stopped);
     assert_eq!(first.period, period);
@@ -455,7 +431,7 @@ fn extension_budget(
     check_charge(&second);
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
-        handoff::reap(&execution.units, unit),
+        execution.units.reap(unit),
         Ok(End::Returned { value: RETURNED })
     );
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
@@ -529,10 +505,7 @@ fn cross_period(
     .unwrap();
     assert_eq!(parked.unit(), waiter);
     assert_eq!(parked.admission(), admission);
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(parked))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(parked)));
     assert!(clock.sample().unwrap().count() < shuts);
 
     // Actual departure and Meter close have occurred, but the original
@@ -625,7 +598,7 @@ fn cross_period(
     );
     handoff::finish_end(&execution.units, &execution.room, waiter).unwrap();
     assert_eq!(
-        handoff::reap(&execution.units, waiter),
+        execution.units.reap(waiter),
         Ok(End::Returned { value: RETURNED })
     );
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
@@ -715,10 +688,7 @@ fn shared_deadline(
     .unwrap();
     assert_eq!(parked.unit(), waiter);
     assert_eq!(parked.admission(), wait_admission);
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(parked))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(parked)));
     assert_eq!(
         handoff::vacate(
             &execution.units,
@@ -810,7 +780,7 @@ fn shared_deadline(
     check_charge(&returned_charge);
     handoff::finish_end(&execution.units, &execution.room, runner).unwrap();
     assert_eq!(
-        handoff::reap(&execution.units, runner),
+        execution.units.reap(runner),
         Ok(End::Returned { value: RETURNED })
     );
 
@@ -836,7 +806,7 @@ fn shared_deadline(
     );
     handoff::finish_end(&execution.units, &execution.room, waiter).unwrap();
     assert_eq!(
-        handoff::reap(&execution.units, waiter),
+        execution.units.reap(waiter),
         Ok(End::Returned { value: RETURNED })
     );
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
@@ -888,7 +858,7 @@ fn shared_deadline(
     check_charge(&settle(execution, owner, idle_resumed));
     handoff::finish_end(&execution.units, &execution.room, idle_waiter).unwrap();
     assert_eq!(
-        handoff::reap(&execution.units, idle_waiter),
+        execution.units.reap(idle_waiter),
         Ok(End::Returned { value: RETURNED })
     );
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
@@ -974,10 +944,7 @@ fn settle(execution: &Resident, owner: &Fund<'_>, occupancy: Occupancy) -> Charg
         ),
         Err(Error::Unsupported)
     );
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(occupancy))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupancy)));
     let clock = setup::counter().clock();
     let limit = clock.sample().unwrap().count() + clock.frequency().get() / 10;
     loop {
@@ -989,10 +956,7 @@ fn settle(execution: &Resident, owner: &Fund<'_>, occupancy: Occupancy) -> Charg
             occupancy,
         ) {
             Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
-                assert_eq!(
-                    handoff::pending_leave(&execution.dispatchers),
-                    Ok(Some(occupancy))
-                );
+                assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupancy)));
                 assert!(
                     clock.sample().unwrap().count() < limit,
                     "native timer failed to drain"

@@ -1,9 +1,10 @@
 use guest::execution::Resident;
+use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{
-    self as handoff, Current, Error, KernelBinding, RuntimeEntry,
-};
+use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
 use limen_server::metal::platform::boot::treaty::write;
+use limen_server::metal::processor::treaty::DispatchError;
+use limen_server::metal::processor::treaty::RuntimeEntry;
 #[cfg(target_arch = "riscv64")]
 mod admission;
 #[cfg(target_arch = "riscv64")]
@@ -77,7 +78,7 @@ fn first(current: &mut Current) -> u64 {
         buddy::check();
         pool::check();
     }
-    assert_eq!(handoff::pending_leave(&execution().dispatchers), Ok(None));
+    assert_eq!(execution().dispatchers.pending_leave(), Ok(None));
     assert_eq!(
         handoff::enter(
             &execution().units,
@@ -139,27 +140,18 @@ fn dispatch(unit: UnitId) -> Occupancy {
     .expect("dispatch")
     .expect("ready unit");
     assert_eq!(occupancy.unit(), unit);
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(occupancy))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupancy)));
     occupancy
 }
 
 fn finish(unit: UnitId, occupancy: Occupancy, value: u64) {
     let execution = execution();
-    assert_eq!(
-        handoff::lifecycle(&execution.units, unit),
-        Ok(Lifecycle::Ending)
-    );
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
     assert_eq!(
         handoff::finish_end(&execution.units, &execution.room, unit),
         Err(Error::Busy)
     );
-    assert_eq!(
-        handoff::reap(&execution.units, unit),
-        Err(Error::UnitNotEnded)
-    );
+    assert_eq!(execution.units.reap(unit), Err(UnitError::NotEnded));
     assert_eq!(
         handoff::enter(
             &execution.units,
@@ -176,17 +168,11 @@ fn finish(unit: UnitId, occupancy: Occupancy, value: u64) {
         occupancy,
     )
     .expect("matching actual leave");
-    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
-    assert_eq!(
-        handoff::lifecycle(&execution.units, unit),
-        Ok(Lifecycle::Ending)
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
     handoff::finish_end(&execution.units, &execution.room, unit).expect("released admission");
     let end = End::Returned { value };
-    assert_eq!(
-        handoff::lifecycle(&execution.units, unit),
-        Ok(Lifecycle::Ended(end))
-    );
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ended(end)));
     assert_eq!(
         handoff::finish_end(&execution.units, &execution.room, unit),
         Ok(())
@@ -293,10 +279,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
 
     handoff::stop_dormant(&execution.units, &execution.room, dormant)
         .expect("stop before admission");
-    assert_eq!(
-        handoff::lifecycle(&execution.units, dormant),
-        Ok(Lifecycle::Ending)
-    );
+    assert_eq!(execution.units.lifecycle(dormant), Ok(Lifecycle::Ending));
     assert_eq!(
         handoff::stop_dormant(&execution.units, &execution.room, dormant),
         Ok(())
@@ -305,10 +288,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         handoff::submit(&execution.units, &execution.room, dormant),
         Err(Error::UnitNotLive)
     );
-    assert_eq!(
-        handoff::reap(&execution.units, dormant),
-        Err(Error::UnitNotEnded)
-    );
+    assert_eq!(execution.units.reap(dormant), Err(UnitError::NotEnded));
     assert_eq!(
         unsafe { handoff::create(&execution.units, second) },
         Err(Error::Capacity)
@@ -325,7 +305,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     handoff::finish_end(&execution.units, &execution.room, dormant)
         .expect("finish without admission");
     assert_eq!(
-        handoff::lifecycle(&execution.units, dormant),
+        execution.units.lifecycle(dormant),
         Ok(Lifecycle::Ended(End::Cancelled))
     );
     // The original result remains live, but its stack is already reusable.
@@ -333,10 +313,10 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         .expect("reuse stack before Reap");
     assert_eq!(space_ref.counts(), Ok((2, 0)));
     assert_eq!(
-        handoff::lifecycle(&execution.units, dormant),
+        execution.units.lifecycle(dormant),
         Ok(Lifecycle::Ended(End::Cancelled))
     );
-    assert_eq!(handoff::reap(&execution.units, dormant), Ok(End::Cancelled));
+    assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
     assert_ne!(dormant, b);
     assert_eq!(
         handoff::stop_dormant(&execution.units, &execution.room, dormant),
@@ -374,7 +354,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
     #[cfg(target_arch = "riscv64")]
     admission::reject_runtime(execution, entry);
-    unsafe { handoff::run(&execution.dispatchers, entry) }.expect("resident dispatcher")
+    unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher")
 }
 
 struct Initial {
@@ -394,7 +374,7 @@ fn schedule(initial: &'static Initial) -> ! {
     let address = core::ptr::from_ref(black_box(&mark)).addr();
     assert!(!initial.major_stack.contains(&address));
     initial.scratch.settle();
-    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     assert_eq!(
         handoff::enter(
             &execution.units,
@@ -407,8 +387,8 @@ fn schedule(initial: &'static Initial) -> ! {
 
     let entry = unsafe { (&*(&raw const RUNTIME)).assume_init_ref() };
     assert_eq!(
-        unsafe { handoff::run(&execution.dispatchers, entry) },
-        Err(Error::Busy)
+        unsafe { execution.dispatchers.run(entry) },
+        Err(DispatchError::Bound)
     );
     handoff::attach(&execution.room, &execution.dispatchers)
         .expect("attach from the runtime stack");
@@ -431,7 +411,7 @@ fn schedule(initial: &'static Initial) -> ! {
 
     let initial = dispatch(a);
     assert_eq!(initial.admission(), a_admission);
-    assert_eq!(handoff::lifecycle(&execution.units, a), Ok(Lifecycle::Live));
+    assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Live));
     handoff::vacate(
         &execution.units,
         &execution.room,
@@ -451,10 +431,7 @@ fn schedule(initial: &'static Initial) -> ! {
         ),
         Err(Error::Gone)
     );
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(leaving))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leaving)));
     finish(b, leaving, 41);
     let space_ref = space.reference();
     assert_eq!(space_ref.counts(), Ok((1, 0)));
@@ -494,11 +471,8 @@ fn schedule(initial: &'static Initial) -> ! {
     assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Retired));
     assert_eq!(space_ref.counts(), Err(cage::Error::Gone));
     write("PASS pendspace-binding zero=1 shared=2 one-exit=1 closing=1 last-borrow=1 stale=1\n");
-    assert_eq!(
-        handoff::reap(&execution.units, b),
-        Ok(End::Returned { value: 41 })
-    );
-    assert_eq!(handoff::reap(&execution.units, b), Err(Error::Gone));
+    assert_eq!(execution.units.reap(b), Ok(End::Returned { value: 41 }));
+    assert_eq!(execution.units.reap(b), Err(UnitError::Gone));
     assert_eq!(
         handoff::submit(&execution.units, &execution.room, b),
         Err(Error::Gone)
@@ -525,16 +499,16 @@ fn schedule(initial: &'static Initial) -> ! {
         Err(Error::Gone)
     );
     assert_eq!(
-        handoff::lifecycle(&execution.units, a),
+        execution.units.lifecycle(a),
         Ok(Lifecycle::Ended(End::Returned { value: 0x1234_5678 }))
     );
     finish(replacement, replaced, 43);
     assert_eq!(
-        handoff::reap(&execution.units, a),
+        execution.units.reap(a),
         Ok(End::Returned { value: 0x1234_5678 })
     );
     assert_eq!(
-        handoff::reap(&execution.units, replacement),
+        execution.units.reap(replacement),
         Ok(End::Returned { value: 43 })
     );
     assert_eq!(

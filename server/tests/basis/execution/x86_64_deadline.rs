@@ -14,8 +14,9 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::execution::{
-    self as handoff, Current, DeadlineProgress, Error, KernelBinding, RuntimeEntry,
+    self as handoff, Current, DeadlineProgress, Error, KernelBinding,
 };
+use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
     basis::{
         room::{AdmissionId, Admissions, Occupancy, Participants},
@@ -144,7 +145,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         handoff::attach(&execution.room, &execution.dispatchers),
         Err(Error::Unsupported)
     );
-    unsafe { handoff::run(&execution.dispatchers, entry) }.expect("resident dispatcher")
+    unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher")
 }
 
 fn hpet() -> &'static Hpet {
@@ -281,7 +282,7 @@ fn schedule(initial: &'static Initial) -> ! {
                     ),
                     Ok(None)
                 );
-                assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+                assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
                 native_stop::check(execution);
                 write(
                     "PASS x86-sign-deadline hpet=1 calibrated=1 advanced=1 native-irq=1 resumed=2 leaves=4\n",
@@ -338,14 +339,8 @@ fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked 
     .expect("original waiting Unit");
     assert_eq!(leave.unit(), unit);
     assert_eq!(leave.admission(), admission);
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(leave))
-    );
-    assert_eq!(
-        handoff::lifecycle(&execution.units, unit),
-        Ok(Lifecycle::Live)
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
     Parked {
         unit,
         admission,
@@ -367,10 +362,7 @@ fn finish(execution: &Resident, parked: Parked, returned: Occupancy, value: u64)
         ),
         Err(Error::Gone)
     );
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(returned))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(returned)));
     handoff::vacate(
         &execution.units,
         &execution.room,
@@ -380,7 +372,7 @@ fn finish(execution: &Resident, parked: Parked, returned: Occupancy, value: u64)
     .unwrap();
     handoff::finish_end(&execution.units, &execution.room, parked.unit).unwrap();
     assert_eq!(
-        handoff::reap(&execution.units, parked.unit),
+        execution.units.reap(parked.unit),
         Ok(End::Returned { value })
     );
 }

@@ -21,11 +21,11 @@ pub(in crate::metal::processor) mod execution;
 pub(crate) use execution::DispatchIdentity;
 #[cfg(limen_cooperative)]
 pub(crate) use execution::{
-    Continuation, DispatchError, Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready,
-    current, current_in_interrupt, interrupt_dispatcher, start_dispatcher, stop_ready,
+    Continuation, Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready, current,
+    interrupt_dispatcher, stop_ready,
 };
 #[cfg(limen_cooperative)]
-pub use execution::{DispatchSet, Dispatchers};
+pub use execution::{DispatchError, DispatchSet, Dispatchers, RuntimeEntry};
 
 /// Hardware identity of a logical processor in its original scope.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -1,0 +1,267 @@
+//! Trusted supply, participation and Unit publication.
+
+use crate::{
+    basis::{
+        cage::CageRef,
+        nest::{Binding as NestBinding, LocalNest},
+        room::{AdmissionId, Admissions, Occupancy, Participants, Processors, Room},
+        unit::{self, KernelProfile, Queue, Stacks, UnitId, UnitRecord, Units},
+    },
+    metal::{
+        processor::treaty::{self, DispatchSet, Dispatchers, LocalExecution, Major, ProcessorId},
+        sync::treaty::{TurnMode, TurnWorkspace, turn_capacity},
+    },
+};
+
+use super::{
+    Entry, Error, KernelBinding, UnitPool, current::start, dispatch::dispatcher, with_unit_room,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EstablishError {
+    WrongProcessor,
+    Unsupported,
+    SettlementSupply,
+    Storage,
+}
+
+/// The original handoff and independent supplies, returned before ownership.
+pub struct EstablishFailure<const ADMISSIONS: usize, const PARTICIPANTS: usize> {
+    pub major: Major,
+    pub stacks: &'static mut Stacks,
+    pub records: &'static mut [UnitRecord<KernelBinding>],
+    pub admissions: &'static mut Admissions<ADMISSIONS>,
+    pub participants: &'static mut Participants<PARTICIPANTS>,
+    pub dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
+    pub reason: EstablishError,
+}
+
+pub(super) const fn settlement_nodes(has_nest: bool, has_cage: bool) -> usize {
+    2 + has_nest as usize + has_cage as usize
+}
+
+/// Establish independent resident supplies on the original native major.
+///
+/// The major's permanent ordinary Executor and node supply give this Room
+/// a settlement path before any Unit publishes or any dispatcher attaches.
+/// Terminal settlement can run on that executor without Room participation.
+/// There is no processor removal in this profile. Every attached worker
+/// must independently be able to perform the largest terminal commit.
+pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
+    major: Major,
+    profile: KernelProfile,
+    stacks: &'static mut Stacks,
+    records: &'static mut [UnitRecord<KernelBinding>],
+    admissions: &'static mut Admissions<ADMISSIONS>,
+    participants: &'static mut Participants<PARTICIPANTS>,
+    dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
+) -> Result<(UnitPool, Room, DispatchSet<Occupancy>), EstablishFailure<ADMISSIONS, PARTICIPANTS>> {
+    // Both profiles allow an original Cage. Reserve the largest possible
+    // joint terminal plan independently of the smaller publication plan.
+    let settlement_nodes = settlement_nodes(profile == KernelProfile::LocalNest, true);
+    let reason = if !major.is_current() {
+        Some(EstablishError::WrongProcessor)
+    } else if !treaty::cooperative_ready() {
+        Some(EstablishError::Unsupported)
+    } else if !treaty::can_switch() || !turn_capacity().is_some_and(|n| n >= settlement_nodes) {
+        Some(EstablishError::SettlementSupply)
+    } else if !Units::accepts(records) || !admissions.accepts() || !participants.accepts() {
+        Some(EstablishError::Storage)
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        return Err(EstablishFailure {
+            major,
+            stacks,
+            records,
+            admissions,
+            participants,
+            dispatchers,
+            reason,
+        });
+    }
+    let units = Units::new(stacks, records);
+    let dispatchers = dispatchers.bind();
+    let room = Room::new(
+        units.scope(),
+        dispatchers.identity(),
+        settlement_nodes,
+        admissions,
+        participants,
+    );
+    Ok((unit::Pool::new(units, profile), room, dispatchers))
+}
+
+/// Attach the current Executor from its permanent dispatcher stack.
+pub fn attach(room: &Room, dispatchers: &DispatchSet<Occupancy>) -> Result<(), Error> {
+    let (id, _) = qualify_attachment(room, dispatchers)?;
+    room.state.acquire(|room| room.attach(id))??;
+    Ok(())
+}
+
+/// Construct a dormant Kernel Unit. Its entry's return value is its End.
+///
+/// # Safety
+///
+/// The caller supplies a trusted supervisor entry whose compiler and
+/// callees fit the 16 KiB stack, preserve the established translation and trap
+/// configuration, processor-local registers, and the selected backend's
+/// interrupt and extension restrictions. Any local borrow must allow suspension at
+/// `yield_now`. The Unit stays on the constructing processor.
+pub unsafe fn create(units: &UnitPool, entry: Entry) -> Result<UnitId, Error> {
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    create_unit(units, entry, Some(processor), None, None)
+}
+
+/// Construct a Unit eligible to resume on any attached compatible processor.
+///
+/// # Safety
+///
+/// The entry must satisfy `create` except for affinity. Every live value
+/// at Yield must allow transfer to another processor. The entry must release
+/// processor-local borrows and protection before Yield and reacquire local state
+/// on the destination processor.
+pub unsafe fn create_migratable(units: &UnitPool, entry: Entry) -> Result<UnitId, Error> {
+    create_unit(units, entry, None, None, None)
+}
+
+/// Bind a new trusted Kernel Unit to this exact live Cage.
+///
+/// # Safety
+/// The entry must satisfy the requirements of `create`. The supplied
+/// space must have been appointed by the trusted constructor.
+pub unsafe fn create_in_cage(
+    units: &UnitPool,
+    entry: Entry,
+    space: CageRef,
+) -> Result<UnitId, Error> {
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    create_unit(units, entry, Some(processor), Some(space), None)
+}
+
+/// Publish a fixed-local Unit bound to this original installed Nest.
+///
+/// # Safety
+/// The entry satisfies `create`, and the caller appoints the exact live Nest
+/// and any Cage for this Unit. The trusted native continuation must preserve
+/// the original installed Nest until the Unit leaves.
+pub unsafe fn create_local(
+    units: &UnitPool,
+    entry: Entry,
+    nest: &LocalNest<'_, '_>,
+    cage: Option<CageRef>,
+) -> Result<UnitId, Error> {
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    create_unit(units, entry, Some(processor), cage, Some(nest.binding()))
+}
+
+fn create_unit(
+    units: &UnitPool,
+    entry: Entry,
+    affinity: Option<ProcessorId>,
+    space: Option<CageRef>,
+    nest: Option<NestBinding>,
+) -> Result<UnitId, Error> {
+    publish_unit_with_space(
+        units,
+        KernelBinding {
+            entry,
+            affinity,
+            queue: Queue::Ordinary,
+            nest: None,
+            cage: None,
+            span: None,
+            extension: None,
+        },
+        space,
+        nest,
+    )
+}
+
+pub(super) fn publish_unit(units: &UnitPool, binding: KernelBinding) -> Result<UnitId, Error> {
+    publish_unit_with_space(units, binding, None, None)
+}
+
+pub(super) fn publish_unit_with_space(
+    units: &UnitPool,
+    mut binding: KernelBinding,
+    space: Option<CageRef>,
+    nest: Option<NestBinding>,
+) -> Result<UnitId, Error> {
+    if nest.is_some() != (units.profile == KernelProfile::LocalNest) {
+        return Err(Error::Unsupported);
+    }
+    let mut workspace = TurnWorkspace::<3>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&units.state).expect("Unit owner");
+    if let Some(nest) = nest {
+        plan.insert(nest.state()).expect("original Nest owner");
+    }
+    if let Some(space) = space {
+        space.plan(&mut plan);
+    }
+    plan.acquire(TurnMode::Slow, |held| {
+        let unit = held.access(&units.state).expect("Unit owner").vacant()?;
+        if let Some(nest) = nest {
+            let affinity = binding.affinity.ok_or(Error::Unsupported)?;
+            binding.nest = Some(
+                held.access(nest.state())
+                    .expect("original Nest owner")
+                    .retain(nest, affinity.get())?,
+            );
+        }
+        let result = (|| {
+            if let Some(space) = space {
+                binding.cage = Some(space.bind(held)?);
+            }
+            if let Err((binding, error)) = held
+                .access(&units.state)
+                .expect("Unit owner")
+                .publish(unit, binding, start)
+            {
+                if let Some(space) = binding.cage {
+                    space.release(held);
+                }
+                return Err(error.into());
+            }
+            Ok(unit)
+        })();
+        if result.is_err()
+            && let Some(nest) = nest
+        {
+            held.access(nest.state())
+                .expect("original Nest owner")
+                .release(nest.id())
+                .expect("original unpublished Nest reference");
+        }
+        result
+    })?
+}
+
+pub fn submit(units: &UnitPool, room: &Room, unit: UnitId) -> Result<AdmissionId, Error> {
+    with_unit_room(units, room, |units, room| {
+        let binding = units.live(unit)?.0;
+        let processors = match (&binding.extension, binding.affinity) {
+            (Some(lease), _) => {
+                let (original, peer) = lease.supply().processors();
+                Processors::Qualified(original, peer)
+            }
+            (None, Some(original)) => Processors::Qualified(original, None),
+            (None, None) => Processors::Any,
+        };
+        room.submit(unit, processors, binding.queue)
+            .map_err(Error::from)
+    })
+}
+
+pub(super) fn qualify_attachment(
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {
+    let local = dispatcher(room, dispatchers)?;
+    if turn_capacity().ok_or(Error::Protection)? < room.settlement_nodes {
+        return Err(Error::Capacity);
+    }
+    Ok(local)
+}

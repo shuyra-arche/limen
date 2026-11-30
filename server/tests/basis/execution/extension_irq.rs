@@ -155,7 +155,10 @@ fn after(receipt: TimerReceipt<'_>) {
     extensions_off();
     if STOP.load(Ordering::Relaxed) {
         let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
-        handoff::request_stop(&setup::execution().dispatchers, receipt, occupancy).unwrap();
+        setup::execution()
+            .dispatchers
+            .request_stop(receipt, occupancy)
+            .unwrap();
     }
     OBSERVED.fetch_add(1, Ordering::Release);
 }
@@ -245,14 +248,8 @@ fn schedule(
     });
     assert_eq!(stopped.unit(), first);
     assert_eq!(stopped.admission(), admission);
-    assert_eq!(
-        handoff::lifecycle(&execution.units, first),
-        Ok(Lifecycle::Live)
-    );
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(stopped))
-    );
+    assert_eq!(execution.units.lifecycle(first), Ok(Lifecycle::Live));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(stopped)));
     assert_eq!(
         handoff::finish_end(&execution.units, &execution.room, first),
         Err(Error::Busy)
@@ -291,10 +288,7 @@ fn schedule(
         .unwrap()
     });
     assert_eq!(returned.unit(), second);
-    assert_eq!(
-        handoff::lifecycle(&execution.units, second),
-        Ok(Lifecycle::Ending)
-    );
+    assert_eq!(execution.units.lifecycle(second), Ok(Lifecycle::Ending));
     assert_eq!(OBSERVED.load(Ordering::Acquire), 2);
     extensions_off();
     handoff::vacate(
@@ -305,10 +299,7 @@ fn schedule(
     )
     .unwrap();
     handoff::finish_end(&execution.units, &execution.room, second).unwrap();
-    assert_eq!(
-        handoff::reap(&execution.units, second),
-        Ok(End::Returned { value: 2 })
-    );
+    assert_eq!(execution.units.reap(second), Ok(End::Returned { value: 2 }));
     setup::clear_inherited(setup::counter(), &mut timer);
     setup::check_comparison(&timer, None, true);
 
@@ -350,10 +341,7 @@ fn schedule(
     assert_eq!(resumed.admission(), admission);
     assert_ne!(resumed, stopped);
     assert_eq!(resumed.processor(), stopped.processor());
-    assert_eq!(
-        handoff::lifecycle(&execution.units, first),
-        Ok(Lifecycle::Ending)
-    );
+    assert_eq!(execution.units.lifecycle(first), Ok(Lifecycle::Ending));
     extensions_off();
     handoff::vacate(
         &execution.units,
@@ -363,10 +351,7 @@ fn schedule(
     )
     .unwrap();
     handoff::finish_end(&execution.units, &execution.room, first).unwrap();
-    assert_eq!(
-        handoff::reap(&execution.units, first),
-        Ok(End::Returned { value: 1 })
-    );
+    assert_eq!(execution.units.reap(first), Ok(End::Returned { value: 1 }));
     assert_eq!(
         handoff::enter(
             &execution.units,
@@ -411,10 +396,7 @@ fn schedule(
     });
     assert_eq!(stopped_lazy.unit(), lazy);
     assert_eq!(OBSERVED.load(Ordering::Acquire), 3);
-    assert_eq!(
-        handoff::lifecycle(&execution.units, lazy),
-        Ok(Lifecycle::Live)
-    );
+    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Live));
     handoff::vacate(
         &execution.units,
         &execution.room,
@@ -437,10 +419,7 @@ fn schedule(
     };
     assert_eq!(paused.unit(), lazy);
     assert_ne!(paused, stopped_lazy);
-    assert_eq!(
-        handoff::lifecycle(&execution.units, lazy),
-        Ok(Lifecycle::Live)
-    );
+    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Live));
     handoff::vacate(
         &execution.units,
         &execution.room,
@@ -462,10 +441,7 @@ fn schedule(
     };
     assert_eq!(initialized.unit(), lazy);
     assert_ne!(paused, initialized);
-    assert_eq!(
-        handoff::lifecycle(&execution.units, lazy),
-        Ok(Lifecycle::Live)
-    );
+    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Live));
     handoff::vacate(
         &execution.units,
         &execution.room,
@@ -486,10 +462,7 @@ fn schedule(
         .unwrap()
     };
     assert_eq!(ended.unit(), lazy);
-    assert_eq!(
-        handoff::lifecycle(&execution.units, lazy),
-        Ok(Lifecycle::Ending)
-    );
+    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Ending));
     extensions_off();
     handoff::vacate(
         &execution.units,
@@ -499,10 +472,7 @@ fn schedule(
     )
     .unwrap();
     handoff::finish_end(&execution.units, &execution.room, lazy).unwrap();
-    assert_eq!(
-        handoff::reap(&execution.units, lazy),
-        Ok(End::Returned { value: 3 })
-    );
+    assert_eq!(execution.units.reap(lazy), Ok(End::Returned { value: 3 }));
 
     let supply = unsafe { (&*(&raw const DISCARD.supply)).assume_init_ref() };
     let discard = unsafe { handoff::create_segment(&execution.units, work, supply, None) }.unwrap();
@@ -540,16 +510,13 @@ fn schedule(
         discarded,
     )
     .unwrap();
-    assert_eq!(
-        handoff::lifecycle(&execution.units, discard),
-        Ok(Lifecycle::Ending)
-    );
+    assert_eq!(execution.units.lifecycle(discard), Ok(Lifecycle::Ending));
     assert_eq!(
         unsafe { handoff::create_segment(&execution.units, work, supply, None) },
         Err(Error::Busy)
     );
     handoff::finish_end(&execution.units, &execution.room, discard).unwrap();
-    assert_eq!(handoff::reap(&execution.units, discard), Ok(End::Cancelled));
+    assert_eq!(execution.units.reap(discard), Ok(End::Cancelled));
     setup::clear_inherited(setup::counter(), &mut timer);
 
     // The new Unit inherits neither the old suspended stack nor dirty data.
@@ -568,10 +535,7 @@ fn schedule(
         .unwrap()
     };
     assert_eq!(returned.unit(), fresh);
-    assert_eq!(
-        handoff::lifecycle(&execution.units, fresh),
-        Ok(Lifecycle::Ending)
-    );
+    assert_eq!(execution.units.lifecycle(fresh), Ok(Lifecycle::Ending));
     handoff::vacate(
         &execution.units,
         &execution.room,
@@ -580,10 +544,7 @@ fn schedule(
     )
     .unwrap();
     handoff::finish_end(&execution.units, &execution.room, fresh).unwrap();
-    assert_eq!(
-        handoff::reap(&execution.units, fresh),
-        Ok(End::Returned { value: 4 })
-    );
+    assert_eq!(execution.units.reap(fresh), Ok(End::Returned { value: 4 }));
     extensions_off();
 
     // A subsequent integer-only IRQ must not recover either retired

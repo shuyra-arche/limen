@@ -71,10 +71,7 @@ pub(super) fn check(
         assert_eq!(before.1 & 0x3c0, 0x3c0);
         assert_eq!(leave.unit(), unit);
         assert_eq!(leave.admission(), admission);
-        assert_eq!(
-            handoff::pending_leave(&execution.dispatchers),
-            Ok(Some(leave))
-        );
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
         assert_eq!(
             handoff::enter(
                 &execution.units,
@@ -102,7 +99,7 @@ pub(super) fn check(
         previous = Some(leave);
         unsafe { (&raw mut EXPECTED).write(Some(leave)) };
         assert_eq!(
-            handoff::lifecycle(&execution.units, unit),
+            execution.units.lifecycle(unit),
             Ok(if mode == STOP {
                 Lifecycle::Live
             } else {
@@ -122,14 +119,14 @@ pub(super) fn check(
         .unwrap();
         handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
         assert_eq!(
-            handoff::reap(&execution.units, unit),
+            execution.units.reap(unit),
             Ok(if mode == STOP {
                 End::Cancelled
             } else {
                 End::Returned { value: RETURNED }
             })
         );
-        assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
         assert_eq!(
             handoff::vacate(
                 &execution.units,
@@ -170,10 +167,10 @@ fn after_receipt(receipt: TimerReceipt<'_>) {
     let execution = unsafe { (&raw const EXECUTION).read() }.unwrap();
     let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
     assert_eq!(
-        handoff::request_stop(&execution.dispatchers, receipt, occupancy),
+        execution.dispatchers.request_stop(receipt, occupancy),
         match MODE.load(Relaxed) {
-            OUTSIDE => Err(Error::Unsupported),
-            STALE => Err(Error::Gone),
+            OUTSIDE => Err(limen_server::metal::processor::treaty::DispatchError::Unsupported),
+            STALE => Err(limen_server::metal::processor::treaty::DispatchError::Gone),
             STOP => Ok(()),
             _ => unreachable!(),
         }
@@ -314,7 +311,7 @@ fn check_recovery(
                 },
                 Err(Error::Unsupported)
             );
-            assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+            assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
             assert_eq!(
                 handoff::vacate(
                     &execution.units,
@@ -354,10 +351,7 @@ fn check_recovery(
         assert_eq!(ordinary_state(), before);
         assert_eq!(leave.unit(), unit);
         assert_eq!(leave.admission(), admission);
-        assert_eq!(
-            handoff::pending_leave(&execution.dispatchers),
-            Ok(Some(leave))
-        );
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
         assert_eq!(ENTRIES.load(Relaxed), 1);
         assert_eq!(STAGES.load(Relaxed), stage);
         assert!(timer.confirmed_deadline().unwrap().is_none());
@@ -380,7 +374,7 @@ fn check_recovery(
             Err(Error::Busy)
         );
         assert_eq!(
-            handoff::lifecycle(&execution.units, unit),
+            execution.units.lifecycle(unit),
             Ok(if stage < 2 {
                 Lifecycle::Live
             } else {
@@ -394,12 +388,12 @@ fn check_recovery(
             leave,
         )
         .unwrap();
-        assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
         previous = Some(leave);
     }
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
-        handoff::reap(&execution.units, unit),
+        execution.units.reap(unit),
         Ok(End::Returned { value: RETURNED })
     );
     assert_eq!(

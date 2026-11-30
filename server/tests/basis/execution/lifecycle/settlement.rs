@@ -102,5 +102,5 @@ pub fn check(mut boot: Boot<'_>) {
     execution::finish_end(&units, &room, unit).unwrap();
     execution::finish_end(&units, &room, unit).unwrap();
     assert_eq!(reference.counts(), Ok((0, 0)));
-    assert_eq!(execution::reap(&units, unit), Ok(End::Cancelled));
+    assert_eq!(units.reap(unit), Ok(End::Cancelled));
 }

@@ -147,10 +147,7 @@ pub(super) fn dispatch_notified(execution: &'static Resident, processor: usize) 
     .unwrap()
     .expect("notified Ready Unit");
     assert_eq!(occupancy.processor(), processor);
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(occupancy))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupancy)));
     assert_eq!(
         handoff::finish_end(&execution.units, &execution.room, occupancy.unit()),
         Err(Error::Busy)
@@ -163,7 +160,7 @@ pub(super) fn dispatch_notified(execution: &'static Resident, processor: usize) 
     )
     .unwrap();
     handoff::finish_end(&execution.units, &execution.room, occupancy.unit()).unwrap();
-    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     SETTLED.store(true, Release);
 }
 
@@ -205,11 +202,11 @@ pub(super) fn submit_and_notify(boot: &Boot<'_>, execution: &Resident, processor
     assert_eq!(route.pending(), Ok(None));
     await_flag(&SETTLED, "minor Room leave");
     assert_eq!(
-        handoff::lifecycle(&execution.units, unit),
+        execution.units.lifecycle(unit),
         Ok(Lifecycle::Ended(End::Returned { value: RESULT }))
     );
     assert_eq!(
-        handoff::reap(&execution.units, unit),
+        execution.units.reap(unit),
         Ok(End::Returned { value: RESULT })
     );
     limen_server::metal::platform::boot::treaty::write(

@@ -12,10 +12,10 @@ use core::{
     },
 };
 use guest::execution::Resident;
+use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{
-    self as handoff, Current, Error, KernelBinding, RuntimeEntry,
-};
+use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
     basis::{
@@ -163,7 +163,7 @@ fn minor(processor: usize, argument: usize) -> ! {
         handoff::attach(&execution().room, &execution().dispatchers),
         Err(Error::Unsupported)
     ));
-    unsafe { handoff::run(&execution().dispatchers, &RUNTIME) }.expect("resident minor dispatcher")
+    unsafe { execution().dispatchers.run(&RUNTIME) }.expect("resident minor dispatcher")
 }
 
 fn schedule(_: &'static ()) -> ! {
@@ -252,10 +252,7 @@ fn schedule(_: &'static ()) -> ! {
     .unwrap()
     .expect("original Ready Unit");
     assert_eq!(occupied.processor(), fixture::q35::processor());
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(occupied))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupied)));
     handoff::vacate(
         &execution.units,
         &execution.room,
@@ -263,10 +260,10 @@ fn schedule(_: &'static ()) -> ! {
         occupied,
     )
     .expect("matching native leave");
-    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     handoff::finish_end(&execution.units, &execution.room, occupied.unit()).unwrap();
     assert_eq!(
-        handoff::reap(&execution.units, occupied.unit()),
+        execution.units.reap(occupied.unit()),
         Ok(End::Returned { value: RESULT })
     );
     assert!(
@@ -361,6 +358,6 @@ pub fn check(mut boot: Boot<'_>) {
     handoff::submit(&execution.units, &execution.room, unit).expect("original Room Ready");
     issue(&mut sender);
     await_phase(&RECHECKED, ROOM_ROUND);
-    assert_eq!(handoff::lifecycle(&execution.units, unit), Err(Error::Gone));
+    assert_eq!(execution.units.lifecycle(unit), Err(UnitError::Gone));
     write("PASS x86 room-idle resident=1 ready=1 ipi=1 eoi=1 dispatched=1 leave=1 reaped=1\n");
 }

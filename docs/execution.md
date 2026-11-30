@@ -41,8 +41,7 @@ dormant and Ending Units before any Room participation. This profile keeps
 the major Executor and its supply resident for the lifetime of the Room.
 Ordinary and funded attachment require the same minimum from each worker.
 
-After trusted entry the image calls `cross::execution::run` with the
-dispatcher set and a resident
+After trusted entry the image calls `DispatchSet::run` with its resident
 `RuntimeEntry`. Processor binds one machine record to the current Executor
 and transfers to that record's 32 KiB dispatcher stack. The entry's input
 stays in its own permanent storage. The image settles or transfers
@@ -76,8 +75,9 @@ A normal return from the Unit's entry records its sole end value. The terminal
 handoff returns to the dispatcher and the Unit's continuation is no longer
 eligible to run. A successful Yield returns `Ok(())` when a later dispatch
 resumes the Unit. Metal issues the leave receipt after the dispatcher resumes
-on its own stack. `pending_leave` reports the stopped occupancy to its owning
-dispatcher. Room matches the private Metal receipt to the exact current
+on its own stack. The dispatcher observes its stopped occupancy with
+`DispatchSet::pending_leave` and accepts native stop through
+`DispatchSet::request_stop`. Room matches the private Metal receipt to the exact current
 occupancy before making the Unit ready again or releasing the admission.
 Unit and Room each own a Turn. Admission and settlement acquire both
 in canonical order. Unit-only and Room-only operations acquire their own Turn. Metal rejects a switch while the processor has
@@ -89,7 +89,9 @@ A yielded continuation becomes available to another compatible processor only
 after settlement. An Ending Unit keeps its binding until the
 admission is released. `finish_end` clears and returns the stack before the
 Ended result becomes visible. Its Unit identity and result persist until
-`reap` releases the identity slot. A replacement can reuse an available
+`Pool::reap` releases the identity slot. The Unit pool also provides
+lifecycle and original Nest and Cage observations while the binding remains.
+A replacement can reuse an available
 stack while a prior result remains observable.
 
 ## Idle dispatch

@@ -20,11 +20,11 @@ use core::{
     },
 };
 use guest::execution::Resident;
+use limen_server::basis::unit::Error as UnitError;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{
-    self as handoff, Current, Error, KernelBinding, RuntimeEntry,
-};
+use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
+use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::metal::{
     processor::treaty::{LocalStorage, Minor, Stack, StartError, Startup},
     sync::treaty::Supply,
@@ -147,10 +147,7 @@ fn dispatch(execution: &'static Resident) -> Occupancy {
         )
         .expect("actual dispatch")
         {
-            assert_eq!(
-                handoff::pending_leave(&execution.dispatchers),
-                Ok(Some(occupancy))
-            );
+            assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupancy)));
             return occupancy;
         }
         spin_loop();
@@ -184,7 +181,7 @@ fn minor(processor: usize, argument: usize) -> ! {
     synchronization::check();
     #[cfg(target_arch = "riscv64")]
     synchronization::check_enabled();
-    unsafe { handoff::run(&execution.dispatchers, &MINOR_RUNTIME) }.expect("resident dispatcher")
+    unsafe { execution.dispatchers.run(&MINOR_RUNTIME) }.expect("resident dispatcher")
 }
 
 fn schedule_minor(_: &'static ()) -> ! {
@@ -259,10 +256,7 @@ fn schedule_minor(_: &'static ()) -> ! {
 
 fn finish(execution: &Resident, unit: UnitId, receipt: Occupancy, value: u64) {
     assert_eq!(receipt.unit(), unit);
-    assert_eq!(
-        handoff::lifecycle(&execution.units, unit),
-        Ok(Lifecycle::Ending)
-    );
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
     assert_eq!(
         handoff::finish_end(&execution.units, &execution.room, unit),
         Err(Error::Busy)
@@ -275,11 +269,8 @@ fn finish(execution: &Resident, unit: UnitId, receipt: Occupancy, value: u64) {
     )
     .expect("matching terminal departure");
     handoff::finish_end(&execution.units, &execution.room, unit).expect("closed admission");
-    assert_eq!(
-        handoff::reap(&execution.units, unit),
-        Ok(End::Returned { value })
-    );
-    assert_eq!(handoff::lifecycle(&execution.units, unit), Err(Error::Gone));
+    assert_eq!(execution.units.reap(unit), Ok(End::Returned { value }));
+    assert_eq!(execution.units.lifecycle(unit), Err(UnitError::Gone));
 }
 
 fn run(
@@ -336,7 +327,7 @@ fn run(
     let entry = unsafe {
         (&mut *(&raw mut MAJOR_RUNTIME)).write(RuntimeEntry::new(schedule_major, initial))
     };
-    unsafe { handoff::run(&execution.dispatchers, entry) }.expect("resident dispatcher")
+    unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher")
 }
 
 struct Initial {
@@ -379,7 +370,7 @@ fn schedule_major(initial: &'static Initial) -> ! {
         Err(Error::UnitNotLive)
     );
     handoff::finish_end(&execution.units, &execution.room, dormant).unwrap();
-    assert_eq!(handoff::reap(&execution.units, dormant), Ok(End::Cancelled));
+    assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
     handoff::submit(&execution.units, &execution.room, unit).unwrap();
     assert!(idle.changed());
     assert!(

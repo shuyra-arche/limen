@@ -5,9 +5,8 @@ use core::{
     cell::UnsafeCell,
     sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed},
 };
-use limen_server::cross::execution as handoff;
+use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::{
-    cross::execution::Error,
     entry::{boot::Boot, hook::Binding},
     metal::{
         chrono::riscv64::description::RiscvTimebase,
@@ -45,8 +44,8 @@ pub(super) fn install(boot: &Boot<'_>) {
 fn interrupt(owner: &Local, capture: Interrupt<'_>) {
     assert_eq!(capture.cause(), Cause::Software);
     assert_eq!(
-        handoff::pending_leave(&super::execution().dispatchers),
-        Err(Error::Protection)
+        super::execution().dispatchers.pending_leave(),
+        Err(DispatchError::Context)
     );
     let receiver = unsafe { (&mut *owner.receiver.get()).as_mut().unwrap() };
     receiver.acknowledge_interrupt(&capture).unwrap();
@@ -90,10 +89,7 @@ pub(super) fn receive(processor: usize) {
     assert_ne!(status & 2, 0);
     assert_eq!(original, restored);
     assert_eq!(owner.captures.load(Relaxed), 1);
-    assert_eq!(
-        handoff::pending_leave(&super::execution().dispatchers),
-        Ok(None)
-    );
+    assert_eq!(super::execution().dispatchers.pending_leave(), Ok(None));
     let mut receiver = unsafe { (&mut *owner.receiver.get()).take().unwrap() };
     assert_eq!(receiver.pending(), Ok(false));
     unsafe { receiver.shut() }.unwrap();

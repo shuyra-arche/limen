@@ -159,14 +159,8 @@ fn schedule(
     .unwrap();
     assert_eq!(first.unit(), unit);
     assert_eq!(first.admission(), admission);
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(first))
-    );
-    assert_eq!(
-        handoff::lifecycle(&execution.units, unit),
-        Ok(Lifecycle::Live)
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
     assert_eq!(
         handoff::vacate(
             &execution.units,
@@ -176,10 +170,7 @@ fn schedule(
         ),
         Err(Error::Unsupported)
     );
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(first))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
     assert_eq!(INTERRUPTS.load(Ordering::Acquire), 1);
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
     let charged = handoff::vacate_funded(
@@ -211,14 +202,8 @@ fn schedule(
     assert_ne!(second, first);
     assert_eq!(second.unit(), unit);
     assert_eq!(second.admission(), admission);
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(second))
-    );
-    assert_eq!(
-        handoff::lifecycle(&execution.units, unit),
-        Ok(Lifecycle::Live)
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(second)));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
     assert!(
         handoff::vacate_funded(
             &execution.units,
@@ -229,10 +214,7 @@ fn schedule(
         )
         .is_err()
     );
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(second))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(second)));
     let charged_again = handoff::vacate_funded(
         &execution.units,
         &execution.room,
@@ -251,10 +233,10 @@ fn schedule(
     assert_eq!(charged_again.free + charged_again.spent, QUOTA);
     assert_eq!(charged_again.excess, Duration::ZERO);
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
-    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
-        handoff::reap(&execution.units, unit),
+        execution.units.reap(unit),
         Ok(End::Returned { value: RETURNED })
     );
 

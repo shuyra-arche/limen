@@ -11,9 +11,8 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{
-    self as handoff, CageSource, Current, Error, KernelBinding, RuntimeEntry,
-};
+use limen_server::cross::execution::{self as handoff, CageSource, Current, Error, KernelBinding};
+use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
     basis::{
@@ -164,7 +163,7 @@ pub(super) fn start(boot: &mut Boot<'_>) {
 
 fn minor(processor: usize, _: usize) -> ! {
     assert_eq!(processor, PEER.load(Relaxed));
-    unsafe { handoff::run(&execution().dispatchers, &RUNTIME) }.expect("original peer dispatcher")
+    unsafe { execution().dispatchers.run(&RUNTIME) }.expect("original peer dispatcher")
 }
 
 fn issue(work: Work) {
@@ -220,10 +219,7 @@ fn dispatch(_: &'static ()) -> ! {
                 .unwrap()
                 .unwrap();
                 assert_eq!(occupancy.unit(), unit);
-                assert_eq!(
-                    handoff::lifecycle(&execution.units, unit),
-                    Ok(Lifecycle::Ending)
-                );
+                assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
                 ENDING.store(true, Release);
                 await_flag(&FINALIZE, "verify Ending before binding settlement");
                 handoff::vacate(
@@ -234,10 +230,7 @@ fn dispatch(_: &'static ()) -> ! {
                 )
                 .unwrap();
                 handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
-                assert_eq!(
-                    handoff::reap(&execution.units, unit),
-                    Ok(End::Returned { value: 67 })
-                );
+                assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 67 }));
             }
         }
         DONE.store(true, Release);

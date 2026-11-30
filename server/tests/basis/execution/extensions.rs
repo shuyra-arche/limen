@@ -6,9 +6,8 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{
-    self as handoff, Current, Error, KernelBinding, RuntimeEntry,
-};
+use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
     basis::{
@@ -120,7 +119,7 @@ pub fn check(mut boot: Boot<'_>, shape: Floating, vlenb: Option<usize>, complete
         complete,
     };
     let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
-    unsafe { handoff::run(&execution.dispatchers, entry) }.expect("resident dispatcher");
+    unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher");
 }
 
 fn ordinary_extensions_off() {
@@ -147,7 +146,7 @@ fn schedule(initial: &'static Initial) -> ! {
     );
     handoff::stop_dormant(&execution.units, &execution.room, filler).unwrap();
     handoff::finish_end(&execution.units, &execution.room, filler).unwrap();
-    assert_eq!(handoff::reap(&execution.units, filler), Ok(End::Cancelled));
+    assert_eq!(execution.units.reap(filler), Ok(End::Cancelled));
 
     let second =
         unsafe { handoff::create_segment(&execution.units, work, initial.second, None) }.unwrap();
@@ -167,19 +166,13 @@ fn schedule(initial: &'static Initial) -> ! {
             .expect("original ready Unit");
             assert_eq!(occupancy.unit(), unit);
             ordinary_extensions_off();
-            assert_eq!(
-                handoff::pending_leave(&execution.dispatchers),
-                Ok(Some(occupancy))
-            );
+            assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupancy)));
             assert_eq!(
                 unsafe { handoff::create_segment(&execution.units, work, supply, None) },
                 Err(Error::Busy)
             );
             if round + 1 < rounds {
-                assert_eq!(
-                    handoff::lifecycle(&execution.units, unit),
-                    Ok(Lifecycle::Live)
-                );
+                assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
             }
             handoff::vacate(
                 &execution.units,
@@ -197,10 +190,7 @@ fn schedule(initial: &'static Initial) -> ! {
             Err(Error::Busy)
         );
         handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
-        assert_eq!(
-            handoff::reap(&execution.units, unit),
-            Ok(End::Returned { value })
-        );
+        assert_eq!(execution.units.reap(unit), Ok(End::Returned { value }));
     }
     assert!(
         handoff::enter(
@@ -240,7 +230,7 @@ fn schedule(initial: &'static Initial) -> ! {
     }
     handoff::finish_end(&execution.units, &execution.room, reused).unwrap();
     assert_eq!(
-        handoff::reap(&execution.units, reused),
+        execution.units.reap(reused),
         Ok(End::Returned { value: 11 })
     );
     assert!(

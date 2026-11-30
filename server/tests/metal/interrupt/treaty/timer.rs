@@ -37,7 +37,7 @@ pub fn stop(
     capture: limen_server::metal::processor::treaty::Interrupt<'_>,
     occupancy: limen_server::basis::room::Occupancy,
 ) {
-    let _ = limen_server::cross::execution::request_stop(dispatchers, capture, occupancy);
+    let _ = dispatchers.request_stop(capture, occupancy);
 }
 
 #[cfg(contract = "timer-receipt-issue-scope")]

@@ -4,8 +4,10 @@ use core::arch::asm;
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::execution::{
-    self as handoff, Error, EstablishError, EstablishFailure, KernelBinding, RuntimeEntry,
+    self as handoff, Error, EstablishError, EstablishFailure, KernelBinding,
 };
+use limen_server::metal::processor::treaty::DispatchError;
+use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
     basis::{
         room::{Admissions, Occupancy, Participants},
@@ -62,8 +64,8 @@ pub(super) fn reject_constructor(
 pub(super) fn reject_runtime<T>(execution: &'static Resident, entry: &'static RuntimeEntry<T>) {
     unsafe { asm!("csrsi sstatus, 2", options(nostack)) };
     assert_eq!(
-        unsafe { handoff::run(&execution.dispatchers, entry) },
-        Err(Error::Unsupported)
+        unsafe { execution.dispatchers.run(entry) },
+        Err(DispatchError::Unsupported)
     );
     unsafe { asm!("csrci sstatus, 2", options(nostack)) };
 }
@@ -80,7 +82,7 @@ pub(super) fn reject_dispatch(execution: &'static Resident) {
     );
     unsafe { asm!("csrci sstatus, 2", options(nostack)) };
     assert_eq!(rejected, Err(Error::Unsupported));
-    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
 
     // Change only the actual FS field: the integer-only kernel target
     // executes no FP instructions, so no extended state is consumed.
@@ -103,7 +105,7 @@ pub(super) fn reject_dispatch(execution: &'static Resident) {
     unsafe { asm!("csrc sstatus, {}", in(reg) 3usize << 13, options(nostack)) };
     assert_ne!(observed & (3 << 13), 0, "QEMU exposes the actual FS field");
     assert_eq!(rejected, Err(Error::Unsupported));
-    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
 
     // Global SIE is still off. A single locally enabled source is a
     // different admission failure and must not be mistaken for global SIE.
@@ -125,7 +127,7 @@ pub(super) fn reject_dispatch(execution: &'static Resident) {
     unsafe { asm!("csrc sie, {}", in(reg) 1usize << 5, options(nostack)) };
     assert_ne!(observed & (1 << 5), 0);
     assert_eq!(rejected, Err(Error::Unsupported));
-    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     limen_server::metal::platform::boot::treaty::write(
         "PASS native-control fs=1 source-mask=1 restored=1\n",
     );

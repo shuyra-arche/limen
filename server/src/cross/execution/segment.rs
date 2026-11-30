@@ -1,12 +1,16 @@
 //! Unit-owned native segment material and its cooperative handoff.
 
 use crate::{
-    basis::{nest::LocalNest, unit::UnitId},
+    basis::{
+        nest::LocalNest,
+        unit::{Queue, UnitId},
+    },
     metal::processor::treaty::{self, extension::Supply},
 };
 
 use super::{
-    Current, Entry, Error, KernelBinding, Queue, UnitPool, publish_unit_with_space, with_unit_room,
+    Current, Entry, Error, KernelBinding, UnitPool, admission::publish_unit_with_space,
+    with_unit_room,
 };
 
 /// Construct an ordinary Unit with one exclusive native

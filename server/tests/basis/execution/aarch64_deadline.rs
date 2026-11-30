@@ -112,10 +112,7 @@ fn schedule(
         DeadlineProgress::AwaitInterrupt
     );
     assert_eq!(timer.pending(), Ok(true));
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(early.leave))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(early.leave)));
     reception::receive(&mut timer, later);
     assert!(timer.confirmed_deadline().unwrap().is_none());
     assert!(timer.pending_effect().unwrap().is_none());
@@ -250,14 +247,8 @@ fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked 
     .expect("parked Unit");
     assert_eq!(leave.unit(), unit);
     assert_eq!(leave.admission(), admission);
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(leave))
-    );
-    assert_eq!(
-        handoff::lifecycle(&execution.units, unit),
-        Ok(Lifecycle::Live)
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
     Parked {
         unit,
         admission,
@@ -287,10 +278,7 @@ fn finish(execution: &'static Resident, parked: Parked, value: u64) {
         ),
         Err(Error::Gone)
     );
-    assert_eq!(
-        handoff::pending_leave(&execution.dispatchers),
-        Ok(Some(returned))
-    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(returned)));
     handoff::vacate(
         &execution.units,
         &execution.room,
@@ -300,7 +288,7 @@ fn finish(execution: &'static Resident, parked: Parked, value: u64) {
     .unwrap();
     handoff::finish_end(&execution.units, &execution.room, parked.unit).unwrap();
     assert_eq!(
-        handoff::reap(&execution.units, parked.unit),
+        execution.units.reap(parked.unit),
         Ok(End::Returned { value })
     );
 }

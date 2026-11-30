@@ -3,13 +3,19 @@
 use core::num::NonZeroU64;
 
 mod stack;
-use crate::metal::{processor::treaty::Continuation, sync::treaty::TurnLock};
+use crate::metal::{
+    processor::treaty::Continuation,
+    sync::treaty::{TurnAcquireError, TurnLock},
+};
 pub use stack::Stacks;
 use stack::{StackLease, StackPool};
 
 use crate::metal::identity::treaty::Slot;
 use crate::{
-    basis::{cage::CageBinding, nest::NestRef},
+    basis::{
+        cage::{CageBinding, CageRef},
+        nest::{NestId, NestRef},
+    },
     metal::processor::treaty::{ProcessorId, extension::Lease},
 };
 
@@ -47,13 +53,20 @@ pub enum Lifecycle {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Error {
+pub enum Error {
+    Acquire(TurnAcquireError),
     Capacity,
     IdentityExhausted,
     Gone,
     NotLive,
     NotEnding,
     NotEnded,
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
 }
 
 enum State<Binding> {
@@ -122,6 +135,34 @@ impl<Binding: 'static> Pool<Binding> {
             profile,
             scope,
         }
+    }
+
+    pub fn lifecycle(&self, unit: UnitId) -> Result<Lifecycle, Error> {
+        self.state.acquire(|units| units.lifecycle(unit))?
+    }
+
+    pub fn reap(&self, unit: UnitId) -> Result<End, Error> {
+        self.state.acquire(|units| units.reap(unit))?
+    }
+}
+
+impl<Entry: 'static> Pool<KernelBinding<Entry>> {
+    /// Observe the original Nest while the exact Unit retains its binding.
+    pub fn nest(&self, unit: UnitId) -> Result<Option<NestId>, Error> {
+        self.state.acquire(|units| {
+            Ok(units
+                .binding(unit)?
+                .and_then(|binding| binding.nest.as_ref().map(NestRef::id)))
+        })?
+    }
+
+    /// Observe the original Cage while the exact Unit retains its binding.
+    pub fn cage(&self, unit: UnitId) -> Result<Option<CageRef>, Error> {
+        self.state.acquire(|units| {
+            Ok(units
+                .binding(unit)?
+                .and_then(|binding| binding.cage.as_ref().map(CageBinding::reference)))
+        })?
     }
 }
 

@@ -3,21 +3,26 @@
 use core::{cell::Cell, num::NonZeroUsize, ops::Range, ptr, time::Duration};
 
 use super::{
-    Current, DeadlineError, DeadlineProgress, Entry, Error, KernelBinding, KernelProfile, Start,
-    Terminal, UnitPool, check_dispatchers, dispatcher, local, program_deadlines, publish_unit,
-    request_stop, settle_deadlines, with_unit_room,
+    Current, DeadlineError, DeadlineProgress, Entry, Error, KernelBinding, UnitPool,
+    admission::{publish_unit, qualify_attachment},
+    check_dispatchers,
+    current::Start,
+    dispatch::dispatcher,
+    local,
+    wait::{program_deadlines, settle_deadlines},
+    with_unit_room,
 };
 use crate::{
     basis::{
         room::{LeaveDestination, Occupancy, Room, Schedule},
         sign::Sign,
-        unit::{End, Queue, UnitId},
+        unit::{End, KernelProfile, Queue, UnitId},
     },
     metal::{
         chrono::treaty::{Deadline, LocalTiming, StopBounds},
         interrupt::treaty::{ReminderProgress, StopFailure, StopTimer},
         processor::treaty::extension::{ClaimError, Supply},
-        processor::treaty::{self, DispatchSet, Interrupt, LocalExecution},
+        processor::treaty::{self, DispatchSet, Interrupt, LocalExecution, Terminal},
     },
 };
 
@@ -268,7 +273,7 @@ impl<'clock> Fund<'clock> {
             Err(error) => terminal.reject(format_args!("FAIL Fund timer {error:?}")),
         };
         if let Some(active) = active {
-            if let Err(error) = request_stop(dispatchers, receipt, active) {
+            if let Err(error) = dispatchers.request_stop(receipt, active) {
                 // Any accepted comparison can be the only remaining stop
                 // coverage. Leave the original occupancy even when Sign
                 // supplied the earlier trigger. Never resume it uncovered.
@@ -302,7 +307,7 @@ pub fn attach_fund(
     dispatchers: &DispatchSet<Occupancy>,
     fund: &'static Fund<'static>,
 ) -> Result<(), FundError> {
-    let (processor, local) = super::qualify_attachment(room, dispatchers)?;
+    let (processor, local) = qualify_attachment(room, dispatchers)?;
     fund.check_local()?;
     if fund.room.get().is_some() || !local.accounting().available() {
         return Err(Error::Busy.into());
