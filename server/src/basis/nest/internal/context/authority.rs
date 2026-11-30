@@ -11,11 +11,15 @@ pub enum ContextRights {
     Inspect,
     Shut,
     InspectAndShut,
+    BindUnit,
+    InspectBindAndShut,
 }
 
 impl ContextRights {
     fn covers(self, required: Self) -> bool {
-        self == Self::InspectAndShut || self == required
+        self == required
+            || self == Self::InspectBindAndShut
+            || self == Self::InspectAndShut && matches!(required, Self::Inspect | Self::Shut)
     }
 }
 
@@ -23,6 +27,12 @@ impl ContextRights {
 pub struct ContextPermit {
     pub(super) id: ContextId,
     pub(super) rights: ContextRights,
+}
+
+impl ContextPermit {
+    pub(crate) fn admits_unit(self, context: ContextId) -> bool {
+        self.id == context && self.rights.covers(ContextRights::BindUnit)
+    }
 }
 
 impl LocalNest<'_, '_> {

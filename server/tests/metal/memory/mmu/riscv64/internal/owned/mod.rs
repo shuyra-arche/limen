@@ -581,6 +581,10 @@ fn check_processor_context(
     issuer: &'static NestIssuer,
 ) {
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static BIND: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static CLOSED: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let before = primary.allowance.balance().unwrap();
     let mut peer = Tree {
         first_slot: CAPACITY,
@@ -592,7 +596,27 @@ fn check_processor_context(
     let node = prepare_working_tree(&mut peer, boot, range);
     let address = node.store.material(node.id).unwrap().1.start();
     let root = unsafe { RetainedRoot::prepare(node.store, node.id, Fast) }.unwrap();
-    let (id, admin, _) = owner.create_context(root, &ADMIN, Fast).ok().unwrap();
+    let (id, admin, _) = owner
+        .create_bindable_context(root, &ADMIN, Fast)
+        .ok()
+        .unwrap();
+    let (bind, revoke) = owner
+        .derive_context(admin, &BIND, nest::ContextRights::BindUnit, Fast)
+        .unwrap();
+    let (inspect, _) = owner
+        .derive_context(admin, &INSPECT, nest::ContextRights::InspectAndShut, Fast)
+        .unwrap();
+    assert!(matches!(
+        owner.derive_context(inspect, &CHILD, nest::ContextRights::BindUnit, Fast),
+        Err(nest::Error::Scope)
+    ));
+    let (closing, ancestor) = owner
+        .derive_context(admin, &CLOSED, nest::ContextRights::BindUnit, Fast)
+        .unwrap();
+    let (descendant, _) = owner
+        .derive_context(closing, &CHILD, nest::ContextRights::BindUnit, Fast)
+        .unwrap();
+    ancestor.revoke().unwrap();
     let processor = smp::peer();
     let current = Context::current();
     assert_ne!(current, Context::paged(FORMAT, address));
@@ -619,7 +643,15 @@ fn check_processor_context(
         .range(ByteLength::new(PAGE))
         .unwrap();
     smp::check_unit_commit(issuer, window, id);
-    let unit = smp::start_ending_unit(id);
+    let unit = smp::start_ending_unit(smp::UnitGrants {
+        nest,
+        id,
+        other: owner.context(),
+        bind,
+        inspect,
+        revoked: descendant,
+    });
+    revoke.revoke().unwrap();
     assert_eq!(owner.context_member_at(id, 0), Ok(Some(unit)));
     assert_eq!(owner.member_at(0), Ok(None));
     assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 1);
@@ -651,6 +683,10 @@ fn check_processor_context(
         assert_eq!(node.store.locate(node.allocation), Ok(None));
     }
     assert_eq!(primary.allowance.balance(), Ok(before));
+    descendant.release().unwrap();
+    closing.release().unwrap();
+    inspect.release().unwrap();
+    bind.release().unwrap();
     admin.release().unwrap();
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-cpu contexts=2 harts=2 concurrent-roots=1 delayed-refund=1 peer-withdrawn=1 primary-retained=1\n",

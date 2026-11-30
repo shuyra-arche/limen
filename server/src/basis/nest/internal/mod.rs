@@ -248,6 +248,12 @@ pub(crate) struct Binding {
 }
 
 impl Binding {
+    /// Only a candidate until the original Bind grant, Unit and Nest are
+    /// checked jointly. A caller-supplied identity alone does not admit a Unit.
+    pub(crate) fn candidate(nest: &'static Nest, context: ContextId) -> Self {
+        Self { nest, context }
+    }
+
     pub(crate) fn id(self) -> NestId {
         self.context.nest()
     }

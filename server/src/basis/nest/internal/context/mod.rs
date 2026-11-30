@@ -208,6 +208,33 @@ impl LocalNest<'_, '_> {
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
         (RetainedRoot<CellPage>, Error),
     > {
+        self.create_with_rights(root, receiver, ContextRights::InspectAndShut, mode)
+    }
+
+    /// Publish the original tree and the first management grant together,
+    /// explicitly enabling delegation of fixed-local Unit admission.
+    pub fn create_bindable_context(
+        &mut self,
+        root: RetainedRoot<CellPage>,
+        receiver: &'static DirectSlot<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<
+        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
+        (RetainedRoot<CellPage>, Error),
+    > {
+        self.create_with_rights(root, receiver, ContextRights::InspectBindAndShut, mode)
+    }
+
+    fn create_with_rights(
+        &mut self,
+        root: RetainedRoot<CellPage>,
+        receiver: &'static DirectSlot<ContextPermit>,
+        rights: ContextRights,
+        mode: TurnMode,
+    ) -> Result<
+        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
+        (RetainedRoot<CellPage>, Error),
+    > {
         let binding = self.binding;
         let mut original = Some(root);
         let mut workspace = TurnWorkspace::<3>::new();
@@ -231,13 +258,7 @@ impl LocalNest<'_, '_> {
                     key.generation(),
                 )));
                 let (holding, revoker) = receiver
-                    .publish(
-                        held,
-                        ContextPermit {
-                            id,
-                            rights: ContextRights::InspectAndShut,
-                        },
-                    )
+                    .publish(held, ContextPermit { id, rights })
                     .map_err(Error::Pend)?;
                 let index = held
                     .access(binding.state())

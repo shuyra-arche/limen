@@ -201,8 +201,20 @@ fn resident_context() -> &'static CpuContextSlot {
 use limen_server::basis::unit::UnitId;
 static ENDING_UNIT: TurnLock<Option<UnitId>> = TurnLock::new(None);
 
-pub(super) fn start_ending_unit(id: ContextId) -> UnitId {
-    issue(Work::EndContextUnit(id));
+type ContextGrant =
+    limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::ContextPermit>;
+#[derive(Clone, Copy)]
+pub(super) struct UnitGrants {
+    pub nest: &'static Nest,
+    pub id: ContextId,
+    pub other: ContextId,
+    pub bind: ContextGrant,
+    pub inspect: ContextGrant,
+    pub revoked: ContextGrant,
+}
+
+pub(super) fn start_ending_unit(grants: UnitGrants) -> UnitId {
+    issue(Work::EndContextUnit(grants));
     await_flag(&ENDING, "actual additional Context Unit reached Ending");
     ENDING_UNIT.acquire(|unit| unit.take().unwrap()).unwrap()
 }
@@ -224,12 +236,34 @@ fn read_context(current: &mut Current) -> u64 {
     first
 }
 
-fn end_context_unit(id: ContextId) {
+fn end_context_unit(grants: UnitGrants) {
+    let id = grants.id;
     let execution = execution();
     let slot = resident_context();
-    let unit =
-        unsafe { handoff::create_in_cpu_context(&execution.units, read_context, slot, id, None) }
-            .unwrap();
+    let publish = |context, permit| unsafe {
+        handoff::create_with_context_permit(
+            &execution.units,
+            read_context,
+            grants.nest,
+            context,
+            permit,
+            None,
+        )
+    };
+    use limen_server::basis::{nest::Error as NestError, pend::Error as PendError};
+    assert_eq!(
+        publish(id, grants.inspect),
+        Err(handoff::Error::Nest(NestError::Scope))
+    );
+    assert_eq!(
+        publish(grants.other, grants.bind),
+        Err(handoff::Error::Nest(NestError::Scope))
+    );
+    assert_eq!(
+        publish(id, grants.revoked),
+        Err(handoff::Error::Nest(NestError::Pend(PendError::Revoked)))
+    );
+    let unit = publish(id, grants.bind).unwrap();
     assert_eq!(execution.units.context(unit), Ok(Some(id)));
     handoff::submit(&execution.units, &execution.room, unit).unwrap();
     let occupancy = handoff::enter(
@@ -266,6 +300,10 @@ fn end_context_unit(id: ContextId) {
     await_flag(&FINALIZE, "close won before original Ended commit");
     assert_eq!(unsafe { slot.advance(id, Fast) }, Ok(CpuProgress::Pending));
     assert_eq!(
+        publish(id, grants.bind),
+        Err(handoff::Error::Nest(NestError::Pend(PendError::Revoked)))
+    );
+    assert_eq!(
         unsafe { handoff::create_in_cpu_context(&execution.units, read_context, slot, id, None) },
         Err(handoff::Error::Nest(limen_server::basis::nest::Error::Shut))
     );
@@ -283,6 +321,7 @@ fn end_context_unit(id: ContextId) {
             value: super::WITNESS.0[0]
         })
     );
+    write("PASS unit-bind exact-context=1 wrong-right=1 revoked-ancestor=1 accepted-settled=1\n");
     write(
         "PASS nest-context-unit exact-binding=1 native-entry=1 yield-resume=1 closing-denied=1 retained-to-ended=1\n",
     );
@@ -300,7 +339,7 @@ fn return_context(id: ContextId) {
 }
 
 enum Work {
-    EndContextUnit(ContextId),
+    EndContextUnit(UnitGrants),
     StartContext(
         &'static Nest,
         ContextId,

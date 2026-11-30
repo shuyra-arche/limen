@@ -3,7 +3,8 @@
 use crate::{
     basis::{
         cage::CageRef,
-        nest::{Binding as NestBinding, ContextId, CpuContextSlot, LocalNest},
+        nest::{Binding as NestBinding, ContextId, ContextPermit, CpuContextSlot, LocalNest, Nest},
+        pend::{HOLDING_TURNS, HoldingAccess},
         room::{AdmissionId, Admissions, Occupancy, Participants, Processors, Room},
         unit::{self, KernelProfile, Queue, Stacks, UnitId, UnitRecord, Units},
     },
@@ -181,6 +182,35 @@ pub unsafe fn create_in_cpu_context(
     )
 }
 
+/// Use an exact, revocable Context grant for the initial Unit association.
+/// The accepted execution reference belongs to the Unit through its Ended
+/// commit. Revocation orders subsequent publications against the original
+/// complete branch. No processor slot or trusted Nest editor is lent out.
+///
+/// # Safety
+/// The supervisor entry, native stack, continuity, optional Cage and
+/// fixed-local restrictions are the same as for create_in_cpu_context.
+pub unsafe fn create_with_context_permit(
+    units: &UnitPool,
+    entry: Entry,
+    nest: &'static Nest,
+    context: ContextId,
+    permit: HoldingAccess<ContextPermit>,
+    cage: Option<CageRef>,
+) -> Result<UnitId, Error> {
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    let binding = ordinary_binding(entry, Some(processor));
+    let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
+    publish_with_plan(
+        units,
+        binding,
+        cage,
+        Some(NestBinding::candidate(nest, context)),
+        Some(permit),
+        &mut workspace,
+    )
+}
+
 fn create_unit(
     units: &UnitPool,
     entry: Entry,
@@ -188,20 +218,19 @@ fn create_unit(
     space: Option<CageRef>,
     memory: Option<NestBinding>,
 ) -> Result<UnitId, Error> {
-    publish_unit_with_space(
-        units,
-        KernelBinding {
-            entry,
-            affinity,
-            queue: Queue::Ordinary,
-            memory: None,
-            cage: None,
-            span: None,
-            extension: None,
-        },
-        space,
-        memory,
-    )
+    publish_unit_with_space(units, ordinary_binding(entry, affinity), space, memory)
+}
+
+fn ordinary_binding(entry: Entry, affinity: Option<ProcessorId>) -> KernelBinding {
+    KernelBinding {
+        entry,
+        affinity,
+        queue: Queue::Ordinary,
+        memory: None,
+        cage: None,
+        span: None,
+        extension: None,
+    }
 }
 
 pub(super) fn publish_unit(units: &UnitPool, binding: KernelBinding) -> Result<UnitId, Error> {
@@ -210,14 +239,25 @@ pub(super) fn publish_unit(units: &UnitPool, binding: KernelBinding) -> Result<U
 
 pub(super) fn publish_unit_with_space(
     units: &UnitPool,
+    binding: KernelBinding,
+    space: Option<CageRef>,
+    memory: Option<NestBinding>,
+) -> Result<UnitId, Error> {
+    let mut workspace = TurnWorkspace::<3>::new();
+    publish_with_plan(units, binding, space, memory, None, &mut workspace)
+}
+
+fn publish_with_plan<'a, const N: usize>(
+    units: &'a UnitPool,
     mut binding: KernelBinding,
     space: Option<CageRef>,
     memory: Option<NestBinding>,
+    grant: Option<HoldingAccess<ContextPermit>>,
+    workspace: &mut TurnWorkspace<'a, N>,
 ) -> Result<UnitId, Error> {
     if memory.is_some() != (units.profile == KernelProfile::LocalNest) {
         return Err(Error::Unsupported);
     }
-    let mut workspace = TurnWorkspace::<3>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
     if let Some(nest) = memory {
@@ -226,7 +266,20 @@ pub(super) fn publish_unit_with_space(
     if let Some(space) = space {
         space.plan(&mut plan);
     }
+    if let Some(grant) = grant {
+        grant
+            .plan(&mut plan)
+            .map_err(crate::basis::nest::Error::Pend)?;
+    }
     plan.acquire(TurnMode::Slow, |held| {
+        if let Some(grant) = grant {
+            let authority = grant
+                .resolve(held)
+                .map_err(crate::basis::nest::Error::Pend)?;
+            if !authority.admits_unit(memory.expect("Context admission").context()) {
+                return Err(crate::basis::nest::Error::Scope.into());
+            }
+        }
         let unit = held.access(&units.state).expect("Unit owner").vacant()?;
         if let Some(nest) = memory {
             let affinity = binding.affinity.ok_or(Error::Unsupported)?;
