@@ -271,11 +271,10 @@ impl State {
         id: ProjectionId,
         authorization: Registration,
     ) -> Result<(), Error> {
-        let projection = self.view(id)?.projection;
-        if projection.authorization != Some(authorization) {
+        if !self.projection_grants(id)?.contains(&Some(authorization)) {
             return Err(Error::Scope);
         }
-        projection.phase = ProjectionPhase::Removing;
+        self.view(id)?.projection.phase = ProjectionPhase::Removing;
         Ok(())
     }
 }
@@ -290,30 +289,32 @@ impl Binding {
         mode: TurnMode,
         operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let (slot, grant) = self.state().acquire(|state| {
+        let (slot, grants) = self.state().acquire(|state| {
             let projection = state.view(id)?.projection;
-            Ok::<_, Error>((
-                projection.access.slot(),
-                if projection.phase == ProjectionPhase::Removing {
-                    None
-                } else {
-                    projection.authorization
-                },
-            ))
+            let slot = projection.access.slot();
+            let grants = if projection.phase == ProjectionPhase::Removing {
+                [None, None]
+            } else {
+                state.projection_grants(id)?
+            };
+            Ok::<_, Error>((slot, grants))
         })??;
-        let mut workspace = TurnWorkspace::<{ 2 + MAX_DEPTH }>::new();
+        let mut workspace = TurnWorkspace::<{ 2 + 2 * MAX_DEPTH }>::new();
         let mut plan = workspace.plan();
         plan.insert(self.state()).expect("original Nest");
         slot.plan(&mut plan);
-        if let Some(grant) = grant {
+        for grant in grants.into_iter().flatten() {
             grant.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
         plan.acquire(mode, |held| {
-            let grant_open = match grant.map(|g| g.check_admission(held)).transpose() {
-                Ok(_) => true,
-                Err(crate::basis::pend::Error::Revoked) => false,
-                Err(error) => return Err(Error::Pend(error)),
-            };
+            let mut grant_open = true;
+            for grant in grants.into_iter().flatten() {
+                match grant.check_admission(held) {
+                    Ok(()) => (),
+                    Err(crate::basis::pend::Error::Revoked) => grant_open = false,
+                    Err(error) => return Err(Error::Pend(error)),
+                }
+            }
             let (state, mut cell) = slot.together(held, self.state());
             let nest_open = state.record(self.id())?.phase != Phase::Draining;
             let mapping = state.mappings.original(id.mapping())?;

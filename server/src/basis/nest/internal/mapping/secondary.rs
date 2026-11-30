@@ -7,12 +7,13 @@ use crate::{
 };
 
 pub(super) struct Secondary {
+    span_grant: Option<crate::basis::pend::Registration>,
     id: ProjectionId,
     pub(super) projection: Projection,
 }
 
 /// Pay for simultaneous additional projections independently of the Mapping directory.
-/// The fixed-local profile supports one additional view per standalone Mapping
+/// The fixed-local profile supports one additional view per ordinary Mapping
 /// and one ordinary view per additional CPU Context.
 pub struct ProjectionStorage<const N: usize>([Entry<Secondary>; N]);
 
@@ -52,7 +53,12 @@ impl Secondaries {
         })
     }
 
-    pub(super) fn publish(&mut self, id: ProjectionId, projection: Projection) {
+    pub(super) fn publish(
+        &mut self,
+        id: ProjectionId,
+        projection: Projection,
+        span_grant: Option<crate::basis::pend::Registration>,
+    ) {
         let reservation = self
             .records
             .reserve()
@@ -64,7 +70,14 @@ impl Secondaries {
         );
         assert!(
             self.records
-                .publish(reservation, Secondary { id, projection })
+                .publish(
+                    reservation,
+                    Secondary {
+                        id,
+                        projection,
+                        span_grant
+                    }
+                )
                 .is_ok()
         );
     }
@@ -94,6 +107,23 @@ impl Secondaries {
 }
 
 impl State {
+    pub(super) fn projection_grants(
+        &mut self,
+        id: ProjectionId,
+    ) -> Result<[Option<crate::basis::pend::Registration>; 2], Error> {
+        let direct = self.view(id)?.projection.authorization;
+        let span = if id.secondary.is_some() {
+            self.secondaries
+                .as_mut()
+                .ok_or(Error::Gone)?
+                .original(id)?
+                .span_grant
+        } else {
+            None
+        };
+        Ok([direct, span])
+    }
+
     pub(in super::super) fn projection_target(
         &self,
         nest: NestId,
@@ -196,7 +226,14 @@ impl State {
     fn project_position(
         &mut self,
         request: ProjectRequest,
-    ) -> Result<(MappingObservation, ProjectionId), Error> {
+    ) -> Result<
+        (
+            MappingObservation,
+            ProjectionId,
+            Option<crate::basis::pend::Registration>,
+        ),
+        Error,
+    > {
         let context = request.context;
         if self.record(context.nest())?.phase != Phase::Open
             || self.active_context(context)?.0 != Phase::Open
@@ -204,9 +241,6 @@ impl State {
             return Err(Error::Shut);
         }
         let mapping = self.mappings.original(request.mapping)?;
-        if mapping.placement != Placement::Standalone {
-            return Err(Error::Scope);
-        }
         let relation = mapping.relation();
         let secondary = mapping.secondary;
         let primary_open = matches!(&mapping.primary, Inline::Live(view) if view.phase != ProjectionPhase::Removing);
@@ -231,12 +265,19 @@ impl State {
         if secondary.is_some() {
             return Err(Error::Capacity);
         }
+        relation
+            .placement
+            .check(self, context.nest(), relation.range)?;
+        let span = match relation.placement {
+            Placement::Reserved(id) => self.spans.authorization(id)?,
+            Placement::Standalone => None,
+        };
         let id = self
             .secondaries
             .as_ref()
             .ok_or(Error::Capacity)?
             .prepare(request.mapping, context)?;
-        Ok((relation, id))
+        Ok((relation, id, span))
     }
 }
 
@@ -259,7 +300,7 @@ impl Editor<'_, '_, '_> {
         }
         let binding = self.binding;
         let (input, leaf) = projection_input(receiver, access).map_err(Error::Cell)?;
-        let (relation, _) = binding
+        let (relation, _, span) = binding
             .state()
             .acquire(|state| state.project_position(request))??;
         if input.rights() != request.rights
@@ -272,11 +313,15 @@ impl Editor<'_, '_, '_> {
             return Err(Error::Scope);
         }
         let physical = input.physical();
-        let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
+        let mut space =
+            TurnWorkspace::<{ 4 + HOLDING_TURNS + crate::basis::pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
         request.permit.plan(&mut plan).map_err(Error::Pend)?;
         input.plan(&mut plan);
+        if let Some(span) = span {
+            span.plan_admission(&mut plan).map_err(Error::Pend)?;
+        }
         self.work.prepared = Some(
             self.root
                 .prepare_translation(
@@ -299,7 +344,10 @@ impl Editor<'_, '_, '_> {
                     return Err(Error::Scope);
                 }
                 let state = held.access(binding.state()).expect("original Nest");
-                let (current, id) = state.project_position(request)?;
+                let (current, id, current_span) = state.project_position(request)?;
+                if current_span != span {
+                    return Err(Error::Busy);
+                }
                 let native = state.active_context(request.context)?.1;
                 let translation = self
                     .work
@@ -321,10 +369,15 @@ impl Editor<'_, '_, '_> {
                     .permit
                     .prepare_use(held, id.target())
                     .map_err(Error::Pend)?;
+                let span_use = span
+                    .map(|span| span.prepare_use(held, id.target()))
+                    .transpose()
+                    .map_err(Error::Pend)?;
                 let accepted = input
                     .accept(held, id.consumer(), request.context)
                     .map_err(Error::Cell)?;
                 let registration = branch.publish(held);
+                let span_registration = span_use.map(|prepared| prepared.publish(held));
                 let projection = Projection::installing(
                     input.rights(),
                     accepted,
@@ -339,7 +392,7 @@ impl Editor<'_, '_, '_> {
                     .secondaries
                     .as_mut()
                     .expect("original directory")
-                    .publish(id, projection);
+                    .publish(id, projection, span_registration);
                 state
                     .mappings
                     .original(request.mapping)

@@ -694,6 +694,7 @@ fn check_processor_context(
         .unwrap();
     projections::check(
         owner,
+        issuer,
         primary,
         &peer,
         id,

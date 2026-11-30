@@ -65,6 +65,7 @@ pub(super) fn on_peer(slot: &CpuContextSlot) {
 #[inline(never)]
 pub(super) fn check(
     owner: &mut LocalNest<'_, '_>,
+    issuer: &NestIssuer,
     tree: &Tree<'_>,
     other: &Tree<'_>,
     context: nest::ContextId,
@@ -97,6 +98,7 @@ pub(super) fn check(
     let primary_table = tree.find(0, ADDRESS).unwrap();
     let peer_table = other.find(0, ADDRESS).unwrap();
     let descriptor = |table: Node| unsafe { mapping::descriptor((table.store, table.id), ADDRESS) };
+    check_reserved(owner, issuer, cell, context, grant, admin);
     for primary_first in [true, false] {
         let access = SOURCE
             .prepare(
@@ -288,5 +290,117 @@ pub(super) fn check(
     assert_eq!(tree.allowance.balance(), Ok(before));
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-dual-projection same-cell=1 same-va=1 rw-r=1 peer-store-fault=1 primary-first=1 peer-first=1 context-close=1 exact-refund=1\n",
+    );
+}
+
+// Each leaf has its own registration under the reservation branch. The
+// secondary has a second, independent registration under its Context branch.
+#[inline(never)]
+fn check_reserved(
+    owner: &mut LocalNest<'_, '_>,
+    issuer: &NestIssuer,
+    cell: cell::CellId,
+    context: nest::ContextId,
+    project_grant: HoldingAccess<nest::ContextPermit>,
+    admin: HoldingAccess<nest::ContextPermit>,
+) {
+    static ROOT: DirectSlot<nest::NestReserve> = DirectSlot::new();
+    static LEAF: DirectSlot<nest::NestReserve> = DirectSlot::new();
+    static CONTEXT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let address = InternalAddress::new(ADDRESS);
+    let range = address.range(ByteLength::new(PAGE)).unwrap();
+    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
+    let (root, ancestor) = issuer.issue_reserve(&ROOT, range, Fast).unwrap();
+    let (leaf, _) = issuer.derive_reserve(root, &LEAF, range, Fast).unwrap();
+    let span = owner.reserve_span_authorized(range, leaf, Fast).unwrap();
+    let primary = SOURCE
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            &PRIMARY,
+            Fast,
+        )
+        .unwrap();
+    let mapping =
+        unsafe { owner.map(Placement::Reserved(span), address, &PRIMARY, primary, Fast) }.unwrap();
+    let inline = mapping.projection();
+    assert_eq!(
+        unsafe { owner.advance_projection(inline, Fast) },
+        Ok(ProjectionProgress::Active)
+    );
+    let (grant, revoker) = owner
+        .derive_context(project_grant, &CONTEXT, nest::ContextRights::Project, Fast)
+        .unwrap();
+    let access = || {
+        SOURCE
+            .prepare(
+                cell,
+                bytes,
+                cell::AccessRequest::for_context(context, Rights::READ),
+                &PEER,
+                Fast,
+            )
+            .unwrap()
+    };
+    let first = owner
+        .prepare_project(mapping, context, grant, Rights::READ)
+        .unwrap();
+    let extra = project(first, access()).unwrap();
+    issue(Command::Advance(extra, ProjectionProgress::Active));
+    unsafe { (ADDRESS as *mut u64).write_volatile(71) };
+    issue(Command::Read(71));
+    let _context_sweep = revoker.revoke().unwrap();
+    issue(Command::Advance(extra, ProjectionProgress::Removed));
+    assert_eq!(
+        owner.observe_span(span).unwrap().phase,
+        nest::SpanPhase::Open
+    );
+    unsafe { (ADDRESS as *mut u64).write_volatile(72) };
+    assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, 72);
+    let next = owner
+        .prepare_project(mapping, context, admin, Rights::READ)
+        .unwrap();
+    let extra = project(next, access()).unwrap();
+    issue(Command::Advance(extra, ProjectionProgress::Active));
+    issue(Command::Read(72));
+    let sweep = ancestor.revoke().unwrap();
+    for _ in 0..32 {
+        owner.advance_revoke(&sweep, Fast).unwrap();
+        if owner.observe_span(span).unwrap().phase == nest::SpanPhase::Shutting
+            && owner.observe_projection(extra).unwrap().phase == nest::ProjectionPhase::Removing
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        owner.observe_span(span).unwrap().phase,
+        nest::SpanPhase::Shutting
+    );
+    assert_eq!(
+        owner.observe_projection(extra).unwrap().phase,
+        nest::ProjectionPhase::Removing
+    );
+    assert_eq!(
+        unsafe { owner.advance_revoked_span(span, Fast) },
+        Ok(Progress::Pending)
+    );
+    assert_eq!(owner.observe_projection(inline), Err(nest::Error::Gone));
+    assert_eq!(
+        unsafe { owner.advance_revoked_span(span, Fast) },
+        Ok(Progress::Pending)
+    );
+    assert!(owner.mapping_at(address).unwrap().is_some());
+    issue(Command::Advance(extra, ProjectionProgress::Removed));
+    assert_eq!(
+        unsafe { owner.advance_revoked_span(span, Fast) },
+        Ok(Progress::Retired)
+    );
+    assert_eq!(owner.mapping_at(address), Ok(None));
+    grant.release().unwrap();
+    leaf.release().unwrap();
+    root.release().unwrap();
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS reserved-dual context-only=1 original-span=1 ancestor-denied=1 independent-drain=1 span-retired=1\n",
     );
 }
