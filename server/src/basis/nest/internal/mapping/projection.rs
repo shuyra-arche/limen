@@ -1,7 +1,7 @@
 //! The one inline LocalRoot projection and its native access lifecycle.
 
-use super::super::{Binding, ContextId, Error, LocalNest, NestId, Phase, SpanId};
-use super::{ActiveWork, Mapping, MappingId, MappingIndex};
+use super::super::{Binding, ContextId, Error, LocalNest, NestId, Phase};
+use super::{ActiveWork, Mapping, MappingId, MappingIndex, Placement};
 use crate::{
     basis::{
         cell::{
@@ -103,7 +103,7 @@ pub enum ProjectionProgress {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectionObservation {
-    pub span: SpanId,
+    pub placement: Placement,
     pub range: InternalRange,
     pub rights: Rights,
     pub access: AccessId,
@@ -187,7 +187,7 @@ impl Mapping {
     pub(super) fn observation(&self) -> ProjectionObservation {
         let projection = &self.projection;
         ProjectionObservation {
-            span: self.span,
+            placement: self.placement,
             range: self.range,
             rights: projection.rights,
             access: projection.access.id(),
@@ -257,8 +257,8 @@ impl Binding {
             let (state, mut cell) = slot.together(held, self.state());
             let nest_open = state.record(self.id())?.phase != Phase::Draining;
             let mapping = state.mappings.original(id.mapping())?;
-            let (span, range) = (mapping.span, mapping.range);
-            let span_open = match state.spans.check_map(span, range) {
+            let (placement, range) = (mapping.placement, mapping.range);
+            let placement_open = match placement.check(state, self.id(), range) {
                 Ok(()) => true,
                 Err(Error::Shut) => false,
                 Err(error) => return Err(error),
@@ -266,7 +266,7 @@ impl Binding {
             let mapping = state.mappings.original(id.mapping())?;
             if !grant_open
                 || !nest_open
-                || !span_open
+                || !placement_open
                 || !mapping
                     .projection
                     .access
@@ -393,8 +393,8 @@ impl LocalNest<'_, '_> {
                 {
                     return Err(Error::Cell(cell::Error::Shut));
                 }
-                let (span, range) = (original.span, original.range);
-                state.spans.check_map(span, range)?;
+                let (placement, range) = (original.placement, original.range);
+                placement.check(state, binding.id(), range)?;
                 let original = state.mappings.original(id.mapping())?;
                 if original.projection.phase != ProjectionPhase::Active {
                     return Err(Error::Busy);
