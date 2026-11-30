@@ -237,8 +237,9 @@ impl CpuContextSlot {
         })
     }
 
-    /// Join a primary owner's exact standalone address selection, an original
-    /// Context Project holding and a complete Cell access on this processor.
+    /// Join the primary owner's exact address selection, the Context Project
+    /// holding and the Cell access on this processor. Reserved placements
+    /// also retain the original Span authorization when one is present.
     ///
     /// # Safety
     /// The caller controls the trusted fixed-local environment. All code,

@@ -369,6 +369,8 @@ impl Editor<'_, '_, '_> {
                     .permit
                     .prepare_use(held, id.target())
                     .map_err(Error::Pend)?;
+                // ContextPermit and NestReserve have distinct typed branches.
+                // Preflight both registrations before consuming the Cell input.
                 let span_use = span
                     .map(|span| span.prepare_use(held, id.target()))
                     .transpose()
