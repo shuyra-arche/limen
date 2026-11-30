@@ -36,7 +36,7 @@ impl ProjectionId {
     }
 
     pub fn context(self) -> ContextId {
-        ContextId(self.0.scope())
+        ContextId::local(self.0.scope())
     }
 
     pub(in super::super) fn from_target(nest: NestId, target: UseTarget) -> Option<Self> {

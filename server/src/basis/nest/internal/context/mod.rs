@@ -1,0 +1,339 @@
+//! Additional logical CPU contexts and the native trees retained on their behalf.
+
+mod authority;
+pub use authority::{ContextPermit, ContextRights};
+
+use super::{CellPage, Error, LocalNest, Nest, NestId, Phase, Progress, TableId, TurnMode};
+use crate::basis::pend::{BranchRevoker, DirectSlot, HoldingAccess};
+use crate::metal::sync::treaty::TurnWorkspace;
+use crate::metal::{
+    identity::treaty::{Entry, GenerationTable, Key, ReserveError},
+    memory::mmu::{
+        internal::{RetainedRoot, RootRetirement},
+        table::TableProgress,
+    },
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Identity {
+    Local(NestId),
+    Additional(Key<NestId>),
+}
+
+/// A logical Context belongs to exactly one original Nest generation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContextId(Identity);
+
+impl ContextId {
+    pub(super) fn local(nest: NestId) -> Self {
+        Self(Identity::Local(nest))
+    }
+
+    pub fn nest(self) -> NestId {
+        match self.0 {
+            Identity::Local(nest) => nest,
+            Identity::Additional(key) => key.scope(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContextObservation {
+    pub root: TableId,
+    pub phase: Phase,
+}
+
+pub(super) enum Material {
+    Frozen(RetainedRoot<CellPage>),
+    Retiring(RootRetirement<CellPage>),
+}
+
+type Materials = &'static mut [Option<Material>];
+
+/// Caller-paid directory positions and independent native return positions.
+pub struct ContextStorage<const N: usize> {
+    records: [Entry<ContextObservation>; N],
+    material: [Option<Material>; N],
+}
+
+impl<const N: usize> ContextStorage<N> {
+    pub const fn new() -> Self {
+        Self {
+            records: [const { Entry::EMPTY }; N],
+            material: [const { None }; N],
+        }
+    }
+}
+
+impl<const N: usize> Default for ContextStorage<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub(super) struct ContextIndex {
+    scope: usize,
+    records: GenerationTable<'static, usize, ContextObservation>,
+    materials: Option<Materials>,
+    live: usize,
+    cursor: usize,
+}
+
+impl ContextIndex {
+    pub(super) fn new<const N: usize>(
+        storage: &'static mut ContextStorage<N>,
+    ) -> Result<Self, Error> {
+        if N == 0 {
+            return Err(Error::Capacity);
+        }
+        let scope = core::ptr::from_ref(storage).addr();
+        Ok(Self {
+            scope,
+            records: GenerationTable::new(scope, &mut storage.records)
+                .map_err(|_| Error::Capacity)?,
+            materials: Some(&mut storage.material),
+            live: 0,
+            cursor: 0,
+        })
+    }
+
+    pub(super) fn take_materials(&mut self) -> Materials {
+        self.cursor = 0;
+        self.materials.take().expect("unpublished Context storage")
+    }
+
+    pub(super) fn return_materials(&mut self, material: Materials) {
+        assert_eq!(self.live, 0);
+        assert!(self.materials.replace(material).is_none());
+    }
+
+    fn key(&self, id: ContextId) -> Result<Key<usize>, Error> {
+        match id.0 {
+            Identity::Additional(key) => Ok(Key::new(self.scope, key.slot(), key.generation())),
+            Identity::Local(_) => Err(Error::Scope),
+        }
+    }
+}
+
+impl super::State {
+    fn additional(&mut self, id: ContextId) -> Result<&mut ContextObservation, Error> {
+        self.record(id.nest())?;
+        let index = self.contexts.as_mut().ok_or(Error::Gone)?;
+        let key = index.key(id)?;
+        index.records.get_mut(key).ok_or(Error::Gone)
+    }
+
+    fn close_context(&mut self, id: ContextId) -> Result<(), Error> {
+        let record = self.additional(id)?;
+        if record.phase == Phase::Open {
+            record.phase = Phase::Shutting;
+        }
+        Ok(())
+    }
+}
+
+impl Nest {
+    /// Observe the exact logical Context. An open, unbound root has no installed use.
+    pub fn observe_context(&self, id: ContextId) -> Result<ContextObservation, Error> {
+        self.state.acquire(|state| {
+            let parent = state.record(id.nest())?;
+            if matches!(id.0, Identity::Local(_)) {
+                return Ok(ContextObservation {
+                    root: parent.root,
+                    phase: parent.phase,
+                });
+            }
+            let index = state.contexts.as_ref().ok_or(Error::Gone)?;
+            index
+                .records
+                .get(index.key(id)?)
+                .copied()
+                .ok_or(Error::Gone)
+        })?
+    }
+}
+
+impl LocalNest<'_, '_> {
+    /// Publish a logical environment with no ordinary projections or processor
+    /// associations. The trusted owner supplies a previously withdrawn or
+    /// never-installed original tree. Rejection returns that same owner.
+    pub fn create_context(
+        &mut self,
+        root: RetainedRoot<CellPage>,
+        receiver: &'static DirectSlot<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<
+        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
+        (RetainedRoot<CellPage>, Error),
+    > {
+        let binding = self.binding;
+        let mut original = Some(root);
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        receiver.plan_publication(&mut plan);
+        let result = plan
+            .acquire(mode, |held| {
+                let state = held.access(binding.state()).expect("original Nest");
+                if state.record(binding.id())?.phase != Phase::Open {
+                    return Err(Error::Shut);
+                }
+                let index = state.contexts.as_ref().ok_or(Error::Capacity)?;
+                let key = index.records.next_key().map_err(|e| match e {
+                    ReserveError::IdentityExhausted => Error::Exhausted,
+                    _ => Error::Capacity,
+                })?;
+                let id = ContextId(Identity::Additional(Key::new(
+                    binding.id(),
+                    key.slot(),
+                    key.generation(),
+                )));
+                let (holding, revoker) = receiver
+                    .publish(
+                        held,
+                        ContextPermit {
+                            id,
+                            rights: ContextRights::InspectAndShut,
+                        },
+                    )
+                    .map_err(Error::Pend)?;
+                let index = held
+                    .access(binding.state())
+                    .expect("original Nest")
+                    .contexts
+                    .as_mut()
+                    .expect("preflighted directory");
+                let reservation = index
+                    .records
+                    .reserve()
+                    .expect("preflighted Context identity");
+                assert_eq!(key, reservation.key());
+                let root = original.take().expect("unconsumed Context root");
+                let observation = ContextObservation {
+                    root: root.id(),
+                    phase: Phase::Open,
+                };
+                let slot = &mut self
+                    .context_material
+                    .as_mut()
+                    .expect("published Context storage")[key.slot().index()];
+                assert!(slot.replace(Material::Frozen(root)).is_none());
+                assert!(index.records.publish(reservation, observation).is_ok());
+                index.live += 1;
+                Ok((id, holding, revoker))
+            })
+            .map_err(Error::from)
+            .and_then(core::convert::identity);
+        result.map_err(|e| (original.expect("rejected Context retains original root"), e))
+    }
+
+    /// Close the exact additional Context. Closing the primary installation
+    /// uses the existing whole-Nest protocol.
+    pub fn shut_context(&mut self, id: ContextId) -> Result<(), Error> {
+        if id.nest() != self.id() {
+            return Err(Error::Scope);
+        }
+        self.binding
+            .state()
+            .acquire(|state| state.close_context(id))?
+    }
+
+    /// Advance at most one native return operation. The linear material
+    /// stays in its caller-paid position across retries and admission checks.
+    pub fn advance_context_retirement(
+        &mut self,
+        id: ContextId,
+        mode: TurnMode,
+    ) -> Result<Progress, Error> {
+        let binding = self.binding;
+        if id.nest() != binding.id() {
+            return Err(Error::Scope);
+        }
+        let key = binding.state().acquire(|state| {
+            state.record(id.nest())?;
+            let index = state.contexts.as_mut().ok_or(Error::Gone)?;
+            let key = index.key(id)?;
+            let record = index.records.get_mut(key).ok_or(Error::Gone)?;
+            if record.phase == Phase::Open {
+                return Err(Error::State);
+            }
+            record.phase = Phase::Draining;
+            Ok(key)
+        })??;
+        // Material is accessed only through the exclusive LocalNest. No Nest
+        // Turn is held while the original table and allocator Turns are acquired.
+        let slot = &mut self
+            .context_material
+            .as_mut()
+            .expect("published Context storage")[key.slot().index()];
+        match slot.as_mut().expect("retained Context material") {
+            Material::Frozen(_) => {
+                let Some(Material::Frozen(root)) = slot.take() else {
+                    unreachable!()
+                };
+                match root.begin_retirement(mode) {
+                    Ok(retirement) => *slot = Some(Material::Retiring(retirement)),
+                    Err((root, e)) => {
+                        *slot = Some(Material::Frozen(root));
+                        return Err(Error::Table(e));
+                    }
+                }
+                return Ok(Progress::Pending);
+            }
+            Material::Retiring(retirement) => {
+                if retirement.advance(mode).map_err(Error::Table)? == TableProgress::Pending {
+                    return Ok(Progress::Pending);
+                }
+            }
+        }
+        binding.state().acquire(|state| {
+            state.record(id.nest())?;
+            let index = state.contexts.as_mut().ok_or(Error::Gone)?;
+            index
+                .records
+                .detach(key)
+                .expect("original withdrawn Context");
+            let (done, _) = index.records.reclaim(key).expect("detached Context");
+            index.records.release(done).expect("original Context slot");
+            index.live -= 1;
+            *slot = None;
+            Ok::<_, Error>(Progress::Retired)
+        })?
+    }
+
+    pub(super) fn drain_contexts(&mut self) -> Result<bool, Error> {
+        let binding = self.binding;
+        let step = binding.state().acquire(|state| {
+            state.record(binding.id())?;
+            let Some(index) = state.contexts.as_mut().filter(|index| index.live != 0) else {
+                return Ok(None);
+            };
+            let step = index
+                .records
+                .published_at(index.cursor)
+                .map(|(key, record)| {
+                    (
+                        ContextId(Identity::Additional(Key::new(
+                            binding.id(),
+                            key.slot(),
+                            key.generation(),
+                        ))),
+                        record.phase,
+                    )
+                });
+            if step.is_none() {
+                index.cursor += 1;
+            }
+            Ok::<_, Error>(Some(step))
+        })??;
+        match step {
+            None => return Ok(false),
+            Some(None) => (),
+            Some(Some((id, Phase::Open))) => self.shut_context(id)?,
+            Some(Some((id, _))) => {
+                self.advance_context_retirement(id, TurnMode::Slow)?;
+            }
+        }
+        Ok(true)
+    }
+}

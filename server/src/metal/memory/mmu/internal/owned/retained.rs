@@ -25,6 +25,11 @@ pub struct RetainedRoot<M: TableMaterial> {
 }
 
 impl<M: TableMaterial> RetainedRoot<M> {
+    /// Identity of this original table allocation through transfer and withdrawal.
+    pub fn id(&self) -> TableId {
+        self.id
+    }
+
     /// Freeze an initialized private root without selecting a processor.
     ///
     /// # Safety
