@@ -1,6 +1,6 @@
 //! Requester identity and the sequence retained by its original controller.
 
-use super::{Error, directory::Context};
+use super::{Error, directory::Context, translation::Roots};
 use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 
 /// Sequence resident with the original physical register scope. The
@@ -49,19 +49,23 @@ impl Sequence {
 pub struct Binding {
     pub(super) controller: PhysicalAddress,
     pub(super) generation: u64,
-    pub(super) context: Context,
+    pub(super) context: Context<Roots>,
 }
 
 impl Binding {
-    pub(super) fn new(controller: PhysicalAddress, generation: u64, context: Context) -> Self {
+    pub(super) fn new(
+        controller: PhysicalAddress,
+        generation: u64,
+        context: Context<impl Into<Roots>>,
+    ) -> Self {
         Self {
             controller,
             generation,
-            context,
+            context: context.configuration(),
         }
     }
 
-    pub fn context(self) -> Context {
+    pub fn context(self) -> Context<Roots> {
         self.context
     }
 }

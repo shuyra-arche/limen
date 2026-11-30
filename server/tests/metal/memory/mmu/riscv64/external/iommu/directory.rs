@@ -5,6 +5,7 @@ use limen_treaty::model::PhysicalAddress;
 fn basic_and_extended_contexts_use_their_own_directory_boundaries() {
     let basic = Profile {
         sv39: true,
+        sv39x4: false,
         debug_translation: false,
         extended_context: false,
         little_endian_tables: true,
@@ -43,6 +44,7 @@ fn cutoff_keeps_the_requester_and_its_slot_until_original_retirement() {
 
     let profile = Profile {
         sv39: true,
+        sv39x4: false,
         debug_translation: false,
         extended_context: true,
         little_endian_tables: true,
@@ -79,7 +81,7 @@ fn cutoff_keeps_the_requester_and_its_slot_until_original_retirement() {
             profile,
             Context {
                 device: 63,
-                root: PhysicalAddress::new(0x5000),
+                root: PhysicalAddress::new(0x5000).into(),
                 ..original.context
             }
         ),
@@ -111,4 +113,91 @@ fn cutoff_keeps_the_requester_and_its_slot_until_original_retirement() {
     table.publish(entry, replacement, &order);
     assert_ne!(table.binding(56), Some(original));
     assert_eq!(table.binding(56), Some(replacement));
+}
+
+#[test]
+fn nested_roots_and_tags_preserve_both_address_spaces() {
+    use super::{Binding, DeviceOrder};
+    use crate::metal::memory::mmu::external::iommu::{
+        Description,
+        translation::{GuestPage, Roots},
+    };
+    use std::boxed::Box;
+
+    let caps = 0x10 | (48u64 << 32) | (1 << 9) | (1 << 17);
+    let profile = |caps, fctl| {
+        Description::describe(caps, fctl)
+            .unwrap()
+            .profile(Directory::Off)
+    };
+    let host = PhysicalAddress::new(0x4000);
+    let guest = GuestPage::new(1 << 39).unwrap();
+    let context = Context {
+        device: 1,
+        pscid: 7,
+        root: Roots::Nested {
+            first: guest,
+            second: host,
+            gscid: 9,
+        },
+    };
+    assert_eq!(
+        context.words(profile(caps, 0)),
+        Ok([1, (8 << 60) | (9 << 44) | 4, 7 << 12, (8 << 60) | (1 << 27)])
+    );
+    for (caps, fctl) in [
+        (caps & !(1 << 9), 0),
+        (caps & !(1 << 17), 0),
+        (caps, 1),
+        (caps, 4),
+    ] {
+        assert_eq!(context.words(profile(caps, fctl)), Err(Error::Mode));
+    }
+    assert_eq!(GuestPage::new(1 << 41), Err(Error::Address));
+    assert_eq!(GuestPage::new(1), Err(Error::Address));
+    let nested = |gscid, second, first| Context {
+        device: 2,
+        root: Roots::Nested {
+            first,
+            second: PhysicalAddress::new(second),
+            gscid,
+        },
+        ..context
+    };
+    assert_eq!(
+        nested(9, 0x5000, guest).words(profile(caps, 0)),
+        Err(Error::Address)
+    );
+    assert_eq!(
+        nested(9, 1 << 48, guest).words(profile(caps, 0)),
+        Err(Error::Address)
+    );
+    let profile = profile(caps, 0);
+    let mut records = [None; 2];
+    let mut table = Table::admit(
+        Box::leak(Box::new(Page::EMPTY)),
+        PhysicalAddress::new(0x1000),
+        &mut records,
+        profile,
+        DirectoryWord(0),
+    )
+    .unwrap();
+    let binding = Binding::new(host, 1, context);
+    let entry = table.entry(profile, context).unwrap();
+    table.publish(entry, binding, &DeviceOrder::simulated());
+    for other in [
+        nested(9, 0x8000, guest),
+        nested(9, 0x4000, GuestPage::new(0).unwrap()),
+    ] {
+        assert!(matches!(table.entry(profile, other), Err(Error::Mode)));
+    }
+    assert!(table.entry(profile, nested(9, 0x4000, guest)).is_ok());
+    assert!(table.entry(profile, nested(10, 0x8000, guest)).is_ok());
+    table.block(profile, binding, &DeviceOrder::simulated());
+    assert!(matches!(
+        table.entry(profile, nested(9, 0x8000, guest)),
+        Err(Error::Mode)
+    ));
+    table.retire(profile, binding, &DeviceOrder::simulated());
+    assert!(table.entry(profile, nested(9, 0x8000, guest)).is_ok());
 }

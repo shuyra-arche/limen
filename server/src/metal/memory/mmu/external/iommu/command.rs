@@ -24,6 +24,7 @@ enum CommandIdentity {
 pub enum Refresh {
     Directory,
     FirstStage,
+    SecondStage,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +46,7 @@ impl Effect {
     fn first_step(self) -> Step {
         match self {
             Self::Refreshed(_, Refresh::FirstStage) => Step::FirstStage,
+            Self::Refreshed(_, Refresh::SecondStage) => Step::SecondStage,
             _ => Step::Directory,
         }
     }
@@ -64,6 +66,7 @@ impl Effect {
 enum Step {
     Directory,
     FirstStage,
+    SecondStage,
 }
 
 struct Pending {
@@ -76,7 +79,19 @@ impl Pending {
     fn operation(&self) -> Invalidate {
         match self.step {
             Step::Directory => Invalidate::Device(self.effect.binding().context.device),
-            Step::FirstStage => Invalidate::FirstStage,
+            Step::FirstStage => match self.effect.binding().context.root.guest() {
+                Some((id, _)) => Invalidate::GuestFirstStage(id),
+                None => Invalidate::FirstStage,
+            },
+            Step::SecondStage => Invalidate::SecondStage(
+                self.effect
+                    .binding()
+                    .context
+                    .root
+                    .guest()
+                    .expect("nested binding")
+                    .0,
+            ),
         }
     }
 }
@@ -145,6 +160,13 @@ impl Commands {
         }
         if matches!(pending.step, Step::Directory) && pending.effect.requires_first_stage() {
             pending.step = Step::FirstStage;
+            return Err(Error::Busy);
+        }
+        if matches!(pending.step, Step::FirstStage)
+            && pending.effect.requires_first_stage()
+            && pending.effect.binding().context.root.guest().is_some()
+        {
+            pending.step = Step::SecondStage;
             return Err(Error::Busy);
         }
         let effect = pending.effect;

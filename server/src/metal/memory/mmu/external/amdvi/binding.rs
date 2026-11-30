@@ -153,8 +153,9 @@ impl BindingControl for Controller<'_> {
     type Command = u64;
     type Error = Error;
 
-    unsafe fn begin_binding(&mut self, context: Context) -> BindingSubmission<Self> {
-        let binding = unsafe { self.begin_bind(context) }.map_err(BindingRejection::Rejected)?;
+    unsafe fn begin_binding(&mut self, context: impl Into<Context>) -> BindingSubmission<Self> {
+        let binding =
+            unsafe { self.begin_bind(context.into()) }.map_err(BindingRejection::Rejected)?;
         Ok(BindingCommand::new(
             binding.number,
             BindingEffect::Bound(binding),

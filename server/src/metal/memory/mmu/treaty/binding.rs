@@ -16,7 +16,10 @@ pub trait BindingControl: Sealed + Sized {
     /// # Safety
     /// Quiesce the requester through publication. Retain the routing,
     /// translation storage and domains under the native controller's rules.
-    unsafe fn begin_binding(&mut self, context: Self::Context) -> BindingSubmission<Self>;
+    unsafe fn begin_binding(
+        &mut self,
+        context: impl Into<Self::Context>,
+    ) -> BindingSubmission<Self>;
 
     /// Publish maintenance for this exact binding.
     ///

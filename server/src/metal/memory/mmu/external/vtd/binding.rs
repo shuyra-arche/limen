@@ -237,8 +237,8 @@ impl BindingControl for Controller<'_> {
     type Command = CommandId;
     type Error = Error;
 
-    unsafe fn begin_binding(&mut self, context: Context) -> BindingSubmission<Self> {
-        unsafe { self.begin_bind(context) }.map_err(BindingRejection::Rejected)?;
+    unsafe fn begin_binding(&mut self, context: impl Into<Context>) -> BindingSubmission<Self> {
+        unsafe { self.begin_bind(context.into()) }.map_err(BindingRejection::Rejected)?;
         Ok(self.unsettled_change().expect("accepted binding"))
     }
 
