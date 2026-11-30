@@ -4,7 +4,7 @@ use core::cell::RefCell;
 use super::{CellPage, ContextId, Error, LocalNest, Material, Nest, Phase, TurnMode};
 use crate::metal::memory::mmu::{
     internal::{LocalRoot, RetainedRoot},
-    treaty::LocalContext,
+    treaty::{Context, LocalContext},
 };
 
 /// Bounded discovery for the original processor's installation and stop duties.
@@ -14,6 +14,31 @@ pub enum CpuUse {
     Starting(usize),
     Installed(usize),
     Withdrawing(usize),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ProcessorState {
+    Offered(usize),
+    Starting(usize),
+    Installed(Context),
+    Withdrawing(usize),
+}
+
+impl ProcessorState {
+    fn observation(self) -> CpuUse {
+        match self {
+            Self::Offered(cpu) => CpuUse::Offered(cpu),
+            Self::Starting(cpu) => CpuUse::Starting(cpu),
+            Self::Installed(native) => CpuUse::Installed(native.processor()),
+            Self::Withdrawing(cpu) => CpuUse::Withdrawing(cpu),
+        }
+    }
+}
+
+enum Gate {
+    Open,
+    Retained,
+    Closed,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,7 +75,7 @@ impl LocalNest<'_, '_> {
                 unreachable!()
             };
             assert!(record.transfer.replace(tree).is_none());
-            record.cpu = Some(CpuUse::Offered(processor));
+            record.cpu = Some(ProcessorState::Offered(processor));
             Ok(())
         })?
     }
@@ -58,7 +83,8 @@ impl LocalNest<'_, '_> {
 
 impl Nest {
     pub fn context_cpu_use(&self, id: ContextId) -> Result<Option<CpuUse>, Error> {
-        self.state.acquire(|state| Ok(state.additional(id)?.cpu))?
+        self.state
+            .acquire(|state| Ok(state.additional(id)?.cpu.map(ProcessorState::observation)))?
     }
 }
 
@@ -84,19 +110,24 @@ struct Original {
 impl Original {
     /// Check the complete admission gate and publish the discovered use under
     /// the same Nest Turn. Close can always see an earlier incomplete claim.
-    fn gate(&self, installed: bool) -> Result<bool, Error> {
+    fn gate(&self, installed: Option<Context>) -> Result<Gate, Error> {
         self.nest.state.acquire(|state| {
             let parent = state.record(self.id.nest())?.phase;
             let record = state.additional(self.id)?;
-            let open = parent == Phase::Open && record.view.phase == Phase::Open;
-            record.cpu = Some(if !open {
-                CpuUse::Withdrawing(self.processor)
-            } else if installed {
-                CpuUse::Installed(self.processor)
-            } else {
-                CpuUse::Starting(self.processor)
-            });
-            Ok(open)
+            if parent == Phase::Open && record.view.phase == Phase::Open {
+                record.cpu = Some(match installed {
+                    Some(context) => ProcessorState::Installed(context),
+                    None => ProcessorState::Starting(self.processor),
+                });
+                return Ok(Gate::Open);
+            }
+            if installed.is_some() && record.units != 0 {
+                // Already accepted Units still own their execution environment
+                // through the joint original Ended commit.
+                return Ok(Gate::Retained);
+            }
+            record.cpu = Some(ProcessorState::Withdrawing(self.processor));
+            Ok(Gate::Closed)
         })?
     }
 }
@@ -152,7 +183,7 @@ impl CpuContextSlot {
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            if record.cpu != Some(CpuUse::Offered(processor)) {
+            if record.cpu != Some(ProcessorState::Offered(processor)) {
                 return Err(Error::Scope);
             }
             local.native = Some(Native::Frozen(
@@ -163,9 +194,26 @@ impl CpuContextSlot {
                 id,
                 processor,
             });
-            record.cpu = Some(CpuUse::Starting(processor));
+            record.cpu = Some(ProcessorState::Starting(processor));
             Ok(())
         })?
+    }
+
+    pub(crate) fn execution_binding(&self, id: ContextId) -> Result<super::super::Binding, Error> {
+        let local = self.0.try_borrow().map_err(|_| Error::Busy)?;
+        let original = local
+            .owner
+            .as_ref()
+            .filter(|owner| owner.id == id)
+            .ok_or(Error::Gone)?;
+        let Some(Native::Bound(root, Step::Installed)) = &local.native else {
+            return Err(Error::State);
+        };
+        root.installed().ok_or(Error::Scope)?;
+        Ok(super::super::Binding {
+            nest: original.nest,
+            context: id,
+        })
     }
 
     /// Drive one local step. Closing either gate returns the original tree
@@ -192,7 +240,7 @@ impl CpuContextSlot {
             .ok_or(Error::Gone)?;
         match native.as_mut().expect("claimed CPU use") {
             Native::Frozen(_) => {
-                let open = original.gate(false)?;
+                let open = matches!(original.gate(None)?, Gate::Open);
                 let Some(Native::Frozen(tree)) = native.take() else {
                     unreachable!()
                 };
@@ -212,7 +260,8 @@ impl CpuContextSlot {
             }
             Native::Bound(root, step) => match step {
                 Step::Prepared | Step::Installing => {
-                    if matches!(step, Step::Prepared) && !original.gate(false)? {
+                    if matches!(step, Step::Prepared) && !matches!(original.gate(None)?, Gate::Open)
+                    {
                         *step = Step::Restored;
                     } else {
                         // Publish a durable retry position before the first
@@ -224,13 +273,12 @@ impl CpuContextSlot {
                     }
                 }
                 Step::Installed => {
-                    if root.installed().is_none() {
-                        return Err(Error::State);
+                    let (_, current) = root.installed().ok_or(Error::Scope)?;
+                    match original.gate(Some(current))? {
+                        Gate::Open => return Ok(CpuProgress::Installed),
+                        Gate::Retained => return Ok(CpuProgress::Pending),
+                        Gate::Closed => *step = Step::Restoring,
                     }
-                    if original.gate(true)? {
-                        return Ok(CpuProgress::Installed);
-                    }
-                    *step = Step::Restoring;
                 }
                 Step::Restoring => {
                     unsafe { root.restore() }.map_err(Error::Switch)?;

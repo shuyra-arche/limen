@@ -20,6 +20,18 @@ pub(in crate::metal::processor::execution) fn ready() -> bool {
                 .is_some_and(|runtime| runtime.covers_enabled()))
 }
 
+/// A fixed-local supervisor Unit may switch stacks in its original
+/// confirmed working tree. IRQ-driven entry and terminal stack coverage
+/// retain their separate admission, so every individual source stays masked.
+pub(in crate::metal::processor::execution) fn ready_in(
+    context: crate::metal::memory::mmu::treaty::Context,
+) -> bool {
+    context.root().is_some()
+        && context.is_current()
+        && profile::integer(crate::metal::processor::executor::riscv64::entry::status())
+        && supervisor::all_masked()
+}
+
 global_asm!(
     r#"
 .section .text.execution,"ax"

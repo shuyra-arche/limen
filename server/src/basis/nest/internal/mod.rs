@@ -158,17 +158,21 @@ impl State {
         processor: usize,
         unit: crate::basis::unit::UnitId,
     ) -> Result<ExecutionRef, Error> {
-        let record = self.record(binding.id)?;
+        let record = self.record(binding.id())?;
         if record.phase != Phase::Open {
             return Err(Error::Shut);
-        }
-        if record.context.processor() != processor || !record.context.is_current() {
-            return Err(Error::Scope);
         }
         let count = record
             .recoverable_refs
             .checked_add(1)
             .ok_or(Error::Exhausted)?;
+        let (phase, native) = self.active_context(binding.context())?;
+        if phase != Phase::Open {
+            return Err(Error::Shut);
+        }
+        if native.processor() != processor || !native.is_current() {
+            return Err(Error::Scope);
+        }
         let position = self
             .members
             .as_mut()
@@ -177,28 +181,40 @@ impl State {
         self.record(binding.id())
             .expect("checked Nest")
             .recoverable_refs = count;
+        if let Some(refs) = self
+            .context_unit_count(binding.context())
+            .expect("retained Context")
+        {
+            *refs += 1;
+        }
         Ok(ExecutionRef { binding, position })
     }
 
     pub(crate) fn release(
         &mut self,
-        id: NestId,
+        id: ContextId,
         unit: crate::basis::unit::UnitId,
         position: Option<Key<usize>>,
     ) -> Result<(), Error> {
         let count = self
-            .record(id)?
+            .record(id.nest())?
             .recoverable_refs
             .checked_sub(1)
             .ok_or(Error::State)?;
+        if self.context_unit_count(id)?.is_some_and(|refs| *refs == 0) {
+            return Err(Error::State);
+        }
         match (&mut self.members, position) {
-            (Some(members), Some(position)) => {
-                members.remove(position, ContextId::local(id), unit)?
-            }
+            (Some(members), Some(position)) => members.remove(position, id, unit)?,
             (None, None) => {}
             _ => return Err(Error::State),
         }
-        self.record(id).expect("checked Nest").recoverable_refs = count;
+        if let Some(refs) = self.context_unit_count(id).expect("original Context") {
+            *refs -= 1;
+        }
+        self.record(id.nest())
+            .expect("checked Nest")
+            .recoverable_refs = count;
         Ok(())
     }
 }
@@ -228,31 +244,37 @@ impl ExecutionRef {
 #[derive(Clone, Copy)]
 pub(crate) struct Binding {
     nest: &'static Nest,
-    id: NestId,
+    context: ContextId,
 }
 
 impl Binding {
     pub(crate) fn id(self) -> NestId {
-        self.id
+        self.context.nest()
     }
 
     pub(crate) fn context(self) -> ContextId {
-        ContextId::local(self.id)
+        self.context
     }
 
     pub(crate) fn state(self) -> &'static TurnLock<State> {
         &self.nest.state
     }
 
+    pub(crate) fn native(self) -> Result<Context, Error> {
+        self.state()
+            .acquire(|state| Ok(state.active_context(self.context)?.1))?
+    }
+
     pub(crate) fn check_current(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let record = held
-            .access(self.state())
-            .expect("original Nest protection")
-            .record(self.id)?;
-        if record.phase == Phase::Draining {
+        let state = held.access(self.state()).expect("original Nest protection");
+        if state.record(self.id())?.phase == Phase::Draining {
             return Err(Error::Shut);
         }
-        if !record.context.is_current() {
+        let (phase, native) = state.active_context(self.context)?;
+        if phase == Phase::Draining {
+            return Err(Error::Shut);
+        }
+        if !native.is_current() {
             return Err(Error::Scope);
         }
         Ok(())
@@ -333,7 +355,10 @@ impl Nest {
         match published {
             Ok((id, context_material)) => Ok(LocalNest {
                 context_material,
-                binding: Binding { nest: self, id },
+                binding: Binding {
+                    nest: self,
+                    context: ContextId::local(id),
+                },
                 root,
                 work: Work::new(),
                 retired: false,
@@ -368,7 +393,7 @@ pub struct LocalNest<'control, 'scope> {
 
 impl LocalNest<'_, '_> {
     pub fn id(&self) -> NestId {
-        self.binding.id
+        self.binding.id()
     }
 
     pub fn context(&self) -> ContextId {

@@ -194,6 +194,100 @@ fn install_context(
     );
 }
 
+fn resident_context() -> &'static CpuContextSlot {
+    unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() }
+}
+
+use limen_server::basis::unit::UnitId;
+static ENDING_UNIT: TurnLock<Option<UnitId>> = TurnLock::new(None);
+
+pub(super) fn start_ending_unit(id: ContextId) -> UnitId {
+    issue(Work::EndContextUnit(id));
+    await_flag(&ENDING, "actual additional Context Unit reached Ending");
+    ENDING_UNIT.acquire(|unit| unit.take().unwrap()).unwrap()
+}
+
+pub(super) fn finish_ending_unit() {
+    FINALIZE.store(true, Release);
+    await_flag(&DONE, "original additional Context Unit reached Ended");
+}
+
+fn read_context(current: &mut Current) -> u64 {
+    assert_eq!(current.processor(), peer());
+    let first = unsafe { (super::ALIAS as *const u64).read_volatile() };
+    current.yield_now().unwrap();
+    assert_eq!(current.processor(), peer());
+    assert_eq!(
+        unsafe { (super::ALIAS as *const u64).read_volatile() },
+        first
+    );
+    first
+}
+
+fn end_context_unit(id: ContextId) {
+    let execution = execution();
+    let slot = resident_context();
+    let unit =
+        unsafe { handoff::create_in_cpu_context(&execution.units, read_context, slot, id, None) }
+            .unwrap();
+    assert_eq!(execution.units.context(unit), Ok(Some(id)));
+    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let occupancy = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(occupancy.unit(), unit);
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        occupancy,
+    )
+    .unwrap();
+    let occupancy = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(occupancy.unit(), unit);
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
+    ENDING_UNIT
+        .acquire(|pending| *pending = Some(unit))
+        .unwrap();
+    ENDING.store(true, Release);
+    await_flag(&FINALIZE, "close won before original Ended commit");
+    assert_eq!(unsafe { slot.advance(id, Fast) }, Ok(CpuProgress::Pending));
+    assert_eq!(
+        unsafe { handoff::create_in_cpu_context(&execution.units, read_context, slot, id, None) },
+        Err(handoff::Error::Nest(limen_server::basis::nest::Error::Shut))
+    );
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        occupancy,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(
+        execution.units.reap(unit),
+        Ok(End::Returned {
+            value: super::WITNESS.0[0]
+        })
+    );
+    write(
+        "PASS nest-context-unit exact-binding=1 native-entry=1 yield-resume=1 closing-denied=1 retained-to-ended=1\n",
+    );
+}
+
 fn return_context(id: ContextId) {
     use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
     let slot = unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() };
@@ -206,6 +300,7 @@ fn return_context(id: ContextId) {
 }
 
 enum Work {
+    EndContextUnit(ContextId),
     StartContext(
         &'static Nest,
         ContextId,
@@ -224,6 +319,7 @@ enum Work {
 
 #[derive(Clone, Copy)]
 struct UnitWork {
+    context: ContextId,
     source: CageRef,
     handle: LocalHandle,
     issuer: &'static NestIssuer,
@@ -270,7 +366,7 @@ pub(super) fn start(boot: &mut Boot<'_>) {
     let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
-        KernelProfile::Direct,
+        KernelProfile::LocalNest,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
@@ -323,6 +419,7 @@ fn dispatch(_: &'static ()) -> ! {
                 slot.claim(nest, id).unwrap();
             }
             Work::WithdrawContext(id) => return_context(id),
+            Work::EndContextUnit(id) => end_context_unit(id),
             Work::UseRoot(root, firmware) => use_root(root, firmware),
             Work::HoldPool(pool) => hold_pool(pool),
             Work::HoldPendPool(pool) => hold_pool(pool),
@@ -343,7 +440,13 @@ fn dispatch(_: &'static ()) -> ! {
                 UNIT.acquire(|slot| assert!(slot.replace(input).is_none()))
                     .unwrap();
                 let unit = unsafe {
-                    handoff::create_in_cage(&execution.units, prepare_on_peer, input.source)
+                    handoff::create_in_cpu_context(
+                        &execution.units,
+                        prepare_on_peer,
+                        resident_context(),
+                        input.context,
+                        Some(input.source),
+                    )
                 }
                 .unwrap();
                 handoff::submit(&execution.units, &execution.room, unit).unwrap();
@@ -414,7 +517,11 @@ fn prepare_on_peer(current: &mut Current) -> u64 {
     67
 }
 
-pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRange) {
+pub(super) fn check_unit_commit(
+    issuer: &'static NestIssuer,
+    window: InternalRange,
+    context: ContextId,
+) {
     let source = SOURCE.create().unwrap();
     let target = unsafe { (&mut *(&raw mut TARGET_OWNER)).write(TARGET.create().unwrap()) };
     let (root, _) = issuer.issue_reserve(&ROOT, window, Fast).unwrap();
@@ -429,6 +536,7 @@ pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRan
         let handle = share_reserve_to_cage(issuer, holding, &source, original, Fast).unwrap();
         let receive = target.reserve().unwrap();
         issue(Work::Unit(UnitWork {
+            context,
             source: source.reference(),
             handle,
             issuer,

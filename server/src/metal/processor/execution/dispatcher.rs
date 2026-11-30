@@ -131,11 +131,20 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
     pub(crate) fn current_dispatcher(
         &self,
     ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), DispatchError> {
-        try_current_processor().ok_or(DispatchError::Context)?;
-        let (processor, local) = current(self.records).ok_or(DispatchError::Unsupported)?;
+        let dispatcher = self.resident_dispatcher()?;
         if !cooperative_ready() {
             return Err(DispatchError::Unsupported);
         }
+        Ok(dispatcher)
+    }
+
+    /// Check the actual resident stack before looking for a Nest-bound Unit.
+    /// Its native execution profile is qualified against the selected Unit.
+    pub(crate) fn resident_dispatcher(
+        &self,
+    ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), DispatchError> {
+        try_current_processor().ok_or(DispatchError::Context)?;
+        let (processor, local) = current(self.records).ok_or(DispatchError::Unsupported)?;
         if !can_switch() {
             return Err(DispatchError::Context);
         }
@@ -211,6 +220,24 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
 
 pub(crate) fn cooperative_ready() -> bool {
     cooperative::ready()
+}
+
+/// Qualify a fixed-local ordinary dispatch against the exact installed
+/// native controls. Unbound callers retain the established direct profile.
+pub(crate) fn cooperative_ready_in(
+    context: Option<crate::metal::memory::mmu::treaty::Context>,
+) -> bool {
+    let Some(context) = context else {
+        return cooperative_ready();
+    };
+    #[cfg(target_arch = "riscv64")]
+    {
+        cooperative::ready_in(context)
+    }
+    #[cfg(not(target_arch = "riscv64"))]
+    {
+        context.is_current() && cooperative_ready()
+    }
 }
 
 #[derive(Clone, Copy)]

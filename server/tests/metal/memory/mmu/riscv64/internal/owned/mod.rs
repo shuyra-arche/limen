@@ -94,6 +94,7 @@ static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static SUCCESSOR_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static LAST_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+static mut MEMBERS: nest::MemberStorage<2> = nest::MemberStorage::new();
 static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
@@ -577,6 +578,7 @@ fn check_processor_context(
     primary: &Tree<'_>,
     boot: &Boot<'_>,
     range: PhysicalRange,
+    issuer: &'static NestIssuer,
 ) {
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let before = primary.allowance.balance().unwrap();
@@ -613,6 +615,14 @@ fn check_processor_context(
         unsafe { (ALIAS as *const u64).read_volatile() },
         WITNESS.0[0]
     );
+    let window = InternalAddress::new(ALIAS + (2 << 30) - PAGE)
+        .range(ByteLength::new(PAGE))
+        .unwrap();
+    smp::check_unit_commit(issuer, window, id);
+    let unit = smp::start_ending_unit(id);
+    assert_eq!(owner.context_member_at(id, 0), Ok(Some(unit)));
+    assert_eq!(owner.member_at(0), Ok(None));
+    assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 1);
     let charged = primary.allowance.balance().unwrap();
     nest.shut_context_authorized(admin, Fast).unwrap();
     assert_eq!(
@@ -621,6 +631,13 @@ fn check_processor_context(
     );
     assert_eq!(node.store.locate(node.allocation), Ok(Some(node.id)));
     assert_eq!(primary.allowance.balance(), Ok(charged));
+    assert_eq!(
+        nest.observe_context(id).unwrap().phase,
+        nest::Phase::Shutting
+    );
+    smp::finish_ending_unit();
+    assert_eq!(owner.context_member_at(id, 0), Ok(None));
+    assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 0);
     smp::withdraw_context(id);
     assert_eq!(nest.context_cpu_use(id), Ok(None));
     for _ in 0..(CAPACITY * 8 + 4) {
@@ -816,23 +833,19 @@ pub fn check(boot: &mut Boot<'_>) {
             .unwrap(),
         )
     };
+    nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
+        .unwrap();
     let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
+    let issuer = unsafe { (&mut *(&raw mut ISSUER)).write(issuer) };
     check_contexts(nest, &mut owner, &tree);
-    check_processor_context(nest, &mut owner, &tree, boot, range);
+    check_processor_context(nest, &mut owner, &tree, boot, range, issuer);
     let other = retain_other_context(&mut owner, &tree);
     let charged = allowance.balance().unwrap();
-    let issuer = unsafe { (&mut *(&raw mut ISSUER)).write(issuer) };
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
     assert!(data_start - PAGE >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
     // Cross the boundary between two absent Sv39 root entries. Both
     // private chains are required by the same two-page Mapping.
     let dynamic_address = ALIAS + (2 << 30) - PAGE;
-    smp::check_unit_commit(
-        issuer,
-        InternalAddress::new(dynamic_address)
-            .range(ByteLength::new(PAGE))
-            .unwrap(),
-    );
     check_reserve_authority(&mut owner, issuer, dynamic_address);
     check_pooled_pend(&mut owner, issuer, pooled_child, dynamic_address);
     let pooled_records = unsafe {

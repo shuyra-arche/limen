@@ -21,7 +21,8 @@ pub(in crate::metal::processor) mod execution;
 pub(crate) use execution::DispatchIdentity;
 #[cfg(limen_cooperative)]
 pub(crate) use execution::{
-    Continuation, Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready, current, stop_ready,
+    Continuation, Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready,
+    cooperative_ready_in, current, stop_ready,
 };
 #[cfg(limen_cooperative)]
 pub use execution::{DispatchError, DispatchSet, Dispatchers, RuntimeEntry};

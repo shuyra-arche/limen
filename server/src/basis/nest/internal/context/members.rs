@@ -92,9 +92,24 @@ impl LocalNest<'_, '_> {
     /// Unit ID includes its pool and generation. A later observation can see
     /// a different occupant after the first Unit's exact lifetime ends.
     pub fn member_at(&self, slot: usize) -> Result<Option<UnitId>, Error> {
+        self.context_member_at(self.context(), slot)
+    }
+
+    /// Inspect one prepaid association of the requested Context generation.
+    pub fn context_member_at(
+        &self,
+        context: ContextId,
+        slot: usize,
+    ) -> Result<Option<UnitId>, Error> {
+        if context.nest() != self.id() {
+            return Err(Error::Scope);
+        }
         let binding = self.binding;
         binding.state().acquire(|state| {
             state.record(binding.id())?;
+            if !context.is_local() {
+                state.additional(context)?;
+            }
             let members = state.members.as_ref().ok_or(Error::Scope)?;
             if slot >= members.records.capacity() {
                 return Err(Error::Scope);
@@ -102,7 +117,7 @@ impl LocalNest<'_, '_> {
             Ok(members
                 .records
                 .published_at(slot)
-                .map(|(_, member)| member.unit))
+                .and_then(|(_, member)| (member.context == context).then_some(member.unit)))
         })?
     }
 }
