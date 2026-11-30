@@ -137,8 +137,14 @@ impl<'a> Controller<'a> {
     /// # Safety
     /// The context root and descendants are pinned device-visible translation
     /// tables for this requester and remain retained until its original binding
-    /// is retired. Endpoint routing and requester quiescence are caller-owned.
-    pub unsafe fn prepare(&mut self, context: Context) -> Result<Binding, Error> {
+    /// is retired. For nested translation this includes the guest-physical
+    /// first-stage tables, their physical backing and the entire second-stage
+    /// path. Endpoint routing and requester quiescence are caller-owned.
+    pub unsafe fn prepare(
+        &mut self,
+        context: Context<impl Into<translation::Roots>>,
+    ) -> Result<Binding, Error> {
+        let context = context.configuration();
         let mode = self.directory.selected_mode()?;
         if mode != Directory::Off || self.directory.retained_root().is_some() {
             return Err(Error::Mode);
@@ -166,7 +172,11 @@ impl<'a> Controller<'a> {
     /// # Safety
     /// The new requester must remain stopped until this command settles.
     /// Keep the admitted tables and routing valid as required by prepare.
-    pub unsafe fn begin_bind(&mut self, context: Context) -> Result<Command, Error> {
+    pub unsafe fn begin_bind(
+        &mut self,
+        context: Context<impl Into<translation::Roots>>,
+    ) -> Result<Command, Error> {
+        let context = context.configuration();
         let profile = self.installed()?;
         let slot = self.commands.as_mut().ok_or(Error::Mode)?.slot()?;
         let entry = self.directory.entry(profile, context)?;
@@ -183,8 +193,11 @@ impl<'a> Controller<'a> {
     ///
     /// # Safety
     /// Any changed table words must be visible and both old and new table
-    /// resources remain pinned through settlement. The requester has stopped
-    /// and any separate endpoint cache or transaction obligation is covered.
+    /// resources remain pinned through settlement. Stop every requester
+    /// affected by this edit, including aliases of a shared second-stage
+    /// root. Cover separate endpoint caches and transaction obligations.
+    /// When editing first-stage table backing, synchronize the second-stage
+    /// change and invalidate any affected first-stage translations.
     pub unsafe fn begin_refresh(
         &mut self,
         binding: Binding,
@@ -192,6 +205,9 @@ impl<'a> Controller<'a> {
     ) -> Result<Command, Error> {
         if self.directory.binding(binding.context.device) != Some(binding) {
             return Err(Error::Stale);
+        }
+        if refresh == Refresh::SecondStage && binding.context.root.guest().is_none() {
+            return Err(Error::Mode);
         }
         self.installed()?;
         self.commands.as_mut().ok_or(Error::Mode)?.slot()?.reserve(

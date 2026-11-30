@@ -1,3 +1,5 @@
+#[path = "nested.rs"]
+mod nested;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 #[path = "../../../external/binding.rs"]
 mod binding;
@@ -275,9 +277,11 @@ pub fn check(boot: Boot<'_>) {
         unsafe { controller.begin_retirement(original) },
         Err(BindingRejection::Rejected(iommu::Error::Stale))
     );
-    for binding in [replacement, other, diagnostic] {
+    for binding in [replacement, diagnostic] {
         unsafe { binding::retire(&mut controller, binding, |_| {}) };
     }
+    nested::check(&mut controller, &mut endpoints[0]);
+    unsafe { binding::retire(&mut controller, other, |_| {}) };
     let (returned, original) = retry(|| controller.shut_queue());
     assert_eq!(original, address);
     assert_eq!(core::ptr::from_ref(returned).addr() as u64, original.get());

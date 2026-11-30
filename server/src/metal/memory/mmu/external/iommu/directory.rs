@@ -4,6 +4,7 @@ pub use super::binding::{Binding, Sequence};
 use super::{
     DeviceOrder, Error, Profile,
     registers::{DirectoryWord, Registers},
+    translation::Roots,
 };
 use core::ops::Range;
 use limen_treaty::model::PhysicalAddress;
@@ -36,25 +37,34 @@ impl Page {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Context {
+pub struct Context<R = PhysicalAddress> {
     pub device: u32,
-    pub root: PhysicalAddress,
+    pub root: R,
     pub pscid: u32,
 }
 
-impl Context {
+impl From<Context> for Context<Roots> {
+    fn from(context: Context) -> Self {
+        context.configuration()
+    }
+}
+
+impl<R: Into<Roots>> Context<R> {
+    pub(super) fn configuration(self) -> Context<Roots> {
+        Context {
+            device: self.device,
+            root: self.root.into(),
+            pscid: self.pscid,
+        }
+    }
     /// Encode the basic context. The directory leaves every optional MSI
     /// field zero and publishes the valid word after the other fields.
     fn words(self, profile: Profile) -> Result<[u64; 4], Error> {
         if self.pscid >= 1 << 20 {
             return Err(Error::Address);
         }
-        Ok([
-            1,
-            0,
-            u64::from(self.pscid) << 12,
-            profile.first_stage(self.root)?,
-        ])
+        let (second, first) = self.root.into().words(profile)?;
+        Ok([1, second, u64::from(self.pscid) << 12, first])
     }
 }
 
@@ -237,13 +247,24 @@ impl<'a> Table<'a> {
         self.bindings.iter().any(Option::is_some)
     }
 
-    pub(super) fn entry(&self, profile: Profile, context: Context) -> Result<Entry, Error> {
+    pub(super) fn entry(
+        &self,
+        profile: Profile,
+        context: Context<impl Into<Roots>>,
+    ) -> Result<Entry, Error> {
+        let context = context.configuration();
         let range = Page::context_words(profile, context.device)?;
-        // Only one configuration may occupy a DID. An intentional alias
-        // can share a PSCID only if it reaches the exact same table root.
+        // A GSCID identifies one physical second-stage root until retirement.
+        // Within that guest (or the host), a PSCID identifies one first-stage root.
         if self.bindings.iter().flatten().any(|binding| {
-            binding.context.device == context.device
-                || (binding.context.pscid == context.pscid && binding.context.root != context.root)
+            let old = binding.context;
+            let old_guest = old.root.guest();
+            let guest = context.root.guest();
+            let same_guest_id = old_guest.map(|(id, _)| id) == guest.map(|(id, _)| id);
+            old.device == context.device
+                || (same_guest_id
+                    && (old_guest != guest
+                        || (old.pscid == context.pscid && old.root != context.root)))
         }) {
             return Err(Error::Mode);
         }

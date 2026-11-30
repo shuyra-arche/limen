@@ -24,6 +24,8 @@ impl Page {
 pub(super) enum Invalidate {
     Device(u32),
     FirstStage,
+    GuestFirstStage(u16),
+    SecondStage(u16),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,6 +175,8 @@ impl Queue {
             Invalidate::Device(did) if did < 1 << 24 => 3 | (1 << 33) | (u64::from(did) << 40),
             Invalidate::Device(_) => return Err(Error::Address),
             Invalidate::FirstStage => 1,
+            Invalidate::GuestFirstStage(gscid) => 1 | (1 << 33) | (u64::from(gscid) << 44),
+            Invalidate::SecondStage(gscid) => 1 | (1 << 7) | (1 << 33) | (u64::from(gscid) << 44),
         };
         self.state.admits_command()?;
         self.active(window, order)?;
