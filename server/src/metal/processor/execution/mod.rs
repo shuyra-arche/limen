@@ -1,6 +1,8 @@
 //! Actual control-flow transfer and machine execution descriptions.
 
 #[cfg(limen_cooperative)]
+mod accounting;
+#[cfg(limen_cooperative)]
 pub(super) mod continuation;
 #[cfg(limen_cooperative)]
 pub(super) mod dispatcher;

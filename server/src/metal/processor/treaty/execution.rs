@@ -9,7 +9,7 @@ pub(crate) use crate::metal::processor::execution::{
     dispatcher::{Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready, start_dispatcher},
 };
 
-use super::ProcessorId;
+use super::{Interrupt, ProcessorId};
 
 pub(crate) fn stop_ready() -> bool {
     cooperative_ready()
@@ -32,6 +32,14 @@ pub(crate) fn current_in_interrupt<Occupancy: 'static>(
     receipt: &TimerReceipt<'_>,
 ) -> Option<LocalExecution<'static, Occupancy>> {
     let slot = local::interrupt_cooperative_slot(records.as_ptr().addr(), receipt.processor())?;
+    Some(unsafe { records.get(slot)?.local() })
+}
+
+pub(crate) fn interrupt_dispatcher<Occupancy: 'static>(
+    records: &'static [Dispatcher<Occupancy>],
+    interrupt: &Interrupt<'_>,
+) -> Option<LocalExecution<'static, Occupancy>> {
+    let slot = local::interrupt_cooperative_slot(records.as_ptr().addr(), interrupt.processor())?;
     Some(unsafe { records.get(slot)?.local() })
 }
 

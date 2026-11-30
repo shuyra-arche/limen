@@ -22,7 +22,7 @@ pub use execution::Dispatchers;
 #[cfg(limen_cooperative)]
 pub(crate) use execution::{
     Continuation, DispatchError, Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready,
-    current, current_in_interrupt, start_dispatcher, stop_ready,
+    current, current_in_interrupt, interrupt_dispatcher, start_dispatcher, stop_ready,
 };
 
 /// Hardware identity of a logical processor in its original scope.

@@ -17,6 +17,7 @@ use crate::metal::processor::treaty::{LeaveReceipt, ProcessorId};
 
 mod fund;
 use fund::Periods;
+pub(crate) use fund::Schedule;
 pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

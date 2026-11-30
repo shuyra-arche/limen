@@ -62,7 +62,7 @@ impl Current {
         let occupancy = self.occupancy()?;
         let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
         if let Some(fund) = self.fund {
-            fund.check_segment(&self.execution.room, occupancy)?;
+            fund.check_segment(&self.execution.room, &self.running()?.local, occupancy)?;
         }
         let supply = self.execution.with_unit_room(|units, room| {
             let (binding, _) = units.live(self.unit)?;

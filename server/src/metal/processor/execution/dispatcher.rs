@@ -8,6 +8,7 @@ use core::{
 };
 
 use crate::metal::{
+    chrono::treaty::Sample,
     interrupt::treaty::TimerReceipt,
     processor::{
         execution::runtime::request_return,
@@ -17,6 +18,7 @@ use crate::metal::{
 };
 
 use super::{
+    accounting::Accounting,
     backend::{continuation::Saved, cooperative},
     continuation::Continuation,
 };
@@ -65,6 +67,7 @@ pub(crate) struct Dispatcher<Occupancy> {
     dispatcher: Continuation,
     state: Cell<State<Occupancy>>,
     stop: Cell<Stop>,
+    accounting: Accounting<Occupancy>,
 }
 
 // Only the LocalExecution for the matching Executor accesses the
@@ -84,6 +87,7 @@ impl<Occupancy> Dispatcher<Occupancy> {
             dispatcher: Continuation::new(),
             state: Cell::new(State::Idle),
             stop: Cell::new(Stop::Closed),
+            accounting: Accounting::new(),
         }
     }
 
@@ -140,6 +144,52 @@ impl<Occupancy> LeaveReceipt<Occupancy> {
 }
 
 impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
+    pub(crate) fn accounting(&self) -> &Accounting<Occupancy> {
+        &self.record.accounting
+    }
+
+    /// Delivery stays masked from the start decision to native entry or cancellation.
+    pub(crate) unsafe fn start_meter(
+        &self,
+        occupancy: Occupancy,
+        context: &'static Continuation,
+        sample: Option<Sample<'static>>,
+    ) -> bool {
+        match self.accounting().start(occupancy, context, sample) {
+            Ok(()) => true,
+            Err(prepared) => {
+                unsafe { self.cancel_unstarted(occupancy) };
+                self.accounting().cancel(prepared);
+                false
+            }
+        }
+    }
+
+    pub(crate) fn record_metered_return(
+        &self,
+        occupancy: Occupancy,
+        value: u64,
+    ) -> Option<&'static Continuation> {
+        if self.running() != Some(occupancy) {
+            return None;
+        }
+        self.accounting().record_return(occupancy, value)
+    }
+
+    pub(crate) fn close_meter(&self, occupancy: Occupancy, sample: Option<Sample<'static>>) {
+        assert!(
+            self.stopped()
+                .is_some_and(|leave| leave.occupancy() == occupancy)
+        );
+        self.accounting().close(occupancy, sample);
+    }
+
+    /// The same Turn has settled the original Room charge and departure.
+    pub(crate) fn settle_meter(&self, receipt: LeaveReceipt<Occupancy>) {
+        self.accounting().acknowledge(receipt.occupancy());
+        self.settle(receipt);
+    }
+
     pub(crate) fn on_dispatcher_stack(&self) -> bool {
         let top = self.record.stack.top();
         (top - DISPATCH_BYTES..top).contains(&local::stack_pointer())

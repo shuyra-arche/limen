@@ -1,0 +1,149 @@
+//! Resident timing and receipts for the original funded dispatcher.
+
+use core::cell::{Ref, RefCell, RefMut};
+
+use crate::metal::{
+    chrono::treaty::{LocalTiming, Meter, MeterReceipt, PreparedMeter, Sample},
+    interrupt::treaty::{StopFailure, StopTimer},
+};
+
+use super::continuation::Continuation;
+
+type Comparator = &'static mut dyn StopTimer<Failure = StopFailure>;
+
+struct Active<Occupancy> {
+    meter: Meter<'static, 'static, Occupancy>,
+    context: &'static Continuation,
+    result: Option<u64>,
+}
+
+pub(crate) struct Closed<Occupancy> {
+    pub(crate) receipt: MeterReceipt<Occupancy>,
+    pub(crate) result: Option<u64>,
+}
+
+enum State<Occupancy> {
+    Idle,
+    Armed(PreparedMeter<'static, 'static, Occupancy>),
+    Measuring(Active<Occupancy>),
+    Closed(Closed<Occupancy>),
+}
+
+pub(crate) struct Accounting<Occupancy> {
+    timer: RefCell<Option<Comparator>>,
+    state: RefCell<State<Occupancy>>,
+}
+
+impl<Occupancy> Accounting<Occupancy> {
+    pub(super) const fn new() -> Self {
+        Self {
+            timer: RefCell::new(None),
+            state: RefCell::new(State::Idle),
+        }
+    }
+}
+
+impl<Occupancy: Copy + Eq> Accounting<Occupancy> {
+    pub(crate) fn available(&self) -> bool {
+        self.timer.borrow().is_none()
+    }
+
+    pub(crate) fn attach(&self, timer: Comparator) {
+        assert!(self.available() && self.idle());
+        *self.timer.borrow_mut() = Some(timer);
+    }
+
+    pub(crate) fn timer(&self) -> Option<RefMut<'_, Comparator>> {
+        RefMut::filter_map(self.timer.borrow_mut(), Option::as_mut).ok()
+    }
+
+    pub(crate) fn idle(&self) -> bool {
+        matches!(*self.state.borrow(), State::Idle)
+    }
+
+    /// A masked preparation has no admissible interrupt continuation.
+    pub(crate) fn observed(&self) -> Result<Option<Occupancy>, ()> {
+        match &*self.state.borrow() {
+            State::Measuring(active) => Ok(Some(active.meter.occupancy())),
+            State::Idle | State::Closed(_) => Ok(None),
+            State::Armed(_) => Err(()),
+        }
+    }
+
+    pub(crate) fn arm(&self, timing: &'static LocalTiming<'static>, occupancy: Occupancy) {
+        assert!(self.idle());
+        *self.state.borrow_mut() = State::Armed(PreparedMeter::new(timing, occupancy));
+    }
+
+    pub(super) fn start(
+        &self,
+        occupancy: Occupancy,
+        context: &'static Continuation,
+        sample: Option<Sample<'static>>,
+    ) -> Result<(), PreparedMeter<'static, 'static, Occupancy>> {
+        let mut state = self.state.borrow_mut();
+        let State::Armed(prepared) = core::mem::replace(&mut *state, State::Idle) else {
+            unreachable!("original armed occupancy");
+        };
+        assert!(occupancy == prepared.occupancy());
+        let meter = match sample {
+            Some(sample) => prepared.start(sample)?,
+            None => return Err(prepared),
+        };
+        *state = State::Measuring(Active {
+            meter,
+            context,
+            result: None,
+        });
+        Ok(())
+    }
+
+    pub(super) fn cancel(&self, prepared: PreparedMeter<'static, 'static, Occupancy>) {
+        assert!(self.idle());
+        *self.state.borrow_mut() = State::Closed(Closed {
+            receipt: prepared.unused(),
+            result: None,
+        });
+    }
+
+    pub(super) fn record_return(
+        &self,
+        occupancy: Occupancy,
+        value: u64,
+    ) -> Option<&'static Continuation> {
+        let mut state = self.state.borrow_mut();
+        let State::Measuring(active) = &mut *state else {
+            return None;
+        };
+        if active.meter.occupancy() != occupancy || active.result.is_some() {
+            return None;
+        }
+        active.result = Some(value);
+        Some(active.context)
+    }
+
+    pub(super) fn close(&self, occupancy: Occupancy, sample: Option<Sample<'static>>) {
+        let mut state = self.state.borrow_mut();
+        let State::Measuring(active) = core::mem::replace(&mut *state, State::Idle) else {
+            unreachable!("original measured occupancy");
+        };
+        assert!(active.meter.occupancy() == occupancy);
+        *state = State::Closed(Closed {
+            receipt: active.meter.close(sample),
+            result: active.result,
+        });
+    }
+
+    pub(crate) fn closed(&self, occupancy: Occupancy) -> Option<Ref<'_, Closed<Occupancy>>> {
+        Ref::filter_map(self.state.borrow(), |state| match state {
+            State::Closed(closed) if closed.receipt.occupancy() == occupancy => Some(closed),
+            _ => None,
+        })
+        .ok()
+    }
+
+    pub(super) fn acknowledge(&self, occupancy: Occupancy) {
+        assert!(self.closed(occupancy).is_some());
+        *self.state.borrow_mut() = State::Idle;
+    }
+}
