@@ -2,7 +2,7 @@
 use super::*;
 
 #[cfg(target_arch = "riscv64")]
-#[path = "image/riscv64.rs"]
+#[path = "../riscv64/internal/image_fault.rs"]
 mod riscv64;
 
 macro_rules! witness {
