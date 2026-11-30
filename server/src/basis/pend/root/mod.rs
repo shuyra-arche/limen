@@ -6,6 +6,10 @@ use core::{
 };
 mod index;
 use index::Index;
+#[cfg(limen_cooperative)]
+mod local;
+#[cfg(limen_cooperative)]
+pub(super) use local::{LocalHolding, LocalReceiver};
 #[cfg(any(limen_cooperative, test))]
 mod revocation;
 #[cfg(test)]
@@ -200,7 +204,7 @@ impl<Permit: Copy> RootSlot<Permit> {
         slot.generation = Some(generation);
         slot.holding = Some(authority);
         RootHolding(RootRef {
-            slot: self,
+            slot: HoldingSlot::Root(self),
             generation,
             authority,
         })
@@ -226,24 +230,36 @@ impl<Permit: Copy> RootSlot<Permit> {
         if let Some(parent) = parent {
             parent.position.plan(&mut plan);
         }
-        plan.acquire(mode, |held| {
-            let state = held.access(&self.0).ok_or(Error::Protection)?;
-            state
-                .record
-                .ready_to_reclaim(generation, self.1.load(Ordering::Acquire))?;
-            if let Some(parent) = parent {
-                let original = parent.record(held)?;
-                assert!(original.children.remove(Authority {
-                    position: self,
-                    generation,
-                    depth: parent.depth + 1,
-                }));
+        plan.acquire(mode, |held| self.reclaim_locked(held, generation, parent))?
+    }
+
+    fn reclaim_locked(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        generation: Generation,
+        parent: Option<Authority<Permit>>,
+    ) -> Result<(), Error> {
+        let state = held.access(&self.0).ok_or(Error::Protection)?;
+        state
+            .record
+            .ready_to_reclaim(generation, self.1.load(Ordering::Acquire))?;
+        if state.record.parent != parent {
+            return Err(Error::Receiver);
+        }
+        if let Some(parent) = parent {
+            let original = parent.record(held)?;
+            if !original.children.remove(Authority {
+                position: self,
+                generation,
+                depth: parent.depth + 1,
+            }) {
+                return Err(Error::Receiver);
             }
-            let state = held.access(&self.0).expect("original protected record");
-            state.record.root.record = None;
-            state.record.parent = None;
-            Ok(())
-        })?
+        }
+        let state = held.access(&self.0).expect("original protected record");
+        state.record.root.record = None;
+        state.record.parent = None;
+        Ok(())
     }
 }
 
@@ -333,10 +349,84 @@ impl<Permit: Copy> Authority<Permit> {
     }
 }
 
+enum HoldingSlot<Permit: 'static> {
+    #[cfg_attr(
+        not(any(limen_cooperative, test)),
+        expect(dead_code, reason = "root installation requires cooperative execution")
+    )]
+    Root(&'static RootSlot<Permit>),
+    #[cfg(limen_cooperative)]
+    Local(&'static LocalReceiver),
+}
+
+impl<Permit> Copy for HoldingSlot<Permit> {}
+
+impl<Permit> Clone for HoldingSlot<Permit> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Permit> PartialEq for HoldingSlot<Permit> {
+    fn eq(&self, other: &Self) -> bool {
+        match (*self, *other) {
+            (Self::Root(left), Self::Root(right)) => ptr::eq(left, right),
+            #[cfg(limen_cooperative)]
+            (Self::Local(left), Self::Local(right)) => ptr::eq(left, right),
+            #[cfg(limen_cooperative)]
+            _ => false,
+        }
+    }
+}
+
+impl<Permit: Copy> HoldingSlot<Permit> {
+    fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+        match self {
+            Self::Root(root) => root.plan(plan),
+            #[cfg(limen_cooperative)]
+            Self::Local(receiver) => receiver.plan(plan),
+        }
+    }
+
+    fn clear(self, held: &mut TurnAccess<'_>) {
+        match self {
+            Self::Root(root) => held.access(&root.0).expect("checked root holding").holding = None,
+            #[cfg(limen_cooperative)]
+            Self::Local(receiver) => receiver.clear(held),
+        }
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    fn next_holding(self, held: &mut TurnAccess<'_>) -> Result<Generation, Error> {
+        match self {
+            Self::Root(root) => root.next_holding(held),
+            #[cfg(limen_cooperative)]
+            Self::Local(receiver) => receiver.next_holding(held),
+        }
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    fn install(
+        self,
+        held: &mut TurnAccess<'_>,
+        generation: Generation,
+        authority: Authority<Permit>,
+    ) -> RootHolding<Permit>
+    where
+        Permit: Send,
+    {
+        match self {
+            Self::Root(root) => root.install(held, generation, authority),
+            #[cfg(limen_cooperative)]
+            Self::Local(receiver) => receiver.install(held, generation, authority),
+        }
+    }
+}
+
 /// Observation of the exact original holding position, including which
 /// authority it installed. It carries no new operating or revocation right.
 pub struct RootRef<Permit: 'static> {
-    slot: &'static RootSlot<Permit>,
+    slot: HoldingSlot<Permit>,
     generation: Generation,
     authority: Authority<Permit>,
 }
@@ -351,7 +441,7 @@ impl<Permit> Copy for RootRef<Permit> {}
 
 impl<Permit> PartialEq for RootRef<Permit> {
     fn eq(&self, other: &Self) -> bool {
-        ptr::eq(self.slot, other.slot)
+        self.slot == other.slot
             && self.generation == other.generation
             && self.authority == other.authority
     }
@@ -375,14 +465,20 @@ impl<Permit: Copy> RootRef<Permit> {
     }
 
     fn check_holding(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let slot = held.access(&self.slot.0).ok_or(Error::Protection)?;
-        if slot.generation != Some(self.generation) {
-            return Err(Error::Receiver);
+        match self.slot {
+            HoldingSlot::Root(root) => {
+                let slot = held.access(&root.0).ok_or(Error::Protection)?;
+                if slot.generation != Some(self.generation) {
+                    return Err(Error::Receiver);
+                }
+                if slot.holding != Some(self.authority) {
+                    return Err(Error::Exhausted);
+                }
+                Ok(())
+            }
+            #[cfg(limen_cooperative)]
+            HoldingSlot::Local(receiver) => receiver.check(held, self),
         }
-        if slot.holding != Some(self.authority) {
-            return Err(Error::Exhausted);
-        }
-        Ok(())
     }
 
     #[cfg(any(limen_cooperative, test))]
@@ -445,12 +541,41 @@ impl<Permit: Copy> RootHolding<Permit> {
         held: &mut TurnAccess<'_>,
         receiver: &'static RootSlot<Permit>,
         transfer: bool,
-    ) -> Result<Self, Error> {
+    ) -> Result<Self, Error>
+    where
+        Permit: Send,
+    {
+        self.deliver_in(held, HoldingSlot::Root(receiver), transfer)
+    }
+
+    #[cfg(limen_cooperative)]
+    pub(super) fn deliver_local(
+        self,
+        held: &mut TurnAccess<'_>,
+        receiver: &'static LocalReceiver,
+        transfer: bool,
+    ) -> Result<Self, Error>
+    where
+        Permit: Send,
+    {
+        self.deliver_in(held, HoldingSlot::Local(receiver), transfer)
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    fn deliver_in(
+        self,
+        held: &mut TurnAccess<'_>,
+        receiver: HoldingSlot<Permit>,
+        transfer: bool,
+    ) -> Result<Self, Error>
+    where
+        Permit: Send,
+    {
         self.resolve(held)?;
         let generation = receiver.next_holding(held)?;
         let authority = self.0.authority;
         if transfer {
-            held.access(&self.0.slot.0).expect("checked source").holding = None;
+            self.0.slot.clear(held);
         } else {
             authority
                 .record(held)?
@@ -467,18 +592,38 @@ impl<Permit: Copy> RootHolding<Permit> {
         held: &mut TurnAccess<'_>,
         receiver: &'static RootSlot<Permit>,
         narrowed: Permit,
-    ) -> Result<(Self, RootRevoker<Permit>), Error> {
-        self.derive_to(held, receiver, receiver, narrowed)
+    ) -> Result<(Self, RootRevoker<Permit>), Error>
+    where
+        Permit: Send,
+    {
+        self.derive_in(held, receiver, HoldingSlot::Root(receiver), narrowed)
     }
 
-    #[cfg(any(limen_cooperative, test))]
-    pub(crate) fn derive_to(
+    #[cfg(limen_cooperative)]
+    pub(super) fn derive_local(
         self,
         held: &mut TurnAccess<'_>,
         storage: &'static RootSlot<Permit>,
-        receiver: &'static RootSlot<Permit>,
+        receiver: &'static LocalReceiver,
         narrowed: Permit,
-    ) -> Result<(Self, RootRevoker<Permit>), Error> {
+    ) -> Result<(Self, RootRevoker<Permit>), Error>
+    where
+        Permit: Send,
+    {
+        self.derive_in(held, storage, HoldingSlot::Local(receiver), narrowed)
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    fn derive_in(
+        self,
+        held: &mut TurnAccess<'_>,
+        storage: &'static RootSlot<Permit>,
+        receiver: HoldingSlot<Permit>,
+        narrowed: Permit,
+    ) -> Result<(Self, RootRevoker<Permit>), Error>
+    where
+        Permit: Send,
+    {
         self.resolve(held)?;
         let parent = self.0.authority;
         if usize::from(parent.depth) == MAX_DEPTH {
@@ -509,9 +654,7 @@ impl<Permit: Copy> RootHolding<Permit> {
             .root
             .get_mut(authority.generation)?
             .consume()?;
-        held.access(&self.0.slot.0)
-            .expect("checked original holding")
-            .holding = None;
+        self.0.slot.clear(held);
         Ok(())
     }
 
@@ -521,12 +664,6 @@ impl<Permit: Copy> RootHolding<Permit> {
         self.0.slot.plan(&mut plan);
         self.0.authority.position.plan(&mut plan);
         plan.acquire(TurnMode::Fast, |held| self.release_locked(held))?
-    }
-
-    #[cfg(limen_cooperative)]
-    pub(crate) fn plan_release(self, plan: &mut TurnPlan<'_, '_>) {
-        self.0.slot.plan(plan);
-        self.0.authority.position.plan(plan);
     }
 
     /// Retain the original storage for a scoped observation. The borrow is

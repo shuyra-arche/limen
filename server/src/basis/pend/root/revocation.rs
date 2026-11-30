@@ -269,9 +269,10 @@ impl<Permit: Copy> Record<Permit> {
 }
 
 impl<Permit: Copy> RootRevoker<Permit> {
-    /// Visit at most MAX_DEPTH resident branches and perform at most one
-    /// handoff. Transferred children remain discoverable in their original
-    /// index until exact reclamation unlinks them.
+    /// Visit at most MAX_DEPTH resident branches and perform one handoff or
+    /// reclaim one child. An empty child index proves that effects have
+    /// settled. Keep the original edge until holdings and borrows also
+    /// permit reclaiming the child in the same Turn as unlinking it.
     pub(crate) fn discover(&self, mode: TurnMode) -> Result<Discovery<Permit>, Error> {
         let root = self.target;
         let mut target = root;
@@ -302,7 +303,17 @@ impl<Permit: Copy> RootRevoker<Permit> {
                 if record.root.get(target.generation)?.check_open() != Err(Error::Revoked) {
                     return Err(Error::Protection);
                 }
-                Ok(Some(record.select()))
+                let candidate = record.select();
+                if let (Candidate::Settled, Some((parent, _))) = (&candidate, via) {
+                    match target
+                        .position
+                        .reclaim_locked(held, target.generation, Some(parent))
+                    {
+                        Ok(()) | Err(Error::Installed | Error::References) => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                Ok(Some(candidate))
             })??;
             match candidate {
                 None => return Ok(Discovery::Progress),

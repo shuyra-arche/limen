@@ -469,14 +469,28 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
         revoke.discover(TurnMode::Fast),
         Ok(Discovery::Progress)
     ));
-    child.release().unwrap();
-    child_slot
-        .reclaim(child.branch_id(), TurnMode::Slow)
+    child
+        .with_borrow(TurnMode::Fast, |borrow| {
+            child.release().unwrap();
+            assert!(matches!(
+                revoke.discover(TurnMode::Fast),
+                Ok(Discovery::Progress)
+            ));
+            assert!(borrow.observe().unwrap().revoked);
+        })
         .unwrap();
+    assert!(matches!(
+        revoke.discover(TurnMode::Fast),
+        Ok(Discovery::Progress)
+    ));
     assert!(matches!(
         revoke.discover(TurnMode::Fast),
         Ok(Discovery::Settled)
     ));
+    let (replacement, _) = issue(child_slot).unwrap();
+    assert_ne!(replacement.branch_id(), child.branch_id());
+    assert_eq!(child.release(), Err(Error::Receiver));
+    replacement.release().unwrap();
     parent.release().unwrap();
     original
         .reclaim(parent.branch_id(), TurnMode::Slow)

@@ -1,6 +1,9 @@
 //! Actual local-space delivery and admission for Flat maintenance.
 
-use crate::basis::pend::{LocalHandle, LocalReceive, SpaceOwner, SpaceSource};
+use crate::basis::{
+    execution::SpaceSource,
+    pend::{LocalHandle, LocalReceive, SpaceOwner},
+};
 
 use super::*;
 
@@ -28,9 +31,7 @@ impl FlatIssuer {
             {
                 return Err(Error::Scope);
             }
-            delivery.check(held)?;
-            let installed = source.deliver(held, delivery.receiver(), false)?;
-            Ok(delivery.publish(held, installed))
+            Ok(delivery.deliver(held, source, false)?)
         })?
     }
 }

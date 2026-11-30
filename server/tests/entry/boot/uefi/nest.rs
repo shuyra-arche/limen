@@ -29,7 +29,7 @@ use limen_server::{
             treaty::{LeafAccess, LocalContext, Memory, TableFormat},
         },
         processor::treaty::Dispatchers,
-        sync::treaty::TurnMode::Fast,
+        sync::treaty::{TurnLock, TurnMode::Fast},
     },
 };
 use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
@@ -60,6 +60,9 @@ static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
 static PROBE_SPACE: PendSpaceStorage = PendSpaceStorage::new();
 static PEER_SPACE: PendSpaceStorage = PendSpaceStorage::new();
 static PROBE_ROOT: RootSlot<NestReserve> = RootSlot::new();
+static RECEIPT_SPACE: PendSpaceStorage = PendSpaceStorage::new();
+static RECEIPT_ROOT: RootSlot<NestReserve> = RootSlot::new();
+static RECEIPT_WITNESS: TurnLock<Option<[LocalReceive; 2]>> = TurnLock::new(None);
 static mut PROBE: MaybeUninit<CloseProbe> = MaybeUninit::uninit();
 static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 
@@ -128,6 +131,106 @@ fn use_closing_space(current: &mut Current) -> u64 {
         Ok(Some(probe.handles[0]))
     );
     17
+}
+
+fn observe_receipts(current: &mut Current) -> u64 {
+    let source = current.pend_space_source().unwrap().unwrap();
+    let receipts = core::array::from_fn(|_| source.reserve_receive().unwrap());
+    assert_eq!(source.receive_result(receipts[0]), Ok(None));
+    RECEIPT_WITNESS
+        .acquire(|stored| *stored = Some(receipts))
+        .unwrap();
+    current.yield_now().unwrap();
+    let source = current.pend_space_source().unwrap().unwrap();
+    assert!(matches!(source.receive_result(receipts[0]), Ok(Some(_))));
+    assert_eq!(
+        source.receive_result(receipts[1]),
+        Err(pend::Error::Revoked)
+    );
+    18
+}
+
+fn reject_old_receipts(current: &mut Current) -> u64 {
+    let source = current.pend_space_source().unwrap().unwrap();
+    let previous = RECEIPT_WITNESS
+        .acquire(|stored| stored.take().unwrap())
+        .unwrap();
+    for receipt in previous {
+        let new = source.reserve_receive().unwrap();
+        assert_ne!(new, receipt);
+        assert_eq!(source.receive_result(receipt), Err(pend::Error::Receiver));
+        assert_eq!(source.forget_receive(receipt), Err(pend::Error::Receiver));
+        assert_eq!(source.receive_result(new), Ok(None));
+        source.forget_receive(new).unwrap();
+    }
+    19
+}
+
+#[inline(never)]
+fn check_receipt_retirement(execution: &'static Execution, issuer: &NestIssuer, base: u64) {
+    let (kept, kept_handle, branch) = {
+        let space = RECEIPT_SPACE.create().unwrap();
+        let kept = space.reserve().unwrap();
+        let observer =
+            unsafe { execution.create_in_pend_space(observe_receipts, space.reference()) }.unwrap();
+        execution.submit(observer).unwrap();
+        let yielded = execution.enter().unwrap().unwrap();
+        assert_eq!(yielded.unit(), observer);
+        execution.vacate(yielded).unwrap();
+        let [delivered, cancelled] = RECEIPT_WITNESS.acquire(|stored| stored.unwrap()).unwrap();
+        let (holding, revoker) = issuer
+            .issue_reserve(&RECEIPT_ROOT, range(base, base + 4096), Fast)
+            .unwrap();
+        let kept_handle = issuer
+            .share_reserve_to_space(holding, &space, kept, Fast)
+            .unwrap();
+        issuer
+            .share_reserve_to_space(holding, &space, delivered, Fast)
+            .unwrap();
+        holding.release().unwrap();
+        assert_eq!(space.result(delivered), Err(pend::Error::Receiver));
+        assert_eq!(space.forget(cancelled), Err(pend::Error::Receiver));
+        space.begin_close().unwrap();
+        for _ in 0..9 {
+            assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
+        }
+        assert_eq!(space.reference().counts(), Ok((1, 0)));
+        let ended = execution.enter().unwrap().unwrap();
+        assert_eq!(ended.unit(), observer);
+        execution.vacate(ended).unwrap();
+        execution.finish_end(observer).unwrap();
+        assert_eq!(execution.reap(observer), Ok(End::Returned { value: 18 }));
+        (kept, kept_handle, revoker.branch_id())
+    };
+
+    // Recover from the resident space. The worker has no Unit-owned token.
+    let successor = RECEIPT_SPACE.resume_close().unwrap().unwrap();
+    for _ in 0..7 {
+        assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(successor.result(kept), Ok(Some(kept_handle)));
+    successor.forget(kept).unwrap();
+    assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Retired));
+    RECEIPT_ROOT.reclaim(branch, Fast).unwrap();
+
+    let next = RECEIPT_SPACE.create().unwrap();
+    assert_eq!(next.result(kept), Err(pend::Error::Receiver));
+    let unit =
+        unsafe { execution.create_in_pend_space(reject_old_receipts, next.reference()) }.unwrap();
+    execution.submit(unit).unwrap();
+    let ended = execution.enter().unwrap().unwrap();
+    assert_eq!(ended.unit(), unit);
+    execution.vacate(ended).unwrap();
+    execution.finish_end(unit).unwrap();
+    assert_eq!(execution.reap(unit), Ok(End::Returned { value: 19 }));
+    next.begin_close().unwrap();
+    for _ in 0..8 {
+        assert_eq!(next.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(next.advance_close(Fast), Ok(CloseProgress::Retired));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS pendspace-history observer-ended=1 abandoned=2 retained=1 stale=1\n",
+    );
 }
 
 fn execution() -> &'static Execution {
@@ -466,6 +569,7 @@ fn schedule(initial: &'static Initial) -> ! {
         .range
         .start()
         .get();
+    check_receipt_retirement(execution, &fixture.issuer, base);
     let dormant = unsafe { execution.create(never) }.unwrap();
     let unit = initial.unit;
     assert_eq!(execution.unit_nest(dormant), Ok(Some(id)));

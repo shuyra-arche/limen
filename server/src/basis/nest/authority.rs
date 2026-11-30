@@ -4,9 +4,10 @@ use limen_treaty::model::InternalRange;
 
 use crate::{
     basis::{
+        execution::SpaceSource,
         pend::{
             Discovery, LocalHandle, LocalReceive, MAX_DEPTH, RootHolding, RootRevoker, RootSlot,
-            SpaceOwner, SpaceSource,
+            SpaceOwner,
         },
         table::LocalRoot,
     },
@@ -172,14 +173,13 @@ impl NestIssuer {
                     .check_holding(held, handle, source)
                     .map_err(Error::Pend)?;
             }
-            delivery.check(held).map_err(Error::Pend)?;
-            let holding = source
-                .deliver(held, delivery.receiver(), transfer)
+            let handle = delivery
+                .deliver(held, source, transfer)
                 .map_err(Error::Pend)?;
             if let Some((space, handle)) = original_space {
                 space.complete_transfer(held, handle);
             }
-            Ok(delivery.publish(held, holding))
+            Ok(handle)
         })?
     }
 
@@ -263,16 +263,9 @@ impl NestIssuer {
             if parent.nest != binding.id() || !parent.window.covers(window) {
                 return Err(Error::Scope);
             }
-            delivery.check(held).map_err(Error::Pend)?;
-            let (holding, revoker) = source
-                .derive_to(
-                    held,
-                    storage,
-                    delivery.receiver(),
-                    NestReserve { window, ..parent },
-                )
-                .map_err(Error::Pend)?;
-            Ok((delivery.publish(held, holding), revoker))
+            delivery
+                .derive(held, source, storage, NestReserve { window, ..parent })
+                .map_err(Error::Pend)
         })?
     }
 

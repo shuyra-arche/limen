@@ -773,13 +773,13 @@ pub(super) unsafe fn check(
         MappingPhase::Removing
     );
     assert_eq!(
-        MAPPING_CHILD.reclaim(authorization.branch_id(), Fast),
-        Err(pend::Error::Installed)
+        owner.advance_authorization_revoke(&MAPPING_ROOT, Fast),
+        Ok(RevocationProgress::Pending),
     );
     authorization.release().unwrap();
     assert_eq!(
-        MAPPING_CHILD.reclaim(authorization.branch_id(), Fast),
-        Err(pend::Error::References)
+        owner.advance_authorization_revoke(&MAPPING_ROOT, Fast),
+        Ok(RevocationProgress::Pending),
     );
     limen_server::metal::platform::boot::treaty::write(
         "PASS pend-revoke ancestor=1 span-handoff=1 mapping-handoff=1 retained=1\n",
@@ -800,14 +800,15 @@ pub(super) unsafe fn check(
         Ok(MappingProgress::Removed)
     );
     owner.finish_release_span(span).unwrap();
-    MAPPING_CHILD
-        .reclaim(authorization.branch_id(), Fast)
-        .unwrap();
-    parent_holding.release().unwrap();
+    assert_eq!(
+        owner.advance_authorization_revoke(&MAPPING_ROOT, Fast),
+        Ok(RevocationProgress::Pending),
+    );
     assert_eq!(
         owner.advance_authorization_revoke(&MAPPING_ROOT, Fast),
         Ok(RevocationProgress::Settled),
     );
+    parent_holding.release().unwrap();
     MAPPING_ROOT
         .reclaim(parent_holding.branch_id(), Fast)
         .unwrap();
@@ -861,7 +862,7 @@ pub(super) unsafe fn check(
     unsafe { flat_recoverable::check(owner, allowance, physical, mapped, address, &load, &store) };
     assert_eq!(allowance.balance(), Ok(balance));
     limen_server::metal::platform::boot::treaty::write(
-        "PASS pend-revoke native-retirement=1 deregistered=1 source-refunded=1\n",
+        "PASS pend-revoke native-retirement=1 deregistered=1 source-refunded=1 ancestor-settlement=1\n",
     );
     limen_server::metal::platform::boot::treaty::write(
         "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1 protect=1 protect-cancel=1 expand=1 expand-cancel=1 cell-close=1\n",

@@ -1,20 +1,19 @@
 //! Independently live internal handle namespaces and their preallocated receivers.
 
 use core::{
-    marker::PhantomData,
     ptr,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-use crate::{
-    basis::{execution::Current, flat::FlatPermit, nest::NestReserve},
-    metal::{
-        identity::treaty::Generation,
-        sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
-    },
+use crate::metal::{
+    identity::treaty::Generation,
+    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::{Error, RootHolding, RootSlot};
+use super::{
+    Error, RootHolding, RootRevoker, RootSlot,
+    root::{LocalHolding, LocalReceiver},
+};
 
 const HANDLES: usize = 4;
 const RECEIVES: usize = 4;
@@ -32,66 +31,7 @@ enum Phase {
 enum HandleState {
     Vacant,
     Reserved,
-    Held(SpaceHolding),
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) enum SpaceHolding {
-    Reserve(RootHolding<NestReserve>),
-    Maintain(RootHolding<FlatPermit>),
-}
-
-impl SpaceHolding {
-    fn plan_release(self, plan: &mut TurnPlan<'_, '_>) {
-        match self {
-            Self::Reserve(holding) => holding.plan_release(plan),
-            Self::Maintain(holding) => holding.plan_release(plan),
-        }
-    }
-
-    fn release(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        match self {
-            Self::Reserve(holding) => holding.release_locked(held),
-            Self::Maintain(holding) => holding.release_locked(held),
-        }
-    }
-}
-
-/// A supported type of real, preallocated local receiving position.
-pub(crate) trait SpacePermit: Copy + 'static {
-    fn receiver(storage: &'static PendSpaceStorage, slot: usize) -> &'static RootSlot<Self>;
-    fn pack(holding: RootHolding<Self>) -> SpaceHolding;
-    fn unpack(holding: SpaceHolding) -> Option<RootHolding<Self>>;
-}
-
-impl SpacePermit for NestReserve {
-    fn receiver(storage: &'static PendSpaceStorage, slot: usize) -> &'static RootSlot<Self> {
-        &storage.reserves[slot]
-    }
-    fn pack(holding: RootHolding<Self>) -> SpaceHolding {
-        SpaceHolding::Reserve(holding)
-    }
-    fn unpack(holding: SpaceHolding) -> Option<RootHolding<Self>> {
-        match holding {
-            SpaceHolding::Reserve(original) => Some(original),
-            _ => None,
-        }
-    }
-}
-
-impl SpacePermit for FlatPermit {
-    fn receiver(storage: &'static PendSpaceStorage, slot: usize) -> &'static RootSlot<Self> {
-        &storage.maintenance[slot]
-    }
-    fn pack(holding: RootHolding<Self>) -> SpaceHolding {
-        SpaceHolding::Maintain(holding)
-    }
-    fn unpack(holding: SpaceHolding) -> Option<RootHolding<Self>> {
-        match holding {
-            SpaceHolding::Maintain(original) => Some(original),
-            _ => None,
-        }
-    }
+    Held(LocalHolding),
 }
 
 struct HandlePosition {
@@ -123,13 +63,20 @@ enum ReceiveState {
 
 struct ReceivePosition {
     generation: Option<Generation>,
+    observer: Option<SpaceBindingRef>,
     state: ReceiveState,
+}
+
+struct BindingPosition {
+    generation: Option<Generation>,
+    active: bool,
 }
 
 struct State {
     generation: Option<Generation>,
     phase: Phase,
     bindings: usize,
+    binding_slots: [BindingPosition; BINDINGS],
     handles: [HandlePosition; HANDLES],
     receives: [ReceivePosition; RECEIVES],
     closing_at: usize,
@@ -140,6 +87,12 @@ impl State {
         generation: None,
         phase: Phase::Vacant,
         bindings: 0,
+        binding_slots: [const {
+            BindingPosition {
+                generation: None,
+                active: false,
+            }
+        }; BINDINGS],
         handles: [const {
             HandlePosition {
                 generation: None,
@@ -149,6 +102,7 @@ impl State {
         receives: [const {
             ReceivePosition {
                 generation: None,
+                observer: None,
                 state: ReceiveState::Vacant,
             }
         }; RECEIVES],
@@ -172,18 +126,126 @@ impl State {
     }
 
     fn receive(&mut self, id: LocalReceive) -> Result<&mut ReceiveState, Error> {
+        Ok(&mut self.receipt(id)?.state)
+    }
+
+    fn receipt(&mut self, id: LocalReceive) -> Result<&mut ReceivePosition, Error> {
         let original = self.receives.get_mut(id.slot).ok_or(Error::Receiver)?;
         if original.generation != Some(id.generation) {
             return Err(Error::Receiver);
         }
-        Ok(&mut original.state)
+        Ok(original)
     }
 
-    fn holding(&mut self, id: LocalHandle) -> Result<SpaceHolding, Error> {
+    fn has_binding(&self, binding: SpaceBindingRef) -> bool {
+        let slot = &self.binding_slots[binding.slot];
+        slot.generation == Some(binding.generation) && slot.active
+    }
+
+    fn holding(&mut self, id: LocalHandle) -> Result<LocalHolding, Error> {
         match *self.handle(id)? {
             HandleState::Held(original) => Ok(original),
             _ => Err(Error::Receiver),
         }
+    }
+}
+
+impl State {
+    fn reserve(
+        &mut self,
+        space: SpaceId,
+        observer: Option<SpaceBindingRef>,
+    ) -> Result<LocalReceive, Error> {
+        self.live()?;
+        let (slot, position, generation) = self
+            .receives
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, entry)| matches!(entry.state, ReceiveState::Vacant))
+            .find_map(|(slot, entry)| {
+                Generation::next(entry.generation).map(|generation| (slot, entry, generation))
+            })
+            .ok_or(Error::Capacity)?;
+        let (handle_slot, handle_position, handle_generation) = self
+            .handles
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, entry)| matches!(entry.state, HandleState::Vacant))
+            .find_map(|(slot, entry)| {
+                Generation::next(entry.generation).map(|generation| (slot, entry, generation))
+            })
+            .ok_or(Error::Capacity)?;
+        let handle = LocalHandle {
+            space,
+            slot: handle_slot,
+            generation: handle_generation,
+        };
+        *handle_position = HandlePosition {
+            generation: Some(handle_generation),
+            state: HandleState::Reserved,
+        };
+        *position = ReceivePosition {
+            generation: Some(generation),
+            observer,
+            state: ReceiveState::Reserved(handle),
+        };
+        Ok(LocalReceive {
+            space,
+            slot,
+            generation,
+        })
+    }
+
+    fn result(
+        &mut self,
+        receive: LocalReceive,
+        observer: Option<SpaceBindingRef>,
+    ) -> Result<Option<LocalHandle>, Error> {
+        let receipt = self.receipt(receive)?;
+        if receipt.observer != observer {
+            return Err(Error::Receiver);
+        }
+        match receipt.state {
+            ReceiveState::Delivered(handle) => Ok(Some(handle)),
+            ReceiveState::Reserved(_) => Ok(None),
+            ReceiveState::Cancelled => Err(Error::Revoked),
+            ReceiveState::Vacant => Err(Error::Receiver),
+        }
+    }
+
+    fn forget(
+        &mut self,
+        receive: LocalReceive,
+        observer: Option<SpaceBindingRef>,
+    ) -> Result<(), Error> {
+        let receipt = self.receipt(receive)?;
+        if receipt.observer != observer {
+            return Err(Error::Receiver);
+        }
+        match receipt.state {
+            ReceiveState::Vacant => return Err(Error::Receiver),
+            ReceiveState::Reserved(handle) => *self.handle(handle)? = HandleState::Vacant,
+            ReceiveState::Delivered(_) | ReceiveState::Cancelled => {}
+        }
+        self.receipt(receive)?.state = ReceiveState::Vacant;
+        Ok(())
+    }
+
+    /// The internal Unit audience has one exact binding and no reissue or
+    /// delegation path. Owner-held receipts have no automatic expiry proof.
+    fn retire_abandoned_receive(&mut self) -> bool {
+        let retired = self.receives.iter().position(|receipt| {
+            matches!(
+                receipt.state,
+                ReceiveState::Delivered(_) | ReceiveState::Cancelled
+            ) && receipt
+                .observer
+                .is_some_and(|observer| !self.has_binding(observer))
+        });
+        if let Some(index) = retired {
+            self.receives[index].state = ReceiveState::Vacant;
+        }
+        retired.is_some()
     }
 }
 
@@ -192,8 +254,7 @@ impl State {
 pub struct PendSpaceStorage {
     borrows: AtomicUsize,
     state: TurnLock<State>,
-    reserves: [RootSlot<NestReserve>; HANDLES],
-    maintenance: [RootSlot<FlatPermit>; HANDLES],
+    receivers: [LocalReceiver; HANDLES],
 }
 
 impl PendSpaceStorage {
@@ -201,8 +262,7 @@ impl PendSpaceStorage {
         Self {
             borrows: AtomicUsize::new(0),
             state: TurnLock::new(State::EMPTY),
-            reserves: [const { RootSlot::new() }; HANDLES],
-            maintenance: [const { RootSlot::new() }; HANDLES],
+            receivers: [const { LocalReceiver::new() }; HANDLES],
         }
     }
 
@@ -289,15 +349,23 @@ impl PendSpaceRef {
     pub(crate) fn bind(self, held: &mut TurnAccess<'_>) -> Result<SpaceBinding, Error> {
         let state = self.locked(held)?;
         state.live()?;
-        if state.bindings == BINDINGS {
-            return Err(Error::Capacity);
-        }
+        let (slot, position, generation) = state
+            .binding_slots
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, position)| !position.active)
+            .find_map(|(slot, position)| {
+                Generation::next(position.generation).map(|generation| (slot, position, generation))
+            })
+            .ok_or(Error::Capacity)?;
+        position.generation = Some(generation);
+        position.active = true;
         state.bindings += 1;
-        Ok(SpaceBinding(self))
-    }
-
-    pub(crate) fn unbind(self, held: &mut TurnAccess<'_>) {
-        self.locked(held).expect("original bound space").bindings -= 1;
+        Ok(SpaceBinding(SpaceBindingRef {
+            reference: self,
+            slot,
+            generation,
+        }))
     }
 
     /// Retain the table for a scoped access. The scope must obey the
@@ -323,127 +391,155 @@ impl PendSpaceRef {
         })?
     }
 
-    fn release_locked(
-        self,
-        held: &mut TurnAccess<'_>,
-        handle: LocalHandle,
-        holding: SpaceHolding,
-    ) -> Result<(), Error> {
-        if self.locked(held)?.holding(handle)? != holding {
+    fn check_binding(self, state: &State, binding: SpaceBindingRef) -> Result<(), Error> {
+        if binding.reference != self || !state.has_binding(binding) {
             return Err(Error::Receiver);
         }
-        holding.release(held)?;
-        *self.locked(held)?.handle(handle)? = HandleState::Vacant;
-        Ok(())
-    }
-}
-
-/// A source comes from the trusted owner of an open space or the exact
-/// currently executing Unit's binding. The latter can use its existing slots
-/// while the space closes. A bare space locator carries neither authority.
-#[derive(Clone, Copy)]
-pub struct SpaceSource<'current> {
-    reference: PendSpaceRef,
-    current: Option<&'current Current>,
-}
-
-impl<'current> SpaceSource<'current> {
-    pub(crate) fn bound(reference: PendSpaceRef, current: &'current Current) -> Self {
-        Self {
-            reference,
-            current: Some(current),
-        }
-    }
-
-    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
-        self.reference.plan(plan);
-        if let Some(current) = self.current {
-            current.plan_pend_space(plan);
-        }
-    }
-
-    fn origin(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        if let Some(current) = self.current {
-            current.check_pend_space(held, self.reference)?;
-        }
         Ok(())
     }
 
-    fn admission<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut State, Error> {
-        self.origin(held)?;
-        let state = self.reference.locked(held)?;
-        if self.current.is_none() {
-            state.live()?;
+    fn source_state<'a>(
+        self,
+        held: &'a mut TurnAccess<'_>,
+        observer: Option<SpaceBindingRef>,
+    ) -> Result<&'a mut State, Error> {
+        let state = self.locked(held)?;
+        match observer {
+            Some(binding) => self.check_binding(state, binding)?,
+            None => state.live()?,
         }
         Ok(state)
     }
 
-    pub(crate) fn holding<Permit: SpacePermit>(
-        self,
-        handle: LocalHandle,
-    ) -> Result<RootHolding<Permit>, Error> {
-        if handle.space != self.reference.id() {
-            return Err(Error::Receiver);
-        }
-        let mut work = TurnWorkspace::<2>::new();
-        let mut plan = work.plan();
-        self.plan(&mut plan);
-        plan.acquire(TurnMode::Fast, |held| {
-            Permit::unpack(self.admission(held)?.holding(handle)?).ok_or(Error::Receiver)
-        })?
-    }
-
-    pub(crate) fn check_holding<Permit: SpacePermit>(
+    pub(crate) fn holding<Permit: Copy>(
         self,
         held: &mut TurnAccess<'_>,
         handle: LocalHandle,
-        original: RootHolding<Permit>,
-    ) -> Result<(), Error> {
-        let state = self.admission(held)?;
-        if handle.space != self.reference.id() || state.holding(handle)? != Permit::pack(original) {
+        binding: Option<SpaceBindingRef>,
+    ) -> Result<RootHolding<Permit>, Error> {
+        if handle.space != self.id() {
             return Err(Error::Receiver);
         }
-        Ok(())
+        let state = self.source_state(held, binding)?;
+        state.holding(handle)?.typed().ok_or(Error::Receiver)
     }
 
     pub(crate) fn complete_transfer(self, held: &mut TurnAccess<'_>, handle: LocalHandle) {
         *self
-            .reference
             .locked(held)
             .expect("preflighted source space")
             .handle(handle)
             .expect("preflighted source handle") = HandleState::Vacant;
     }
 
-    /// Settle a local holding even if the namespace or branch is closed.
-    pub fn release(self, handle: LocalHandle, mode: TurnMode) -> Result<(), Error> {
-        let reference = self.reference;
-        if handle.space != reference.id() {
+    pub(crate) fn prepare_release(self, handle: LocalHandle) -> Result<HandleRelease, Error> {
+        if handle.space != self.id() {
             return Err(Error::Receiver);
         }
-        let holding = reference.storage.state.acquire(|state| {
-            reference.check(state)?;
-            state.holding(handle)
-        })??;
-        let mut work = TurnWorkspace::<4>::new();
-        let mut plan = work.plan();
-        self.plan(&mut plan);
-        holding.plan_release(&mut plan);
-        plan.acquire(mode, |held| {
-            self.origin(held)?;
-            reference.release_locked(held, handle, holding)
+        self.storage.state.acquire(|state| {
+            self.check(state)?;
+            Ok(HandleRelease {
+                reference: self,
+                handle,
+                holding: state.holding(handle)?,
+            })
         })?
+    }
+
+    pub(crate) fn reserve_bound(
+        self,
+        held: &mut TurnAccess<'_>,
+        binding: SpaceBindingRef,
+    ) -> Result<LocalReceive, Error> {
+        let state = self.source_state(held, Some(binding))?;
+        state.reserve(self.id(), Some(binding))
+    }
+
+    pub(crate) fn result_bound(
+        self,
+        held: &mut TurnAccess<'_>,
+        binding: SpaceBindingRef,
+        receive: LocalReceive,
+    ) -> Result<Option<LocalHandle>, Error> {
+        if receive.space != self.id() {
+            return Err(Error::Receiver);
+        }
+        self.source_state(held, Some(binding))?
+            .result(receive, Some(binding))
+    }
+
+    pub(crate) fn forget_bound(
+        self,
+        held: &mut TurnAccess<'_>,
+        binding: SpaceBindingRef,
+        receive: LocalReceive,
+    ) -> Result<(), Error> {
+        if receive.space != self.id() {
+            return Err(Error::Receiver);
+        }
+        self.source_state(held, Some(binding))?
+            .forget(receive, Some(binding))
     }
 }
 
-pub(crate) struct SpaceBinding(PendSpaceRef);
+pub(crate) struct HandleRelease {
+    reference: PendSpaceRef,
+    handle: LocalHandle,
+    holding: LocalHolding,
+}
+
+impl HandleRelease {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+        self.reference.plan(plan);
+        self.holding.plan_release(plan);
+    }
+
+    pub(crate) fn settle(
+        self,
+        held: &mut TurnAccess<'_>,
+        binding: Option<SpaceBindingRef>,
+    ) -> Result<(), Error> {
+        let reference = self.reference;
+        let state = reference.locked(held)?;
+        if let Some(binding) = binding {
+            reference.check_binding(state, binding)?;
+        }
+        if state.holding(self.handle)? != self.holding {
+            return Err(Error::Receiver);
+        }
+        self.holding.release(held)?;
+        reference.complete_transfer(held, self.handle);
+        Ok(())
+    }
+}
+
+pub(crate) struct SpaceBinding(SpaceBindingRef);
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct SpaceBindingRef {
+    reference: PendSpaceRef,
+    slot: usize,
+    generation: Generation,
+}
 
 impl SpaceBinding {
     pub(crate) fn reference(&self) -> PendSpaceRef {
+        self.0.reference
+    }
+
+    pub(crate) fn proof(&self) -> SpaceBindingRef {
         self.0
     }
+
     pub(crate) fn release(self, held: &mut TurnAccess<'_>) {
-        self.0.unbind(held);
+        let binding = self.0;
+        let state = binding
+            .reference
+            .locked(held)
+            .expect("original bound space");
+        assert!(state.has_binding(binding));
+        state.binding_slots[binding.slot].active = false;
+        state.bindings -= 1;
     }
 }
 
@@ -462,55 +558,12 @@ impl SpaceOwner {
         self.0
     }
 
-    pub fn source(&self) -> SpaceSource<'_> {
-        SpaceSource {
-            reference: self.0,
-            current: None,
-        }
-    }
-
+    /// Reserve a receipt with retained trusted-owner observation rights.
     pub fn reserve(&self) -> Result<LocalReceive, Error> {
         let reference = self.0;
         reference.storage.state.acquire(|state| {
             reference.check(state)?;
-            state.live()?;
-            let (slot, position, generation) = state
-                .receives
-                .iter_mut()
-                .enumerate()
-                .filter(|(_, entry)| matches!(entry.state, ReceiveState::Vacant))
-                .find_map(|(slot, entry)| {
-                    Generation::next(entry.generation).map(|generation| (slot, entry, generation))
-                })
-                .ok_or(Error::Capacity)?;
-            let (handle_slot, handle_position, handle_generation) = state
-                .handles
-                .iter_mut()
-                .enumerate()
-                .filter(|(_, entry)| matches!(entry.state, HandleState::Vacant))
-                .find_map(|(slot, entry)| {
-                    Generation::next(entry.generation).map(|generation| (slot, entry, generation))
-                })
-                .ok_or(Error::Capacity)?;
-            let space = reference.id();
-            let handle = LocalHandle {
-                space,
-                slot: handle_slot,
-                generation: handle_generation,
-            };
-            *handle_position = HandlePosition {
-                generation: Some(handle_generation),
-                state: HandleState::Reserved,
-            };
-            *position = ReceivePosition {
-                generation: Some(generation),
-                state: ReceiveState::Reserved(handle),
-            };
-            Ok(LocalReceive {
-                space,
-                slot,
-                generation,
-            })
+            state.reserve(reference.id(), None)
         })?
     }
 
@@ -521,12 +574,7 @@ impl SpaceOwner {
         }
         reference.storage.state.acquire(|state| {
             reference.check(state)?;
-            match *state.receive(receive)? {
-                ReceiveState::Delivered(handle) => Ok(Some(handle)),
-                ReceiveState::Reserved(_) => Ok(None),
-                ReceiveState::Cancelled => Err(Error::Revoked),
-                ReceiveState::Vacant => Err(Error::Receiver),
-            }
+            state.result(receive, None)
         })?
     }
 
@@ -537,22 +585,11 @@ impl SpaceOwner {
         }
         reference.storage.state.acquire(|state| {
             reference.check(state)?;
-            match *state.receive(receive)? {
-                ReceiveState::Vacant => return Err(Error::Receiver),
-                ReceiveState::Reserved(handle) => {
-                    *state.handle(handle)? = HandleState::Vacant;
-                }
-                ReceiveState::Delivered(_) | ReceiveState::Cancelled => {}
-            }
-            *state.receive(receive)? = ReceiveState::Vacant;
-            Ok(())
+            state.forget(receive, None)
         })?
     }
 
-    pub(crate) fn delivery<Permit: SpacePermit>(
-        &self,
-        receive: LocalReceive,
-    ) -> Result<Delivery<Permit>, Error> {
+    pub(crate) fn delivery(&self, receive: LocalReceive) -> Result<Delivery, Error> {
         let reference = self.0;
         if receive.space != reference.id() {
             return Err(Error::Receiver);
@@ -567,7 +604,6 @@ impl SpaceOwner {
                 reference,
                 receive,
                 handle,
-                permit: PhantomData,
             })
         })?
     }
@@ -598,6 +634,9 @@ impl SpaceOwner {
                 state.closing_at += 1;
                 return Ok(CloseStep::Pending);
             }
+            if state.retire_abandoned_receive() {
+                return Ok(CloseStep::Pending);
+            }
             if state.bindings != 0 || reference.storage.borrows.load(Ordering::Acquire) != 0 {
                 return Ok(CloseStep::Pending);
             }
@@ -615,27 +654,28 @@ impl SpaceOwner {
             }
             let position = &mut state.handles[slot];
             if let HandleState::Held(holding) = position.state {
-                return Ok(CloseStep::Release(
-                    LocalHandle {
+                return Ok(CloseStep::Release(HandleRelease {
+                    reference,
+                    handle: LocalHandle {
                         space: reference.id(),
                         slot,
                         generation: position.generation.expect("original handle"),
                     },
                     holding,
-                ));
+                }));
             }
             state.closing_at += 1;
             Ok(CloseStep::Pending)
         })??;
-        let (handle, holding) = match pending {
+        let release = match pending {
             CloseStep::Pending => return Ok(CloseProgress::Pending),
             CloseStep::Retired => return Ok(CloseProgress::Retired),
-            CloseStep::Release(handle, holding) => (handle, holding),
+            CloseStep::Release(release) => release,
         };
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
-        reference.plan(&mut plan);
-        holding.plan_release(&mut plan);
+        release.plan(&mut plan);
+        let handle = release.handle;
         plan.acquire(mode, |held| {
             let state = reference.locked(held)?;
             if state.closing_at != RECEIVES + handle.slot
@@ -643,7 +683,7 @@ impl SpaceOwner {
             {
                 return Ok(CloseProgress::Pending);
             }
-            reference.release_locked(held, handle, holding)?;
+            release.settle(held, None)?;
             reference.locked(held)?.closing_at += 1;
             Ok(CloseProgress::Pending)
         })?
@@ -652,7 +692,7 @@ impl SpaceOwner {
 
 enum CloseStep {
     Pending,
-    Release(LocalHandle, SpaceHolding),
+    Release(HandleRelease),
     Retired,
 }
 
@@ -662,24 +702,23 @@ pub enum CloseProgress {
     Retired,
 }
 
-pub(crate) struct Delivery<Permit> {
+pub(crate) struct Delivery {
     reference: PendSpaceRef,
     receive: LocalReceive,
     handle: LocalHandle,
-    permit: PhantomData<Permit>,
 }
 
-impl<Permit: SpacePermit> Delivery<Permit> {
+impl Delivery {
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
         self.reference.plan(plan);
         self.receiver().plan(plan);
     }
 
-    pub(crate) fn receiver(&self) -> &'static RootSlot<Permit> {
-        Permit::receiver(self.reference.storage, self.handle.slot)
+    fn receiver(&self) -> &'static LocalReceiver {
+        &self.reference.storage.receivers[self.handle.slot]
     }
 
-    pub(crate) fn check(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    fn check(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = self.reference.locked(held)?;
         state.live()?;
         if !matches!(*state.receive(self.receive)?, ReceiveState::Reserved(handle) if handle == self.handle)
@@ -690,14 +729,37 @@ impl<Permit: SpacePermit> Delivery<Permit> {
         Ok(())
     }
 
-    pub(crate) fn publish(
+    pub(crate) fn deliver<Permit: Copy + Send>(
+        self,
+        held: &mut TurnAccess<'_>,
+        source: RootHolding<Permit>,
+        transfer: bool,
+    ) -> Result<LocalHandle, Error> {
+        self.check(held)?;
+        let holding = source.deliver_local(held, self.receiver(), transfer)?;
+        Ok(self.publish(held, holding))
+    }
+
+    pub(crate) fn derive<Permit: Copy + Send>(
+        self,
+        held: &mut TurnAccess<'_>,
+        source: RootHolding<Permit>,
+        storage: &'static RootSlot<Permit>,
+        narrowed: Permit,
+    ) -> Result<(LocalHandle, RootRevoker<Permit>), Error> {
+        self.check(held)?;
+        let (holding, revoker) = source.derive_local(held, storage, self.receiver(), narrowed)?;
+        Ok((self.publish(held, holding), revoker))
+    }
+
+    fn publish<Permit: Copy + Send>(
         self,
         held: &mut TurnAccess<'_>,
         holding: RootHolding<Permit>,
     ) -> LocalHandle {
         let state = self.reference.locked(held).expect("preflighted live space");
         *state.handle(self.handle).expect("preflighted handle") =
-            HandleState::Held(Permit::pack(holding));
+            HandleState::Held(LocalHolding::from_typed(holding));
         *state.receive(self.receive).expect("preflighted receive") =
             ReceiveState::Delivered(self.handle);
         self.handle

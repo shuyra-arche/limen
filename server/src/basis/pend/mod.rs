@@ -14,12 +14,11 @@ pub(crate) use root::{Discovery, MAX_DEPTH, Registration, UseTarget};
 #[cfg(limen_cooperative)]
 mod space;
 #[cfg(limen_cooperative)]
-pub(crate) use space::SpaceBinding;
-#[cfg(limen_cooperative)]
 pub use space::{
     CloseProgress, LocalHandle, LocalReceive, PendSpaceRef, PendSpaceStorage, SpaceId, SpaceOwner,
-    SpaceSource,
 };
+#[cfg(limen_cooperative)]
+pub(crate) use space::{SpaceBinding, SpaceBindingRef};
 
 use crate::metal::{
     identity::treaty::Generation,

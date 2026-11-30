@@ -3,16 +3,18 @@
 use core::{marker::PhantomData, num::NonZeroUsize, ops::Range};
 
 mod fund;
+mod pend_space;
 mod segment;
 pub use fund::{
     ChargeSettlement, Fund, FundConfig, FundError, FundEstablishFailure, PeriodKey, PeriodRecord,
     PeriodSettlement,
 };
+pub use pend_space::SpaceSource;
 
 use crate::{
     basis::{
         nest::{self, Binding as NestBinding, LocalNest, NestId, NestRef},
-        pend::{self, PendSpaceRef, SpaceBinding, SpaceSource},
+        pend::{self, PendSpaceRef, SpaceBinding},
         room::{
             self, AdmissionId, IdleObservation, LeaveDestination, Occupancy, Participants,
             Processors, Queue, Room,
@@ -27,10 +29,7 @@ use crate::{
             self, Dispatcher, Dispatchers, LeaveReceipt, LocalExecution, Major, ProcessorId,
             Terminal,
         },
-        sync::treaty::{
-            TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
-            turn_capacity,
-        },
+        sync::treaty::{TurnAcquireError, TurnLock, TurnMode, TurnWorkspace, turn_capacity},
     },
 };
 
@@ -373,13 +372,13 @@ impl Execution {
                 if let Some(space) = space {
                     binding.pend_space = Some(space.bind(held).map_err(Error::Pend)?);
                 }
-                if let Err(error) = held
+                if let Err((binding, error)) = held
                     .access(&self.units)
                     .expect("Unit owner")
                     .publish(unit, binding, start)
                 {
-                    if let Some(space) = space {
-                        space.unbind(held);
+                    if let Some(space) = binding.pend_space {
+                        space.release(held);
                     }
                     return Err(error.into());
                 }
@@ -954,32 +953,6 @@ impl Current {
             let (binding, _) = units.live(self.unit)?;
             Ok(binding.pend_space.as_ref().map(SpaceBinding::reference))
         })?
-    }
-
-    pub fn pend_space_source(&self) -> Result<Option<SpaceSource<'_>>, Error> {
-        Ok(self
-            .pend_space()?
-            .map(|space| SpaceSource::bound(space, self)))
-    }
-
-    pub(crate) fn plan_pend_space(&self, plan: &mut TurnPlan<'_, '_>) {
-        let _ = plan.insert(&self.execution.units);
-    }
-
-    pub(crate) fn check_pend_space(
-        &self,
-        held: &mut TurnAccess<'_>,
-        space: PendSpaceRef,
-    ) -> Result<(), pend::Error> {
-        self.occupancy().map_err(|_| pend::Error::Receiver)?;
-        let units = held
-            .access(&self.execution.units)
-            .ok_or(pend::Error::Protection)?;
-        let (binding, _) = units.live(self.unit).map_err(|_| pend::Error::Receiver)?;
-        if binding.pend_space.as_ref().map(SpaceBinding::reference) != Some(space) {
-            return Err(pend::Error::Receiver);
-        }
-        Ok(())
     }
 
     /// Observe the exact current dispatch, not the previous suspended one.
