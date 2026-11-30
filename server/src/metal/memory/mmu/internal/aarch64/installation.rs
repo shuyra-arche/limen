@@ -1,13 +1,15 @@
 //! Local root installation and native translation maintenance.
 
+use crate::metal::memory::mmu::internal::{
+    InternalFormat, native_installation::NativeInstallation,
+};
+
 use super::{
     context::Controls,
     description::Aarch64Mmu,
     format::{Format, Root},
 };
-use crate::metal::memory::mmu::treaty::{
-    Context, LocalContext, NativeInstallation, SwitchError, TableFormat,
-};
+use crate::metal::memory::mmu::treaty::{Context, LocalContext, SwitchError};
 use crate::metal::processor::treaty::try_current_processor;
 use core::arch::asm;
 use limen_treaty::model::PhysicalAddress;
@@ -200,12 +202,12 @@ unsafe impl NativeInstallation for NativeRoot {
     fn prepare_table(
         &self,
         previous: Controls,
-        table: TableFormat,
+        table: InternalFormat,
         root: PhysicalAddress,
     ) -> Option<Controls> {
         if self.physical_root(previous).is_some()
             || self.format.root() != Root::Upper
-            || table != TableFormat::Aarch64(self.format)
+            || table != InternalFormat::Aarch64(self.format)
         {
             return None;
         }

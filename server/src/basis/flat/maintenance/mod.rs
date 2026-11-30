@@ -12,8 +12,9 @@ use crate::{
 use crate::{
     basis::{
         cell::{
-            self, AccessCursor, AccessId, CellConstruction, CellRef, CellReturn, MaintenanceExit,
-            MaintenanceId, MaintenanceMode, MaintenancePhase,
+            self, AccessCursor, AccessId, CellConstruction, CellRef, CellReturn, ControlRef,
+            MaintenanceExit, MaintenanceId, MaintenanceMode, MaintenancePhase,
+            maintenance::access::AccessSpec,
         },
         pend::{HOLDING_TURNS, HoldingAccess, HoldingLocator},
     },
@@ -27,25 +28,48 @@ use crate::{
 use super::FlatIssuer;
 use super::{Error, Flat, FlatPermit, FlatRight, HeldAt, MaintenanceBinding, holding::HoldingTurn};
 
-mod access;
 pub(super) mod control;
 use control::ControlObservation;
 pub use control::MaintenanceControl;
 #[cfg(limen_cooperative)]
 pub(crate) use control::maintenance_successor;
 mod copy;
+mod receiver;
 pub(super) mod request;
 mod resident;
-use access::ObservedSlice;
-pub use access::{MaintenanceAccess, MaintenanceOutcome, MaintenanceReceiver};
+mod zero;
 pub use copy::MaintenanceCopy;
 #[cfg(test)]
 pub(crate) use copy::while_copy_executing;
+pub use receiver::{MaintenanceOutcome, MaintenanceReceiver};
 use request::{Active, Control};
 pub use request::{
     MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
     MaintenanceResult,
 };
+pub use zero::MaintenanceZero;
+
+#[derive(Clone, Copy)]
+struct ObservedSlice {
+    held: HeldAt,
+    round: MaintenanceId,
+    after: Option<AccessId>,
+    control: ControlRef,
+    authority: &'static CellConstruction,
+    range: ByteRange,
+}
+
+impl ObservedSlice {
+    fn physical(self) -> AccessSpec {
+        AccessSpec {
+            round: self.round,
+            after: self.after,
+            control: self.control,
+            authority: self.authority,
+            range: self.range,
+        }
+    }
+}
 
 /// An exact held boundary and independently authorized byte range.
 #[derive(Clone, Copy)]

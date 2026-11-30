@@ -3,6 +3,8 @@
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::cross::cage::{CageSource, SourceError};
+use limen_server::metal::memory::mmu::internal::InternalFormat;
+use limen_server::metal::memory::mmu::internal::{LocalRoot, map_leaf, read_private};
 use limen_server::metal::memory::mmu::table::TableId;
 
 use limen_server::cross::delivery::{
@@ -12,9 +14,7 @@ use limen_server::{
     basis::{
         cage::{self, CageStorage, Cancel, CloseProgress},
         cell::CellSlot,
-        cell::table::{
-            LocalRoot, TableBranch, TableError, TableStore, publish as publish_table_cell,
-        },
+        cell::table::{CellPage, TableError, publish as publish_table_cell},
         nest::{
             self, LocalNest, MappingStorage, Nest, NestIssuer, NestReserve, Progress, SpanStorage,
         },
@@ -38,7 +38,7 @@ use limen_server::{
                     format::Format,
                     installation::admit_context,
                 },
-                treaty::{LeafAccess, Memory, TableFormat},
+                treaty::{LeafAccess, Memory},
             },
         },
         sync::treaty::{TurnAcquireError, TurnMode::Fast},
@@ -47,6 +47,11 @@ use limen_server::{
 use limen_treaty::model::{
     Alignment, ByteLength, InternalAddress, InternalRange, PhysicalAddress, PhysicalRange,
 };
+
+use limen_server::metal::memory::mmu::internal::{OwnedBranch, OwnedTable};
+
+type TableStore = OwnedTable<CellPage>;
+type TableBranch = OwnedBranch<CellPage>;
 
 #[path = "../../../../../../entry/boot/material/memory.rs"]
 mod memory;
@@ -195,8 +200,8 @@ impl Tree<'_> {
         } else {
             &mut branches[..]
         };
-        let store =
-            table.write(TableStore::for_level(TableFormat::Riscv64(FORMAT), level, links).unwrap());
+        let store = table
+            .write(TableStore::for_level(InternalFormat::Riscv64(FORMAT), level, links).unwrap());
         let id = publish_table_cell(store, &CELLS[slot], self.handle, material, Fast)
             .ok()
             .unwrap();
@@ -224,12 +229,19 @@ impl Tree<'_> {
         // The guest owns the exact fixed-image, retained description or
         // qualified RAM extent that this particular leaf is allowed to reach.
         unsafe {
-            leaf.store
-                .map_leaf(leaf.id, index, physical, access, Memory::Normal, Fast)
+            map_leaf(
+                leaf.store,
+                leaf.id,
+                index,
+                physical,
+                access,
+                Memory::Normal,
+                Fast,
+            )
         }
         .unwrap();
         assert_eq!(
-            leaf.store.descriptor(leaf.id, index, Fast).unwrap(),
+            read_private(leaf.store, leaf.id, index, Fast).unwrap(),
             FORMAT.leaf(physical, 0, access).unwrap()
         );
     }
@@ -273,7 +285,12 @@ impl Tree<'_> {
 }
 
 #[inline(never)]
-fn check_leaf(active: &mut LocalRoot<'_, '_>, witness: u64, read_only: u64, writable: u64) {
+fn check_leaf(
+    active: &mut LocalRoot<'_, '_, CellPage>,
+    witness: u64,
+    read_only: u64,
+    writable: u64,
+) {
     // Retain the actual live leaf slot, not a second private byte borrow.
     use limen_server::{
         metal::memory::mmu::internal::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
@@ -472,7 +489,8 @@ pub fn check(boot: &mut Boot<'_>) {
     let charged = allowance.balance().unwrap();
     assert_eq!(charged.occupied().get(), tree.count as u64 * PAGE);
 
-    let mut active = unsafe { root.store.prepare_local(root.id, &mut control, Fast) }.unwrap();
+    let mut active =
+        unsafe { LocalRoot::prepare(root.store, root.id, &mut control, Fast) }.unwrap();
     let mut retired = None;
     assert_eq!(
         unsafe { root.store.retire_private(root.id, &mut retired, Fast) },

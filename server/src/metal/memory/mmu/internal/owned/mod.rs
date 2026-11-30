@@ -1,10 +1,15 @@
 //! Retain an owned tree through its original local native root installation.
 
-#[cfg(limen_cooperative)]
-use crate::metal::memory::mmu::table::retirement::{Retirement, TableProgress};
-use crate::metal::memory::mmu::table::{
-    BorrowedBranch, Exposure, Node, TableError, TableId, TablePage, TableStore,
+use super::{
+    InternalFormat, OwnedTable as TableStore, descriptor,
+    format::BorrowedBranch,
+    table::{TablePage, private_entry},
 };
+#[cfg(limen_cooperative)]
+use crate::metal::memory::mmu::table::retirement::{self, TableProgress};
+use crate::metal::memory::mmu::table::{self, Node, TableError, TableId};
+
+type Exposure = table::Exposure<Option<BorrowedBranch>>;
 use crate::metal::{
     memory::mmu::treaty::{Context, LocalContext, SwitchError},
     sync::treaty::TurnMode,
@@ -58,10 +63,10 @@ pub struct LocalRoot<'control, 'scope, M: TableMaterial> {
     #[cfg(limen_cooperative)]
     pruning: Option<prune::Pruning<M>>,
     #[cfg(limen_cooperative)]
-    retirement: Retirement<M>,
+    retirement: retirement::Retirement<M, InternalFormat>,
 }
 
-impl<M: TableMaterial> TableStore<M> {
+impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
     /// Retain the original owned tree before publishing its native address.
     ///
     /// # Safety
@@ -71,20 +76,20 @@ impl<M: TableMaterial> TableStore<M> {
     /// device walks this tree. The actual mappings preserve code, stacks,
     /// handlers, tables and live data across both switches; executable and
     /// writable image ranges must retain their distinct permissions.
-    pub unsafe fn prepare_local<'control, 'scope>(
-        &'static self,
+    pub unsafe fn prepare(
+        table: &'static TableStore<M>,
         id: TableId,
         control: &'control mut LocalContext<'scope>,
         mode: TurnMode,
-    ) -> Result<LocalRoot<'control, 'scope, M>, TableError<M::Error>> {
-        unsafe { self.retain_local(id, control, mode, None) }
+    ) -> Result<Self, TableError<M::Error>> {
+        unsafe { Self::retain(table, id, control, mode, None) }
     }
 
     /// Retain one actual supervisor subtree of the original IA-32e root
     /// together with this private successor. The original entry is not edited.
     ///
     /// # Safety
-    /// In addition to prepare_local, original is the live retained identity
+    /// In addition to prepare, original is the live retained identity
     /// mapping of the confirmed CR3 page. The selected subtree covers every
     /// inherited live access and its actual owner keeps all descendant
     /// storage, permissions, attributes and mappings stable and resident
@@ -92,14 +97,14 @@ impl<M: TableMaterial> TableStore<M> {
     /// No software edits those descriptors; native A/D updates are allowed.
     /// Other original roots and CPUs retain their own independent obligations.
     #[cfg(target_arch = "x86_64")]
-    pub unsafe fn prepare_shared<'control, 'scope>(
-        &'static self,
+    pub unsafe fn prepare_shared(
+        table: &'static TableStore<M>,
         id: TableId,
         control: &'control mut LocalContext<'scope>,
         original: core::ptr::NonNull<u64>,
         index: usize,
         mode: TurnMode,
-    ) -> Result<LocalRoot<'control, 'scope, M>, TableError<M::Error>> {
+    ) -> Result<Self, TableError<M::Error>> {
         let previous = control.current().ok_or(TableError::State)?;
         let root = previous.root().ok_or(TableError::Scope)?;
         let descriptor =
@@ -109,34 +114,33 @@ impl<M: TableMaterial> TableStore<M> {
             index,
             descriptor,
         };
-        unsafe { self.retain_local(id, control, mode, Some(borrowed)) }
+        unsafe { Self::retain(table, id, control, mode, Some(borrowed)) }
     }
 
-    unsafe fn retain_local<'control, 'scope>(
-        &'static self,
+    unsafe fn retain(
+        table: &'static TableStore<M>,
         id: TableId,
         control: &'control mut LocalContext<'scope>,
         mode: TurnMode,
         borrowed: Option<BorrowedBranch>,
-    ) -> Result<LocalRoot<'control, 'scope, M>, TableError<M::Error>> {
+    ) -> Result<Self, TableError<M::Error>> {
         let previous = control.current().ok_or(TableError::State)?;
-        if self.level + 1 != self.format.levels() {
+        if table.level + 1 != table.format.levels() {
             return Err(TableError::Layout);
         }
         #[cfg(limen_cooperative)]
         let mut available = [0u64; super::format::CLAIM_WORDS];
-        let next = self.with_node(id, mode, |node, held| {
+        let next = table.with_node(id, mode, |node, held| {
             let page = node.private()?;
-            let next = unsafe { control.prepare_table(self.format, page.physical().start()) }
+            let next = unsafe { control.prepare_table(table.format, page.physical().start()) }
                 .map_err(|_| TableError::Scope)?;
             #[cfg(limen_cooperative)]
             {
                 let bytes = page.material.bytes(held).map_err(TableError::Material)?;
-                let entries = crate::metal::memory::mmu::treaty::descriptor::entries(bytes)
-                    .ok_or(TableError::Layout)?;
+                let entries = descriptor::entries(bytes).ok_or(TableError::Layout)?;
                 for (index, entry) in entries.iter().enumerate() {
                     if borrowed.is_none_or(|branch| branch.index != index)
-                        && TablePage::<M>::read(entry) == 0
+                        && unsafe { descriptor::decode(entry) } == 0
                     {
                         available[index / 64] |= 1 << (index % 64);
                     }
@@ -146,27 +150,26 @@ impl<M: TableMaterial> TableStore<M> {
                 if previous.root() != Some(branch.original) {
                     return Err(TableError::Scope);
                 }
-                let entry = page.entry(held, branch.index)?;
-                if TablePage::<M>::read(entry) != 0 {
+                let entry = private_entry(page, held, branch.index)?;
+                if unsafe { descriptor::decode(entry) } != 0 {
                     return Err(TableError::Occupied);
                 }
-                TablePage::<M>::write(entry, branch.descriptor);
+                descriptor::encode(entry, branch.descriptor);
             }
             if let Err(error) = page.material.freeze(held) {
                 if let Some(branch) = borrowed {
-                    TablePage::<M>::write(
-                        page.entry(held, branch.index)
-                            .expect("unchanged private root"),
+                    descriptor::encode(
+                        private_entry(page, held, branch.index).expect("unchanged private root"),
                         0,
                     );
                 }
                 return Err(TableError::Material(error));
             }
-            page.exposure = Exposure::Local { borrowed };
+            page.exposure = Exposure::Root(borrowed);
             Ok(next)
         })?;
         Ok(LocalRoot {
-            table: self,
+            table,
             id,
             control,
             previous,
@@ -181,7 +184,7 @@ impl<M: TableMaterial> TableStore<M> {
             #[cfg(limen_cooperative)]
             pruning: None,
             #[cfg(limen_cooperative)]
-            retirement: Retirement::new(self, id),
+            retirement: retirement::Retirement::new(table, id),
         })
     }
 }
@@ -226,7 +229,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             return Ok(false);
         };
         if start <= end
-            && end < crate::metal::memory::mmu::treaty::descriptor::TABLE_ENTRIES
+            && end < descriptor::TABLE_ENTRIES
             && (start..=end).all(|index| self.available[index / 64] & (1 << (index % 64)) != 0)
         {
             return Ok(true);
@@ -344,7 +347,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             let Node::Admitted(page) = node else {
                 return Err(TableError::State);
             };
-            let Exposure::Local { borrowed } = page.exposure else {
+            let Exposure::Root(borrowed) = page.exposure else {
                 return Err(TableError::State);
             };
             if borrowed.is_some_and(|branch| self.previous.root() != Some(branch.original)) {
@@ -355,9 +358,8 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             // inherited descriptor before reopening ordinary root operations.
             unsafe { page.material.thaw(held) }.map_err(TableError::Material)?;
             if let Some(branch) = borrowed {
-                TablePage::<M>::write(
-                    page.entry(held, branch.index)
-                        .expect("original retained branch"),
+                descriptor::encode(
+                    private_entry(page, held, branch.index).expect("original retained branch"),
                     0,
                 );
             }

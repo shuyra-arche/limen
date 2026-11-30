@@ -140,7 +140,7 @@ pub fn expose_local_qualification(
 
 #[cfg(contract = "table-material-publication")]
 pub fn publish_unaccepted(
-    table: &limen_server::basis::cell::table::TableStore,
+    table: &limen_server::metal::memory::mmu::internal::OwnedTable<limen_server::basis::cell::table::CellPage>,
     held: &mut limen_server::metal::sync::treaty::TurnAccess<'_>,
     id: limen_server::metal::memory::mmu::table::TableId,
     material: limen_server::basis::cell::table::PreparedPage,
@@ -150,6 +150,12 @@ pub fn publish_unaccepted(
 
 #[cfg(contract = "table-native-descriptor")]
 pub fn raw_descriptor(
-    _: limen_server::metal::memory::mmu::treaty::descriptor::LiveEntry,
+    _: limen_server::metal::memory::mmu::internal::descriptor::LiveEntry,
 ) {
 }
+
+#[cfg(contract = "table-format-alias")]
+pub use limen_server::metal::memory::mmu::treaty::InternalFormat;
+
+#[cfg(contract = "cell-root-alias")]
+pub use limen_server::basis::cell::table::LocalRoot;

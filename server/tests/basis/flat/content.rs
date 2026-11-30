@@ -12,7 +12,7 @@ use crate::{
         flat::{
             FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingStorage,
         },
-        flat::{MaintenanceAccess, MaintenanceRequest},
+        flat::{MaintenanceRequest, MaintenanceZero},
         pend::{
             DirectSlot,
             initial::{Initial as InitialPend, InitialSpend},
@@ -224,7 +224,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         maintenance,
         after: None,
     };
-    let receiver = Box::leak(Box::new(MaintenanceAccess::new()));
+    let receiver = Box::leak(Box::new(MaintenanceZero::new()));
     let access = flat
         .prepare_zero(
             MaintenanceSlice {

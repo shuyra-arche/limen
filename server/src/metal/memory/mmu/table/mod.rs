@@ -1,30 +1,28 @@
 //! Owned translation table nodes, exact material and retirement.
 
 use core::{mem, ptr};
-use limen_treaty::model::{PhysicalAddress, PhysicalRange};
+use limen_treaty::model::PhysicalRange;
 
 use crate::metal::{
     identity::treaty::Generation,
     memory::{
         allocator::treaty::{AllocationId, Retired},
-        mmu::treaty::{
-            LeafAccess, Memory, SwitchError, TableFormat, TableMaterial, TableMaterialInfo,
-            descriptor::{self, Descriptor},
-        },
+        mmu::treaty::{SwitchError, TableFormat, TableMaterial, TableMaterialInfo},
     },
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
-
-#[cfg(limen_cooperative)]
-use super::internal::format::CLAIM_WORDS;
 
 pub(super) mod branch;
 pub use branch::TableBranch;
 
 #[cfg(limen_cooperative)]
+pub(super) mod path;
+#[cfg(limen_cooperative)]
 pub(super) mod retirement;
 #[cfg(limen_cooperative)]
 pub use retirement::TableProgress;
+#[cfg(limen_cooperative)]
+pub(super) mod subtree;
 
 /// Stable scope and generation of the original table page.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,79 +60,104 @@ impl<Material> From<TurnAcquireError> for TableError<Material> {
     }
 }
 
-pub(in crate::metal::memory::mmu) struct TablePage<M: TableMaterial> {
+pub(in crate::metal::memory::mmu) struct TablePage<M: TableMaterial, F: TableFormat> {
     pub(in crate::metal::memory::mmu) material: M,
     pub(in crate::metal::memory::mmu) initialized: bool,
-    pub(in crate::metal::memory::mmu) exposure: Exposure,
+    pub(in crate::metal::memory::mmu) exposure: Exposure<F::RootBorrow>,
     pub(in crate::metal::memory::mmu) children: usize,
     #[cfg(limen_cooperative)]
-    pub(in crate::metal::memory::mmu) claims: [u64; CLAIM_WORDS],
+    pub(in crate::metal::memory::mmu) claims: F::Claims,
 }
 
-impl<M: TableMaterial> TablePage<M> {
+impl<M: TableMaterial, F: TableFormat> TablePage<M, F> {
     pub(in crate::metal::memory::mmu) fn physical(&self) -> PhysicalRange {
         self.material.info().physical
     }
 
-    #[cfg(limen_cooperative)]
-    pub(in crate::metal::memory::mmu) fn live_entry(
-        &self,
-        held: &mut M::Turn<'_>,
-        index: usize,
-    ) -> Result<descriptor::LiveEntry, TableError<M::Error>> {
-        let bytes = unsafe { self.material.live(held) }.map_err(TableError::Material)?;
-        descriptor::LiveEntry::locate(bytes, index).ok_or(TableError::Layout)
-    }
-
-    pub(in crate::metal::memory::mmu) fn entry<'held>(
+    pub(super) fn entry<'held>(
         &self,
         held: &'held mut M::Turn<'_>,
+        format: F,
+        level: usize,
         index: usize,
-    ) -> Result<&'held mut Descriptor, TableError<M::Error>> {
+    ) -> Result<&'held mut F::PrivateEntry, TableError<M::Error>> {
         let bytes = self.material.bytes(held).map_err(TableError::Material)?;
-        let entries = descriptor::entries(bytes).ok_or(TableError::Layout)?;
-        entries.get_mut(index).ok_or(TableError::Layout)
+        format
+            .private_entry(level, bytes, index)
+            .ok_or(TableError::Layout)
     }
 
-    pub(in crate::metal::memory::mmu) fn read(raw: &Descriptor) -> u64 {
-        // The private node is initialized before it grants descriptor access.
-        unsafe { descriptor::decode(raw) }
+    #[cfg(limen_cooperative)]
+    fn read_live(
+        &self,
+        held: &mut M::Turn<'_>,
+        format: F,
+        level: usize,
+        index: usize,
+    ) -> Result<F::Entry, TableError<M::Error>> {
+        let bytes = unsafe { self.material.live(held) }.map_err(TableError::Material)?;
+        unsafe { format.read_live(level, bytes, index) }.ok_or(TableError::Layout)
     }
 
-    pub(in crate::metal::memory::mmu) fn write(raw: &mut Descriptor, value: u64) {
-        descriptor::encode(raw, value);
+    #[cfg(limen_cooperative)]
+    pub(in crate::metal::memory::mmu) fn vacant_live(
+        &self,
+        held: &mut M::Turn<'_>,
+        format: F,
+        level: usize,
+        index: usize,
+    ) -> Result<bool, TableError<M::Error>> {
+        if format
+            .layout(level)
+            .is_none_or(|layout| index >= layout.entries)
+        {
+            return Err(TableError::Layout);
+        }
+        if format.claimed(&self.claims, index)
+            || matches!(self.exposure, Exposure::Root(root) if format.borrowed(root, index))
+        {
+            return Ok(false);
+        }
+        Ok(self.read_live(held, format, level, index)? == format.empty(level))
+    }
+
+    #[cfg(limen_cooperative)]
+    pub(in crate::metal::memory::mmu) fn empty_live(
+        &self,
+        held: &mut M::Turn<'_>,
+        format: F,
+        level: usize,
+    ) -> Result<bool, TableError<M::Error>> {
+        if self.children != 0 {
+            return Ok(false);
+        }
+        let entries = format.layout(level).ok_or(TableError::Layout)?.entries;
+        for index in 0..entries {
+            if !self.vacant_live(held, format, level, index)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::metal::memory::mmu) enum Exposure {
+pub(in crate::metal::memory::mmu) enum Exposure<R> {
     Private,
     Child {
         parent: TableId,
         index: usize,
     },
-    #[cfg(limen_target)]
-    Local {
-        borrowed: Option<BorrowedBranch>,
-    },
+    #[cfg_attr(not(limen_target), allow(dead_code))]
+    Root(R),
     #[cfg(limen_cooperative)]
     Retiring(TableId),
 }
 
-#[cfg(limen_target)]
-/// An actual original firmware subtree retained through a local successor.
-/// Its storage is never a second owned TablePage.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(in crate::metal::memory::mmu) struct BorrowedBranch {
-    pub(in crate::metal::memory::mmu) original: PhysicalAddress,
-    pub(in crate::metal::memory::mmu) index: usize,
-    pub(in crate::metal::memory::mmu) descriptor: u64,
-}
-
-pub(in crate::metal::memory::mmu) enum Node<M: TableMaterial> {
+pub(in crate::metal::memory::mmu) enum Node<M: TableMaterial, F: TableFormat> {
     Vacant,
     Constructing(M::Prepared),
-    Admitted(TablePage<M>),
+    Admitted(TablePage<M, F>),
     #[cfg(limen_cooperative)]
     Returning {
         root: TableId,
@@ -142,7 +165,7 @@ pub(in crate::metal::memory::mmu) enum Node<M: TableMaterial> {
     },
 }
 
-impl<M: TableMaterial> Node<M> {
+impl<M: TableMaterial, F: TableFormat> Node<M, F> {
     fn info(&self) -> Result<TableMaterialInfo<M::Id, M::Slot>, TableError<M::Error>> {
         match self {
             Self::Vacant => Err(TableError::State),
@@ -155,7 +178,7 @@ impl<M: TableMaterial> Node<M> {
 
     pub(in crate::metal::memory::mmu) fn private(
         &mut self,
-    ) -> Result<&mut TablePage<M>, TableError<M::Error>> {
+    ) -> Result<&mut TablePage<M, F>, TableError<M::Error>> {
         match self {
             Self::Admitted(page) if page.initialized && page.exposure == Exposure::Private => {
                 Ok(page)
@@ -164,43 +187,45 @@ impl<M: TableMaterial> Node<M> {
         }
     }
 
-    pub(in crate::metal::memory::mmu) fn entry<'held>(
+    pub(super) fn entry<'held>(
         &mut self,
         held: &'held mut M::Turn<'_>,
+        format: F,
+        level: usize,
         index: usize,
-    ) -> Result<&'held mut Descriptor, TableError<M::Error>> {
-        self.private()?.entry(held, index)
+    ) -> Result<&'held mut F::PrivateEntry, TableError<M::Error>> {
+        self.private()?.entry(held, format, level, index)
     }
 }
 
-pub(in crate::metal::memory::mmu) struct State<M: TableMaterial> {
+pub(in crate::metal::memory::mmu) struct State<M: TableMaterial, F: TableFormat> {
     generation: Option<Generation>,
-    pub(in crate::metal::memory::mmu) node: Node<M>,
-    pub(in crate::metal::memory::mmu) branches: Option<&'static mut [TableBranch<M>]>,
+    pub(in crate::metal::memory::mmu) node: Node<M, F>,
+    pub(in crate::metal::memory::mmu) branches: Option<&'static mut [TableBranch<M, F>]>,
 }
 
-/// Permanent metadata for one owned Internal table page at its native level.
-pub struct TableStore<M: TableMaterial> {
-    pub(in crate::metal::memory::mmu) format: TableFormat,
+/// Permanent metadata for one owned table page at its admitted level.
+pub struct TableStore<M: TableMaterial, F: TableFormat> {
+    pub(in crate::metal::memory::mmu) format: F,
     pub(in crate::metal::memory::mmu) level: usize,
-    pub(in crate::metal::memory::mmu) state: TurnLock<State<M>>,
+    pub(in crate::metal::memory::mmu) state: TurnLock<State<M, F>>,
 }
 
-impl<M: TableMaterial> TableStore<M> {
-    pub const fn new(format: TableFormat) -> Self {
-        Self::at_level(format, format.levels() - 1, None)
+impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
+    /// Supply one node without additional branch slots.
+    pub const fn new(format: F, level: usize) -> Self {
+        Self::at_level(format, level, None)
     }
 
     /// Supply permanent metadata for the given level and child capacity.
     pub fn for_level(
-        format: TableFormat,
+        format: F,
         level: usize,
-        branches: &'static mut [TableBranch<M>],
+        branches: &'static mut [TableBranch<M, F>],
     ) -> Option<Self> {
-        if level >= format.levels()
-            || format
-                .table_page(level)
-                .is_none_or(|shape| branches.len() > shape.entries)
+        if format
+            .layout(level)
+            .is_none_or(|shape| branches.len() > shape.entries)
             || (level == 0 && !branches.is_empty())
             || !branches.iter().all(TableBranch::is_empty)
         {
@@ -210,9 +235,9 @@ impl<M: TableMaterial> TableStore<M> {
     }
 
     const fn at_level(
-        format: TableFormat,
+        format: F,
         level: usize,
-        branches: Option<&'static mut [TableBranch<M>]>,
+        branches: Option<&'static mut [TableBranch<M, F>]>,
     ) -> Self {
         Self {
             format,
@@ -226,10 +251,10 @@ impl<M: TableMaterial> TableStore<M> {
     }
 
     pub(crate) fn accepts_layout(&self, physical: PhysicalRange, mapped: usize) -> bool {
-        self.format.table_page(self.level).is_some_and(|shape| {
+        self.format.layout(self.level).is_some_and(|shape| {
             physical.length() == shape.bytes
                 && mapped.is_multiple_of(shape.alignment)
-                && self.format.branch(physical.start()).is_some()
+                && self.format.addresses_table(self.level, physical.start())
         })
     }
 
@@ -270,7 +295,7 @@ impl<M: TableMaterial> TableStore<M> {
 
     pub(in crate::metal::memory::mmu) fn check(
         &self,
-        state: &State<M>,
+        state: &State<M, F>,
         id: TableId,
     ) -> Result<(), TableError<M::Error>> {
         if id.store != ptr::from_ref(self).addr() || state.generation != Some(id.generation) {
@@ -283,7 +308,16 @@ impl<M: TableMaterial> TableStore<M> {
         &self,
         id: TableId,
         mode: TurnMode,
-        apply: impl FnOnce(&mut Node<M>, &mut M::Turn<'_>) -> Result<R, TableError<M::Error>>,
+        apply: impl FnOnce(&mut Node<M, F>, &mut M::Turn<'_>) -> Result<R, TableError<M::Error>>,
+    ) -> Result<R, TableError<M::Error>> {
+        self.with_state(id, mode, |state, material| apply(&mut state.node, material))
+    }
+
+    fn with_state<R>(
+        &self,
+        id: TableId,
+        mode: TurnMode,
+        apply: impl FnOnce(&mut State<M, F>, &mut M::Turn<'_>) -> Result<R, TableError<M::Error>>,
     ) -> Result<R, TableError<M::Error>> {
         let cell = self.material_slot(id)?;
         let mut work = TurnWorkspace::<2>::new();
@@ -293,7 +327,7 @@ impl<M: TableMaterial> TableStore<M> {
         plan.acquire(mode, |held| {
             let (state, mut cell_locked) = M::together(cell, held, &self.state);
             self.check(state, id)?;
-            apply(&mut state.node, &mut cell_locked)
+            apply(state, &mut cell_locked)
         })?
     }
 
@@ -331,7 +365,7 @@ impl<M: TableMaterial> TableStore<M> {
                 exposure: Exposure::Private,
                 children: 0,
                 #[cfg(limen_cooperative)]
-                claims: [0; CLAIM_WORDS],
+                claims: self.format.claims(self.level),
             });
             Ok(())
         })
@@ -389,53 +423,12 @@ impl<M: TableMaterial> TableStore<M> {
                 return Err(TableError::State);
             }
             if !page.initialized {
-                page.material
-                    .bytes(held)
-                    .map_err(TableError::Material)?
-                    .fill(mem::MaybeUninit::new(0));
+                let bytes = page.material.bytes(held).map_err(TableError::Material)?;
+                if !self.format.initialize(self.level, bytes) {
+                    return Err(TableError::Layout);
+                }
                 page.initialized = true;
             }
-            Ok(())
-        })
-    }
-
-    pub fn descriptor(
-        &self,
-        id: TableId,
-        index: usize,
-        mode: TurnMode,
-    ) -> Result<u64, TableError<M::Error>> {
-        self.with_node(id, mode, |node, held| {
-            Ok(TablePage::<M>::read(node.entry(held, index)?))
-        })
-    }
-
-    /// Construct a native supervisor-only leaf in this private table.
-    /// The actual format must support the requested memory attributes.
-    ///
-    /// # Safety
-    /// The caller must own or retain the actual mapped material and its
-    /// matching attributes and rights through all subsequent native uses of
-    /// the tree. The leaf cannot manufacture that authority from an address.
-    pub unsafe fn map_leaf(
-        &self,
-        id: TableId,
-        index: usize,
-        physical: PhysicalAddress,
-        access: LeafAccess,
-        memory: Memory,
-        mode: TurnMode,
-    ) -> Result<(), TableError<M::Error>> {
-        let leaf = self
-            .format
-            .leaf(physical, self.level, access, memory)
-            .ok_or(TableError::Layout)?;
-        self.with_node(id, mode, |node, held| {
-            let entry = node.entry(held, index)?;
-            if TablePage::<M>::read(entry) != 0 {
-                return Err(TableError::Occupied);
-            }
-            TablePage::<M>::write(entry, leaf);
             Ok(())
         })
     }

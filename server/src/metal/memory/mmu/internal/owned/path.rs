@@ -1,45 +1,21 @@
-//! Walk the original owned local tree, never a borrowed hardware path.
+//! Qualify CPU addresses before walking the original owned table tree.
 
-use limen_treaty::model::InternalAddress;
-
-use super::{LocalRoot, TableError, TableId, TablePage, TableStore, translation::claim};
-use crate::metal::memory::mmu::table::{Exposure, Node};
+use super::{LocalRoot, TableError};
 use crate::metal::{
-    memory::mmu::treaty::descriptor::{LEVEL_BITS, PAGE_SHIFT},
+    memory::mmu::{
+        internal::{
+            InternalFormat,
+            descriptor::{LEVEL_BITS, PAGE_SHIFT},
+        },
+        table::path,
+        treaty::TableMaterial,
+    },
     sync::treaty::TurnMode,
 };
+use limen_treaty::model::InternalAddress;
 
-use crate::metal::memory::mmu::treaty::TableMaterial;
-
-pub(super) struct Position<M: TableMaterial> {
-    pub(super) store: &'static TableStore<M>,
-    pub(super) id: TableId,
-    pub(super) parent: Option<(TableId, usize)>,
-}
-
-impl<M: TableMaterial> Position<M> {
-    pub(super) fn page(
-        self,
-        node: &mut Node<M>,
-    ) -> Result<&mut TablePage<M>, TableError<M::Error>> {
-        let Node::Admitted(page) = node else {
-            return Err(TableError::State);
-        };
-        let exposed = match self.parent {
-            None => matches!(page.exposure, Exposure::Local { .. }),
-            Some((parent, index)) => page.exposure == Exposure::Child { parent, index },
-        };
-        if !page.initialized || !exposed {
-            return Err(TableError::State);
-        }
-        Ok(page)
-    }
-}
-
-pub(super) enum Path<M: TableMaterial> {
-    Missing { parent: Position<M>, index: usize },
-    Leaf(Position<M>),
-}
+pub(super) type Position<M> = path::Position<M, InternalFormat>;
+pub(super) type Path<M> = path::Path<M, InternalFormat>;
 
 impl<M: TableMaterial> LocalRoot<'_, '_, M> {
     /// Inspect the exact owned branch and descriptor at every level. An
@@ -54,8 +30,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         self.walk(address, mode).map(|(path, _)| path)
     }
 
-    /// The previous owned position is retained for empty-page pruning.
-    /// This is the same checked hardware walk used by normal translation.
+    /// Keep the previous owned position for structural pruning.
     pub(super) fn walk(
         &self,
         address: InternalAddress,
@@ -64,65 +39,14 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         if self.installed().is_none() || self.has_pending_edit() {
             return Err(TableError::State);
         }
-        let mut previous = None;
-        let mut position = Position {
-            store: self.table,
-            id: self.id,
-            parent: None,
-        };
-        for _ in 0..self.table.format.levels() {
-            let table = position.store;
-            let index = table
-                .format
-                .index(address, table.level)
-                .ok_or(TableError::Layout)?;
-            if table.level == 0 {
-                return Ok((Path::Leaf(position), previous));
-            }
-            let branch = table.state.acquire(|state| {
-                table.check(state, position.id)?;
-                Ok::<_, TableError<M::Error>>(state.branch(index).map(|(_, branch)| branch))
-            })??;
-            let Some(branch) = branch else {
-                return table.with_node(position.id, mode, |node, held| {
-                    let page = position.page(node)?;
-                    let word = page.live_entry(held, index)?;
-                    if unsafe { word.read() } != 0 {
-                        return Err(TableError::Scope);
-                    }
-                    Ok((
-                        Path::Missing {
-                            parent: position,
-                            index,
-                        },
-                        previous,
-                    ))
-                });
-            };
-            if branch.detached
-                || branch.child.level + 1 != table.level
-                || branch.child.format != table.format
-            {
-                return Err(TableError::Scope);
-            }
-            let physical = branch.child.material(branch.id)?.1.start();
-            table.with_node(position.id, mode, |node, held| {
-                let page = position.page(node)?;
-                let word = page.live_entry(held, index)?;
-                let observed = unsafe { word.read() };
-                if !table.format.matches_branch(physical, observed) {
-                    return Err(TableError::Scope);
-                }
-                Ok(())
-            })?;
-            previous = Some(position);
-            position = Position {
-                store: branch.child,
-                id: branch.id,
-                parent: Some((position.id, index)),
-            };
-        }
-        Err(TableError::State)
+        let top = self.table.level;
+        let indices = self
+            .table
+            .format
+            .indices(address, top)
+            .ok_or(TableError::Layout)?;
+        // LocalRoot retains the exact installed root and exclusive edits.
+        unsafe { path::walk(self.table, self.id, &indices[..=top], mode) }
     }
 
     /// Accept a range contained in one exact empty non-leaf entry, or a
@@ -181,8 +105,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
                 position.store.with_node(position.id, mode, |node, held| {
                     let page = position.page(node)?;
                     for index in start..=end {
-                        let word = page.live_entry(held, index)?;
-                        if claim(page, index) || unsafe { word.read() } != 0 {
+                        if !page.vacant_live(held, position.store.format, 0, index)? {
                             return Ok(false);
                         }
                     }
@@ -192,12 +115,5 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             Err(TableError::Layout | TableError::Scope) => Ok(false),
             Err(error) => Err(error),
         }
-    }
-}
-
-impl<M: TableMaterial> Copy for Position<M> {}
-impl<M: TableMaterial> Clone for Position<M> {
-    fn clone(&self) -> Self {
-        *self
     }
 }

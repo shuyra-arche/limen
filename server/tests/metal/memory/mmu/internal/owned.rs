@@ -6,7 +6,7 @@ use limen_server::metal::memory::mmu::table::TableId;
 use limen_server::{
     basis::{
         cell::CellSlot,
-        cell::table::{TableBranch, TableStore, publish as publish_table_cell},
+        cell::table::{CellPage, publish as publish_table_cell},
         pend::{
             self,
             initial::{Initial, InitialSpend, Revoker},
@@ -19,7 +19,7 @@ use limen_server::{
                 Allocation, AllocationConstruction, AllocationId, Allowance, Balance, Config,
                 LookupObservation, MappedStorage, RamPurpose, Request, Search,
             },
-            mmu::treaty::TableFormat,
+            mmu::internal::InternalFormat,
         },
         sync::treaty::TurnMode::Fast,
     },
@@ -27,6 +27,11 @@ use limen_server::{
 use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
 
 use super::memory::{extent, mapped};
+
+use limen_server::metal::memory::mmu::internal::{OwnedBranch, OwnedTable};
+
+type TableStore = OwnedTable<CellPage>;
+type TableBranch = OwnedBranch<CellPage>;
 
 pub(super) const PAGES: usize = 14;
 const PAGE: u64 = 4096;
@@ -118,7 +123,7 @@ impl Tree {
         boot: &Boot<'_>,
         range: PhysicalRange,
         evidence: &Retirement,
-        format: TableFormat,
+        format: InternalFormat,
         additional_pages: usize,
     ) -> Self {
         let pages = LEVELS
@@ -217,7 +222,7 @@ impl Tree {
     /// through all native traversal and retirement.
     pub(super) unsafe fn prepare_node(
         &mut self,
-        format: TableFormat,
+        format: InternalFormat,
         level: usize,
         range: PhysicalRange,
     ) -> Node {

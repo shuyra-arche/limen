@@ -20,7 +20,7 @@ pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 use crate::basis::{
     cell::{
         self,
-        table::{LocalRoot, TableError, TableStore},
+        table::{CellPage, TableError},
     },
     pend::{self, UseTarget},
 };
@@ -28,8 +28,9 @@ use crate::basis::{
 use crate::metal::{
     identity::treaty::{Generation, Key},
     memory::mmu::{
+        internal::{LocalRoot, OwnedTable, PAGE_BYTES},
         table::{TableId, TableProgress},
-        treaty::{Context, descriptor::PAGE_BYTES},
+        treaty::Context,
     },
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnWorkspace},
 };
@@ -210,8 +211,8 @@ impl Nest {
     /// address or merely prepared tree can establish this relation.
     pub fn publish<'control, 'scope>(
         &'static self,
-        root: LocalRoot<'control, 'scope>,
-    ) -> Result<LocalNest<'control, 'scope>, (LocalRoot<'control, 'scope>, Error)> {
+        root: LocalRoot<'control, 'scope, CellPage>,
+    ) -> Result<LocalNest<'control, 'scope>, (LocalRoot<'control, 'scope, CellPage>, Error)> {
         if root.has_translations() || root.has_pending_edit() {
             return Err((root, Error::Busy));
         }
@@ -270,7 +271,7 @@ impl Nest {
 #[must_use]
 pub struct LocalNest<'control, 'scope> {
     binding: Binding,
-    root: LocalRoot<'control, 'scope>,
+    root: LocalRoot<'control, 'scope, CellPage>,
     work: Work,
     retired: bool,
 }
@@ -362,7 +363,7 @@ impl LocalNest<'_, '_> {
         &mut self,
         span: SpanId,
         range: InternalRange,
-        roots: &[(&'static TableStore, TableId)],
+        roots: &[(&'static OwnedTable<CellPage>, TableId)],
         mode: TurnMode,
     ) -> Result<(), Error> {
         self.check_supply(span, range)?;

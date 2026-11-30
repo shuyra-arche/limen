@@ -2,8 +2,8 @@
 
 use super::super::{ContentBoundary, Error, Flat, FlatId};
 use super::{
-    MaintenanceControl, MaintenanceOutcome, MaintenanceReceiver, MaintenanceSlice,
-    access::{ObservedSlice, Resident, Side},
+    MaintenanceControl, MaintenanceOutcome, MaintenanceReceiver, MaintenanceSlice, ObservedSlice,
+    receiver::{Operation, Side},
 };
 use crate::{
     basis::{
@@ -20,11 +20,11 @@ mod tests;
 pub(crate) use tests::while_copy_executing;
 
 /// A permanent ordered [source, destination] receiver and its exact history.
-pub struct MaintenanceCopy(Resident<2>);
+pub struct MaintenanceCopy(pub(super) Operation<2>);
 
 impl MaintenanceCopy {
     pub const fn new() -> Self {
-        Self(Resident::new())
+        Self(Operation::new())
     }
 
     fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
@@ -48,15 +48,6 @@ impl MaintenanceCopy {
 
     pub fn acknowledge(&self, accesses: [AccessId; 2]) -> Result<(), cell::Error> {
         self.0.acknowledge(accesses)
-    }
-
-    pub(super) fn recover(
-        &'static self,
-        access: AccessId,
-        mode: TurnMode,
-    ) -> Result<MaintenanceOutcome, cell::Error> {
-        self.0
-            .recover(access, MaintenanceReceiver::Copy(self), mode)
     }
 
     fn slices(&self, accesses: [AccessId; 2]) -> Result<[ObservedSlice; 2], cell::Error> {

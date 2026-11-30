@@ -1,9 +1,11 @@
 //! Local root installation and native translation maintenance.
 
-use super::{context::Controls, description::X86Mmu, format::Format};
-use crate::metal::memory::mmu::treaty::{
-    Context, LocalContext, NativeInstallation, SwitchError, TableFormat,
+use crate::metal::memory::mmu::internal::{
+    InternalFormat, native_installation::NativeInstallation,
 };
+
+use super::{context::Controls, description::X86Mmu, format::Format};
+use crate::metal::memory::mmu::treaty::{Context, LocalContext, SwitchError};
 use crate::metal::processor::{
     description::x86_64::isa::{Cpuid, X86Extension, X86Isa},
     treaty::try_current_processor,
@@ -132,10 +134,12 @@ unsafe impl NativeInstallation for NativeRoot {
     fn prepare_table(
         &self,
         previous: Controls,
-        table: TableFormat,
+        table: InternalFormat,
         root: PhysicalAddress,
     ) -> Option<Controls> {
-        if table != TableFormat::X86_64(self.format) || self.physical_root(previous) == Some(root) {
+        if table != InternalFormat::X86_64(self.format)
+            || self.physical_root(previous) == Some(root)
+        {
             return None;
         }
         self.prepare(previous, root)

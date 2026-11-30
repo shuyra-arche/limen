@@ -9,7 +9,7 @@ use crate::{
         cell::{
             self, AcceptedAccess, AccessConsumer, AccessCursor, AccessId, AccessPreparation,
             PreparedAccess, Rights,
-            table::{LocalTranslation, TableError},
+            table::{CellPage, TableError},
         },
         pend::{MAX_DEPTH, Registration},
     },
@@ -18,7 +18,8 @@ use crate::{
         index::{Insertion, Link, Tree},
         memory::mmu::{
             internal::TranslationPhase,
-            treaty::{LeafAccess, descriptor::PAGE_BYTES},
+            internal::{LocalTranslation, PAGE_BYTES},
+            treaty::LeafAccess,
         },
         sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
     },
@@ -119,7 +120,7 @@ struct Mapping {
     authorization: Option<Registration>,
     // Taken only by the exclusive local owner into its persistent work
     // position while advancing this exact native effect.
-    translation: Option<LocalTranslation>,
+    translation: Option<LocalTranslation<CellPage>>,
 }
 
 pub struct MappingStorage<const CAPACITY: usize> {
@@ -281,14 +282,14 @@ impl MappingIndex {
 
 pub(super) struct ActiveWork {
     pub(super) id: MappingId,
-    translation: LocalTranslation,
+    translation: LocalTranslation<CellPage>,
     failed_install: bool,
 }
 
 /// The exact LocalNest owner is the bounded native step receiver. It does
 /// not expose another mapping index or forget a failed preparation.
 pub(super) struct Work {
-    pub(super) prepared: Option<LocalTranslation>,
+    pub(super) prepared: Option<LocalTranslation<CellPage>>,
     pub(super) active: Option<ActiveWork>,
 }
 

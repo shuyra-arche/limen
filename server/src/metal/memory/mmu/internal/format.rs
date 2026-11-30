@@ -1,41 +1,46 @@
 //! Native geometry and descriptor rules for owned CPU tables.
 
+use core::mem::MaybeUninit;
+#[cfg(limen_cooperative)]
+use core::ptr::NonNull;
 use limen_treaty::model::{ByteLength, PhysicalAddress};
 #[cfg(limen_cooperative)]
 use limen_treaty::model::{InternalAddress, InternalRange};
 
-use super::{aarch64, riscv64, x86_64};
-use crate::metal::memory::mmu::treaty::{
-    LeafAccess, Memory, Privilege,
-    descriptor::{PAGE_BYTES, TABLE_ENTRIES},
+use super::{
+    aarch64,
+    descriptor::{self, PAGE_BYTES, TABLE_ENTRIES},
+    riscv64, x86_64,
+};
+use crate::metal::memory::mmu::{
+    table::TableStore,
+    treaty::{LeafAccess, Memory, Privilege, TableFormat, TableLayout, TableMaterial},
 };
 
-pub(crate) struct TablePageLayout {
-    pub(crate) bytes: ByteLength,
-    pub(crate) alignment: usize,
-    pub(crate) entries: usize,
+#[cfg(limen_cooperative)]
+const MAX_LEVELS: usize = 5;
+
+pub(super) const CLAIM_WORDS: usize = TABLE_ENTRIES.div_ceil(u64::BITS as usize);
+
+/// The exact original firmware branch retained by the exclusive CPU root.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct BorrowedBranch {
+    pub(super) original: PhysicalAddress,
+    pub(super) index: usize,
+    pub(super) descriptor: u64,
 }
 
-#[cfg(limen_cooperative)]
-pub(in crate::metal::memory::mmu) const CLAIM_WORDS: usize =
-    TABLE_ENTRIES.div_ceil(u64::BITS as usize);
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TableFormat {
+pub enum InternalFormat {
     Riscv64(riscv64::format::Format),
     Aarch64(aarch64::format::Format),
     X86_64(x86_64::format::Format),
 }
 
-impl TableFormat {
-    /// Geometry of a native CPU table at the given level. The existing
-    /// internal profiles use the same base table shape at each valid level.
-    pub(crate) fn table_page(self, level: usize) -> Option<TablePageLayout> {
-        (level < self.levels()).then_some(TablePageLayout {
-            bytes: ByteLength::new(PAGE_BYTES),
-            alignment: PAGE_BYTES as usize,
-            entries: TABLE_ENTRIES,
-        })
+impl InternalFormat {
+    /// Supply empty metadata for the root level of this actual CPU format.
+    pub const fn root<M: TableMaterial>(self) -> TableStore<M, Self> {
+        TableStore::new(self, self.levels() - 1)
     }
 
     pub(crate) const fn levels(self) -> usize {
@@ -87,6 +92,19 @@ impl TableFormat {
     }
 
     #[cfg(limen_cooperative)]
+    pub(super) fn indices(
+        self,
+        address: InternalAddress,
+        top: usize,
+    ) -> Option<[usize; MAX_LEVELS]> {
+        let mut indices = [0; MAX_LEVELS];
+        for (level, index) in indices.get_mut(..=top)?.iter_mut().enumerate() {
+            *index = self.index(address, level)?;
+        }
+        Some(indices)
+    }
+
+    #[cfg(limen_cooperative)]
     pub(crate) fn index(self, address: InternalAddress, level: usize) -> Option<usize> {
         match self {
             Self::Riscv64(format) => format.index(address, level),
@@ -103,5 +121,91 @@ impl TableFormat {
             Self::X86_64(format) => format.matches_leaf(expected, observed),
             _ => observed == expected,
         }
+    }
+}
+
+// All admitted Internal profiles use one natively aligned 4 KiB table
+// shape. The ISA encoders and comparisons retain their own A/D rules.
+unsafe impl TableFormat for InternalFormat {
+    type Entry = u64;
+    type PrivateEntry = descriptor::Descriptor;
+    type RootBorrow = Option<BorrowedBranch>;
+    type Claims = [u64; CLAIM_WORDS];
+
+    fn layout(self, level: usize) -> Option<TableLayout> {
+        (level < self.levels()).then_some(TableLayout {
+            bytes: ByteLength::new(PAGE_BYTES),
+            alignment: PAGE_BYTES as usize,
+            entries: TABLE_ENTRIES,
+        })
+    }
+
+    fn addresses_table(self, level: usize, address: PhysicalAddress) -> bool {
+        self.layout(level).is_some() && self.branch(address).is_some()
+    }
+
+    fn claims(self, _level: usize) -> Self::Claims {
+        [0; CLAIM_WORDS]
+    }
+
+    #[cfg(limen_cooperative)]
+    fn claimed(self, claims: &Self::Claims, index: usize) -> bool {
+        claims[index / 64] & (1 << (index % 64)) != 0
+    }
+
+    #[cfg(limen_cooperative)]
+    fn borrowed(self, root: Self::RootBorrow, index: usize) -> bool {
+        root.is_some_and(|branch| branch.index == index)
+    }
+
+    fn initialize(self, level: usize, bytes: &mut [MaybeUninit<u8>]) -> bool {
+        if self.layout(level).is_none() || descriptor::entries(bytes).is_none() {
+            return false;
+        }
+        bytes.fill(MaybeUninit::new(0));
+        true
+    }
+
+    fn private_entry(
+        self,
+        level: usize,
+        bytes: &mut [MaybeUninit<u8>],
+        index: usize,
+    ) -> Option<&mut Self::PrivateEntry> {
+        self.layout(level)?;
+        descriptor::entries(bytes)?.get_mut(index)
+    }
+
+    unsafe fn read_private(entry: &Self::PrivateEntry) -> u64 {
+        unsafe { descriptor::decode(entry) }
+    }
+
+    fn write_private(entry: &mut Self::PrivateEntry, value: u64) {
+        descriptor::encode(entry, value);
+    }
+
+    #[cfg(limen_cooperative)]
+    unsafe fn read_live(
+        self,
+        level: usize,
+        bytes: NonNull<[MaybeUninit<u8>]>,
+        index: usize,
+    ) -> Option<u64> {
+        self.layout(level)?;
+        let entry = descriptor::LiveEntry::locate(bytes, index)?;
+        Some(unsafe { entry.read() })
+    }
+
+    fn empty(self, _level: usize) -> u64 {
+        0
+    }
+
+    fn branch(self, level: usize, address: PhysicalAddress) -> Option<u64> {
+        self.layout(level)?;
+        self.branch(address)
+    }
+
+    fn matches_branch(self, level: usize, address: PhysicalAddress, entry: u64) -> bool {
+        self.layout(level).is_some() && self.matches_branch(address, entry)
     }
 }

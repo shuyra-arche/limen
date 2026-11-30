@@ -8,9 +8,8 @@ pub use bound::{Context, LocalContext, LocalInstall};
 #[cfg(limen_target)]
 mod bound {
     use super::{Installation, SwitchError};
-    use crate::metal::memory::mmu::{
-        internal::Native,
-        treaty::{NativeInstallation, TableFormat},
+    use crate::metal::memory::mmu::internal::{
+        InternalFormat, Native, native_installation::NativeInstallation,
     };
     use core::marker::PhantomData;
     use limen_treaty::model::PhysicalAddress;
@@ -79,7 +78,7 @@ mod bound {
     }
 
     impl<'scope> LocalContext<'scope> {
-        pub(in crate::metal::memory::mmu) fn bind(
+        pub(in crate::metal::memory::mmu::internal) fn bind(
             processor: usize,
             native: Native<'scope>,
             initial: Controls,
@@ -228,7 +227,7 @@ mod bound {
         /// continuity, table visibility and the native admission conditions.
         pub(crate) unsafe fn prepare_table(
             &self,
-            table: TableFormat,
+            table: InternalFormat,
             root: PhysicalAddress,
         ) -> Result<Context, SwitchError> {
             let previous = self

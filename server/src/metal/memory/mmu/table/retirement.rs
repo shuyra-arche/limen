@@ -1,6 +1,6 @@
 //! Bounded retirement of the original unreachable owned tree.
 //! Detached branches keep their exact child until its return is acknowledged.
-//! Only the exclusive LocalRoot owner advances this one outstanding refund.
+//! The exclusive root owner advances the original outstanding refund.
 
 use super::{Exposure, Node, State, TableError, TableId, TablePage, TableStore, branch::Branch};
 use crate::metal::{
@@ -9,7 +9,7 @@ use crate::metal::{
 };
 use limen_treaty::model::PhysicalRange;
 
-use crate::metal::memory::mmu::treaty::TableMaterial;
+use crate::metal::memory::mmu::treaty::{TableFormat, TableMaterial};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TableProgress {
@@ -17,15 +17,15 @@ pub enum TableProgress {
     Complete,
 }
 
-struct Position<M: TableMaterial> {
-    store: &'static TableStore<M>,
+struct Position<M: TableMaterial, F: TableFormat> {
+    store: &'static TableStore<M, F>,
     id: TableId,
 }
 
-struct Parent<M: TableMaterial> {
-    position: Position<M>,
-    branch: Branch<M>,
-    exposure: Exposure,
+struct Parent<M: TableMaterial, F: TableFormat> {
+    position: Position<M, F>,
+    branch: Branch<M, F>,
+    exposure: Exposure<F::RootBorrow>,
 }
 
 #[derive(Clone, Copy)]
@@ -36,9 +36,9 @@ enum Phase {
     Acknowledged,
 }
 
-struct Pending<M: TableMaterial> {
-    position: Position<M>,
-    parent: Option<Parent<M>>,
+struct Pending<M: TableMaterial, F: TableFormat> {
+    position: Position<M, F>,
+    parent: Option<Parent<M, F>>,
     allocation: AllocationId,
     physical: PhysicalRange,
     material: Option<Retired>,
@@ -46,14 +46,14 @@ struct Pending<M: TableMaterial> {
     phase: Phase,
 }
 
-pub(in crate::metal::memory::mmu) struct Retirement<M: TableMaterial> {
-    root: Position<M>,
-    pending: Option<Pending<M>>,
+pub(in crate::metal::memory::mmu) struct Retirement<M: TableMaterial, F: TableFormat> {
+    root: Position<M, F>,
+    pending: Option<Pending<M, F>>,
 }
 
-impl<M: TableMaterial> Retirement<M> {
+impl<M: TableMaterial, F: TableFormat> Retirement<M, F> {
     pub(in crate::metal::memory::mmu) const fn new(
-        store: &'static TableStore<M>,
+        store: &'static TableStore<M, F>,
         id: TableId,
     ) -> Self {
         Self {
@@ -67,10 +67,10 @@ impl<M: TableMaterial> Retirement<M> {
     /// whole-tree retirement uses; never maintain two return pipelines.
     pub(in crate::metal::memory::mmu) fn begin_pruned(
         &mut self,
-        parent: &'static TableStore<M>,
+        parent: &'static TableStore<M, F>,
         parent_id: TableId,
-        exposure: Exposure,
-        branch: Branch<M>,
+        exposure: Exposure<F::RootBorrow>,
+        branch: Branch<M, F>,
         mode: TurnMode,
     ) -> Result<(), TableError<M::Error>> {
         let position = Position {
@@ -164,11 +164,11 @@ impl<M: TableMaterial> Retirement<M> {
         }
 
         // Follow the actual retained branch records, not a second directory.
-        // Every descent reduces the native level; the maximum is Sv57's
-        // five levels. A detached child is still discoverable from the root.
+        // Every descent reduces the admitted level. A detached child is
+        // still discoverable from the root until its original return settles.
         let mut position = self.root;
         let mut parent = None;
-        for _ in 0..self.root.store.format.levels() {
+        for _ in 0..=self.root.store.level {
             let branch = position.first(root)?;
             let Some(branch) = branch else {
                 position.return_page(root, parent, &mut self.pending, mode)?;
@@ -178,7 +178,7 @@ impl<M: TableMaterial> Retirement<M> {
                 position.detach(root, branch, mode)?;
                 return Ok(TableProgress::Pending);
             }
-            if position.store.level != branch.child.level + 1 {
+            if !position.store.can_parent(branch.index, branch.child) {
                 return Err(TableError::State);
             }
             parent = Some(Parent {
@@ -195,18 +195,18 @@ impl<M: TableMaterial> Retirement<M> {
     }
 }
 
-fn retiring<M: TableMaterial>(
-    node: &mut Node<M>,
+fn retiring<M: TableMaterial, F: TableFormat>(
+    node: &mut Node<M, F>,
     root: TableId,
-) -> Result<&mut TablePage<M>, TableError<M::Error>> {
+) -> Result<&mut TablePage<M, F>, TableError<M::Error>> {
     match node {
         Node::Admitted(page) if page.exposure == Exposure::Retiring(root) => Ok(page),
         _ => Err(TableError::State),
     }
 }
 
-impl<M: TableMaterial> Position<M> {
-    fn first(self, root: TableId) -> Result<Option<Branch<M>>, TableError<M::Error>> {
+impl<M: TableMaterial, F: TableFormat> Position<M, F> {
+    fn first(self, root: TableId) -> Result<Option<Branch<M, F>>, TableError<M::Error>> {
         self.store.state.acquire(|state| {
             self.store.check(state, self.id)?;
             let children = retiring(&mut state.node, root)?.children;
@@ -221,22 +221,25 @@ impl<M: TableMaterial> Position<M> {
     fn detach(
         self,
         root: TableId,
-        branch: Branch<M>,
+        branch: Branch<M, F>,
         mode: TurnMode,
     ) -> Result<(), TableError<M::Error>> {
         let child = branch.child;
-        if self.store.level != child.level + 1 || self.store.format != child.format {
+        if !self.store.can_parent(branch.index, child) {
             return Err(TableError::Layout);
         }
         self.store
             .with_branch(self.id, branch, mode, |held, parent_slot, child_slot| {
                 let (parent, mut cell) = M::together(parent_slot, held, &self.store.state);
-                let (index, original) = parent.branch(branch.index).ok_or(TableError::State)?;
-                if original.id != branch.id || original.detached {
-                    return Err(TableError::Scope);
+                let index = parent.retained_branch(branch)?;
+                if branch.detached {
+                    return Err(TableError::State);
                 }
                 let page = retiring(&mut parent.node, root)?;
-                let encoded = TablePage::<M>::read(page.entry(&mut cell, branch.index)?);
+                let format = self.store.format;
+                let level = self.store.level;
+                let encoded =
+                    unsafe { F::read_private(page.entry(&mut cell, format, level, branch.index)?) };
                 drop(cell);
 
                 let (child_state, mut cell) = M::together(child_slot, held, &child.state);
@@ -251,7 +254,7 @@ impl<M: TableMaterial> Position<M> {
                     || !self
                         .store
                         .format
-                        .matches_branch(page.physical().start(), encoded)
+                        .matches_branch(level, page.physical().start(), encoded)
                 {
                     return Err(TableError::State);
                 }
@@ -264,9 +267,10 @@ impl<M: TableMaterial> Position<M> {
 
                 let (parent, mut cell) = M::together(parent_slot, held, &self.store.state);
                 let page = retiring(&mut parent.node, root).expect("original retiring parent");
-                TablePage::<M>::write(
-                    page.entry(&mut cell, branch.index).expect("original entry"),
-                    0,
+                F::write_private(
+                    page.entry(&mut cell, format, level, branch.index)
+                        .expect("original entry"),
+                    format.empty(level),
                 );
                 // Keep both the child locator and its counted obligation.
                 parent.set_branch(
@@ -283,8 +287,8 @@ impl<M: TableMaterial> Position<M> {
     fn return_page(
         self,
         root: TableId,
-        parent: Option<Parent<M>>,
-        pending: &mut Option<Pending<M>>,
+        parent: Option<Parent<M, F>>,
+        pending: &mut Option<Pending<M, F>>,
         mode: TurnMode,
     ) -> Result<(), TableError<M::Error>> {
         if pending.is_some() {
@@ -316,8 +320,8 @@ impl<M: TableMaterial> Position<M> {
     }
 }
 
-impl<M: TableMaterial> Pending<M> {
-    fn check(&self, root: TableId, state: &State<M>) -> Result<(), TableError<M::Error>> {
+impl<M: TableMaterial, F: TableFormat> Pending<M, F> {
+    fn check(&self, root: TableId, state: &State<M, F>) -> Result<(), TableError<M::Error>> {
         self.position.store.check(state, self.position.id)?;
         if !matches!(state.node, Node::Returning { root: owner, allocation }
             if owner == root && allocation == self.allocation)
@@ -379,15 +383,15 @@ impl<M: TableMaterial> Pending<M> {
     }
 }
 
-impl<M: TableMaterial> Copy for Position<M> {}
-impl<M: TableMaterial> Clone for Position<M> {
+impl<M: TableMaterial, F: TableFormat> Copy for Position<M, F> {}
+impl<M: TableMaterial, F: TableFormat> Clone for Position<M, F> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<M: TableMaterial> Copy for Parent<M> {}
-impl<M: TableMaterial> Clone for Parent<M> {
+impl<M: TableMaterial, F: TableFormat> Copy for Parent<M, F> {}
+impl<M: TableMaterial, F: TableFormat> Clone for Parent<M, F> {
     fn clone(&self) -> Self {
         *self
     }

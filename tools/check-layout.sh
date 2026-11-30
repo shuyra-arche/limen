@@ -31,4 +31,15 @@ if git grep --cached -nE \
     printf '%s\n' 'Basis must not depend on Cross or Entry.' >&2
     status=1
 fi
+if git grep --cached -nE \
+    '(::internal::|^[[:space:]]*internal::|\b(InternalFormat|LocalRoot|CLAIM_WORDS|TABLE_ENTRIES|PAGE_BYTES|LiveEntry)\b|\bdescriptor::)' \
+    -- 'server/src/metal/memory/mmu/table/*.rs' 'server/src/metal/memory/mmu/treaty/format.rs'; then
+    printf '%s\n' 'The common MMU tree and structural format contract must not depend on native CPU table machinery.' >&2
+    status=1
+fi
+if git grep --cached -nE '\b(InternalFormat|LocalRoot|LocalTranslation)\b' \
+    -- 'server/src/metal/memory/mmu/treaty/mod.rs' 'server/src/basis/cell/table.rs'; then
+    printf '%s\n' 'MMU Treaty and Cell table material must not export native table or translation types.' >&2
+    status=1
+fi
 exit "$status"

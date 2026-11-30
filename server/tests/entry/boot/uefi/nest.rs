@@ -14,6 +14,8 @@ use limen_server::cross::delivery::{
     Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
 };
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::metal::memory::mmu::internal::InternalFormat;
+use limen_server::metal::memory::mmu::internal::{LocalRoot, map_leaf, read_private};
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
     basis::{
@@ -31,7 +33,7 @@ use limen_server::{
     metal::{
         memory::mmu::{
             internal::x86_64::{context::Controls, installation::admit_root},
-            treaty::{LeafAccess, LocalContext, Memory, TableFormat},
+            treaty::{LeafAccess, LocalContext, Memory},
         },
         processor::treaty::Dispatchers,
         sync::treaty::{TurnLock, TurnMode::Fast},
@@ -538,12 +540,13 @@ fn construct(boot: &Boot<'_>) -> Prepared {
         .find(|&index| unsafe { old.as_ptr().add(index).read_volatile() } == 0)
         .expect("unused original PML4 slot");
     let mut tree =
-        unsafe { Tree::prepare(boot, physical, &evidence, TableFormat::X86_64(format), 6) };
+        unsafe { Tree::prepare(boot, physical, &evidence, InternalFormat::X86_64(format), 6) };
     let [leaf, _, _, root] = tree.nodes;
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
     assert!(boot.image().covers(memory::extent(witness, witness + 4096)));
     unsafe {
-        leaf.store.map_leaf(
+        map_leaf(
+            leaf.store,
             leaf.id,
             0,
             PhysicalAddress::new(witness),
@@ -555,7 +558,8 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     .unwrap();
     tree.link([0, 0, slot]);
     ALIAS.store(slot << 39, Ordering::Relaxed);
-    let prepared = unsafe { root.store.prepare_shared(root.id, control, old, 0, Fast) }.unwrap();
+    let prepared =
+        unsafe { LocalRoot::prepare_shared(root.store, root.id, control, old, 0, Fast) }.unwrap();
     unsafe {
         (&mut *(&raw mut NEST))
             .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap());
@@ -621,7 +625,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
         let start = spare_start + index as u64 * 4096;
         unsafe {
             tree.prepare_node(
-                TableFormat::X86_64(format),
+                InternalFormat::X86_64(format),
                 usize::from(index == 0),
                 memory::extent(start, start + 4096),
             )
@@ -1024,7 +1028,7 @@ fn schedule(initial: &'static Initial) -> ! {
     check_refs(initial.id, Phase::Draining, 0);
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
     assert_eq!(
-        root.store.descriptor(root.id, 0, Fast),
+        read_private(root.store, root.id, 0, Fast),
         Err(TableError::State)
     );
     assert_eq!(

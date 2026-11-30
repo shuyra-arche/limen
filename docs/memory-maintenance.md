@@ -3,9 +3,8 @@
 Flat gives a Cell disposition a sparse logical position. Its Holding identifies
 that position and retains any active maintenance request and operation receiver.
 Cell owns the original physical instance, admission gate, drain and access
-register. Nest owns translation and the effects that must settle before it
-returns a Mapping's access. Metal Allocator owns physical allocation, conversion
-and refund.
+register. Nest owns Mapping and retains the original MMU translation use until
+its effects settle. Metal Allocator owns physical allocation, conversion and refund.
 
 ## Flat modules
 
@@ -14,8 +13,11 @@ and refund.
 - `flat/holding.rs` owns original Holding lookup, joint protection, and ordinary
   Hold, Transfer, Select and Release. `flat/holding_request.rs` stores their
   original requests and receipts.
-- `flat/maintenance/` owns the maintenance lifecycle, succession and byte
-  access. `resident.rs` handles maintenance rounds for Recoverable residents.
+- `flat/maintenance/` owns maintenance admission and exit. `control.rs` and
+  `request.rs` retain control, consent and request history. `receiver.rs`
+  implements the shared operation lifetime, exact receipt and recovery.
+  `zero.rs` and `copy.rs` own their respective byte operations and entry points.
+  `resident.rs` handles maintenance rounds for Recoverable residents.
 - `flat/content/` owns Recoverable construction and roles, content decisions
   and evidence, and Candidate construction and disposition.
 - `flat/conversion.rs` commits Split and Merge. `flat/retirement.rs` advances
@@ -71,6 +73,11 @@ can also run a Ready effect using its original mapping and bounds.
 An Executing effect retains custody until completion. The receiver's terminal
 receipt remains readable after the Holdings and Cells retire, until acknowledged.
 
+Cell uses the stable address of the original nonzero receiver only for equality
+with the original Cell, round and non-reused access identity. Recovery takes
+the original typed receiver reference from the checked Holding. The address
+token confers no access or recovery authority.
+
 ## Bounded storage and Turns
 
 Zero uses at most nine locks. Copy uses at most seventeen with two disjoint
@@ -95,10 +102,19 @@ bytes under the repository's pinned target configuration.
 
 ## Owned translation tables
 
-The Metal MMU table owns stable node generations, child custody, private
-preparation and original retirement. Internal MMU owns local root install
-and restore, descriptor accesses, translations and hardware synchronization.
-Nest owns authorized spans and Mappings and retains the original MMU use.
+The Metal MMU tree holds stable node generations, child custody, structural
+preflight and original retirement. `TableStore<M, F>` pairs a linear material
+contract with the backend's structural format contract. Common walks and
+private subtree checks consume bounded entry-index paths. The backend supplies
+per-level layout, actual empty entries and exact branch matching.
+
+Internal MMU translates CPU addresses into index paths. It owns the 4 KiB
+geometry, native descriptors, leaf claims, root installation and restore,
+and hardware synchronization. A root retains the original borrowed firmware
+branch alongside its exposure, under the same node protection. An empty
+descriptor is eligible for admission only after checking existing claims,
+borrowed entries and retained child custody. Nest owns authorized spans and
+Mappings and retains the original MMU use.
 
 The dedicated Cell adapter checks the original issuer, allocation layout,
 Cell slot and TableStore generation under one Turn. It publishes the
@@ -118,14 +134,18 @@ workspaces. External controller mechanisms retain their existing contracts.
 The dedicated publication Turn uses at most four distinct nodes. A single
 table/material operation uses two, branch publication and detachment use at
 most four, and refund acknowledgment accesses at most two table positions.
-Internal translation preparation uses at most four. Two-root supply publication
-uses at most eight, or six when the parent table and material are shared.
+Internal entry-index walking and private subtree validation use up to two at a
+time. Internal translation preparation uses at most four. Two-root supply
+publication uses at most eight, or six when the parent table and material are
+shared. Supply preflights both subtrees and retains their original branch
+positions and pending effects before the first native descriptor write.
 Retirement retains one pending original page and allocator receipt at a time.
 Supply retains at most two root publications and needs no new allocation to
 finish an accepted publication.
 
 The RV64 compiler layout is 264 bytes per `TableStore`, 200 per node,
 40 per branch slot and 280 per retirement cursor, including its 256-byte
-pending refund position. The Cell adapter's 160-byte prepared page and
-88-byte accepted page occupy alternative states in the node. The physical
-table pages and Cell slots remain independently supplied.
+pending refund position. `LocalRoot` is 792 bytes, including the 192-byte
+two-root supply slot and 128-byte prune slot. The Cell adapter's 160-byte
+prepared page and 88-byte accepted page occupy alternative states in the node.
+The physical table pages and Cell slots remain independently supplied.

@@ -19,12 +19,14 @@ compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format js
 for contract in receiver role mapping material grant mapping-move material-move \
     return-authority return-clone return-construction pend-pool-lifetime pend-pool-permit \
     pend-pool-thread cage-close-owner cage-close-receipt current-construction room-construction \
-    dispatcher-construction local-qualification table-material-publication table-native-descriptor; do
+    dispatcher-construction local-qualification table-material-publication table-native-descriptor \
+    table-format-alias cell-root-alias; do
     expected=E0616
     case "$contract" in
         *-move) expected=E0382 ;;
         grant|table-material-publication) expected=E0624 ;;
         local-qualification|table-native-descriptor) expected=E0603 ;;
+        table-format-alias|cell-root-alias) expected=E0432 ;;
         return-authority|cage-close-*) expected=E0599 ;;
         return-clone|pend-pool-thread) expected=E0277 ;;
         *-construction) expected=E0451 ;;

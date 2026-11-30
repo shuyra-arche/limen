@@ -1,6 +1,7 @@
 //! Native installation contract for the actual internal translation owner.
 
-use super::{SwitchError, TableFormat};
+use crate::metal::memory::mmu::internal::InternalFormat;
+use crate::metal::memory::mmu::treaty::SwitchError;
 use limen_treaty::model::{InternalAddress, PhysicalAddress};
 
 /// The original local native translation scope. A supported format or a raw
@@ -12,7 +13,7 @@ use limen_treaty::model::{InternalAddress, PhysicalAddress};
 /// within the original retained scope. Installation and maintenance must
 /// perform the actual native writes and required ordering before returning;
 /// these operations do not prove remote synchronization or storage retirement.
-pub(in crate::metal::memory::mmu) unsafe trait NativeInstallation {
+pub(super) unsafe trait NativeInstallation {
     type Controls: Copy + Eq + core::fmt::Debug;
     type Profile: Copy + Eq + core::fmt::Debug;
     type Preparation;
@@ -32,7 +33,7 @@ pub(in crate::metal::memory::mmu) unsafe trait NativeInstallation {
     fn prepare_table(
         &self,
         previous: Self::Controls,
-        table: TableFormat,
+        table: InternalFormat,
         root: PhysicalAddress,
     ) -> Option<Self::Controls>;
 

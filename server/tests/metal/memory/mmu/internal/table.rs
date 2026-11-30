@@ -4,11 +4,12 @@ use core::{
     mem::MaybeUninit,
     ptr::{self, NonNull},
 };
+use limen_server::metal::memory::mmu::internal::read_private;
 
 use limen_server::{
     basis::{
         cell::CellSlot,
-        cell::table::{MaterialError, TableError, TableStore, publish as publish_table_cell},
+        cell::table::{CellPage, MaterialError, TableError, publish as publish_table_cell},
         pend::{
             self,
             initial::{Initial, InitialSpend, Revoker},
@@ -22,12 +23,16 @@ use limen_server::{
                 Allocation, AllocationConstruction, Allowance, Error, LookupObservation,
                 MappedStorage, RamPurpose, Request, Retired, ReturnReceipt, Search,
             },
-            mmu::treaty::TableFormat,
+            mmu::internal::InternalFormat,
         },
         sync::treaty::TurnMode::Fast,
     },
 };
 use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
+
+use limen_server::metal::memory::mmu::internal::OwnedTable;
+
+type TableStore = OwnedTable<CellPage>;
 
 static SPENDING: InitialSpend = InitialSpend::for_page_tables();
 static OTHER: InitialSpend = InitialSpend::for_page_tables();
@@ -44,7 +49,7 @@ static mut OTHER_SPEND: Option<pend::initial::Handle> = None;
 static mut OTHER_CLOSE: Option<Revoker> = None;
 
 #[cfg(target_arch = "riscv64")]
-fn format(boot: &Boot<'_>) -> TableFormat {
+fn format(boot: &Boot<'_>) -> InternalFormat {
     use limen_server::metal::memory::mmu::internal::riscv64::{
         description::{MaximumMode, RiscvMmu},
         format::Format,
@@ -54,11 +59,11 @@ fn format(boot: &Boot<'_>) -> TableFormat {
         panic!("no physical table format on the original Hart");
     };
     assert!(mode >= Format::Sv39);
-    TableFormat::Riscv64(mode)
+    InternalFormat::Riscv64(mode)
 }
 
 #[cfg(target_arch = "aarch64")]
-fn format(_: &Boot<'_>) -> TableFormat {
+fn format(_: &Boot<'_>) -> InternalFormat {
     use core::arch::asm;
     use limen_server::metal::memory::mmu::internal::aarch64::{
         context::Controls, description::Aarch64Mmu, format::Root,
@@ -74,7 +79,7 @@ fn format(_: &Boot<'_>) -> TableFormat {
         tcr: (original.tcr & !(0xffbf << 16)) | (0xb510 << 16),
         ..original
     };
-    TableFormat::Aarch64(
+    InternalFormat::Aarch64(
         candidate
             .format(Root::Upper, Aarch64Mmu::describe(features))
             .expect("supported EL1 table format"),
@@ -82,17 +87,17 @@ fn format(_: &Boot<'_>) -> TableFormat {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn format(boot: &Boot<'_>) -> TableFormat {
+fn format(boot: &Boot<'_>) -> InternalFormat {
     use limen_server::metal::memory::mmu::internal::x86_64::installation::admit_root;
     let (_, format) =
         unsafe { admit_root(boot.processor()) }.expect("original IA-32e table format");
-    TableFormat::X86_64(format)
+    InternalFormat::X86_64(format)
 }
 
 /// The fixture owns the supplied subrange and its live identity view.
 pub(super) unsafe fn check(boot: &Boot<'_>, allowance: &Allowance, range: PhysicalRange) {
     assert_eq!(range.length().get(), 4096);
-    let table = unsafe { (&mut *(&raw mut TABLE)).write(TableStore::new(format(boot))) };
+    let table = unsafe { (&mut *(&raw mut TABLE)).write(format(boot).root()) };
     let spending = unsafe { &mut *(&raw mut SPEND) };
     let closing = unsafe { &mut *(&raw mut CLOSE) };
     let other_spending = unsafe { &mut *(&raw mut OTHER_SPEND) };
@@ -200,10 +205,13 @@ pub(super) unsafe fn check(boot: &Boot<'_>, allowance: &Allowance, range: Physic
             spending.release().unwrap();
             table.accept(node, Fast).unwrap();
             table.accept(node, Fast).unwrap();
-            assert_eq!(table.descriptor(node, 0, Fast), Err(TableError::State));
+            assert_eq!(read_private(table, node, 0, Fast), Err(TableError::State));
             table.initialize(node, Fast).unwrap();
-            assert!((0..512).all(|index| table.descriptor(node, index, Fast) == Ok(0)));
-            assert_eq!(table.descriptor(node, 512, Fast), Err(TableError::Layout));
+            assert!((0..512).all(|index| read_private(table, node, index, Fast) == Ok(0)));
+            assert_eq!(
+                read_private(table, node, 512, Fast),
+                Err(TableError::Layout)
+            );
         }
         unsafe { table.retire_private(node, retired, Fast) }.unwrap();
         assert_eq!(table.material(node), Err(TableError::State));

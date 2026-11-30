@@ -1,5 +1,9 @@
 //! Local Hart translation control through the supervisor SATP register.
 
+use crate::metal::memory::mmu::internal::{
+    InternalFormat, native_installation::NativeInstallation,
+};
+
 use core::arch::asm;
 use limen_treaty::model::PhysicalAddress;
 
@@ -8,9 +12,7 @@ use super::{
     description::{MaximumMode, RiscvMmu},
 };
 use crate::metal::{
-    memory::mmu::treaty::{
-        Context as PreparedContext, LocalContext, NativeInstallation, SwitchError, TableFormat,
-    },
+    memory::mmu::treaty::{Context as PreparedContext, LocalContext, SwitchError},
     processor::{executor::riscv64::entry::status, treaty::try_current_processor},
 };
 
@@ -81,10 +83,10 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
     fn prepare_table(
         &self,
         previous: Context,
-        table: TableFormat,
+        table: InternalFormat,
         root: PhysicalAddress,
     ) -> Option<Context> {
-        let TableFormat::Riscv64(format) = table else {
+        let InternalFormat::Riscv64(format) = table else {
             return None;
         };
         if previous != Context::BARE {

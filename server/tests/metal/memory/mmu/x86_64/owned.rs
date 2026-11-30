@@ -4,6 +4,8 @@ use core::{
     arch::asm,
     ptr::{self, NonNull},
 };
+use limen_server::metal::memory::mmu::internal::InternalFormat;
+use limen_server::metal::memory::mmu::internal::{LocalRoot, map_leaf, read_private};
 
 use limen_server::{
     basis::cell::table::TableError,
@@ -12,7 +14,7 @@ use limen_server::{
     metal::{
         memory::mmu::{
             internal::x86_64::{context::Controls, installation::admit_root},
-            treaty::{LeafAccess, Memory, TableFormat},
+            treaty::{LeafAccess, Memory},
         },
         sync::treaty::TurnMode::Fast,
     },
@@ -65,12 +67,13 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert!(boot.image().end().get() <= COVERAGE);
     assert!(range.end().get() <= COVERAGE && (original.cr3 as u64) < COVERAGE);
 
-    let tree = unsafe { Tree::prepare(boot, range, evidence, TableFormat::X86_64(format), 0) };
+    let tree = unsafe { Tree::prepare(boot, range, evidence, InternalFormat::X86_64(format), 0) };
     let [leaf, _, _, root] = tree.nodes;
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
     assert!(boot.image().covers(extent(witness, witness + PAGE)));
     unsafe {
-        leaf.store.map_leaf(
+        map_leaf(
+            leaf.store,
             leaf.id,
             0,
             PhysicalAddress::new(witness),
@@ -92,23 +95,18 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     .unwrap();
     assert!(matches!(
         unsafe {
-            root.store
-                .prepare_shared(root.id, &mut control, wrong, INHERITED, Fast)
+            LocalRoot::prepare_shared(root.store, root.id, &mut control, wrong, INHERITED, Fast)
         },
         Err(TableError::Scope)
     ));
     assert!(matches!(
-        unsafe {
-            root.store
-                .prepare_shared(root.id, &mut control, old, slot, Fast)
-        },
+        unsafe { LocalRoot::prepare_shared(root.store, root.id, &mut control, old, slot, Fast) },
         Err(TableError::Scope)
     ));
-    assert_eq!(root.store.descriptor(root.id, INHERITED, Fast), Ok(0));
+    assert_eq!(read_private(root.store, root.id, INHERITED, Fast), Ok(0));
 
     let mut active = unsafe {
-        root.store
-            .prepare_shared(root.id, &mut control, old, INHERITED, Fast)
+        LocalRoot::prepare_shared(root.store, root.id, &mut control, old, INHERITED, Fast)
     }
     .unwrap();
     let mut retired = None;
@@ -222,7 +220,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         Ok(TableProgress::Pending)
     );
     assert_eq!(
-        root.store.descriptor(root.id, INHERITED, Fast),
+        read_private(root.store, root.id, INHERITED, Fast),
         Err(TableError::State)
     );
     let after = unsafe { old.as_ptr().add(INHERITED).read_volatile() };

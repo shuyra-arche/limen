@@ -2,6 +2,7 @@
 
 use core::mem::MaybeUninit;
 use limen_server::cross::cage::{CageSource, SourceError};
+use limen_server::metal::memory::mmu::internal::read_private;
 use limen_server::metal::memory::mmu::table::{TableId, TableProgress};
 
 use limen_server::cross::{
@@ -16,7 +17,7 @@ use limen_server::cross::{
 use limen_server::{
     basis::{
         cage::{self, CageStorage, CloseProgress},
-        cell::table::{TableError, TableStore},
+        cell::table::{CellPage, TableError},
         cell::{
             self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
             CellConstruction, CellId, CellReturn, CellSlot, MaintenanceId, MaintenanceMode,
@@ -29,9 +30,9 @@ use limen_server::{
             HoldingStorage, Phase as FlatPhase,
         },
         flat::{
-            MaintenanceAccess, MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt,
-            MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
-            MaintenanceResult,
+            MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt, MaintenanceReceiver,
+            MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
+            MaintenanceZero,
         },
         nest::{
             self, LocalNest, MappingId, MappingPhase, MappingProgress, NestIssuer, NestReserve,
@@ -57,6 +58,10 @@ use limen_treaty::model::{
     Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, InternalRange, PageCount,
     PageOffset, PageRange, PageSize, PhysicalAddress, PhysicalRange,
 };
+
+use limen_server::metal::memory::mmu::internal::OwnedTable;
+
+type TableStore = OwnedTable<CellPage>;
 
 static DATA_SPENDING: InitialSpend = InitialSpend::for_cells();
 static DATA_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
@@ -107,7 +112,7 @@ static STAGING_OLD_PERMIT: DirectSlot<FlatPermit> = DirectSlot::new();
 static STAGING_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static REISSUE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static MAINTENANCE_COPY: MaintenanceCopy = MaintenanceCopy::new();
-static MAINTENANCE_ZERO: MaintenanceAccess = MaintenanceAccess::new();
+static MAINTENANCE_ZERO: MaintenanceZero = MaintenanceZero::new();
 
 #[path = "flat_conversion.rs"]
 mod flat_conversion;
@@ -410,7 +415,7 @@ pub(super) unsafe fn check(
         Err(nest::Error::Table(TableError::Layout))
     );
     for &(root, id) in roots {
-        assert!(root.descriptor(id, 0, Fast).is_ok());
+        assert!(read_private(root, id, 0, Fast).is_ok());
     }
     assert!(
         owner
@@ -465,10 +470,10 @@ pub(super) unsafe fn check(
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
     for &(root, id) in roots {
-        assert_eq!(root.descriptor(id, 0, Fast), Err(TableError::State));
+        assert_eq!(read_private(root, id, 0, Fast), Err(TableError::State));
     }
     for &(_, _, (child, id)) in links {
-        assert_eq!(child.descriptor(id, 0, Fast), Err(TableError::State));
+        assert_eq!(read_private(child, id, 0, Fast), Err(TableError::State));
     }
     unsafe { owner.advance_supply(Fast) }.unwrap();
     limen_server::metal::platform::boot::treaty::write("PASS ordinary table supply\n");
@@ -2552,7 +2557,7 @@ pub(super) unsafe fn check_pruning(
                 .expect("only the original supplied forest is empty");
             assert_eq!(allowance.balance(), Ok(balance));
             assert!(store.material(id).is_ok());
-            assert_eq!(store.descriptor(id, 0, Fast), Err(TableError::State));
+            assert_eq!(read_private(store, id, 0, Fast), Err(TableError::State));
             assert_eq!(
                 owner.missing_table(span, address, Fast),
                 Err(nest::Error::Table(TableError::State))
@@ -2575,7 +2580,7 @@ pub(super) unsafe fn check_pruning(
                 Ok(TableProgress::Pending)
             );
             assert_eq!(allowance.balance(), Ok(balance));
-            assert_eq!(store.descriptor(id, 0, Fast), Err(TableError::State));
+            assert_eq!(read_private(store, id, 0, Fast), Err(TableError::State));
             let mut refunded = false;
             let mut complete = false;
             for _ in 0..5 {
@@ -2592,7 +2597,7 @@ pub(super) unsafe fn check_pruning(
                     complete = true;
                     break;
                 }
-                assert_eq!(store.descriptor(id, 0, Fast), Err(TableError::State));
+                assert_eq!(read_private(store, id, 0, Fast), Err(TableError::State));
                 assert_eq!(
                     unsafe { store.retire_private(id, &mut retired, Fast) },
                     Err(TableError::State)

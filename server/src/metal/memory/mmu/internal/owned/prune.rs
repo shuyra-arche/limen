@@ -3,16 +3,18 @@
 use limen_treaty::model::InternalAddress;
 
 use super::{
-    LocalRoot, TableError, TableId,
+    Exposure, LocalRoot, TableError, TableId,
     path::{Path, Position},
 };
 use crate::metal::memory::mmu::{
-    table::{Exposure, TablePage, branch::Branch, retirement::TableProgress},
-    treaty::descriptor::TABLE_ENTRIES,
+    internal::InternalFormat,
+    table::{branch::Branch as CommonBranch, retirement::TableProgress},
 };
 use crate::metal::sync::treaty::TurnMode;
 
 use crate::metal::memory::mmu::treaty::TableMaterial;
+
+type Branch<M> = CommonBranch<M, InternalFormat>;
 
 #[derive(Clone, Copy)]
 enum Phase {
@@ -28,22 +30,6 @@ pub(super) struct Pruning<M: TableMaterial> {
     exposure: Exposure,
     branch: Branch<M>,
     phase: Phase,
-}
-
-fn empty<M: TableMaterial>(
-    page: &TablePage<M>,
-    held: &mut M::Turn<'_>,
-) -> Result<bool, TableError<M::Error>> {
-    if page.children != 0 || page.claims.iter().any(|&bits| bits != 0) {
-        return Ok(false);
-    }
-    for index in 0..TABLE_ENTRIES {
-        let word = page.live_entry(held, index)?;
-        if unsafe { word.read() } != 0 {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }
 
 impl<M: TableMaterial> LocalRoot<'_, '_, M> {
@@ -91,19 +77,13 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         })??;
         table.with_branch(parent.id, branch, mode, |held, parent_slot, child_slot| {
             let (state, mut locked) = M::together(parent_slot, held, &table.state);
-            let (slot, original) = state.branch(index).ok_or(TableError::State)?;
-            if original.id != child.id
-                || original.detached
-                || !core::ptr::eq(original.child, child.store)
-            {
-                return Err(TableError::Scope);
-            }
+            let slot = state.retained_branch(branch)?;
             let page = parent.page(&mut state.node)?;
             if page.children == 0 {
                 return Err(TableError::State);
             }
             let exposure = page.exposure;
-            let word = page.live_entry(&mut locked, index)?;
+            let word = live_entry(page, &mut locked, index)?;
             let observed = unsafe { word.read() };
             drop(locked);
 
@@ -118,7 +98,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             {
                 return Err(TableError::State);
             }
-            if !empty(page, &mut locked)? {
+            if !page.empty_live(&mut locked, child.store.format, child.store.level)? {
                 return Ok(None);
             }
             drop(locked);
@@ -174,18 +154,12 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
                     |held, parent_slot, child_slot| {
                         let (state, mut locked) =
                             M::together(parent_slot, held, &parent.store.state);
-                        let original = state.branch(branch.index).ok_or(TableError::State)?.1;
-                        if original.id != branch.id
-                            || !original.detached
-                            || !core::ptr::eq(original.child, branch.child)
-                        {
-                            return Err(TableError::Scope);
-                        }
+                        state.retained_branch(branch)?;
                         let page = parent.page(&mut state.node)?;
                         if page.exposure != exposure {
                             return Err(TableError::State);
                         }
-                        let word = page.live_entry(&mut locked, branch.index)?;
+                        let word = live_entry(page, &mut locked, branch.index)?;
                         if unsafe { word.read() } != 0 {
                             return Err(TableError::State);
                         }
@@ -201,7 +175,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
                             parent: Some((parent.id, branch.index)),
                         };
                         let page = child.page(&mut state.node)?;
-                        if !empty(page, &mut locked)? {
+                        if !page.empty_live(&mut locked, child.store.format, child.store.level)? {
                             return Err(TableError::State);
                         }
                         // The original non-leaf path is gone and native
@@ -235,3 +209,5 @@ impl<M: TableMaterial> Clone for Pruning<M> {
         *self
     }
 }
+
+use crate::metal::memory::mmu::internal::table::live_entry;

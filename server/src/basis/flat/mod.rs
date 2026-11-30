@@ -42,9 +42,9 @@ pub(crate) use maintenance::maintenance_successor;
 #[cfg(test)]
 pub(crate) use maintenance::while_copy_executing;
 pub use maintenance::{
-    MaintenanceAccess, MaintenanceControl, MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt,
+    MaintenanceControl, MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt,
     MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
-    MaintenanceResult, MaintenanceSlice, cancel_maintenance_offer,
+    MaintenanceResult, MaintenanceSlice, MaintenanceZero, cancel_maintenance_offer,
 };
 pub use retirement::{
     DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn, RecoveryDeleteReceiver,

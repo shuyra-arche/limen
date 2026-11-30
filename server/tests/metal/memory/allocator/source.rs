@@ -742,14 +742,14 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
     use crate::{
         basis::{
             cell::CellSlot,
-            cell::table::{MaterialError, TableError, TableStore, publish as publish_table_cell},
+            cell::table::{MaterialError, TableError, publish as publish_table_cell},
         },
         metal::{
             memory::{
                 allocator::treaty::{
                     AllocationConstruction, InitialAccess, MappedStorage, RamPurpose,
                 },
-                mmu::{internal::riscv64::format::Format, treaty::TableFormat},
+                mmu::internal::{InternalFormat, riscv64::format::Format},
             },
             sync::treaty::TurnWorkspace,
         },
@@ -834,9 +834,7 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
     );
 
     let cell = Box::leak(Box::new(CellSlot::new()));
-    let tables = Box::leak(Box::new(TableStore::new(TableFormat::Riscv64(
-        Format::Sv39,
-    ))));
+    let tables = Box::leak(Box::new(InternalFormat::Riscv64(Format::Sv39).root()));
     let (storage, error) = publish_table_cell(tables, cell, spending, storage, Fast)
         .err()
         .unwrap();
@@ -892,8 +890,8 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         },
         basis::flat::{self, MaintenanceSlice, Phase as FlatPhase},
         basis::flat::{
-            MaintenanceAccess, MaintenanceOutcome, MaintenanceReceiver, MaintenanceRequestState,
-            MaintenanceResult,
+            MaintenanceOutcome, MaintenanceReceiver, MaintenanceRequestState, MaintenanceResult,
+            MaintenanceZero,
         },
         metal::memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
     };
@@ -1368,9 +1366,8 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 Ok(MaintenancePhase::Quiescent { after: None })
             );
             assert_eq!(returning.observe(), Ok(None));
-            let work: &'static MaintenanceAccess = Box::leak(Box::new(MaintenanceAccess::new()));
-            let other_work: &'static MaintenanceAccess =
-                Box::leak(Box::new(MaintenanceAccess::new()));
+            let work: &'static MaintenanceZero = Box::leak(Box::new(MaintenanceZero::new()));
+            let other_work: &'static MaintenanceZero = Box::leak(Box::new(MaintenanceZero::new()));
             let zero = |round, after, range| MaintenanceSlice {
                 held: next,
                 round,
@@ -1821,11 +1818,11 @@ fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocati
     use crate::{
         basis::{
             cell::CellSlot,
-            cell::table::{MaterialError, TableError, TableStore, publish as publish_table_cell},
+            cell::table::{MaterialError, TableError, publish as publish_table_cell},
         },
         metal::memory::{
             allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose::PageTable},
-            mmu::{internal::riscv64::format::Format, treaty::TableFormat},
+            mmu::internal::{InternalFormat, riscv64::format::Format},
         },
     };
 
@@ -1880,9 +1877,7 @@ fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocati
         .ok()
         .unwrap();
     let cell = Box::leak(Box::new(CellSlot::new()));
-    let tables = Box::leak(Box::new(TableStore::new(TableFormat::Riscv64(
-        Format::Sv39,
-    ))));
+    let tables = Box::leak(Box::new(InternalFormat::Riscv64(Format::Sv39).root()));
     let (storage, error) = publish_table_cell(tables, cell, spending, storage, Fast)
         .err()
         .unwrap();

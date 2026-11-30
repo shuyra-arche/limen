@@ -1,6 +1,8 @@
 //! Own, activate, and retire the first complete EL1 upper table tree.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
+use limen_server::metal::memory::mmu::internal::InternalFormat;
+use limen_server::metal::memory::mmu::internal::{LocalRoot, map_leaf};
 
 use limen_server::{
     basis::nest::{MappingStorage, Nest, Progress, SpanStorage},
@@ -8,7 +10,7 @@ use limen_server::{
     metal::{
         memory::mmu::{
             internal::aarch64::{context::Controls, installation::admit_inactive_upper},
-            treaty::{LeafAccess, Memory, TableFormat},
+            treaty::{LeafAccess, Memory},
         },
         sync::treaty::TurnMode::Fast,
     },
@@ -76,7 +78,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let original = unsafe { Controls::current() };
     let (mut control, profile) = unsafe { admit_inactive_upper(boot.processor()) }.unwrap();
     let mut tree =
-        unsafe { Tree::prepare(boot, range, evidence, TableFormat::Aarch64(profile), 6) };
+        unsafe { Tree::prepare(boot, range, evidence, InternalFormat::Aarch64(profile), 6) };
     let [leaf, _, _, root] = tree.nodes;
 
     let lower = ptr::from_ref(&WITNESS).addr() as u64;
@@ -86,7 +88,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert!(boot.image().covers(extent(witness, witness + PAGE)));
     assert_ne!(translation(UPPER) & 1, 0);
     unsafe {
-        leaf.store.map_leaf(
+        map_leaf(
+            leaf.store,
             leaf.id,
             0,
             PhysicalAddress::new(witness),
@@ -100,7 +103,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let charged = tree.allowance.balance().unwrap();
 
     let root_address = root.store.material(root.id).unwrap().1.start().get();
-    let mut active = unsafe { root.store.prepare_local(root.id, &mut control, Fast) }.unwrap();
+    let mut active =
+        unsafe { LocalRoot::prepare(root.store, root.id, &mut control, Fast) }.unwrap();
     let mut retired = None;
     assert!(
         unsafe { root.store.retire_private(root.id, &mut retired, Fast) }.is_err()
@@ -222,7 +226,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         let start = spare_start + index as u64 * PAGE;
         unsafe {
             tree.prepare_node(
-                TableFormat::Aarch64(profile),
+                InternalFormat::Aarch64(profile),
                 usize::from(index == 0),
                 extent(start, start + PAGE),
             )

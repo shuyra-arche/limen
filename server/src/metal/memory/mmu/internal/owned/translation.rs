@@ -8,7 +8,10 @@ use super::{
     LocalRoot, TableError, TableId, TablePage,
     path::{Path, Position},
 };
-use crate::metal::memory::mmu::treaty::descriptor::{PAGE_BYTES, TABLE_ENTRIES};
+use crate::metal::memory::mmu::internal::{
+    descriptor::{PAGE_BYTES, TABLE_ENTRIES},
+    table::live_entry,
+};
 use crate::metal::{
     memory::mmu::treaty::{LeafAccess, Memory},
     sync::treaty::{TurnMode, TurnWorkspace},
@@ -226,7 +229,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
                 let (state, mut cell) = M::together(leaf.slot, held, &position.store.state);
                 position.store.check(state, position.id)?;
                 let page = position.page(&mut state.node)?;
-                let word = page.live_entry(&mut cell, leaf.index)?;
+                let word = live_entry(page, &mut cell, leaf.index)?;
                 if claim(page, leaf.index) || unsafe { word.read() } != 0 {
                     return Err(TableError::Occupied);
                 }
@@ -311,7 +314,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
                 let position = leaf.position;
                 position.store.with_node(position.id, mode, |node, held| {
                     let page = position.page(node)?;
-                    let word = page.live_entry(held, leaf.index)?;
+                    let word = live_entry(page, held, leaf.index)?;
                     if !claim(page, leaf.index) || unsafe { word.read() } != 0 {
                         return Err(TableError::State);
                     }
@@ -327,7 +330,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         let position = leaf.position;
         position.store.with_node(position.id, mode, |node, held| {
             let page = position.page(node)?;
-            let word = page.live_entry(held, leaf.index)?;
+            let word = live_entry(page, held, leaf.index)?;
             let observed = unsafe { word.read() };
             if !claim(page, leaf.index)
                 || !position
@@ -421,7 +424,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         ) {
             position.store.with_node(position.id, mode, |node, held| {
                 let page = position.page(node)?;
-                let word = page.live_entry(held, leaf.index)?;
+                let word = live_entry(page, held, leaf.index)?;
                 let observed = unsafe { word.read() };
                 if !claim(page, leaf.index)
                     || !position
@@ -444,7 +447,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         }
         position.store.with_node(position.id, mode, |node, held| {
             let page = position.page(node)?;
-            let word = page.live_entry(held, leaf.index)?;
+            let word = live_entry(page, held, leaf.index)?;
             if !claim(page, leaf.index) || unsafe { word.read() } != 0 {
                 return Err(TableError::State);
             }
@@ -488,7 +491,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         unsafe { self.break_leaf(leaf, address, mode) }?;
         position.store.with_node(position.id, mode, |node, held| {
             let page = position.page(node)?;
-            let word = page.live_entry(held, leaf.index)?;
+            let word = live_entry(page, held, leaf.index)?;
             if !claim(page, leaf.index) || unsafe { word.read() } != 0 {
                 return Err(TableError::State);
             }

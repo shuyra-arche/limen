@@ -10,7 +10,7 @@ use crate::{
             allocator::treaty::{InitialAccess, MappedStorage, RamPurpose, Retired},
             mmu::{
                 table::{self, TableId},
-                treaty::{TableMaterial, TableMaterialInfo},
+                treaty::{TableFormat, TableMaterial, TableMaterialInfo},
             },
         },
         sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -49,14 +49,7 @@ pub struct PreparedPage {
 
 pub struct PageTurn<'held>(CellTurn<'held>);
 
-pub type TableStore = table::TableStore<CellPage>;
-pub type TableBranch = table::TableBranch<CellPage>;
 pub type TableError = table::TableError<MaterialError>;
-#[cfg(limen_target)]
-pub type LocalRoot<'control, 'scope> =
-    crate::metal::memory::mmu::internal::LocalRoot<'control, 'scope, CellPage>;
-#[cfg(limen_cooperative)]
-pub(crate) type LocalTranslation = crate::metal::memory::mmu::internal::LocalTranslation<CellPage>;
 
 fn owner(node: TableId) -> TableOwner {
     TableOwner {
@@ -193,8 +186,8 @@ unsafe impl TableMaterial for CellPage {
 
 /// Publish the exact dedicated Cell, its first Pend and its private Table node.
 /// A rejected publication returns the original unconsumed storage.
-pub fn publish(
-    store: &'static TableStore,
+pub fn publish<F: TableFormat>(
+    store: &'static table::TableStore<CellPage, F>,
     slot: &'static CellSlot,
     issuer: Handle,
     material: MappedStorage<'static>,

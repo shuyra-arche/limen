@@ -4,12 +4,15 @@ use limen_treaty::model::InternalRange;
 
 use crate::{
     basis::{
-        cell::table::LocalRoot,
+        cell::table::CellPage,
         pend::{
             BranchRevoker, DeliveryMode, DirectSlot, Discovery, HOLDING_TURNS, HoldingAccess, Sweep,
         },
     },
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    metal::{
+        memory::mmu::internal::LocalRoot,
+        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    },
 };
 
 use super::{
@@ -40,9 +43,11 @@ impl Nest {
     /// instance's reservation roots. The unique original root is consumed.
     pub fn publish_with_issuer<'control, 'scope>(
         &'static self,
-        root: LocalRoot<'control, 'scope>,
-    ) -> Result<(LocalNest<'control, 'scope>, NestIssuer), (LocalRoot<'control, 'scope>, Error)>
-    {
+        root: LocalRoot<'control, 'scope, CellPage>,
+    ) -> Result<
+        (LocalNest<'control, 'scope>, NestIssuer),
+        (LocalRoot<'control, 'scope, CellPage>, Error),
+    > {
         let local = self.publish(root)?;
         let issuer = NestIssuer(local.binding());
         Ok((local, issuer))
