@@ -5,6 +5,9 @@ use super::*;
 #[path = "../riscv64/internal/image_fault.rs"]
 mod riscv64;
 
+#[cfg(target_arch = "riscv64")]
+pub(crate) use riscv64::expect_fetch_fault;
+
 macro_rules! witness {
     ($result:literal) => {
         core::arch::global_asm!(
@@ -46,13 +49,27 @@ unsafe extern "C" {
     static limen_rx_witness_end: u8;
 }
 
-static SPEND: InitialSpend = InitialSpend::for_executable_cells();
-static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static SOURCE: CellConstruction = CellConstruction::new();
-static ACCESS: AccessPreparation = AccessPreparation::new();
+pub(crate) struct Image {
+    spend: InitialSpend,
+    allocation: AllocationConstruction,
+    source: CellConstruction,
+    access: AccessPreparation,
+}
+
+impl Image {
+    pub(crate) const fn new() -> Self {
+        Self {
+            spend: InitialSpend::for_executable_cells(),
+            allocation: AllocationConstruction::new(),
+            source: CellConstruction::new(),
+            access: AccessPreparation::new(),
+        }
+    }
+}
 
 #[inline(never)]
-pub(super) unsafe fn check(
+pub(crate) unsafe fn check(
+    fixture: &'static Image,
     owner: &mut LocalNest<'_, '_>,
     allowance: &Allowance,
     physical: PhysicalRange,
@@ -60,6 +77,7 @@ pub(super) unsafe fn check(
     slot: &'static CellSlot,
     address: u64,
     table: Table,
+    while_executable: impl FnOnce(extern "C" fn() -> usize),
 ) {
     let start = &raw const limen_rx_witness_start;
     let length = (&raw const limen_rx_witness_end).addr() - start.addr();
@@ -71,19 +89,19 @@ pub(super) unsafe fn check(
             physical,
             mapped,
             slot,
-            &SPEND,
-            &ALLOCATION,
-            &SOURCE,
+            &fixture.spend,
+            &fixture.allocation,
+            &fixture.source,
             Some(image),
         )
     };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
     let grant = |rights| {
-        SOURCE.prepare(
+        fixture.source.prepare(
             cell,
             bytes,
             cell::AccessRequest::for_context(owner.context(), rights),
-            &ACCESS,
+            &fixture.access,
             Fast,
         )
     };
@@ -93,7 +111,7 @@ pub(super) unsafe fn check(
         owner.map(
             nest::Placement::Standalone,
             InternalAddress::new(address),
-            &ACCESS,
+            &fixture.access,
             access,
             Fast,
         )
@@ -115,6 +133,7 @@ pub(super) unsafe fn check(
     assert_eq!(run(), 37);
     let rx = unsafe { descriptor(table, address) };
     check_descriptor(rx, true);
+    while_executable(run);
     let first = owner.observe_projection(id).unwrap().revision;
     let second = owner
         .begin_protect(id, first, Rights::READ, None, Fast)
@@ -123,19 +142,20 @@ pub(super) unsafe fn check(
     check_descriptor(unsafe { descriptor(table, address) }, false);
     #[cfg(target_arch = "riscv64")]
     unsafe {
-        riscv64::expect_fetch_fault(address)
+        expect_fetch_fault(address)
     };
     assert!(
         owner
             .begin_protect(id, second, Rights::READ_EXECUTE, None, Fast)
             .is_err()
     );
-    let replacement = SOURCE
+    let replacement = fixture
+        .source
         .prepare(
             cell,
             bytes,
             cell::AccessRequest::for_context(owner.context(), Rights::READ_EXECUTE),
-            &ACCESS,
+            &fixture.access,
             Fast,
         )
         .unwrap();
@@ -144,7 +164,7 @@ pub(super) unsafe fn check(
             id,
             second,
             Rights::READ_EXECUTE,
-            Some((&ACCESS, replacement)),
+            Some((&fixture.access, replacement)),
             Fast,
         )
         .unwrap();
@@ -158,12 +178,12 @@ pub(super) unsafe fn check(
     assert_eq!(unsafe { descriptor(table, address) }, 0);
     #[cfg(target_arch = "riscv64")]
     unsafe {
-        riscv64::expect_fetch_fault(address)
+        expect_fetch_fault(address)
     };
-    SOURCE.shut(cell, Fast).unwrap();
-    SOURCE.release(cell).unwrap();
+    fixture.source.shut(cell, Fast).unwrap();
+    fixture.source.release(cell).unwrap();
     let mut retired = None;
-    unsafe { SOURCE.retire(cell, &mut retired, Fast) }.unwrap();
+    unsafe { fixture.source.retire(cell, &mut retired, Fast) }.unwrap();
     let mut receipt = None;
     unsafe { retired.unwrap().begin_return(&mut receipt) }
         .ok()

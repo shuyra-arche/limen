@@ -52,7 +52,7 @@ unsafe extern "C" fn fetch(target: usize, result: &mut Fault) {
 
 /// The owning test keeps its stack and vector mapped and controls this hart
 /// throughout the synchronous attempt. The projected address is page-aligned.
-pub(super) unsafe fn expect_fetch_fault(address: u64) {
+pub(crate) unsafe fn expect_fetch_fault(address: u64) {
     let mut fault = Fault::default();
     unsafe { fetch(address as usize, &mut fault) };
     assert_eq!(
