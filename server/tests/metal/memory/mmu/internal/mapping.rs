@@ -521,9 +521,14 @@ pub(super) unsafe fn check(
         unsafe { owner.begin_prune(virtual_address, Fast) },
         Err(nest::Error::Busy)
     );
-    assert_eq!(owner.unproject(first_projection, accepted.revision + 1), Err(nest::Error::State));
+    assert_eq!(
+        owner.unproject(first_projection, accepted.revision + 1),
+        Err(nest::Error::State)
+    );
     assert_eq!(owner.observe_mapping(mapping), Ok(accepted));
-    owner.unproject(first_projection, accepted.revision).unwrap();
+    owner
+        .unproject(first_projection, accepted.revision)
+        .unwrap();
     assert_eq!(
         unsafe { owner.advance_mapping(mapping, Fast) },
         Ok(MappingProgress::Pending)
@@ -558,7 +563,10 @@ pub(super) unsafe fn check(
     );
     let mapping = complete;
     assert_ne!(mapping.projection(), first_projection);
-    assert_eq!(owner.unproject(first_projection, accepted.revision), Err(nest::Error::Gone));
+    assert_eq!(
+        owner.unproject(first_projection, accepted.revision),
+        Err(nest::Error::Gone)
+    );
     assert_eq!(load(address), 0);
     assert_eq!(load(address + PAGE), 0);
     let written = 0x1742_ace0_dad0_3210u64;
@@ -798,7 +806,10 @@ pub(super) unsafe fn check(
         unsafe { owner.advance_mapping(replacement, Fast) },
         Ok(MappingProgress::Pending)
     );
-    assert_eq!(owner.observe_mapping(replacement).unwrap().phase, MappingPhase::Removing);
+    assert_eq!(
+        owner.observe_mapping(replacement).unwrap().phase,
+        MappingPhase::Removing
+    );
     // Successor retains only the original root position. Lose each dispatch
     // hint, including the first handoff of the child.
     for _ in 0..3 {
@@ -1266,7 +1277,10 @@ unsafe fn check_cell_closure(
         Ok(MappingProgress::Pending)
     );
     assert_eq!(unsafe { descriptor(tables[1], address + PAGE) }, 0);
-    assert_eq!(owner.observe_mapping(mapping).unwrap().phase, MappingPhase::Removing);
+    assert_eq!(
+        owner.observe_mapping(mapping).unwrap().phase,
+        MappingPhase::Removing
+    );
     let mut cursor = cell_return.closed_accesses(cell).unwrap();
     let mut visited = [None; 2];
     for entry in &mut visited {
