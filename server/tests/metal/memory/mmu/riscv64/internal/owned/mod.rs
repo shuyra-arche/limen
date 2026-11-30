@@ -45,17 +45,16 @@ use limen_treaty::model::{
     Alignment, ByteLength, InternalAddress, InternalRange, PhysicalAddress, PhysicalRange,
 };
 
-#[path = "../../../../../entry/boot/material/memory.rs"]
+#[path = "../../../../../../entry/boot/material/memory.rs"]
 mod memory;
 use memory::{extent, mapped, retirement};
 
-#[path = "../../../../../entry/boot/material/pool.rs"]
+#[path = "../../../../../../entry/boot/material/pool.rs"]
 mod pool_material;
 
-#[path = "../../../../../basis/cage/smp.rs"]
 mod smp;
 
-#[path = "../../internal/mapping.rs"]
+#[path = "../../../internal/mapping.rs"]
 mod mapping;
 
 const PAGE: u64 = 4096;

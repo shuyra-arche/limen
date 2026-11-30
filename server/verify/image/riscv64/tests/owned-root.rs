@@ -6,7 +6,7 @@
 
 use guest::platform;
 
-#[path = "../../../../tests/metal/memory/mmu/riscv64/internal/owned.rs"]
+#[path = "../../../../tests/metal/memory/mmu/riscv64/internal/owned/mod.rs"]
 mod native;
 
 guest::entry! {
