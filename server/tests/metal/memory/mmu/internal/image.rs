@@ -1,17 +1,42 @@
-//! Execute a fixed position-independent RV64 function from an ordinary image Cell.
+//! Execute a fixed position-independent native function from an ordinary image Cell.
 use super::*;
 
-core::arch::global_asm!(
-    ".pushsection .text.limen_rx_witness, \"ax\"",
-    ".balign 4",
-    ".global limen_rx_witness_start",
-    "limen_rx_witness_start:",
-    "addi a0, zero, 37",
-    "ret",
-    ".global limen_rx_witness_end",
-    "limen_rx_witness_end:",
-    ".popsection",
-);
+macro_rules! witness {
+    ($result:literal) => {
+        core::arch::global_asm!(
+            ".text",
+            ".p2align 2",
+            ".globl limen_rx_witness_start",
+            "limen_rx_witness_start:",
+            $result,
+            "ret",
+            ".globl limen_rx_witness_end",
+            "limen_rx_witness_end:"
+        );
+    };
+}
+#[cfg(target_arch = "riscv64")]
+witness!("addi a0, zero, 37");
+#[cfg(target_arch = "aarch64")]
+witness!("mov w0, #37");
+#[cfg(target_arch = "x86_64")]
+witness!("mov eax, 37");
+
+fn check_descriptor(word: u64, executable: bool) {
+    #[cfg(target_arch = "riscv64")]
+    assert_eq!(word & 0xe, if executable { 0xa } else { 2 });
+    #[cfg(target_arch = "x86_64")]
+    assert_eq!(
+        word & ((1 << 63) | 3),
+        if executable { 1 } else { 1 | (1 << 63) }
+    );
+    #[cfg(target_arch = "aarch64")]
+    {
+        assert_ne!(word & (1 << 7), 0);
+        assert_eq!(word & (1 << 53) == 0, executable);
+        assert_ne!(word & (1 << 54), 0);
+    }
+}
 unsafe extern "C" {
     static limen_rx_witness_start: u8;
     static limen_rx_witness_end: u8;
@@ -85,13 +110,13 @@ pub(super) unsafe fn check(
     let run = unsafe { core::mem::transmute::<usize, extern "C" fn() -> usize>(address as usize) };
     assert_eq!(run(), 37);
     let rx = unsafe { descriptor(table, address) };
-    assert_eq!(rx & 0xe, 0xa);
+    check_descriptor(rx, true);
     let first = owner.observe_projection(id).unwrap().revision;
     let second = owner
         .begin_protect(id, first, Rights::READ, None, Fast)
         .unwrap();
     active(owner);
-    assert_eq!(unsafe { descriptor(table, address) } & 0xe, 2);
+    check_descriptor(unsafe { descriptor(table, address) }, false);
     assert!(
         owner
             .begin_protect(id, second, Rights::READ_EXECUTE, None, Fast)
@@ -118,7 +143,10 @@ pub(super) unsafe fn check(
     active(owner);
     assert_eq!(run(), 37);
     owner.begin_unmap(id.mapping()).unwrap();
-    while unsafe { owner.advance_projection(id, Fast) }.unwrap() != ProjectionProgress::Removed {}
+    assert!(
+        (0..8).any(|_| unsafe { owner.advance_projection(id, Fast) }.unwrap()
+            == ProjectionProgress::Removed)
+    );
     assert_eq!(unsafe { descriptor(table, address) }, 0);
     SOURCE.shut(cell, Fast).unwrap();
     SOURCE.release(cell).unwrap();

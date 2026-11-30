@@ -96,8 +96,7 @@ impl<M: TableMaterial> LocalTranslation<M> {
             (LeafAccess::ReadWrite, LeafAccess::ReadOnly)
             | (LeafAccess::ReadOnly, LeafAccess::ReadWrite) => {}
             (LeafAccess::ReadExecute, LeafAccess::ReadOnly)
-            | (LeafAccess::ReadOnly, LeafAccess::ReadExecute)
-                if cfg!(target_arch = "riscv64") => {}
+            | (LeafAccess::ReadOnly, LeafAccess::ReadExecute) => {}
             _ => return Err(TableError::Scope),
         }
         let mut descriptors = [0; LEAVES];
@@ -171,7 +170,6 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             || !physical.get().is_multiple_of(PAGE_BYTES)
             || length.get() == 0
             || !length.get().is_multiple_of(PAGE_BYTES)
-            || (access == LeafAccess::ReadExecute && !cfg!(target_arch = "riscv64"))
         {
             return Err(TableError::Layout);
         }
@@ -327,13 +325,13 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             TranslationPhase::Installing => {}
             _ => return Err(TableError::State.into()),
         }
-        unsafe { self.control.synchronize_leaf(self.next, address) }?;
-        #[cfg(target_arch = "riscv64")]
-        if translation.access == LeafAccess::ReadExecute {
-            // Only this local installation is admitted. Make prior image
-            // writes visible to this hart's instruction fetch before Active.
-            super::super::riscv64::installation::synchronize_instructions();
-        }
+        unsafe {
+            self.control.synchronize_leaf(
+                self.next,
+                address,
+                translation.access == LeafAccess::ReadExecute,
+            )
+        }?;
         let position = leaf.position;
         position.store.with_node(position.id, mode, |node, held| {
             let page = position.page(node)?;
@@ -447,7 +445,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             })?;
         }
         if leaf.phase == TranslationPhase::Removing {
-            unsafe { self.control.synchronize_leaf(self.next, address) }?;
+            unsafe { self.control.synchronize_leaf(self.next, address, false) }?;
         } else if leaf.phase != TranslationPhase::Prepared {
             return Err(TableError::State.into());
         }

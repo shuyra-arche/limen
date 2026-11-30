@@ -1042,7 +1042,6 @@ pub(super) unsafe fn check(
     };
     unsafe { flat_conversion::check(owner, allowance, physical, mapped, address, &load, &store) };
     unsafe { flat_recoverable::check(owner, allowance, physical, mapped, address, &load, &store) };
-    #[cfg(target_arch = "riscv64")]
     unsafe {
         image::check(
             owner, allowance, physical, mapped, slot, address, links[0].2,
@@ -2811,6 +2810,5 @@ pub(super) unsafe fn check_pruning(
     );
 }
 
-#[cfg(target_arch = "riscv64")]
 #[path = "image.rs"]
 mod image;
