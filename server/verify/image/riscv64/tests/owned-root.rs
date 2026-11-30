@@ -10,14 +10,14 @@ use guest::platform;
 mod native;
 
 guest::entry! {
-    platform: platform::Platform::native(1),
+    platform: platform::Platform::native(2),
     // The Debug owned-root scenario now includes a second Cell and a
     // nested maintenance-copy fixture. Its previous 64 KiB image stack
     // timed out during ordinary Mapping. Provision a separate larger
     // bound and retain phase diagnostics; the timeout's cause is not
     // established. Recoverable founding publication needs fourteen actual Turn nodes.
     major: (128 * 1024, 14),
-    test: |boot| {
-        native::check(&boot);
+    test: |mut boot| {
+        native::check(&mut boot);
     },
 }

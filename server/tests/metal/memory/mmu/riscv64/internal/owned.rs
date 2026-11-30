@@ -38,7 +38,7 @@ use limen_server::{
                 treaty::{LeafAccess, Memory, TableFormat},
             },
         },
-        sync::treaty::TurnMode::Fast,
+        sync::treaty::{TurnAcquireError, TurnMode::Fast},
     },
 };
 use limen_treaty::model::{
@@ -51,6 +51,9 @@ use memory::{extent, mapped, retirement};
 
 #[path = "../../../../../entry/boot/material/pool.rs"]
 mod pool_material;
+
+#[path = "../../../../../basis/cage/smp.rs"]
+mod smp;
 
 #[path = "../../internal/mapping.rs"]
 mod mapping;
@@ -76,6 +79,7 @@ struct Witness([u64; 512]);
 static WITNESS: Witness = Witness([0x51ab_0dcd_1234_abcd; 512]);
 static REPLACEMENT: Witness = Witness([0x8c11_772e_3210_6543; 512]);
 static mut WRITABLE: u64 = 0x1234;
+static mut ISSUER: MaybeUninit<NestIssuer> = MaybeUninit::uninit();
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
@@ -340,7 +344,9 @@ fn check_leaf(active: &mut LocalRoot<'_, '_>, witness: u64, read_only: u64, writ
     assert_eq!(cancelled.phase(), TranslationPhase::Removed);
 }
 
-pub fn check(boot: &Boot<'_>) {
+pub fn check(boot: &mut Boot<'_>) {
+    smp::start(boot);
+    smp::check_pool(boot);
     limen_server::metal::platform::boot::treaty::write("BEGIN owned root construction\n");
     assert_eq!(Context::current(), Some(Context::BARE));
     let cpu = boot.riscv_cpus().cpu(boot.processor() as u64).unwrap();
@@ -497,17 +503,24 @@ pub fn check(boot: &Boot<'_>) {
             .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap())
     };
     let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
+    let issuer = unsafe { (&mut *(&raw mut ISSUER)).write(issuer) };
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
     assert!(data_start - PAGE >= BASE + (BACKING + CAPACITY) as u64 * PAGE);
     // Cross the boundary between two absent Sv39 root entries. Both
     // private chains are required by the same two-page Mapping.
     let dynamic_address = ALIAS + (2 << 30) - PAGE;
-    check_reserve_authority(&mut owner, &issuer, dynamic_address);
-    check_pooled_pend(&mut owner, &issuer, pooled_child, dynamic_address);
+    smp::check_unit_commit(
+        issuer,
+        InternalAddress::new(dynamic_address)
+            .range(ByteLength::new(PAGE))
+            .unwrap(),
+    );
+    check_reserve_authority(&mut owner, issuer, dynamic_address);
+    check_pooled_pend(&mut owner, issuer, pooled_child, dynamic_address);
     let pooled_record =
         unsafe { (&mut *(&raw mut POOLED_RECORD)).write(RecordSlot::with_pool(pend_pool)) };
     check_cage_pooled_record(
-        &issuer,
+        issuer,
         pend_pool,
         pend_group,
         pend_storage.geometry.slots,
@@ -534,7 +547,7 @@ pub fn check(boot: &Boot<'_>) {
     unsafe {
         mapping::check(
             &mut owner,
-            &issuer,
+            issuer,
             allowance,
             extent(data_start, data_start + 2 * PAGE),
             extent(data_start - PAGE, data_start),
@@ -831,6 +844,15 @@ fn check_cage_pooled_record(
     let observer = cage.receipts();
     let receive = cage.reserve().unwrap();
 
+    smp::with_pend_pool_held(pool, || {
+        assert!(matches!(
+            derive_reserve_to_cage(issuer, parent, child_slot, &cage, receive, window, Fast),
+            Err(ExecutionError::Busy)
+        ));
+        assert_eq!(observer.result(receive), Ok(None));
+    });
+    assert_eq!(pool.capacity().unwrap().free + 1, slots);
+
     // Exhaust real prepaid ledger supply while preserving the exact pending
     // receipt, parent holding and vacant record anchor for a later retry.
     let mut reservations =
@@ -862,6 +884,13 @@ fn check_cage_pooled_record(
     assert_eq!(pool.capacity().unwrap().free + 2, slots);
     assert_eq!(pool.shut(group), Err(pool::Error::Busy));
     CageSource::from_owner(&cage).release(handle, Fast).unwrap();
+    smp::with_pend_pool_held(pool, || {
+        assert_eq!(
+            child_slot.reclaim(revoker.branch_id(), Fast),
+            Err(pend::Error::Acquire(TurnAcquireError::Busy))
+        );
+    });
+    assert_eq!(pool.capacity().unwrap().free + 2, slots);
     child_slot.reclaim(revoker.branch_id(), Fast).unwrap();
     parent.release().unwrap();
     parent_slot.reclaim(parent.branch_id(), Fast).unwrap();
@@ -874,6 +903,6 @@ fn check_cage_pooled_record(
     }
     assert_eq!(close.advance_close(Fast), Ok(CloseProgress::Retired));
     limen_server::metal::platform::boot::treaty::write(
-        "PASS cage-pooled-record full=1 retry=1 retained=1 returned=1\n",
+        "PASS cage-pooled-record supply-busy=1 reclaim-busy=1 full=1 retry=1 retained=1 returned=1\n",
     );
 }

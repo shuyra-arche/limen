@@ -1,0 +1,459 @@
+//! Two RV64 harts exercise the actual Unit, Cage and typed Pool owners.
+
+use core::{
+    arch::asm,
+    hint::spin_loop,
+    mem::MaybeUninit,
+    sync::atomic::{
+        AtomicBool, AtomicU64, AtomicUsize,
+        Ordering::{Acquire, Relaxed, Release},
+    },
+};
+
+use limen_server::{
+    basis::{
+        cage::{
+            self, CageOwner, CageRef, CageStorage, CloseProgress, LocalHandle, LocalReceive,
+            Segment,
+        },
+        execution::{
+            CageSource, Current, Error, Execution, KernelBinding, ReserveDelivery, RuntimeEntry,
+            share_reserve_to_cage,
+        },
+        nest::{NestIssuer, NestReserve},
+        pend::DirectSlot,
+        room::{Occupancy, Participants},
+        unit::{End, Lifecycle, Stacks, UnitRecord},
+    },
+    entry::boot::Boot,
+    metal::{
+        chrono::riscv64::description::RiscvTimebase,
+        memory::allocator::treaty::pool::{self, GroupSlot, Pool, Retirement},
+        platform::boot::treaty::write,
+        processor::treaty::{Dispatchers, LocalStorage, Minor, Stack, Startup},
+        sync::treaty::{
+            Supply, TurnAcquireError, TurnLock,
+            TurnMode::{Fast, Slow},
+            TurnWorkspace,
+        },
+    },
+};
+use limen_treaty::model::InternalRange;
+
+use super::{
+    PendPool,
+    pool_material::{PAGE, group_extent_at, install_at},
+};
+
+type CagePool = Pool<'static, Segment>;
+
+static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
+static MINOR_LOCAL: LocalStorage<8> = LocalStorage::new(Supply::new());
+static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
+static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
+static DEADLINE_TICKS: AtomicU64 = AtomicU64::new(0);
+static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static mut STACKS: Stacks = Stacks::new();
+static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
+static mut PARTICIPANTS: Participants<2> = Participants::new();
+static mut DISPATCHERS: Dispatchers<Occupancy, 2> = Dispatchers::new();
+
+static REQUEST: AtomicBool = AtomicBool::new(false);
+static STARTED: AtomicBool = AtomicBool::new(false);
+static PROCEED: AtomicBool = AtomicBool::new(false);
+static ENDING: AtomicBool = AtomicBool::new(false);
+static FINALIZE: AtomicBool = AtomicBool::new(false);
+static DONE: AtomicBool = AtomicBool::new(false);
+static WORK: TurnLock<Option<Work>> = TurnLock::new(None);
+static SUPPLIED: TurnLock<Option<Result<(), cage::Error>>> = TurnLock::new(None);
+
+static SOURCE: CageStorage = CageStorage::new();
+static TARGET: CageStorage = CageStorage::new();
+static mut TARGET_OWNER: MaybeUninit<CageOwner> = MaybeUninit::uninit();
+static ROOT: DirectSlot<NestReserve> = DirectSlot::new();
+static UNIT: TurnLock<Option<UnitWork>> = TurnLock::new(None);
+static PREPARED: TurnLock<Option<[ReserveDelivery<'static>; 2]>> = TurnLock::new(None);
+
+static FIRST_CAGE: CageStorage = CageStorage::new();
+static SECOND_CAGE: CageStorage = CageStorage::new();
+static RACING_CAGE: CageStorage = CageStorage::new();
+static mut RACING_OWNER: MaybeUninit<CageOwner> = MaybeUninit::uninit();
+static mut GROUPS: [GroupSlot<'static, Segment>; 1] = [const { GroupSlot::EMPTY }; 1];
+static mut POOL: MaybeUninit<CagePool> = MaybeUninit::uninit();
+const POOL_BASE: u64 = 0x8431_0000;
+
+enum Work {
+    HoldPool(&'static CagePool),
+    HoldPendPool(&'static PendPool),
+    Close(CageOwner),
+    Supply(&'static CageOwner, &'static CagePool),
+    Unit(UnitWork),
+}
+
+#[derive(Clone, Copy)]
+struct UnitWork {
+    source: CageRef,
+    handle: LocalHandle,
+    issuer: &'static NestIssuer,
+    target: &'static CageOwner,
+    receive: LocalReceive,
+}
+
+fn time() -> u64 {
+    let tick;
+    unsafe { asm!("rdtime {}", out(reg) tick, options(nostack, nomem)) };
+    tick
+}
+
+fn await_flag(flag: &AtomicBool, label: &str) {
+    let start = time();
+    while !flag.load(Acquire) {
+        assert!(
+            time().wrapping_sub(start) < DEADLINE_TICKS.load(Relaxed),
+            "{label}"
+        );
+        spin_loop();
+    }
+}
+
+fn execution() -> &'static Execution {
+    unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
+}
+
+pub(super) fn start(boot: &mut Boot<'_>) {
+    let peer = (0..2)
+        .find(|processor| {
+            *processor != boot.processor()
+                && boot
+                    .riscv_cpus()
+                    .cpu(*processor as u64)
+                    .is_some_and(|cpu| cpu.enabled())
+        })
+        .expect("a distinct enabled hart");
+    PEER.store(peer, Relaxed);
+    let tree = boot.device_tree_description().unwrap();
+    let frequency = RiscvTimebase::describe(&tree).unwrap().unwrap().hertz();
+    DEADLINE_TICKS.store(u64::from(frequency) * 10, Relaxed);
+
+    let instance = Execution::new(
+        boot.take_major().unwrap(),
+        boot.terminal(),
+        unsafe { &mut *(&raw mut STACKS) },
+        unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut PARTICIPANTS) },
+        unsafe { &mut *(&raw mut DISPATCHERS) },
+    )
+    .map_err(|failure| failure.reason)
+    .unwrap();
+    unsafe { (&mut *(&raw mut EXECUTION)).write(instance) };
+    let mut startup = Startup::Sbi(
+        boot.sbi_services()
+            .hart_state_management()
+            .unwrap()
+            .unwrap(),
+    );
+    unsafe { MINOR.start(peer, minor, 0, &mut startup) }.unwrap();
+}
+
+fn minor(processor: usize, _: usize) -> ! {
+    assert_eq!(processor, PEER.load(Relaxed));
+    unsafe { execution().run(&RUNTIME) }.expect("original peer dispatcher")
+}
+
+fn issue(work: Work) {
+    STARTED.store(false, Relaxed);
+    PROCEED.store(false, Relaxed);
+    ENDING.store(false, Relaxed);
+    FINALIZE.store(false, Relaxed);
+    DONE.store(false, Relaxed);
+    WORK.acquire(|slot| assert!(slot.replace(work).is_none()))
+        .unwrap();
+    REQUEST.store(true, Release);
+}
+
+fn dispatch(_: &'static ()) -> ! {
+    let execution = execution();
+    execution.attach().unwrap();
+    loop {
+        if !REQUEST.swap(false, Acquire) {
+            spin_loop();
+            continue;
+        }
+        let work = WORK.acquire(|slot| slot.take().unwrap()).unwrap();
+        match work {
+            Work::HoldPool(pool) => hold_pool(pool),
+            Work::HoldPendPool(pool) => hold_pool(pool),
+            Work::Close(owner) => {
+                owner.begin_close().unwrap();
+                // Discard the original caller and omit a completion notification.
+                continue;
+            }
+            Work::Supply(owner, pool) => {
+                STARTED.store(true, Release);
+                await_flag(&PROCEED, "race supply with close");
+                let result = owner.supply(pool, Slow);
+                SUPPLIED
+                    .acquire(|slot| assert!(slot.replace(result).is_none()))
+                    .unwrap();
+            }
+            Work::Unit(input) => {
+                UNIT.acquire(|slot| assert!(slot.replace(input).is_none()))
+                    .unwrap();
+                let unit =
+                    unsafe { execution.create_in_cage(prepare_on_peer, input.source) }.unwrap();
+                execution.submit(unit).unwrap();
+                let occupancy = execution.enter().unwrap().unwrap();
+                assert_eq!(occupancy.unit(), unit);
+                assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Ending));
+                ENDING.store(true, Release);
+                await_flag(&FINALIZE, "verify Ending before binding settlement");
+                execution.vacate(occupancy).unwrap();
+                execution.finish_end(unit).unwrap();
+                assert_eq!(execution.reap(unit), Ok(End::Returned { value: 67 }));
+            }
+        }
+        DONE.store(true, Release);
+    }
+}
+
+fn hold_pool<T>(pool: &Pool<'_, T>) {
+    let mut work = TurnWorkspace::<1>::new();
+    let mut plan = work.plan();
+    pool.plan(&mut plan).unwrap();
+    plan.acquire(Slow, |_| {
+        STARTED.store(true, Release);
+        await_flag(&PROCEED, "unlock real Pool");
+    })
+    .unwrap();
+}
+
+pub(super) fn with_pend_pool_held(pool: &'static PendPool, witness: impl FnOnce()) {
+    issue(Work::HoldPendPool(pool));
+    await_flag(&STARTED, "peer holds original Pend Pool");
+    witness();
+    PROCEED.store(true, Release);
+    await_flag(&DONE, "settle contended Pend Pool");
+}
+
+fn prepare_on_peer(current: &mut Current) -> u64 {
+    assert_eq!(current.processor(), PEER.load(Relaxed));
+    let input = UNIT.acquire(|slot| slot.take().unwrap()).unwrap();
+    let source = current.cage_source().unwrap().unwrap();
+    let prepared = core::array::from_fn(|_| {
+        ReserveDelivery::prepare(
+            input.issuer,
+            (source, input.handle),
+            input.target,
+            input.receive,
+        )
+        .unwrap()
+    });
+    PREPARED
+        .acquire(|slot| assert!(slot.replace(prepared).is_none()))
+        .unwrap();
+    STARTED.store(true, Release);
+    await_flag(&PROCEED, "allow source Unit to return");
+    67
+}
+
+pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRange) {
+    let source = SOURCE.create().unwrap();
+    let target = unsafe { (&mut *(&raw mut TARGET_OWNER)).write(TARGET.create().unwrap()) };
+    let (holding, _) = issuer.issue_reserve(&ROOT, window, Fast).unwrap();
+    for order in 0..10 {
+        let original = source.reserve().unwrap();
+        let handle = share_reserve_to_cage(issuer, holding, &source, original, Fast).unwrap();
+        let receive = target.reserve().unwrap();
+        issue(Work::Unit(UnitWork {
+            source: source.reference(),
+            handle,
+            issuer,
+            target,
+            receive,
+        }));
+        await_flag(
+            &STARTED,
+            "source Unit prepared an exact operation on the other hart",
+        );
+        let [prepared, replay] = PREPARED.acquire(|slot| slot.take().unwrap()).unwrap();
+        if order != 0 {
+            PROCEED.store(true, Release);
+        }
+        if order == 1 {
+            await_flag(&ENDING, "source end wins before commit");
+        }
+
+        // Commit runs on the hart with this Nest installed, while the peer's
+        // ordinary Unit can enter Ending on its own dispatcher. Slow waits
+        // for the actual Unit lock before either operation changes anything.
+        let result = prepared.transfer(Slow);
+        if order == 0 {
+            PROCEED.store(true, Release);
+            assert!(result.is_ok(), "{result:?}");
+        }
+        if order == 1 {
+            assert_eq!(result, Err(Error::UnitNotLive));
+        }
+        await_flag(&ENDING, "observe peer's actual Ending state");
+        let access = CageSource::from_owner(&source);
+        match result {
+            Ok(installed) => {
+                assert_eq!(target.receipts().result(receive), Ok(Some(installed)));
+                assert_eq!(
+                    access.release(handle, Fast),
+                    Err(Error::Cage(cage::Error::StaleHandle))
+                );
+                CageSource::from_owner(target)
+                    .release(installed, Fast)
+                    .unwrap();
+            }
+            Err(Error::UnitNotLive) => {
+                assert_eq!(target.receipts().result(receive), Ok(None));
+                target.receipts().cancel(receive).unwrap();
+                access.release(handle, Fast).unwrap();
+            }
+            other => panic!("unexpected commit result: {other:?}"),
+        }
+        FINALIZE.store(true, Release);
+        await_flag(&DONE, "retire original binding");
+        assert_eq!(replay.transfer(Slow), Err(Error::Gone));
+        target.receipts().forget(receive).unwrap();
+        source.receipts().forget(original).unwrap();
+        holding
+            .with_borrow(Fast, |borrow| {
+                assert_eq!(borrow.observe().unwrap().holdings, 1)
+            })
+            .unwrap();
+    }
+    holding.release().unwrap();
+    ROOT.reclaim(holding.branch_id(), Fast).unwrap();
+    source.begin_close().unwrap();
+    target.begin_close().unwrap();
+    retire(&SOURCE, 8);
+    retire(&TARGET, 8);
+    write("PASS pend-cage-smp harts=2 commit-first=1 ending-first=1 concurrent=8 holdings=exact\n");
+}
+
+fn retire(storage: &'static CageStorage, positions: usize) {
+    let recovered = storage.resume_close().unwrap().unwrap();
+    for _ in 0..positions {
+        assert_eq!(recovered.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(recovered.advance_close(Fast), Ok(CloseProgress::Retired));
+    assert_eq!(recovered.advance_close(Fast), Err(cage::Error::Gone));
+}
+
+pub(super) fn check_pool(boot: &Boot<'_>) {
+    let mut material = None;
+    let mut allowance = None;
+    let mut receipt = None;
+    let (pool, group, allocator) = unsafe {
+        install_at(
+            boot,
+            POOL_BASE,
+            &mut *(&raw mut GROUPS),
+            &mut material,
+            &mut allowance,
+            &mut receipt,
+        )
+    };
+    let pool = unsafe { (&mut *(&raw mut POOL)).write(pool) };
+    let original = pool.supply(group).unwrap();
+    let initial = pool.capacity().unwrap();
+
+    let cage = FIRST_CAGE.create().unwrap();
+    let exact = cage.reference();
+    issue(Work::HoldPool(pool));
+    await_flag(&STARTED, "peer holds original Pool");
+    assert_eq!(
+        cage.supply(pool, Fast),
+        Err(cage::Error::Turn(TurnAcquireError::Busy))
+    );
+    let mut receipts = [None; 4];
+    for entry in &mut receipts {
+        *entry = Some(cage.reserve().unwrap());
+    }
+    assert_eq!(cage.reserve(), Err(cage::Error::Capacity));
+    let observer = cage.receipts();
+    for receipt in receipts.into_iter().flatten() {
+        observer.cancel(receipt).unwrap();
+        observer.forget(receipt).unwrap();
+    }
+    cage.begin_close().unwrap();
+    PROCEED.store(true, Release);
+    await_flag(&DONE, "release Pool after close won");
+    assert_eq!(cage.supply(pool, Fast), Err(cage::Error::Shutting));
+    assert_eq!(pool.capacity().unwrap(), initial);
+    retire(&FIRST_CAGE, 8);
+    assert_eq!(exact.counts(), Err(cage::Error::Gone));
+
+    let cage = SECOND_CAGE.create().unwrap();
+    let exact = cage.reference();
+    cage.supply(pool, Fast).unwrap();
+    assert_eq!(pool.capacity().unwrap().free + 1, initial.free);
+    issue(Work::Close(cage));
+    let start = time();
+    let close = loop {
+        if let Some(close) = SECOND_CAGE.resume_close().unwrap() {
+            break close;
+        }
+        assert!(time().wrapping_sub(start) < DEADLINE_TICKS.load(Relaxed));
+    };
+    assert!(!DONE.load(Acquire));
+    for _ in 0..12 {
+        assert_eq!(close.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    issue(Work::HoldPool(pool));
+    await_flag(&STARTED, "peer blocks return of supplied segment");
+    assert_eq!(
+        close.advance_close(Fast),
+        Err(cage::Error::Turn(TurnAcquireError::Busy))
+    );
+    assert_eq!(exact.counts(), Ok((0, 0)));
+    PROCEED.store(true, Release);
+    await_flag(&DONE, "retry original return after Busy");
+    assert_eq!(pool.capacity().unwrap().free + 1, initial.free);
+    retire(&SECOND_CAGE, 0);
+    assert_eq!(close.advance_close(Fast), Err(cage::Error::Gone));
+    assert_eq!(pool.capacity().unwrap(), initial);
+
+    let racing = unsafe { (&mut *(&raw mut RACING_OWNER)).write(RACING_CAGE.create().unwrap()) };
+    issue(Work::Supply(racing, pool));
+    await_flag(&STARTED, "peer approaches actual supply");
+    PROCEED.store(true, Release);
+    racing.begin_close().unwrap();
+    await_flag(&DONE, "both competing harts have settled");
+    let positions = match SUPPLIED.acquire(|slot| slot.take().unwrap()).unwrap() {
+        Ok(()) => {
+            assert_eq!(pool.capacity().unwrap().free + 1, initial.free);
+            12
+        }
+        Err(cage::Error::Shutting) => {
+            assert_eq!(pool.capacity().unwrap(), initial);
+            8
+        }
+        other => panic!("unexpected supply result: {other:?}"),
+    };
+    retire(&RACING_CAGE, positions);
+    assert_eq!(pool.capacity().unwrap(), initial);
+
+    let allowance = allowance.as_ref().unwrap();
+    assert_eq!(allowance.balance().unwrap().occupied().get(), PAGE as u64);
+    assert_eq!(pool.shut(group), Ok(group_extent_at(POOL_BASE)));
+    unsafe { pool.begin_return(group, Fast) }.unwrap();
+    let Retirement::Returning(recovered) = pool.retirement(&mut 0, 1).unwrap() else {
+        panic!("original retiring Pool work is no longer discoverable")
+    };
+    let refund = allocator.finish_return(original.retirement, Fast).unwrap();
+    assert_eq!(refund.allocation, original.allocation);
+    assert_eq!(pool.finish_return(recovered, Fast), Ok(refund));
+    assert_eq!(pool.finish_return(recovered, Fast), Ok(refund));
+    assert_eq!(pool.capacity().unwrap().bytes, 0);
+    assert_eq!(allowance.balance().unwrap().occupied().get(), 0);
+    receipt.as_ref().unwrap().acknowledge(pool).unwrap();
+    assert_eq!(pool.finish_return(recovered, Fast), Err(pool::Error::Stale));
+    write(
+        "PASS cage-pool-smp supply-busy=1 close-first=1 supply-first=1 concurrent=1 return-busy=1 no-notify=1 physical-refund=1\n",
+    );
+}
