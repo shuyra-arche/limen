@@ -137,7 +137,7 @@ fn overlaps_extent(first: &Range<usize>, second: &Range<usize>) -> bool {
 
 /// # Safety
 ///
-/// The trusted platform provides a readable, identity-mapped window and
+/// The trusted platform provides a readable equal-address window and
 /// guarantees that the firmware's initialized DTB storage remains readable
 /// and immutable for the returned view's lifetime. The DTB cannot supply any
 /// part of that window bound.

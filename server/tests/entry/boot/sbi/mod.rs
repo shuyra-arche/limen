@@ -239,6 +239,7 @@ pub fn check(boot: Boot<'_>) {
     let foundation = memory::extent(0x8430_0000, 0x8430_0000 + 4096 * foundation::PAGES as u64);
     let evidence = memory::retirement(&boot, foundation);
     unsafe { foundation::check(&boot, foundation.start().get(), &evidence) };
+    memory::assert_bare();
     synchronization::check();
     synchronization::check_enabled();
     write("PASS synchronization\n");

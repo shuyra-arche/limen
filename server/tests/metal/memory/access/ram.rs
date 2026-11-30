@@ -20,8 +20,15 @@ fn span(len: u64) -> ByteRange {
 #[test]
 fn subdivided_retained_views_keep_the_original_coordinates_and_bytes() {
     let mut bytes = [MaybeUninit::new(0x5a); 16];
-    let original = retained(&mut bytes);
-    let physical = original.physical();
+    // Model a nonidentity CPU relationship: retain the supplied byte pointer
+    // independently of the physical coordinate. This is not a hardware test.
+    let base = bytes.as_ptr().addr();
+    let physical = PhysicalAddress::new(0x1000)
+        .range(ByteLength::new(bytes.len() as u64))
+        .unwrap();
+    let original = unsafe { MappedRange::new(physical, &mut bytes) }
+        .unwrap()
+        .into_retained();
     let boundary = physical.start().advance(ByteLength::new(5)).unwrap();
     let (first, tail) = physical.split(boundary).unwrap();
     let (middle, last) = tail
@@ -48,7 +55,7 @@ fn subdivided_retained_views_keep_the_original_coordinates_and_bytes() {
     assert_eq!(left.merged_range(&suffix), Some(physical));
     let mut whole = unsafe { left.merge(suffix).ok().unwrap().into_exclusive() };
     assert_eq!(whole.physical(), physical);
-    assert_eq!(whole.address(), physical.start().get() as usize);
+    assert_eq!(whole.address(), base);
     for (index, byte) in whole.bytes().iter().enumerate() {
         let expected = if (5..11).contains(&index) { 0 } else { 0x5a };
         assert_eq!(unsafe { byte.assume_init() }, expected);

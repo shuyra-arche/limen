@@ -41,6 +41,7 @@ pub enum Condition {
     TranslationRetired = 4,
     DevicesIsolated = 8,
     NoEarlyBorrow = 16,
+    NoOldTranslationUse = 32,
 }
 
 /// Monotonic completion evidence for one physical scope. The scope alone
@@ -67,18 +68,24 @@ impl Retirement {
     /// ReadersGone includes other processors and the last relevant reader.
     /// NoEarlyBorrow means the extent is independent of all such stack
     /// and reader lifetimes. Absence from firmware reservations alone
-    /// cannot prove this. TranslationRetired covers old CPU translations
-    /// and page-table walks. DevicesIsolated covers old device translations,
-    /// walks and in-flight transactions. For those hardware conditions the
-    /// original owner may prove that a path never had access to this extent.
-    /// The recorded condition must stay true through physical handoff.
+    /// cannot prove this. TranslationRetired covers all applicable old CPU
+    /// translation and page-table-walk obligations, including proof of no
+    /// reachability by an individual old translated path. NoOldTranslationUse
+    /// instead establishes that the entire scope has no old translated use or
+    /// outstanding walk to retire. Current Bare mode alone cannot prove this:
+    /// the original owner must account for earlier contexts and other CPUs.
+    /// DevicesIsolated covers old device translations, walks and in-flight
+    /// transactions, or proof of no device access. Neither CPU condition
+    /// supplies device or early-borrow evidence. The recorded conditions must
+    /// stay true through physical handoff.
     pub unsafe fn record(&mut self, condition: Condition) {
         self.observed |= condition as u8;
     }
 
     pub(super) fn completed(&self) -> Option<PhysicalRange> {
-        let hardware_safe =
-            self.has(Condition::TranslationRetired) && self.has(Condition::DevicesIsolated);
+        let translation_safe =
+            self.has(Condition::TranslationRetired) || self.has(Condition::NoOldTranslationUse);
+        let hardware_safe = translation_safe && self.has(Condition::DevicesIsolated);
         let readers_safe = self.closed_early_borrows() || self.has(Condition::NoEarlyBorrow);
         (hardware_safe && readers_safe).then_some(self.physical)
     }

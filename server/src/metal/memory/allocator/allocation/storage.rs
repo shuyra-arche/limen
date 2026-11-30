@@ -1,4 +1,4 @@
-//! Exclusive mapped storage for one ordinary issued Allocation.
+//! Exclusive actual storage for one ordinary issued Allocation.
 
 use core::mem::MaybeUninit;
 
@@ -8,9 +8,9 @@ use limen_treaty::model::PhysicalRange;
 use super::super::allowance::permit::{AllocationPermit, InitialAccess};
 use super::super::{Allocation, AllocationId, Error};
 
-/// The unique original Allocation paired with its exact exclusive mapping.
+/// The unique original Allocation paired with its exact exclusive RAM access.
 /// Neither a physical address nor a same-length slice can substitute for
-/// the original mapped material.
+/// the original material and actual CPU address relationship.
 #[must_use]
 pub struct MappedStorage<'a> {
     allocation: Allocation,
@@ -20,9 +20,9 @@ pub struct MappedStorage<'a> {
 impl<'a> MappedStorage<'a> {
     /// # Safety
     /// Both inputs must be valid independently. If their ranges match, the
-    /// caller must establish that the mapping belongs to this exact issued
+    /// caller must establish that the borrow belongs to this exact issued
     /// Allocation, not a different generation at the same address. The
-    /// original owner must preserve the actual mapping and exclusive-storage
+    /// original owner must preserve the address relationship and exclusive-storage
     /// obligations through all derived uses and their settlement. Range
     /// equality proves geometry only, not identity or hardware lifetime.
     pub unsafe fn prepare(
@@ -60,7 +60,7 @@ impl<'a> MappedStorage<'a> {
     }
 
     /// Recover the two original inputs from a private preparation. This
-    /// does not retire the mapping, the Allocation, or any hardware effect.
+    /// does not retire the address relationship, the Allocation, or any hardware effect.
     pub fn into_parts(self) -> (Allocation, MappedRange<'a>) {
         (self.allocation, self.mapping)
     }
