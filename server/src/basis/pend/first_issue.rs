@@ -649,14 +649,17 @@ pub struct Reference<Source: 'static, Permit: 'static> {
 /// Opaque reference to a grouped receipt. It carries no acting authority.
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct ErasedReference {
+    // The receiver address is already the slot component of ReceiveId.
     position: &'static (dyn Any + Sync),
-    id: ReceiveId,
+    generation: Generation,
     issued_by: IssueId,
 }
 
 impl PartialEq for ErasedReference {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id && self.issued_by == other.issued_by
+        ptr::addr_eq(self.position, other.position)
+            && self.generation == other.generation
+            && self.issued_by == other.issued_by
     }
 }
 
@@ -669,7 +672,10 @@ impl ErasedReference {
         let position = (self.position as &dyn Any).downcast_ref()?;
         Some(Reference {
             position,
-            id: self.id,
+            id: ReceiveId {
+                slot: ptr::from_ref(position).addr(),
+                generation: self.generation,
+            },
             issued_by: self.issued_by,
         })
     }
@@ -679,7 +685,7 @@ impl<Source: Send, Permit: Send> Reference<Source, Permit> {
     pub(in crate::basis) fn erase(self) -> ErasedReference {
         ErasedReference {
             position: self.position,
-            id: self.id,
+            generation: self.id.generation,
             issued_by: self.issued_by,
         }
     }

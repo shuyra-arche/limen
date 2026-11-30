@@ -105,3 +105,26 @@ pub fn observe_on_recovery(
 ) {
     let _ = close.result(receive);
 }
+
+#[cfg(contract = "current-construction")]
+pub fn reconstruct_current(
+    original: limen_server::cross::execution::Current,
+) -> limen_server::cross::execution::Current {
+    limen_server::cross::execution::Current { ..original }
+}
+
+#[cfg(contract = "room-construction")]
+pub fn reconstruct_room(
+    original: limen_server::basis::room::Room,
+) -> limen_server::basis::room::Room {
+    limen_server::basis::room::Room { ..original }
+}
+
+#[cfg(contract = "dispatcher-construction")]
+pub fn reconstruct_dispatchers(
+    original: limen_server::metal::processor::treaty::DispatchSet<
+        limen_server::basis::room::Occupancy,
+    >,
+) -> limen_server::metal::processor::treaty::DispatchSet<limen_server::basis::room::Occupancy> {
+    limen_server::metal::processor::treaty::DispatchSet { ..original }
+}
