@@ -36,7 +36,7 @@ mod setup;
 
 use setup::{Prepared, check_comparison, clear_inherited, counter, execution};
 
-static mut SIGN: MaybeUninit<Sign<'static, 2>> = MaybeUninit::uninit();
+static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
 static EARLY: AtomicU64 = AtomicU64::new(0);
 static LATE: AtomicU64 = AtomicU64::new(0);
 
@@ -136,7 +136,7 @@ fn schedule(
     complete()
 }
 
-fn service(execution: &Execution, sign: &Sign<'_, 2>, timer: &mut Timer<'_>) -> DeadlineProgress {
+fn service(execution: &Execution, sign: &Sign<'_, 2, Occupancy>, timer: &mut Timer<'_>) -> DeadlineProgress {
     let limit = timer.counter().unwrap() + counter().clock().frequency().get();
     loop {
         let progress = service_once(execution, sign, timer);
@@ -153,7 +153,7 @@ fn service(execution: &Execution, sign: &Sign<'_, 2>, timer: &mut Timer<'_>) -> 
 
 fn service_once(
     execution: &Execution,
-    sign: &Sign<'_, 2>,
+    sign: &Sign<'_, 2, Occupancy>,
     timer: &mut Timer<'_>,
 ) -> DeadlineProgress {
     // The dispatcher retains the comparator and its masked typed reception

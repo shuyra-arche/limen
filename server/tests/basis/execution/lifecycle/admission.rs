@@ -6,7 +6,7 @@ use limen_server::{
         execution::{
             Error, EstablishError, EstablishFailure, Execution, KernelBinding, RuntimeEntry,
         },
-        room::{Occupancy, Participants},
+        room::{Admissions, Occupancy, Participants},
         unit::{Stacks, UnitRecord},
     },
     entry::boot::Boot,
@@ -17,13 +17,15 @@ pub(super) fn reject_constructor(
     boot: &mut Boot<'_>,
     stacks: &'static mut Stacks,
     records: &'static mut [UnitRecord<KernelBinding>],
+    admissions: &'static mut Admissions<2>,
     participants: &'static mut Participants<1>,
     dispatchers: &'static mut Dispatchers<Occupancy, 1>,
-) -> EstablishFailure<1> {
+) -> EstablishFailure<2, 1> {
     let major = boot.processor();
     let device_tree = boot.device_tree();
     let stack_address = core::ptr::from_mut(&mut *stacks);
     let record_address = records.as_ptr();
+    let admissions_address = core::ptr::from_mut(&mut *admissions);
     let participants_address = core::ptr::from_mut(&mut *participants);
     let dispatcher_address = core::ptr::from_mut(&mut *dispatchers);
     let admitted = boot.take_major().expect("original native major relation");
@@ -36,6 +38,7 @@ pub(super) fn reject_constructor(
         boot.terminal(),
         stacks,
         records,
+        admissions,
         participants,
         dispatchers,
     );
@@ -48,6 +51,7 @@ pub(super) fn reject_constructor(
     assert_eq!(boot.device_tree(), device_tree);
     assert!(core::ptr::eq(failure.stacks, stack_address));
     assert!(core::ptr::eq(failure.records.as_ptr(), record_address));
+    assert!(core::ptr::eq(failure.admissions, admissions_address));
     assert!(core::ptr::eq(failure.participants, participants_address));
     assert!(core::ptr::eq(failure.dispatchers, dispatcher_address));
     failure

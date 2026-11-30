@@ -1,16 +1,59 @@
-//! Execution-bound admission and delivery for Nest reservations.
+//! Joint Nest reservation, typed holding and Cage delivery.
 
 use crate::{
     basis::{
-        cage::{CageOwner, Delivery, LocalHandle, LocalReceive},
+        cage::{self, CageOwner, Delivery, LocalHandle, LocalReceive},
+        execution::{self, CageSource},
         nest::{self, LocalNest, NestIssuer, NestReserve, SpanId},
-        pend::{BranchRevoker, DeliveryMode, HOLDING_TURNS, HoldingAccess, RecordSlot},
+        pend::{self, BranchRevoker, DeliveryMode, HOLDING_TURNS, HoldingAccess, RecordSlot},
     },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 use limen_treaty::model::InternalRange;
 
-use super::{CAGE_HOLDING_TURNS, CageSource, Error, HoldingSource, holding::Admission};
+use super::{
+    HoldingSource,
+    holding::{Admission, CAGE_HOLDING_TURNS},
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Source(execution::Error),
+    Cage(cage::Error),
+    Nest(nest::Error),
+    Pend(pend::Error),
+    Acquire(TurnAcquireError),
+}
+
+impl From<execution::Error> for Error {
+    fn from(error: execution::Error) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl From<cage::Error> for Error {
+    fn from(error: cage::Error) -> Self {
+        Self::Cage(error)
+    }
+}
+
+impl From<nest::Error> for Error {
+    fn from(error: nest::Error) -> Self {
+        Self::Nest(error)
+    }
+}
+
+impl From<pend::Error> for Error {
+    fn from(error: pend::Error) -> Self {
+        Self::Pend(error)
+    }
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
+}
 
 pub fn share_reserve_to_cage<'a>(
     issuer: &NestIssuer,
@@ -104,23 +147,20 @@ pub fn derive_reserve_to_cage(
     })?
 }
 
-impl CageSource<'_> {
-    pub fn reserve_nest_span(
-        self,
-        handle: LocalHandle,
-        nest: &mut LocalNest<'_, '_>,
-        range: InternalRange,
-        mode: TurnMode,
-    ) -> Result<SpanId, Error> {
-        nest.check_span_reservation(range)?;
-        let source = HoldingSource::from((self, handle)).discover()?;
-        let mut work = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS }>::new();
-        let mut plan = work.plan();
-        nest.plan_span_reservation(&mut plan);
-        source.plan(&mut plan)?;
-        plan.acquire(mode, |held| {
-            let grant = source.holding(held)?;
-            Ok(nest.reserve_span_held(held, range, grant)?)
-        })?
-    }
+pub fn reserve_nest_span(
+    source: (CageSource<'_>, LocalHandle),
+    nest: &mut LocalNest<'_, '_>,
+    range: InternalRange,
+    mode: TurnMode,
+) -> Result<SpanId, Error> {
+    nest.check_span_reservation(range)?;
+    let source = HoldingSource::from(source).discover()?;
+    let mut work = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS }>::new();
+    let mut plan = work.plan();
+    nest.plan_span_reservation(&mut plan);
+    source.plan(&mut plan)?;
+    plan.acquire(mode, |held| {
+        let grant = source.holding(held)?;
+        Ok(nest.reserve_span_held(held, range, grant)?)
+    })?
 }

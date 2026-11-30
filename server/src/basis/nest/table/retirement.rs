@@ -278,9 +278,9 @@ impl Position {
             }
             let allocation = page.cell.allocation();
             let physical = page.cell.physical();
-            let material = page
-                .cell
-                .retire_private(held, self.id, Some(&page.access))?;
+            let material =
+                page.cell
+                    .retire_private(held, self.id.cell_owner(), Some(&page.access))?;
             *node = Node::Returning { root, allocation };
             // Publish the exact material into its prepaid receiver while
             // the original table state is still protected.

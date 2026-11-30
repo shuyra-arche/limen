@@ -12,7 +12,7 @@ use limen_server::{
             self,
             initial::{Initial, InitialSpend, Revoker},
         },
-        table::{TableError, TableStore},
+        nest::table::{TableError, TableStore},
     },
     entry::boot::Boot,
     metal::{

@@ -26,28 +26,28 @@ enum Position {
     },
 }
 
-struct Tock<Occupancy> {
-    occupancy: Occupancy,
+struct Tock<Target> {
+    target: Target,
     deadline: u64,
     position: Position,
 }
 
-enum Slot<Occupancy> {
+enum Slot<Target> {
     Vacant {
         generation: NonZeroU64,
         next: Option<usize>,
     },
     Armed {
         generation: NonZeroU64,
-        tock: Tock<Occupancy>,
+        tock: Tock<Target>,
     },
     Retired,
 }
 
 /// The heap and Due list share the same preallocated slots.
-/// The owner provides the exact occupancy and count of its original clock.
-pub(in crate::basis) struct Deadlines<Occupancy, const CAPACITY: usize> {
-    slots: [Slot<Occupancy>; CAPACITY],
+/// The owner provides the exact target and count of its original clock.
+pub(in crate::basis) struct Deadlines<Target, const CAPACITY: usize> {
+    slots: [Slot<Target>; CAPACITY],
     unused: usize,
     free: Option<usize>,
     heap: [usize; CAPACITY],
@@ -56,7 +56,7 @@ pub(in crate::basis) struct Deadlines<Occupancy, const CAPACITY: usize> {
     last_due: Option<usize>,
 }
 
-impl<Occupancy: Copy + Eq, const CAPACITY: usize> Deadlines<Occupancy, CAPACITY> {
+impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     pub(in crate::basis) const fn new() -> Self {
         Self {
             slots: [const {
@@ -76,7 +76,7 @@ impl<Occupancy: Copy + Eq, const CAPACITY: usize> Deadlines<Occupancy, CAPACITY>
 
     pub(in crate::basis) fn arm(
         &mut self,
-        occupancy: Occupancy,
+        target: Target,
         deadline: u64,
     ) -> Result<TockId, Failure> {
         let slot = match self.free {
@@ -96,7 +96,7 @@ impl<Occupancy: Copy + Eq, const CAPACITY: usize> Deadlines<Occupancy, CAPACITY>
         self.slots[slot] = Slot::Armed {
             generation,
             tock: Tock {
-                occupancy,
+                target,
                 deadline,
                 position: Position::Scheduled(position),
             },
@@ -123,7 +123,7 @@ impl<Occupancy: Copy + Eq, const CAPACITY: usize> Deadlines<Occupancy, CAPACITY>
         discovered
     }
 
-    pub(in crate::basis) fn due(&self) -> Option<(TockId, Occupancy, u64)> {
+    pub(in crate::basis) fn due(&self) -> Option<(TockId, Target, u64)> {
         let slot = self.first_due?;
         let Slot::Armed { generation, tock } = &self.slots[slot] else {
             unreachable!("original Due deadline slot");
@@ -133,17 +133,13 @@ impl<Occupancy: Copy + Eq, const CAPACITY: usize> Deadlines<Occupancy, CAPACITY>
                 slot,
                 generation: *generation,
             },
-            tock.occupancy,
+            tock.target,
             tock.deadline,
         ))
     }
 
-    pub(in crate::basis) fn check_due(
-        &self,
-        id: TockId,
-        occupancy: Occupancy,
-    ) -> Result<(), Failure> {
-        match self.original(id, occupancy)? {
+    pub(in crate::basis) fn check_due(&self, id: TockId, target: Target) -> Result<(), Failure> {
+        match self.original(id, target)? {
             Position::Due { .. } => Ok(()),
             Position::Scheduled(_) => Err(Failure::NotDue),
         }
@@ -153,9 +149,9 @@ impl<Occupancy: Copy + Eq, const CAPACITY: usize> Deadlines<Occupancy, CAPACITY>
     pub(in crate::basis) fn rotate_due(
         &mut self,
         id: TockId,
-        occupancy: Occupancy,
+        target: Target,
     ) -> Result<(), Failure> {
-        self.check_due(id, occupancy)?;
+        self.check_due(id, target)?;
         if self.last_due != Some(id.slot) {
             self.unlink_due(id.slot);
             self.append_due(id.slot);
@@ -168,21 +164,17 @@ impl<Occupancy: Copy + Eq, const CAPACITY: usize> Deadlines<Occupancy, CAPACITY>
     pub(in crate::basis) fn retire_due(
         &mut self,
         id: TockId,
-        occupancy: Occupancy,
+        target: Target,
     ) -> Result<(), Failure> {
-        self.check_due(id, occupancy)?;
+        self.check_due(id, target)?;
         self.unlink_due(id.slot);
         self.recycle(id);
         Ok(())
     }
 
     /// Withdraw a scheduled Arm when its joint Room publication cannot commit.
-    pub(in crate::basis) fn unarm(
-        &mut self,
-        id: TockId,
-        occupancy: Occupancy,
-    ) -> Result<(), Failure> {
-        let Position::Scheduled(position) = self.original(id, occupancy)? else {
+    pub(in crate::basis) fn unarm(&mut self, id: TockId, target: Target) -> Result<(), Failure> {
+        let Position::Scheduled(position) = self.original(id, target)? else {
             return Err(Failure::AlreadyDue);
         };
         self.remove_scheduled(position);
@@ -200,10 +192,10 @@ impl<Occupancy: Copy + Eq, const CAPACITY: usize> Deadlines<Occupancy, CAPACITY>
         };
     }
 
-    fn original(&self, id: TockId, occupancy: Occupancy) -> Result<Position, Failure> {
+    fn original(&self, id: TockId, target: Target) -> Result<Position, Failure> {
         match self.slots.get(id.slot) {
             Some(Slot::Armed { generation, tock })
-                if *generation == id.generation && tock.occupancy == occupancy =>
+                if *generation == id.generation && tock.target == target =>
             {
                 Ok(tock.position)
             }
@@ -211,14 +203,14 @@ impl<Occupancy: Copy + Eq, const CAPACITY: usize> Deadlines<Occupancy, CAPACITY>
         }
     }
 
-    fn tock(&self, slot: usize) -> &Tock<Occupancy> {
+    fn tock(&self, slot: usize) -> &Tock<Target> {
         let Slot::Armed { tock, .. } = &self.slots[slot] else {
             unreachable!("original armed deadline slot");
         };
         tock
     }
 
-    fn tock_mut(&mut self, slot: usize) -> &mut Tock<Occupancy> {
+    fn tock_mut(&mut self, slot: usize) -> &mut Tock<Target> {
         let Slot::Armed { tock, .. } = &mut self.slots[slot] else {
             unreachable!("original armed deadline slot");
         };

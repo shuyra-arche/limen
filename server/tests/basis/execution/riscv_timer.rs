@@ -5,7 +5,7 @@ use core::{arch::asm, cell::UnsafeCell, mem::MaybeUninit, ops::Range};
 use limen_server::{
     basis::{
         execution::{Error, Execution, KernelBinding, RuntimeEntry},
-        room::{Occupancy, Participants},
+        room::{Admissions, Occupancy, Participants},
         unit::{Stacks, UnitRecord},
     },
     entry::boot::Boot,
@@ -33,6 +33,7 @@ use limen_server::{
 
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
+static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
 static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
@@ -80,6 +81,7 @@ pub(super) fn run(
         boot.terminal(),
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
     )

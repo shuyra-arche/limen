@@ -4,10 +4,10 @@ use limen_treaty::model::InternalRange;
 
 use crate::{
     basis::{
+        nest::table::LocalRoot,
         pend::{
             BranchRevoker, DeliveryMode, DirectSlot, Discovery, HOLDING_TURNS, HoldingAccess, Sweep,
         },
-        table::LocalRoot,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
@@ -109,11 +109,11 @@ impl NestIssuer {
         self.deliver_reserve(source, receiver, DeliveryMode::Transfer, mode)
     }
 
-    pub(in crate::basis) fn plan_reserve_issuer(&self, plan: &mut TurnPlan<'_, '_>) {
+    pub(crate) fn plan_reserve_issuer(&self, plan: &mut TurnPlan<'_, '_>) {
         let _ = plan.insert(self.0.state());
     }
 
-    pub(in crate::basis) fn check_reserve_delivery(
+    pub(crate) fn check_reserve_delivery(
         &self,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<NestReserve>,
@@ -126,7 +126,7 @@ impl NestIssuer {
         Ok(permit)
     }
 
-    pub(in crate::basis) fn check_reserve_derivation(
+    pub(crate) fn check_reserve_derivation(
         &self,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<NestReserve>,
@@ -238,11 +238,11 @@ impl LocalNest<'_, '_> {
         plan.acquire(mode, |held| self.reserve_span_held(held, range, source))?
     }
 
-    pub(in crate::basis) fn plan_span_reservation(&self, plan: &mut TurnPlan<'_, '_>) {
+    pub(crate) fn plan_span_reservation(&self, plan: &mut TurnPlan<'_, '_>) {
         let _ = plan.insert(self.binding().state());
     }
 
-    pub(in crate::basis) fn reserve_span_held(
+    pub(crate) fn reserve_span_held(
         &self,
         held: &mut TurnAccess<'_>,
         range: InternalRange,

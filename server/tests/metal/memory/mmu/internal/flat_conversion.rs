@@ -238,10 +238,10 @@ pub(super) unsafe fn check(
     let mut cursor = flat.maintenance_accesses(held, source.round, Fast).unwrap();
     assert_eq!(
         cursor.advance(Fast),
-        Ok(AccessDiscovery::Mapping { mapping, access })
+        Ok(AccessDiscovery::Accepted { consumer: mapping.consumer(), access })
     );
     owner
-        .accept_closed_access(&mut cursor, mapping, access, Fast)
+        .accept_closed_access(&mut cursor, mapping.consumer(), access, Fast)
         .unwrap();
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(

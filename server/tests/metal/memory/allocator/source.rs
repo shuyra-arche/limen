@@ -744,7 +744,7 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
     use crate::{
         basis::{
             cell::CellSlot,
-            table::{TableError, TableStore},
+            nest::table::{TableError, TableStore},
         },
         metal::{
             memory::{
@@ -1773,7 +1773,7 @@ fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocati
     use crate::{
         basis::{
             cell::CellSlot,
-            table::{TableError, TableStore},
+            nest::table::{TableError, TableStore},
         },
         metal::memory::{
             allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose::PageTable},

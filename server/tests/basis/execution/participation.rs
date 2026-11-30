@@ -23,7 +23,7 @@ use core::{
 use limen_server::{
     basis::{
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
-        room::{Occupancy, Participants},
+        room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
     entry::boot::Boot,
@@ -40,6 +40,7 @@ use limen_server::metal::sync::treaty::TurnLock;
 static LEAVE: TurnLock<()> = TurnLock::new(());
 
 static mut STACKS: Stacks = Stacks::new();
+static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<3> = Participants::new();
 static mut DISPATCHERS: limen_server::metal::processor::treaty::Dispatchers<Occupancy, 3> =
     limen_server::metal::processor::treaty::Dispatchers::new();
@@ -327,6 +328,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         boot.terminal(),
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
     )

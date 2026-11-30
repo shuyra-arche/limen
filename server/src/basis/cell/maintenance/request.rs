@@ -102,7 +102,7 @@ impl MaintenanceRequest {
         }))
     }
 
-    pub(in crate::basis) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
+    pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
         plan.insert(&self.0).expect("original maintenance request");
     }
 
@@ -271,7 +271,7 @@ impl Default for MaintenanceRequest {
 }
 
 impl MaintenanceRequestId {
-    pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+    pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         self.request.plan(plan);
     }
 
@@ -335,7 +335,7 @@ impl MaintenanceRequestId {
         Ok(offer)
     }
 
-    pub(in crate::basis) fn successor(self) -> Result<HoldingLocator<FlatPermit>, Error> {
+    pub(crate) fn successor(self) -> Result<HoldingLocator<FlatPermit>, Error> {
         self.control_successor()?.ordinary()
     }
 

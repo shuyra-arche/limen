@@ -11,6 +11,7 @@ use core::{
 use limen_server::{
     basis::{
         execution::{Current, DeadlineProgress, Error, Execution, Fund, FundConfig, PeriodRecord},
+        room::Occupancy,
         sign::Sign,
         unit::{End, Lifecycle},
     },
@@ -45,7 +46,7 @@ static mut PPI: MaybeUninit<Ppi<'static, 'static>> = MaybeUninit::uninit();
 static mut RECEIVER: MaybeUninit<CpuInterface<'static>> = MaybeUninit::uninit();
 static mut TIMER: MaybeUninit<StopSource<LocalTimer<'static, 'static, 'static>>> =
     MaybeUninit::uninit();
-static mut SIGN: MaybeUninit<Sign<'static, 1>> = MaybeUninit::uninit();
+static mut SIGN: MaybeUninit<Sign<'static, 1, Occupancy>> = MaybeUninit::uninit();
 static mut FUND: MaybeUninit<Fund<'static>> = MaybeUninit::uninit();
 static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
 static mut EXECUTION: Option<&'static Execution> = None;

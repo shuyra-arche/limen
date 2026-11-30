@@ -17,14 +17,14 @@ use limen_server::{
             Segment,
         },
         execution::{
-            CageSource, Current, Error, Execution, KernelBinding, ReserveDelivery, RuntimeEntry,
-            share_reserve_to_cage,
+            CageSource, Current, Error, Execution, KernelBinding, RuntimeEntry,
         },
         nest::{NestIssuer, NestReserve},
         pend::DirectSlot,
-        room::{Occupancy, Participants},
+        room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitRecord},
     },
+    cross::delivery::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
     entry::boot::Boot,
     metal::{
         chrono::riscv64::description::RiscvTimebase,
@@ -56,6 +56,7 @@ static DEADLINE_TICKS: AtomicU64 = AtomicU64::new(0);
 static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
+static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<2> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 2> = Dispatchers::new();
 
@@ -141,6 +142,7 @@ pub(super) fn start(boot: &mut Boot<'_>) {
         boot.terminal(),
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
     )
@@ -293,7 +295,7 @@ pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRan
             assert!(result.is_ok(), "{result:?}");
         }
         if order == 1 {
-            assert_eq!(result, Err(Error::UnitNotLive));
+            assert_eq!(result, Err(DeliveryError::Source(Error::UnitNotLive)));
         }
         await_flag(&ENDING, "observe peer's actual Ending state");
         let access = CageSource::from_owner(&source);
@@ -308,7 +310,7 @@ pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRan
                     .release(installed, Fast)
                     .unwrap();
             }
-            Err(Error::UnitNotLive) => {
+            Err(DeliveryError::Source(Error::UnitNotLive)) => {
                 assert_eq!(target.receipts().result(receive), Ok(None));
                 target.receipts().cancel(receive).unwrap();
                 access.release(handle, Fast).unwrap();
@@ -317,7 +319,7 @@ pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRan
         }
         FINALIZE.store(true, Release);
         await_flag(&DONE, "retire original binding");
-        assert_eq!(replay.transfer(Slow), Err(Error::Gone));
+        assert_eq!(replay.transfer(Slow), Err(DeliveryError::Source(Error::Gone)));
         target.receipts().forget(receive).unwrap();
         source.receipts().forget(original).unwrap();
         holding

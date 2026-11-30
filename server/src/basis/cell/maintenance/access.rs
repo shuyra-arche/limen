@@ -14,7 +14,7 @@ use super::{
 use crate::{
     basis::{
         cell::{
-            AccessId, AccessOwner, AccessPhase, AccessRecord, CellAccess, CellConstruction,
+            AccessId, AccessPhase, AccessRecord, AccessState, CellAccess, CellConstruction,
             CellRef, Error, Generation, Key, Rights, Role, Slot, State, Storage, TurnAccess,
             full_range,
         },
@@ -480,11 +480,10 @@ fn check_record(
         return Err(Error::Scope);
     }
     if store.active != 0
-        || record.owner != AccessOwner::Maintenance(original.slice.round)
-        || record.phase != expected
+        || !matches!(record.state, AccessState::Maintenance { round, phase, source }
+            if round == original.slice.round && phase == expected && ptr::eq(source, original.slice.authority))
         || record.range != original.slice.range
         || record.rights != original.rights
-        || record.authority != Some(ptr::from_ref(original.slice.authority).addr())
     {
         return Err(Error::Access);
     }
@@ -552,13 +551,16 @@ impl CellRef {
             .expect("preflighted round");
         let store = state.accesses.ordinary().expect("preflighted AccessStore");
         assert!(store.exception.is_none());
-        let (mut record, access) = AccessRecord::prepare(
+        let (record, access) = AccessRecord::prepare(
             original.access,
             original.slice.range,
             original.rights,
-            AccessOwner::Maintenance(original.slice.round),
+            AccessState::Maintenance {
+                round: original.slice.round,
+                phase: AccessPhase::Prepared,
+                source: original.slice.authority,
+            },
         );
-        record.authority = Some(ptr::from_ref(original.slice.authority).addr());
         store.exception_generation = Some(original.access.0.generation());
         store.exception = Some(Exception { record, receiver });
         set_phase(
@@ -610,7 +612,10 @@ impl CellRef {
             .as_mut()
             .expect("original preparation")
             .record;
-        record.phase = AccessPhase::Accepted;
+        let AccessState::Maintenance { phase, .. } = &mut record.state else {
+            unreachable!("preflighted maintenance access");
+        };
+        *phase = AccessPhase::Accepted;
         let cell = state.cell.as_mut().expect("live Cell");
         let Storage::Retained(storage) =
             mem::replace(&mut cell.storage, Storage::Maintaining(original.access))

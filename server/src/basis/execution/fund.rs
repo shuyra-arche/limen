@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     basis::{
-        room::{LeaveDestination, Occupancy, Queue},
+        room::{LeaveDestination, Occupancy, Queue, Room},
         sign::Sign,
         unit::{End, UnitId},
     },
@@ -22,6 +22,7 @@ use crate::{
         interrupt::treaty::{ReminderProgress, StopFailure, StopTimer},
         processor::treaty::extension::{ClaimError, Supply},
         processor::treaty::{self, Continuation, Interrupt},
+        sync::treaty::TurnLock,
     },
 };
 
@@ -107,7 +108,7 @@ pub struct Fund<'clock> {
     // The typed Sign is supplied explicitly by the resident dispatcher.
     // Its storage is borrowed for the original clock lifetime at admission.
     sign: usize,
-    execution: Cell<Option<usize>>,
+    room: Cell<Option<&'static TurnLock<Room>>>,
     state: RefCell<State<'clock>>,
 }
 
@@ -138,7 +139,7 @@ impl<'clock> Fund<'clock> {
         timer: &'clock mut dyn StopTimer<Failure = StopFailure>,
         timing: LocalTiming<'clock>,
         config: FundConfig<'clock>,
-        sign: &'clock Sign<'clock, N>,
+        sign: &'clock Sign<'clock, N, Occupancy>,
         periods: &'static mut [PeriodRecord],
     ) -> Result<Self, FundEstablishFailure<'clock>> {
         let windows = NonZeroUsize::new(periods.len());
@@ -173,7 +174,7 @@ impl<'clock> Fund<'clock> {
             periods: Cell::new(Some(periods)),
             timer: UnsafeCell::new(timer),
             sign: ptr::from_ref(sign).addr(),
-            execution: Cell::new(None),
+            room: Cell::new(None),
             state: RefCell::new(State::Idle),
         })
     }
@@ -219,8 +220,12 @@ impl<'clock> Fund<'clock> {
         Ok(())
     }
 
-    fn check_execution(&self, execution: &Execution) -> Result<(), Error> {
-        if self.execution.get() != Some(ptr::from_ref(execution).addr()) {
+    fn check_room(&self, room: &TurnLock<Room>) -> Result<(), Error> {
+        if !self
+            .room
+            .get()
+            .is_some_and(|original| ptr::eq(original, room))
+        {
             return Err(Error::Gone);
         }
         Ok(())
@@ -228,11 +233,11 @@ impl<'clock> Fund<'clock> {
 
     pub(super) fn check_segment(
         &self,
-        execution: &Execution,
+        room: &TurnLock<Room>,
         occupancy: Occupancy,
     ) -> Result<(), Error> {
         self.check_local()?;
-        self.check_execution(execution)?;
+        self.check_room(room)?;
         if matches!(&*self.state.borrow(), State::Measuring(active) if active.meter.occupancy() == occupancy)
         {
             Ok(())
@@ -241,7 +246,7 @@ impl<'clock> Fund<'clock> {
         }
     }
 
-    fn check_sign<const N: usize>(&self, sign: &Sign<'_, N>) -> Result<(), Error> {
+    fn check_sign<const N: usize>(&self, sign: &Sign<'_, N, Occupancy>) -> Result<(), Error> {
         if self.sign != ptr::from_ref(sign).addr() || !ptr::eq(sign.clock, self.timing.clock()) {
             return Err(Error::Timing);
         }
@@ -251,11 +256,11 @@ impl<'clock> Fund<'clock> {
     pub(super) fn check_wait<const N: usize>(
         &self,
         current: &Current,
-        sign: &Sign<'_, N>,
+        sign: &Sign<'_, N, Occupancy>,
         deadline: Deadline<'_>,
     ) -> Result<(), Error> {
         self.check_local()?;
-        self.check_execution(current.execution)?;
+        self.check_room(&current.execution.room)?;
         self.check_sign(sign)?;
         let occupancy = match &*self.state.borrow() {
             State::Measuring(active) => active.meter.occupancy(),
@@ -301,7 +306,7 @@ impl<'clock> Fund<'clock> {
         if interrupt.processor().get() != self.timing.clock().processor() {
             return Err(Error::Protection.into());
         }
-        self.check_execution(execution)?;
+        self.check_room(&execution.room)?;
         let active = match &*self.state.borrow() {
             State::Measuring(active) => Some(active.meter.occupancy()),
             State::Idle | State::Closed(_) => None,
@@ -363,7 +368,7 @@ impl Execution {
     pub fn attach_fund(&'static self, fund: &'static Fund<'static>) -> Result<(), FundError> {
         let (processor, _) = self.dispatcher()?;
         fund.check_local()?;
-        if fund.execution.get().is_some() {
+        if fund.room.get().is_some() {
             return Err(Error::Busy.into());
         }
         self.room
@@ -378,7 +383,7 @@ impl Execution {
                     fund.periods.set(Some(records));
                     return Err(error);
                 }
-                fund.execution.set(Some(ptr::from_ref(self).addr()));
+                fund.room.set(Some(&self.room));
                 Ok::<_, crate::basis::room::Error>(())
             })
             .map_err(Error::from)?
@@ -389,7 +394,7 @@ impl Execution {
     pub fn funded_period(&self, fund: &Fund<'_>) -> Result<PeriodKey, FundError> {
         let (processor, _) = self.dispatcher()?;
         fund.check_local()?;
-        fund.check_execution(self)?;
+        fund.check_room(&self.room)?;
         Ok(self
             .room
             .acquire(|room| room.funded_period(processor, fund.id()))
@@ -405,7 +410,7 @@ impl Execution {
     ) -> Result<PeriodSettlement, FundError> {
         let (processor, _) = self.dispatcher()?;
         fund.check_local()?;
-        fund.check_execution(self)?;
+        fund.check_room(&self.room)?;
         Ok(self
             .room
             .acquire(|room| room.closed_period(processor, fund.id(), key))
@@ -424,7 +429,7 @@ impl Execution {
     ) -> Result<PeriodSettlement, FundError> {
         let (processor, _) = self.dispatcher()?;
         fund.check_local()?;
-        fund.check_execution(self)?;
+        fund.check_room(&self.room)?;
         if !matches!(*fund.state.borrow(), State::Idle) {
             return Err(Error::Busy.into());
         }
@@ -515,7 +520,7 @@ impl Execution {
         fund: &Fund<'_>,
     ) -> Result<crate::metal::processor::treaty::ProcessorId, Error> {
         fund.check_local()?;
-        fund.check_execution(self)?;
+        fund.check_room(&self.room)?;
         // The initial local Nest has not qualified the funded native
         // entry and stop profile with its new translation environment.
         if self.nest.is_some() {
@@ -529,12 +534,12 @@ impl Execution {
     pub fn service_funded_deadlines<const N: usize>(
         &self,
         fund: &Fund<'_>,
-        sign: &Sign<'_, N>,
+        sign: &Sign<'_, N, Occupancy>,
         budget: NonZeroUsize,
     ) -> Result<DeadlineProgress, FundError> {
         self.dispatcher()?;
         fund.check_local()?;
-        fund.check_execution(self)?;
+        fund.check_room(&self.room)?;
         fund.check_sign(sign)?;
         if !matches!(*fund.state.borrow(), State::Idle) {
             return Err(Error::Busy.into());
@@ -560,11 +565,11 @@ impl Execution {
     pub fn enter_funded<const N: usize>(
         &'static self,
         fund: &'static Fund<'static>,
-        sign: &Sign<'_, N>,
+        sign: &Sign<'_, N, Occupancy>,
     ) -> Result<Option<Occupancy>, FundError> {
         let (processor, local) = self.dispatcher()?;
         fund.check_local()?;
-        fund.check_execution(self)?;
+        fund.check_room(&self.room)?;
         if !matches!(*fund.state.borrow(), State::Idle) {
             return Err(Error::Busy.into());
         }
@@ -720,7 +725,7 @@ impl Execution {
         occupancy: Occupancy,
     ) -> Result<ChargeSettlement, FundError> {
         fund.check_local()?;
-        fund.check_execution(self)?;
+        fund.check_room(&self.room)?;
         let (_, local) = self.dispatcher()?;
         let mut state = fund.state.borrow_mut();
         let State::Closed(closed) = &*state else {

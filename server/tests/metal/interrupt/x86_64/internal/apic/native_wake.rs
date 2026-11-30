@@ -15,7 +15,7 @@ use core::{
 use limen_server::{
     basis::{
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
-        room::{Occupancy, Participants},
+        room::{Admissions, Occupancy, Participants},
         unit::{End, Stacks, UnitRecord},
     },
     entry::{boot::Boot, hook::Binding},
@@ -53,6 +53,7 @@ static RECHECKED: AtomicUsize = AtomicUsize::new(0);
 static RECEIVED: AtomicUsize = AtomicUsize::new(0);
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 1] = [const { UnitRecord::EMPTY }; 1];
+static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
 static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
@@ -275,6 +276,7 @@ pub fn check(mut boot: Boot<'_>) {
         boot.terminal(),
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
     )

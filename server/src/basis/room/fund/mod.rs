@@ -12,7 +12,7 @@ mod period;
 pub(in crate::basis::room) use period::Periods;
 pub use period::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
 
-impl<const CAPACITY: usize> Room<CAPACITY> {
+impl Room {
     pub(in crate::basis) fn attach_fund(
         &mut self,
         processor: ProcessorId,

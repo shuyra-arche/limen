@@ -3,16 +3,16 @@
 use super::*;
 
 /// Flat, Cell, request, and two independently installed grants.
-pub(in crate::basis) const PAIR_MAINTENANCE_TURNS: usize = 3 + 2 * HOLDING_TURNS;
+pub(crate) const PAIR_MAINTENANCE_TURNS: usize = 3 + 2 * HOLDING_TURNS;
 
-pub(in crate::basis) struct HoldingTurn<'a> {
+pub(crate) struct HoldingTurn<'a> {
     flat: &'a Flat,
     expected: HeldAt,
     cell: CellRef,
 }
 
 impl<'a> HoldingTurn<'a> {
-    pub(in crate::basis) fn plan(&self, plan: &mut TurnPlan<'a, '_>) {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'a, '_>) {
         let _ = plan.insert(&self.flat.slot.state);
         self.cell.slot().plan(plan);
     }
@@ -25,7 +25,7 @@ impl<'a> HoldingTurn<'a> {
         Ok(self.cell)
     }
 
-    pub(in crate::basis) fn offer_maintenance_held(
+    pub(crate) fn offer_maintenance_held(
         &self,
         held: &mut TurnAccess<'_>,
         maintenance: MaintenanceMode,
@@ -53,7 +53,7 @@ impl<'a> HoldingTurn<'a> {
         )?)
     }
 
-    pub(in crate::basis) fn begin_maintenance_held(
+    pub(crate) fn begin_maintenance_held(
         &self,
         held: &mut TurnAccess<'_>,
         ticket: MaintenanceRequestId,
@@ -75,10 +75,7 @@ impl<'a> HoldingTurn<'a> {
 }
 
 impl Flat {
-    pub(in crate::basis) fn prepare_holding(
-        &self,
-        expected: HeldAt,
-    ) -> Result<HoldingTurn<'_>, Error> {
+    pub(crate) fn prepare_holding(&self, expected: HeldAt) -> Result<HoldingTurn<'_>, Error> {
         Ok(HoldingTurn {
             flat: self,
             expected,
@@ -193,7 +190,7 @@ impl Flat {
 
 #[cfg(limen_cooperative)]
 impl FlatIssuer {
-    pub(in crate::basis) fn plan_maintenance_delivery<'a>(
+    pub(crate) fn plan_maintenance_delivery<'a>(
         &self,
         flat: &'a Flat,
         plan: &mut TurnPlan<'a, '_>,
@@ -201,7 +198,7 @@ impl FlatIssuer {
         let _ = plan.insert(&flat.slot.state);
     }
 
-    pub(in crate::basis) fn check_maintenance_delivery(
+    pub(crate) fn check_maintenance_delivery(
         &self,
         flat: &Flat,
         held: &mut TurnAccess<'_>,

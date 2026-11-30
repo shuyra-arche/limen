@@ -5,7 +5,7 @@ use core::{cell::UnsafeCell, mem::MaybeUninit, ptr};
 use crate::metal::processor::treaty::Continuation;
 
 const STACK_BYTES: usize = 16 * 1024;
-pub(crate) const STACK_CAPACITY: usize = 2;
+const STACK_CAPACITY: usize = 2;
 
 #[repr(align(16))]
 struct Stack(UnsafeCell<[MaybeUninit<u8>; STACK_BYTES]>);

@@ -9,7 +9,10 @@ use core::{
     },
 };
 
-use super::{sign::TockId, unit::UnitId};
+use super::{
+    sign::TockId,
+    unit::{Scope as UnitScope, UnitId},
+};
 use crate::metal::processor::treaty::{LeaveReceipt, ProcessorId};
 
 mod fund;
@@ -137,27 +140,49 @@ impl Participant {
     }
 }
 
+/// Stable storage for one Room's admissions and its Ready index.
+pub struct Admissions<const CAPACITY: usize> {
+    units: [Option<UnitEntry>; CAPACITY],
+    ready: [usize; CAPACITY],
+    ready_revision: AtomicU64,
+}
+
+impl<const CAPACITY: usize> Admissions<CAPACITY> {
+    pub const fn new() -> Self {
+        Self {
+            units: [const { None }; CAPACITY],
+            ready: [0; CAPACITY],
+            ready_revision: AtomicU64::new(0),
+        }
+    }
+
+    pub(super) fn accepts(&self) -> bool {
+        CAPACITY != 0
+            && self.units.iter().all(Option::is_none)
+            && self.ready_revision.load(Relaxed) == 0
+    }
+}
+
+impl<const CAPACITY: usize> Default for Admissions<CAPACITY> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Stable storage for actual Room participants.
 pub struct Participants<const CAPACITY: usize> {
     entries: [Option<Participant>; CAPACITY],
-    ready_revision: AtomicU64,
 }
 
 impl<const CAPACITY: usize> Participants<CAPACITY> {
     pub const fn new() -> Self {
         Self {
             entries: [const { None }; CAPACITY],
-            ready_revision: AtomicU64::new(0),
         }
     }
 
     pub(super) fn accepts(&self) -> bool {
         CAPACITY != 0 && self.entries.iter().all(Option::is_none)
-    }
-
-    pub(super) fn room<const UNITS: usize>(&'static mut self) -> Room<UNITS> {
-        assert!(self.accepts());
-        Room::new(&mut self.entries, &self.ready_revision)
     }
 }
 
@@ -183,27 +208,31 @@ impl IdleObservation {
     }
 }
 
-pub(crate) struct Room<const CAPACITY: usize> {
-    units: [Option<UnitEntry>; CAPACITY],
+pub(crate) struct Room {
+    unit_scope: UnitScope,
+    units: &'static mut [Option<UnitEntry>],
     participants: &'static mut [Option<Participant>],
     // Both discovery indices point to the UnitEntry that owns the placement.
-    ready: [usize; CAPACITY],
+    ready: &'static mut [usize],
     ready_len: usize,
     ready_revision: &'static AtomicU64,
     next_admission: Option<AdmissionId>,
 }
 
-impl<const CAPACITY: usize> Room<CAPACITY> {
-    fn new(
-        participants: &'static mut [Option<Participant>],
-        ready_revision: &'static AtomicU64,
+impl Room {
+    pub(super) fn new<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
+        unit_scope: UnitScope,
+        admissions: &'static mut Admissions<ADMISSIONS>,
+        participants: &'static mut Participants<PARTICIPANTS>,
     ) -> Self {
+        assert!(admissions.accepts() && participants.accepts());
         Self {
-            units: [const { None }; CAPACITY],
-            participants,
-            ready: [0; CAPACITY],
+            unit_scope,
+            units: &mut admissions.units,
+            participants: &mut participants.entries,
+            ready: &mut admissions.ready,
             ready_len: 0,
-            ready_revision,
+            ready_revision: &admissions.ready_revision,
             next_admission: Some(AdmissionId(NonZeroU64::MIN)),
         }
     }
@@ -228,6 +257,9 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
         processors: Processors,
         queue: Queue,
     ) -> Result<AdmissionId, Error> {
+        if unit.scope() != self.unit_scope {
+            return Err(Error::Gone);
+        }
         if self.admitted(unit) {
             return Err(Error::Busy);
         }

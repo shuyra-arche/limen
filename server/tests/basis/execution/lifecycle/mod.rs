@@ -31,7 +31,7 @@ use limen_server::{
     basis::{
         cage::{self, CageOwner, CageStorage, CloseProgress},
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
-        room::{AdmissionId, Occupancy, Participants},
+        room::{AdmissionId, Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
     entry::boot::Boot,
@@ -39,6 +39,7 @@ use limen_server::{
 };
 
 static mut STACKS: Stacks = Stacks::new();
+static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: limen_server::metal::processor::treaty::Dispatchers<Occupancy, 1> =
     limen_server::metal::processor::treaty::Dispatchers::new();
@@ -146,18 +147,20 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     // Each executable owns its resident supplies for exactly one admission.
     let stacks = unsafe { &mut *(&raw mut STACKS) };
     let records = unsafe { &mut *(&raw mut RECORDS) };
+    let admissions = unsafe { &mut *(&raw mut ADMISSIONS) };
     let participants = unsafe { &mut *(&raw mut PARTICIPANTS) };
     let dispatchers = unsafe { &mut *(&raw mut DISPATCHERS) };
     #[cfg(target_arch = "riscv64")]
     let runtime = {
         assert!(boot.processor() < 4, "unexpected QEMU boot processor");
         let failure =
-            admission::reject_constructor(&mut boot, stacks, records, participants, dispatchers);
+            admission::reject_constructor(&mut boot, stacks, records, admissions, participants, dispatchers);
         Execution::new(
             failure.major,
             failure.terminal,
             failure.stacks,
             failure.records,
+            failure.admissions,
             failure.participants,
             failure.dispatchers,
         )
@@ -171,6 +174,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
             boot.terminal(),
             stacks,
             records,
+            admissions,
             participants,
             dispatchers,
         )

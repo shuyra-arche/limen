@@ -6,9 +6,12 @@ use limen_treaty::model::{InternalAddress, InternalRange};
 
 use crate::{
     basis::{
-        cell::{AcceptedAccess, AccessCursor, AccessId, AccessPreparation, MappingInput, Rights},
+        cell::{
+            self, AcceptedAccess, AccessConsumer, AccessCursor, AccessId, AccessPreparation,
+            PreparedAccess, Rights,
+        },
+        nest::table::{LocalTranslation, TableError, TranslationPhase},
         pend::{MAX_DEPTH, Registration},
-        table::{LocalTranslation, TableError, TranslationPhase},
     },
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
@@ -29,6 +32,42 @@ impl MappingId {
     pub fn nest(self) -> NestId {
         self.0.scope()
     }
+
+    pub fn consumer(self) -> AccessConsumer {
+        AccessConsumer(NestId::use_target::<Self>(self.0))
+    }
+}
+
+fn leaf(rights: Rights) -> Result<LeafAccess, cell::Error> {
+    match rights {
+        Rights::READ => Ok(LeafAccess::ReadOnly),
+        Rights::READ_WRITE => Ok(LeafAccess::ReadWrite),
+        _ => Err(cell::Error::Access),
+    }
+}
+
+fn rights(access: LeafAccess) -> Rights {
+    match access {
+        LeafAccess::ReadOnly => Rights::READ,
+        LeafAccess::ReadWrite => Rights::READ_WRITE,
+        LeafAccess::ReadExecute => Rights::READ.union(Rights::EXECUTE),
+    }
+}
+
+fn mapping_input(
+    receiver: &'static AccessPreparation,
+    access: AccessId,
+) -> Result<(PreparedAccess, LeafAccess), cell::Error> {
+    let input = receiver.discover(access)?;
+    let physical = input.physical();
+    if !physical.length().get().is_multiple_of(4096) {
+        return Err(cell::Error::Access);
+    }
+    if !physical.start().get().is_multiple_of(4096) {
+        return Err(cell::Error::Scope);
+    }
+    let leaf = leaf(input.rights())?;
+    Ok((input, leaf))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -280,7 +319,7 @@ impl LocalNest<'_, '_> {
         if self.work.prepared.is_some() {
             return Err(Error::Busy);
         }
-        let input: MappingInput = receiver.mapping(access).map_err(Error::Cell)?;
+        let (input, leaf) = mapping_input(receiver, access).map_err(Error::Cell)?;
         let physical = input.physical();
         let range = address.range(physical.length()).ok_or(Error::Scope)?;
         let binding = self.binding;
@@ -303,13 +342,7 @@ impl LocalNest<'_, '_> {
         }
         let translation = self
             .root
-            .prepare_translation(
-                address,
-                physical.start(),
-                physical.length(),
-                input.leaf(),
-                mode,
-            )
+            .prepare_translation(address, physical.start(), physical.length(), leaf, mode)
             .map_err(Error::Table)?;
         self.work.prepared = Some(translation);
 
@@ -325,17 +358,19 @@ impl LocalNest<'_, '_> {
                     .map(|source| source.prepare_use(held, NestId::use_target::<MappingId>(id.0)))
                     .transpose()
                     .map_err(Error::Pend)?;
-                let accepted = input
-                    .accept(
-                        held,
-                        id,
-                        range,
-                        self.work
-                            .prepared
-                            .as_ref()
-                            .expect("original leaf preparation"),
-                    )
-                    .map_err(Error::Cell)?;
+                let translation = self
+                    .work
+                    .prepared
+                    .as_ref()
+                    .expect("original leaf preparation");
+                if translation.phase() != TranslationPhase::Prepared
+                    || translation.physical() != physical
+                    || translation.range() != range
+                    || translation.access() != leaf
+                {
+                    return Err(Error::Cell(cell::Error::Scope));
+                }
+                let accepted = input.accept(held, id.consumer()).map_err(Error::Cell)?;
                 let authorization = prepared_authorization.map(|prepared| prepared.publish(held));
                 let state = held.access(binding.state()).expect("original Nest");
                 state.mappings.publish(
@@ -474,7 +509,7 @@ impl LocalNest<'_, '_> {
             Ok::<_, Error>((original.access.slot(), original.authorization))
         })??;
         let input = replacement
-            .map(|(receiver, id)| receiver.mapping(id))
+            .map(|(receiver, id)| mapping_input(receiver, id).map(|(input, _)| input))
             .transpose()
             .map_err(Error::Cell)?;
         if input
@@ -524,9 +559,18 @@ impl LocalNest<'_, '_> {
                 if translation.range() != range {
                     return Err(Error::Scope);
                 }
+                if self::rights(translation.access()) != original.rights {
+                    return Err(Error::Cell(cell::Error::Access));
+                }
                 original
                     .access
-                    .check_protection(&mut cell, id, translation, original.rights, input.as_ref())
+                    .check_protection(
+                        &mut cell,
+                        id.consumer(),
+                        translation.physical(),
+                        original.rights,
+                        input.as_ref(),
+                    )
                     .map_err(Error::Cell)?;
                 let protection = translation.prepare_protection(leaf).map_err(Error::Table)?;
                 (next, protection)
@@ -536,7 +580,7 @@ impl LocalNest<'_, '_> {
             // commit write; nothing fallible follows.
             let replacement = input
                 .as_ref()
-                .map(|input| input.accept_replacement(held, id))
+                .map(|input| input.accept(held, id.consumer()))
                 .transpose()
                 .map_err(Error::Cell)?;
             let state = held.access(binding.state()).expect("original Nest");
@@ -563,13 +607,15 @@ impl LocalNest<'_, '_> {
     pub fn accept_closed_access(
         &mut self,
         cursor: &mut AccessCursor,
-        mapping: MappingId,
+        consumer: AccessConsumer,
         access: AccessId,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        if mapping.nest() != self.id() {
-            return Err(Error::Scope);
-        }
+        let mapping = MappingId(
+            self.id()
+                .use_identity::<MappingId>(consumer.0)
+                .ok_or(Error::Scope)?,
+        );
         let binding = self.binding;
         let slot = cursor.slot();
         let mut workspace = TurnWorkspace::<2>::new();
@@ -580,7 +626,7 @@ impl LocalNest<'_, '_> {
             let (state, mut cell) = slot.together(held, binding.state());
             state.record(binding.id())?;
             if cursor
-                .check_mapping(&mut cell, mapping, access)
+                .check_consumer(&mut cell, consumer, access)
                 .map_err(Error::Cell)?
             {
                 // A live original AccessRecord with no matching Mapping
@@ -752,14 +798,25 @@ impl LocalNest<'_, '_> {
                 {
                     return Err(Error::State);
                 }
+                let translation = &work.translation;
+                if translation.phase() != TranslationPhase::Active
+                    || rights(translation.access()) != target.rights
+                {
+                    return Err(Error::Cell(cell::Error::Access));
+                }
                 match (target.rights, target.replacement.as_ref()) {
                     (Rights::READ, None) => original
                         .access
-                        .finish_protection(&mut cell, id, &work.translation)
+                        .narrow(&mut cell, id.consumer(), translation.physical())
                         .map_err(Error::Cell)?,
                     (Rights::READ_WRITE, Some(replacement)) => original
                         .access
-                        .replace_locked(&mut cell, id, replacement, &work.translation)
+                        .settle_replaced(
+                            &mut cell,
+                            id.consumer(),
+                            replacement,
+                            translation.physical(),
+                        )
                         .map_err(Error::Cell)?,
                     _ => return Err(Error::State),
                 }
@@ -829,9 +886,25 @@ impl LocalNest<'_, '_> {
                 }
                 let target = original.target.as_ref();
                 let replacement = target.and_then(|change| change.replacement.as_ref());
+                let translation = &work.translation;
+                if translation.phase() != TranslationPhase::Removed
+                    || (replacement.is_some()
+                        && !matches!(
+                            translation.access(),
+                            LeafAccess::ReadOnly | LeafAccess::ReadWrite
+                        ))
+                {
+                    return Err(Error::Cell(cell::Error::Access));
+                }
                 original
                     .access
-                    .finish_locked(&mut cell_locked, id, &work.translation, replacement)
+                    .finish_locked(
+                        &mut cell_locked,
+                        id.consumer(),
+                        translation.physical(),
+                        rights(translation.access()),
+                        replacement,
+                    )
                     .map_err(Error::Cell)?;
                 observed_revision.map(|observed_revision| MappingRetired {
                     mapping: id,

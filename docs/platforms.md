@@ -232,7 +232,7 @@ and repeats the write after its matching completion store. The RV64 guest
 also checks the controller's debug translation interface and completion
 across command queue wrap.
 
-Owned CPU page tables use `basis::table` for Cell/Pend custody, joint
+Owned CPU page tables use `basis::nest::table` for Cell/Pend custody, joint
 publication, and retirement of the original allocation. `TableFormat` and
 `LocalContext` in the Metal MMU Treaty supply descriptor rules and actual
 installation, ordering, and synchronization effects. Basis composes those

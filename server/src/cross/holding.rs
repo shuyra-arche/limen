@@ -2,8 +2,14 @@
 
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 
-use super::{CageSource, Error, cage::CapturedCageSource};
-use crate::basis::{cage::LocalHandle, pend::HoldingAccess};
+use crate::basis::{
+    cage::LocalHandle,
+    execution::{CageSource, CapturedCageSource, Error},
+    pend::{HOLDING_TURNS, HoldingAccess},
+};
+
+// A bound source can add the original Unit and Cage Turns.
+pub(super) const CAGE_HOLDING_TURNS: usize = HOLDING_TURNS + 2;
 
 /// A trusted source for an operation that uses a Pend. Domain admission
 /// still validates the resulting permit under the same Turn.

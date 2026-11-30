@@ -9,7 +9,7 @@ use limen_server::{
             self,
             initial::{Initial, InitialSpend, Revoker},
         },
-        table::{TableBranch, TableId, TableStore},
+        nest::table::{TableBranch, TableId, TableStore},
     },
     entry::boot::{Boot, Retirement},
     metal::{

@@ -14,7 +14,7 @@ use core::{
 use limen_server::{
     basis::{
         execution::{Current, DeadlineProgress, Error, Execution, KernelBinding, RuntimeEntry},
-        room::{AdmissionId, Occupancy, Participants},
+        room::{AdmissionId, Admissions, Occupancy, Participants},
         sign::Sign,
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
@@ -43,12 +43,13 @@ const LATE_END: u64 = 2;
 
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
+static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
 static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
 static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 static mut HPET: MaybeUninit<Hpet> = MaybeUninit::uninit();
-static mut SIGN: MaybeUninit<Sign<'static, 2>> = MaybeUninit::uninit();
+static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
 
 static TRAP: RuntimeTrap = RuntimeTrap::new(VECTOR, RECEPTION.entry());
 static RECEPTION: Binding<Receiver> = Binding::new(
@@ -126,6 +127,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         boot.terminal(),
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
     )
@@ -141,7 +143,7 @@ fn hpet() -> &'static Hpet {
     unsafe { (&*(&raw const HPET)).assume_init_ref() }
 }
 
-fn sign() -> &'static Sign<'static, 2> {
+fn sign() -> &'static Sign<'static, 2, Occupancy> {
     unsafe { (&*(&raw const SIGN)).assume_init_ref() }
 }
 

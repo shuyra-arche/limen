@@ -4,14 +4,13 @@ use core::num::NonZeroU64;
 
 mod stack;
 use crate::metal::processor::treaty::Continuation;
-pub(super) use stack::STACK_CAPACITY;
 pub use stack::Stacks;
 use stack::{StackLease, StackPool};
 
 use crate::metal::identity::treaty::Slot;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Scope(usize);
+pub(super) struct Scope(usize);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UnitId {
@@ -21,6 +20,10 @@ pub struct UnitId {
 }
 
 impl UnitId {
+    pub(super) fn scope(self) -> Scope {
+        self.scope
+    }
+
     pub(super) fn slot(self) -> usize {
         self.slot.index()
     }
@@ -110,6 +113,10 @@ impl<Binding: 'static> Units<Binding> {
             retired: 0,
             stacks: StackPool::new(stacks),
         }
+    }
+
+    pub(super) fn scope(&self) -> Scope {
+        self.scope
     }
 
     pub(super) fn fresh(&self) -> bool {

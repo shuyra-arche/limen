@@ -7,20 +7,20 @@ use core::{
     ptr::{self, NonNull},
     sync::atomic::{AtomicUsize, Ordering},
 };
-use limen_server::basis::execution::{
-    CageSource, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
+use limen_server::cross::delivery::{
+    Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
 };
 use limen_server::{
     basis::{
         cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
-        execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
+        execution::{CageSource, Current, Error, Execution, KernelBinding, RuntimeEntry},
         nest::{
             self, LocalNest, MappingStorage, Nest, NestId, NestIssuer, NestReserve, Phase,
             Progress, SpanPhase, SpanStorage,
         },
         pend::{self, BranchId, DirectSlot},
-        room::{Occupancy, Participants},
-        table::TableError,
+        room::{Admissions, Occupancy, Participants},
+        nest::table::TableError,
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
     entry::boot::{Boot, Condition, Retirement},
@@ -55,6 +55,7 @@ static ALIAS: AtomicUsize = AtomicUsize::new(0);
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY }; 4];
+static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
 static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
@@ -239,7 +240,7 @@ fn check_open_receipt_retirement(execution: &'static Execution, issuer: &NestIss
         assert_eq!(cage.counts(), Ok((0, 0)));
         assert_eq!(
             before_end.transfer(Fast),
-            Err(Error::Cage(cage::Error::StaleBinding))
+            Err(DeliveryError::Cage(cage::Error::StaleBinding))
         );
         if round == 0 {
             // A normal reservation can advance one obligation without a
@@ -257,7 +258,7 @@ fn check_open_receipt_retirement(execution: &'static Execution, issuer: &NestIss
         assert_eq!(owner.forget(delivered), Err(cage::Error::StaleReceive));
         assert_eq!(
             before_reuse.transfer(Fast),
-            Err(Error::Cage(cage::Error::StaleReceive))
+            Err(DeliveryError::Cage(cage::Error::StaleReceive))
         );
         source.release(installed, Fast).unwrap();
     }
@@ -270,7 +271,7 @@ fn check_open_receipt_retirement(execution: &'static Execution, issuer: &NestIss
     let sweep = revoker.revoke().unwrap();
     assert_eq!(
         prepared.share(Fast),
-        Err(Error::Nest(nest::Error::Pend(pend::Error::Revoked)))
+        Err(DeliveryError::Nest(nest::Error::Pend(pend::Error::Revoked)))
     );
     assert_eq!(owner.result(receiving), Ok(None));
     assert_eq!(owner.cancel(receiving), Ok(Cancel::Cancelled));
@@ -603,6 +604,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
         boot.terminal(),
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
     )
@@ -630,7 +632,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     );
     assert_eq!(
         share_reserve_to_cage(&issuer, holding, &space, pending, Fast),
-        Err(Error::Cage(cage::Error::Shutting))
+        Err(DeliveryError::Cage(cage::Error::Shutting))
     );
     holding.release().unwrap();
     assert_eq!(space.receipts().result(pending), Ok(None));

@@ -4,19 +4,12 @@ use core::{marker::PhantomData, num::NonZeroUsize, ops::Range};
 
 mod cage;
 mod fund;
-mod holding;
-mod maintenance;
-mod reserve;
 mod segment;
 pub use cage::CageSource;
+pub(crate) use cage::CapturedCageSource;
 pub use fund::{
     ChargeSettlement, Fund, FundConfig, FundError, FundEstablishFailure, PeriodKey, PeriodRecord,
     PeriodSettlement,
-};
-pub use holding::HoldingSource;
-pub use maintenance::share_maintenance_to_cage;
-pub use reserve::{
-    ReserveDelivery, derive_reserve_to_cage, share_reserve_to_cage, transfer_reserve_to_cage,
 };
 
 use crate::{
@@ -26,11 +19,11 @@ use crate::{
         nest::{self, Binding as NestBinding, LocalNest, NestId, NestRef},
         pend,
         room::{
-            self, AdmissionId, IdleObservation, LeaveDestination, Occupancy, Participants,
-            Processors, Queue, Room,
+            self, AdmissionId, Admissions, IdleObservation, LeaveDestination, Occupancy,
+            Participants, Processors, Queue, Room,
         },
         sign::{Deadlines, Sign},
-        unit::{self, End, Lifecycle, STACK_CAPACITY, Stacks, UnitId, UnitRecord, Units},
+        unit::{self, End, Lifecycle, Stacks, UnitId, UnitRecord, Units},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -42,9 +35,6 @@ use crate::{
         sync::treaty::{TurnAcquireError, TurnLock, TurnMode, TurnWorkspace, turn_capacity},
     },
 };
-
-// The current Unit registry and Cage may be distinct from the holding position.
-const CAGE_HOLDING_TURNS: usize = pend::HOLDING_TURNS + 2;
 
 type Entry = fn(&mut Current) -> u64;
 
@@ -161,11 +151,12 @@ pub enum EstablishError {
 }
 
 /// The original handoff and independent supplies, returned before ownership.
-pub struct EstablishFailure<const PARTICIPANTS: usize> {
+pub struct EstablishFailure<const ADMISSIONS: usize, const PARTICIPANTS: usize> {
     pub major: Major,
     pub terminal: Terminal,
     pub stacks: &'static mut Stacks,
     pub records: &'static mut [UnitRecord<KernelBinding>],
+    pub admissions: &'static mut Admissions<ADMISSIONS>,
     pub participants: &'static mut Participants<PARTICIPANTS>,
     pub dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
     pub reason: EstablishError,
@@ -205,26 +196,27 @@ pub struct Execution {
     terminal: Terminal,
     nest: Option<NestBinding>,
     units: TurnLock<Units<KernelBinding>>,
-    room: TurnLock<Room<STACK_CAPACITY>>,
+    room: TurnLock<Room>,
     dispatchers: &'static [Dispatcher<Occupancy>],
 }
 
 impl Execution {
     /// Consume the original native major relation. Each Executor participates
     /// after its own Attach. The supplies remain independent and resident.
-    pub fn new<const PARTICIPANTS: usize>(
+    pub fn new<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
         major: Major,
         terminal: Terminal,
         stacks: &'static mut Stacks,
         records: &'static mut [UnitRecord<KernelBinding>],
+        admissions: &'static mut Admissions<ADMISSIONS>,
         participants: &'static mut Participants<PARTICIPANTS>,
         dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
-    ) -> Result<Self, EstablishFailure<PARTICIPANTS>> {
+    ) -> Result<Self, EstablishFailure<ADMISSIONS, PARTICIPANTS>> {
         let reason = if !major.is_current() {
             Some(EstablishError::WrongProcessor)
         } else if !treaty::cooperative_ready() {
             Some(EstablishError::Unsupported)
-        } else if !Units::accepts(records) || !participants.accepts() {
+        } else if !Units::accepts(records) || !admissions.accepts() || !participants.accepts() {
             Some(EstablishError::Storage)
         } else {
             None
@@ -235,16 +227,19 @@ impl Execution {
                 terminal,
                 stacks,
                 records,
+                admissions,
                 participants,
                 dispatchers,
                 reason,
             });
         }
+        let units = Units::new(stacks, records);
+        let room = Room::new(units.scope(), admissions, participants);
         Ok(Self {
             terminal,
             nest: None,
-            units: TurnLock::new(Units::new(stacks, records)),
-            room: TurnLock::new(participants.room()),
+            units: TurnLock::new(units),
+            room: TurnLock::new(room),
             dispatchers: dispatchers.records(),
         })
     }
@@ -271,7 +266,7 @@ impl Execution {
 
     fn with_unit_room<R>(
         &self,
-        operation: impl FnOnce(&mut Units<KernelBinding>, &mut Room<STACK_CAPACITY>) -> Result<R, Error>,
+        operation: impl FnOnce(&mut Units<KernelBinding>, &mut Room) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
@@ -543,7 +538,7 @@ impl Execution {
     /// ordinary exclusive access.
     pub unsafe fn service_deadlines<T: Reminder, const N: usize>(
         &self,
-        sign: &Sign<'_, N>,
+        sign: &Sign<'_, N, Occupancy>,
         timer: &mut T,
         budget: NonZeroUsize,
     ) -> Result<DeadlineProgress, DeadlineError<T::Failure>> {
@@ -559,7 +554,7 @@ impl Execution {
     }
 
     fn program_deadlines<T: Reminder + ?Sized, const N: usize>(
-        sign: &Sign<'_, N>,
+        sign: &Sign<'_, N, Occupancy>,
         timer: &mut T,
         next: Option<u64>,
         due: bool,
@@ -588,7 +583,7 @@ impl Execution {
 
     fn settle_deadlines<const N: usize>(
         &self,
-        sign: &Sign<'_, N>,
+        sign: &Sign<'_, N, Occupancy>,
         budget: usize,
     ) -> Result<(Option<u64>, bool), Error> {
         self.with_room_sign(sign, |room, deadlines| {
@@ -614,8 +609,8 @@ impl Execution {
 
     fn with_room_sign<const N: usize, R>(
         &self,
-        sign: &Sign<'_, N>,
-        operation: impl FnOnce(&mut Room<STACK_CAPACITY>, &mut Deadlines<N>) -> Result<R, Error>,
+        sign: &Sign<'_, N, Occupancy>,
+        operation: impl FnOnce(&mut Room, &mut Deadlines<Occupancy, N>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
@@ -632,7 +627,7 @@ impl Execution {
     fn wait_until<const N: usize>(
         &self,
         unit: UnitId,
-        sign: &Sign<'_, N>,
+        sign: &Sign<'_, N, Occupancy>,
         deadline: Deadline<'_>,
     ) -> Result<(), Error> {
         let (processor, local) = self.local()?;
@@ -1061,7 +1056,7 @@ impl Current {
     /// scope currently rejects funded Wait before taking any Turn.
     pub unsafe fn wait_until<const N: usize>(
         &mut self,
-        sign: &Sign<'_, N>,
+        sign: &Sign<'_, N, Occupancy>,
         deadline: Deadline<'_>,
     ) -> Result<(), Error> {
         if let Some(fund) = self.fund {

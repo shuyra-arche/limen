@@ -9,7 +9,7 @@ use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 use crate::{
     basis::{
-        cell::{self, Cell, CellAccess, CellId, CellPermit, CellSlot, CellTurn},
+        cell::{self, Cell, CellAccess, CellId, CellPermit, CellSlot, CellTurn, TableOwner},
         pend::{self, LeafAuthorization, initial::Handle},
     },
     metal::{
@@ -43,6 +43,15 @@ pub use retirement::TableProgress;
 pub struct TableId {
     store: usize,
     generation: Generation,
+}
+
+impl TableId {
+    fn cell_owner(self) -> TableOwner {
+        TableOwner {
+            scope: self.store,
+            generation: self.generation,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -261,7 +270,7 @@ impl TableStore {
                 store: ptr::from_ref(self).addr(),
                 generation,
             };
-            let (cell, permit) = cell.publish(held, id, &mut original)?;
+            let (cell, permit) = cell.publish(held, id.cell_owner(), &mut original)?;
             let state = held.access(&self.state).expect("original TableStore");
             state.generation = Some(generation);
             state.node = Node::Constructing(Construction {
@@ -481,7 +490,7 @@ impl TableStore {
                 #[cfg(limen_cooperative)]
                 Node::Returning { .. } => return Err(TableError::State),
             };
-            *receiver = Some(cell.retire_private(held, id, access)?);
+            *receiver = Some(cell.retire_private(held, id.cell_owner(), access)?);
             *node = Node::Vacant;
             Ok(())
         })

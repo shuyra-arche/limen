@@ -47,7 +47,7 @@ const RETURNED: u64 = 33;
 static mut TIMER: MaybeUninit<StopSource<Timer<'static>>> = MaybeUninit::uninit();
 static mut FUND: MaybeUninit<Fund<'static>> = MaybeUninit::uninit();
 static mut PERIODS: [PeriodRecord; 2] = [const { PeriodRecord::EMPTY }; 2];
-static mut SIGN: MaybeUninit<Sign<'static, 2>> = MaybeUninit::uninit();
+static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
 static WAIT_AT: AtomicU64 = AtomicU64::new(0);
 static WAIT_SPANS: AtomicUsize = AtomicUsize::new(0);
 static SHARED_SPANS: AtomicUsize = AtomicUsize::new(0);
@@ -139,7 +139,7 @@ fn dispatch(
     };
     // The original timer line and counter are resident. The test admits only
     // the bounded native code span on this isolated Hart under this profile.
-    let sign: &'static Sign<'static, 2> =
+    let sign: &'static Sign<'static, 2, Occupancy> =
         unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(clock)) };
     let records = unsafe { &mut *(&raw mut PERIODS) };
     let timer = unsafe { (&mut *(&raw mut TIMER)).write(StopSource::new(timer)) };
@@ -280,7 +280,7 @@ fn dispatch(
 fn extension_budget(
     execution: &'static Execution,
     owner: &'static Fund<'static>,
-    sign: &'static Sign<'static, 2>,
+    sign: &'static Sign<'static, 2, Occupancy>,
     period: PeriodKey,
 ) {
     let supply = unsafe { (&*(&raw const EXTENSION_SUPPLY)).assume_init_ref() };
@@ -348,7 +348,7 @@ unsafe extern "C" fn extension_work(_window: *mut (), _pause: Pause, _argument: 
 fn cross_period(
     execution: &'static Execution,
     owner: &'static Fund<'static>,
-    sign: &'static Sign<'static, 2>,
+    sign: &'static Sign<'static, 2, Occupancy>,
     span: core::ops::Range<usize>,
     first: PeriodKey,
     shuts: u64,
@@ -428,7 +428,7 @@ fn cross_period(
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
 }
 
-fn service(execution: &Execution, owner: &Fund<'_>, sign: &Sign<'_, 2>) -> DeadlineProgress {
+fn service(execution: &Execution, owner: &Fund<'_>, sign: &Sign<'_, 2, Occupancy>) -> DeadlineProgress {
     let clock = setup::counter().clock();
     let limit = clock.sample().unwrap().count() + clock.frequency().get();
     loop {
@@ -449,13 +449,13 @@ fn service(execution: &Execution, owner: &Fund<'_>, sign: &Sign<'_, 2>) -> Deadl
 fn shared_deadline(
     execution: &'static Execution,
     owner: &'static Fund<'static>,
-    sign: &'static Sign<'static, 2>,
+    sign: &'static Sign<'static, 2, Occupancy>,
     span: core::ops::Range<usize>,
     previous: ChargeSettlement,
 ) {
     let clock = setup::counter().clock();
     let hertz = clock.frequency().get();
-    let wrong = Sign::<1>::new(clock);
+    let wrong = Sign::<1, _>::new(clock);
     assert_eq!(
         execution.service_funded_deadlines(owner, &wrong, NonZeroUsize::MIN),
         Err(FundError::Execution(Error::Timing)),

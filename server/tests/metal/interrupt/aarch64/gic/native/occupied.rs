@@ -9,7 +9,7 @@ use core::{
 use limen_server::{
     basis::{
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
-        room::{AdmissionId, Occupancy, Participants},
+        room::{AdmissionId, Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
     entry::boot::Boot,
@@ -23,7 +23,8 @@ const RETURN: u64 = 0x4b17;
 const WOKEN_RETURN: u64 = 0x5a91;
 
 static mut STACKS: Stacks = Stacks::new();
-static mut RECORDS: [UnitRecord<KernelBinding>; 1] = [const { UnitRecord::EMPTY }];
+static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
+static mut ADMISSIONS: Admissions<1> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
 static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
@@ -46,6 +47,7 @@ pub(super) fn admit(boot: &mut Boot<'_>) {
         boot.terminal(),
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
     )
@@ -97,6 +99,13 @@ fn dispatch(_: &'static ()) -> ! {
     execution.attach().expect("actual minor Room participation");
     let unit = unsafe { execution.create(receive) }.unwrap();
     let admission = execution.submit(unit).unwrap();
+    // Room's single admission is exhausted while a second Unit and stack
+    // are still available. A failed Submit leaves that Unit dormant.
+    let dormant = unsafe { execution.create(|_| panic!("unadmitted Unit ran")) }.unwrap();
+    assert_eq!(execution.submit(dormant), Err(Error::Capacity));
+    execution.stop_dormant(dormant).unwrap();
+    execution.finish_end(dormant).unwrap();
+    assert_eq!(execution.reap(dormant), Ok(End::Cancelled));
     let leaving = execution.enter().unwrap().expect("occupied Kernel Unit");
     assert_eq!(leaving.unit(), unit);
     assert_eq!(leaving.admission(), admission);

@@ -1,54 +1,24 @@
-//! Joint ordinary Mapping admission and exact accepted-use settlement.
+//! Ordinary access preparation, acceptance and settlement.
 
 use core::ptr;
 
-use limen_treaty::model::{ByteLength, ByteRange, InternalRange, PhysicalAddress, PhysicalRange};
-
-use crate::{
-    basis::{
-        nest::MappingId,
-        table::{LocalTranslation, TranslationPhase},
-    },
-    metal::memory::mmu::treaty::LeafAccess,
-};
+use limen_treaty::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange};
 
 use super::{
-    AccessId, AccessOwner, AccessPreparation, Admission, CellAccess, CellConstruction, CellSlot,
-    Error, Rights, Role, TurnAccess, TurnPlan,
+    AccessConsumer, AccessId, AccessPreparation, AccessState, Admission, CellAccess,
+    CellConstruction, CellSlot, Error, Rights, Role, TurnAccess, TurnPlan,
 };
 
-fn leaf(rights: Rights) -> Result<LeafAccess, Error> {
-    match rights {
-        Rights::READ => Ok(LeafAccess::ReadOnly),
-        Rights::READ_WRITE => Ok(LeafAccess::ReadWrite),
-        _ => Err(Error::Access),
-    }
-}
-
-fn rights(access: LeafAccess) -> Rights {
-    match access {
-        LeafAccess::ReadOnly => Rights::READ,
-        LeafAccess::ReadWrite => Rights::READ_WRITE,
-        LeafAccess::ReadExecute => Rights::READ.union(Rights::EXECUTE),
-    }
-}
-
 fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
-    if !range.length().get().is_multiple_of(4096) {
-        return Err(Error::Access);
-    }
     let start = base
         .advance(ByteLength::new(range.start().get()))
         .ok_or(Error::Scope)?;
-    if !start.get().is_multiple_of(4096) {
-        return Err(Error::Scope);
-    }
     start.range(range.length()).ok_or(Error::Scope)
 }
 
 /// Discovery snapshot of a real preparation. None of these copied values
 /// authorizes acceptance after dropping protection.
-pub(in crate::basis) struct MappingInput {
+pub(in crate::basis) struct PreparedAccess {
     receiver: &'static AccessPreparation,
     source: &'static CellConstruction,
     slot: &'static CellSlot,
@@ -59,8 +29,8 @@ pub(in crate::basis) struct MappingInput {
 }
 
 impl AccessPreparation {
-    pub(in crate::basis) fn mapping(&'static self, id: AccessId) -> Result<MappingInput, Error> {
-        let (slot, source) = self.0.acquire(|state| {
+    pub(in crate::basis) fn discover(&'static self, id: AccessId) -> Result<PreparedAccess, Error> {
+        let (slot, original_source) = self.0.acquire(|state| {
             state
                 .as_ref()
                 .filter(|original| original.access.id == id)
@@ -73,17 +43,15 @@ impl AccessPreparation {
                 return Err(Error::Scope);
             }
             let record = state.accesses.ordinary()?.original(id)?;
-            if record.owner != self.owner()
-                || record.authority != Some(ptr::from_ref(source).addr())
-                || record.phase != super::AccessPhase::Prepared
+            if !matches!(record.state, AccessState::Prepared { receiver, source }
+                if ptr::eq(receiver, self) && ptr::eq(source, original_source))
             {
                 return Err(Error::Scope);
             }
             let physical = physical(cell.allocation.physical().start(), record.range)?;
-            leaf(record.rights)?;
-            Ok(MappingInput {
+            Ok(PreparedAccess {
                 receiver: self,
-                source,
+                source: original_source,
                 slot,
                 id,
                 range: record.range,
@@ -94,13 +62,9 @@ impl AccessPreparation {
     }
 }
 
-impl MappingInput {
+impl PreparedAccess {
     pub(in crate::basis) fn physical(&self) -> PhysicalRange {
         self.physical
-    }
-
-    pub(in crate::basis) fn leaf(&self) -> LeafAccess {
-        leaf(self.rights).expect("discovered leaf rights")
     }
 
     pub(in crate::basis) fn rights(&self) -> Rights {
@@ -118,33 +82,13 @@ impl MappingInput {
             .expect("original access receiver");
     }
 
-    /// Final checks precede the single write to AccessRecord and transfer of
-    /// the original linear token. The caller has preflighted its actual
-    /// Mapping identity, address occupancy and Translation preparation.
-    pub(in crate::basis) fn accept(
-        &self,
-        held: &mut TurnAccess<'_>,
-        owner: MappingId,
-        range: InternalRange,
-        translation: &LocalTranslation,
-    ) -> Result<AcceptedAccess, Error> {
-        if translation.phase() != TranslationPhase::Prepared
-            || translation.physical() != self.physical
-            || translation.range() != range
-            || translation.access() != self.leaf()
-        {
-            return Err(Error::Scope);
-        }
-        self.accept_replacement(held, owner)
-    }
-
     /// Accept the exact discovered preparation under the complete plan.
     /// The caller must first check the target descriptor plan, exact
     /// original Mapping and extent under this same protection.
-    pub(in crate::basis) fn accept_replacement(
+    pub(in crate::basis) fn accept(
         &self,
         held: &mut TurnAccess<'_>,
-        owner: MappingId,
+        owner: AccessConsumer,
     ) -> Result<AcceptedAccess, Error> {
         let cell_id = self.id.0.scope();
         let source = held.access(&self.source.0).expect("original Cell holding");
@@ -181,16 +125,14 @@ impl MappingInput {
             return Err(Error::Scope);
         }
         let record = state.accesses.ordinary()?.original(self.id)?;
-        if record.authority != Some(ptr::from_ref(self.source).addr()) {
-            return Err(Error::Scope);
-        }
-        record.accept(
+        record.accept_ordinary(
             &original.access,
+            self.receiver,
+            self.source,
             self.range,
             self.rights,
-            self.receiver.owner(),
+            owner,
         )?;
-        record.owner = AccessOwner::Mapping(owner);
         let original = receiver.take().expect("validated prepared access");
         Ok(AcceptedAccess {
             slot: self.slot,
@@ -218,7 +160,7 @@ impl AcceptedAccess {
     fn original_locked<'a>(
         &self,
         held: &'a mut super::CellTurn<'_>,
-        owner: MappingId,
+        owner: AccessConsumer,
         extent: PhysicalRange,
     ) -> Result<&'a mut super::AccessRecord, Error> {
         if !ptr::eq(held.slot, self.slot) {
@@ -232,8 +174,8 @@ impl AcceptedAccess {
         }
         let base = cell.allocation.physical().start();
         let record = state.accesses.ordinary()?.original(id)?;
-        record.accepted(&self.access)?;
-        if record.owner != AccessOwner::Mapping(owner) || physical(base, record.range)? != extent {
+        record.check_consumer(&self.access, owner)?;
+        if physical(base, record.range)? != extent {
             return Err(Error::Scope);
         }
         Ok(record)
@@ -241,17 +183,17 @@ impl AcceptedAccess {
 
     /// Validate the original accepted use and, for widening, match the
     /// new preparation to precisely the same Cell instance and byte range.
-    /// The target holding is revalidated by accept_replacement.
+    /// The target holding is revalidated by accept.
     pub(in crate::basis) fn check_protection(
         &self,
         held: &mut super::CellTurn<'_>,
-        owner: MappingId,
-        translation: &LocalTranslation,
+        owner: AccessConsumer,
+        extent: PhysicalRange,
         old: Rights,
-        replacement: Option<&MappingInput>,
+        replacement: Option<&PreparedAccess>,
     ) -> Result<(), Error> {
-        let record = self.original_locked(held, owner, translation.physical())?;
-        if record.rights != old || rights(translation.access()) != old {
+        let record = self.original_locked(held, owner, extent)?;
+        if record.rights != old {
             return Err(Error::Access);
         }
         if let Some(input) = replacement
@@ -259,27 +201,21 @@ impl AcceptedAccess {
                 || self.id().0.scope() != input.id.0.scope()
                 || self.id() == input.id
                 || record.range != input.range
-                || input.physical != translation.physical())
+                || input.physical != extent)
         {
             return Err(Error::Scope);
         }
         Ok(())
     }
 
-    /// Target read-only effects and the end of the old revision have both
-    /// completed. Narrow the same AccessRecord in the Nest commit.
-    pub(in crate::basis) fn finish_protection(
+    /// Narrow the original accepted access once the consumer has retired writes.
+    pub(in crate::basis) fn narrow(
         &self,
         held: &mut super::CellTurn<'_>,
-        owner: MappingId,
-        translation: &LocalTranslation,
+        owner: AccessConsumer,
+        extent: PhysicalRange,
     ) -> Result<(), Error> {
-        if translation.phase() != TranslationPhase::Active
-            || translation.access() != LeafAccess::ReadOnly
-        {
-            return Err(Error::Access);
-        }
-        let record = self.original_locked(held, owner, translation.physical())?;
+        let record = self.original_locked(held, owner, extent)?;
         if record.rights != Rights::READ_WRITE {
             return Err(Error::Access);
         }
@@ -290,7 +226,7 @@ impl AcceptedAccess {
     fn check_pair(
         &self,
         held: &mut super::CellTurn<'_>,
-        owner: MappingId,
+        owner: AccessConsumer,
         replacement: &Self,
         extent: PhysicalRange,
     ) -> Result<(), Error> {
@@ -323,51 +259,34 @@ impl AcceptedAccess {
         store.remove(key);
     }
 
-    /// The original old read permission has ended before any target Make;
-    /// the target read/write revision is now entirely installed. End only
-    /// the replaced access, keeping the new accepted record for Active.
-    pub(in crate::basis) fn replace_locked(
+    /// Settle the old access after the consumer installs its replacement.
+    pub(in crate::basis) fn settle_replaced(
         &self,
         held: &mut super::CellTurn<'_>,
-        owner: MappingId,
+        owner: AccessConsumer,
         replacement: &Self,
-        translation: &LocalTranslation,
+        extent: PhysicalRange,
     ) -> Result<(), Error> {
-        if translation.phase() != TranslationPhase::Active
-            || translation.access() != LeafAccess::ReadWrite
-        {
-            return Err(Error::Access);
-        }
-        self.check_pair(held, owner, replacement, translation.physical())?;
+        self.check_pair(held, owner, replacement, extent)?;
         self.settle(held);
         Ok(())
     }
 
-    /// Complete only the accepted uses of this exact Mapping. Removed
-    /// covers all possible old/target effects, including a partial Make.
-    /// Check both original access records before removing either.
+    /// Validate every original access before settling any of them.
     pub(in crate::basis) fn finish_locked(
         &self,
         held: &mut super::CellTurn<'_>,
-        owner: MappingId,
-        translation: &LocalTranslation,
+        owner: AccessConsumer,
+        extent: PhysicalRange,
+        rights: Rights,
         replacement: Option<&Self>,
     ) -> Result<(), Error> {
-        if translation.phase() != TranslationPhase::Removed {
-            return Err(Error::Access);
-        }
         if let Some(replacement) = replacement {
-            self.check_pair(held, owner, replacement, translation.physical())?;
-            if !matches!(
-                translation.access(),
-                LeafAccess::ReadOnly | LeafAccess::ReadWrite
-            ) {
-                return Err(Error::Access);
-            }
+            self.check_pair(held, owner, replacement, extent)?;
             replacement.settle(held);
         } else {
-            let record = self.original_locked(held, owner, translation.physical())?;
-            if !record.rights.covers(rights(translation.access())) {
+            let record = self.original_locked(held, owner, extent)?;
+            if !record.rights.covers(rights) {
                 return Err(Error::Scope);
             }
         }

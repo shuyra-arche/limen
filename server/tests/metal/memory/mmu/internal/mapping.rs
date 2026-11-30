@@ -2,9 +2,9 @@
 
 use core::mem::MaybeUninit;
 
-use limen_server::basis::execution::{
-    CageSource, ReserveDelivery, share_maintenance_to_cage, share_reserve_to_cage,
-    transfer_reserve_to_cage,
+use limen_server::cross::{
+    delivery::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage},
+    maintenance::{Error as MaintenanceError, begin_flat_maintenance, prepare_flat_maintenance, share_maintenance_to_cage},
 };
 use limen_server::{
     basis::{
@@ -16,7 +16,7 @@ use limen_server::{
             MaintenanceReceipt, MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId,
             MaintenanceRequestState, MaintenanceResult, MaintenanceSlice, Rights,
         },
-        execution::Error as ExecutionError,
+        execution::{CageSource, Error as ExecutionError},
         flat::{
             self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot,
             HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
@@ -30,7 +30,7 @@ use limen_server::{
             self, DirectSlot, HoldingAccess,
             initial::{Initial as InitialPend, InitialSpend},
         },
-        table::{TableError, TableId, TableProgress, TableStore},
+        nest::table::{TableError, TableId, TableProgress, TableStore},
     },
     metal::{
         memory::{
@@ -1236,14 +1236,14 @@ unsafe fn check_cell_closure(
     let mut visited = [None; 2];
     for entry in &mut visited {
         let discovery = cursor.advance(Fast).unwrap();
-        let AccessDiscovery::Mapping {
-            mapping: found,
+        let AccessDiscovery::Accepted {
+            consumer: found,
             access,
         } = discovery
         else {
             panic!("original accepted CellAccess");
         };
-        assert_eq!(found, mapping);
+        assert_eq!(found, mapping.consumer());
         let other = if access == read {
             write
         } else {
@@ -1369,8 +1369,8 @@ unsafe fn check_maintenance(
     let nest_handle =
         transfer_reserve_to_cage(nest_issuer, nest_holding, &space, nest_receive, Fast).unwrap();
     assert_eq!(
-        CageSource::from_owner(&space).prepare_flat_maintenance(
-            nest_handle,
+        prepare_flat_maintenance(
+            (CageSource::from_owner(&space), nest_handle),
             flat,
             held,
             MaintenanceMode::ReadWrite,
@@ -1378,7 +1378,7 @@ unsafe fn check_maintenance(
             &DATA_MAINTENANCE,
             Fast,
         ),
-        Err(ExecutionError::Cage(cage::Error::TypeMismatch)),
+        Err(MaintenanceError::Source(ExecutionError::Cage(cage::Error::TypeMismatch))),
     );
     let next_receive = space.reserve().unwrap();
     assert_eq!(
@@ -1389,7 +1389,7 @@ unsafe fn check_maintenance(
             next_receive,
             Fast
         ),
-        Err(ExecutionError::Cage(cage::Error::TypeMismatch))
+        Err(DeliveryError::Source(ExecutionError::Cage(cage::Error::TypeMismatch)))
     );
     assert_eq!(space.receipts().result(next_receive), Ok(None));
     let empty = space.reserve().unwrap();
@@ -1410,7 +1410,7 @@ unsafe fn check_maintenance(
     .unwrap();
     assert_eq!(
         stale.transfer(Fast),
-        Err(ExecutionError::Cage(cage::Error::StaleHandle)),
+        Err(DeliveryError::Source(ExecutionError::Cage(cage::Error::StaleHandle))),
     );
     assert_eq!(space.receipts().result(empty), Ok(None));
     assert_eq!(space.receipts().result(nest_receive), Ok(Some(nest_handle)));
@@ -1425,7 +1425,7 @@ unsafe fn check_maintenance(
     CageSource::from_owner(&space).release(moved, Fast).unwrap();
     assert_eq!(
         releasing.transfer(Fast),
-        Err(ExecutionError::Cage(cage::Error::StaleHandle))
+        Err(DeliveryError::Source(ExecutionError::Cage(cage::Error::StaleHandle)))
     );
     assert_eq!(space.receipts().result(empty), Ok(None));
     space.receipts().cancel(empty).unwrap();
@@ -1437,8 +1437,8 @@ unsafe fn check_maintenance(
         .unwrap();
     let source = (CageSource::from_owner(&space), handle);
     assert_eq!(
-        source.0.prepare_flat_maintenance(
-            source.1,
+        prepare_flat_maintenance(
+            source,
             flat,
             held,
             MaintenanceMode::ReadWrite,
@@ -1446,12 +1446,10 @@ unsafe fn check_maintenance(
             &DATA_MAINTENANCE,
             Fast,
         ),
-        Err(ExecutionError::Flat(flat::Error::Cell(cell::Error::Scope))),
+        Err(MaintenanceError::Flat(flat::Error::Cell(cell::Error::Scope))),
     );
-    let ticket = source
-        .0
-        .prepare_flat_maintenance(
-            source.1,
+    let ticket = prepare_flat_maintenance(
+            source,
             flat,
             held,
             MaintenanceMode::ReadWrite,
@@ -1461,16 +1459,12 @@ unsafe fn check_maintenance(
         )
         .unwrap();
     assert_eq!(
-        source
-            .0
-            .begin_flat_maintenance(source.1, flat, held, ticket, Fast),
-        Err(ExecutionError::Flat(flat::Error::Cell(cell::Error::Access)))
+        begin_flat_maintenance(source, flat, held, ticket, Fast),
+        Err(MaintenanceError::Flat(flat::Error::Cell(cell::Error::Access)))
     );
     flat.accept_maintenance(held, ticket, successor, Fast)
         .unwrap();
-    let round = source
-        .0
-        .begin_flat_maintenance(source.1, flat, held, ticket, Fast)
+    let round = begin_flat_maintenance(source, flat, held, ticket, Fast)
         .unwrap();
     assert_eq!(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
@@ -1510,11 +1504,11 @@ unsafe fn check_maintenance(
     let mut handed = false;
     for work in [&mut cursor, &mut resumed] {
         match work.advance(Fast).unwrap() {
-            AccessDiscovery::Mapping {
-                mapping: found,
+            AccessDiscovery::Accepted {
+                consumer: found,
                 access,
             } => {
-                assert_eq!(found, mapping);
+                assert_eq!(found, mapping.consumer());
                 assert_eq!(access, original.access);
                 owner
                     .accept_closed_access(work, found, access, Fast)

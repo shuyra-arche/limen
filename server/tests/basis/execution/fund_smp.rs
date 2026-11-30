@@ -19,7 +19,7 @@ use limen_server::{
             ChargeSettlement, Current, DeadlineProgress, Error, Execution, Fund, FundConfig,
             FundError, KernelBinding, PeriodRecord, RuntimeEntry,
         },
-        room::{Occupancy, Participants},
+        room::{Admissions, Occupancy, Participants},
         sign::Sign,
         unit::{End, Stacks, UnitRecord},
     },
@@ -59,7 +59,7 @@ struct Local {
     processor: AtomicUsize,
     line: UnsafeCell<MaybeUninit<Reception>>,
     counter: UnsafeCell<MaybeUninit<Counter<'static>>>,
-    sign: UnsafeCell<MaybeUninit<Sign<'static, 1>>>,
+    sign: UnsafeCell<MaybeUninit<Sign<'static, 1, Occupancy>>>,
     timer: UnsafeCell<MaybeUninit<StopSource<Timer<'static>>>>,
     fund: UnsafeCell<MaybeUninit<Fund<'static>>>,
     periods: UnsafeCell<[PeriodRecord; 1]>,
@@ -106,7 +106,7 @@ impl Local {
         unsafe { (&*self.fund.get()).assume_init_ref() }
     }
 
-    fn sign(&'static self) -> &'static Sign<'static, 1> {
+    fn sign(&'static self) -> &'static Sign<'static, 1, Occupancy> {
         assert_eq!(self.ready.load(Acquire), 1);
         unsafe { (&*self.sign.get()).assume_init_ref() }
     }
@@ -136,6 +136,7 @@ static mut TREE: [u8; 64 * 1024] = [0; 64 * 1024];
 static mut DESCRIPTION: MaybeUninit<DeviceTree<'static>> = MaybeUninit::uninit();
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
+static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<2> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 2> = Dispatchers::new();
 static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
@@ -176,6 +177,7 @@ pub(crate) fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         boot.terminal(),
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
     )

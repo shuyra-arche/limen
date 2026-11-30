@@ -28,7 +28,7 @@ mod reception;
 #[path = "aarch64_timer.rs"]
 mod setup;
 
-static mut SIGN: MaybeUninit<Sign<'static, 2>> = MaybeUninit::uninit();
+static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
 
 const EARLY: Duration = Duration::from_millis(200);
 const LATE: Duration = Duration::from_secs(2);
@@ -185,7 +185,7 @@ fn comparison() -> u64 {
 
 fn service(
     execution: &Execution,
-    sign: &Sign<'_, 2>,
+    sign: &Sign<'_, 2, Occupancy>,
     timer: &mut LocalTimer<'_, '_, '_>,
 ) -> DeadlineProgress {
     unsafe { execution.service_deadlines(sign, timer, NonZeroUsize::MIN) }.unwrap()

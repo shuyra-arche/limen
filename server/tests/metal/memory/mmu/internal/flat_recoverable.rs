@@ -168,13 +168,13 @@ unsafe fn drain(
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
     assert_eq!(
         cursor.advance(Fast),
-        Ok(AccessDiscovery::Mapping {
-            mapping: view.mapping,
+        Ok(AccessDiscovery::Accepted {
+            consumer: view.mapping.consumer(),
             access: view.access
         })
     );
     owner
-        .accept_closed_access(&mut cursor, view.mapping, view.access, Fast)
+        .accept_closed_access(&mut cursor, view.mapping.consumer(), view.access, Fast)
         .unwrap();
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     unsafe { finish_unmap(owner, view) };

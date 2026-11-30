@@ -26,7 +26,7 @@ mod conversion;
 mod holding_request;
 mod maintenance;
 #[cfg(limen_cooperative)]
-pub(in crate::basis) use maintenance::PAIR_MAINTENANCE_TURNS;
+pub(crate) use maintenance::PAIR_MAINTENANCE_TURNS;
 mod recoverable;
 mod recovery_cells;
 mod recovery_maintenance;
