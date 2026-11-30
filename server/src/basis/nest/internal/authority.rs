@@ -15,9 +15,7 @@ use crate::{
     },
 };
 
-use super::{
-    Binding, Error, LocalNest, Nest, NestId, Phase, ProjectionId, SpanId, check_span_alignment,
-};
+use super::{Binding, Error, LocalNest, Nest, NestId, Phase, SpanId, check_span_alignment};
 
 /// RESERVE for one address window on one exact installed Internal Nest.
 /// This role grants address reservation only.
@@ -193,6 +191,16 @@ impl LocalNest<'_, '_> {
         revocation: &Sweep,
         mode: TurnMode,
     ) -> Result<RevocationProgress, Error> {
+        self.advance_revoke(revocation, mode)
+    }
+
+    /// Hand an original Span or Projection registration to its resident owner.
+    /// The logical and native retirement paths retain their own obligations.
+    pub fn advance_revoke(
+        &self,
+        revocation: &Sweep,
+        mode: TurnMode,
+    ) -> Result<RevocationProgress, Error> {
         let use_record = match revocation.discover(mode).map_err(Error::Pend)? {
             Discovery::Progress => return Ok(RevocationProgress::Pending),
             Discovery::Scanned => return Ok(RevocationProgress::Discovered),
@@ -217,8 +225,8 @@ impl LocalNest<'_, '_> {
                     return Err(Error::Scope);
                 }
                 state.spans.close(id)?;
-            } else if let Some(id) = ProjectionId::from_target(binding.id(), target) {
-                state.mappings.revoke(id, use_record)?;
+            } else if let Some(id) = state.projection_target(binding.id(), target) {
+                state.revoke_projection(id, use_record)?;
             } else {
                 return Err(Error::Scope);
             }

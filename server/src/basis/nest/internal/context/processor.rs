@@ -36,6 +36,7 @@ impl ProcessorState {
 }
 
 enum Gate {
+    DrainProjection(super::super::ProjectionId),
     Open,
     Retained,
     Closed,
@@ -126,6 +127,10 @@ impl Original {
                 // through the joint original Ended commit.
                 return Ok(Gate::Retained);
             }
+            if let Some(id) = record.projection {
+                state.remove_cpu_projection(id)?;
+                return Ok(Gate::DrainProjection(id));
+            }
             record.cpu = Some(ProcessorState::Withdrawing(self.processor));
             Ok(Gate::Closed)
         })?
@@ -142,6 +147,7 @@ struct Resident {
     control: Option<Control>,
     owner: Option<Original>,
     native: Option<Native>,
+    work: super::super::Work,
 }
 
 /// Prepaid processor-local storage. The scheduler retains this static slot,
@@ -155,6 +161,7 @@ impl CpuContextSlot {
             control: Some(control),
             owner: None,
             native: None,
+            work: super::super::Work::new(),
         }))
     }
 
@@ -199,6 +206,72 @@ impl CpuContextSlot {
         })?
     }
 
+    fn with_editor<R>(
+        &self,
+        context: ContextId,
+        apply: impl FnOnce(&mut super::super::mapping::Editor<'_, '_, '_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
+        let Resident {
+            owner,
+            native,
+            work,
+            ..
+        } = &mut *local;
+        let original = owner
+            .as_ref()
+            .filter(|original| original.id == context)
+            .ok_or(Error::Gone)?;
+        let Some(Native::Bound(root, Step::Installed)) = native else {
+            return Err(Error::State);
+        };
+        root.installed().ok_or(Error::Scope)?;
+        let binding = super::super::Binding {
+            nest: original.nest,
+            context,
+        };
+        apply(&mut super::super::mapping::Editor {
+            binding,
+            root,
+            work,
+        })
+    }
+
+    /// Join a primary owner's exact standalone address selection, an original
+    /// Context Project holding and a complete Cell access on this processor.
+    ///
+    /// # Safety
+    /// The caller controls the trusted fixed-local environment. All code,
+    /// stacks and handlers remain accessible; the target is ordinary coherent
+    /// RAM and no independent user may race this native edit.
+    pub unsafe fn project(
+        &self,
+        request: super::super::ProjectRequest,
+        receiver: &'static crate::basis::cell::AccessPreparation,
+        access: crate::basis::cell::AccessId,
+        mode: TurnMode,
+    ) -> Result<super::super::ProjectionId, Error> {
+        self.with_editor(request.context(), |editor| unsafe {
+            editor.project(request, receiver, access, mode)
+        })
+    }
+
+    /// Advance this processor's original leaf effect. On withdrawal the
+    /// caller has stopped all users of the prior revision on this CPU.
+    ///
+    /// # Safety
+    /// Maintain the same native continuity and stopped-user obligations as
+    /// the primary owner's advance_projection.
+    pub unsafe fn advance_projection(
+        &self,
+        id: super::super::ProjectionId,
+        mode: TurnMode,
+    ) -> Result<super::super::ProjectionProgress, Error> {
+        self.with_editor(id.context(), |editor| unsafe {
+            editor.advance_projection(id, mode)
+        })
+    }
+
     pub(crate) fn execution_binding(&self, id: ContextId) -> Result<super::super::Binding, Error> {
         let local = self.0.try_borrow().map_err(|_| Error::Busy)?;
         let original = local
@@ -233,6 +306,7 @@ impl CpuContextSlot {
             owner,
             control,
             native,
+            work,
         } = &mut *local;
         let original = owner
             .as_ref()
@@ -274,7 +348,23 @@ impl CpuContextSlot {
                 }
                 Step::Installed => {
                     let (_, current) = root.installed().ok_or(Error::Scope)?;
+                    let mut editor = super::super::mapping::Editor {
+                        binding: super::super::Binding {
+                            nest: original.nest,
+                            context: id,
+                        },
+                        root,
+                        work,
+                    };
+                    if editor.work.prepared.is_some() {
+                        editor.cancel_preparation(mode)?;
+                        return Ok(CpuProgress::Pending);
+                    }
                     match original.gate(Some(current))? {
+                        Gate::DrainProjection(projection) => {
+                            unsafe { editor.advance_projection(projection, mode) }?;
+                            return Ok(CpuProgress::Pending);
+                        }
                         Gate::Open => return Ok(CpuProgress::Installed),
                         Gate::Retained => return Ok(CpuProgress::Pending),
                         Gate::Closed => *step = Step::Restoring,

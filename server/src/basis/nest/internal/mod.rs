@@ -18,10 +18,10 @@ mod retirement;
 mod span;
 pub use authority::{NestIssuer, NestReserve, RevocationProgress};
 pub use mapping::{
-    MappingId, MappingObservation, MappingStorage, Placement, ProjectionId, ProjectionObservation,
-    ProjectionPhase, ProjectionProgress,
+    MappingId, MappingObservation, MappingStorage, Placement, ProjectRequest, ProjectionId,
+    ProjectionObservation, ProjectionPhase, ProjectionProgress, ProjectionStorage,
 };
-use mapping::{MappingIndex, Work};
+use mapping::{MappingIndex, Secondaries, Work};
 pub use retirement::{MappingRetired, MappingRetirement};
 use span::SpanIndex;
 pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
@@ -125,6 +125,7 @@ pub(crate) struct State {
     record: Option<Record>,
     contexts: Option<ContextIndex>,
     members: Option<context::members::Members>,
+    secondaries: Option<Secondaries>,
     spans: SpanIndex,
     mappings: MappingIndex,
 }
@@ -314,6 +315,7 @@ impl Nest {
                 record: None,
                 contexts,
                 members: None,
+                secondaries: None,
                 spans: SpanIndex::new(spans)?,
                 mappings: MappingIndex::new(mappings)?,
             }),
@@ -689,7 +691,13 @@ impl LocalNest<'_, '_> {
             .or(mapping)
         {
             self.begin_unmap(mapping)?;
-            unsafe { self.advance_projection(mapping.projection(), TurnMode::Slow) }?;
+            if self
+                .binding
+                .state()
+                .acquire(|state| state.mappings.has_primary(mapping))??
+            {
+                unsafe { self.advance_projection(mapping.projection(), TurnMode::Slow) }?;
+            }
             return Ok(Progress::Pending);
         }
         let pending_span = self.binding.state().acquire(|state| {

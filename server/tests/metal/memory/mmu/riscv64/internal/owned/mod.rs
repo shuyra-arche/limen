@@ -61,6 +61,7 @@ use memory::{extent, mapped, retirement};
 #[path = "../../../../../../entry/boot/material/pool.rs"]
 mod pool_material;
 
+mod projections;
 mod smp;
 
 #[path = "../../../internal/mapping.rs"]
@@ -625,6 +626,7 @@ fn check_processor_context(
     issuer: &'static NestIssuer,
 ) {
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static BIND: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static CLOSED: DirectSlot<nest::ContextPermit> = DirectSlot::new();
@@ -641,7 +643,7 @@ fn check_processor_context(
     let address = node.store.material(node.id).unwrap().1.start();
     let root = unsafe { RetainedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     let (id, admin, _) = owner
-        .create_bindable_context(root, &ADMIN, Fast)
+        .create_projectable_context(root, &ADMIN, Fast)
         .ok()
         .unwrap();
     let (bind, revoke) = owner
@@ -687,36 +689,57 @@ fn check_processor_context(
         .range(ByteLength::new(PAGE))
         .unwrap();
     check_private_image(owner, primary, &peer, id, address);
-    smp::check_unit_commit(issuer, window, id);
-    let unit = smp::start_ending_unit(smp::UnitGrants {
-        nest,
+    let (project, project_revoker) = owner
+        .derive_context(admin, &PROJECT, nest::ContextRights::Project, Fast)
+        .unwrap();
+    projections::check(
+        owner,
+        primary,
+        &peer,
         id,
-        other: owner.context(),
-        bind,
+        project,
         inspect,
-        revoked: descendant,
-    });
-    revoke.revoke().unwrap();
-    assert_eq!(owner.context_member_at(id, 0), Ok(Some(unit)));
-    assert_eq!(owner.member_at(0), Ok(None));
-    assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 1);
-    let charged = primary.allowance.balance().unwrap();
-    nest.shut_context_authorized(admin, Fast).unwrap();
-    assert_eq!(
-        owner.advance_context_retirement(id, Fast),
-        Ok(Progress::Pending)
+        admin,
+        project_revoker,
+        |owner, additional| {
+            smp::check_unit_commit(issuer, window, id);
+            let unit = smp::start_ending_unit(smp::UnitGrants {
+                nest,
+                id,
+                other: owner.context(),
+                bind,
+                inspect,
+                revoked: descendant,
+            });
+            revoke.revoke().unwrap();
+            assert_eq!(owner.context_member_at(id, 0), Ok(Some(unit)));
+            assert_eq!(owner.member_at(0), Ok(None));
+            assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 1);
+            let charged = primary.allowance.balance().unwrap();
+            nest.shut_context_authorized(admin, Fast).unwrap();
+            assert_eq!(
+                owner.advance_context_retirement(id, Fast),
+                Ok(Progress::Pending)
+            );
+            assert_eq!(node.store.locate(node.allocation), Ok(Some(node.id)));
+            assert_eq!(primary.allowance.balance(), Ok(charged));
+            assert_eq!(
+                nest.observe_context(id).unwrap().phase,
+                nest::Phase::Shutting
+            );
+            assert_eq!(nest.context_projection(id), Ok(Some(additional)));
+            assert_eq!(
+                owner.observe_projection(additional).unwrap().phase,
+                nest::ProjectionPhase::Active
+            );
+            smp::finish_ending_unit();
+            assert_eq!(owner.context_member_at(id, 0), Ok(None));
+            assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 0);
+            smp::withdraw_context(id);
+            assert_eq!(nest.context_cpu_use(id), Ok(None));
+        },
     );
-    assert_eq!(node.store.locate(node.allocation), Ok(Some(node.id)));
-    assert_eq!(primary.allowance.balance(), Ok(charged));
-    assert_eq!(
-        nest.observe_context(id).unwrap().phase,
-        nest::Phase::Shutting
-    );
-    smp::finish_ending_unit();
-    assert_eq!(owner.context_member_at(id, 0), Ok(None));
-    assert_eq!(nest.observe(owner.id()).unwrap().recoverable_refs, 0);
-    smp::withdraw_context(id);
-    assert_eq!(nest.context_cpu_use(id), Ok(None));
+    project.release().unwrap();
     for _ in 0..(CAPACITY * 8 + 4) {
         if owner.advance_context_retirement(id, Fast).unwrap() == Progress::Retired {
             break;
@@ -914,6 +937,9 @@ pub fn check(boot: &mut Boot<'_>) {
             .unwrap(),
         )
     };
+    static mut PROJECTIONS: nest::ProjectionStorage<1> = nest::ProjectionStorage::new();
+    nest.track_projections(unsafe { &mut *(&raw mut PROJECTIONS) })
+        .unwrap();
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
         .unwrap();
     let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();

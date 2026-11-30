@@ -30,6 +30,21 @@ enum Identity {
 pub struct ContextId(Identity);
 
 impl ContextId {
+    pub(super) fn directory_position(self) -> Option<Key<()>> {
+        match self.0 {
+            Identity::Additional(key) => Some(Key::new((), key.slot(), key.generation())),
+            Identity::Local(_) => None,
+        }
+    }
+
+    pub(super) fn at(nest: NestId, position: Key<()>) -> Self {
+        Self(Identity::Additional(Key::new(
+            nest,
+            position.slot(),
+            position.generation(),
+        )))
+    }
+
     pub(super) fn local(nest: NestId) -> Self {
         Self(Identity::Local(nest))
     }
@@ -56,6 +71,7 @@ struct ContextRecord {
     view: ContextObservation,
     cpu: Option<ProcessorState>,
     units: usize,
+    projection: Option<super::ProjectionId>,
     transfer: Option<RetainedRoot<CellPage>>,
 }
 
@@ -165,6 +181,33 @@ impl super::State {
         Ok(Some(&mut self.additional(id)?.units))
     }
 
+    pub(super) fn context_projection(
+        &mut self,
+        id: ContextId,
+    ) -> Result<Option<super::ProjectionId>, Error> {
+        Ok(self.additional(id)?.projection)
+    }
+
+    pub(super) fn set_context_projection(&mut self, id: super::ProjectionId) {
+        assert!(
+            self.additional(id.context())
+                .expect("original Context")
+                .projection
+                .replace(id)
+                .is_none()
+        );
+    }
+
+    pub(super) fn clear_context_projection(&mut self, id: super::ProjectionId) {
+        assert_eq!(
+            self.additional(id.context())
+                .expect("original Context")
+                .projection
+                .take(),
+            Some(id)
+        );
+    }
+
     fn close_context(&mut self, id: ContextId) -> Result<(), Error> {
         let record = self.additional(id)?;
         if record.view.phase == Phase::Open {
@@ -175,6 +218,12 @@ impl super::State {
 }
 
 impl Nest {
+    /// Inspect the one independently funded additional Projection of this
+    /// fixed-local CPU Context, including any pending native retirement.
+    pub fn context_projection(&self, id: ContextId) -> Result<Option<super::ProjectionId>, Error> {
+        self.state.acquire(|state| state.context_projection(id))?
+    }
+
     /// Observe the exact logical Context. An open, unbound root has no installed use.
     pub fn observe_context(&self, id: ContextId) -> Result<ContextObservation, Error> {
         self.state.acquire(|state| {
@@ -223,6 +272,24 @@ impl LocalNest<'_, '_> {
         (RetainedRoot<CellPage>, Error),
     > {
         self.create_with_rights(root, receiver, ContextRights::InspectBindAndShut, mode)
+    }
+
+    /// Opt in to independently delegated Unit and ordinary projection admission.
+    pub fn create_projectable_context(
+        &mut self,
+        root: RetainedRoot<CellPage>,
+        receiver: &'static DirectSlot<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<
+        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
+        (RetainedRoot<CellPage>, Error),
+    > {
+        self.create_with_rights(
+            root,
+            receiver,
+            ContextRights::InspectProjectBindAndShut,
+            mode,
+        )
     }
 
     fn create_with_rights(
@@ -290,6 +357,7 @@ impl LocalNest<'_, '_> {
                                 view: observation,
                                 cpu: None,
                                 units: 0,
+                                projection: None,
                                 transfer: None
                             }
                         )

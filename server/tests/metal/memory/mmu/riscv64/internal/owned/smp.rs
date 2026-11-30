@@ -157,6 +157,11 @@ pub(super) fn check_private_fetch(id: ContextId, root: PhysicalAddress, address:
     );
 }
 
+pub(super) fn run_projection() {
+    issue(Work::Projection);
+    await_flag(&DONE, "peer completed the original projection step");
+}
+
 pub(super) fn claim_context(nest: &'static Nest, id: ContextId) {
     issue(Work::ClaimContext(nest, id));
     await_flag(&DONE, "peer claimed original Context");
@@ -347,6 +352,7 @@ fn return_context(id: ContextId) {
 }
 
 enum Work {
+    Projection,
     PrivateFetch(ContextId, PhysicalAddress, u64),
     EndContextUnit(UnitGrants),
     StartContext(
@@ -462,6 +468,7 @@ fn dispatch(_: &'static ()) -> ! {
             Work::StartContext(nest, id, firmware, address) => {
                 install_context(nest, id, firmware, address)
             }
+            Work::Projection => super::projections::on_peer(resident_context()),
             Work::PrivateFetch(id, root, address) => {
                 use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
                 assert_eq!(
