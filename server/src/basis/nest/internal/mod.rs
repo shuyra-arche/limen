@@ -15,7 +15,7 @@ mod retirement;
 mod span;
 pub use authority::{NestIssuer, NestReserve, RevocationProgress};
 pub use mapping::{
-    MappingId, MappingStorage, ProjectionId, ProjectionObservation, ProjectionPhase,
+    MappingId, MappingStorage, Placement, ProjectionId, ProjectionObservation, ProjectionPhase,
     ProjectionProgress,
 };
 use mapping::{MappingIndex, Work};
@@ -134,6 +134,13 @@ struct Record {
 }
 
 impl State {
+    fn check_reservation(&self, range: InternalRange) -> Result<(), Error> {
+        if self.mappings.overlaps(range) {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
     fn record(&mut self, id: NestId) -> Result<&mut Record, Error> {
         self.record
             .as_mut()
@@ -346,6 +353,7 @@ impl LocalNest<'_, '_> {
             if record.phase != Phase::Open {
                 return Err(Error::Shut);
             }
+            state.check_reservation(range)?;
             state.spans.reserve(self.id(), range)
         })?
     }
@@ -357,7 +365,7 @@ impl LocalNest<'_, '_> {
             if record.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            Ok(())
+            state.check_reservation(range)
         })??;
         // The exclusive LocalRoot keeps this layout check valid across the
         // Nest Turn acquisition. Never acquire table Turns under the Nest.
@@ -371,34 +379,58 @@ impl LocalNest<'_, '_> {
         Ok(())
     }
 
-    fn check_supply(&self, span: SpanId, range: InternalRange) -> Result<(), Error> {
-        if self.work.prepared.is_some() || self.work.active.is_some() {
-            return Err(Error::Busy);
+    fn check_layout(
+        &self,
+        placement: Placement,
+        range: InternalRange,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        // A reserved span already checked the root's original layout.
+        if self.root.has_pending_edit() {
+            return Err(Error::Table(TableError::State));
         }
-        if !range.start().get().is_multiple_of(PAGE_BYTES)
-            || !range.end().get().is_multiple_of(PAGE_BYTES)
+        if placement == Placement::Standalone
+            && !self.root.admits_span(range, mode).map_err(Error::Table)?
         {
             return Err(Error::Scope);
         }
+        Ok(())
+    }
+
+    fn check_supply(
+        &self,
+        placement: Placement,
+        range: InternalRange,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        if self.work.prepared.is_some() || self.work.active.is_some() {
+            return Err(Error::Busy);
+        }
+        check_span_alignment(range)?;
         self.binding.state().acquire(|state| {
             if state.record(self.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
             }
-            state.spans.check_map(span, range)
-        })?
+            placement.check(state, self.id(), range)?;
+            if placement == Placement::Standalone {
+                state.check_reservation(range)?;
+            }
+            Ok::<(), Error>(())
+        })??;
+        self.check_layout(placement, range, mode)
     }
 
-    /// Locate the next real missing table for this open Span.
+    /// Locate the next real missing table for this admissible address range.
     pub fn missing_table(
         &self,
-        span: SpanId,
+        placement: impl Into<Placement>,
         address: InternalAddress,
         mode: TurnMode,
     ) -> Result<Option<usize>, Error> {
         let range = address
             .range(ByteLength::new(PAGE_BYTES))
             .ok_or(Error::Scope)?;
-        self.check_supply(span, range)?;
+        self.check_supply(placement.into(), range, mode)?;
         self.root.missing_table(address, mode).map_err(Error::Table)
     }
 
@@ -412,12 +444,12 @@ impl LocalNest<'_, '_> {
     /// retirement under the admitted local control.
     pub unsafe fn supply_paths(
         &mut self,
-        span: SpanId,
+        placement: impl Into<Placement>,
         range: InternalRange,
         roots: &[(&'static OwnedTable<CellPage>, TableId)],
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.check_supply(span, range)?;
+        self.check_supply(placement.into(), range, mode)?;
         // The trusted LocalNest is the exclusive Span/translation editor.
         // No Nest Turn is held across the actual table/Cell commit.
         unsafe { self.root.supply_paths(range, roots, mode) }.map_err(Error::Table)

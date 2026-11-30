@@ -7,7 +7,7 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
-use super::{Error, MappingId, SpanId};
+use super::{Error, MappingId, Placement};
 
 /// The original local translation ended and all accepted physical uses of
 /// these revisions settled. The old native leaf claims are reusable; another
@@ -15,7 +15,7 @@ use super::{Error, MappingId, SpanId};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MappingRetired {
     pub mapping: MappingId,
-    pub span: SpanId,
+    pub placement: Placement,
     pub range: InternalRange,
     pub observed_revision: u64,
     pub revision: u64,

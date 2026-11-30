@@ -259,11 +259,11 @@ impl LocalNest<'_, '_> {
         if permit.nest != binding.id() || !permit.window.covers(range) {
             return Err(Error::Scope);
         }
-        let (position, id) = held
+        let state = held
             .access(binding.state())
-            .expect("original installed Nest")
-            .spans
-            .prepare(binding.id(), range)?;
+            .expect("original installed Nest");
+        state.check_reservation(range)?;
+        let (position, id) = state.spans.prepare(binding.id(), range)?;
         let registration = reserve
             .register_use(held, NestId::use_target::<SpanId>(id.0))
             .map_err(Error::Pend)?;

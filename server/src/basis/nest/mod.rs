@@ -11,7 +11,7 @@ pub(crate) use internal::{Binding, ExecutionRef};
 pub use internal::{
     ContextId, ContextObservation, ContextPermit, ContextRights, ContextStorage, Error, LocalNest,
     MappingId, MappingRetired, MappingRetirement, MappingStorage, Nest, NestId, NestIssuer,
-    NestReserve, Observation, Phase, Progress, ProjectionId, ProjectionObservation,
+    NestReserve, Observation, Phase, Placement, Progress, ProjectionId, ProjectionObservation,
     ProjectionPhase, ProjectionProgress, RevocationProgress, SpanId, SpanObservation, SpanPhase,
     SpanStorage,
 };

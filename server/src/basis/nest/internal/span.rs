@@ -84,13 +84,8 @@ impl SpanIndex {
         self.tree.is_empty()
     }
 
-    pub(super) fn prepare(
-        &self,
-        nest: NestId,
-        range: InternalRange,
-    ) -> Result<(Insertion, SpanId), Error> {
-        let position = self
-            .tree
+    pub(super) fn position(&self, range: InternalRange) -> Result<Insertion, Error> {
+        self.tree
             .prepare(|slot| {
                 let (_, span) = self
                     .entries
@@ -104,7 +99,15 @@ impl SpanIndex {
                     Ordering::Equal
                 }
             })
-            .map_err(|_| Error::Conflict)?;
+            .map_err(|_| Error::Conflict)
+    }
+
+    pub(super) fn prepare(
+        &self,
+        nest: NestId,
+        range: InternalRange,
+    ) -> Result<(Insertion, SpanId), Error> {
+        let position = self.position(range)?;
         let key = self.entries.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
