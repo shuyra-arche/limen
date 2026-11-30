@@ -11,7 +11,10 @@ mod mapping;
 mod retirement;
 mod span;
 pub use authority::{NestIssuer, NestReserve, RevocationProgress};
-pub use mapping::{MappingId, MappingObservation, MappingPhase, MappingProgress, MappingStorage};
+pub use mapping::{
+    MappingId, MappingStorage, ProjectionId, ProjectionObservation, ProjectionPhase,
+    ProjectionProgress,
+};
 use mapping::{MappingIndex, Work};
 pub use retirement::{MappingRetired, MappingRetirement};
 use span::SpanIndex;
@@ -50,6 +53,17 @@ impl NestId {
     fn use_identity<K: 'static>(self, target: UseTarget) -> Option<Key<Self>> {
         let (slot, generation) = target.identity::<K>(self.scope, self.generation)?;
         Some(Key::new(self, slot, generation))
+    }
+}
+
+/// Logical identity of the one execution Context admitted by a LocalRoot.
+/// Its lifetime is exactly one published Nest generation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContextId(NestId);
+
+impl ContextId {
+    pub fn nest(self) -> NestId {
+        self.0
     }
 }
 
@@ -134,7 +148,11 @@ impl State {
             .ok_or(Error::Gone)
     }
 
-    pub(crate) fn retain(&mut self, binding: Binding, processor: usize) -> Result<NestRef, Error> {
+    pub(crate) fn retain(
+        &mut self,
+        binding: Binding,
+        processor: usize,
+    ) -> Result<ExecutionRef, Error> {
         let record = self.record(binding.id)?;
         if record.phase != Phase::Open {
             return Err(Error::Shut);
@@ -146,7 +164,7 @@ impl State {
             .recoverable_refs
             .checked_add(1)
             .ok_or(Error::Exhausted)?;
-        Ok(NestRef(binding))
+        Ok(ExecutionRef(binding))
     }
 
     pub(crate) fn release(&mut self, id: NestId) -> Result<(), Error> {
@@ -158,11 +176,11 @@ impl State {
 
 /// A non-cloneable execution-lifetime relation. Only Unit publication can
 /// commit it; the original Ended commit explicitly consumes its count.
-pub(crate) struct NestRef(Binding);
+pub(crate) struct ExecutionRef(Binding);
 
-impl NestRef {
-    pub(crate) fn id(&self) -> NestId {
-        self.0.id()
+impl ExecutionRef {
+    pub(crate) fn context(&self) -> ContextId {
+        self.0.context()
     }
 
     pub(crate) fn binding(&self) -> Binding {
@@ -181,6 +199,10 @@ pub(crate) struct Binding {
 impl Binding {
     pub(crate) fn id(self) -> NestId {
         self.id
+    }
+
+    pub(crate) fn context(self) -> ContextId {
+        ContextId(self.id)
     }
 
     pub(crate) fn state(self) -> &'static TurnLock<State> {
@@ -289,6 +311,10 @@ pub struct LocalNest<'control, 'scope> {
 impl LocalNest<'_, '_> {
     pub fn id(&self) -> NestId {
         self.binding.id
+    }
+
+    pub fn context(&self) -> ContextId {
+        self.binding.context()
     }
 
     pub(crate) fn binding(&self) -> Binding {
@@ -541,9 +567,15 @@ impl LocalNest<'_, '_> {
             state.record(self.id())?;
             Ok::<_, Error>(state.mappings.first())
         })??;
-        if let Some(mapping) = self.work.active.as_ref().map(|work| work.id).or(mapping) {
+        if let Some(mapping) = self
+            .work
+            .active
+            .as_ref()
+            .map(|work| work.id.mapping())
+            .or(mapping)
+        {
             self.begin_unmap(mapping)?;
-            unsafe { self.advance_mapping(mapping, TurnMode::Slow) }?;
+            unsafe { self.advance_projection(mapping.projection(), TurnMode::Slow) }?;
             return Ok(Progress::Pending);
         }
         let pending_span = self.binding.state().acquire(|state| {

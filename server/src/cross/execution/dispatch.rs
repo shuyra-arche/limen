@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        nest::{Binding as NestBinding, NestRef},
+        nest::{Binding as NestBinding, ExecutionRef},
         room::{LeaveDestination, Occupancy, Room},
         unit::{End, KernelProfile},
     },
@@ -32,12 +32,15 @@ pub fn enter(
     terminal: Terminal,
 ) -> Result<Option<Occupancy>, Error> {
     let (id, local) = dispatcher(room, dispatchers)?;
-    let Some((unit, nest)) = with_unit_room(units, room, |units, room| {
+    let Some((unit, memory)) = with_unit_room(units, room, |units, room| {
         let Some(unit) = room.candidate(id)? else {
             return Ok(None);
         };
         let (binding, _) = units.live(unit)?;
-        Ok(Some((unit, binding.nest.as_ref().map(NestRef::binding))))
+        Ok(Some((
+            unit,
+            binding.memory.as_ref().map(ExecutionRef::binding),
+        )))
     })?
     else {
         return Ok(None);
@@ -46,11 +49,11 @@ pub fn enter(
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
     plan.insert(&room.state).expect("Room owner");
-    if let Some(nest) = nest {
+    if let Some(nest) = memory {
         plan.insert(nest.state()).expect("original Nest owner");
     }
     let (occupancy, context, entry, segment) = plan.acquire(TurnMode::Slow, |held| {
-        if let Some(nest) = nest {
+        if let Some(nest) = memory {
             nest.check_current(held)?;
         }
         let (units, room) = held
@@ -60,7 +63,7 @@ pub fn enter(
             return Err(Error::Busy);
         }
         let (binding, context) = units.live(unit)?;
-        if binding.nest.as_ref().map(NestRef::id) != nest.map(NestBinding::id) {
+        if binding.memory.as_ref().map(ExecutionRef::context) != memory.map(NestBinding::context) {
             return Err(Error::State);
         }
         if unsafe { context.suspended() }

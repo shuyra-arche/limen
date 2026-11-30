@@ -20,7 +20,7 @@ use limen_server::{
             MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt, MaintenanceRequest,
             MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
         },
-        nest::{LocalNest, MappingId, MappingProgress, SpanId},
+        nest::{LocalNest, MappingId, ProjectionProgress, SpanId},
         pend::{
             self, DirectSlot,
             first_issue::{ReceiveId, Receiver},
@@ -141,8 +141,8 @@ unsafe fn map(owner: &mut LocalNest<'_, '_>, address: u64, access: AccessId) -> 
     }
     .unwrap();
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Active)
+        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        Ok(ProjectionProgress::Active)
     );
     NativeView {
         span,
@@ -153,8 +153,8 @@ unsafe fn map(owner: &mut LocalNest<'_, '_>, address: u64, access: AccessId) -> 
 
 unsafe fn finish_unmap(owner: &mut LocalNest<'_, '_>, view: NativeView) {
     assert_eq!(
-        unsafe { owner.advance_mapping(view.mapping, Fast) },
-        Ok(MappingProgress::Removed)
+        unsafe { owner.advance_projection(view.mapping.projection(), Fast) },
+        Ok(ProjectionProgress::Removed)
     );
     owner.begin_release_span(view.span).unwrap();
     owner.finish_release_span(view.span).unwrap();
@@ -171,12 +171,17 @@ unsafe fn drain(
     assert_eq!(
         cursor.advance(Fast),
         Ok(AccessDiscovery::Accepted {
-            consumer: view.mapping.consumer(),
+            consumer: view.mapping.projection().consumer(),
             access: view.access
         })
     );
     owner
-        .accept_closed_access(&mut cursor, view.mapping.consumer(), view.access, Fast)
+        .accept_closed_access(
+            &mut cursor,
+            view.mapping.projection().consumer(),
+            view.access,
+            Fast,
+        )
         .unwrap();
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     unsafe { finish_unmap(owner, view) };

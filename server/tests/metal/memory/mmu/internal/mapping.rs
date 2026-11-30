@@ -35,8 +35,8 @@ use limen_server::{
             MaintenanceZero,
         },
         nest::{
-            self, LocalNest, MappingId, MappingPhase, MappingProgress, NestIssuer, NestReserve,
-            RevocationProgress,
+            self, LocalNest, MappingId, NestIssuer, NestReserve, ProjectionPhase,
+            ProjectionProgress, RevocationProgress,
         },
         pend::{
             self, DirectSlot, HoldingAccess,
@@ -485,8 +485,12 @@ pub(super) unsafe fn check(
     );
     let mapping = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) }.unwrap();
     assert_eq!(FIRST_ACCESS.observe(), Ok(None));
-    let accepted = owner.observe_mapping(mapping).unwrap();
-    assert_eq!(accepted.phase, MappingPhase::Installing);
+    let first_projection = mapping.projection();
+    let accepted = owner.observe_projection(first_projection).unwrap();
+    assert_eq!(first_projection.mapping(), mapping);
+    assert_eq!(first_projection.context(), owner.context());
+    assert_eq!(first_projection.context().nest(), owner.id());
+    assert_eq!(accepted.phase, ProjectionPhase::Installing);
     assert_eq!(accepted.access, first);
     assert_eq!(accepted.rights, Rights::READ_WRITE);
     assert_eq!(accepted.revision, 1);
@@ -505,22 +509,29 @@ pub(super) unsafe fn check(
     // Cancel after the first real leaf was made, but before the second.
     // The full address range and the accepted physical use remain occupied.
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(first_projection, Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
-        owner.observe_mapping(mapping).unwrap().phase,
-        MappingPhase::Installing
+        owner.observe_projection(first_projection).unwrap().phase,
+        ProjectionPhase::Installing
     );
     assert_eq!(load(address), 0);
     assert_eq!(
         unsafe { owner.begin_prune(virtual_address, Fast) },
         Err(nest::Error::Busy)
     );
-    owner.begin_unmap(mapping).unwrap();
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Pending)
+        owner.unproject(first_projection, accepted.revision + 1),
+        Err(nest::Error::State)
+    );
+    assert_eq!(owner.observe_projection(first_projection), Ok(accepted));
+    owner
+        .unproject(first_projection, accepted.revision)
+        .unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(first_projection, Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
         unsafe { owner.map(span, virtual_address, &SECOND_ACCESS, second, Fast) },
@@ -533,24 +544,34 @@ pub(super) unsafe fn check(
     );
     assert!(cancelled.is_none());
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Removed)
+        unsafe { owner.advance_projection(first_projection, Fast) },
+        Ok(ProjectionProgress::Removed)
     );
-    assert_eq!(owner.observe_mapping(mapping), Err(nest::Error::Gone));
+    assert_eq!(
+        owner.observe_projection(first_projection),
+        Err(nest::Error::Gone)
+    );
     let first = DATA_CONSTRUCTION
         .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
         .unwrap();
     let complete = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) }.unwrap();
     assert_ne!(complete, mapping);
     assert_eq!(
-        unsafe { owner.advance_mapping(complete, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(complete.projection(), Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(complete, Fast) },
-        Ok(MappingProgress::Active)
+        unsafe { owner.advance_projection(complete.projection(), Fast) },
+        Ok(ProjectionProgress::Active)
     );
     let mapping = complete;
+    let projection = mapping.projection();
+    assert_ne!(projection, first_projection);
+    assert_ne!(projection.consumer(), first_projection.consumer());
+    assert_eq!(
+        owner.unproject(first_projection, accepted.revision),
+        Err(nest::Error::Gone)
+    );
     assert_eq!(load(address), 0);
     assert_eq!(load(address + PAGE), 0);
     let written = 0x1742_ace0_dad0_3210u64;
@@ -565,36 +586,36 @@ pub(super) unsafe fn check(
     assert_eq!(links.len(), 2);
     let left = links[0].2;
     let right = links[1].2;
-    let before = owner.observe_mapping(mapping).unwrap();
+    let before = owner.observe_projection(projection).unwrap();
     assert_eq!(before.revision, 1);
     assert_eq!(before.rights, Rights::READ_WRITE);
     assert_eq!(
-        owner.begin_protect(mapping, before.revision + 1, Rights::READ, None, Fast),
+        owner.begin_protect(projection, before.revision + 1, Rights::READ, None, Fast),
         Err(nest::Error::State)
     );
     let revision = owner
-        .begin_protect(mapping, before.revision, Rights::READ, None, Fast)
+        .begin_protect(projection, before.revision, Rights::READ, None, Fast)
         .unwrap();
     assert_eq!(revision, before.revision + 1);
-    let pending = owner.observe_mapping(mapping).unwrap();
-    assert_eq!(pending.phase, MappingPhase::Protecting);
+    let pending = owner.observe_projection(projection).unwrap();
+    assert_eq!(pending.phase, ProjectionPhase::Protecting);
     assert_eq!(pending.target, Some((revision, Rights::READ)));
     assert_eq!(pending.target_access, None);
     assert_eq!(pending.revision, before.revision);
     assert_eq!(pending.access, before.access);
     assert_eq!(
-        owner.begin_protect(mapping, before.revision, Rights::READ, None, Fast),
+        owner.begin_protect(projection, before.revision, Rights::READ, None, Fast),
         Err(nest::Error::Busy)
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     assert_eq!(unsafe { descriptor(left, address) }, 0);
     assert_ne!(unsafe { descriptor(right, address + PAGE) }, 0);
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     // The entire original range is broken before even the first Make.
     assert_eq!(unsafe { descriptor(left, address) }, 0);
@@ -609,19 +630,19 @@ pub(super) unsafe fn check(
         Err(nest::Error::Busy)
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     read_only(address, physical.start(), unsafe {
         descriptor(left, address)
     });
     assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Active)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Active)
     );
-    let after = owner.observe_mapping(mapping).unwrap();
-    assert_eq!(after.phase, MappingPhase::Active);
+    let after = owner.observe_projection(projection).unwrap();
+    assert_eq!(after.phase, ProjectionPhase::Active);
     assert_eq!(after.revision, revision);
     assert_eq!(after.rights, Rights::READ);
     assert_eq!(after.access, before.access);
@@ -645,8 +666,8 @@ pub(super) unsafe fn check(
     assert_eq!(load(address + PAGE), adjacent);
     owner.begin_unmap(mapping).unwrap();
     assert_eq!(
-        owner.observe_mapping(mapping).unwrap().phase,
-        MappingPhase::Removing
+        owner.observe_projection(projection).unwrap().phase,
+        ProjectionPhase::Removing
     );
     let mut retired = None;
     assert_eq!(
@@ -655,22 +676,22 @@ pub(super) unsafe fn check(
     );
     assert!(retired.is_none());
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
-        owner.observe_mapping(mapping).unwrap().phase,
-        MappingPhase::Removing
+        owner.observe_projection(projection).unwrap().phase,
+        ProjectionPhase::Removing
     );
     assert_eq!(
         unsafe { DATA_CONSTRUCTION.retire(cell, &mut retired, Fast) },
         Err(cell::Error::Access)
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Removed)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Removed)
     );
-    assert_eq!(owner.observe_mapping(mapping), Err(nest::Error::Gone));
+    assert_eq!(owner.observe_projection(projection), Err(nest::Error::Gone));
 
     // A second change loses to Unmap after the first target Make.
     // Both the old and possible target effects must be retired by the
@@ -680,22 +701,23 @@ pub(super) unsafe fn check(
         .unwrap();
     let changed = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, fresh, Fast) }.unwrap();
     assert_eq!(
-        unsafe { owner.advance_mapping(changed, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(changed.projection(), Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(changed, Fast) },
-        Ok(MappingProgress::Active)
+        unsafe { owner.advance_projection(changed.projection(), Fast) },
+        Ok(ProjectionProgress::Active)
     );
-    let old = owner.observe_mapping(changed).unwrap();
+    let projection = changed.projection();
+    let old = owner.observe_projection(projection).unwrap();
     assert_eq!(
-        owner.begin_protect(changed, old.revision, Rights::READ, None, Fast),
+        owner.begin_protect(projection, old.revision, Rights::READ, None, Fast),
         Ok(old.revision + 1)
     );
     for _ in 0..3 {
         assert_eq!(
-            unsafe { owner.advance_mapping(changed, Fast) },
-            Ok(MappingProgress::Pending)
+            unsafe { owner.advance_projection(projection, Fast) },
+            Ok(ProjectionProgress::Pending)
         );
     }
     read_only(address, physical.start(), unsafe {
@@ -704,11 +726,11 @@ pub(super) unsafe fn check(
     assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
     owner.begin_unmap(changed).unwrap();
     assert_eq!(
-        unsafe { owner.advance_mapping(changed, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Pending)
     );
-    let closing = owner.observe_mapping(changed).unwrap();
-    assert_eq!(closing.phase, MappingPhase::Removing);
+    let closing = owner.observe_projection(projection).unwrap();
+    assert_eq!(closing.phase, ProjectionPhase::Removing);
     assert_eq!(closing.revision, old.revision);
     assert_eq!(closing.access, fresh);
     assert_eq!(
@@ -716,10 +738,10 @@ pub(super) unsafe fn check(
         Err(cell::Error::Access)
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(changed, Fast) },
-        Ok(MappingProgress::Removed)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Removed)
     );
-    assert_eq!(owner.observe_mapping(changed), Err(nest::Error::Gone));
+    assert_eq!(owner.observe_projection(projection), Err(nest::Error::Gone));
     assert_eq!(unsafe { descriptor(left, address) }, 0);
     assert_eq!(unsafe { descriptor(right, address + PAGE) }, 0);
 
@@ -728,12 +750,12 @@ pub(super) unsafe fn check(
     assert_ne!(mapping, replacement);
     assert_eq!(owner.begin_unmap(mapping), Err(nest::Error::Gone));
     assert_eq!(
-        unsafe { owner.advance_mapping(replacement, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(replacement.projection(), Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(replacement, Fast) },
-        Ok(MappingProgress::Active)
+        unsafe { owner.advance_projection(replacement.projection(), Fast) },
+        Ok(ProjectionProgress::Active)
     );
     assert_eq!(load(address), written);
     assert_eq!(load(address + PAGE), adjacent);
@@ -754,10 +776,11 @@ pub(super) unsafe fn check(
         .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
         .unwrap();
     DATA_CONSTRUCTION.revoke(cell).unwrap();
-    let before = owner.observe_mapping(replacement).unwrap();
+    let projection = replacement.projection();
+    let before = owner.observe_projection(projection).unwrap();
     assert_eq!(
         owner.begin_protect(
-            replacement,
+            projection,
             before.revision,
             Rights::READ_WRITE,
             Some((&FIRST_ACCESS, late)),
@@ -765,17 +788,21 @@ pub(super) unsafe fn check(
         ),
         Err(nest::Error::Cell(cell::Error::Pend(pend::Error::Revoked)))
     );
-    assert_eq!(owner.observe_mapping(replacement), Ok(before));
+    assert_eq!(owner.observe_projection(projection), Ok(before));
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
     // The direct grant governs admission, not ongoing one-time accepted use.
     assert_eq!(
-        owner.observe_mapping(replacement).unwrap().phase,
-        MappingPhase::Active
+        owner.observe_projection(projection).unwrap().phase,
+        ProjectionPhase::Active
+    );
+    assert_eq!(
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Active)
     );
     revoker.revoke().unwrap();
     assert_eq!(
         owner.begin_protect(
-            replacement,
+            projection,
             before.revision,
             Rights::READ_WRITE,
             Some((&FIRST_ACCESS, late)),
@@ -783,7 +810,18 @@ pub(super) unsafe fn check(
         ),
         Err(nest::Error::Pend(pend::Error::Revoked)),
     );
-    assert_eq!(owner.observe_mapping(replacement), Ok(before));
+    assert_eq!(before.phase, ProjectionPhase::Active);
+    assert_eq!(owner.observe_projection(projection), Ok(before));
+    // Even before the ancestor's discovery cursor reaches this projection,
+    // a fresh native step retires it and cannot report the old access Active.
+    assert_eq!(
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Pending)
+    );
+    assert_eq!(
+        owner.observe_projection(projection).unwrap().phase,
+        ProjectionPhase::Removing
+    );
     // Successor retains only the original root position. Lose each dispatch
     // hint, including the first handoff of the child.
     for _ in 0..3 {
@@ -796,8 +834,8 @@ pub(super) unsafe fn check(
         );
     }
     assert_eq!(
-        owner.observe_mapping(replacement).unwrap().phase,
-        MappingPhase::Removing
+        owner.observe_projection(projection).unwrap().phase,
+        ProjectionPhase::Removing
     );
     assert_eq!(
         owner.advance_reservation_revoke(&MAPPING_ROOT.resume_revocation().unwrap().unwrap(), Fast),
@@ -817,14 +855,10 @@ pub(super) unsafe fn check(
         Err(nest::Error::Shut)
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(late)));
-    assert_eq!(
-        unsafe { owner.advance_mapping(replacement, Fast) },
-        Ok(MappingProgress::Pending)
-    );
     assert_eq!(owner.finish_release_span(span), Err(nest::Error::Busy));
     assert_eq!(
-        unsafe { owner.advance_mapping(replacement, Fast) },
-        Ok(MappingProgress::Removed)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Removed)
     );
     owner.finish_release_span(span).unwrap();
     assert_eq!(
@@ -961,37 +995,38 @@ unsafe fn check_cell_closure(
         )
     }
     .unwrap();
+    let projection = mapping.projection();
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Active)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Active)
     );
     // Populate real bytes through the admitted hardware translation.
     // Narrow it before the independent Flat transfer and drain scenario.
     store(address, 0x5678);
     store(address + 8, 0x1234);
     store(address + PAGE, 0xabcd);
-    let revision = owner.observe_mapping(mapping).unwrap().revision;
+    let revision = owner.observe_projection(projection).unwrap().revision;
     owner
-        .begin_protect(mapping, revision, Rights::READ, None, Fast)
+        .begin_protect(projection, revision, Rights::READ, None, Fast)
         .unwrap();
     for _ in 0..3 {
         assert_eq!(
-            unsafe { owner.advance_mapping(mapping, Fast) },
-            Ok(MappingProgress::Pending)
+            unsafe { owner.advance_projection(projection, Fast) },
+            Ok(ProjectionProgress::Pending)
         );
     }
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Active)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Active)
     );
     assert_eq!(load(address), 0x5678);
     assert_eq!(load(address + 8), 0x1234);
     assert_eq!(load(address + PAGE), 0xabcd);
-    let original = owner.observe_mapping(mapping).unwrap();
+    let original = owner.observe_projection(projection).unwrap();
     let granule = PageSize::new(PAGE).unwrap();
     let left_slot = unsafe {
         (&mut *(&raw mut LEFT_FLAT)).write(FlatSlot::new(&mut *(&raw mut LEFT_HOLDINGS)).unwrap())
@@ -1181,7 +1216,7 @@ unsafe fn check_cell_closure(
     right_transfer.release().unwrap();
     assert_eq!(left.inspect(start).unwrap().unwrap().held, back);
     assert_eq!(right.inspect(destination), Ok(None));
-    assert_eq!(owner.observe_mapping(mapping), Ok(original));
+    assert_eq!(owner.observe_projection(projection), Ok(original));
     assert_eq!(SECOND_ACCESS.observe(), Ok(Some(write)));
 
     // A maintenance round keeps this Holding and original physical
@@ -1209,10 +1244,11 @@ unsafe fn check_cell_closure(
     };
     left_grants.hold.release().unwrap();
     left_grants.release.release().unwrap();
-    let original = owner.observe_mapping(mapping).unwrap();
+    let projection = mapping.projection();
+    let original = owner.observe_projection(projection).unwrap();
     assert_eq!(
         owner.begin_protect(
-            mapping,
+            projection,
             original.revision,
             Rights::READ_WRITE,
             Some((&SECOND_ACCESS, write)),
@@ -1222,8 +1258,8 @@ unsafe fn check_cell_closure(
     );
     for _ in 0..3 {
         assert_eq!(
-            unsafe { owner.advance_mapping(mapping, Fast) },
-            Ok(MappingProgress::Pending)
+            unsafe { owner.advance_projection(projection, Fast) },
+            Ok(ProjectionProgress::Pending)
         );
     }
     assert_ne!(unsafe { descriptor(tables[0], address) }, 0);
@@ -1242,12 +1278,22 @@ unsafe fn check_cell_closure(
     assert_eq!(cell_return.observe(), Ok(Some(cell)));
     assert!(left_delete.acknowledge(left_closed, Fast).is_err());
     assert_eq!(
-        owner.observe_mapping(mapping).unwrap().phase,
-        MappingPhase::Protecting
+        owner.observe_projection(projection).unwrap().phase,
+        ProjectionPhase::Protecting
     );
     assert_eq!(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
         Err(cell::Error::Shut)
+    );
+    // Before any discovery handoff, closure wins over the remaining Make.
+    assert_eq!(
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Pending)
+    );
+    assert_eq!(unsafe { descriptor(tables[1], address + PAGE) }, 0);
+    assert_eq!(
+        owner.observe_projection(projection).unwrap().phase,
+        ProjectionPhase::Removing
     );
     let mut cursor = cell_return.closed_accesses(cell).unwrap();
     let mut visited = [None; 2];
@@ -1260,7 +1306,7 @@ unsafe fn check_cell_closure(
         else {
             panic!("original accepted CellAccess");
         };
-        assert_eq!(found, mapping.consumer());
+        assert_eq!(found, projection.consumer());
         let other = if access == read {
             write
         } else {
@@ -1278,8 +1324,8 @@ unsafe fn check_cell_closure(
         owner
             .accept_closed_access(&mut cursor, found, access, Fast)
             .unwrap();
-        let closing = owner.observe_mapping(mapping).unwrap();
-        assert_eq!(closing.phase, MappingPhase::Removing);
+        let closing = owner.observe_projection(projection).unwrap();
+        assert_eq!(closing.phase, ProjectionPhase::Removing);
         assert_eq!(closing.revision, original.revision);
         assert_eq!(closing.access, read);
         assert_eq!(closing.target_access, Some(write));
@@ -1297,18 +1343,14 @@ unsafe fn check_cell_closure(
         balance.occupied().get() + 2 * PAGE
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Pending)
-    );
-    assert_eq!(
         unsafe { cell_return.retire(cell, &mut retired, Fast) },
         Err(flat::Error::Cell(cell::Error::Access))
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Removed)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Removed)
     );
-    assert_eq!(owner.observe_mapping(mapping), Err(nest::Error::Gone));
+    assert_eq!(owner.observe_projection(projection), Err(nest::Error::Gone));
     assert_eq!(unsafe { descriptor(tables[0], address) }, 0);
     assert_eq!(unsafe { descriptor(tables[1], address + PAGE) }, 0);
     owner.begin_release_span(span).unwrap();
@@ -1360,7 +1402,8 @@ unsafe fn check_maintenance(
     staging: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
 ) -> (MappingId, AccessId, AccessId) {
-    let original = owner.observe_mapping(mapping).unwrap();
+    let projection = mapping.projection();
+    let original = owner.observe_projection(projection).unwrap();
     let address = original.range.start();
     let last = address.get() + 4096;
     let before = flat.inspect(held.start).unwrap().unwrap();
@@ -1510,7 +1553,7 @@ unsafe fn check_maintenance(
     );
     assert_eq!(
         owner.begin_protect(
-            mapping,
+            projection,
             original.revision,
             Rights::READ_WRITE,
             Some((&SECOND_ACCESS, write)),
@@ -1518,7 +1561,7 @@ unsafe fn check_maintenance(
         ),
         Err(nest::Error::Cell(cell::Error::Shut))
     );
-    assert_eq!(owner.observe_mapping(mapping), Ok(original));
+    assert_eq!(owner.observe_projection(projection), Ok(original));
     assert_eq!(SECOND_ACCESS.observe(), Ok(Some(write)));
     flat.takeover_maintenance(held, round, ticket, successor, Fast)
         .unwrap();
@@ -1546,7 +1589,7 @@ unsafe fn check_maintenance(
                 consumer: found,
                 access,
             } => {
-                assert_eq!(found, mapping.consumer());
+                assert_eq!(found, projection.consumer());
                 assert_eq!(access, original.access);
                 owner
                     .accept_closed_access(work, found, access, Fast)
@@ -1561,26 +1604,26 @@ unsafe fn check_maintenance(
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(SECOND_ACCESS.observe(), Ok(None));
     assert_eq!(
-        owner.observe_mapping(mapping).unwrap().phase,
-        MappingPhase::Removing
+        owner.observe_projection(projection).unwrap().phase,
+        ProjectionPhase::Removing
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
         Ok(MaintenancePhase::Draining { next: 2 })
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
         Ok(MaintenancePhase::Draining { next: 2 })
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Removed)
+        unsafe { owner.advance_projection(projection, Fast) },
+        Ok(ProjectionProgress::Removed)
     );
-    assert_eq!(owner.observe_mapping(mapping), Err(nest::Error::Gone));
+    assert_eq!(owner.observe_projection(projection), Err(nest::Error::Gone));
     assert_eq!(unsafe { descriptor(tables[0], address.get()) }, 0);
     assert_eq!(unsafe { descriptor(tables[1], last) }, 0);
 
@@ -1639,12 +1682,12 @@ unsafe fn check_maintenance(
     let next = unsafe { owner.map(original.span, address, &FIRST_ACCESS, read, Fast) }.unwrap();
     assert_ne!(next, mapping);
     assert_eq!(
-        unsafe { owner.advance_mapping(next, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(next.projection(), Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(next, Fast) },
-        Ok(MappingProgress::Active)
+        unsafe { owner.advance_projection(next.projection(), Fast) },
+        Ok(ProjectionProgress::Active)
     );
     assert_eq!(flat.inspect(held.start), Ok(Some(before)));
     assert_eq!(load(address.get()), 0);
@@ -2305,15 +2348,16 @@ unsafe fn check_expansion(
     tables: [Table; 2],
     address: u64,
 ) -> AccessId {
-    let before = owner.observe_mapping(mapping).unwrap();
+    let projection = mapping.projection();
+    let before = owner.observe_projection(projection).unwrap();
     assert_eq!(before.rights, Rights::READ);
     assert_eq!(
-        owner.begin_protect(mapping, before.revision, Rights::READ_WRITE, None, Fast),
+        owner.begin_protect(projection, before.revision, Rights::READ_WRITE, None, Fast),
         Err(nest::Error::Scope)
     );
     assert_eq!(
         owner.begin_protect(
-            mapping,
+            projection,
             before.revision,
             Rights::READ_WRITE,
             Some((&SECOND_ACCESS, second)),
@@ -2330,7 +2374,7 @@ unsafe fn check_expansion(
         .unwrap();
     assert_eq!(
         owner.begin_protect(
-            mapping,
+            projection,
             before.revision,
             Rights::READ_WRITE,
             Some((&SECOND_ACCESS, wrong)),
@@ -2338,7 +2382,7 @@ unsafe fn check_expansion(
         ),
         Err(nest::Error::Cell(cell::Error::Scope))
     );
-    assert_eq!(owner.observe_mapping(mapping), Ok(before));
+    assert_eq!(owner.observe_projection(projection), Ok(before));
     SECOND_ACCESS.cancel(wrong, Fast).unwrap();
 
     let new = DATA_CONSTRUCTION
@@ -2346,7 +2390,7 @@ unsafe fn check_expansion(
         .unwrap();
     let revision = owner
         .begin_protect(
-            mapping,
+            projection,
             before.revision,
             Rights::READ_WRITE,
             Some((&SECOND_ACCESS, new)),
@@ -2354,8 +2398,8 @@ unsafe fn check_expansion(
         )
         .unwrap();
     assert_eq!(revision, before.revision + 1);
-    let pending = owner.observe_mapping(mapping).unwrap();
-    assert_eq!(pending.phase, MappingPhase::Protecting);
+    let pending = owner.observe_projection(projection).unwrap();
+    assert_eq!(pending.phase, ProjectionPhase::Protecting);
     assert_eq!(pending.revision, before.revision);
     assert_eq!(pending.access, before.access);
     assert_eq!(pending.target_access, Some(new));
@@ -2367,13 +2411,13 @@ unsafe fn check_expansion(
             DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
             Err(cell::Error::Capacity)
         );
-        let progress = unsafe { owner.advance_mapping(mapping, Fast) }.unwrap();
+        let progress = unsafe { owner.advance_projection(projection, Fast) }.unwrap();
         assert_eq!(
             progress,
             if step == 3 {
-                MappingProgress::Active
+                ProjectionProgress::Active
             } else {
-                MappingProgress::Pending
+                ProjectionProgress::Pending
             }
         );
         if step == 1 {
@@ -2381,8 +2425,8 @@ unsafe fn check_expansion(
             assert_eq!(unsafe { descriptor(tables[1], address + 4096) }, 0);
         }
     }
-    let after = owner.observe_mapping(mapping).unwrap();
-    assert_eq!(after.phase, MappingPhase::Active);
+    let after = owner.observe_projection(projection).unwrap();
+    assert_eq!(after.phase, ProjectionPhase::Active);
     assert_eq!(after.revision, revision);
     assert_eq!(after.rights, Rights::READ_WRITE);
     assert_eq!(after.access, new);
@@ -2415,8 +2459,9 @@ unsafe fn check_expansion_retirement(
     let mut retired = None;
     let mut earlier = None;
     for steps in [1, 3] {
+        let projection = mapping.projection();
         let original = mapping;
-        let before = owner.observe_mapping(mapping).unwrap();
+        let before = owner.observe_projection(projection).unwrap();
         owner
             .observe_retirement(original, before.revision, &RECEIPT, Fast)
             .unwrap();
@@ -2429,7 +2474,7 @@ unsafe fn check_expansion_retirement(
             .unwrap();
         assert_eq!(
             owner.begin_protect(
-                mapping,
+                projection,
                 before.revision,
                 Rights::READ_WRITE,
                 Some((&FIRST_ACCESS, target)),
@@ -2439,18 +2484,18 @@ unsafe fn check_expansion_retirement(
         );
         for _ in 0..steps {
             assert_eq!(
-                unsafe { owner.advance_mapping(mapping, Fast) },
-                Ok(MappingProgress::Pending)
+                unsafe { owner.advance_projection(projection, Fast) },
+                Ok(ProjectionProgress::Pending)
             );
         }
         owner.begin_unmap(mapping).unwrap();
         assert_eq!(
-            unsafe { owner.advance_mapping(mapping, Fast) },
-            Ok(MappingProgress::Pending)
+            unsafe { owner.advance_projection(projection, Fast) },
+            Ok(ProjectionProgress::Pending)
         );
-        let closing = owner.observe_mapping(mapping).unwrap();
+        let closing = owner.observe_projection(projection).unwrap();
         assert_eq!(RECEIPT.observe(original), Ok(None));
-        assert_eq!(closing.phase, MappingPhase::Removing);
+        assert_eq!(closing.phase, ProjectionPhase::Removing);
         assert_eq!(closing.revision, before.revision);
         assert_eq!(closing.access, before.access);
         assert_eq!(closing.target_access, Some(target));
@@ -2463,10 +2508,10 @@ unsafe fn check_expansion_retirement(
             Err(cell::Error::Access)
         );
         assert_eq!(
-            unsafe { owner.advance_mapping(mapping, Fast) },
-            Ok(MappingProgress::Removed)
+            unsafe { owner.advance_projection(projection, Fast) },
+            Ok(ProjectionProgress::Removed)
         );
-        assert_eq!(owner.observe_mapping(mapping), Err(nest::Error::Gone));
+        assert_eq!(owner.observe_projection(projection), Err(nest::Error::Gone));
         let result = nest::MappingRetired {
             mapping: original,
             span,
@@ -2500,12 +2545,12 @@ unsafe fn check_expansion_retirement(
         }
         .unwrap();
         assert_eq!(
-            unsafe { owner.advance_mapping(mapping, Fast) },
-            Ok(MappingProgress::Pending)
+            unsafe { owner.advance_projection(mapping.projection(), Fast) },
+            Ok(ProjectionProgress::Pending)
         );
         assert_eq!(
-            unsafe { owner.advance_mapping(mapping, Fast) },
-            Ok(MappingProgress::Active)
+            unsafe { owner.advance_projection(mapping.projection(), Fast) },
+            Ok(ProjectionProgress::Active)
         );
         assert_ne!(mapping, original);
         assert_eq!(RECEIPT.observe(original), Ok(Some(result)));

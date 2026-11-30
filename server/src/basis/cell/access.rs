@@ -84,7 +84,7 @@ impl PreparedAccess {
 
     /// Accept the exact discovered preparation under the complete plan.
     /// The caller must first check the target descriptor plan, exact
-    /// original Mapping and extent under this same protection.
+    /// original consumer and extent under this same protection.
     pub(in crate::basis) fn accept(
         &self,
         held: &mut TurnAccess<'_>,
@@ -141,7 +141,7 @@ impl PreparedAccess {
     }
 }
 
-/// Linear credential retained by the original Mapping, not by its caller.
+/// Linear credential retained by the exact accepted consumer until settlement.
 #[must_use]
 pub(in crate::basis) struct AcceptedAccess {
     slot: &'static CellSlot,
@@ -155,6 +155,18 @@ impl AcceptedAccess {
 
     pub(in crate::basis) fn slot(&self) -> &'static CellSlot {
         self.slot
+    }
+
+    pub(in crate::basis) fn admission_open(
+        &self,
+        held: &super::CellTurn<'_>,
+    ) -> Result<bool, Error> {
+        if !ptr::eq(held.slot, self.slot)
+            || held.state.generation != Some(self.id().0.scope().generation)
+        {
+            return Err(Error::Scope);
+        }
+        Ok(held.state.cell.as_ref().ok_or(Error::Scope)?.admission == Admission::Open)
     }
 
     fn original_locked<'a>(
