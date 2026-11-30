@@ -98,6 +98,38 @@ impl Rights {
     }
 }
 
+/// Scope selected by the original physical access issuer. An explicit
+/// projection request permits the eligible members of one exact Context
+/// to use these bytes under the supplied rights.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AccessRequest {
+    rights: Rights,
+    #[cfg(limen_cooperative)]
+    context: Option<crate::basis::nest::ContextId>,
+}
+
+impl From<Rights> for AccessRequest {
+    /// The original trusted local profile. It cannot authorize a projection
+    /// in a separately created Context.
+    fn from(rights: Rights) -> Self {
+        Self {
+            rights,
+            #[cfg(limen_cooperative)]
+            context: None,
+        }
+    }
+}
+
+#[cfg(limen_cooperative)]
+impl AccessRequest {
+    pub fn for_context(context: crate::basis::nest::ContextId, rights: Rights) -> Self {
+        Self {
+            rights,
+            context: Some(context),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum AccessPhase {
     Prepared,
@@ -907,10 +939,11 @@ impl CellConstruction {
         &'static self,
         id: CellId,
         range: ByteRange,
-        rights: Rights,
+        request: impl Into<AccessRequest>,
         receiver: &'static AccessPreparation,
         mode: TurnMode,
     ) -> Result<AccessId, Error> {
+        let request = request.into();
         let expected = self
             .0
             .acquire(|state| Ok::<_, Error>(Self::original(state, id)?.cell))??;
@@ -918,7 +951,7 @@ impl CellConstruction {
         let mut plan = workspace.plan();
         self.plan_access_preparation(&mut plan, expected, receiver);
         plan.acquire(mode, |held| {
-            self.prepare_locked(held, expected, range, rights, receiver)
+            self.prepare_locked(held, expected, range, request, receiver)
         })?
     }
 
@@ -940,9 +973,10 @@ impl CellConstruction {
         held: &mut TurnAccess<'_>,
         expected: CellRef,
         range: ByteRange,
-        rights: Rights,
+        request: AccessRequest,
         receiver: &'static AccessPreparation,
     ) -> Result<AccessId, Error> {
+        let rights = request.rights;
         if held.access(&receiver.0).ok_or(Error::Scope)?.is_some() {
             return Err(Error::Occupied);
         }
@@ -976,6 +1010,8 @@ impl CellConstruction {
             slot,
             #[cfg(limen_cooperative)]
             source: self,
+            #[cfg(limen_cooperative)]
+            context: request.context,
             access,
         });
         Ok(id)
@@ -1058,6 +1094,8 @@ impl Default for CellConstruction {
 }
 
 struct Preparation {
+    #[cfg(limen_cooperative)]
+    context: Option<crate::basis::nest::ContextId>,
     slot: &'static CellSlot,
     // The direct root belongs to this exact construction and Cell generation.
     // No additional authority or independent holding is created by preparation.

@@ -525,9 +525,30 @@ fn check_contexts(nest: &Nest, owner: &mut LocalNest<'_, '_>, tree: &Tree<'_>) {
 }
 
 #[inline(never)]
-fn drain_last_context(nest: &Nest, owner: &mut LocalNest<'_, '_>, tree: &Tree<'_>) {
+fn retain_other_context(
+    owner: &mut LocalNest<'_, '_>,
+    tree: &Tree<'_>,
+) -> (
+    Node,
+    nest::ContextId,
+    pend::HoldingAccess<nest::ContextPermit>,
+) {
     let (last, root) = retained_node(tree, CAPACITY - 4);
     let (last_context, last_admin, _) = owner.create_context(root, &LAST_ADMIN, Fast).ok().unwrap();
+    (last, last_context, last_admin)
+}
+
+#[inline(never)]
+fn drain_last_context(
+    nest: &Nest,
+    owner: &mut LocalNest<'_, '_>,
+    other: (
+        Node,
+        nest::ContextId,
+        pend::HoldingAccess<nest::ContextPermit>,
+    ),
+) {
+    let (last, last_context, last_admin) = other;
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
     // Parent retirement discovers the open child and carries the original
@@ -701,6 +722,8 @@ pub fn check(boot: &mut Boot<'_>) {
     };
     let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
     check_contexts(nest, &mut owner, &tree);
+    let other = retain_other_context(&mut owner, &tree);
+    let charged = allowance.balance().unwrap();
     let issuer = unsafe { (&mut *(&raw mut ISSUER)).write(issuer) };
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
     assert!(data_start - PAGE >= BASE + (BACKING + CAPACITY) as u64 * PAGE);
@@ -749,6 +772,7 @@ pub fn check(boot: &mut Boot<'_>) {
     unsafe {
         mapping::check(
             &mut owner,
+            Some(other.1),
             issuer,
             allowance,
             extent(data_start, data_start + 2 * PAGE),
@@ -795,7 +819,7 @@ pub fn check(boot: &mut Boot<'_>) {
     unsafe { asm!("ld {}, 0({})", out(reg) witness, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(witness, WITNESS.0[0]);
     limen_server::metal::platform::boot::treaty::write("BEGIN owned root retirement\n");
-    drain_last_context(nest, &mut owner, &tree);
+    drain_last_context(nest, &mut owner, other);
     assert_eq!(Context::current(), Some(Context::BARE));
     // More than one real subtree is owned by this root. Each refund
     // must settle before its detached original branch can disappear.

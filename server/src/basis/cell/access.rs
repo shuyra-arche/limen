@@ -89,6 +89,7 @@ impl PreparedAccess {
         &self,
         held: &mut TurnAccess<'_>,
         owner: AccessConsumer,
+        context: crate::basis::nest::ContextId,
     ) -> Result<AcceptedAccess, Error> {
         let cell_id = self.id.0.scope();
         let source = held.access(&self.source.0).expect("original Cell holding");
@@ -107,7 +108,14 @@ impl PreparedAccess {
             .as_ref()
             .filter(|p| p.access.id == self.id)
             .ok_or(Error::Scope)?;
-        if !ptr::eq(original.slot, self.slot) || !ptr::eq(original.source, self.source) {
+        let audience_matches = match original.context {
+            Some(allowed) => allowed == context,
+            None => context.is_local(),
+        };
+        if !ptr::eq(original.slot, self.slot)
+            || !ptr::eq(original.source, self.source)
+            || !audience_matches
+        {
             return Err(Error::Scope);
         }
         let state = locked.state;

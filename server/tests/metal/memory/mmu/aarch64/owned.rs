@@ -242,6 +242,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     unsafe {
         mapping::check(
             &mut owner,
+            None,
             &issuer,
             tree.allowance,
             data,
