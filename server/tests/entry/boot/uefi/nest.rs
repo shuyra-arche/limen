@@ -20,7 +20,7 @@ use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
     basis::{
         cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
-        cell::table::TableError,
+        cell::table::{CellPage, TableError},
         nest::{
             self, LocalNest, MappingStorage, Nest, NestId, NestIssuer, NestReserve, Phase,
             Progress, SpanPhase, SpanStorage,
@@ -517,6 +517,20 @@ pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
     execute(boot, prepared, complete)
 }
 
+// Keep the rejected transfer and its returned owner in this short-lived frame.
+#[inline(never)]
+unsafe fn prepare_borrowed<'control, 'scope>(
+    root: tree::Node,
+    control: &'control mut LocalContext<'scope>,
+    old: NonNull<u64>,
+) -> LocalRoot<'control, 'scope, CellPage> {
+    let prepared =
+        unsafe { LocalRoot::prepare_shared(root.store, root.id, control, old, 0, Fast) }.unwrap();
+    let (prepared, failure) = prepared.detach(Fast).err().unwrap();
+    assert_eq!(failure, TableError::Scope);
+    prepared
+}
+
 // Finish the native memory scenario before reserving the large Debug stack
 // frame needed to establish execution and its resident runtime receiver.
 #[inline(never)]
@@ -558,10 +572,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     .unwrap();
     tree.link([0, 0, slot]);
     ALIAS.store(slot << 39, Ordering::Relaxed);
-    let prepared =
-        unsafe { LocalRoot::prepare_shared(root.store, root.id, control, old, 0, Fast) }.unwrap();
-    let (prepared, failure) = prepared.detach(Fast).err().unwrap();
-    assert_eq!(failure, TableError::Scope);
+    let prepared = unsafe { prepare_borrowed(root, control, old) };
     unsafe {
         (&mut *(&raw mut NEST))
             .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap());
