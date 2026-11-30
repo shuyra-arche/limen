@@ -41,7 +41,7 @@ pub(super) fn check(controller: &mut Controller<'_>, endpoint: &mut pci::Edu) {
     order();
 
     let context = Context {
-        device: pci::RID,
+        device: endpoint.input(),
         root: Roots::Nested {
             first: guest(1),
             second: physical(root),

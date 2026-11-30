@@ -3,7 +3,9 @@
 use super::super::devicetree::MAX_DEPTH;
 
 pub(crate) use super::super::devicetree::cell;
-pub use super::super::devicetree::{DeviceTree, Error, Node, NodeId, Nodes, Property, memory};
+pub use super::super::devicetree::{
+    DeviceTree, Error, Node, NodeId, Nodes, PciIommuRoute, Property, memory,
+};
 
 impl<'a> DeviceTree<'a> {
     pub fn node(&self, id: NodeId<'a>) -> Option<Node<'_, 'a>> {

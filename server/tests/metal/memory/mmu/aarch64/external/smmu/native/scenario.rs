@@ -121,7 +121,7 @@ pub(super) fn check(tree: &DeviceTree<'_>) {
     unsafe { controller.open_queue(ring, queue) }.unwrap();
     let command = unsafe { controller.begin_retirement(bindings[1]) }.unwrap();
     assert_eq!(controller.observe(previous), Err(smmu::Error::Stale));
-    assert_eq!(controller.binding(stream::SECOND), None);
+    assert_eq!(controller.binding(endpoints[1].input()), None);
     assert_eq!(controller.pending_command(), Some(command.command()));
     assert!(controller.pending_change(bindings[0]).is_none());
     assert_eq!(
@@ -152,6 +152,6 @@ pub(super) fn check(tree: &DeviceTree<'_>) {
         Err(smmu::Error::Active)
     );
     boot_diagnostic::write(
-        "\nPASS smmuv3 stage2=1 granule=4096 abort=1 sync=5 dma=1 downgrade=1 bindings=2 unbound=1 stale=1 recovered=1 queue-return=2 stopped=1\n",
+        "\nPASS pci-iommu-route functions=2 native-inputs=2 dma=1\nPASS smmuv3 stage2=1 granule=4096 abort=1 sync=5 dma=1 downgrade=1 bindings=2 unbound=1 stale=1 recovered=1 queue-return=2 stopped=1\n",
     );
 }

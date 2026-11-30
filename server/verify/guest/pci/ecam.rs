@@ -1,4 +1,4 @@
-//! An EDU function on the virt PCI host with an identity requester map.
+//! An EDU function on the virt PCI host with a firmware-routed controller input.
 use limen_server::metal::{
     memory::access::treaty::device::DeviceWindow,
     platform::description::treaty::devicetree::DeviceTree,
@@ -9,18 +9,21 @@ use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress, Physical
 mod edu;
 use edu::Direction;
 
-pub const RID: u32 = 6 << 3;
+pub const RID: u16 = 6 << 3;
 fn cell(bytes: &[u8], index: usize) -> u32 {
     u32::from_be_bytes(bytes[index * 4..index * 4 + 4].try_into().unwrap())
 }
 
-pub struct Edu(edu::Edu);
+pub struct Edu {
+    device: edu::Edu,
+    input: u32,
+}
 
 impl Edu {
     pub fn open(
         tree: &DeviceTree<'_>,
         expected: PhysicalRange,
-        requester: u32,
+        requester: u16,
         aperture_slot: Option<u8>,
         order: fn(),
         now: fn() -> u64,
@@ -31,19 +34,9 @@ impl Edu {
         });
         let host = hosts.next().unwrap();
         assert!(hosts.next().is_none());
-        let map = host.property(b"iommu-map").unwrap().unwrap();
-        assert!(
-            map.len() == 16 && cell(map, 0) == 0 && cell(map, 2) == 0 && cell(map, 3) > requester
-        );
-        assert!(host.property(b"iommu-map-mask").unwrap().is_none());
-        assert_eq!(
-            tree.phandle(cell(map, 1))
-                .unwrap()
-                .unwrap()
-                .register(0)
-                .unwrap(),
-            expected
-        );
+        let route = host.pci_iommu_route(requester).unwrap().unwrap();
+        let controller = tree.node(route.controller).unwrap();
+        assert_eq!(controller.register(0).unwrap(), expected);
         let ecam = host.register(0).unwrap();
         let reg = ecam.start().get() + u64::from(requester) * 4096;
         let cfg = PhysicalAddress::new(reg)
@@ -94,7 +87,14 @@ impl Edu {
             .range(ByteLength::new(1 << 20))
             .unwrap();
         let bar = unsafe { DeviceWindow::admit(extent, InternalAddress::new(bar)).unwrap() };
-        Self(edu::Edu::admit(bar, order, now, hertz, u32::MAX))
+        Self {
+            device: edu::Edu::admit(bar, order, now, hertz, u32::MAX),
+            input: route.input,
+        }
+    }
+
+    pub fn input(&self) -> u32 {
+        self.input
     }
 
     pub fn transfer(&mut self, iova: u32, write: bool) {
@@ -104,6 +104,6 @@ impl Edu {
             Direction::FromRam
         };
         // Each caller owns the one selected endpoint and its RAM fixture.
-        unsafe { self.0.transfer(iova, direction) };
+        unsafe { self.device.transfer(iova, direction) };
     }
 }
