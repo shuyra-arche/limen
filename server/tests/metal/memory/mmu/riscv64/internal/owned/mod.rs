@@ -61,6 +61,7 @@ use memory::{extent, mapped, retirement};
 #[path = "../../../../../../entry/boot/material/pool.rs"]
 mod pool_material;
 
+mod distinct;
 mod projections;
 mod smp;
 
@@ -70,10 +71,11 @@ mod mapping;
 const PAGE: u64 = 4096;
 const BASE: u64 = 0x8460_0000;
 const PEND_BASE: u64 = 0x8430_0000;
-const PAGES: usize = 64;
+const PAGES: usize = 128;
 const BACKING: usize = 16;
 const CAPACITY: usize = 19;
-const TABLE_SLOTS: usize = 2 * CAPACITY;
+// Each independently constructed root has its own stable receiving slots.
+const TABLE_SLOTS: usize = 3 * CAPACITY;
 const FORMAT: Format = Format::Sv39;
 const ALIAS: u64 = 0xffff_ffc0_0000_0000;
 
@@ -945,6 +947,7 @@ pub fn check(boot: &mut Boot<'_>) {
         .unwrap();
     let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
     let issuer = unsafe { (&mut *(&raw mut ISSUER)).write(issuer) };
+    distinct::check(&mut owner, &tree, boot, range);
     check_contexts(nest, &mut owner, &tree);
     check_processor_context(nest, &mut owner, &tree, boot, range, issuer);
     let other = retain_other_context(&mut owner, &tree);

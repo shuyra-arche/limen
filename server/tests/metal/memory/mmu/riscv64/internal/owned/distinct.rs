@@ -1,0 +1,242 @@
+//! Two live Nests occupy the same virtual address with different ordinary Cells.
+use super::*;
+use limen_server::basis::{
+    cell::{AccessPreparation, AccessRequest, AccessStorage, CellConstruction, CellId, Rights},
+    nest::{MappingId, Placement, ProjectionProgress},
+};
+use limen_treaty::model::{ByteOffset, ByteRange};
+
+const ADDRESS: u64 = ALIAS + PAGE;
+const MAJOR_WORD: u64 = 0xabc0_0171;
+const PEER_WORD: u64 = 0xdef0_0282;
+
+struct Data {
+    cell: CellConstruction,
+    allocation: AllocationConstruction,
+    spend: InitialSpend,
+    input: AccessPreparation,
+}
+
+impl Data {
+    const fn new() -> Self {
+        Self {
+            cell: CellConstruction::new(),
+            allocation: AllocationConstruction::new(),
+            spend: InitialSpend::for_cells(),
+            input: AccessPreparation::new(),
+        }
+    }
+
+    fn publish(
+        &'static self,
+        tree: &Tree<'_>,
+        slot: &'static mut MaybeUninit<CellSlot>,
+        accesses: &'static mut AccessStorage<1>,
+        start: u64,
+    ) -> (CellId, AllocationId) {
+        let slot = slot.write(CellSlot::for_cells(accesses).unwrap());
+        unsafe {
+            mapping::publish_data(
+                tree.allowance,
+                extent(start, start + PAGE),
+                mapped,
+                slot,
+                &self.spend,
+                &self.allocation,
+                &self.cell,
+            )
+        }
+    }
+
+    fn map(&'static self, owner: &mut LocalNest<'_, '_>, cell: CellId) -> MappingId {
+        let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
+        let input = self
+            .cell
+            .prepare(
+                cell,
+                bytes,
+                AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                &self.input,
+                Fast,
+            )
+            .unwrap();
+        let address = InternalAddress::new(ADDRESS);
+        let id =
+            unsafe { owner.map(Placement::Standalone, address, &self.input, input, Fast) }.unwrap();
+        assert_eq!(
+            unsafe { owner.advance_projection(id.projection(), Fast) },
+            Ok(ProjectionProgress::Active)
+        );
+        let observed = owner.mapping_at(address).unwrap().unwrap();
+        assert_eq!(observed.id, id);
+        assert_eq!(observed.target.cell, cell);
+        assert_eq!(observed.target.bytes, bytes);
+        id
+    }
+
+    fn refund(&self, cell: CellId, expected: AllocationId) {
+        self.cell.shut(cell, Fast).unwrap();
+        self.cell.release(cell).unwrap();
+        let mut material = None;
+        unsafe { self.cell.retire(cell, &mut material, Fast) }.unwrap();
+        let mut receipt = None;
+        unsafe { material.unwrap().begin_return(&mut receipt) }
+            .ok()
+            .unwrap();
+        let receipt = receipt.unwrap();
+        assert_eq!(receipt.finish(Fast).unwrap().allocation, expected);
+        receipt.acknowledge().unwrap();
+    }
+}
+
+static MAJOR: Data = Data::new();
+static PEER: Data = Data::new();
+
+pub(super) struct Peer {
+    cell: CellId,
+    major: MappingId,
+}
+
+fn unmap(owner: &mut LocalNest<'_, '_>, id: MappingId) {
+    owner.begin_unmap(id).unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(id.projection(), Fast) },
+        Ok(ProjectionProgress::Removed)
+    );
+    assert_eq!(owner.mapping_at(InternalAddress::new(ADDRESS)), Ok(None));
+}
+
+// Only the original peer dispatcher accesses these positions. Each command
+// returns to the dispatcher before the major sends the next one.
+static mut CONTROL: MaybeUninit<limen_server::metal::memory::mmu::treaty::LocalContext<'static>> =
+    MaybeUninit::uninit();
+static mut OWNER: MaybeUninit<LocalNest<'static, 'static>> = MaybeUninit::uninit();
+
+pub(super) fn start(root: RetainedRoot<CellPage>, firmware: core::ops::Range<usize>) {
+    use limen_server::metal::{
+        platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus,
+    };
+    static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+    static mut SPANS: SpanStorage<1> = SpanStorage::new();
+    static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
+    // Both working trees map the firmware bytes throughout this handshake.
+    let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
+    let tree = DeviceTree::new(bytes).unwrap();
+    let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
+    let cpu = cpus.cpu(smp::peer() as u64).unwrap();
+    let mmu = RiscvMmu::describe(&cpu).unwrap().unwrap();
+    assert_eq!(Context::current(), Some(Context::BARE));
+    let control = unsafe { (&mut *(&raw mut CONTROL)).write(admit_context(mmu).unwrap()) };
+    let mut bound = unsafe { root.bind(control, Fast) }.ok().unwrap();
+    unsafe { bound.install() }.unwrap();
+    let nest = unsafe {
+        (&mut *(&raw mut NEST))
+            .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap())
+    };
+    unsafe { (&mut *(&raw mut OWNER)).write(nest.publish(bound).ok().unwrap()) };
+}
+
+pub(super) fn map_peer(test: Peer) {
+    let owner = unsafe { (&mut *(&raw mut OWNER)).assume_init_mut() };
+    assert_ne!(owner.id(), test.major.nest());
+    PEER.map(owner, test.cell);
+    assert_eq!(owner.observe_mapping(test.major), Err(nest::Error::Gone));
+    let word = ADDRESS as *mut u64;
+    assert_eq!(unsafe { word.read_volatile() }, 0);
+    unsafe { word.write_volatile(PEER_WORD) };
+}
+
+pub(super) fn close() {
+    let owner = unsafe { (&mut *(&raw mut OWNER)).assume_init_mut() };
+    assert_eq!(
+        unsafe { (ADDRESS as *const u64).read_volatile() },
+        PEER_WORD
+    );
+    let mapping = owner
+        .mapping_at(InternalAddress::new(ADDRESS))
+        .unwrap()
+        .unwrap();
+    unmap(owner, mapping.id);
+    owner.begin_delete().unwrap();
+    owner.begin_drain().unwrap();
+    assert!(
+        (0..(CAPACITY * 6 + 2))
+            .any(|_| unsafe { owner.advance_retirement() }.unwrap() == Progress::Retired)
+    );
+    assert_eq!(Context::current(), Some(Context::BARE));
+    unsafe {
+        (&mut *(&raw mut OWNER)).assume_init_drop();
+        (&mut *(&raw mut CONTROL)).assume_init_drop();
+    }
+}
+
+#[inline(never)]
+pub(super) fn check(
+    owner: &mut LocalNest<'_, '_>,
+    primary: &Tree<'_>,
+    boot: &Boot<'_>,
+    range: PhysicalRange,
+) {
+    static mut MAJOR_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+    static mut PEER_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+    static mut MAJOR_ACCESS: AccessStorage<1> = AccessStorage::new();
+    static mut PEER_ACCESS: AccessStorage<1> = AccessStorage::new();
+    let before = primary.allowance.balance().unwrap();
+    let mut peer = Tree {
+        first_slot: 2 * CAPACITY,
+        allowance: primary.allowance,
+        handle: primary.handle,
+        nodes: [None; CAPACITY],
+        count: 0,
+    };
+    let node = prepare_working_tree(&mut peer, boot, range);
+    let root = unsafe { RetainedRoot::prepare(node.store, node.id, Fast) }.unwrap();
+    let start = BASE + (PAGES as u64 - 2) * PAGE;
+    let (first, left) = unsafe {
+        MAJOR.publish(
+            primary,
+            &mut *(&raw mut MAJOR_SLOT),
+            &mut *(&raw mut MAJOR_ACCESS),
+            start,
+        )
+    };
+    let (second, right) = unsafe {
+        PEER.publish(
+            primary,
+            &mut *(&raw mut PEER_SLOT),
+            &mut *(&raw mut PEER_ACCESS),
+            start + PAGE,
+        )
+    };
+    assert_ne!(first, second);
+    assert_ne!(left, right);
+    let major = MAJOR.map(owner, first);
+    let word = ADDRESS as *mut u64;
+    unsafe { word.write_volatile(MAJOR_WORD) };
+    smp::distinct_nest(
+        root,
+        boot.device_tree().unwrap(),
+        Peer {
+            cell: second,
+            major,
+        },
+        || {
+            assert_eq!(unsafe { word.read_volatile() }, MAJOR_WORD);
+            assert_eq!(unsafe { (start as *const u64).read_volatile() }, MAJOR_WORD);
+            assert_eq!(
+                unsafe { ((start + PAGE) as *const u64).read_volatile() },
+                PEER_WORD
+            );
+            unmap(owner, major);
+        },
+    );
+    MAJOR.refund(first, left);
+    PEER.refund(second, right);
+    for node in peer.nodes.iter().flatten() {
+        assert_eq!(node.store.locate(node.allocation), Ok(None));
+    }
+    assert_eq!(primary.allowance.balance(), Ok(before));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS distinct-nests harts=2 same-va=1 distinct-cells=1 independent-writes=1 primary-unmapped=1 peer-still-live=1 exact-refund=1\n",
+    );
+}
