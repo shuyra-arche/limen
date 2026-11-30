@@ -4,7 +4,7 @@ use limen_treaty::model::{
     ByteLength, InternalAddress, InternalRange, PhysicalAddress, PhysicalRange,
 };
 
-use super::super::ENTRIES;
+use super::super::{PAGE_BYTES, TABLE_ENTRIES};
 use super::{
     LocalRoot, TableError, TableId, TablePage,
     path::{Path, Position},
@@ -25,7 +25,6 @@ pub enum TranslationPhase {
     Removed,
 }
 
-const PAGE: u64 = 4096;
 // Four contiguous base pages can require at most two leaf tables, hence
 // four distinct TableStore/Cell Turns. This is a fixed first profile.
 pub(super) const LEAVES: usize = 4;
@@ -102,7 +101,7 @@ impl LocalTranslation {
             let physical = self
                 .physical
                 .start()
-                .advance(ByteLength::new(offset as u64 * PAGE))
+                .advance(ByteLength::new(offset as u64 * PAGE_BYTES))
                 .ok_or(TableError::Layout)?;
             descriptors[offset] = leaf
                 .position
@@ -130,7 +129,7 @@ impl LocalTranslation {
     fn address(&self, index: usize) -> InternalAddress {
         self.range
             .start()
-            .advance(ByteLength::new(index as u64 * PAGE))
+            .advance(ByteLength::new(index as u64 * PAGE_BYTES))
             .expect("original checked translation range")
     }
 }
@@ -160,15 +159,15 @@ impl LocalRoot<'_, '_> {
         access: LeafAccess,
         mode: TurnMode,
     ) -> Result<LocalTranslation, TableError> {
-        if !address.get().is_multiple_of(PAGE)
-            || !physical.get().is_multiple_of(PAGE)
+        if !address.get().is_multiple_of(PAGE_BYTES)
+            || !physical.get().is_multiple_of(PAGE_BYTES)
             || length.get() == 0
-            || !length.get().is_multiple_of(PAGE)
+            || !length.get().is_multiple_of(PAGE_BYTES)
             || access == LeafAccess::ReadExecute
         {
             return Err(TableError::Layout);
         }
-        let pages = length.get() / PAGE;
+        let pages = length.get() / PAGE_BYTES;
         if pages > LEAVES as u64 {
             return Err(TableError::Exhausted);
         }
@@ -180,7 +179,7 @@ impl LocalRoot<'_, '_> {
             .ok_or(TableError::Exhausted)?;
         let mut leaves = [const { None }; LEAVES];
         for (offset, target) in leaves.iter_mut().take(pages as usize).enumerate() {
-            let offset = ByteLength::new(offset as u64 * PAGE);
+            let offset = ByteLength::new(offset as u64 * PAGE_BYTES);
             let address = range.start().advance(offset).expect("checked range");
             let physical = physical
                 .start()
@@ -194,7 +193,7 @@ impl LocalRoot<'_, '_> {
                 .format
                 .index(address, 0)
                 .ok_or(TableError::Layout)?;
-            assert!(index < ENTRIES);
+            assert!(index < TABLE_ENTRIES);
             let descriptor = position
                 .store
                 .format

@@ -428,7 +428,11 @@ fn cross_period(
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
 }
 
-fn service(execution: &Execution, owner: &Fund<'_>, sign: &Sign<'_, 2, Occupancy>) -> DeadlineProgress {
+fn service(
+    execution: &Execution,
+    owner: &Fund<'_>,
+    sign: &Sign<'_, 2, Occupancy>,
+) -> DeadlineProgress {
     let clock = setup::counter().clock();
     let limit = clock.sample().unwrap().count() + clock.frequency().get();
     loop {

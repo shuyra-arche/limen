@@ -14,13 +14,13 @@ use limen_server::{
     basis::{
         cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
         execution::{CageSource, Current, Error, Execution, KernelBinding, RuntimeEntry},
+        nest::table::TableError,
         nest::{
             self, LocalNest, MappingStorage, Nest, NestId, NestIssuer, NestReserve, Phase,
             Progress, SpanPhase, SpanStorage,
         },
         pend::{self, BranchId, DirectSlot},
         room::{Admissions, Occupancy, Participants},
-        nest::table::TableError,
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
     entry::boot::{Boot, Condition, Retirement},

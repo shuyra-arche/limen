@@ -16,7 +16,7 @@ use crate::{
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Insertion, Link, Tree},
-        memory::mmu::treaty::LeafAccess,
+        memory::mmu::treaty::{LeafAccess, descriptor::PAGE_BYTES},
         sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
     },
 };
@@ -60,10 +60,10 @@ fn mapping_input(
 ) -> Result<(PreparedAccess, LeafAccess), cell::Error> {
     let input = receiver.discover(access)?;
     let physical = input.physical();
-    if !physical.length().get().is_multiple_of(4096) {
+    if !physical.length().get().is_multiple_of(PAGE_BYTES) {
         return Err(cell::Error::Access);
     }
-    if !physical.start().get().is_multiple_of(4096) {
+    if !physical.start().get().is_multiple_of(PAGE_BYTES) {
         return Err(cell::Error::Scope);
     }
     let leaf = leaf(input.rights())?;

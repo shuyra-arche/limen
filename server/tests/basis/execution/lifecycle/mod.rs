@@ -153,8 +153,14 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     #[cfg(target_arch = "riscv64")]
     let runtime = {
         assert!(boot.processor() < 4, "unexpected QEMU boot processor");
-        let failure =
-            admission::reject_constructor(&mut boot, stacks, records, admissions, participants, dispatchers);
+        let failure = admission::reject_constructor(
+            &mut boot,
+            stacks,
+            records,
+            admissions,
+            participants,
+            dispatchers,
+        );
         Execution::new(
             failure.major,
             failure.terminal,

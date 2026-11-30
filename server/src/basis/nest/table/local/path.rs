@@ -4,7 +4,10 @@ use limen_treaty::model::InternalAddress;
 
 use super::super::{Exposure, Node};
 use super::{LocalRoot, TableError, TableId, TablePage, TableStore, translation::claim};
-use crate::metal::sync::treaty::TurnMode;
+use crate::metal::{
+    memory::mmu::treaty::descriptor::{LEVEL_BITS, PAGE_SHIFT},
+    sync::treaty::TurnMode,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct Position {
@@ -132,10 +135,12 @@ impl LocalRoot<'_, '_> {
         }
         // A bounded ordinary mapping may straddle two adjacent leaf
         // tables. Check each side using the actual owned walk.
-        if (first.get() >> 21).checked_add(1) != Some(last.get() >> 21) {
+        if (first.get() >> (PAGE_SHIFT + LEVEL_BITS)).checked_add(1)
+            != Some(last.get() >> (PAGE_SHIFT + LEVEL_BITS))
+        {
             return Ok(false);
         }
-        let boundary = last.get() & !((1 << 21) - 1);
+        let boundary = last.get() & !((1 << (PAGE_SHIFT + LEVEL_BITS)) - 1);
         Ok(
             self.vacant_interval(first, InternalAddress::new(boundary - 1), mode)?
                 && self.vacant_interval(InternalAddress::new(boundary), last, mode)?,
@@ -150,11 +155,13 @@ impl LocalRoot<'_, '_> {
     ) -> Result<bool, TableError> {
         match self.path(first, mode) {
             Ok(Path::Missing { parent, .. }) => {
-                let shift = 12 + 9 * parent.store.level;
+                let shift = PAGE_SHIFT + LEVEL_BITS * parent.store.level as u32;
                 Ok(first.get() >> shift == last.get() >> shift)
             }
             Ok(Path::Leaf(position)) => {
-                if first.get() >> 21 != last.get() >> 21 {
+                if first.get() >> (PAGE_SHIFT + LEVEL_BITS)
+                    != last.get() >> (PAGE_SHIFT + LEVEL_BITS)
+                {
                     return Ok(false);
                 }
                 let start = position

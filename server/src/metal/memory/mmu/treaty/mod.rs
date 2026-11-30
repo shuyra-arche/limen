@@ -1,6 +1,7 @@
 //! Shared CPU translation and I/O binding contracts.
 
 pub use super::internal::format::TableFormat;
+pub(crate) mod descriptor;
 pub use super::internal::installation::Installation;
 #[cfg(limen_target)]
 pub use super::internal::installation::{Context, LocalContext, LocalInstall};

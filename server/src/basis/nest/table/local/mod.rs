@@ -56,7 +56,7 @@ pub struct LocalRoot<'control, 'scope> {
     next: Context,
     stage: Stage,
     #[cfg(limen_cooperative)]
-    available: [u64; 8],
+    available: [u64; super::CLAIM_WORDS],
     #[cfg(limen_cooperative)]
     translations: usize,
     #[cfg(limen_cooperative)]
@@ -130,7 +130,7 @@ impl TableStore {
             return Err(TableError::Layout);
         }
         #[cfg(limen_cooperative)]
-        let mut available = [0u64; 8];
+        let mut available = [0u64; super::CLAIM_WORDS];
         let next = self.with_node(id, mode, |node, held| {
             let page = node.private()?;
             let next = unsafe { control.prepare_table(self.format, page.cell.physical().start()) }
@@ -138,10 +138,7 @@ impl TableStore {
             #[cfg(limen_cooperative)]
             {
                 let bytes = page.cell.bytes(held, &page.access)?;
-                let (entries, []) = bytes.as_chunks_mut::<8>() else {
-                    unreachable!("native table geometry");
-                };
-                assert_eq!(entries.len(), super::ENTRIES);
+                let entries = super::descriptor::entries(bytes).ok_or(TableError::Layout)?;
                 for (index, entry) in entries.iter().enumerate() {
                     if borrowed.is_none_or(|branch| branch.index != index)
                         && TablePage::read(entry) == 0
@@ -234,7 +231,7 @@ impl LocalRoot<'_, '_> {
             return Ok(false);
         };
         if start <= end
-            && end < super::ENTRIES
+            && end < super::TABLE_ENTRIES
             && (start..=end).all(|index| self.available[index / 64] & (1 << (index % 64)) != 0)
         {
             return Ok(true);

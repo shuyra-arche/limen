@@ -1,9 +1,6 @@
 //! Cell-backed table custody and joint publication and retirement.
 
-use core::{
-    mem::{self, MaybeUninit},
-    ptr,
-};
+use core::{mem, ptr};
 
 use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
@@ -17,12 +14,16 @@ use crate::{
         memory::allocator::treaty::{
             AllocationId, InitialAccess, MappedStorage, RamPurpose, Retired,
         },
-        memory::mmu::treaty::{LeafAccess, Memory, SwitchError, TableFormat},
+        memory::mmu::treaty::{
+            LeafAccess, Memory, SwitchError, TableFormat,
+            descriptor::{self, Descriptor, PAGE_BYTES, TABLE_ENTRIES},
+        },
         sync::treaty::{TurnAcquireError, TurnLock, TurnMode, TurnWorkspace},
     },
 };
 
-const ENTRIES: usize = 512;
+#[cfg(limen_cooperative)]
+const CLAIM_WORDS: usize = TABLE_ENTRIES.div_ceil(u64::BITS as usize);
 
 mod branch;
 pub use branch::TableBranch;
@@ -99,7 +100,7 @@ struct TablePage {
     exposure: Exposure,
     children: usize,
     #[cfg(limen_cooperative)]
-    claims: [u64; 8],
+    claims: [u64; CLAIM_WORDS],
 }
 
 impl TablePage {
@@ -107,21 +108,19 @@ impl TablePage {
         &self,
         held: &'held mut CellTurn<'_>,
         index: usize,
-    ) -> Result<&'held mut [MaybeUninit<u8>; 8], TableError> {
+    ) -> Result<&'held mut Descriptor, TableError> {
         let bytes = self.cell.bytes(held, &self.access)?;
-        let (entries, []) = bytes.as_chunks_mut::<8>() else {
-            unreachable!("native table geometry");
-        };
+        let entries = descriptor::entries(bytes).ok_or(TableError::Layout)?;
         entries.get_mut(index).ok_or(TableError::Layout)
     }
 
-    fn read(raw: &[MaybeUninit<u8>; 8]) -> u64 {
+    fn read(raw: &Descriptor) -> u64 {
         // The private node is initialized before it grants descriptor access.
-        u64::from_le_bytes(raw.map(|byte| unsafe { byte.assume_init() }))
+        unsafe { descriptor::decode(raw) }
     }
 
-    fn write(raw: &mut [MaybeUninit<u8>; 8], value: u64) {
-        *raw = value.to_le_bytes().map(MaybeUninit::new);
+    fn write(raw: &mut Descriptor, value: u64) {
+        descriptor::encode(raw, value);
     }
 }
 
@@ -175,7 +174,7 @@ impl Node {
         &mut self,
         held: &'held mut CellTurn<'_>,
         index: usize,
-    ) -> Result<&'held mut [MaybeUninit<u8>; 8], TableError> {
+    ) -> Result<&'held mut Descriptor, TableError> {
         self.private()?.entry(held, index)
     }
 }
@@ -205,7 +204,7 @@ impl TableStore {
         branches: &'static mut [TableBranch],
     ) -> Option<Self> {
         if level >= format.levels()
-            || branches.len() > ENTRIES
+            || branches.len() > TABLE_ENTRIES
             || (level == 0 && !branches.is_empty())
             || !branches.iter().all(TableBranch::is_empty)
         {
@@ -241,8 +240,10 @@ impl TableStore {
     ) -> Result<TableId, (MappedStorage<'static>, TableError)> {
         let physical = material.physical();
         // The admitted table formats use a 4 KiB array of 64-bit entries.
-        if physical.length() != ByteLength::new(4096)
-            || !material.mapped_address().is_multiple_of(4096)
+        if physical.length() != ByteLength::new(PAGE_BYTES)
+            || !material
+                .mapped_address()
+                .is_multiple_of(PAGE_BYTES as usize)
             || self.format.branch(physical.start()).is_none()
         {
             return Err((material, TableError::Layout));
@@ -354,7 +355,7 @@ impl TableStore {
                 exposure: Exposure::Private,
                 children: 0,
                 #[cfg(limen_cooperative)]
-                claims: [0; 8],
+                claims: [0; CLAIM_WORDS],
             });
             Ok(())
         })

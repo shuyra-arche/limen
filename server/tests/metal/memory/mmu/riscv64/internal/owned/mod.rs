@@ -3,12 +3,15 @@
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 
-use limen_server::cross::delivery::{Error as DeliveryError, derive_reserve_to_cage, reserve_nest_span, transfer_reserve_to_cage};
+use limen_server::cross::delivery::{
+    Error as DeliveryError, derive_reserve_to_cage, reserve_nest_span, transfer_reserve_to_cage,
+};
 use limen_server::{
     basis::{
         cage::{self, CageStorage, Cancel, CloseProgress},
         cell::CellSlot,
         execution::{CageSource, Error as ExecutionError},
+        nest::table::{LocalRoot, TableBranch, TableError, TableId, TableStore},
         nest::{
             self, LocalNest, MappingStorage, Nest, NestIssuer, NestReserve, Progress, SpanStorage,
         },
@@ -16,7 +19,6 @@ use limen_server::{
             self, DirectSlot, Pend, RecordSlot,
             initial::{Handle, Initial, InitialSpend},
         },
-        nest::table::{LocalRoot, TableBranch, TableError, TableId, TableStore},
     },
     entry::boot::Boot,
     metal::{
@@ -271,7 +273,9 @@ impl Tree<'_> {
 #[inline(never)]
 fn check_leaf(active: &mut LocalRoot<'_, '_>, witness: u64, read_only: u64, writable: u64) {
     // Retain the actual live leaf slot, not a second private byte borrow.
-    use limen_server::{basis::nest::table::TranslationPhase, metal::memory::mmu::treaty::SwitchError};
+    use limen_server::{
+        basis::nest::table::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
+    };
     let address = InternalAddress::new(ALIAS + PAGE);
     let target = PhysicalAddress::new(witness);
     let mut edit = active
@@ -736,8 +740,8 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     let peer_receive = peer.reserve().unwrap();
     let transferred =
         transfer_reserve_to_cage(issuer, (source, moved), &peer, peer_receive, Fast).unwrap();
-    let authorized = reserve_nest_span((peer_source, transferred), &mut *owner, window, Fast)
-        .unwrap();
+    let authorized =
+        reserve_nest_span((peer_source, transferred), &mut *owner, window, Fast).unwrap();
     owner.begin_release_span(authorized).unwrap();
     owner.finish_release_span(authorized).unwrap();
     peer_source.release(transferred, Fast).unwrap();
@@ -750,10 +754,11 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     assert_eq!(space.receipts().result(receive), Ok(Some(moved)));
     assert_eq!(
         reserve_nest_span((source, moved), &mut *owner, window, Fast),
-        Err(DeliveryError::Source(ExecutionError::Cage(cage::Error::StaleHandle))),
+        Err(DeliveryError::Source(ExecutionError::Cage(
+            cage::Error::StaleHandle
+        ))),
     );
-    let authorized = reserve_nest_span((source, child), &mut *owner, window, Fast)
-        .unwrap();
+    let authorized = reserve_nest_span((source, child), &mut *owner, window, Fast).unwrap();
     let child_id = child_revocation.revoke().unwrap().branch_id();
     drop(child_revocation);
     let sweep = SPACE_CHILD.resume_revocation().unwrap().unwrap();
@@ -848,7 +853,9 @@ fn check_cage_pooled_record(
     smp::with_pend_pool_held(pool, || {
         assert!(matches!(
             derive_reserve_to_cage(issuer, parent, child_slot, &cage, receive, window, Fast),
-            Err(DeliveryError::Acquire(limen_server::metal::sync::treaty::TurnAcquireError::Busy))
+            Err(DeliveryError::Acquire(
+                limen_server::metal::sync::treaty::TurnAcquireError::Busy
+            ))
         ));
         assert_eq!(observer.result(receive), Ok(None));
     });

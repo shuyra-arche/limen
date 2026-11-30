@@ -129,7 +129,9 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(value, WITNESS.0[0]);
 
     // Retain the actual live leaf slot, not a second private byte borrow.
-    use limen_server::{basis::nest::table::TranslationPhase, metal::memory::mmu::treaty::SwitchError};
+    use limen_server::{
+        basis::nest::table::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
+    };
     let address = InternalAddress::new(UPPER + PAGE);
     let target = PhysicalAddress::new(witness);
     let mut edit = active

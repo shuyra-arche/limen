@@ -8,11 +8,11 @@ use core::{
 use limen_server::{
     basis::{
         cell::CellSlot,
+        nest::table::{TableError, TableStore},
         pend::{
             self,
             initial::{Initial, InitialSpend, Revoker},
         },
-        nest::table::{TableError, TableStore},
     },
     entry::boot::Boot,
     metal::{

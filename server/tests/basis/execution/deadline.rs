@@ -136,7 +136,11 @@ fn schedule(
     complete()
 }
 
-fn service(execution: &Execution, sign: &Sign<'_, 2, Occupancy>, timer: &mut Timer<'_>) -> DeadlineProgress {
+fn service(
+    execution: &Execution,
+    sign: &Sign<'_, 2, Occupancy>,
+    timer: &mut Timer<'_>,
+) -> DeadlineProgress {
     let limit = timer.counter().unwrap() + counter().clock().frequency().get();
     loop {
         let progress = service_once(execution, sign, timer);

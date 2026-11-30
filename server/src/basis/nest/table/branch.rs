@@ -1,6 +1,6 @@
 //! A branch retains the exact initialized page that its descriptor reaches.
 
-use super::{ENTRIES, Exposure, Node, State, TableError, TableId, TablePage, TableStore};
+use super::{Exposure, Node, State, TABLE_ENTRIES, TableError, TableId, TablePage, TableStore};
 use crate::{
     basis::cell::CellSlot,
     metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
@@ -96,7 +96,7 @@ impl TableStore {
         child_id: TableId,
         mode: TurnMode,
     ) -> Result<(), TableError> {
-        if index >= ENTRIES || self.level != child.level + 1 || self.format != child.format {
+        if index >= TABLE_ENTRIES || self.level != child.level + 1 || self.format != child.format {
             return Err(TableError::Layout);
         }
         let branch = Branch {

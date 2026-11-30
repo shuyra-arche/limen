@@ -2,7 +2,7 @@
 
 use limen_treaty::model::InternalAddress;
 
-use super::super::{ENTRIES, Exposure, TablePage, branch::Branch, retirement::TableProgress};
+use super::super::{Exposure, TABLE_ENTRIES, TablePage, branch::Branch, retirement::TableProgress};
 use super::{
     LocalRoot, TableError, TableId,
     path::{Path, Position},
@@ -30,7 +30,7 @@ fn empty(page: &TablePage, held: &mut CellTurn<'_>) -> Result<bool, TableError> 
     if page.children != 0 || page.claims.iter().any(|&bits| bits != 0) {
         return Ok(false);
     }
-    for index in 0..ENTRIES {
+    for index in 0..TABLE_ENTRIES {
         let word = page.cell.retained_word(held, &page.access, index)?;
         if unsafe { word.as_ptr().read_volatile() } != 0 {
             return Ok(false);

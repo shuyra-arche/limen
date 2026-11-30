@@ -5,11 +5,11 @@ use core::{mem::MaybeUninit, ptr};
 use limen_server::{
     basis::{
         cell::CellSlot,
+        nest::table::{TableBranch, TableId, TableStore},
         pend::{
             self,
             initial::{Initial, InitialSpend, Revoker},
         },
-        nest::table::{TableBranch, TableId, TableStore},
     },
     entry::boot::{Boot, Retirement},
     metal::{

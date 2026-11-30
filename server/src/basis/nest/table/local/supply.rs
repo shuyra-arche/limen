@@ -3,7 +3,9 @@
 use core::ptr::NonNull;
 use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
 
-use super::super::{ENTRIES, Exposure, State, TablePage, branch::Branch};
+use super::super::{
+    Exposure, PAGE_BYTES, State, TABLE_ENTRIES, TablePage, branch::Branch, descriptor,
+};
 use super::{
     LocalRoot, TableError, TableId, TableStore,
     path::{Path, Position},
@@ -77,19 +79,14 @@ fn check_page(
     };
     if private {
         let bytes = page.cell.bytes(held, &page.access)?;
-        let (entries, []) = bytes.as_chunks_mut::<8>() else {
-            unreachable!("native table geometry");
-        };
-        if entries.len() != ENTRIES {
-            return Err(TableError::Layout);
-        }
+        let entries = descriptor::entries(bytes).ok_or(TableError::Layout)?;
         for (index, entry) in entries.iter().enumerate() {
             if TablePage::read(entry) != descriptor(index) {
                 return Err(TableError::Occupied);
             }
         }
     } else {
-        for index in 0..ENTRIES {
+        for index in 0..TABLE_ENTRIES {
             let word = page.cell.retained_word(held, &page.access, index)?;
             if u64::from_le(unsafe { word.as_ptr().read_volatile() }) != descriptor(index) {
                 return Err(TableError::Occupied);
@@ -348,17 +345,17 @@ impl LocalRoot<'_, '_> {
         mode: TurnMode,
     ) -> Result<(), TableError> {
         let length = range.length().get();
-        if !range.start().get().is_multiple_of(4096) || !length.is_multiple_of(4096) {
+        if !range.start().get().is_multiple_of(PAGE_BYTES) || !length.is_multiple_of(PAGE_BYTES) {
             return Err(TableError::Layout);
         }
-        let pages = length / 4096;
+        let pages = length / PAGE_BYTES;
         if pages > LEAVES as u64 || roots.len() > ROOTS {
             return Err(TableError::Exhausted);
         }
         let mut anchors: [Option<Anchor>; ROOTS] = [None; ROOTS];
         let mut count = 0;
         for page in 0..pages {
-            let address = InternalAddress::new(range.start().get() + page * 4096);
+            let address = InternalAddress::new(range.start().get() + page * PAGE_BYTES);
             match self.path(address, mode)? {
                 Path::Leaf(position) => {
                     let index = position

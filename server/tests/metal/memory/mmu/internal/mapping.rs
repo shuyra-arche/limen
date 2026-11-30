@@ -3,8 +3,13 @@
 use core::mem::MaybeUninit;
 
 use limen_server::cross::{
-    delivery::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage},
-    maintenance::{Error as MaintenanceError, begin_flat_maintenance, prepare_flat_maintenance, share_maintenance_to_cage},
+    delivery::{
+        Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
+    },
+    maintenance::{
+        Error as MaintenanceError, begin_flat_maintenance, prepare_flat_maintenance,
+        share_maintenance_to_cage,
+    },
 };
 use limen_server::{
     basis::{
@@ -22,6 +27,7 @@ use limen_server::{
             HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
             HoldingStorage, Phase as FlatPhase,
         },
+        nest::table::{TableError, TableId, TableProgress, TableStore},
         nest::{
             self, LocalNest, MappingId, MappingPhase, MappingProgress, NestIssuer, NestReserve,
             RevocationProgress,
@@ -30,7 +36,6 @@ use limen_server::{
             self, DirectSlot, HoldingAccess,
             initial::{Initial as InitialPend, InitialSpend},
         },
-        nest::table::{TableError, TableId, TableProgress, TableStore},
     },
     metal::{
         memory::{
@@ -1378,7 +1383,9 @@ unsafe fn check_maintenance(
             &DATA_MAINTENANCE,
             Fast,
         ),
-        Err(MaintenanceError::Source(ExecutionError::Cage(cage::Error::TypeMismatch))),
+        Err(MaintenanceError::Source(ExecutionError::Cage(
+            cage::Error::TypeMismatch
+        ))),
     );
     let next_receive = space.reserve().unwrap();
     assert_eq!(
@@ -1389,7 +1396,9 @@ unsafe fn check_maintenance(
             next_receive,
             Fast
         ),
-        Err(DeliveryError::Source(ExecutionError::Cage(cage::Error::TypeMismatch)))
+        Err(DeliveryError::Source(ExecutionError::Cage(
+            cage::Error::TypeMismatch
+        )))
     );
     assert_eq!(space.receipts().result(next_receive), Ok(None));
     let empty = space.reserve().unwrap();
@@ -1410,7 +1419,9 @@ unsafe fn check_maintenance(
     .unwrap();
     assert_eq!(
         stale.transfer(Fast),
-        Err(DeliveryError::Source(ExecutionError::Cage(cage::Error::StaleHandle))),
+        Err(DeliveryError::Source(ExecutionError::Cage(
+            cage::Error::StaleHandle
+        ))),
     );
     assert_eq!(space.receipts().result(empty), Ok(None));
     assert_eq!(space.receipts().result(nest_receive), Ok(Some(nest_handle)));
@@ -1425,7 +1436,9 @@ unsafe fn check_maintenance(
     CageSource::from_owner(&space).release(moved, Fast).unwrap();
     assert_eq!(
         releasing.transfer(Fast),
-        Err(DeliveryError::Source(ExecutionError::Cage(cage::Error::StaleHandle)))
+        Err(DeliveryError::Source(ExecutionError::Cage(
+            cage::Error::StaleHandle
+        )))
     );
     assert_eq!(space.receipts().result(empty), Ok(None));
     space.receipts().cancel(empty).unwrap();
@@ -1446,26 +1459,29 @@ unsafe fn check_maintenance(
             &DATA_MAINTENANCE,
             Fast,
         ),
-        Err(MaintenanceError::Flat(flat::Error::Cell(cell::Error::Scope))),
+        Err(MaintenanceError::Flat(flat::Error::Cell(
+            cell::Error::Scope
+        ))),
     );
     let ticket = prepare_flat_maintenance(
-            source,
-            flat,
-            held,
-            MaintenanceMode::ReadWrite,
-            successor.reference(),
-            &DATA_MAINTENANCE,
-            Fast,
-        )
-        .unwrap();
+        source,
+        flat,
+        held,
+        MaintenanceMode::ReadWrite,
+        successor.reference(),
+        &DATA_MAINTENANCE,
+        Fast,
+    )
+    .unwrap();
     assert_eq!(
         begin_flat_maintenance(source, flat, held, ticket, Fast),
-        Err(MaintenanceError::Flat(flat::Error::Cell(cell::Error::Access)))
+        Err(MaintenanceError::Flat(flat::Error::Cell(
+            cell::Error::Access
+        )))
     );
     flat.accept_maintenance(held, ticket, successor, Fast)
         .unwrap();
-    let round = begin_flat_maintenance(source, flat, held, ticket, Fast)
-        .unwrap();
+    let round = begin_flat_maintenance(source, flat, held, ticket, Fast).unwrap();
     assert_eq!(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
         Err(cell::Error::Shut)

@@ -16,9 +16,7 @@ use limen_server::{
             self, CageOwner, CageRef, CageStorage, CloseProgress, LocalHandle, LocalReceive,
             Segment,
         },
-        execution::{
-            CageSource, Current, Error, Execution, KernelBinding, RuntimeEntry,
-        },
+        execution::{CageSource, Current, Error, Execution, KernelBinding, RuntimeEntry},
         nest::{NestIssuer, NestReserve},
         pend::DirectSlot,
         room::{Admissions, Occupancy, Participants},
@@ -319,7 +317,10 @@ pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRan
         }
         FINALIZE.store(true, Release);
         await_flag(&DONE, "retire original binding");
-        assert_eq!(replay.transfer(Slow), Err(DeliveryError::Source(Error::Gone)));
+        assert_eq!(
+            replay.transfer(Slow),
+            Err(DeliveryError::Source(Error::Gone))
+        );
         target.receipts().forget(receive).unwrap();
         source.receipts().forget(original).unwrap();
         holding
