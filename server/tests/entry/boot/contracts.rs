@@ -1,6 +1,12 @@
 #![no_std]
 
-use limen_server::{basis::pend::{self, initial::{Revoker}}, metal::{memory::allocator::treaty::{self as allocator, AllocationConstruction}, sync::treaty::TurnMode}};
+use limen_server::{
+    basis::pend::{self, Pend, RecordSlot, initial::Revoker},
+    metal::{
+        memory::allocator::treaty::{self as allocator, AllocationConstruction, pool::Pool},
+        sync::treaty::TurnMode,
+    },
+};
 
 pub fn cancel(receiver: &'static AllocationConstruction) -> Result<(), allocator::Error> {
     receiver.shut()?;
@@ -18,8 +24,8 @@ pub fn raw_receiver(receiver: &'static AllocationConstruction) {
 }
 
 #[cfg(contract = "role")]
-pub fn raw_space(revoker: &Revoker) {
-    let _ = &revoker.space;
+pub fn raw_position(revoker: &Revoker) {
+    let _ = &revoker.position;
 }
 
 #[cfg(contract = "mapping")]
@@ -64,4 +70,38 @@ pub fn duplicate_receipt(receipt: &allocator::ReturnReceipt) {
 #[cfg(contract = "return-construction")]
 pub fn manufacture_receipt(source: &'static allocator::Allocator, id: allocator::ReturnId) {
     let _ = allocator::ReturnReceipt { source, id };
+}
+
+pub fn pooled_record(pool: &'static Pool<'static, Pend<u8>>) -> RecordSlot<u8> {
+    RecordSlot::with_pool(pool)
+}
+
+#[cfg(contract = "pend-pool-lifetime")]
+pub fn short_pool(pool: &Pool<'static, Pend<u8>>) -> RecordSlot<u8> {
+    RecordSlot::with_pool(pool)
+}
+
+#[cfg(contract = "pend-pool-permit")]
+pub fn wrong_pool_type(pool: &'static Pool<'static, Pend<u8>>) -> RecordSlot<u16> {
+    RecordSlot::with_pool(pool)
+}
+
+#[cfg(contract = "pend-pool-thread")]
+pub fn non_send_sync_permit(
+    pool: &'static Pool<'static, Pend<*const u8>>,
+) -> RecordSlot<*const u8> {
+    RecordSlot::with_pool(pool)
+}
+
+#[cfg(contract = "cage-close-owner")]
+pub fn reserve_on_recovery(close: &limen_server::basis::cage::CageClose) {
+    let _ = close.reserve();
+}
+
+#[cfg(contract = "cage-close-receipt")]
+pub fn observe_on_recovery(
+    close: &limen_server::basis::cage::CageClose,
+    receive: limen_server::basis::cage::LocalReceive,
+) {
+    let _ = close.result(receive);
 }
