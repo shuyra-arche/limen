@@ -1,7 +1,7 @@
 //! An EDU function on the virt PCI host with a firmware-routed controller input.
 use limen_server::metal::{
     memory::access::treaty::device::DeviceWindow,
-    platform::description::treaty::devicetree::DeviceTree,
+    platform::{description::treaty::devicetree::DeviceTree, pci::EcamBusMaster},
 };
 use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 
@@ -16,6 +16,7 @@ fn cell(bytes: &[u8], index: usize) -> u32 {
 
 pub struct Edu {
     device: edu::Edu,
+    pub source: EcamBusMaster<'static>,
     input: u32,
 }
 
@@ -80,9 +81,15 @@ impl Edu {
             assert_eq!(unsafe { cfg.read_u32(0x10) }.unwrap(), bar as u32);
         }
         let cmd = unsafe { cfg.read_u8(4).unwrap() };
-        unsafe { cfg.write_u8(4, cmd | 6).unwrap() };
+        unsafe { cfg.write_u8(4, cmd | 2).unwrap() };
         order();
-        assert_eq!(unsafe { cfg.read_u8(4).unwrap() } & 6, 6);
+        assert_ne!(unsafe { cfg.read_u8(4).unwrap() } & 2, 0);
+        let original = cfg.physical();
+        let mut source = unsafe { EcamBusMaster::admit(cfg, order) }
+            .map_err(|(_, error)| error)
+            .unwrap();
+        assert_eq!(source.physical(), original);
+        unsafe { source.enable() }.unwrap();
         let extent = PhysicalAddress::new(bar)
             .range(ByteLength::new(1 << 20))
             .unwrap();
@@ -90,6 +97,7 @@ impl Edu {
         Self {
             device: edu::Edu::admit(bar, order, now, hertz, u32::MAX),
             input: route.input,
+            source,
         }
     }
 

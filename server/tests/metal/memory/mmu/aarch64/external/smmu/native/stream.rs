@@ -70,6 +70,20 @@ impl Endpoint {
         }
     }
 
+    pub(super) fn stop(&mut self) {
+        self.edu.source.stop().unwrap();
+        assert!(!self.edu.source.enabled().unwrap());
+    }
+
+    pub(super) fn stopped(&mut self) -> bool {
+        !self.edu.source.enabled().unwrap()
+    }
+
+    pub(super) fn resume(&mut self) {
+        unsafe { self.edu.source.enable() }.unwrap();
+        assert!(self.edu.source.enabled().unwrap());
+    }
+
     pub(super) fn input(&self) -> u32 {
         self.edu.input()
     }

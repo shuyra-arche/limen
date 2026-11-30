@@ -207,6 +207,19 @@ pub fn check(boot: Boot<'_>) {
             !PATTERNS[1 - index]
         );
     }
+    endpoints[0].source.stop().unwrap();
+    assert!(!endpoints[0].source.enabled().unwrap() && endpoints[1].source.enabled().unwrap());
+    for (word, pattern) in words.into_iter().zip(PATTERNS) {
+        unsafe { word.write_volatile(!pattern) };
+    }
+    order();
+    endpoints[0].transfer(IOVA, true);
+    endpoints[1].transfer(IOVA, true);
+    assert_eq!(unsafe { words[0].read_volatile() }, !PATTERNS[0]);
+    assert_eq!(unsafe { words[1].read_volatile() }, PATTERNS[1]);
+    unsafe { endpoints[0].source.enable() }.unwrap();
+    endpoints[0].transfer(IOVA, true);
+    assert_eq!(unsafe { words[0].read_volatile() }, PATTERNS[0]);
     let leaf = profile
         .leaf(physical(payloads), iommu::translation::Access::Read)
         .unwrap();
@@ -256,6 +269,7 @@ pub fn check(boot: Boot<'_>) {
     let (page, queue) = retry(|| controller.shut_queue());
     assert_eq!(queue, address);
     unsafe { controller.open_queue(page, queue) }.unwrap();
+    endpoints[0].source.stop().unwrap();
     let unbind = unsafe { controller.begin_retirement(original) }.unwrap();
     assert_eq!(
         controller.observe(previous.unwrap()),
@@ -264,15 +278,20 @@ pub fn check(boot: Boot<'_>) {
     assert_eq!(controller.binding(inputs[0]), None);
     assert_eq!(controller.pending_command(), Some(unbind.command()));
     assert!(controller.pending_change(other).is_none());
+    assert!(!endpoints[0].source.enabled().unwrap());
     assert_eq!(
         binding::settle(&mut controller, unbind),
         BindingEffect::Unbound(original)
     );
     assert!(controller.pending_command().is_none());
+    assert!(!endpoints[0].source.enabled().unwrap());
+    // Exercise the settled, absent directory entry with the source enabled.
+    unsafe { endpoints[0].source.enable() }.unwrap();
     unsafe { words[0].write_volatile(!PATTERNS[0]) };
     order();
     endpoints[0].transfer(IOVA, true);
     assert_eq!(unsafe { words[0].read_volatile() }, !PATTERNS[0]);
+    endpoints[0].source.stop().unwrap();
     let replacement = unsafe { binding::bind(&mut controller, original.context()) };
     assert_ne!(replacement, original);
     assert_eq!(
@@ -282,6 +301,7 @@ pub fn check(boot: Boot<'_>) {
     for binding in [replacement, diagnostic] {
         unsafe { binding::retire(&mut controller, binding, |_| {}) };
     }
+    unsafe { endpoints[0].source.enable() }.unwrap();
     nested::check(&mut controller, &mut endpoints[0]);
     unsafe { binding::retire(&mut controller, other, |_| {}) };
     let (returned, original) = retry(|| controller.shut_queue());
@@ -296,6 +316,6 @@ pub fn check(boot: Boot<'_>) {
         Err(iommu::Error::Mode)
     );
     boot_diagnostic::write(
-        "\nPASS pci-iommu-route functions=2 native-inputs=2 dma=1\nPASS riscv-iommu sv39=1 directory=1 replacement-rejected=1 off=1 fences=130 walk=1 fault=1 dma=1 downgrade=1 bindings=2 unbound=1 stale=1 recovered=1 queue-return=2\n",
+        "\nPASS pci-source-stop readback=1 dma-blocked=1 peer-live=1 reopened=1 retire-held=1\nPASS pci-iommu-route functions=2 native-inputs=2 dma=1\nPASS riscv-iommu sv39=1 directory=1 replacement-rejected=1 off=1 fences=130 walk=1 fault=1 dma=1 downgrade=1 bindings=2 unbound=1 stale=1 recovered=1 queue-return=2\n",
     );
 }
