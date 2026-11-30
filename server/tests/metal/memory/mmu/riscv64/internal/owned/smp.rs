@@ -87,7 +87,49 @@ static mut GROUPS: [GroupSlot<'static, Segment>; 1] = [const { GroupSlot::EMPTY 
 static mut POOL: MaybeUninit<CagePool> = MaybeUninit::uninit();
 const POOL_BASE: u64 = 0x8431_0000;
 
+type FrozenRoot = limen_server::metal::memory::mmu::internal::RetainedRoot<super::CellPage>;
+static RETURNED_ROOT: TurnLock<Option<FrozenRoot>> = TurnLock::new(None);
+
+/// The major keeps the checked firmware bytes mapped until this handshake
+/// returns. The root covers the peer's resident stack, text and data.
+pub(super) fn use_retained_root(root: FrozenRoot, firmware: core::ops::Range<usize>) -> FrozenRoot {
+    issue(Work::UseRoot(root, firmware));
+    await_flag(&DONE, "peer withdrew the original frozen tree");
+    RETURNED_ROOT.acquire(|slot| slot.take().unwrap()).unwrap()
+}
+
+fn use_root(root: FrozenRoot, firmware: core::ops::Range<usize>) {
+    use limen_server::metal::{
+        memory::mmu::internal::riscv64::{
+            context::Context, description::RiscvMmu, installation::admit_context,
+        },
+        platform::description::treaty::devicetree::DeviceTree,
+        processor::treaty::RiscvCpus,
+    };
+    let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
+    let tree = DeviceTree::new(bytes).unwrap();
+    let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
+    let cpu = cpus.cpu(PEER.load(Relaxed) as u64).unwrap();
+    let mmu = RiscvMmu::describe(&cpu).unwrap().unwrap();
+    let mut control = unsafe { admit_context(mmu) }.unwrap();
+    assert_eq!(Context::current(), Some(Context::BARE));
+    let mut installed = unsafe { root.bind(&mut control, Fast) }.ok().unwrap();
+    unsafe { installed.install() }.unwrap();
+    let value: u64;
+    unsafe {
+        asm!("ld {}, 0({})", out(reg) value, in(reg) super::ALIAS, options(nostack, readonly))
+    };
+    assert_eq!(value, super::WITNESS.0[0]);
+    unsafe { installed.restore() }.unwrap();
+    assert_eq!(Context::current(), Some(Context::BARE));
+    let root = installed.detach(Fast).ok().unwrap();
+    RETURNED_ROOT
+        .acquire(|slot| assert!(slot.replace(root).is_none()))
+        .unwrap();
+}
+
 enum Work {
+    UseRoot(FrozenRoot, core::ops::Range<usize>),
     HoldPool(&'static CagePool),
     HoldPendPool(&'static PendPool),
     Close(CageOwner),
@@ -188,6 +230,7 @@ fn dispatch(_: &'static ()) -> ! {
         }
         let work = WORK.acquire(|slot| slot.take().unwrap()).unwrap();
         match work {
+            Work::UseRoot(root, firmware) => use_root(root, firmware),
             Work::HoldPool(pool) => hold_pool(pool),
             Work::HoldPendPool(pool) => hold_pool(pool),
             Work::Close(owner) => {

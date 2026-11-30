@@ -17,9 +17,9 @@ pub use table::{OwnedBranch, OwnedTable, map_leaf, read_private};
 #[cfg(limen_target)]
 mod owned;
 #[cfg(limen_target)]
-pub use owned::{LocalRoot, LocalTableError};
+pub use owned::{LocalRoot, LocalTableError, RetainedRoot};
 #[cfg(limen_cooperative)]
-pub use owned::{LocalTranslation, TranslationPhase};
+pub use owned::{LocalTranslation, RootRetirement, TranslationPhase};
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 type Native<'scope> = aarch64::installation::NativeRoot;
