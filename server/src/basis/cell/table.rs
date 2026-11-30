@@ -208,13 +208,16 @@ pub fn publish<F: TableFormat>(
     slot.plan(&mut plan);
     store.plan_publication(&mut plan);
     let committed = plan.acquire(mode, |held| {
-        let InitialAccess::ReadWrite = issuer
+        let initial = issuer
             .initial_access(
                 held,
                 original.as_ref().expect("unpublished material"),
                 RamPurpose::PageTable,
             )
             .map_err(|error| TableError::Material(error.into()))?;
+        if initial != InitialAccess::ReadWrite {
+            return Err(TableError::Scope);
+        }
         let id = store.check_publication(held)?;
         let (cell, permit) = slot
             .publish(held, owner(id), &mut original)

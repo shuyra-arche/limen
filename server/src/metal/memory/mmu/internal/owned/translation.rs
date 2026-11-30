@@ -92,12 +92,13 @@ impl<M: TableMaterial> LocalTranslation<M> {
         if self.phase != TranslationPhase::Active || self.protection.is_some() {
             return Err(TableError::State);
         }
-        if !matches!(
-            (self.access, target),
+        match (self.access, target) {
             (LeafAccess::ReadWrite, LeafAccess::ReadOnly)
-                | (LeafAccess::ReadOnly, LeafAccess::ReadWrite)
-        ) {
-            return Err(TableError::Scope);
+            | (LeafAccess::ReadOnly, LeafAccess::ReadWrite) => {}
+            (LeafAccess::ReadExecute, LeafAccess::ReadOnly)
+            | (LeafAccess::ReadOnly, LeafAccess::ReadExecute)
+                if cfg!(target_arch = "riscv64") => {}
+            _ => return Err(TableError::Scope),
         }
         let mut descriptors = [0; LEAVES];
         for (offset, leaf) in self.leaves.iter().enumerate() {
@@ -170,7 +171,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             || !physical.get().is_multiple_of(PAGE_BYTES)
             || length.get() == 0
             || !length.get().is_multiple_of(PAGE_BYTES)
-            || access == LeafAccess::ReadExecute
+            || (access == LeafAccess::ReadExecute && !cfg!(target_arch = "riscv64"))
         {
             return Err(TableError::Layout);
         }
@@ -327,6 +328,12 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             _ => return Err(TableError::State.into()),
         }
         unsafe { self.control.synchronize_leaf(self.next, address) }?;
+        #[cfg(target_arch = "riscv64")]
+        if translation.access == LeafAccess::ReadExecute {
+            // Only this local installation is admitted. Make prior image
+            // writes visible to this hart's instruction fetch before Active.
+            super::super::riscv64::installation::synchronize_instructions();
+        }
         let position = leaf.position;
         position.store.with_node(position.id, mode, |node, held| {
             let page = position.page(node)?;

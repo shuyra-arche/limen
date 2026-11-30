@@ -11,6 +11,7 @@ use super::super::{Allocator, Allowance, AllowanceId, Candidate, Error, RamPurpo
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InitialAccess {
     ReadWrite,
+    ReadExecute,
 }
 
 /// Immutable purpose of one permanently supplied initial Pend receiver.
@@ -35,10 +36,10 @@ impl AllocationPermitSlot {
         }
     }
 
-    pub(crate) const fn cells() -> Self {
+    pub(crate) const fn cells(initial: InitialAccess) -> Self {
         Self {
             purpose: RamPurpose::Cell,
-            initial: Some(InitialAccess::ReadWrite),
+            initial: Some(initial),
         }
     }
 

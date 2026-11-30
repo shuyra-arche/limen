@@ -16,6 +16,12 @@ use crate::metal::{
     processor::{executor::riscv64::entry::status, treaty::try_current_processor},
 };
 
+/// Order the publishing hart's instruction fetch after prior image stores.
+#[cfg(limen_cooperative)]
+pub(in crate::metal::memory::mmu::internal) fn synchronize_instructions() {
+    unsafe { asm!("fence.i", options(nostack)) };
+}
+
 impl Context {
     pub fn current() -> Option<Self> {
         Self::from_bits(read())

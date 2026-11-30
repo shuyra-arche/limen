@@ -56,6 +56,7 @@ fn leaf(rights: Rights) -> Result<LeafAccess, cell::Error> {
     match rights {
         Rights::READ => Ok(LeafAccess::ReadOnly),
         Rights::READ_WRITE => Ok(LeafAccess::ReadWrite),
+        Rights::READ_EXECUTE => Ok(LeafAccess::ReadExecute),
         _ => Err(cell::Error::Access),
     }
 }
@@ -64,7 +65,7 @@ fn rights(access: LeafAccess) -> Rights {
     match access {
         LeafAccess::ReadOnly => Rights::READ,
         LeafAccess::ReadWrite => Rights::READ_WRITE,
-        LeafAccess::ReadExecute => Rights::READ.union(Rights::EXECUTE),
+        LeafAccess::ReadExecute => Rights::READ_EXECUTE,
     }
 }
 
@@ -162,13 +163,7 @@ impl Projection {
             .target
             .as_ref()
             .and_then(|target| target.replacement.as_ref());
-        if translation.phase() != TranslationPhase::Removed
-            || (replacement.is_some()
-                && !matches!(
-                    translation.access(),
-                    LeafAccess::ReadOnly | LeafAccess::ReadWrite
-                ))
-        {
+        if translation.phase() != TranslationPhase::Removed {
             return Err(Error::Cell(cell::Error::Access));
         }
         self.access
@@ -404,8 +399,11 @@ impl LocalNest<'_, '_> {
                     return Err(Error::State);
                 }
                 let leaf = match (original.projection.rights, rights, input.is_some()) {
-                    (Rights::READ_WRITE, Rights::READ, false) => LeafAccess::ReadOnly,
+                    (Rights::READ_WRITE | Rights::READ_EXECUTE, Rights::READ, false) => {
+                        LeafAccess::ReadOnly
+                    }
                     (Rights::READ, Rights::READ_WRITE, true) => LeafAccess::ReadWrite,
+                    (Rights::READ, Rights::READ_EXECUTE, true) => LeafAccess::ReadExecute,
                     _ => return Err(Error::Scope),
                 };
                 let next = revision.checked_add(1).ok_or(Error::Exhausted)?;
@@ -638,7 +636,7 @@ impl LocalNest<'_, '_> {
                         .access
                         .narrow(cell, id.consumer(), translation.physical())
                         .map_err(Error::Cell)?,
-                    (Rights::READ_WRITE, Some(replacement)) => original
+                    (Rights::READ_WRITE | Rights::READ_EXECUTE, Some(replacement)) => original
                         .projection
                         .access
                         .settle_replaced(cell, id.consumer(), replacement, translation.physical())

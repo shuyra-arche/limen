@@ -43,7 +43,13 @@ impl InitialSpend {
     /// The original issuer bounds the first publication to Read/Write; this
     /// spending position does not itself grant access to a published Cell.
     pub const fn for_cells() -> Self {
-        Self::with_permit(AllocationPermitSlot::cells())
+        Self::with_permit(AllocationPermitSlot::cells(InitialAccess::ReadWrite))
+    }
+
+    /// Supply a distinct initial spending position whose original ordinary
+    /// Cell holding can read and execute the initialized image.
+    pub const fn for_executable_cells() -> Self {
+        Self::with_permit(AllocationPermitSlot::cells(InitialAccess::ReadExecute))
     }
 
     const fn with_permit(permit_slot: AllocationPermitSlot) -> Self {
