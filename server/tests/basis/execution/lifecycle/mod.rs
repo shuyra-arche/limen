@@ -29,9 +29,8 @@ use core::{
 
 use limen_server::{
     basis::{
-        cage::{CageOwner, CageStorage, CloseProgress},
+        cage::{self, CageOwner, CageStorage, CloseProgress},
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
-        pend,
         room::{AdmissionId, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
@@ -194,7 +193,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let space = PEND_SPACE.create().unwrap();
     let space_ref = space.reference();
     assert_ne!(space_ref.id(), old.id());
-    assert_eq!(old.counts(), Err(pend::Error::Receiver));
+    assert_eq!(old.counts(), Err(cage::Error::Gone));
     let a = unsafe { execution.create_in_cage(first, space_ref) }.expect("first unit");
     let dormant = unsafe { execution.create(abandoned) }.expect("dormant unit");
     assert_eq!(unsafe { execution.create(second) }, Err(Error::Capacity));
@@ -311,7 +310,7 @@ fn schedule(initial: &'static Initial) -> ! {
             }
             assert_eq!(
                 unsafe { execution.create_in_cage(run_replacement, space_ref) },
-                Err(Error::Pend(pend::Error::Revoked)),
+                Err(Error::Cage(cage::Error::Shutting)),
             );
 
             let resumed = dispatch(a);
@@ -328,7 +327,7 @@ fn schedule(initial: &'static Initial) -> ! {
         assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
     }
     assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Retired));
-    assert_eq!(space_ref.counts(), Err(pend::Error::Receiver));
+    assert_eq!(space_ref.counts(), Err(cage::Error::Gone));
     write("PASS pendspace-binding zero=1 shared=2 one-exit=1 closing=1 last-borrow=1 stale=1\n");
     assert_eq!(execution.reap(b), Ok(End::Returned { value: 41 }));
     assert_eq!(execution.reap(b), Err(Error::Gone));

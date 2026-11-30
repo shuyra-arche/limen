@@ -1,0 +1,135 @@
+//! Handle positions and settlement of exact installed holdings.
+
+use crate::basis::pend::{
+    self, ErasedHoldingRef, HoldingAccess, HoldingPosition, PositionAccess, PositionRef,
+};
+
+use super::{
+    CageBindingRef, CageId, CageRef, CageStorage, Error, Generation, Phase, State, TurnAccess,
+    TurnPlan,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LocalHandle {
+    pub(super) cage: CageId,
+    pub(super) slot: usize,
+    pub(super) generation: Generation,
+}
+
+impl PositionAccess for CageStorage {
+    fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        let _ = plan.insert(&self.state);
+    }
+
+    fn position<'a>(
+        &'static self,
+        held: &'a mut TurnAccess<'_>,
+        epoch: Option<Generation>,
+        index: usize,
+    ) -> Result<&'a mut HoldingPosition, pend::Error> {
+        let state = held.access(&self.state).ok_or(pend::Error::Protection)?;
+        if state.generation != epoch || state.phase == Phase::Vacant {
+            return Err(pend::Error::Receiver);
+        }
+        state
+            .handle_positions()
+            .nth(index)
+            .ok_or(pend::Error::Receiver)
+    }
+}
+
+impl State {
+    pub(super) fn handle_positions(&mut self) -> impl Iterator<Item = &mut HoldingPosition> {
+        self.resident.handles.iter_mut().chain(
+            self.supplied
+                .iter_mut()
+                .flat_map(|segment| segment.get_mut().0.handles.iter_mut()),
+        )
+    }
+
+    pub(super) fn handle(&mut self, id: LocalHandle) -> Result<&mut HoldingPosition, Error> {
+        let original = self
+            .handle_positions()
+            .nth(id.slot)
+            .ok_or(Error::StaleHandle)?;
+        if original.generation() != Some(id.generation) {
+            return Err(Error::StaleHandle);
+        }
+        Ok(original)
+    }
+
+    pub(super) fn holding(
+        &mut self,
+        cage: CageRef,
+        id: LocalHandle,
+    ) -> Result<ErasedHoldingRef, Error> {
+        self.handle(id)?
+            .observe(cage.position(id.slot))
+            .ok_or(Error::StaleHandle)
+    }
+}
+
+impl CageRef {
+    pub(super) fn position(self, index: usize) -> PositionRef {
+        PositionRef::new(self.storage, Some(self.generation), index)
+    }
+
+    pub(crate) fn holding<Permit: Copy>(
+        self,
+        held: &mut TurnAccess<'_>,
+        handle: LocalHandle,
+        binding: Option<CageBindingRef>,
+    ) -> Result<HoldingAccess<Permit>, Error> {
+        if handle.cage != self.id() {
+            return Err(Error::StaleHandle);
+        }
+        let state = self.source_state(held, binding)?;
+        state
+            .holding(self, handle)?
+            .typed()
+            .ok_or(Error::TypeMismatch)
+    }
+
+    pub(crate) fn prepare_release(self, handle: LocalHandle) -> Result<HandleRelease, Error> {
+        if handle.cage != self.id() {
+            return Err(Error::StaleHandle);
+        }
+        self.storage.state.acquire(|state| {
+            self.check(state)?;
+            Ok(HandleRelease {
+                reference: self,
+                handle,
+                holding: state.holding(self, handle)?,
+            })
+        })?
+    }
+}
+
+pub(crate) struct HandleRelease {
+    pub(super) reference: CageRef,
+    pub(super) handle: LocalHandle,
+    pub(super) holding: ErasedHoldingRef,
+}
+
+impl HandleRelease {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+        self.reference.plan(plan);
+        self.holding.plan_release(plan);
+    }
+
+    pub(crate) fn settle(
+        self,
+        held: &mut TurnAccess<'_>,
+        binding: Option<CageBindingRef>,
+    ) -> Result<(), Error> {
+        let reference = self.reference;
+        let state = reference.locked(held)?;
+        if let Some(binding) = binding {
+            reference.check_binding(state, binding)?;
+        }
+        if state.holding(reference, self.handle)? != self.holding {
+            return Err(Error::StaleHandle);
+        }
+        Ok(self.holding.release(held)?)
+    }
+}

@@ -1,6 +1,6 @@
 #![no_std]
 
-use limen_server::{basis::pend::{self, Revoker}, metal::{memory::allocator::treaty::{self as allocator, AllocationConstruction}, sync::treaty::TurnMode}};
+use limen_server::{basis::pend::{self, initial::{Revoker}}, metal::{memory::allocator::treaty::{self as allocator, AllocationConstruction}, sync::treaty::TurnMode}};
 
 pub fn cancel(receiver: &'static AllocationConstruction) -> Result<(), allocator::Error> {
     receiver.shut()?;

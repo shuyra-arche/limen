@@ -300,7 +300,7 @@ impl LocalNest<'_, '_> {
         })?
     }
 
-    fn check_span_reservation(&self, range: InternalRange) -> Result<(), Error> {
+    pub(super) fn check_span_reservation(&self, range: InternalRange) -> Result<(), Error> {
         check_span_alignment(range)?;
         self.binding.state().acquire(|state| {
             let record = state.record(self.id())?;
@@ -568,7 +568,7 @@ impl LocalNest<'_, '_> {
     }
 }
 
-fn check_span_alignment(range: InternalRange) -> Result<(), Error> {
+pub(super) fn check_span_alignment(range: InternalRange) -> Result<(), Error> {
     if !range.start().get().is_multiple_of(4096) || !range.end().get().is_multiple_of(4096) {
         return Err(Error::Scope);
     }

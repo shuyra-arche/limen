@@ -5,7 +5,10 @@ use core::{mem::MaybeUninit, ptr};
 use limen_server::{
     basis::{
         cell::CellSlot,
-        pend::{self, Initial, InitialSpend, Revoker},
+        pend::{
+            self,
+            initial::{Initial, InitialSpend, Revoker},
+        },
         table::{TableBranch, TableId, TableStore},
     },
     entry::boot::{Boot, Retirement},
@@ -39,14 +42,14 @@ static mut SPARE_TABLES: [MaybeUninit<TableStore>; SPARES] =
 static mut SPARE_BRANCHES: [[TableBranch; 2]; SPARES] = [const { [TableBranch::EMPTY; 2] }; SPARES];
 static mut TABLES: [MaybeUninit<TableStore>; LEVELS] = [const { MaybeUninit::uninit() }; LEVELS];
 static mut ALLOWANCE: Option<Allowance> = None;
-static mut HANDLE: Option<pend::Handle> = None;
+static mut HANDLE: Option<pend::initial::Handle> = None;
 static mut REVOCATION: Option<Revoker> = None;
 static mut ALLOCATION: Option<Allocation> = None;
 
 unsafe fn make_table(
     store: &'static TableStore,
     allowance: &Allowance,
-    handle: pend::Handle,
+    handle: pend::initial::Handle,
     slot: usize,
     range: PhysicalRange,
 ) -> (TableId, AllocationId) {
@@ -102,7 +105,7 @@ pub(super) struct Tree {
     pub(super) nodes: [Node; LEVELS],
     pub(super) spares: [Option<Node>; SPARES],
     pub(super) allowance: &'static Allowance,
-    handle: pend::Handle,
+    handle: pend::initial::Handle,
     closing: &'static Revoker,
     balance: Balance,
 }

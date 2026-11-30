@@ -5,7 +5,7 @@ use core::{fmt, marker::PhantomData, ptr};
 use crate::{
     basis::{
         flat::{FlatPermit, HeldAt},
-        pend::RootRef,
+        pend::HoldingLocator,
     },
     metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
@@ -335,7 +335,7 @@ impl MaintenanceRequestId {
         Ok(offer)
     }
 
-    pub(in crate::basis) fn successor(self) -> Result<RootRef<FlatPermit>, Error> {
+    pub(in crate::basis) fn successor(self) -> Result<HoldingLocator<FlatPermit>, Error> {
         self.control_successor()?.ordinary()
     }
 

@@ -11,7 +11,7 @@ use super::{
 use crate::{
     basis::{
         flat::{FlatPermit, HeldAt},
-        pend::RootHolding,
+        pend::HoldingAccess,
     },
     metal::memory::{
         access::treaty::ram::{RetainedRange, RetainedSnapshot},
@@ -27,7 +27,7 @@ pub struct ConversionSource {
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
     pub request: MaintenanceRequestId,
-    pub control: RootHolding<FlatPermit>,
+    pub control: HoldingAccess<FlatPermit>,
 }
 
 impl ConversionSource {

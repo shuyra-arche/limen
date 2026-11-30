@@ -3,8 +3,8 @@
 use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
 
 use super::{
-    AccessCursor, CellId, CellRef, CellReturn, Error, Flat, FlatId, FlatPermit, FlatRight,
-    FlatSlot, HeldAt, Phase, RootHolding, RootSlot, State, TurnAccess, TurnLock, TurnMode,
+    AccessCursor, CellId, CellRef, CellReturn, DirectSlot, Error, Flat, FlatId, FlatPermit,
+    FlatRight, FlatSlot, HeldAt, HoldingAccess, Phase, State, TurnAccess, TurnLock, TurnMode,
     TurnPlan, TurnWorkspace, cell,
     content::{ContentBoundary, ContentDisposition},
     recoverable::{
@@ -55,7 +55,7 @@ enum Record {
 
 #[derive(Clone, Copy)]
 enum DeleteHolding {
-    Ordinary(RootHolding<FlatPermit>),
+    Ordinary(HoldingAccess<FlatPermit>),
     Recoverable(RecoveryHolding),
 }
 
@@ -72,7 +72,7 @@ impl Record {
 /// A prepaid independent DELETE position for a trusted Flat constructor.
 /// Its dedicated Cell receiver supplies one outstanding handoff at a time.
 pub struct FlatRetirement {
-    root: RootSlot<FlatPermit>,
+    root: DirectSlot<FlatPermit>,
     recoverable: RecoveryReceiver,
     record: TurnLock<Record>,
     returning: CellReturn,
@@ -81,7 +81,7 @@ pub struct FlatRetirement {
 impl FlatRetirement {
     pub const fn new() -> Self {
         Self {
-            root: RootSlot::new(),
+            root: DirectSlot::new(),
             recoverable: RecoveryReceiver::new(),
             record: TurnLock::new(Record::Vacant),
             returning: CellReturn::new(),

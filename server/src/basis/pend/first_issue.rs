@@ -7,7 +7,7 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::{Error, ResidentRoot};
+use super::{Error, LeafSlot};
 
 /// Finite policy bound for one atomic group. The caller supplies the actual
 /// Turn capacity for every receiver, issuer, and resource participant.
@@ -385,7 +385,7 @@ struct ReceiverState<Source, Permit> {
     owned: bool,
     generation: Option<Generation>,
     record: ReceiveRecord<Source, Permit>,
-    root: ResidentRoot<Permit>,
+    root: LeafSlot<Permit>,
 }
 
 /// The actual recipient's prepaid stable receive and holding position.
@@ -398,7 +398,7 @@ impl<Source, Permit> FirstReceiver<Source, Permit> {
             owned: false,
             generation: None,
             record: ReceiveRecord::Vacant,
-            root: ResidentRoot::EMPTY,
+            root: LeafSlot::EMPTY,
         }))
     }
 

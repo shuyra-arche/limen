@@ -14,7 +14,7 @@ use crate::{
         flat::{
             self, ConversionReceipt, Flat, FlatConversion, FlatRight, HeldAt, HoldingOperation,
         },
-        pend::RootHolding,
+        pend::HoldingAccess,
     },
     metal::{
         memory::allocator::treaty::{
@@ -33,8 +33,8 @@ fn cell_slot() -> &'static CellSlot {
 fn quiesce(
     flat: &Flat,
     held: HeldAt,
-    control: RootHolding<flat::FlatPermit>,
-    successor: RootHolding<flat::FlatPermit>,
+    control: HoldingAccess<flat::FlatPermit>,
+    successor: HoldingAccess<flat::FlatPermit>,
 ) -> ConversionSource {
     let (request, round) = begin_flat_maintenance(
         flat,

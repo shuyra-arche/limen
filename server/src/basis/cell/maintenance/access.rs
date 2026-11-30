@@ -19,7 +19,7 @@ use crate::{
             full_range,
         },
         flat::{FlatPermit, HeldAt},
-        pend::RootHolding,
+        pend::HoldingAccess,
     },
     metal::{
         memory::access::treaty::ram::{RetainedBytes, RetainedRange},
@@ -32,7 +32,7 @@ const MAX_BYTES: u64 = 4096;
 /// An exact stable boundary and independently authorized byte range.
 /// This is an input to joint admission, not itself byte authority.
 #[derive(Clone, Copy)]
-pub struct MaintenanceSlice<C = RootHolding<FlatPermit>> {
+pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>> {
     pub held: HeldAt,
     pub round: MaintenanceId,
     pub after: Option<AccessId>,

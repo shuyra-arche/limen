@@ -14,7 +14,7 @@ use super::{
 use crate::{
     basis::{
         cell::{CellSlot, MaintenanceControl, construction::ClearedCell},
-        pend::{Handle, first_issue::Reference},
+        pend::{first_issue::Reference, initial::Handle},
     },
     metal::{identity::treaty::Generation, memory::allocator::treaty::MappedStorage},
 };

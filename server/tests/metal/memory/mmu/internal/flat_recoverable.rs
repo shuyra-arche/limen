@@ -20,8 +20,9 @@ use limen_server::{
         },
         nest::{LocalNest, MappingId, MappingProgress, SpanId},
         pend::{
-            self, Handle, Initial, InitialSpend, Revoker, RootSlot,
+            self, DirectSlot,
             first_issue::{ReceiveId, Receiver},
+            initial::{Handle, Initial, InitialSpend, Revoker},
         },
     },
     metal::{
@@ -61,8 +62,8 @@ static mut CELLS: [MaybeUninit<CellSlot>; 2] = [const { MaybeUninit::uninit() };
 static STAGE_SPENDING: InitialSpend = InitialSpend::for_cells();
 static STAGE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static STAGE_CELL: CellConstruction = CellConstruction::new();
-static STAGE_HOLD: RootSlot<flat::FlatPermit> = RootSlot::new();
-static STAGE_CONTROL: [RootSlot<flat::FlatPermit>; 2] = [const { RootSlot::new() }; 2];
+static STAGE_HOLD: DirectSlot<flat::FlatPermit> = DirectSlot::new();
+static STAGE_CONTROL: [DirectSlot<flat::FlatPermit>; 2] = [const { DirectSlot::new() }; 2];
 static STAGE_HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
 static STAGE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static CANDIDATE_SPENDING: InitialSpend = InitialSpend::for_cells();

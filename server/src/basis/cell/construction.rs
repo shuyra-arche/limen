@@ -6,7 +6,8 @@ use limen_treaty::model::PhysicalRange;
 
 use super::{
     Admission, AllocationId, Cell, CellConstruction, CellId, CellPermit, CellSlot, Construction,
-    Error, Handle, MappedStorage, Role, Root, TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
+    Error, Handle, LeafAuthorization, MappedStorage, Role, TurnAccess, TurnMode, TurnPlan,
+    TurnWorkspace,
 };
 use crate::metal::memory::allocator::treaty::{InitialAccess, RamPurpose};
 
@@ -160,7 +161,7 @@ impl<'held> PreparedInitialCell<'held> {
             Construction {
                 cell: original,
                 disposition: Some(cell),
-                holding: Root::held(permit),
+                holding: LeafAuthorization::held(permit),
             },
         );
         original.id()
@@ -189,7 +190,7 @@ impl<'held> PreparedInitialCell<'held> {
             Construction {
                 cell: cell.0,
                 disposition: None,
-                holding: Root::held(permit),
+                holding: LeafAuthorization::held(permit),
             },
         );
         (cell, id)

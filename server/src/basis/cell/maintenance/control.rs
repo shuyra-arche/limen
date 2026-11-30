@@ -4,7 +4,7 @@ use crate::{
     basis::{
         flat::{FlatId, FlatPermit, RecoveryHolding, RecoveryPermit, RecoveryRole},
         pend::{
-            RootHolding, RootRef,
+            HoldingAccess, HoldingLocator,
             first_issue::{IssueId, Reference},
         },
     },
@@ -20,7 +20,7 @@ pub struct MaintenanceControl(Authority);
 
 #[derive(Clone, Copy)]
 enum Authority {
-    Ordinary(RootHolding<FlatPermit>),
+    Ordinary(HoldingAccess<FlatPermit>),
     Recovery(RecoveryHolding, IssueId),
 }
 
@@ -31,18 +31,18 @@ pub struct MaintenanceControlRef(Observation);
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Observation {
-    Ordinary(RootRef<FlatPermit>),
+    Ordinary(HoldingLocator<FlatPermit>),
     Recovery(Reference<FlatId, RecoveryPermit>, IssueId),
 }
 
-impl From<RootHolding<FlatPermit>> for MaintenanceControl {
-    fn from(holding: RootHolding<FlatPermit>) -> Self {
+impl From<HoldingAccess<FlatPermit>> for MaintenanceControl {
+    fn from(holding: HoldingAccess<FlatPermit>) -> Self {
         Self(Authority::Ordinary(holding))
     }
 }
 
-impl From<RootRef<FlatPermit>> for MaintenanceControlRef {
-    fn from(reference: RootRef<FlatPermit>) -> Self {
+impl From<HoldingLocator<FlatPermit>> for MaintenanceControlRef {
+    fn from(reference: HoldingLocator<FlatPermit>) -> Self {
         Self(Observation::Ordinary(reference))
     }
 }
@@ -62,7 +62,7 @@ impl MaintenanceControl {
         Self(Authority::Recovery(holding, issue))
     }
 
-    pub(in crate::basis) fn ordinary_holding(self) -> Option<RootHolding<FlatPermit>> {
+    pub(in crate::basis) fn ordinary_holding(self) -> Option<HoldingAccess<FlatPermit>> {
         match self.0 {
             Authority::Ordinary(holding) => Some(holding),
             Authority::Recovery(..) => None,
@@ -156,7 +156,7 @@ impl MaintenanceControlRef {
         Self(Observation::Recovery(reference, issue))
     }
 
-    pub(super) fn ordinary(self) -> Result<RootRef<FlatPermit>, Error> {
+    pub(super) fn ordinary(self) -> Result<HoldingLocator<FlatPermit>, Error> {
         match self.0 {
             Observation::Ordinary(reference) => Ok(reference),
             Observation::Recovery(..) => Err(Error::Scope),

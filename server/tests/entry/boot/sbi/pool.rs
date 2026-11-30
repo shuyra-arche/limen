@@ -2,10 +2,7 @@ use core::{mem::MaybeUninit, ptr};
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 
 use limen_server::{
-    basis::{
-        cage::{CageRef, CageStorage, Cancel, CloseProgress, Segment},
-        pend,
-    },
+    basis::cage::{self, CageRef, CageStorage, Cancel, CloseProgress, Segment},
     entry::boot::Boot,
     metal::{
         memory::allocator::treaty::{
@@ -187,32 +184,33 @@ fn check_cage(boot: &Boot<'_>) {
     for position in &mut receipts[..4] {
         *position = Some(cage.reserve().unwrap());
     }
-    assert_eq!(cage.reserve(), Err(pend::Error::Capacity));
+    assert_eq!(cage.reserve(), Err(cage::Error::Capacity));
     // Occupy the real Pool so failure cannot enlarge the resident table.
     let mut temporary = [const { None }; 32];
     let temporary = &mut temporary[..original.geometry.slots];
     for position in &mut *temporary {
         pool.reserve(position).unwrap();
     }
-    assert_eq!(cage.supply(pool, Fast), Err(pend::Error::Pool(Error::Full)));
-    assert_eq!(cage.reserve(), Err(pend::Error::Capacity));
+    assert_eq!(cage.supply(pool, Fast), Err(cage::Error::Pool(Error::Full)));
+    assert_eq!(cage.reserve(), Err(cage::Error::Capacity));
     for position in temporary {
         position.take().unwrap().cancel().ok().unwrap();
     }
     cage.supply(pool, Fast).unwrap();
     assert_eq!(pool.capacity().unwrap().free + 1, original.geometry.slots);
-    assert_eq!(cage.supply(pool, Fast), Err(pend::Error::Capacity));
+    assert_eq!(cage.supply(pool, Fast), Err(cage::Error::Capacity));
     for position in &mut receipts[4..] {
         *position = Some(cage.reserve().unwrap());
     }
-    assert_eq!(cage.reserve(), Err(pend::Error::Capacity));
+    assert_eq!(cage.reserve(), Err(cage::Error::Capacity));
     assert_eq!(pool.shut(group), Err(Error::Busy));
 
     let cage_ref = cage.reference();
+    let observer = cage.receipts();
     with_cage_borrows(cage_ref, 16, || {
-        assert_eq!(cage_ref.with_borrow(|| ()), Err(pend::Error::References));
+        assert_eq!(cage_ref.with_borrow(|| ()), Err(cage::Error::References));
         cage.begin_close().unwrap();
-        assert_eq!(cage.supply(pool, Fast), Err(pend::Error::Revoked));
+        assert_eq!(cage.supply(pool, Fast), Err(cage::Error::Shutting));
         let successor = CAGE.resume_close().unwrap().unwrap();
         for _ in 0..7 {
             assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
@@ -221,8 +219,8 @@ fn check_cage(boot: &Boot<'_>) {
     });
     let successor = CAGE.resume_close().unwrap().unwrap();
     for receive in receipts.into_iter().flatten() {
-        assert_eq!(successor.cancel(receive), Ok(Cancel::Cancelled));
-        successor.forget(receive).unwrap();
+        assert_eq!(observer.cancel(receive), Ok(Cancel::Cancelled));
+        observer.forget(receive).unwrap();
     }
     for _ in 0..6 {
         assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
@@ -231,7 +229,7 @@ fn check_cage(boot: &Boot<'_>) {
     assert_eq!(pool.capacity().unwrap().free, original.geometry.slots);
     let next = CAGE.create().unwrap();
     assert_ne!(next.reference().id(), cage_ref.id());
-    assert_eq!(cage_ref.counts(), Err(pend::Error::Receiver));
+    assert_eq!(cage_ref.counts(), Err(cage::Error::Gone));
     next.begin_close().unwrap();
     for _ in 0..8 {
         assert_eq!(next.advance_close(Fast), Ok(CloseProgress::Pending));

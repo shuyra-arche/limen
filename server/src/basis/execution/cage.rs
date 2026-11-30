@@ -2,13 +2,13 @@
 
 use crate::{
     basis::{
-        cage::{CageBindingRef, CageOwner, CageRef, Cancel, LocalHandle, LocalReceive},
-        pend::{Error, RootHolding},
+        cage::{self, CageBindingRef, CageOwner, CageRef, Cancel, LocalHandle, LocalReceive},
+        pend::HoldingAccess,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::Current;
+use super::{Current, Error};
 
 /// A trusted open-space owner or the original currently executing Unit.
 /// Only the latter can use an already installed source during closure.
@@ -48,14 +48,17 @@ impl CageSource<'_> {
         let Some(current) = self.current else {
             return Ok(None);
         };
-        current.occupancy().map_err(|_| Error::Receiver)?;
+        current.occupancy()?;
         let units = held
             .access(&current.execution.units)
             .ok_or(Error::Protection)?;
-        let (binding, _) = units.live(current.unit).map_err(|_| Error::Receiver)?;
-        let space = binding.cage.as_ref().ok_or(Error::Receiver)?;
+        let (binding, _) = units.live(current.unit)?;
+        let space = binding
+            .cage
+            .as_ref()
+            .ok_or(Error::Cage(cage::Error::StaleBinding))?;
         if space.reference() != self.reference {
-            return Err(Error::Receiver);
+            return Err(cage::Error::StaleBinding.into());
         }
         Ok(Some(space.proof()))
     }
@@ -63,13 +66,13 @@ impl CageSource<'_> {
     pub(crate) fn holding<Permit: Copy>(
         self,
         handle: LocalHandle,
-    ) -> Result<RootHolding<Permit>, Error> {
+    ) -> Result<HoldingAccess<Permit>, Error> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
         plan.acquire(TurnMode::Fast, |held| {
             let origin = self.origin(held)?;
-            self.reference.holding(held, handle, origin)
+            Ok(self.reference.holding(held, handle, origin)?)
         })?
     }
 
@@ -77,11 +80,11 @@ impl CageSource<'_> {
         self,
         held: &mut TurnAccess<'_>,
         handle: LocalHandle,
-        original: RootHolding<Permit>,
+        original: HoldingAccess<Permit>,
     ) -> Result<(), Error> {
         let origin = self.origin(held)?;
         if self.reference.holding(held, handle, origin)? != original {
-            return Err(Error::Receiver);
+            return Err(cage::Error::StaleHandle.into());
         }
         Ok(())
     }
@@ -95,7 +98,7 @@ impl CageSource<'_> {
         release.plan(&mut plan);
         plan.acquire(mode, |held| {
             let origin = self.origin(held)?;
-            release.settle(held, origin)
+            Ok(release.settle(held, origin)?)
         })?
     }
 
@@ -107,7 +110,7 @@ impl CageSource<'_> {
         self.plan(&mut plan);
         plan.acquire(TurnMode::Fast, |held| {
             let binding = self.origin(held)?.ok_or(Error::Protection)?;
-            self.reference.reserve_bound(held, binding)
+            Ok(self.reference.reserve_bound(held, binding)?)
         })?
     }
 
@@ -117,7 +120,7 @@ impl CageSource<'_> {
         self.plan(&mut plan);
         plan.acquire(TurnMode::Fast, |held| {
             let binding = self.origin(held)?.ok_or(Error::Protection)?;
-            self.reference.result_bound(held, binding, receive)
+            Ok(self.reference.result_bound(held, binding, receive)?)
         })?
     }
 
@@ -127,7 +130,7 @@ impl CageSource<'_> {
         self.plan(&mut plan);
         plan.acquire(TurnMode::Fast, |held| {
             let binding = self.origin(held)?.ok_or(Error::Protection)?;
-            self.reference.cancel_bound(held, binding, receive)
+            Ok(self.reference.cancel_bound(held, binding, receive)?)
         })?
     }
 
@@ -137,7 +140,7 @@ impl CageSource<'_> {
         self.plan(&mut plan);
         plan.acquire(TurnMode::Fast, |held| {
             let binding = self.origin(held)?.ok_or(Error::Protection)?;
-            self.reference.forget_bound(held, binding, receive)
+            Ok(self.reference.forget_bound(held, binding, receive)?)
         })?
     }
 }

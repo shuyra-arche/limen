@@ -7,7 +7,7 @@ use limen_treaty::model::PageOffset;
 use crate::{
     basis::{
         cell::{CellConstruction, CellId, CellReturn},
-        pend::RootRef,
+        pend::HoldingLocator,
     },
     metal::{
         identity::treaty::Generation,
@@ -25,20 +25,20 @@ pub enum HoldingOperation {
     Hold {
         target: FlatId,
         at: PageOffset,
-        hold: RootRef<FlatPermit>,
+        hold: HoldingLocator<FlatPermit>,
         construction: &'static CellConstruction,
         cell: CellId,
     },
     Transfer {
         source: HeldAt,
-        transfer: RootRef<FlatPermit>,
+        transfer: HoldingLocator<FlatPermit>,
         target: FlatId,
         at: PageOffset,
-        hold: RootRef<FlatPermit>,
+        hold: HoldingLocator<FlatPermit>,
     },
     Release {
         source: HeldAt,
-        release: RootRef<FlatPermit>,
+        release: HoldingLocator<FlatPermit>,
         receiver: &'static CellReturn,
     },
 }

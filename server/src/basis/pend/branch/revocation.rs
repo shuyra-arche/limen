@@ -49,13 +49,13 @@ impl UseTarget {
 /// do not retain another edge or advance discovery.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Registration {
-    branch: BranchRef,
+    branch: BranchLocator,
     ordinal: u64,
     target: UseTarget,
 }
 
 pub(crate) struct PreparedUse {
-    branch: BranchRef,
+    branch: BranchLocator,
     position: index::Position,
     target: UseTarget,
 }
@@ -145,7 +145,7 @@ impl Registration {
     }
 }
 
-impl BranchRef {
+impl BranchLocator {
     fn prepare_use(
         self,
         held: &mut TurnAccess<'_>,
@@ -160,7 +160,7 @@ impl BranchRef {
     }
 }
 
-impl<Permit: Copy> RootHolding<Permit> {
+impl<Permit: Copy> HoldingAccess<Permit> {
     pub(crate) fn register_use(
         self,
         held: &mut TurnAccess<'_>,
@@ -210,9 +210,9 @@ impl Schedule {
 }
 
 enum Candidate {
-    Child(index::Edge<BranchRef>),
+    Child(index::Edge<BranchLocator>),
     Use(index::Edge<UseTarget>),
-    Transferred(index::Edge<BranchRef>),
+    Transferred(index::Edge<BranchLocator>),
     Idle,
     Settled,
 }
@@ -254,14 +254,14 @@ impl Branch {
     }
 }
 
-impl Revocation {
+impl Sweep {
     /// Visit at most MAX_DEPTH resident branches and perform one handoff or
     /// detach one shut, settled child. Physical reclamation belongs to the
     /// original storage owner and can happen after this sweep has settled.
     pub(crate) fn discover(&self, mode: TurnMode) -> Result<Discovery, Error> {
         let root = self.0;
         let mut target = root;
-        let mut via: Option<(BranchRef, index::Edge<BranchRef>)> = None;
+        let mut via: Option<(BranchLocator, index::Edge<BranchLocator>)> = None;
         for _ in 0..MAX_DEPTH {
             let mut work = TurnWorkspace::<3>::new();
             let mut plan = work.plan();
@@ -290,10 +290,12 @@ impl Revocation {
                 }
                 let candidate = record.select();
                 if let (Candidate::Settled, Some((parent, edge))) = (&candidate, via) {
-                    if record.parent != Some(parent) {
-                        return Err(Error::Receiver);
-                    }
-                    record.parent = None;
+                    let original_parent = record
+                        .parent
+                        .as_mut()
+                        .filter(|original| original.branch == parent && original.indexed)
+                        .ok_or(Error::Receiver)?;
+                    original_parent.indexed = false;
                     let original = parent.get(held).expect("protected parent edge");
                     assert!(original.children.contains(edge.ordinal, target));
                     assert!(original.children.remove(target));
@@ -350,7 +352,10 @@ impl Revocation {
                             return Ok(Discovery::Progress);
                         }
                         let child = edge.value.get(held)?;
-                        if child.parent != Some(target) {
+                        if !child
+                            .parent
+                            .is_some_and(|parent| parent.branch == target && parent.indexed)
+                        {
                             return Err(Error::Receiver);
                         }
                         child.admission = Admission::Shut;
@@ -365,9 +370,9 @@ impl Revocation {
     }
 }
 
-impl<Permit: Copy + Send> RootSlot<Permit> {
+impl<Permit: Copy + Send, Placement: Send + 'static> BranchStorage<Permit, Placement> {
     /// Recover only an already closed branch.
-    pub fn resume_revocation(&'static self) -> Result<Option<Revocation>, Error> {
+    pub fn resume_revocation(&'static self) -> Result<Option<Sweep>, Error> {
         self.0.acquire(|state| {
             let Some(generation) = state.generation else {
                 return Ok(None);
@@ -375,10 +380,13 @@ impl<Permit: Copy + Send> RootSlot<Permit> {
             if state.ledger.get().is_none() || state.branch.check_open().is_ok() {
                 return Ok(None);
             }
-            Ok(Some(Revocation(BranchRef {
+            Ok(Some(Sweep(BranchLocator {
                 storage: self,
                 generation,
-                depth: state.branch.parent.map_or(1, |parent| parent.depth + 1),
+                depth: state
+                    .branch
+                    .parent
+                    .map_or(1, |parent| parent.branch.depth + 1),
             })))
         })?
     }

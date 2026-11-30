@@ -2,7 +2,10 @@ use core::{mem::MaybeUninit, ptr};
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 
 use limen_server::{
-    basis::pend::{Error, Handle, Initial as InitialPend, InitialSpend, Revoker},
+    basis::pend::{
+        Error,
+        initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
+    },
     entry::boot::{Boot, Retirement as PhysicalRetirement},
     metal::{
         memory::access::treaty::ram::MappedRange,

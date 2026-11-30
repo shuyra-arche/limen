@@ -16,7 +16,7 @@ use crate::metal::{
 };
 
 use super::{
-    pend::{self, Handle, Root},
+    pend::{self, LeafAuthorization, initial::Handle},
     table::TableId,
 };
 
@@ -796,7 +796,7 @@ impl Cell {
 struct Construction {
     cell: CellRef,
     disposition: Option<Cell>,
-    holding: Root<CellPermit>,
+    holding: LeafAuthorization<CellPermit>,
 }
 
 /// Permanent receiving position for an ordinary RAM construction and its

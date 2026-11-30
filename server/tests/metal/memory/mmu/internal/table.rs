@@ -8,7 +8,10 @@ use core::{
 use limen_server::{
     basis::{
         cell::CellSlot,
-        pend::{self, Initial, InitialSpend, Revoker},
+        pend::{
+            self,
+            initial::{Initial, InitialSpend, Revoker},
+        },
         table::{TableError, TableStore},
     },
     entry::boot::Boot,
@@ -35,9 +38,9 @@ static mut TABLE: MaybeUninit<TableStore> = MaybeUninit::uninit();
 static mut RECEIVED: Option<Allocation> = None;
 static mut RETIRED: Option<Retired> = None;
 static mut RECEIPT: Option<ReturnReceipt> = None;
-static mut SPEND: Option<pend::Handle> = None;
+static mut SPEND: Option<pend::initial::Handle> = None;
 static mut CLOSE: Option<Revoker> = None;
-static mut OTHER_SPEND: Option<pend::Handle> = None;
+static mut OTHER_SPEND: Option<pend::initial::Handle> = None;
 static mut OTHER_CLOSE: Option<Revoker> = None;
 
 #[cfg(target_arch = "riscv64")]

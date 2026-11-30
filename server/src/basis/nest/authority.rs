@@ -4,14 +4,12 @@ use limen_treaty::model::InternalRange;
 
 use crate::{
     basis::{
-        authority::HoldingSource,
-        cage::{CageOwner, LocalHandle, LocalReceive},
         pend::{
-            DeliveryMode, Discovery, MAX_DEPTH, Revocation, RootHolding, RootRevoker, RootSlot,
+            BranchRevoker, DeliveryMode, DirectSlot, Discovery, HOLDING_TURNS, HoldingAccess, Sweep,
         },
         table::LocalRoot,
     },
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 use super::{
@@ -70,10 +68,10 @@ impl NestIssuer {
     /// receiver. Every reservation still validates its exact native layout.
     pub fn issue_reserve(
         &self,
-        receiver: &'static RootSlot<NestReserve>,
+        receiver: &'static DirectSlot<NestReserve>,
         window: InternalRange,
         mode: TurnMode,
-    ) -> Result<(RootHolding<NestReserve>, RootRevoker), Error> {
+    ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
         check_span_alignment(window)?;
         let binding = self.0;
         let permit = NestReserve {
@@ -94,92 +92,67 @@ impl NestIssuer {
     /// Share the original reservation authorization with a supplied receiver.
     pub fn share_reserve(
         &self,
-        source: RootHolding<NestReserve>,
-        receiver: &'static RootSlot<NestReserve>,
+        source: HoldingAccess<NestReserve>,
+        receiver: &'static DirectSlot<NestReserve>,
         mode: TurnMode,
-    ) -> Result<RootHolding<NestReserve>, Error> {
+    ) -> Result<HoldingAccess<NestReserve>, Error> {
         self.deliver_reserve(source, receiver, DeliveryMode::Share, mode)
     }
 
     /// Move the original reservation authorization to a supplied receiver.
     pub fn transfer_reserve(
         &self,
-        source: RootHolding<NestReserve>,
-        receiver: &'static RootSlot<NestReserve>,
+        source: HoldingAccess<NestReserve>,
+        receiver: &'static DirectSlot<NestReserve>,
         mode: TurnMode,
-    ) -> Result<RootHolding<NestReserve>, Error> {
+    ) -> Result<HoldingAccess<NestReserve>, Error> {
         self.deliver_reserve(source, receiver, DeliveryMode::Transfer, mode)
     }
 
-    pub fn share_reserve_to_cage<'a>(
-        &self,
-        source: impl Into<HoldingSource<'a, NestReserve>>,
-        owner: &CageOwner,
-        receive: LocalReceive,
-        mode: TurnMode,
-    ) -> Result<LocalHandle, Error> {
-        self.deliver_reserve_to_cage(source.into(), owner, receive, DeliveryMode::Share, mode)
+    pub(in crate::basis) fn plan_reserve_issuer(&self, plan: &mut TurnPlan<'_, '_>) {
+        let _ = plan.insert(self.0.state());
     }
 
-    pub fn transfer_reserve_to_cage<'a>(
+    pub(in crate::basis) fn check_reserve_delivery(
         &self,
-        source: impl Into<HoldingSource<'a, NestReserve>>,
-        owner: &CageOwner,
-        receive: LocalReceive,
-        mode: TurnMode,
-    ) -> Result<LocalHandle, Error> {
-        self.deliver_reserve_to_cage(source.into(), owner, receive, DeliveryMode::Transfer, mode)
+        held: &mut TurnAccess<'_>,
+        source: HoldingAccess<NestReserve>,
+    ) -> Result<NestReserve, Error> {
+        self.0.check_current_open(held)?;
+        let permit = source.resolve(held).map_err(Error::Pend)?;
+        if permit.nest != self.0.id() {
+            return Err(Error::Scope);
+        }
+        Ok(permit)
     }
 
-    fn deliver_reserve_to_cage(
+    pub(in crate::basis) fn check_reserve_derivation(
         &self,
-        source: HoldingSource<'_, NestReserve>,
-        owner: &CageOwner,
-        receive: LocalReceive,
-        delivery_mode: DeliveryMode,
-        mode: TurnMode,
-    ) -> Result<LocalHandle, Error> {
-        let delivery = owner.delivery(receive).map_err(Error::Pend)?;
-        let source = source.discover().map_err(Error::Pend)?;
-        let binding = self.0;
-        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 6 }>::new();
-        let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
-        source.plan(&mut plan).map_err(Error::Pend)?;
-        delivery.plan(&mut plan);
-        plan.acquire(mode, |held| {
-            binding.check_current_open(held)?;
-            let source = source.holding(held).map_err(Error::Pend)?;
-            let permit = source.resolve(held).map_err(Error::Pend)?;
-            if permit.nest != binding.id() {
-                return Err(Error::Scope);
-            }
-            delivery
-                .deliver(held, source, delivery_mode)
-                .map_err(Error::Pend)
-        })?
+        held: &mut TurnAccess<'_>,
+        source: HoldingAccess<NestReserve>,
+        window: InternalRange,
+    ) -> Result<NestReserve, Error> {
+        let parent = self.check_reserve_delivery(held, source)?;
+        if !parent.window.covers(window) {
+            return Err(Error::Scope);
+        }
+        Ok(NestReserve { window, ..parent })
     }
 
     fn deliver_reserve(
         &self,
-        source: RootHolding<NestReserve>,
-        receiver: &'static RootSlot<NestReserve>,
+        source: HoldingAccess<NestReserve>,
+        receiver: &'static DirectSlot<NestReserve>,
         delivery_mode: DeliveryMode,
         mode: TurnMode,
-    ) -> Result<RootHolding<NestReserve>, Error> {
-        let binding = self.0;
-        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 3 }>::new();
+    ) -> Result<HoldingAccess<NestReserve>, Error> {
+        let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 2 }>::new();
         let mut plan = workspace.plan();
-        plan.insert(binding.state())
-            .expect("original installed Nest");
+        self.plan_reserve_issuer(&mut plan);
         source.plan(&mut plan).map_err(Error::Pend)?;
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
-            binding.check_current_open(held)?;
-            let permit = source.resolve(held).map_err(Error::Pend)?;
-            if permit.nest != binding.id() {
-                return Err(Error::Scope);
-            }
+            self.check_reserve_delivery(held, source)?;
             source
                 .deliver(held, receiver, delivery_mode)
                 .map_err(Error::Pend)
@@ -189,60 +162,20 @@ impl NestIssuer {
     /// Issue a child with a range contained in the exact live parent.
     pub fn derive_reserve(
         &self,
-        source: RootHolding<NestReserve>,
-        receiver: &'static RootSlot<NestReserve>,
+        source: HoldingAccess<NestReserve>,
+        receiver: &'static DirectSlot<NestReserve>,
         window: InternalRange,
         mode: TurnMode,
-    ) -> Result<(RootHolding<NestReserve>, RootRevoker), Error> {
+    ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
         check_span_alignment(window)?;
-        let binding = self.0;
-        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 4 }>::new();
+        let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
         let mut plan = workspace.plan();
-        plan.insert(binding.state())
-            .expect("original installed Nest");
+        self.plan_reserve_issuer(&mut plan);
         source.plan(&mut plan).map_err(Error::Pend)?;
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
-            binding.check_current_open(held)?;
-            let parent = source.resolve(held).map_err(Error::Pend)?;
-            if parent.nest != binding.id() || !parent.window.covers(window) {
-                return Err(Error::Scope);
-            }
-            source
-                .derive(held, receiver, NestReserve { window, ..parent })
-                .map_err(Error::Pend)
-        })?
-    }
-
-    /// Jointly publish a narrowed child in separately supplied root storage
-    /// and install its first holding in the exact internal receiving slot.
-    pub fn derive_reserve_to_cage(
-        &self,
-        source: RootHolding<NestReserve>,
-        storage: &'static RootSlot<NestReserve>,
-        owner: &CageOwner,
-        receive: LocalReceive,
-        window: InternalRange,
-        mode: TurnMode,
-    ) -> Result<(LocalHandle, RootRevoker), Error> {
-        check_span_alignment(window)?;
-        let delivery = owner.delivery(receive).map_err(Error::Pend)?;
-        let binding = self.0;
-        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 6 }>::new();
-        let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
-        source.plan(&mut plan).map_err(Error::Pend)?;
-        delivery.plan(&mut plan);
-        storage.plan_publication(&mut plan);
-        plan.acquire(mode, |held| {
-            binding.check_current_open(held)?;
-            let parent = source.resolve(held).map_err(Error::Pend)?;
-            if parent.nest != binding.id() || !parent.window.covers(window) {
-                return Err(Error::Scope);
-            }
-            delivery
-                .derive(held, source, storage, NestReserve { window, ..parent })
-                .map_err(Error::Pend)
+            let narrowed = self.check_reserve_derivation(held, source, window)?;
+            source.derive(held, receiver, narrowed).map_err(Error::Pend)
         })?
     }
 
@@ -250,7 +183,7 @@ impl NestIssuer {
     /// The affected Span or Mapping remains indexed through native retirement.
     pub fn advance_reservation_revoke(
         &self,
-        revocation: &Revocation,
+        revocation: &Sweep,
         mode: TurnMode,
     ) -> Result<RevocationProgress, Error> {
         let use_record = match revocation.discover(mode).map_err(Error::Pend)? {
@@ -293,7 +226,7 @@ impl LocalNest<'_, '_> {
     /// independently of its issuer or the original revocation caller.
     pub fn advance_authorization_revoke(
         &self,
-        branch: &'static RootSlot<NestReserve>,
+        branch: &'static DirectSlot<NestReserve>,
         mode: TurnMode,
     ) -> Result<RevocationProgress, Error> {
         let closed = branch
@@ -305,40 +238,48 @@ impl LocalNest<'_, '_> {
 
     /// Reserve an ordinary span in the exact authorized window. Completion
     /// keeps the original Span's independent lifecycle and address ownership.
-    pub fn reserve_span_authorized<'a>(
+    pub fn reserve_span_authorized(
         &mut self,
         range: InternalRange,
-        source: impl Into<HoldingSource<'a, NestReserve>>,
+        source: HoldingAccess<NestReserve>,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
-        let source = source.into().discover().map_err(Error::Pend)?;
-        let binding = self.binding();
-        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 4 }>::new();
+        let mut workspace = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
-        plan.insert(binding.state())
-            .expect("original installed Nest");
+        self.plan_span_reservation(&mut plan);
         source.plan(&mut plan).map_err(Error::Pend)?;
-        plan.acquire(mode, |held| {
-            binding.check_current_open(held)?;
-            let reserve = source.holding(held).map_err(Error::Pend)?;
-            let permit = reserve.resolve(held).map_err(Error::Pend)?;
-            if permit.nest != binding.id() || !permit.window.covers(range) {
-                return Err(Error::Scope);
-            }
-            let (position, id) = held
-                .access(binding.state())
-                .expect("original installed Nest")
-                .spans
-                .prepare(binding.id(), range)?;
-            let registration = reserve
-                .register_use(held, NestId::use_target::<SpanId>(id.0))
-                .map_err(Error::Pend)?;
-            held.access(binding.state())
-                .expect("original installed Nest")
-                .spans
-                .publish(position, id, range, Some(registration));
-            Ok(id)
-        })?
+        plan.acquire(mode, |held| self.reserve_span_held(held, range, source))?
+    }
+
+    pub(in crate::basis) fn plan_span_reservation(&self, plan: &mut TurnPlan<'_, '_>) {
+        let _ = plan.insert(self.binding().state());
+    }
+
+    pub(in crate::basis) fn reserve_span_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        range: InternalRange,
+        reserve: HoldingAccess<NestReserve>,
+    ) -> Result<SpanId, Error> {
+        let binding = self.binding();
+        binding.check_current_open(held)?;
+        let permit = reserve.resolve(held).map_err(Error::Pend)?;
+        if permit.nest != binding.id() || !permit.window.covers(range) {
+            return Err(Error::Scope);
+        }
+        let (position, id) = held
+            .access(binding.state())
+            .expect("original installed Nest")
+            .spans
+            .prepare(binding.id(), range)?;
+        let registration = reserve
+            .register_use(held, NestId::use_target::<SpanId>(id.0))
+            .map_err(Error::Pend)?;
+        held.access(binding.state())
+            .expect("original installed Nest")
+            .spans
+            .publish(position, id, range, Some(registration));
+        Ok(id)
     }
 }

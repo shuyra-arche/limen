@@ -6,7 +6,7 @@ use core::{
 };
 
 use limen_server::{
-    basis::pend::{Handle, Initial as InitialPend, InitialSpend, Revoker},
+    basis::pend::initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
     entry::boot::Boot,
     metal::{
         memory::allocator::treaty::{

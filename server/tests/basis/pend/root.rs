@@ -1,11 +1,11 @@
 use super::*;
 use std::boxed::Box;
 
-fn place() -> &'static RootSlot<u8> {
-    Box::leak(Box::new(RootSlot::new()))
+fn place() -> &'static DirectSlot<u8> {
+    Box::leak(Box::new(DirectSlot::new()))
 }
 
-fn issue(place: &'static RootSlot<u8>) -> Result<(RootHolding<u8>, RootRevoker), Error> {
+fn issue(place: &'static DirectSlot<u8>) -> Result<(HoldingAccess<u8>, BranchRevoker), Error> {
     let mut workspace = TurnWorkspace::<1>::new();
     let mut plan = workspace.plan();
     place.plan(&mut plan);
@@ -13,8 +13,8 @@ fn issue(place: &'static RootSlot<u8>) -> Result<(RootHolding<u8>, RootRevoker),
 }
 
 fn change<T>(
-    source: RootHolding<u8>,
-    target: &'static RootSlot<u8>,
+    source: HoldingAccess<u8>,
+    target: &'static DirectSlot<u8>,
     commit: impl FnOnce(&mut TurnAccess<'_>) -> Result<T, Error>,
 ) -> Result<T, Error> {
     let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 2 }>::new();
@@ -64,7 +64,7 @@ fn physical_receivers_share_and_move_the_original_ledger() {
             moved.release().unwrap();
             assert_eq!(
                 borrow.observe(),
-                Ok(RootObservation {
+                Ok(RecordObservation {
                     holdings: 0,
                     revoked: true
                 })
@@ -204,7 +204,7 @@ fn terminal_generation_cannot_reissue_a_reclaimed_root() {
         .0
         .acquire(|slot| {
             assert!(slot.ledger.get().is_none());
-            assert!(slot.holding.is_vacant());
+            assert!(slot.placement.is_vacant());
         })
         .unwrap();
 }
@@ -487,7 +487,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
             ));
             assert_eq!(
                 borrow.observe(),
-                Ok(RootObservation {
+                Ok(RecordObservation {
                     holdings: 1,
                     revoked: true,
                 })
@@ -496,6 +496,18 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
                 child_slot.reclaim(child.branch_id(), TurnMode::Fast),
                 Err(Error::Installed)
             );
+            assert_eq!(
+                original.reclaim(parent.branch_id(), TurnMode::Fast),
+                Err(Error::References)
+            );
+            child_slot
+                .0
+                .acquire(|slot| {
+                    let original_parent = slot.branch.parent.unwrap();
+                    assert_eq!(original_parent.branch.id(), parent.branch_id());
+                    assert!(!original_parent.indexed);
+                })
+                .unwrap();
             child.release().unwrap();
             assert_eq!(
                 child_slot.reclaim(child.branch_id(), TurnMode::Fast),

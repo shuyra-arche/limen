@@ -5,12 +5,16 @@ use core::{arch::asm, mem::MaybeUninit, ptr};
 
 use limen_server::{
     basis::{
-        cage::{CageStorage, Cancel, CloseProgress},
+        cage::{self, CageStorage, Cancel, CloseProgress},
         cell::CellSlot,
+        execution::Error as ExecutionError,
         nest::{
             self, LocalNest, MappingStorage, Nest, NestIssuer, NestReserve, Progress, SpanStorage,
         },
-        pend::{self, Handle, Initial, InitialSpend, Pend, RootSlot},
+        pend::{
+            self, DirectSlot, Pend, RecordSlot,
+            initial::{Handle, Initial, InitialSpend},
+        },
         table::{LocalRoot, TableBranch, TableError, TableId, TableStore},
     },
     entry::boot::Boot,
@@ -19,7 +23,7 @@ use limen_server::{
             allocator::treaty::{
                 AllocationConstruction, AllocationId, Allowance, Config, LookupObservation,
                 MappedStorage, RamPurpose, Request, Search,
-                pool::{GroupSlot, Pool, Retirement},
+                pool::{self, GroupSlot, Pool, Retirement},
             },
             mmu::{
                 internal::riscv64::{
@@ -72,13 +76,15 @@ static mut WRITABLE: u64 = 0x1234;
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
-static RESERVE_AUTHORITY: RootSlot<NestReserve> = RootSlot::new();
-static SHARE_RECEIVER: RootSlot<NestReserve> = RootSlot::new();
-static SPACE_CHILD: RootSlot<NestReserve> = RootSlot::new();
+static RESERVE_AUTHORITY: DirectSlot<NestReserve> = DirectSlot::new();
+static SHARE_RECEIVER: DirectSlot<NestReserve> = DirectSlot::new();
+static SPACE_CHILD: RecordSlot<NestReserve> = RecordSlot::new();
 type PendPool = Pool<'static, Pend<NestReserve>>;
 static mut PEND_GROUPS: [GroupSlot<'static, Pend<NestReserve>>; 1] = [GroupSlot::EMPTY];
 static mut PEND_POOL: MaybeUninit<PendPool> = MaybeUninit::uninit();
-static mut POOLED_CHILD: MaybeUninit<RootSlot<NestReserve>> = MaybeUninit::uninit();
+static mut POOLED_CHILD: MaybeUninit<DirectSlot<NestReserve>> = MaybeUninit::uninit();
+static mut POOLED_RECORD: MaybeUninit<RecordSlot<NestReserve>> = MaybeUninit::uninit();
+static EXTRA_SPACE: CageStorage = CageStorage::new();
 static RESERVE_SPACE: CageStorage = CageStorage::new();
 static PEER_SPACE: CageStorage = CageStorage::new();
 static SPENDING: InitialSpend = InitialSpend::for_page_tables();
@@ -354,7 +360,7 @@ pub fn check(boot: &Boot<'_>) {
     };
     let pend_pool = unsafe { (&mut *(&raw mut PEND_POOL)).write(pend_pool) };
     let pooled_child =
-        unsafe { (&mut *(&raw mut POOLED_CHILD)).write(RootSlot::with_pool(pend_pool)) };
+        unsafe { (&mut *(&raw mut POOLED_CHILD)).write(DirectSlot::with_pool(pend_pool)) };
     let pend_storage = pend_pool.supply(pend_group).unwrap();
 
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
@@ -495,6 +501,16 @@ pub fn check(boot: &Boot<'_>) {
     let dynamic_address = ALIAS + (2 << 30) - PAGE;
     check_reserve_authority(&mut owner, &issuer, dynamic_address);
     check_pooled_pend(&mut owner, &issuer, pooled_child, dynamic_address);
+    let pooled_record =
+        unsafe { (&mut *(&raw mut POOLED_RECORD)).write(RecordSlot::with_pool(pend_pool)) };
+    check_cage_pooled_record(
+        &issuer,
+        pend_pool,
+        pend_storage.geometry.slots,
+        pooled_child,
+        pooled_record,
+        dynamic_address,
+    );
     assert_eq!(
         pend_pool.capacity().unwrap().free,
         pend_storage.geometry.slots
@@ -666,7 +682,7 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
         .transfer_reserve_to_cage(shared, &space, receive, Fast)
         .unwrap();
     assert_eq!(shared.release(), Err(pend::Error::Exhausted));
-    assert_eq!(space.result(receive), Ok(Some(moved)));
+    assert_eq!(space.receipts().result(receive), Ok(Some(moved)));
     let child_receive = space.reserve().unwrap();
     assert!(matches!(
         issuer.derive_reserve_to_cage(
@@ -677,45 +693,45 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
             page(start + PAGE),
             Fast,
         ),
-        Err(nest::Error::Scope),
+        Err(ExecutionError::Nest(nest::Error::Scope)),
     ));
-    assert_eq!(space.result(child_receive), Ok(None));
+    assert_eq!(space.receipts().result(child_receive), Ok(None));
     let (child, child_revocation) = issuer
         .derive_reserve_to_cage(reissued, &SPACE_CHILD, &space, child_receive, window, Fast)
         .unwrap();
     let vacant = [space.reserve().unwrap(), space.reserve().unwrap()];
-    assert_eq!(space.reserve(), Err(pend::Error::Capacity));
+    assert_eq!(space.reserve(), Err(cage::Error::Capacity));
     for slot in vacant {
-        assert_eq!(space.cancel(slot), Ok(Cancel::Cancelled));
-        assert_eq!(space.result(slot), Err(pend::Error::Revoked));
-        space.forget(slot).unwrap();
+        assert_eq!(space.receipts().cancel(slot), Ok(Cancel::Cancelled));
+        assert_eq!(space.receipts().result(slot), Err(cage::Error::Cancelled));
+        space.receipts().forget(slot).unwrap();
     }
-    assert_eq!(space.cancel(receive), Ok(Cancel::Delivered));
+    assert_eq!(space.receipts().cancel(receive), Ok(Cancel::Delivered));
     let peer = PEER_SPACE.create().unwrap();
     let peer_source = peer.source();
     let peer_receive = peer.reserve().unwrap();
     let transferred = issuer
         .transfer_reserve_to_cage((source, moved), &peer, peer_receive, Fast)
         .unwrap();
-    let authorized = owner
-        .reserve_span_authorized(window, (peer_source, transferred), Fast)
+    let authorized = peer_source
+        .reserve_nest_span(transferred, &mut *owner, window, Fast)
         .unwrap();
     owner.begin_release_span(authorized).unwrap();
     owner.finish_release_span(authorized).unwrap();
     peer_source.release(transferred, Fast).unwrap();
-    peer.forget(peer_receive).unwrap();
+    peer.receipts().forget(peer_receive).unwrap();
     peer.begin_close().unwrap();
     for _ in 0..8 {
         assert_eq!(peer.advance_close(Fast), Ok(CloseProgress::Pending));
     }
     assert_eq!(peer.advance_close(Fast), Ok(CloseProgress::Retired));
-    assert_eq!(space.result(receive), Ok(Some(moved)));
+    assert_eq!(space.receipts().result(receive), Ok(Some(moved)));
     assert_eq!(
-        owner.reserve_span_authorized(window, (source, moved), Fast),
-        Err(nest::Error::Pend(pend::Error::Receiver)),
+        source.reserve_nest_span(moved, &mut *owner, window, Fast),
+        Err(ExecutionError::Cage(cage::Error::StaleHandle)),
     );
-    let authorized = owner
-        .reserve_span_authorized(window, (source, child), Fast)
+    let authorized = source
+        .reserve_nest_span(child, &mut *owner, window, Fast)
         .unwrap();
     let sweep = child_revocation.revoke().unwrap();
     assert_eq!(
@@ -726,8 +742,8 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
         unsafe { owner.advance_revoked_span(authorized, Fast) },
         Ok(Progress::Retired),
     );
-    space.forget(receive).unwrap();
-    space.forget(child_receive).unwrap();
+    space.receipts().forget(receive).unwrap();
+    space.receipts().forget(child_receive).unwrap();
     space.begin_close().unwrap();
     let successor = RESERVE_SPACE.resume_close().unwrap().unwrap();
     for _ in 0..8 {
@@ -747,7 +763,7 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
 fn check_pooled_pend(
     owner: &mut LocalNest<'_, '_>,
     issuer: &NestIssuer,
-    pooled: &'static RootSlot<NestReserve>,
+    pooled: &'static DirectSlot<NestReserve>,
     start: u64,
 ) {
     let address = InternalAddress::new(start);
@@ -785,4 +801,68 @@ fn check_pooled_pend(
     assert_eq!(holding.release(), Err(pend::Error::Receiver));
     next.release().unwrap();
     pooled.reclaim(next.branch_id(), Fast).unwrap();
+}
+
+#[inline(never)]
+fn check_cage_pooled_record(
+    issuer: &NestIssuer,
+    pool: &'static PendPool,
+    slots: usize,
+    parent_slot: &'static DirectSlot<NestReserve>,
+    child_slot: &'static RecordSlot<NestReserve>,
+    start: u64,
+) {
+    let window = InternalAddress::new(start)
+        .range(ByteLength::new(PAGE))
+        .unwrap();
+    let (parent, _) = issuer.issue_reserve(parent_slot, window, Fast).unwrap();
+    let cage = EXTRA_SPACE.create().unwrap();
+    let observer = cage.receipts();
+    let receive = cage.reserve().unwrap();
+
+    // Exhaust real prepaid ledger supply while preserving the exact pending
+    // receipt, parent holding and vacant record anchor for a later retry.
+    let mut reservations =
+        [const { None }; PAGE as usize / core::mem::size_of::<Pend<NestReserve>>()];
+    for reservation in &mut reservations[..slots - 1] {
+        pool.reserve(reservation).unwrap();
+    }
+    assert_eq!(pool.capacity().unwrap().free, 0);
+    assert!(matches!(
+        issuer.derive_reserve_to_cage(parent, child_slot, &cage, receive, window, Fast),
+        Err(ExecutionError::Cage(cage::Error::Pend(pend::Error::Pool(
+            pool::Error::Full
+        ))))
+    ));
+    assert_eq!(observer.result(receive), Ok(None));
+    assert!(child_slot.resume_revocation().unwrap().is_none());
+    assert_eq!(pool.capacity().unwrap().free, 0);
+    for reservation in reservations.into_iter().flatten() {
+        reservation.cancel().ok().unwrap();
+    }
+    let (handle, revoker) = issuer
+        .derive_reserve_to_cage(parent, child_slot, &cage, receive, window, Fast)
+        .unwrap();
+    assert_eq!(observer.result(receive), Ok(Some(handle)));
+    assert_eq!(pool.capacity().unwrap().free + 2, slots);
+    assert_eq!(
+        child_slot.reclaim(revoker.branch_id(), Fast),
+        Err(pend::Error::Installed)
+    );
+    assert_eq!(pool.capacity().unwrap().free + 2, slots);
+    cage.source().release(handle, Fast).unwrap();
+    child_slot.reclaim(revoker.branch_id(), Fast).unwrap();
+    parent.release().unwrap();
+    parent_slot.reclaim(parent.branch_id(), Fast).unwrap();
+    assert_eq!(pool.capacity().unwrap().free, slots);
+    observer.forget(receive).unwrap();
+    cage.begin_close().unwrap();
+    let close = EXTRA_SPACE.resume_close().unwrap().unwrap();
+    for _ in 0..8 {
+        assert_eq!(close.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(close.advance_close(Fast), Ok(CloseProgress::Retired));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS cage-pooled-record full=1 retry=1 retained=1 returned=1\n",
+    );
 }

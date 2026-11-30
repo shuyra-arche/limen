@@ -4,16 +4,21 @@ use core::{marker::PhantomData, num::NonZeroUsize, ops::Range};
 
 mod cage;
 mod fund;
+mod holding;
+mod maintenance;
+mod reserve;
 mod segment;
 pub use cage::CageSource;
 pub use fund::{
     ChargeSettlement, Fund, FundConfig, FundError, FundEstablishFailure, PeriodKey, PeriodRecord,
     PeriodSettlement,
 };
+pub use holding::HoldingSource;
 
 use crate::{
     basis::{
-        cage::{CageBinding, CageRef},
+        cage::{CageBinding, CageRef, Error as CageError},
+        flat,
         nest::{self, Binding as NestBinding, LocalNest, NestId, NestRef},
         pend,
         room::{
@@ -34,6 +39,9 @@ use crate::{
     },
 };
 
+// The current Unit registry and Cage may be distinct from the holding position.
+const CAGE_HOLDING_TURNS: usize = pend::HOLDING_TURNS + 2;
+
 type Entry = fn(&mut Current) -> u64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,6 +57,8 @@ pub enum Error {
     Timing,
     State,
     Unsupported,
+    Cage(CageError),
+    Flat(flat::Error),
     Nest(nest::Error),
     Pend(pend::Error),
     Budget,
@@ -67,6 +77,24 @@ pub enum DeadlineProgress {
 pub enum DeadlineError<T> {
     Execution(Error),
     Timer(T),
+}
+
+impl From<CageError> for Error {
+    fn from(error: CageError) -> Self {
+        Self::Cage(error)
+    }
+}
+
+impl From<flat::Error> for Error {
+    fn from(error: flat::Error) -> Self {
+        Self::Flat(error)
+    }
+}
+
+impl From<pend::Error> for Error {
+    fn from(error: pend::Error) -> Self {
+        Self::Pend(error)
+    }
 }
 
 impl From<nest::Error> for Error {
@@ -367,7 +395,7 @@ impl Execution {
             }
             let result = (|| {
                 if let Some(space) = space {
-                    binding.cage = Some(space.bind(held).map_err(Error::Pend)?);
+                    binding.cage = Some(space.bind(held)?);
                 }
                 if let Err((binding, error)) = held
                     .access(&self.units)

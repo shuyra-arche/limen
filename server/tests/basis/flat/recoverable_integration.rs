@@ -22,7 +22,10 @@ use crate::{
             ContentState, ContentStorage, Flat, FlatDelete, FlatRight, RECOVERY_ROLE_COUNT,
             RecoveryHolding, RecoveryIssue, RecoveryReceiver,
         },
-        pend::{self, Handle, Revoker},
+        pend::{
+            self,
+            initial::{Handle, Revoker},
+        },
     },
     metal::{
         memory::{

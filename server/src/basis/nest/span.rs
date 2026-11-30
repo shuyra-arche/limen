@@ -5,7 +5,7 @@ use core::{cmp::Ordering, ptr};
 use limen_treaty::model::InternalRange;
 
 use crate::{
-    basis::pend::{Registration, Root},
+    basis::pend::{LeafAuthorization, Registration},
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Insertion, Link, Tree},
@@ -33,7 +33,7 @@ struct Span {
     id: SpanId,
     range: InternalRange,
     phase: SpanPhase,
-    root: Root<SpanId>,
+    root: LeafAuthorization<SpanId>,
     authorization: Option<Registration>,
 }
 
@@ -128,7 +128,7 @@ impl SpanIndex {
             id,
             range,
             phase: SpanPhase::Open,
-            root: Root::held(id),
+            root: LeafAuthorization::held(id),
             authorization,
         };
         assert!(self.entries.publish(reservation, span).is_ok());

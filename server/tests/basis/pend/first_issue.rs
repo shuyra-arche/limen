@@ -78,7 +78,10 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
         Err(Error::Receiver)
     );
     sibling.withdraw(old_two).unwrap();
-    assert_eq!(sibling.0.0.acquire(|state| state.root.generation), Ok(None));
+    assert_eq!(
+        sibling.0.0.acquire(|state| state.root.generation()),
+        Ok(None)
+    );
     assert_eq!(
         issue_group(&issuer, offer, [one, old_two], &domain),
         Err(Error::Receiver)
@@ -100,7 +103,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
     assert_eq!(domain.acquire(|id| *id), Ok(Some(offer.id())));
     assert_eq!(offer.receipt(), Ok(Some(ids)));
     assert_eq!(
-        sibling.0.0.acquire(|state| state.root.generation),
+        sibling.0.0.acquire(|state| state.root.generation()),
         Ok(Some(Generation::FIRST))
     );
     assert_ne!(two.id().generation, Generation::FIRST);
