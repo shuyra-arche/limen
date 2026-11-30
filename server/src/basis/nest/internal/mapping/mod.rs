@@ -36,9 +36,41 @@ impl MappingId {
     }
 }
 
+/// Address ownership selected by the caller for this Mapping.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Placement {
+    Standalone,
+    Reserved(SpanId),
+}
+
+impl From<SpanId> for Placement {
+    fn from(span: SpanId) -> Self {
+        Self::Reserved(span)
+    }
+}
+
+impl Placement {
+    pub(super) fn check(
+        self,
+        state: &mut super::State,
+        nest: NestId,
+        range: InternalRange,
+    ) -> Result<(), Error> {
+        match self {
+            Self::Reserved(span) => state.spans.check_map(span, range),
+            Self::Standalone => {
+                if state.record(nest)?.phase != Phase::Open {
+                    return Err(Error::Shut);
+                }
+                state.spans.position(range).map(|_| ())
+            }
+        }
+    }
+}
+
 struct Mapping {
     id: MappingId,
-    span: SpanId,
+    placement: Placement,
     range: InternalRange,
     retirement: Option<&'static MappingRetirement>,
     projection: Projection,
@@ -126,7 +158,8 @@ impl MappingIndex {
             .published_at(slot.index())
             .expect("indexed Mapping")
             .1;
-        (mapping.span == span && range.covers(mapping.range)).then_some(mapping.id)
+        (mapping.placement == Placement::Reserved(span) && range.covers(mapping.range))
+            .then_some(mapping.id)
     }
 
     fn position(&self, range: InternalRange) -> Result<Insertion, Error> {
@@ -211,7 +244,7 @@ impl Work {
 }
 
 impl LocalNest<'_, '_> {
-    /// Consume a Prepared access only if the exact Span, Cell authority,
+    /// Consume a Prepared access only if the selected placement, Cell authority,
     /// Mapping slot and retained native leaf can jointly admit it.
     /// Failure leaves the original preparation in its original receiver.
     ///
@@ -222,7 +255,7 @@ impl LocalNest<'_, '_> {
     /// Processor scope, not a remote or device translation.
     pub unsafe fn map(
         &mut self,
-        span: SpanId,
+        placement: impl Into<Placement>,
         address: InternalAddress,
         receiver: &'static AccessPreparation,
         access: AccessId,
@@ -234,15 +267,20 @@ impl LocalNest<'_, '_> {
         let (input, leaf) = projection_input(receiver, access).map_err(Error::Cell)?;
         let physical = input.physical();
         let range = address.range(physical.length()).ok_or(Error::Scope)?;
+        let placement = placement.into();
         let binding = self.binding;
         let authorization = binding.state().acquire(|state| {
             if state.record(binding.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
             }
-            state.spans.check_map(span, range)?;
+            placement.check(state, binding.id(), range)?;
             state.mappings.prepare(binding.id(), range)?;
-            state.spans.authorization(span)
+            match placement {
+                Placement::Reserved(span) => state.spans.authorization(span),
+                Placement::Standalone => Ok(None),
+            }
         })??;
+        self.check_layout(placement, range, mode)?;
         let mut workspace = TurnWorkspace::<{ 4 + MAX_DEPTH }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
@@ -264,7 +302,7 @@ impl LocalNest<'_, '_> {
                 if state.record(binding.id())?.phase == Phase::Draining {
                     return Err(Error::Shut);
                 }
-                state.spans.check_map(span, range)?;
+                placement.check(state, binding.id(), range)?;
                 let (position, id) = state.mappings.prepare(binding.id(), range)?;
                 let projection = id.projection();
                 let prepared_authorization = authorization
@@ -292,7 +330,7 @@ impl LocalNest<'_, '_> {
                     position,
                     Mapping {
                         id,
-                        span,
+                        placement,
                         range,
                         retirement: None,
                         projection: Projection::installing(
@@ -454,7 +492,7 @@ impl LocalNest<'_, '_> {
                     let snapshot = original.observation();
                     MappingRetired {
                         mapping: id,
-                        span: snapshot.span,
+                        placement: snapshot.placement,
                         range: snapshot.range,
                         observed_revision,
                         revision: snapshot.revision,

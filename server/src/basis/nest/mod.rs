@@ -10,7 +10,7 @@ pub(crate) use internal::{Binding, ExecutionRef};
 #[cfg(limen_cooperative)]
 pub use internal::{
     ContextId, Error, LocalNest, MappingId, MappingRetired, MappingRetirement, MappingStorage,
-    Nest, NestId, NestIssuer, NestReserve, Observation, Phase, Progress, ProjectionId,
+    Nest, NestId, NestIssuer, NestReserve, Observation, Phase, Placement, Progress, ProjectionId,
     ProjectionObservation, ProjectionPhase, ProjectionProgress, RevocationProgress, SpanId,
     SpanObservation, SpanPhase, SpanStorage,
 };
