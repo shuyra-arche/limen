@@ -302,7 +302,7 @@ pub fn attach_fund(
     dispatchers: &DispatchSet<Occupancy>,
     fund: &'static Fund<'static>,
 ) -> Result<(), FundError> {
-    let (processor, local) = dispatcher(room, dispatchers)?;
+    let (processor, local) = super::qualify_attachment(room, dispatchers)?;
     fund.check_local()?;
     if fund.room.get().is_some() || !local.accounting().available() {
         return Err(Error::Busy.into());

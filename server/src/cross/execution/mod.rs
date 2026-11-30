@@ -149,6 +149,7 @@ impl From<treaty::DispatchError> for Error {
 pub enum EstablishError {
     WrongProcessor,
     Unsupported,
+    SettlementSupply,
     Storage,
 }
 
@@ -187,8 +188,17 @@ impl<T: 'static> RuntimeEntry<T> {
 /// The Unit owner for trusted cooperative entries.
 pub type UnitPool = unit::Pool<KernelBinding>;
 
-/// Consume the original native major relation. Each Executor participates
-/// after its own Attach. The supplies remain independent and resident.
+const fn settlement_nodes(has_nest: bool, has_cage: bool) -> usize {
+    2 + has_nest as usize + has_cage as usize
+}
+
+/// Establish independent resident supplies on the original native major.
+///
+/// The major's permanent ordinary Executor and node supply give this Room
+/// a settlement path before any Unit publishes or any dispatcher attaches.
+/// Terminal settlement can run on that executor without Room participation.
+/// There is no processor removal in this profile. Every attached worker
+/// must independently be able to perform the largest terminal commit.
 pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
     major: Major,
     profile: KernelProfile,
@@ -198,10 +208,15 @@ pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
     participants: &'static mut Participants<PARTICIPANTS>,
     dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
 ) -> Result<(UnitPool, Room, DispatchSet<Occupancy>), EstablishFailure<ADMISSIONS, PARTICIPANTS>> {
+    // Both profiles allow an original Cage. Reserve the largest possible
+    // joint terminal plan independently of the smaller publication plan.
+    let settlement_nodes = settlement_nodes(profile == KernelProfile::LocalNest, true);
     let reason = if !major.is_current() {
         Some(EstablishError::WrongProcessor)
     } else if !treaty::cooperative_ready() {
         Some(EstablishError::Unsupported)
+    } else if !treaty::can_switch() || !turn_capacity().is_some_and(|n| n >= settlement_nodes) {
+        Some(EstablishError::SettlementSupply)
     } else if !Units::accepts(records) || !admissions.accepts() || !participants.accepts() {
         Some(EstablishError::Storage)
     } else {
@@ -220,15 +235,10 @@ pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
     }
     let units = Units::new(stacks, records);
     let dispatchers = dispatchers.bind();
-    let attach_turns = if profile == KernelProfile::LocalNest {
-        3
-    } else {
-        2
-    };
     let room = Room::new(
         units.scope(),
         dispatchers.identity(),
-        attach_turns,
+        settlement_nodes,
         admissions,
         participants,
     );
@@ -271,20 +281,7 @@ fn local(
 
 /// Attach the current Executor from its permanent dispatcher stack.
 pub fn attach(room: &Room, dispatchers: &DispatchSet<Occupancy>) -> Result<(), Error> {
-    check_dispatchers(room, dispatchers)?;
-    if !treaty::cooperative_ready() {
-        return Err(Error::Unsupported);
-    }
-    let (id, local) = local(dispatchers.records)?;
-    if !treaty::can_switch() {
-        return Err(Error::Protection);
-    }
-    if !local.on_dispatcher_stack() {
-        return Err(Error::Protection);
-    }
-    if turn_capacity().ok_or(Error::Protection)? < room.attach_turns {
-        return Err(Error::Capacity);
-    }
+    let (id, _) = qualify_attachment(room, dispatchers)?;
     room.state.acquire(|room| room.attach(id))??;
     Ok(())
 }
@@ -523,6 +520,17 @@ fn dispatcher(
         });
     }
     Ok((id, local))
+}
+
+fn qualify_attachment(
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {
+    let local = dispatcher(room, dispatchers)?;
+    if turn_capacity().ok_or(Error::Protection)? < room.settlement_nodes {
+        return Err(Error::Capacity);
+    }
+    Ok(local)
 }
 
 /// Observe an attached dispatcher's empty compatible queue in ordinary execution.
@@ -951,7 +959,7 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
             )
         }))
     })??;
-    let mut workspace = TurnWorkspace::<4>::new();
+    let mut workspace = TurnWorkspace::<{ settlement_nodes(true, true) }>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
     plan.insert(&room.state).expect("Room owner");

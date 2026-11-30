@@ -210,7 +210,7 @@ impl IdleObservation {
 pub struct Room {
     pub(crate) state: TurnLock<RoomState>,
     pub(crate) dispatchers: DispatchIdentity,
-    pub(crate) attach_turns: usize,
+    pub(crate) settlement_nodes: usize,
     unit_scope: UnitScope,
 }
 
@@ -218,14 +218,14 @@ impl Room {
     pub(crate) fn new<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
         unit_scope: UnitScope,
         dispatchers: DispatchIdentity,
-        attach_turns: usize,
+        settlement_nodes: usize,
         admissions: &'static mut Admissions<ADMISSIONS>,
         participants: &'static mut Participants<PARTICIPANTS>,
     ) -> Self {
         Self {
             state: TurnLock::new(RoomState::new(admissions, participants)),
             dispatchers,
-            attach_turns,
+            settlement_nodes,
             unit_scope,
         }
     }

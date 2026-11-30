@@ -33,6 +33,14 @@ for retry. The image retains its Terminal for dispatch and uses
 `processor::treaty::Minor` to start secondary
 processors. Processor retains a launch with uncertain delivery.
 
+Establishment requires an ordinary major Executor with a fixed Turn node
+supply. The Direct profile allows Cage and needs three nodes. LocalNest
+also retains Nest and needs four. The terminal commit uses one node each for
+Unit, Room and each retained binding owner. The original major can settle
+dormant and Ending Units before any Room participation. This profile keeps
+the major Executor and its supply resident for the lifetime of the Room.
+Ordinary and funded attachment require the same minimum from each worker.
+
 After trusted entry the image calls `cross::execution::run` with the
 dispatcher set and a resident
 `RuntimeEntry`. Processor binds one machine record to the current Executor
