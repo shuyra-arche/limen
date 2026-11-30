@@ -572,6 +572,50 @@ fn check_contexts(nest: &Nest, owner: &mut LocalNest<'_, '_>, tree: &Tree<'_>) {
 }
 
 #[inline(never)]
+fn check_private_image(
+    owner: &mut LocalNest<'_, '_>,
+    tree: &Tree<'_>,
+    other: &Tree<'_>,
+    peer: nest::ContextId,
+    peer_root: PhysicalAddress,
+) {
+    use limen_server::basis::cell::AccessStorage;
+    static IMAGE: mapping::image::Image = mapping::image::Image::new();
+    static mut ACCESSES: AccessStorage<2> = AccessStorage::new();
+    static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+    let slot = unsafe {
+        (&mut *(&raw mut SLOT)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+    };
+    let address = ALIAS + PAGE;
+    let table = tree.find(0, address).unwrap();
+    let other_leaf = other.find(0, address).unwrap();
+    let start = BASE + (PAGES as u64 - 1) * PAGE;
+    assert!(start >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
+    unsafe {
+        mapping::image::check(
+            &IMAGE,
+            owner,
+            tree.allowance,
+            extent(start, start + PAGE),
+            mapped,
+            slot,
+            address,
+            (table.store, table.id),
+            |run| {
+                assert_eq!(
+                    mapping::descriptor((other_leaf.store, other_leaf.id), address),
+                    0
+                );
+                smp::check_private_fetch(peer, peer_root, address);
+                assert_eq!(run(), 37);
+            },
+        );
+    }
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS nest-private-rx contexts=2 harts=2 primary-fetch=1 peer-unmapped=1 peer-fetch-fault=1 primary-still-executable=1 primary-reauthorized=1 original-refund=1\n",
+    );
+}
+
 fn check_processor_context(
     nest: &'static Nest,
     owner: &mut LocalNest<'_, '_>,
@@ -642,6 +686,7 @@ fn check_processor_context(
     let window = InternalAddress::new(ALIAS + (2 << 30) - PAGE)
         .range(ByteLength::new(PAGE))
         .unwrap();
+    check_private_image(owner, primary, &peer, id, address);
     smp::check_unit_commit(issuer, window, id);
     let unit = smp::start_ending_unit(smp::UnitGrants {
         nest,

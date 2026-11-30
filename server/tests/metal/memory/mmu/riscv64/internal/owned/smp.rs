@@ -149,6 +149,14 @@ pub(super) fn start_context(
     await_flag(&DONE, "peer installed independent Context");
 }
 
+pub(super) fn check_private_fetch(id: ContextId, root: PhysicalAddress, address: u64) {
+    issue(Work::PrivateFetch(id, root, address));
+    await_flag(
+        &DONE,
+        "peer rejected the other Context's executable address",
+    );
+}
+
 pub(super) fn claim_context(nest: &'static Nest, id: ContextId) {
     issue(Work::ClaimContext(nest, id));
     await_flag(&DONE, "peer claimed original Context");
@@ -339,6 +347,7 @@ fn return_context(id: ContextId) {
 }
 
 enum Work {
+    PrivateFetch(ContextId, PhysicalAddress, u64),
     EndContextUnit(UnitGrants),
     StartContext(
         &'static Nest,
@@ -452,6 +461,20 @@ fn dispatch(_: &'static ()) -> ! {
         match work {
             Work::StartContext(nest, id, firmware, address) => {
                 install_context(nest, id, firmware, address)
+            }
+            Work::PrivateFetch(id, root, address) => {
+                use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+                assert_eq!(
+                    unsafe { resident_context().advance(id, Fast) },
+                    Ok(CpuProgress::Installed)
+                );
+                assert_eq!(Context::current(), Context::paged(super::FORMAT, root));
+                unsafe { super::mapping::image::expect_fetch_fault(address) };
+                assert_eq!(
+                    unsafe { (super::ALIAS as *const u64).read_volatile() },
+                    super::WITNESS.0[0]
+                );
+                assert_eq!(Context::current(), Context::paged(super::FORMAT, root));
             }
             Work::ClaimContext(nest, id) => {
                 let slot = unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() };

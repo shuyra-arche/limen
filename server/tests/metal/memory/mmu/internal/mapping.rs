@@ -234,7 +234,7 @@ fn range(start: u64, end: u64) -> InternalRange {
 
 // The actual supplied terminal table's original coherent identity mapping
 // stays resident. These diagnostics only read its real hardware descriptor.
-unsafe fn descriptor(table: Table, address: u64) -> u64 {
+pub(super) unsafe fn descriptor(table: Table, address: u64) -> u64 {
     let physical = table.0.material(table.1).unwrap().1.start();
     let words = core::ptr::with_exposed_provenance::<u64>(physical.get() as usize);
     let index = ((address >> 12) & 511) as usize;
@@ -1042,9 +1042,18 @@ pub(super) unsafe fn check(
     };
     unsafe { flat_conversion::check(owner, allowance, physical, mapped, address, &load, &store) };
     unsafe { flat_recoverable::check(owner, allowance, physical, mapped, address, &load, &store) };
+    static IMAGE: image::Image = image::Image::new();
     unsafe {
         image::check(
-            owner, allowance, physical, mapped, slot, address, links[0].2,
+            &IMAGE,
+            owner,
+            allowance,
+            physical,
+            mapped,
+            slot,
+            address,
+            links[0].2,
+            |_| {},
         )
     };
     assert_eq!(allowance.balance(), Ok(balance));
@@ -2811,4 +2820,4 @@ pub(super) unsafe fn check_pruning(
 }
 
 #[path = "image.rs"]
-mod image;
+pub(super) mod image;
