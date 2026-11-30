@@ -11,7 +11,7 @@ use super::memory::{extent, mapped, retirement};
 use limen_treaty::model::{ByteLength, PhysicalRange};
 
 pub(super) const PAGE: usize = 4096;
-pub(super) fn group_extent(base: u64) -> PhysicalRange {
+pub(super) fn group_extent_at(base: u64) -> PhysicalRange {
     extent(base + PAGE as u64, base + 2 * PAGE as u64)
 }
 
@@ -27,8 +27,8 @@ const CONFIG: Config = Config {
     edits: 2,
 };
 
-/// Call once during the guest's exclusive boot, before publishing the Pool.
-pub(super) unsafe fn install<T>(
+/// Call once during the guest's exclusive boot for each disjoint extent.
+pub(super) unsafe fn install_at<T>(
     boot: &Boot<'_>,
     base: u64,
     directory: &'static mut [GroupSlot<'static, T>],
@@ -37,7 +37,7 @@ pub(super) unsafe fn install<T>(
     receipt: &mut Option<GroupReceipt>,
 ) -> (Pool<'static, T>, GroupId, &'static Allocator) {
     let root = extent(base, base + PAGE as u64);
-    let group_extent = group_extent(base);
+    let group_extent = group_extent_at(base);
     let scope = extent(base, group_extent.end().get());
     let evidence = retirement(boot, scope);
     let mut scratch = [None; 1];

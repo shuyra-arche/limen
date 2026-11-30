@@ -343,7 +343,7 @@ pub fn check(boot: &Boot<'_>) {
     let mut pend_budget = None;
     let mut pend_receipt = None;
     let (pend_pool, pend_group, pend_source) = unsafe {
-        pool_material::install(
+        pool_material::install_at(
             boot,
             PEND_BASE,
             &mut *(&raw mut PEND_GROUPS),
@@ -583,7 +583,7 @@ pub fn check(boot: &Boot<'_>) {
     assert_eq!(budget.balance().unwrap().occupied().get(), PAGE);
     assert_eq!(
         pend_pool.shut(pend_group),
-        Ok(pool_material::group_extent(PEND_BASE))
+        Ok(pool_material::group_extent_at(PEND_BASE))
     );
     // The actual owning translation has returned to Bare and all Pend
     // users and the typed ledger have settled.
@@ -595,7 +595,7 @@ pub fn check(boot: &Boot<'_>) {
         .finish_return(pend_storage.retirement, Fast)
         .unwrap();
     assert_eq!(refund.allocation, pend_storage.allocation);
-    assert_eq!(refund.physical, pool_material::group_extent(PEND_BASE));
+    assert_eq!(refund.physical, pool_material::group_extent_at(PEND_BASE));
     assert_eq!(pend_pool.finish_return(recovered, Fast), Ok(refund));
     assert_eq!(budget.balance().unwrap().occupied().get(), 0);
     pend_receipt

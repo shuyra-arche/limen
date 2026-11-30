@@ -22,7 +22,7 @@ use limen_treaty::model::PhysicalAddress;
 
 use super::{
     foundation::{inspect_budget, reference},
-    pool_material::{PAGE, group_extent, install},
+    pool_material::{PAGE, group_extent_at, install_at},
 };
 
 const TYPED_BASE: u64 = 0x8420_0000;
@@ -42,9 +42,9 @@ pub(super) fn check(boot: &Boot<'_>) {
     let directory = unsafe { &mut *(&raw mut GROUPS) };
     let receipt = unsafe { &mut *(&raw mut GROUP_RECEIPT) };
     let (pool, group, source) =
-        unsafe { install(boot, TYPED_BASE, directory, allocation, allowance, receipt) };
+        unsafe { install_at(boot, TYPED_BASE, directory, allocation, allowance, receipt) };
     let pool = unsafe { (&mut *(&raw mut TYPED)).write(pool) };
-    let physical = group_extent(TYPED_BASE);
+    let physical = group_extent_at(TYPED_BASE);
 
     let supply = pool.supply(group).unwrap();
     let geometry = supply.geometry;
@@ -165,13 +165,13 @@ fn with_cage_borrows(cage: CageRef, count: usize, check: impl FnOnce()) {
 
 #[inline(never)]
 fn check_cage(boot: &Boot<'_>) {
-    let physical = group_extent(CAGE_BASE);
+    let physical = group_extent_at(CAGE_BASE);
     let mut allocation = None;
     let mut allowance = None;
     let mut receipt = None;
     let groups = unsafe { &mut *(&raw mut CAGE_GROUPS) };
     let (pool, group, source) = unsafe {
-        install(
+        install_at(
             boot,
             CAGE_BASE,
             groups,

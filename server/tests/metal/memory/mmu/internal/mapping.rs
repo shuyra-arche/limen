@@ -1366,11 +1366,12 @@ unsafe fn check_maintenance(
         ),
         Err(flat::Error::Pend(pend::Error::Receiver)),
     );
+    let next_receive = space.reserve().unwrap();
     assert_eq!(
-        owner.reserve_span_authorized(original.range, (space.source(), handle), Fast),
+        nest_issuer.share_reserve_to_cage((space.source(), handle), &space, next_receive, Fast),
         Err(nest::Error::Pend(pend::Error::Receiver))
     );
-    let next_receive = space.reserve().unwrap();
+    assert_eq!(space.result(next_receive), Ok(None));
     let moved = nest_issuer
         .transfer_reserve_to_cage((space.source(), nest_handle), &space, next_receive, Fast)
         .unwrap();
