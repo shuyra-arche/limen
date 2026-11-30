@@ -823,9 +823,7 @@ pub(super) unsafe fn check(
         MAPPING_ROOT.reclaim(parent_holding.branch_id(), Fast),
         Err(pend::Error::References)
     );
-    MAPPING_CHILD
-        .reclaim(authorization.branch_id(), Fast)
-        .unwrap();
+    assert_eq!(MAPPING_CHILD.advance_child_reclamation(Fast), Ok(true));
     MAPPING_ROOT
         .reclaim(parent_holding.branch_id(), Fast)
         .unwrap();

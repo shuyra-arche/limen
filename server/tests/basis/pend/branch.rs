@@ -492,16 +492,21 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
                 .unwrap();
             child.release().unwrap();
             assert_eq!(
-                child_slot.reclaim(child.branch_id(), TurnMode::Fast),
+                child_slot.advance_child_reclamation(TurnMode::Fast),
                 Err(Error::References)
             );
         })
         .unwrap();
-    child_slot
-        .reclaim(child.branch_id(), TurnMode::Fast)
-        .unwrap();
+    assert_eq!(
+        child_slot.advance_child_reclamation(TurnMode::Fast),
+        Ok(true)
+    );
     let (replacement, _) = issue(child_slot).unwrap();
     assert_ne!(replacement.branch_id(), child.branch_id());
+    assert_eq!(
+        child_slot.advance_child_reclamation(TurnMode::Fast),
+        Ok(false)
+    );
     assert_eq!(child.release(), Err(Error::Receiver));
     replacement.release().unwrap();
     original

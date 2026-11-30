@@ -119,6 +119,12 @@ impl Branch {
         self.parent
     }
 
+    #[cfg(any(limen_cooperative, test))]
+    pub(super) fn detached_parent(&self) -> Option<BranchLocator> {
+        let parent = self.parent?;
+        (!parent.indexed).then_some(parent.branch)
+    }
+
     fn is_settled(&self) -> bool {
         if !self.children.is_empty() {
             return false;

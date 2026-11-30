@@ -247,7 +247,8 @@ impl Branch {
 impl Sweep {
     /// Visit at most MAX_DEPTH resident branches and perform one handoff or
     /// detach one shut, settled child. Physical reclamation belongs to the
-    /// original storage owner and can happen after this sweep has settled.
+    /// original storage owner. The detached child's exact generation remains
+    /// in its supplied slot so that owner can reclaim it after settlement.
     pub(crate) fn discover(&self, mode: TurnMode) -> Result<Discovery, Error> {
         let root = self.0;
         let mut target = root;

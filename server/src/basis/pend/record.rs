@@ -516,6 +516,48 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
             state.ready_to_reclaim(generation, self.borrows.load(Ordering::Acquire))?;
             Ok::<_, Error>(state.branch.parent())
         })??;
+        self.reclaim_generation(generation, parent, mode)
+    }
+
+    /// Recover one child record after its revocation edge has detached.
+    ///
+    /// The supplier retains this anchor in its own inventory. The current
+    /// generation and immutable parent in the anchor identify the obligation
+    /// without a caller's BranchId or Sweep. Slots without a detached child
+    /// return false. A successful return of true reclaims the selected
+    /// generation, including its ledger in the original Pool if supplied
+    /// there. Live holdings, borrows, descendants, or a busy Turn leave
+    /// the obligation in place. A concurrent return of that generation
+    /// after selection yields Error::Receiver.
+    #[cfg(any(limen_cooperative, test))]
+    pub fn advance_child_reclamation(&'static self, mode: TurnMode) -> Result<bool, Error>
+    where
+        Permit: Send,
+    {
+        let pending = self.state.acquire(|slot| {
+            let Some(parent) = slot.branch.detached_parent() else {
+                return Ok(None);
+            };
+            let generation = slot.generation.expect("detached child generation");
+            slot.ready_to_reclaim(generation, self.borrows.load(Ordering::Acquire))?;
+            Ok::<_, Error>(Some((generation, parent)))
+        })??;
+        let Some((generation, parent)) = pending else {
+            return Ok(false);
+        };
+        self.reclaim_generation(generation, Some(parent), mode)?;
+        Ok(true)
+    }
+
+    fn reclaim_generation(
+        &'static self,
+        generation: Generation,
+        parent: Option<BranchLocator>,
+        mode: TurnMode,
+    ) -> Result<(), Error>
+    where
+        Permit: Send,
+    {
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
