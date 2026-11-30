@@ -233,6 +233,11 @@ unsafe impl NativeInstallation for NativeRoot {
     }
 
     #[cfg(limen_cooperative)]
+    unsafe fn synchronize_instructions() {
+        unsafe { asm!("dsb ish", "ic iallu", "dsb ish", "isb", options(nostack)) };
+    }
+
+    #[cfg(limen_cooperative)]
     unsafe fn synchronize_leaf(address: limen_treaty::model::InternalAddress) {
         let operand = (address.get() >> 12) & ((1u64 << 44) - 1);
         unsafe {

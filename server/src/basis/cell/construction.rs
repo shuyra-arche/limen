@@ -1,4 +1,4 @@
-//! Join the original cleared RAM, Cell slot and first holding at publication.
+//! Join the original initialized RAM, Cell slot and first holding at publication.
 
 use core::marker::PhantomData;
 
@@ -14,15 +14,15 @@ use crate::metal::memory::allocator::treaty::{InitialAccess, RamPurpose};
 #[cfg(any(limen_cooperative, test))]
 use super::{ControlRef, MaintenanceId, maintenance::Maintenance};
 
-/// The original allocation with its complete private mapping cleared. The
+/// The original allocation with all private bytes initialized. The
 /// actual bytes are initialized outside all ordinary Turns.
 #[must_use]
-pub(in crate::basis) struct ClearedCell(MappedStorage<'static>);
+pub(in crate::basis) struct InitializedCell(MappedStorage<'static>, InitialAccess);
 
-impl ClearedCell {
-    pub(in crate::basis) fn new(mut material: MappedStorage<'static>) -> Self {
+impl InitializedCell {
+    pub(in crate::basis) fn cleared(mut material: MappedStorage<'static>) -> Self {
         material.clear();
-        Self(material)
+        Self(material, InitialAccess::ReadWrite)
     }
 
     pub(in crate::basis) fn physical(&self) -> PhysicalRange {
@@ -56,12 +56,44 @@ impl CellConstruction {
         material: MappedStorage<'static>,
         mode: TurnMode,
     ) -> Result<CellId, (MappedStorage<'static>, Error)> {
-        let mut cleared = Some(ClearedCell::new(material));
+        self.publish_initialized(slot, issuer, InitializedCell::cleared(material), mode)
+    }
+
+    /// Publish an initialized ordinary image with an original Read/Execute
+    /// holding. Remaining bytes are zero. The issuing spending position must
+    /// also have the executable ceiling for this exact allocation.
+    pub fn publish_image(
+        &'static self,
+        slot: &'static CellSlot,
+        issuer: Handle,
+        mut material: MappedStorage<'static>,
+        image: &[u8],
+        mode: TurnMode,
+    ) -> Result<CellId, (MappedStorage<'static>, Error)> {
+        if material.initialize_image(image).is_err() {
+            return Err((material, Error::Scope));
+        }
+        self.publish_initialized(
+            slot,
+            issuer,
+            InitializedCell(material, InitialAccess::ReadExecute),
+            mode,
+        )
+    }
+
+    fn publish_initialized(
+        &'static self,
+        slot: &'static CellSlot,
+        issuer: Handle,
+        input: InitializedCell,
+        mode: TurnMode,
+    ) -> Result<CellId, (MappedStorage<'static>, Error)> {
+        let mut initialized = Some(input);
         let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
         if let Err(error) = self.plan_initial_cell(&mut plan, slot, issuer) {
             return Err((
-                cleared.expect("unpublished material").into_material(),
+                initialized.expect("unpublished material").into_material(),
                 error,
             ));
         }
@@ -70,16 +102,16 @@ impl CellConstruction {
                 held,
                 slot,
                 issuer,
-                cleared.as_ref().expect("unpublished material"),
+                initialized.as_ref().expect("unpublished material"),
             )?;
-            Ok(ready.publish_open(held, cleared.take().expect("unpublished material")))
+            Ok(ready.publish_open(held, initialized.take().expect("unpublished material")))
         });
         publication
             .map_err(Error::from)
             .and_then(core::convert::identity)
             .map_err(|error| {
                 (
-                    cleared.expect("unpublished material").into_material(),
+                    initialized.expect("unpublished material").into_material(),
                     error,
                 )
             })
@@ -100,16 +132,18 @@ impl CellConstruction {
     }
 
     /// Check the live original spending holding and its actual RAM limit,
-    /// the exact cleared allocation, and both prepaid receiving positions.
+    /// the exact initialized allocation, and both prepaid receiving positions.
     /// Nothing moves or becomes accessible in this check.
     pub(in crate::basis) fn preflight_initial_cell<'held>(
         &'static self,
         held: &mut TurnAccess<'held>,
         slot: &'static CellSlot,
         issuer: Handle,
-        cleared: &ClearedCell,
+        initialized: &InitializedCell,
     ) -> Result<PreparedInitialCell<'held>, Error> {
-        let InitialAccess::ReadWrite = issuer.initial_access(held, &cleared.0, RamPurpose::Cell)?;
+        if issuer.initial_access(held, &initialized.0, RamPurpose::Cell)? != initialized.1 {
+            return Err(Error::Scope);
+        }
         if held.access(&self.0).ok_or(Error::Scope)?.is_some() {
             return Err(Error::Occupied);
         }
@@ -118,8 +152,8 @@ impl CellConstruction {
             construction: self,
             slot,
             id,
-            allocation: cleared.0.id(),
-            physical: cleared.physical(),
+            allocation: initialized.0.id(),
+            physical: initialized.physical(),
             turn: PhantomData,
         })
     }
@@ -135,26 +169,31 @@ impl<'held> PreparedInitialCell<'held> {
     fn publish_material(
         &self,
         held: &mut TurnAccess<'held>,
-        cleared: ClearedCell,
+        initialized: InitializedCell,
         admission: Admission,
     ) -> (Cell, CellPermit) {
+        let rights = match initialized.1 {
+            InitialAccess::ReadWrite => super::Rights::READ_WRITE,
+            InitialAccess::ReadExecute => super::Rights::READ_EXECUTE,
+        };
         self.slot.publish_preflighted(
             held,
             self.id(),
             Role::Ordinary,
             admission,
-            cleared.into_material(),
+            initialized.into_material(),
+            rights,
         )
     }
 
-    fn assert_material(&self, cleared: &ClearedCell) {
-        assert_eq!(cleared.0.id(), self.allocation);
-        assert_eq!(cleared.physical(), self.physical);
+    fn assert_material(&self, initialized: &InitializedCell) {
+        assert_eq!(initialized.0.id(), self.allocation);
+        assert_eq!(initialized.physical(), self.physical);
     }
 
-    fn publish_open(self, held: &mut TurnAccess<'held>, cleared: ClearedCell) -> CellId {
-        self.assert_material(&cleared);
-        let (cell, permit) = self.publish_material(held, cleared, Admission::Open);
+    fn publish_open(self, held: &mut TurnAccess<'held>, initialized: InitializedCell) -> CellId {
+        self.assert_material(&initialized);
+        let (cell, permit) = self.publish_material(held, initialized, Admission::Open);
         let original = cell.0;
         self.publish_construction(
             held,
@@ -176,14 +215,14 @@ impl<'held> PreparedInitialCell<'held> {
     pub(in crate::basis) fn publish_candidate(
         self,
         held: &mut TurnAccess<'held>,
-        cleared: ClearedCell,
+        initialized: InitializedCell,
         control: ControlRef,
     ) -> (Cell, MaintenanceId) {
-        self.assert_material(&cleared);
+        self.assert_material(&initialized);
         let maintenance = Maintenance::initial(self.id(), control);
         let id = maintenance.id;
         let (cell, permit) =
-            self.publish_material(held, cleared, Admission::Maintaining(maintenance));
+            self.publish_material(held, initialized, Admission::Maintaining(maintenance));
         self.publish_construction(
             held,
             Construction {

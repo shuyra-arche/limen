@@ -228,7 +228,7 @@ impl AcceptedAccess {
         Ok(())
     }
 
-    /// Narrow the original accepted access once the consumer has retired writes.
+    /// Narrow the original accepted access once the consumer has retired its previous write or execute effect.
     pub(in crate::basis) fn narrow(
         &self,
         held: &mut super::CellTurn<'_>,
@@ -236,7 +236,7 @@ impl AcceptedAccess {
         extent: PhysicalRange,
     ) -> Result<(), Error> {
         let record = self.original_locked(held, owner, extent)?;
-        if record.rights != Rights::READ_WRITE {
+        if !matches!(record.rights, Rights::READ_WRITE | Rights::READ_EXECUTE) {
             return Err(Error::Access);
         }
         record.rights = Rights::READ;
@@ -249,7 +249,7 @@ impl AcceptedAccess {
         owner: AccessConsumer,
         replacement: &Self,
         extent: PhysicalRange,
-    ) -> Result<(), Error> {
+    ) -> Result<Rights, Error> {
         if !ptr::eq(self.slot, replacement.slot)
             || self.id().0.scope() != replacement.id().0.scope()
             || self.id() == replacement.id()
@@ -262,10 +262,10 @@ impl AcceptedAccess {
         }
         let range = old.range;
         let new = replacement.original_locked(held, owner, extent)?;
-        if new.rights != Rights::READ_WRITE || new.range != range {
+        if !matches!(new.rights, Rights::READ_WRITE | Rights::READ_EXECUTE) || new.range != range {
             return Err(Error::Access);
         }
-        Ok(())
+        Ok(new.rights)
     }
 
     fn settle(&self, held: &mut super::CellTurn<'_>) {
@@ -302,7 +302,12 @@ impl AcceptedAccess {
         replacement: Option<&Self>,
     ) -> Result<(), Error> {
         if let Some(replacement) = replacement {
-            self.check_pair(held, owner, replacement, extent)?;
+            if !self
+                .check_pair(held, owner, replacement, extent)?
+                .covers(rights)
+            {
+                return Err(Error::Scope);
+            }
             replacement.settle(held);
         } else {
             let record = self.original_locked(held, owner, extent)?;

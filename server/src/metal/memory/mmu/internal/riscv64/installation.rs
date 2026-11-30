@@ -113,6 +113,11 @@ unsafe impl NativeInstallation for NativeRoot<'_> {
     }
 
     #[cfg(limen_cooperative)]
+    unsafe fn synchronize_instructions() {
+        unsafe { asm!("fence.i", options(nostack)) };
+    }
+
+    #[cfg(limen_cooperative)]
     unsafe fn synchronize_leaf(address: limen_treaty::model::InternalAddress) {
         unsafe {
             asm!("fence rw, rw", "sfence.vma {address}, x0", "fence rw, rw",

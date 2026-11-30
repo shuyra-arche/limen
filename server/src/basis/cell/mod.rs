@@ -79,7 +79,7 @@ pub struct AccessId(Key<CellId>);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AccessConsumer(pub(in crate::basis) pend::UseTarget);
 
-/// Physical byte access rights; the original RAM grant currently admits R/W.
+/// Physical byte access rights; the original issuer chooses the ceiling at Cell publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Rights(u8);
 
@@ -88,6 +88,7 @@ impl Rights {
     pub const WRITE: Self = Self(2);
     pub const EXECUTE: Self = Self(4);
     pub const READ_WRITE: Self = Self(3);
+    pub const READ_EXECUTE: Self = Self(5);
 
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -499,6 +500,7 @@ impl CellSlot {
             role,
             Admission::Open,
             material.take().expect("original issued material"),
+            Rights::READ_WRITE,
         ))
     }
 
@@ -533,6 +535,7 @@ impl CellSlot {
         role: Role,
         admission: Admission,
         material: MappedStorage<'static>,
+        rights: Rights,
     ) -> (Cell, CellPermit) {
         let state = held.access(&self.0).expect("preflighted Cell storage");
         assert!(state.cell.is_none() && state.accesses.is_empty());
@@ -564,7 +567,7 @@ impl CellSlot {
                 cell: id,
                 role,
                 range: full_range(physical),
-                rights: Rights::READ_WRITE,
+                rights,
             },
         )
     }

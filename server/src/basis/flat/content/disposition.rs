@@ -16,7 +16,7 @@ use crate::{
     basis::{
         cell::{
             AccessId, AccessPreparation, AccessRequest, CellConstruction, CellSlot, MaintenanceId,
-            construction::ClearedCell,
+            construction::InitializedCell,
         },
         pend::initial::Handle,
     },
@@ -85,7 +85,7 @@ impl Flat {
         {
             return Err((material, Error::Scope));
         }
-        let mut cleared = Some(ClearedCell::new(material));
+        let mut cleared = Some(InitializedCell::cleared(material));
         let result = (|| -> Result<_, Error> {
             let mut workspace = TurnWorkspace::<10>::new();
             let mut plan = workspace.plan();
