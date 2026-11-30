@@ -12,7 +12,8 @@ mod retirement;
 mod span;
 pub use authority::{NestIssuer, NestReserve, RevocationProgress};
 pub use mapping::{
-    MappingId, MappingObservation, MappingPhase, MappingProgress, MappingStorage, ProjectionId,
+    MappingId, MappingStorage, ProjectionId, ProjectionObservation, ProjectionPhase,
+    ProjectionProgress,
 };
 use mapping::{MappingIndex, Work};
 pub use retirement::{MappingRetired, MappingRetirement};
@@ -566,9 +567,15 @@ impl LocalNest<'_, '_> {
             state.record(self.id())?;
             Ok::<_, Error>(state.mappings.first())
         })??;
-        if let Some(mapping) = self.work.active.as_ref().map(|work| work.id).or(mapping) {
+        if let Some(mapping) = self
+            .work
+            .active
+            .as_ref()
+            .map(|work| work.id.mapping())
+            .or(mapping)
+        {
             self.begin_unmap(mapping)?;
-            unsafe { self.advance_mapping(mapping, TurnMode::Slow) }?;
+            unsafe { self.advance_projection(mapping.projection(), TurnMode::Slow) }?;
             return Ok(Progress::Pending);
         }
         let pending_span = self.binding.state().acquire(|state| {

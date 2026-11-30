@@ -41,7 +41,7 @@ pub unsafe fn create_segment(
             entry,
             affinity: supply.affinity(),
             queue: Queue::Ordinary,
-            nest: None,
+            memory: None,
             cage: None,
             span: None,
             extension: Some(lease),

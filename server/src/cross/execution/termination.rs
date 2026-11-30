@@ -26,10 +26,10 @@ pub fn stop_dormant(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), E
 
 pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Error> {
     room.check_scope(units.scope)?;
-    let (nest, space) = units.state.acquire(|units| {
+    let (memory, space) = units.state.acquire(|units| {
         Ok::<_, unit::Error>(units.binding(unit)?.map_or((None, None), |binding| {
             (
-                binding.nest.as_ref().map(ExecutionRef::binding),
+                binding.memory.as_ref().map(ExecutionRef::binding),
                 binding.cage.as_ref().map(CageBinding::reference),
             )
         }))
@@ -38,7 +38,7 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
     plan.insert(&room.state).expect("Room owner");
-    if let Some(nest) = nest {
+    if let Some(nest) = memory {
         plan.insert(nest.state()).expect("original Nest owner");
     }
     if let Some(space) = space {
@@ -56,8 +56,8 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
         // continuation, and releases its one recoverable ExecutionRef.
         let binding = unsafe { units.finish_end(unit) }?;
         if let Some(binding) = binding {
-            if let Some(reference) = binding.nest {
-                let nest = nest.expect("bound Unit retains its original Nest");
+            if let Some(reference) = binding.memory {
+                let nest = memory.expect("bound Unit retains its original Nest");
                 assert_eq!(reference.context(), nest.context());
                 held.access(nest.state())
                     .expect("original Nest protection")

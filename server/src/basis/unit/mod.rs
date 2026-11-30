@@ -115,7 +115,7 @@ pub struct KernelBinding<Entry> {
     pub(crate) entry: Entry,
     pub(crate) affinity: Option<ProcessorId>,
     pub(crate) queue: Queue,
-    pub(crate) nest: Option<ExecutionRef>,
+    pub(crate) memory: Option<ExecutionRef>,
     pub(crate) cage: Option<CageBinding>,
     pub(crate) span: Option<(usize, usize)>,
     pub(crate) extension: Option<Lease>,
@@ -158,7 +158,7 @@ impl<Entry: 'static> Pool<KernelBinding<Entry>> {
         self.state.acquire(|units| {
             Ok(units
                 .binding(unit)?
-                .and_then(|binding| binding.nest.as_ref().map(ExecutionRef::context)))
+                .and_then(|binding| binding.memory.as_ref().map(ExecutionRef::context)))
         })?
     }
 

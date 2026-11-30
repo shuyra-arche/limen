@@ -161,7 +161,7 @@ fn create_unit(
     entry: Entry,
     affinity: Option<ProcessorId>,
     space: Option<CageRef>,
-    nest: Option<NestBinding>,
+    memory: Option<NestBinding>,
 ) -> Result<UnitId, Error> {
     publish_unit_with_space(
         units,
@@ -169,13 +169,13 @@ fn create_unit(
             entry,
             affinity,
             queue: Queue::Ordinary,
-            nest: None,
+            memory: None,
             cage: None,
             span: None,
             extension: None,
         },
         space,
-        nest,
+        memory,
     )
 }
 
@@ -187,15 +187,15 @@ pub(super) fn publish_unit_with_space(
     units: &UnitPool,
     mut binding: KernelBinding,
     space: Option<CageRef>,
-    nest: Option<NestBinding>,
+    memory: Option<NestBinding>,
 ) -> Result<UnitId, Error> {
-    if nest.is_some() != (units.profile == KernelProfile::LocalNest) {
+    if memory.is_some() != (units.profile == KernelProfile::LocalNest) {
         return Err(Error::Unsupported);
     }
     let mut workspace = TurnWorkspace::<3>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
-    if let Some(nest) = nest {
+    if let Some(nest) = memory {
         plan.insert(nest.state()).expect("original Nest owner");
     }
     if let Some(space) = space {
@@ -203,9 +203,9 @@ pub(super) fn publish_unit_with_space(
     }
     plan.acquire(TurnMode::Slow, |held| {
         let unit = held.access(&units.state).expect("Unit owner").vacant()?;
-        if let Some(nest) = nest {
+        if let Some(nest) = memory {
             let affinity = binding.affinity.ok_or(Error::Unsupported)?;
-            binding.nest = Some(
+            binding.memory = Some(
                 held.access(nest.state())
                     .expect("original Nest owner")
                     .retain(nest, affinity.get())?,
@@ -228,7 +228,7 @@ pub(super) fn publish_unit_with_space(
             Ok(unit)
         })();
         if result.is_err()
-            && let Some(nest) = nest
+            && let Some(nest) = memory
         {
             held.access(nest.state())
                 .expect("original Nest owner")

@@ -84,7 +84,7 @@ impl PreparedAccess {
 
     /// Accept the exact discovered preparation under the complete plan.
     /// The caller must first check the target descriptor plan, exact
-    /// original Mapping and extent under this same protection.
+    /// original consumer and extent under this same protection.
     pub(in crate::basis) fn accept(
         &self,
         held: &mut TurnAccess<'_>,
@@ -141,7 +141,7 @@ impl PreparedAccess {
     }
 }
 
-/// Linear credential retained by the original Mapping, not by its caller.
+/// Linear credential retained by the exact accepted consumer until settlement.
 #[must_use]
 pub(in crate::basis) struct AcceptedAccess {
     slot: &'static CellSlot,

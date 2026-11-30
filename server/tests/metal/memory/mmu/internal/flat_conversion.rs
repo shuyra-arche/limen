@@ -17,7 +17,7 @@ use limen_server::{
         flat::{
             MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestState, MaintenanceResult,
         },
-        nest::{LocalNest, MappingProgress},
+        nest::{LocalNest, ProjectionProgress},
         pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
     },
     metal::{
@@ -177,12 +177,12 @@ pub(super) unsafe fn check(
     let mapping =
         unsafe { owner.map(span, InternalAddress::new(address), &ACCESS, access, Fast) }.unwrap();
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Active)
+        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        Ok(ProjectionProgress::Active)
     );
     for (index, witness) in WITNESSES.into_iter().enumerate() {
         let address = address + index as u64 * PAGE + 8;
@@ -242,21 +242,21 @@ pub(super) unsafe fn check(
     assert_eq!(
         cursor.advance(Fast),
         Ok(AccessDiscovery::Accepted {
-            consumer: mapping.consumer(),
+            consumer: mapping.projection().consumer(),
             access
         })
     );
     owner
-        .accept_closed_access(&mut cursor, mapping.consumer(), access, Fast)
+        .accept_closed_access(&mut cursor, mapping.projection().consumer(), access, Fast)
         .unwrap();
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Pending)
+        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_mapping(mapping, Fast) },
-        Ok(MappingProgress::Removed)
+        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        Ok(ProjectionProgress::Removed)
     );
     owner.begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();

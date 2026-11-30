@@ -1,0 +1,672 @@
+//! The one inline LocalRoot projection and its native access lifecycle.
+
+use super::super::{Binding, ContextId, Error, LocalNest, NestId, Phase, SpanId};
+use super::{ActiveWork, Mapping, MappingId, MappingIndex};
+use crate::{
+    basis::{
+        cell::{
+            self, AcceptedAccess, AccessConsumer, AccessCursor, AccessId, AccessPreparation,
+            PreparedAccess, Rights,
+            table::{CellPage, TableError},
+        },
+        pend::{MAX_DEPTH, Registration, UseTarget},
+    },
+    metal::{
+        identity::treaty::Key,
+        memory::mmu::{
+            internal::{LocalTranslation, PAGE_BYTES, TranslationPhase},
+            treaty::LeafAccess,
+        },
+        sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
+    },
+};
+use core::ptr;
+use limen_treaty::model::InternalRange;
+
+/// LocalRoot admits one projection for the entire life of its Mapping.
+/// Map publishes the pair together. No second projection can join or replace
+/// the first: removal holds the address slot until the original effect,
+/// both accesses and its receipt settle. Slot reuse advances the generation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectionId(pub(super) Key<NestId>);
+
+impl ProjectionId {
+    pub fn mapping(self) -> MappingId {
+        MappingId(self.0)
+    }
+
+    pub fn context(self) -> ContextId {
+        ContextId(self.0.scope())
+    }
+
+    pub(in super::super) fn from_target(nest: NestId, target: UseTarget) -> Option<Self> {
+        nest.use_identity::<Self>(target).map(Self)
+    }
+
+    pub(super) fn target(self) -> UseTarget {
+        NestId::use_target::<Self>(self.0)
+    }
+
+    pub fn consumer(self) -> AccessConsumer {
+        AccessConsumer(self.target())
+    }
+}
+
+fn leaf(rights: Rights) -> Result<LeafAccess, cell::Error> {
+    match rights {
+        Rights::READ => Ok(LeafAccess::ReadOnly),
+        Rights::READ_WRITE => Ok(LeafAccess::ReadWrite),
+        _ => Err(cell::Error::Access),
+    }
+}
+
+fn rights(access: LeafAccess) -> Rights {
+    match access {
+        LeafAccess::ReadOnly => Rights::READ,
+        LeafAccess::ReadWrite => Rights::READ_WRITE,
+        LeafAccess::ReadExecute => Rights::READ.union(Rights::EXECUTE),
+    }
+}
+
+pub(super) fn projection_input(
+    receiver: &'static AccessPreparation,
+    access: AccessId,
+) -> Result<(PreparedAccess, LeafAccess), cell::Error> {
+    let input = receiver.discover(access)?;
+    let physical = input.physical();
+    if !physical.length().get().is_multiple_of(PAGE_BYTES) {
+        return Err(cell::Error::Access);
+    }
+    if !physical.start().get().is_multiple_of(PAGE_BYTES) {
+        return Err(cell::Error::Scope);
+    }
+    let leaf = leaf(input.rights())?;
+    Ok((input, leaf))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectionPhase {
+    Installing,
+    Active,
+    Protecting,
+    Removing,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectionProgress {
+    /// This revision had a synchronized native effect and open continuous
+    /// gates at the joint check. Subsequent use has its own admission contract.
+    Active,
+    Pending,
+    Removed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectionObservation {
+    pub span: SpanId,
+    pub range: InternalRange,
+    pub rights: Rights,
+    pub access: AccessId,
+    pub revision: u64,
+    pub target: Option<(u64, Rights)>,
+    pub target_access: Option<AccessId>,
+    pub phase: ProjectionPhase,
+}
+
+struct Protection {
+    revision: u64,
+    rights: Rights,
+    replacement: Option<AcceptedAccess>,
+}
+
+pub(super) struct Projection {
+    rights: Rights,
+    pub(super) access: AcceptedAccess,
+    pub(super) revision: u64,
+    target: Option<Protection>,
+    pub(super) phase: ProjectionPhase,
+    pub(super) authorization: Option<Registration>,
+    // Taken only by the exclusive local owner into its persistent work
+    // position while advancing this exact native effect.
+    translation: Option<LocalTranslation<CellPage>>,
+}
+
+impl Projection {
+    pub(super) fn installing(
+        rights: Rights,
+        access: AcceptedAccess,
+        authorization: Option<Registration>,
+        translation: LocalTranslation<CellPage>,
+    ) -> Self {
+        Self {
+            rights,
+            access,
+            authorization,
+            translation: Some(translation),
+            revision: 1,
+            target: None,
+            phase: ProjectionPhase::Installing,
+        }
+    }
+
+    pub(super) fn finish_access(
+        &self,
+        cell: &mut cell::CellTurn<'_>,
+        id: ProjectionId,
+        translation: &LocalTranslation<CellPage>,
+    ) -> Result<(), Error> {
+        if self.translation.is_some() {
+            return Err(Error::State);
+        }
+        let replacement = self
+            .target
+            .as_ref()
+            .and_then(|target| target.replacement.as_ref());
+        if translation.phase() != TranslationPhase::Removed
+            || (replacement.is_some()
+                && !matches!(
+                    translation.access(),
+                    LeafAccess::ReadOnly | LeafAccess::ReadWrite
+                ))
+        {
+            return Err(Error::Cell(cell::Error::Access));
+        }
+        self.access
+            .finish_locked(
+                cell,
+                id.consumer(),
+                translation.physical(),
+                rights(translation.access()),
+                replacement,
+            )
+            .map_err(Error::Cell)
+    }
+}
+
+impl Mapping {
+    pub(super) fn observation(&self) -> ProjectionObservation {
+        let projection = &self.projection;
+        ProjectionObservation {
+            span: self.span,
+            range: self.range,
+            rights: projection.rights,
+            access: projection.access.id(),
+            revision: projection.revision,
+            target: projection
+                .target
+                .as_ref()
+                .map(|target| (target.revision, target.rights)),
+            target_access: projection
+                .target
+                .as_ref()
+                .and_then(|target| target.replacement.as_ref().map(AcceptedAccess::id)),
+            phase: projection.phase,
+        }
+    }
+}
+
+impl MappingIndex {
+    pub(in super::super) fn revoke(
+        &mut self,
+        id: ProjectionId,
+        authorization: Registration,
+    ) -> Result<(), Error> {
+        let mapping = self.original(id.mapping())?;
+        if mapping.projection.authorization != Some(authorization) {
+            return Err(Error::Scope);
+        }
+        mapping.projection.phase = ProjectionPhase::Removing;
+        Ok(())
+    }
+}
+
+impl Binding {
+    // Order each native step claim and each positive completion against the
+    // original Cell and the whole continuous grant. A step claimed before a
+    // close stays covered by the retained access until native withdrawal.
+    fn with_projection<R>(
+        self,
+        id: ProjectionId,
+        mode: TurnMode,
+        operation: impl FnOnce(&mut Mapping, &mut cell::CellTurn<'_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let (slot, grant) = self.state().acquire(|state| {
+            let projection = &state.mappings.original(id.mapping())?.projection;
+            Ok::<_, Error>((
+                projection.access.slot(),
+                if projection.phase == ProjectionPhase::Removing {
+                    None
+                } else {
+                    projection.authorization
+                },
+            ))
+        })??;
+        let mut workspace = TurnWorkspace::<{ 2 + MAX_DEPTH }>::new();
+        let mut plan = workspace.plan();
+        plan.insert(self.state()).expect("original Nest");
+        slot.plan(&mut plan);
+        if let Some(grant) = grant {
+            grant.plan_admission(&mut plan).map_err(Error::Pend)?;
+        }
+        plan.acquire(mode, |held| {
+            let grant_open = match grant.map(|g| g.check_admission(held)).transpose() {
+                Ok(_) => true,
+                Err(crate::basis::pend::Error::Revoked) => false,
+                Err(error) => return Err(Error::Pend(error)),
+            };
+            let (state, mut cell) = slot.together(held, self.state());
+            let nest_open = state.record(self.id())?.phase != Phase::Draining;
+            let mapping = state.mappings.original(id.mapping())?;
+            let (span, range) = (mapping.span, mapping.range);
+            let span_open = match state.spans.check_map(span, range) {
+                Ok(()) => true,
+                Err(Error::Shut) => false,
+                Err(error) => return Err(error),
+            };
+            let mapping = state.mappings.original(id.mapping())?;
+            if !grant_open
+                || !nest_open
+                || !span_open
+                || !mapping
+                    .projection
+                    .access
+                    .admission_open(&cell)
+                    .map_err(Error::Cell)?
+            {
+                mapping.projection.phase = ProjectionPhase::Removing;
+            }
+            operation(mapping, &mut cell)
+        })?
+    }
+}
+
+impl LocalNest<'_, '_> {
+    /// Settle an unaccepted native preparation. It never wrote a leaf.
+    pub fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
+        if let Some(translation) = self.work.prepared.as_mut() {
+            assert!(matches!(
+                translation.phase(),
+                TranslationPhase::Prepared | TranslationPhase::Removing
+            ));
+            // At most four original, never-written leaves. A failed step
+            // retains the exact remaining claims for a later cancellation.
+            while translation.phase() != TranslationPhase::Removed {
+                unsafe { self.root.remove_translation(translation, mode) }.map_err(Error::from)?;
+            }
+            self.work.prepared = None;
+        }
+        Ok(())
+    }
+
+    /// Snapshot of the stored revision, accesses and last recorded phase.
+    /// An ancestor can already be closed while discovery is pending. Even
+    /// Active is only diagnostic: a native step checks the live gates with
+    /// the Cell and the original Nest, and a Unit enters via its ExecutionRef.
+    pub fn observe_projection(&self, id: ProjectionId) -> Result<ProjectionObservation, Error> {
+        self.binding.state().acquire(|state| {
+            state.record(self.id())?;
+            Ok(state.mappings.original(id.mapping())?.observation())
+        })?
+    }
+
+    /// Close this exact projection while its committed revision still matches.
+    /// An accepted Protect keeps both accesses until native retirement completes.
+    pub fn unproject(&mut self, id: ProjectionId, revision: u64) -> Result<(), Error> {
+        self.binding.state().acquire(|state| {
+            state.record(self.id())?;
+            let projection = &mut state.mappings.original(id.mapping())?.projection;
+            if projection.revision != revision {
+                return Err(Error::State);
+            }
+            projection.phase = ProjectionPhase::Removing;
+            Ok(())
+        })?
+    }
+
+    /// Admit one complete change of the exact Active revision. Pure
+    /// narrowing reuses its accepted access; widening must provide a new
+    /// live preparation for all target rights on the same Cell and range.
+    /// Failure preserves both the Active revision and original preparation.
+    pub fn begin_protect(
+        &mut self,
+        id: ProjectionId,
+        revision: u64,
+        rights: Rights,
+        replacement: Option<(&'static AccessPreparation, AccessId)>,
+        mode: TurnMode,
+    ) -> Result<u64, Error> {
+        if self.work.prepared.is_some()
+            || self.work.active.is_some()
+            || self.root.has_pending_edit()
+        {
+            return Err(Error::Busy);
+        }
+        if self.root.installed().is_none() {
+            return Err(Error::Scope);
+        }
+        let binding = self.binding;
+        let (slot, authorization) = binding.state().acquire(|state| {
+            state.record(binding.id())?;
+            let original = state.mappings.original(id.mapping())?;
+            Ok::<_, Error>((
+                original.projection.access.slot(),
+                original.projection.authorization,
+            ))
+        })??;
+        let input = replacement
+            .map(|(receiver, id)| projection_input(receiver, id).map(|(input, _)| input))
+            .transpose()
+            .map_err(Error::Cell)?;
+        if input
+            .as_ref()
+            .is_some_and(|input| !ptr::eq(input.slot(), slot) || input.rights() != rights)
+        {
+            return Err(Error::Scope);
+        }
+        let mut workspace = TurnWorkspace::<{ 4 + MAX_DEPTH }>::new();
+        let mut plan = workspace.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        slot.plan(&mut plan);
+        if let Some(input) = input.as_ref() {
+            input.plan(&mut plan);
+        }
+        if let Some(authorization) = authorization {
+            authorization
+                .plan_admission(&mut plan)
+                .map_err(Error::Pend)?;
+        }
+        plan.acquire(mode, |held| {
+            if let Some(authorization) = authorization {
+                authorization.check_admission(held).map_err(Error::Pend)?;
+            }
+            let (next, protection) = {
+                let (state, mut cell) = slot.together(held, binding.state());
+                if state.record(binding.id())?.phase == Phase::Draining {
+                    return Err(Error::Shut);
+                }
+                let original = state.mappings.original(id.mapping())?;
+                if !original
+                    .projection
+                    .access
+                    .admission_open(&cell)
+                    .map_err(Error::Cell)?
+                {
+                    return Err(Error::Cell(cell::Error::Shut));
+                }
+                let (span, range) = (original.span, original.range);
+                state.spans.check_map(span, range)?;
+                let original = state.mappings.original(id.mapping())?;
+                if original.projection.phase != ProjectionPhase::Active {
+                    return Err(Error::Busy);
+                }
+                if original.projection.revision != revision || original.projection.target.is_some()
+                {
+                    return Err(Error::State);
+                }
+                let leaf = match (original.projection.rights, rights, input.is_some()) {
+                    (Rights::READ_WRITE, Rights::READ, false) => LeafAccess::ReadOnly,
+                    (Rights::READ, Rights::READ_WRITE, true) => LeafAccess::ReadWrite,
+                    _ => return Err(Error::Scope),
+                };
+                let next = revision.checked_add(1).ok_or(Error::Exhausted)?;
+                let translation = original
+                    .projection
+                    .translation
+                    .as_ref()
+                    .ok_or(Error::State)?;
+                if translation.range() != range {
+                    return Err(Error::Scope);
+                }
+                if self::rights(translation.access()) != original.projection.rights {
+                    return Err(Error::Cell(cell::Error::Access));
+                }
+                original
+                    .projection
+                    .access
+                    .check_protection(
+                        &mut cell,
+                        id.consumer(),
+                        translation.physical(),
+                        original.projection.rights,
+                        input.as_ref(),
+                    )
+                    .map_err(Error::Cell)?;
+                let protection = translation.prepare_protection(leaf).map_err(Error::Table)?;
+                (next, protection)
+            };
+            // Every logical and native capacity check has succeeded. The
+            // new access's final joint admission is the first possible
+            // commit write; nothing fallible follows.
+            let replacement = input
+                .as_ref()
+                .map(|input| input.accept(held, id.consumer()))
+                .transpose()
+                .map_err(Error::Cell)?;
+            let state = held.access(binding.state()).expect("original Nest");
+            let original = state
+                .mappings
+                .original(id.mapping())
+                .expect("validated Mapping");
+            original
+                .projection
+                .translation
+                .as_mut()
+                .expect("original Translation")
+                .begin_protection(protection);
+            original.projection.target = Some(Protection {
+                revision: next,
+                rights,
+                replacement,
+            });
+            original.projection.phase = ProjectionPhase::Protecting;
+            Ok(next)
+        })?
+    }
+
+    /// Accept one discovered use of an exactly closed Cell into the same
+    /// monotonic Mapping retirement as Unmap for the sole projection. An in-flight Protect may
+    /// have two uses, both of which remain owned until native settlement.
+    /// This is a trusted discovery handoff, not ordinary DELETE authority.
+    pub fn accept_closed_access(
+        &mut self,
+        cursor: &mut AccessCursor,
+        consumer: AccessConsumer,
+        access: AccessId,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let projection = ProjectionId::from_target(self.id(), consumer.0).ok_or(Error::Scope)?;
+        let binding = self.binding;
+        let slot = cursor.slot();
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        slot.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let (state, mut cell) = slot.together(held, binding.state());
+            state.record(binding.id())?;
+            if cursor
+                .check_consumer(&mut cell, consumer, access)
+                .map_err(Error::Cell)?
+            {
+                // A live original AccessRecord with no matching Mapping
+                // is an invariant failure, not a Gone completion receipt.
+                let original = state
+                    .mappings
+                    .original(projection.mapping())
+                    .map_err(|_| Error::State)?;
+                let owns = |original: &AcceptedAccess| {
+                    original.id() == access && ptr::eq(original.slot(), slot)
+                };
+                if !owns(&original.projection.access)
+                    && !original
+                        .projection
+                        .target
+                        .as_ref()
+                        .and_then(|target| target.replacement.as_ref())
+                        .is_some_and(owns)
+                {
+                    return Err(Error::State);
+                }
+                original.projection.phase = ProjectionPhase::Removing;
+            }
+            // The exact owner has accepted retirement or the original
+            // record has gone. Only now may the discovery pass advance.
+            cursor.acknowledge(&mut cell, access);
+            Ok(())
+        })?
+    }
+
+    /// Drive the actual native effect outside Nest/Cell Turns, then settle
+    /// its original Mapping. A Busy acknowledgement retains the work.
+    ///
+    /// # Safety
+    /// All independent users of a removing or protecting mapping have
+    /// stopped and cannot reenter the old revision. Retain the original
+    /// local root, backing RAM and native control scope.
+    pub unsafe fn advance_projection(
+        &mut self,
+        id: ProjectionId,
+        mode: TurnMode,
+    ) -> Result<ProjectionProgress, Error> {
+        if self.root.has_pending_edit() {
+            return Err(Error::Busy);
+        }
+        let binding = self.binding;
+        if self.work.active.as_ref().is_some_and(|work| work.id != id) {
+            return Err(Error::Busy);
+        }
+        let phase = binding.with_projection(id, mode, |original, _| {
+            if self
+                .work
+                .active
+                .as_ref()
+                .is_some_and(|work| work.failed_install)
+            {
+                original.projection.phase = ProjectionPhase::Removing;
+            }
+            if original.projection.phase == ProjectionPhase::Active {
+                let effect = original
+                    .projection
+                    .translation
+                    .as_ref()
+                    .ok_or(Error::State)?;
+                if effect.phase() != TranslationPhase::Active
+                    || effect.range() != original.range
+                    || rights(effect.access()) != original.projection.rights
+                {
+                    return Err(Error::State);
+                }
+                if self.root.installed().is_none() {
+                    return Err(Error::Scope);
+                }
+                return Ok(ProjectionPhase::Active);
+            }
+            if self.work.active.is_none() {
+                self.work.active = Some(ActiveWork {
+                    id,
+                    translation: original
+                        .projection
+                        .translation
+                        .take()
+                        .expect("original Translation"),
+                    failed_install: false,
+                });
+            }
+            Ok(original.projection.phase)
+        })?;
+        if phase == ProjectionPhase::Active {
+            return Ok(ProjectionProgress::Active);
+        }
+        let work = self.work.active.as_mut().expect("original native work");
+        if phase == ProjectionPhase::Installing {
+            if let Err(error) =
+                unsafe { self.root.install_translation(&mut work.translation, mode) }
+            {
+                let error = Error::from(error);
+                if error != Error::Table(TableError::Acquire(TurnAcquireError::Busy)) {
+                    work.failed_install = true;
+                }
+                return Err(error);
+            }
+            if work.translation.phase() != TranslationPhase::Active {
+                return Ok(ProjectionProgress::Pending);
+            }
+            return binding.with_projection(id, mode, |original, _| {
+                let work = self.work.active.take().expect("installed original work");
+                original.projection.translation = Some(work.translation);
+                if original.projection.phase == ProjectionPhase::Installing {
+                    original.projection.phase = ProjectionPhase::Active;
+                    Ok(ProjectionProgress::Active)
+                } else {
+                    Ok(ProjectionProgress::Pending)
+                }
+            });
+        }
+
+        if phase == ProjectionPhase::Protecting {
+            if let Err(error) = unsafe { self.root.advance_protection(&mut work.translation, mode) }
+            {
+                let error = Error::from(error);
+                if error != Error::Table(TableError::Acquire(TurnAcquireError::Busy)) {
+                    work.failed_install = true;
+                }
+                return Err(error);
+            }
+            if work.translation.phase() != TranslationPhase::Active {
+                return Ok(ProjectionProgress::Pending);
+            }
+            return binding.with_projection(id, mode, |original, cell| {
+                if original.projection.phase != ProjectionPhase::Protecting {
+                    return Ok(ProjectionProgress::Pending);
+                }
+                let target = original.projection.target.as_ref().ok_or(Error::State)?;
+                let work = self.work.active.as_ref().expect("original protection");
+                if original.range != work.translation.range()
+                    || original.projection.revision.checked_add(1) != Some(target.revision)
+                {
+                    return Err(Error::State);
+                }
+                let translation = &work.translation;
+                if translation.phase() != TranslationPhase::Active
+                    || rights(translation.access()) != target.rights
+                {
+                    return Err(Error::Cell(cell::Error::Access));
+                }
+                match (target.rights, target.replacement.as_ref()) {
+                    (Rights::READ, None) => original
+                        .projection
+                        .access
+                        .narrow(cell, id.consumer(), translation.physical())
+                        .map_err(Error::Cell)?,
+                    (Rights::READ_WRITE, Some(replacement)) => original
+                        .projection
+                        .access
+                        .settle_replaced(cell, id.consumer(), replacement, translation.physical())
+                        .map_err(Error::Cell)?,
+                    _ => return Err(Error::State),
+                }
+                let target = original.projection.target.take().expect("settled target");
+                if let Some(replacement) = target.replacement {
+                    original.projection.access = replacement;
+                }
+                let work = self
+                    .work
+                    .active
+                    .take()
+                    .expect("completed original protection");
+                original.projection.translation = Some(work.translation);
+                original.projection.revision = target.revision;
+                original.projection.rights = target.rights;
+                original.projection.phase = ProjectionPhase::Active;
+                Ok(ProjectionProgress::Active)
+            });
+        }
+
+        unsafe { self.root.remove_translation(&mut work.translation, mode) }
+            .map_err(Error::from)?;
+        if work.translation.phase() != TranslationPhase::Removed {
+            return Ok(ProjectionProgress::Pending);
+        }
+        self.settle_mapping(id.mapping(), mode)
+    }
+}

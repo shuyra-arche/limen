@@ -16,8 +16,7 @@ use crate::{
 };
 
 use super::{
-    Binding, Error, LocalNest, MappingId, Nest, NestId, Phase, ProjectionId, SpanId,
-    check_span_alignment,
+    Binding, Error, LocalNest, Nest, NestId, Phase, ProjectionId, SpanId, check_span_alignment,
 };
 
 /// RESERVE for one address window on one exact installed Internal Nest.
@@ -218,8 +217,8 @@ impl LocalNest<'_, '_> {
                     return Err(Error::Scope);
                 }
                 state.spans.close(id)?;
-            } else if let Some(key) = binding.id().use_identity::<ProjectionId>(target) {
-                state.mappings.revoke(MappingId(key), use_record)?;
+            } else if let Some(id) = ProjectionId::from_target(binding.id(), target) {
+                state.mappings.revoke(id, use_record)?;
             } else {
                 return Err(Error::Scope);
             }
