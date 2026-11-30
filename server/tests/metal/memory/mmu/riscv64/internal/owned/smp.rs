@@ -100,6 +100,21 @@ pub(super) fn use_retained_root(root: FrozenRoot, firmware: core::ops::Range<usi
     RETURNED_ROOT.acquire(|slot| slot.take().unwrap()).unwrap()
 }
 
+pub(super) fn distinct_nest(
+    root: FrozenRoot,
+    firmware: core::ops::Range<usize>,
+    test: super::distinct::Peer,
+    inspect: impl FnOnce(),
+) {
+    issue(Work::DistinctStart(root, firmware));
+    await_flag(&DONE, "peer published its Nest");
+    issue(Work::DistinctMap(test));
+    await_flag(&DONE, "peer Nest owns a Mapping at the common address");
+    inspect();
+    issue(Work::DistinctClose);
+    await_flag(&DONE, "peer Nest returned its Mapping and original root");
+}
+
 fn use_root(root: FrozenRoot, firmware: core::ops::Range<usize>) {
     use limen_server::metal::{
         memory::mmu::internal::riscv64::{
@@ -354,6 +369,9 @@ fn return_context(id: ContextId) {
 }
 
 enum Work {
+    DistinctStart(FrozenRoot, core::ops::Range<usize>),
+    DistinctMap(super::distinct::Peer),
+    DistinctClose,
     Projection,
     PrivateFetch(ContextId, PhysicalAddress, u64),
     EndContextUnit(UnitGrants),
@@ -492,6 +510,9 @@ fn dispatch(_: &'static ()) -> ! {
             Work::WithdrawContext(id) => return_context(id),
             Work::EndContextUnit(id) => end_context_unit(id),
             Work::UseRoot(root, firmware) => use_root(root, firmware),
+            Work::DistinctStart(root, firmware) => super::distinct::start(root, firmware),
+            Work::DistinctMap(test) => super::distinct::map_peer(test),
+            Work::DistinctClose => super::distinct::close(),
             Work::HoldPool(pool) => hold_pool(pool),
             Work::HoldPendPool(pool) => hold_pool(pool),
             Work::Close(owner) => {
