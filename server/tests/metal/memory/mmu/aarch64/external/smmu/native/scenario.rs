@@ -104,6 +104,11 @@ pub(super) fn check(tree: &DeviceTree<'_>) {
     }
     check_destinations(&mut endpoints, 0, true);
     check_destinations(&mut endpoints, 1, true);
+    endpoints[0].stop();
+    check_destinations(&mut endpoints, 0, false);
+    check_destinations(&mut endpoints, 1, true);
+    endpoints[0].resume();
+    check_destinations(&mut endpoints, 0, true);
     endpoints[0].downgrade(controller.format().unwrap());
     let binding = bindings[0];
     let refresh = Refresh::StageTwo;
@@ -119,18 +124,24 @@ pub(super) fn check(tree: &DeviceTree<'_>) {
     let (ring, queue) = retry(|| controller.shut_queue());
     assert_eq!(queue, physical);
     unsafe { controller.open_queue(ring, queue) }.unwrap();
+    endpoints[1].stop();
     let command = unsafe { controller.begin_retirement(bindings[1]) }.unwrap();
     assert_eq!(controller.observe(previous), Err(smmu::Error::Stale));
     assert_eq!(controller.binding(endpoints[1].input()), None);
     assert_eq!(controller.pending_command(), Some(command.command()));
     assert!(controller.pending_change(bindings[0]).is_none());
+    assert!(endpoints[1].stopped());
     assert_eq!(
         binding::settle(&mut controller, command),
         BindingEffect::Unbound(bindings[1])
     );
     assert!(controller.pending_command().is_none());
+    assert!(endpoints[1].stopped());
+    endpoints[1].resume();
     check_destinations(&mut endpoints, 1, false);
+    endpoints[1].stop();
     let replacement = unsafe { binding::bind(&mut controller, bindings[1].context()) };
+    endpoints[1].resume();
     assert_ne!(replacement, bindings[1]);
     assert_eq!(
         unsafe { controller.begin_retirement(bindings[1]) },
@@ -152,6 +163,6 @@ pub(super) fn check(tree: &DeviceTree<'_>) {
         Err(smmu::Error::Active)
     );
     boot_diagnostic::write(
-        "\nPASS pci-iommu-route functions=2 native-inputs=2 dma=1\nPASS smmuv3 stage2=1 granule=4096 abort=1 sync=5 dma=1 downgrade=1 bindings=2 unbound=1 stale=1 recovered=1 queue-return=2 stopped=1\n",
+        "\nPASS pci-source-stop readback=1 dma-blocked=1 peer-live=1 reopened=1 retire-held=1\nPASS pci-iommu-route functions=2 native-inputs=2 dma=1\nPASS smmuv3 stage2=1 granule=4096 abort=1 sync=5 dma=1 downgrade=1 bindings=2 unbound=1 stale=1 recovered=1 queue-return=2 stopped=1\n",
     );
 }
