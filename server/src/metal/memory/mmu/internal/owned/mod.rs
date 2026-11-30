@@ -19,6 +19,10 @@ use limen_treaty::model::{InternalAddress, InternalRange};
 
 #[cfg(limen_cooperative)]
 mod path;
+mod retained;
+pub use retained::RetainedRoot;
+#[cfg(limen_cooperative)]
+pub use retained::RootRetirement;
 #[cfg(limen_cooperative)]
 mod prune;
 #[cfg(limen_cooperative)]
@@ -143,53 +147,28 @@ impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
         borrowed: Option<BorrowedBranch>,
     ) -> Result<Self, LocalTableError<M::Error>> {
         let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
-        if table.level + 1 != table.format.levels() {
-            return Err(TableError::Layout.into());
+        if borrowed.is_some_and(|branch| previous.root() != Some(branch.original)) {
+            return Err(TableError::Scope.into());
         }
-        #[cfg(limen_cooperative)]
-        let mut available = [0u64; super::format::CLAIM_WORDS];
-        let next = table.with_node(id, mode, |node, held| {
-            let page = node.private()?;
-            let next = match unsafe { control.prepare_table(table.format, page.physical().start()) }
-            {
-                Ok(next) => next,
-                Err(error) => return Ok(Err(error)),
-            };
+        let (tree, next) = RetainedRoot::freeze(table, id, mode, borrowed, |physical| unsafe {
+            control.prepare_table(table.format, physical)
+        })?;
+        Ok(Self::from_tree(tree, control, previous, next))
+    }
+
+    fn from_tree(
+        tree: RetainedRoot<M>,
+        control: &'control mut LocalContext<'scope>,
+        previous: Context,
+        next: Context,
+    ) -> Self {
+        let RetainedRoot {
+            table,
+            id,
             #[cfg(limen_cooperative)]
-            {
-                let bytes = page.material.bytes(held).map_err(TableError::Material)?;
-                let entries = descriptor::entries(bytes).ok_or(TableError::Layout)?;
-                for (index, entry) in entries.iter().enumerate() {
-                    if borrowed.is_none_or(|branch| branch.index != index)
-                        && unsafe { descriptor::decode(entry) } == 0
-                    {
-                        available[index / 64] |= 1 << (index % 64);
-                    }
-                }
-            }
-            if let Some(branch) = borrowed {
-                if previous.root() != Some(branch.original) {
-                    return Err(TableError::Scope);
-                }
-                let entry = private_entry(page, held, branch.index)?;
-                if unsafe { descriptor::decode(entry) } != 0 {
-                    return Err(TableError::Occupied);
-                }
-                descriptor::encode(entry, branch.descriptor);
-            }
-            if let Err(error) = page.material.freeze(held) {
-                if let Some(branch) = borrowed {
-                    descriptor::encode(
-                        private_entry(page, held, branch.index).expect("unchanged private root"),
-                        0,
-                    );
-                }
-                return Err(TableError::Material(error));
-            }
-            page.exposure = Exposure::Root(borrowed);
-            Ok(Ok(next))
-        })??;
-        Ok(LocalRoot {
+            available,
+        } = tree;
+        LocalRoot {
             table,
             id,
             control,
@@ -206,7 +185,7 @@ impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
             pruning: None,
             #[cfg(limen_cooperative)]
             retirement: retirement::Retirement::new(table, id),
-        })
+        }
     }
 }
 
