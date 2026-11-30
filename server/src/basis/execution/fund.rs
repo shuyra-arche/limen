@@ -523,7 +523,7 @@ impl Execution {
         fund.check_room(&self.room)?;
         // The initial local Nest has not qualified the funded native
         // entry and stop profile with its new translation environment.
-        if self.nest.is_some() {
+        if self.profile == super::KernelProfile::LocalNest {
             return Err(Error::Unsupported);
         }
         treaty::try_current_processor().ok_or(Error::Protection)

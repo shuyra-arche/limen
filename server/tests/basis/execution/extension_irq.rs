@@ -179,12 +179,14 @@ fn schedule(
     reception::install();
     let execution = setup::execution();
     execution.attach().unwrap();
-    let first =
-        unsafe { execution.create_segment(work, (&*(&raw const FIRST.supply)).assume_init_ref()) }
-            .unwrap();
-    let second =
-        unsafe { execution.create_segment(work, (&*(&raw const SECOND.supply)).assume_init_ref()) }
-            .unwrap();
+    let first = unsafe {
+        execution.create_segment(work, (&*(&raw const FIRST.supply)).assume_init_ref(), None)
+    }
+    .unwrap();
+    let second = unsafe {
+        execution.create_segment(work, (&*(&raw const SECOND.supply)).assume_init_ref(), None)
+    }
+    .unwrap();
     let admission = execution.submit(first).unwrap();
     execution.submit(second).unwrap();
     let span = span();
@@ -262,9 +264,10 @@ fn schedule(
     assert_eq!(execution.reap(first), Ok(End::Returned { value: 1 }));
     assert_eq!(execution.enter(), Ok(None));
 
-    let lazy =
-        unsafe { execution.create_segment(work, (&*(&raw const LAZY.supply)).assume_init_ref()) }
-            .unwrap();
+    let lazy = unsafe {
+        execution.create_segment(work, (&*(&raw const LAZY.supply)).assume_init_ref(), None)
+    }
+    .unwrap();
     execution.submit(lazy).unwrap();
     STOP.store(true, Ordering::Relaxed);
     let range = lazy_span();
@@ -307,7 +310,7 @@ fn schedule(
     assert_eq!(execution.reap(lazy), Ok(End::Returned { value: 3 }));
 
     let supply = unsafe { (&*(&raw const DISCARD.supply)).assume_init_ref() };
-    let discard = unsafe { execution.create_segment(work, supply) }.unwrap();
+    let discard = unsafe { execution.create_segment(work, supply, None) }.unwrap();
     execution.submit(discard).unwrap();
     STOP.store(true, Ordering::Relaxed);
     let clock = setup::counter().clock();
@@ -330,7 +333,7 @@ fn schedule(
     execution.vacate(discarded).unwrap();
     assert_eq!(execution.lifecycle(discard), Ok(Lifecycle::Ending));
     assert_eq!(
-        unsafe { execution.create_segment(work, supply) },
+        unsafe { execution.create_segment(work, supply, None) },
         Err(Error::Busy)
     );
     execution.finish_end(discard).unwrap();
@@ -339,7 +342,7 @@ fn schedule(
 
     // The new Unit inherits neither the old suspended stack nor dirty data.
     STOP.store(false, Ordering::Relaxed);
-    let fresh = unsafe { execution.create_segment(work, supply) }.unwrap();
+    let fresh = unsafe { execution.create_segment(work, supply, None) }.unwrap();
     execution.submit(fresh).unwrap();
     let returned = unsafe { execution.enter_recoverable(span).unwrap().unwrap() };
     assert_eq!(returned.unit(), fresh);

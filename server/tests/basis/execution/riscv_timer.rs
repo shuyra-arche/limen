@@ -4,7 +4,7 @@ use core::{arch::asm, cell::UnsafeCell, mem::MaybeUninit, ops::Range};
 
 use limen_server::{
     basis::{
-        execution::{Error, Execution, KernelBinding, RuntimeEntry},
+        execution::{Error, Execution, KernelBinding, KernelProfile, RuntimeEntry},
         room::{Admissions, Occupancy, Participants},
         unit::{Stacks, UnitRecord},
     },
@@ -79,6 +79,7 @@ pub(super) fn run(
     let execution = Execution::new(
         major,
         boot.terminal(),
+        KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },

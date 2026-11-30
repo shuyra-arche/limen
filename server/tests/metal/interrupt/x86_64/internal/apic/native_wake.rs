@@ -14,7 +14,7 @@ use core::{
 
 use limen_server::{
     basis::{
-        execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
+        execution::{Current, Error, Execution, KernelBinding, KernelProfile, RuntimeEntry},
         room::{Admissions, Occupancy, Participants},
         unit::{End, Stacks, UnitRecord},
     },
@@ -274,6 +274,7 @@ pub fn check(mut boot: Boot<'_>) {
     let runtime = Execution::new(
         major,
         boot.terminal(),
+        KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },

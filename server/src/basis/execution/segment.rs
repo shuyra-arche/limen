@@ -1,7 +1,7 @@
 //! Unit-owned native segment material and its cooperative handoff.
 
 use crate::{
-    basis::unit::UnitId,
+    basis::{nest::LocalNest, unit::UnitId},
     metal::processor::treaty::{self, extension::Supply},
 };
 
@@ -13,12 +13,14 @@ impl Execution {
     ///
     /// # Safety
     /// The entry satisfies `create`. The original native segment, material
-    /// and described hardware stay valid. Recoverable or discardable
+    /// and described hardware stay valid. A local profile requires the actual
+    /// installed Nest and a fixed-local supply. Recoverable or discardable
     /// entry requires its exact native span and additional safety contract.
     pub unsafe fn create_segment(
         &self,
         entry: Entry,
         supply: &'static Supply,
+        nest: Option<&LocalNest<'_, '_>>,
     ) -> Result<UnitId, Error> {
         let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
         if !treaty::cooperative_ready() || !treaty::can_switch() {
@@ -28,15 +30,19 @@ impl Execution {
             treaty::extension::ClaimError::Busy => Error::Busy,
             treaty::extension::ClaimError::Processor => Error::Unsupported,
         })?;
-        self.publish_unit(KernelBinding {
-            entry,
-            affinity: supply.affinity(),
-            queue: Queue::Ordinary,
-            nest: None,
-            cage: None,
-            span: None,
-            extension: Some(lease),
-        })
+        self.publish_unit_with_space(
+            KernelBinding {
+                entry,
+                affinity: supply.affinity(),
+                queue: Queue::Ordinary,
+                nest: None,
+                cage: None,
+                span: None,
+                extension: Some(lease),
+            },
+            None,
+            nest.map(LocalNest::binding),
+        )
     }
 }
 

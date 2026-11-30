@@ -191,10 +191,17 @@ impl<T: 'static> RuntimeEntry<T> {
     }
 }
 
+/// The native entry and stop profile the trusted platform supplies to the Room.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum KernelProfile {
+    Direct,
+    LocalNest,
+}
+
 /// Cooperative coordination of Unit and Room across participating Executors.
 pub struct Execution {
     terminal: Terminal,
-    nest: Option<NestBinding>,
+    profile: KernelProfile,
     units: TurnLock<Units<KernelBinding>>,
     room: TurnLock<Room>,
     dispatchers: &'static [Dispatcher<Occupancy>],
@@ -206,6 +213,7 @@ impl Execution {
     pub fn new<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
         major: Major,
         terminal: Terminal,
+        profile: KernelProfile,
         stacks: &'static mut Stacks,
         records: &'static mut [UnitRecord<KernelBinding>],
         admissions: &'static mut Admissions<ADMISSIONS>,
@@ -237,31 +245,11 @@ impl Execution {
         let room = Room::new(units.scope(), admissions, participants);
         Ok(Self {
             terminal,
-            nest: None,
+            profile,
             units: TurnLock::new(units),
             room: TurnLock::new(room),
             dispatchers: dispatchers.records(),
         })
-    }
-
-    /// Select the actual installed Kernel Nest before publishing any Unit.
-    /// The inherited boot execution prefix has no Nest identity; it must
-    /// not manufacture one from a firmware address or Bare mode.
-    pub fn bind_nest(&mut self, owner: &LocalNest<'_, '_>) -> Result<(), Error> {
-        if self.nest.is_some() || !self.units.acquire(|units| units.fresh())? {
-            return Err(Error::Busy);
-        }
-        let binding = owner.binding();
-        binding.check_open()?;
-        self.nest = Some(binding);
-        Ok(())
-    }
-
-    fn check_nest(&self) -> Result<(), Error> {
-        if let Some(binding) = self.nest {
-            binding.check_current()?;
-        }
-        Ok(())
     }
 
     fn with_unit_room<R>(
@@ -299,8 +287,11 @@ impl Execution {
         if !local.on_dispatcher_stack() {
             return Err(Error::Protection);
         }
-        self.check_nest()?;
-        let required = if self.nest.is_some() { 3 } else { 2 };
+        let required = if self.profile == KernelProfile::LocalNest {
+            3
+        } else {
+            2
+        };
         if turn_capacity().ok_or(Error::Protection)? < required {
             return Err(Error::Capacity);
         }
@@ -319,7 +310,7 @@ impl Execution {
     /// `yield_now`. The Unit stays on the constructing processor.
     pub unsafe fn create(&self, entry: Entry) -> Result<UnitId, Error> {
         let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
-        self.create_unit(entry, Some(processor), None)
+        self.create_unit(entry, Some(processor), None, None)
     }
 
     /// Construct a Unit eligible to resume on any attached compatible processor.
@@ -331,7 +322,7 @@ impl Execution {
     /// processor-local borrows and protection before Yield and reacquire local state
     /// on the destination processor.
     pub unsafe fn create_migratable(&self, entry: Entry) -> Result<UnitId, Error> {
-        self.create_unit(entry, None, None)
+        self.create_unit(entry, None, None, None)
     }
 
     /// Bind a new trusted Kernel Unit to this exact live Cage.
@@ -341,7 +332,23 @@ impl Execution {
     /// space must have been appointed by the trusted constructor.
     pub unsafe fn create_in_cage(&self, entry: Entry, space: CageRef) -> Result<UnitId, Error> {
         let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
-        self.create_unit(entry, Some(processor), Some(space))
+        self.create_unit(entry, Some(processor), Some(space), None)
+    }
+
+    /// Publish a fixed-local Unit bound to this original installed Nest.
+    ///
+    /// # Safety
+    /// The entry satisfies `create`, and the caller appoints the exact live Nest
+    /// and any Cage for this Unit. The trusted native continuation must preserve
+    /// the original installed Nest until the Unit leaves.
+    pub unsafe fn create_local(
+        &self,
+        entry: Entry,
+        nest: &LocalNest<'_, '_>,
+        cage: Option<CageRef>,
+    ) -> Result<UnitId, Error> {
+        let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+        self.create_unit(entry, Some(processor), cage, Some(nest.binding()))
     }
 
     fn create_unit(
@@ -349,6 +356,7 @@ impl Execution {
         entry: Entry,
         affinity: Option<ProcessorId>,
         space: Option<CageRef>,
+        nest: Option<NestBinding>,
     ) -> Result<UnitId, Error> {
         self.publish_unit_with_space(
             KernelBinding {
@@ -361,22 +369,27 @@ impl Execution {
                 extension: None,
             },
             space,
+            nest,
         )
     }
 
     fn publish_unit(&self, binding: KernelBinding) -> Result<UnitId, Error> {
-        self.publish_unit_with_space(binding, None)
+        self.publish_unit_with_space(binding, None, None)
     }
 
     fn publish_unit_with_space(
         &self,
         mut binding: KernelBinding,
         space: Option<CageRef>,
+        nest: Option<NestBinding>,
     ) -> Result<UnitId, Error> {
+        if nest.is_some() != (self.profile == KernelProfile::LocalNest) {
+            return Err(Error::Unsupported);
+        }
         let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.units).expect("Unit owner");
-        if let Some(nest) = self.nest {
+        if let Some(nest) = nest {
             plan.insert(nest.state()).expect("original Nest owner");
         }
         if let Some(space) = space {
@@ -384,12 +397,12 @@ impl Execution {
         }
         plan.acquire(TurnMode::Slow, |held| {
             let unit = held.access(&self.units).expect("Unit owner").vacant()?;
-            if let Some(nest) = self.nest {
+            if let Some(nest) = nest {
                 let affinity = binding.affinity.ok_or(Error::Unsupported)?;
                 binding.nest = Some(
                     held.access(nest.state())
                         .expect("original Nest owner")
-                        .retain(nest.id(), affinity.get())?,
+                        .retain(nest, affinity.get())?,
                 );
             }
             let result = (|| {
@@ -409,7 +422,7 @@ impl Execution {
                 Ok(unit)
             })();
             if result.is_err()
-                && let Some(nest) = self.nest
+                && let Some(nest) = nest
             {
                 held.access(nest.state())
                     .expect("original Nest owner")
@@ -482,7 +495,6 @@ impl Execution {
         if !treaty::can_switch() {
             return Err(Error::Protection);
         }
-        self.check_nest()?;
         unsafe {
             treaty::start_dispatcher(
                 self.dispatchers,
@@ -508,7 +520,6 @@ impl Execution {
                 Error::Protection
             });
         }
-        self.check_nest()?;
         Ok((id, local))
     }
 
@@ -683,11 +694,37 @@ impl Execution {
     /// The original admission remains occupied until `vacate`.
     pub fn enter(&'static self) -> Result<Option<Occupancy>, Error> {
         let (id, local) = self.dispatcher()?;
-        let Some((occupancy, context, entry, segment)) = self.with_unit_room(|units, room| {
+        let Some((unit, nest)) = self.with_unit_room(|units, room| {
             let Some(unit) = room.candidate(id)? else {
                 return Ok(None);
             };
+            let (binding, _) = units.live(unit)?;
+            Ok(Some((unit, binding.nest.as_ref().map(NestRef::binding))))
+        })?
+        else {
+            return Ok(None);
+        };
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.units).expect("Unit owner");
+        plan.insert(&self.room).expect("Room owner");
+        if let Some(nest) = nest {
+            plan.insert(nest.state()).expect("original Nest owner");
+        }
+        let (occupancy, context, entry, segment) = plan.acquire(TurnMode::Slow, |held| {
+            if let Some(nest) = nest {
+                nest.check_current(held)?;
+            }
+            let (units, room) = held
+                .access_pair(&self.units, &self.room)
+                .expect("original owners");
+            if room.candidate(id)? != Some(unit) {
+                return Err(Error::Busy);
+            }
             let (binding, context) = units.live(unit)?;
+            if binding.nest.as_ref().map(NestRef::id) != nest.map(NestBinding::id) {
+                return Err(Error::State);
+            }
             if unsafe { context.suspended() }
                 || binding.extension.as_ref().is_some_and(|lease| {
                     let supply = lease.supply();
@@ -697,16 +734,13 @@ impl Execution {
                 return Err(Error::Unsupported);
             }
             let entry = binding.entry;
-            Ok(Some((
+            Ok((
                 room.occupy(id, unit)?,
                 context,
                 entry,
                 binding.extension.is_some(),
-            )))
-        })?
-        else {
-            return Ok(None);
-        };
+            ))
+        })??;
         let start = Start {
             execution: self,
             entry,
@@ -760,7 +794,7 @@ impl Execution {
         discard: bool,
     ) -> Result<Option<Occupancy>, Error> {
         let (id, local) = self.dispatcher()?;
-        if self.nest.is_some() || span.is_empty() {
+        if self.profile == KernelProfile::LocalNest || span.is_empty() {
             return Err(Error::Unsupported);
         }
         let Some((occupancy, context, entry, segment)) = self.with_unit_room(|units, room| {
@@ -870,12 +904,19 @@ impl Execution {
     }
 
     pub fn finish_end(&self, unit: UnitId) -> Result<(), Error> {
-        let space = self.unit_cage(unit)?;
+        let (nest, space) = self.units.acquire(|units| {
+            Ok::<_, unit::Error>(units.binding(unit)?.map_or((None, None), |binding| {
+                (
+                    binding.nest.as_ref().map(NestRef::binding),
+                    binding.cage.as_ref().map(CageBinding::reference),
+                )
+            }))
+        })??;
         let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.units).expect("Unit owner");
         plan.insert(&self.room).expect("Room owner");
-        if let Some(nest) = self.nest {
+        if let Some(nest) = nest {
             plan.insert(nest.state()).expect("original Nest owner");
         }
         if let Some(space) = space {
@@ -894,7 +935,7 @@ impl Execution {
             let binding = unsafe { units.finish_end(unit) }?;
             if let Some(binding) = binding {
                 if let Some(reference) = binding.nest {
-                    let nest = self.nest.expect("bound Unit retains its original Nest");
+                    let nest = nest.expect("bound Unit retains its original Nest");
                     assert_eq!(reference.id(), nest.id());
                     held.access(nest.state())
                         .expect("original Nest protection")
@@ -966,7 +1007,28 @@ pub struct Current {
     segment: bool,
 }
 
+/// One observed local occupancy on the original dispatcher. An ordinary
+/// continuation acquires it again on each use, including after Yield.
+struct Running<'current> {
+    local: LocalExecution<'static, Occupancy>,
+    current: PhantomData<&'current Current>,
+    occupancy: Occupancy,
+}
+
 impl Current {
+    fn running(&self) -> Result<Running<'_>, Error> {
+        let (processor, local) = self.execution.local()?;
+        let occupancy = local
+            .running()
+            .filter(|active| active.unit() == self.unit && active.processor() == processor.get())
+            .ok_or(Error::Gone)?;
+        Ok(Running {
+            local,
+            occupancy,
+            current: PhantomData,
+        })
+    }
+
     pub fn id(&self) -> UnitId {
         self.unit
     }
@@ -981,11 +1043,7 @@ impl Current {
 
     /// Observe the exact current dispatch, not the previous suspended one.
     pub fn occupancy(&self) -> Result<Occupancy, Error> {
-        let (_, local) = self.execution.local()?;
-        local
-            .running()
-            .filter(|active| active.unit() == self.unit)
-            .ok_or(Error::Gone)
+        Ok(self.running()?.occupancy)
     }
 
     /// The hardware identity of the processor executing this continuation.
@@ -1020,14 +1078,11 @@ impl Current {
         if self.segment {
             return Err(Error::Unsupported);
         }
-        let (_, local) = self.execution.local()?;
-        let occupancy = local
-            .running()
-            .filter(|active| active.unit() == self.unit)
-            .ok_or(Error::Gone)?;
-        local
+        let running = self.running()?;
+        running
+            .local
             .allow_stop_in(span)
-            .then_some(occupancy)
+            .then_some(running.occupancy)
             .ok_or(Error::State)
     }
 

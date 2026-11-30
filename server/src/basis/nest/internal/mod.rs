@@ -26,7 +26,7 @@ use crate::basis::{
 use crate::metal::{
     identity::treaty::{Generation, Key},
     memory::mmu::treaty::Context,
-    sync::treaty::{TurnAcquireError, TurnLock, TurnMode, TurnWorkspace},
+    sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnWorkspace},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -120,10 +120,10 @@ impl State {
 
     pub(in crate::basis) fn retain(
         &mut self,
-        id: NestId,
+        binding: Binding,
         processor: usize,
     ) -> Result<NestRef, Error> {
-        let record = self.record(id)?;
+        let record = self.record(binding.id)?;
         if record.phase != Phase::Open {
             return Err(Error::Shut);
         }
@@ -134,7 +134,7 @@ impl State {
             .recoverable_refs
             .checked_add(1)
             .ok_or(Error::Exhausted)?;
-        Ok(NestRef(id))
+        Ok(NestRef(binding))
     }
 
     pub(in crate::basis) fn release(&mut self, id: NestId) -> Result<(), Error> {
@@ -146,15 +146,19 @@ impl State {
 
 /// A non-cloneable execution-lifetime relation. Only Unit publication can
 /// commit it; the original Ended commit explicitly consumes its count.
-pub(in crate::basis) struct NestRef(NestId);
+pub(in crate::basis) struct NestRef(Binding);
 
 impl NestRef {
     pub(in crate::basis) fn id(&self) -> NestId {
+        self.0.id()
+    }
+
+    pub(in crate::basis) fn binding(&self) -> Binding {
         self.0
     }
 }
 
-/// Exact binding of an Execution to its trusted Kernel Nest. This identity
+/// Exact installed Kernel Nest identity. This identity
 /// alone does not extend the Nest lifetime or permit another Unit.
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct Binding {
@@ -171,30 +175,18 @@ impl Binding {
         &self.nest.state
     }
 
-    pub(in crate::basis) fn check_open(self) -> Result<(), Error> {
-        self.state().acquire(|state| {
-            let record = state.record(self.id)?;
-            if record.phase != Phase::Open {
-                return Err(Error::Shut);
-            }
-            if !record.context.is_current() {
-                return Err(Error::Scope);
-            }
-            Ok(())
-        })?
-    }
-
-    pub(in crate::basis) fn check_current(self) -> Result<(), Error> {
-        self.state().acquire(|state| {
-            let record = state.record(self.id)?;
-            if record.phase == Phase::Draining {
-                return Err(Error::Shut);
-            }
-            if !record.context.is_current() {
-                return Err(Error::Scope);
-            }
-            Ok(())
-        })?
+    pub(in crate::basis) fn check_current(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let record = held
+            .access(self.state())
+            .expect("original Nest protection")
+            .record(self.id)?;
+        if record.phase == Phase::Draining {
+            return Err(Error::Shut);
+        }
+        if !record.context.is_current() {
+            return Err(Error::Scope);
+        }
+        Ok(())
     }
 }
 

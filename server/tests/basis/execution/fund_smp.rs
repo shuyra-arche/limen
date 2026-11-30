@@ -17,7 +17,7 @@ use limen_server::{
     basis::{
         execution::{
             ChargeSettlement, Current, DeadlineProgress, Error, Execution, Fund, FundConfig,
-            FundError, KernelBinding, PeriodRecord, RuntimeEntry,
+            FundError, KernelBinding, KernelProfile, PeriodRecord, RuntimeEntry,
         },
         room::{Admissions, Occupancy, Participants},
         sign::Sign,
@@ -175,6 +175,7 @@ pub(crate) fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let execution = Execution::new(
         boot.take_major().unwrap(),
         boot.terminal(),
+        KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },

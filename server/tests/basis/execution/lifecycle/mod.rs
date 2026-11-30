@@ -30,7 +30,7 @@ use core::{
 use limen_server::{
     basis::{
         cage::{self, CageOwner, CageStorage, CloseProgress},
-        execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
+        execution::{Current, Error, Execution, KernelBinding, KernelProfile, RuntimeEntry},
         room::{AdmissionId, Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
@@ -164,6 +164,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         Execution::new(
             failure.major,
             failure.terminal,
+            KernelProfile::Direct,
             failure.stacks,
             failure.records,
             failure.admissions,
@@ -178,6 +179,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         Execution::new(
             major,
             boot.terminal(),
+            KernelProfile::Direct,
             stacks,
             records,
             admissions,

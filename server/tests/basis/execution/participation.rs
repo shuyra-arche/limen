@@ -22,7 +22,7 @@ use core::{
 };
 use limen_server::{
     basis::{
-        execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
+        execution::{Current, Error, Execution, KernelBinding, KernelProfile, RuntimeEntry},
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
@@ -326,6 +326,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let runtime = Execution::new(
         boot.take_major().expect("original native major relation"),
         boot.terminal(),
+        KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },

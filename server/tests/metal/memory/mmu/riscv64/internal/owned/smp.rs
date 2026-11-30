@@ -16,7 +16,9 @@ use limen_server::{
             self, CageOwner, CageRef, CageStorage, CloseProgress, LocalHandle, LocalReceive,
             Segment,
         },
-        execution::{CageSource, Current, Error, Execution, KernelBinding, RuntimeEntry},
+        execution::{
+            CageSource, Current, Error, Execution, KernelBinding, KernelProfile, RuntimeEntry,
+        },
         nest::{NestIssuer, NestReserve},
         pend::DirectSlot,
         room::{Admissions, Occupancy, Participants},
@@ -138,6 +140,7 @@ pub(super) fn start(boot: &mut Boot<'_>) {
     let instance = Execution::new(
         boot.take_major().unwrap(),
         boot.terminal(),
+        KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },

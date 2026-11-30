@@ -243,7 +243,7 @@ pub(super) fn extension_unit(execution: &Execution) -> UnitId {
         Supply::new((&mut *(&raw mut EXTENSION_SEGMENT)).write(segment))
     };
     let supply = unsafe { (&mut *(&raw mut EXTENSION_SUPPLY)).write(supply) };
-    unsafe { execution.create_segment(run_extension, supply) }.unwrap()
+    unsafe { execution.create_segment(run_extension, supply, None) }.unwrap()
 }
 
 fn run_extension(current: &mut Current) -> u64 {

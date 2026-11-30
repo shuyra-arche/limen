@@ -13,7 +13,9 @@ use core::{
 };
 use limen_server::{
     basis::{
-        execution::{Current, DeadlineProgress, Error, Execution, KernelBinding, RuntimeEntry},
+        execution::{
+            Current, DeadlineProgress, Error, Execution, KernelBinding, KernelProfile, RuntimeEntry,
+        },
         room::{AdmissionId, Admissions, Occupancy, Participants},
         sign::Sign,
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
@@ -125,6 +127,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let execution = Execution::new(
         boot.take_major().expect("original major"),
         boot.terminal(),
+        KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },

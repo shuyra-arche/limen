@@ -19,8 +19,8 @@ record instead of the replacement runtime tables.
 
 The trusted image transfers the admitted Major and Terminal from Boot to
 `basis::execution::Execution::new`. It supplies resident Unit records and
-two 16 KiB Unit stacks. Room holds participation in independent
-`room::Participants<N>` storage. Processor holds the machine continuations and
+two 16 KiB Unit stacks. Room takes independent admission slots in
+`room::Admissions<N>` and participation in `room::Participants<N>`. Processor holds the machine continuations and
 dispatcher stacks in separately supplied `processor::treaty::Dispatchers`.
 Unit owns each exclusive stack lease until its continuation has retired.
 RV64 uses Bare translation and integer continuations. The UEFI profiles
@@ -44,6 +44,9 @@ Trusted Unit entries must fit their stack and preserve the selected supervisor
 execution profile. `create` pins the Unit to its creating processor.
 `create_migratable` requires a trusted entry that can resume on any attached
 compatible processor and yields without retaining processor-local resources.
+The fixed-local profile uses `create_local` to bind each Unit to an exact
+installed Nest and optional Cage. Dispatch rechecks that Unit’s original
+Nest before admitting an occupancy. The matching End returns its reference.
 
 ## Dispatch and settlement
 

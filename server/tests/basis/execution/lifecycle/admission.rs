@@ -4,7 +4,8 @@ use core::arch::asm;
 use limen_server::{
     basis::{
         execution::{
-            Error, EstablishError, EstablishFailure, Execution, KernelBinding, RuntimeEntry,
+            Error, EstablishError, EstablishFailure, Execution, KernelBinding, KernelProfile,
+            RuntimeEntry,
         },
         room::{Admissions, Occupancy, Participants},
         unit::{Stacks, UnitRecord},
@@ -36,6 +37,7 @@ pub(super) fn reject_constructor(
     let rejected = Execution::new(
         admitted,
         boot.terminal(),
+        KernelProfile::Direct,
         stacks,
         records,
         admissions,

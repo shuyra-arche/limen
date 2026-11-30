@@ -119,12 +119,6 @@ impl<Binding: 'static> Units<Binding> {
         self.scope
     }
 
-    pub(super) fn fresh(&self) -> bool {
-        self.records
-            .iter()
-            .all(|record| record.generation.is_none())
-    }
-
     pub(crate) fn vacant(&self) -> Result<UnitId, Error> {
         let slot = self.free.ok_or_else(|| {
             if self.retired == self.records.len() {

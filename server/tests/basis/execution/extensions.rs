@@ -7,7 +7,7 @@ use core::{
 
 use limen_server::{
     basis::{
-        execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
+        execution::{Current, Error, Execution, KernelBinding, KernelProfile, RuntimeEntry},
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitRecord},
     },
@@ -98,6 +98,7 @@ pub fn check(mut boot: Boot<'_>, shape: Floating, vlenb: Option<usize>, complete
     let execution = Execution::new(
         boot.take_major().unwrap(),
         boot.terminal(),
+        KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
@@ -127,23 +128,23 @@ fn ordinary_extensions_off() {
 fn schedule(initial: &'static Initial) -> ! {
     let execution = initial.execution;
     execution.attach().unwrap();
-    let first = unsafe { execution.create_segment(work, initial.first) }.unwrap();
+    let first = unsafe { execution.create_segment(work, initial.first, None) }.unwrap();
     assert_eq!(
-        unsafe { execution.create_segment(work, initial.first) },
+        unsafe { execution.create_segment(work, initial.first, None) },
         Err(Error::Busy)
     );
 
     // Failed Unit construction must release the original supply claim.
     let filler = unsafe { execution.create(unused) }.unwrap();
     assert_eq!(
-        unsafe { execution.create_segment(work, initial.second) },
+        unsafe { execution.create_segment(work, initial.second, None) },
         Err(Error::Capacity)
     );
     execution.stop_dormant(filler).unwrap();
     execution.finish_end(filler).unwrap();
     assert_eq!(execution.reap(filler), Ok(End::Cancelled));
 
-    let second = unsafe { execution.create_segment(work, initial.second) }.unwrap();
+    let second = unsafe { execution.create_segment(work, initial.second, None) }.unwrap();
     execution.submit(first).unwrap();
     execution.submit(second).unwrap();
 
@@ -155,7 +156,7 @@ fn schedule(initial: &'static Initial) -> ! {
             ordinary_extensions_off();
             assert_eq!(execution.pending_leave(), Ok(Some(occupancy)));
             assert_eq!(
-                unsafe { execution.create_segment(work, supply) },
+                unsafe { execution.create_segment(work, supply, None) },
                 Err(Error::Busy)
             );
             if round + 1 < rounds {
@@ -167,7 +168,7 @@ fn schedule(initial: &'static Initial) -> ! {
 
     for (unit, value, supply) in [(first, 11, initial.first), (second, 29, initial.second)] {
         assert_eq!(
-            unsafe { execution.create_segment(work, supply) },
+            unsafe { execution.create_segment(work, supply, None) },
             Err(Error::Busy)
         );
         execution.finish_end(unit).unwrap();
@@ -177,7 +178,7 @@ fn schedule(initial: &'static Initial) -> ! {
 
     // A new generation takes the exact old supply only after settled End.
     // The native body checks the initial values before its first write.
-    let reused = unsafe { execution.create_segment(work, initial.first) }.unwrap();
+    let reused = unsafe { execution.create_segment(work, initial.first, None) }.unwrap();
     assert_ne!(first, reused);
     execution.submit(reused).unwrap();
     for _ in 0..rounds {
