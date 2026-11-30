@@ -1,7 +1,6 @@
 //! Coordinates the existing cooperative Unit, Room and machine handoff.
 
 mod admission;
-mod cage;
 mod current;
 mod dispatch;
 mod fund;
@@ -12,14 +11,11 @@ pub use admission::{
     EstablishError, EstablishFailure, attach, create, create_in_cage, create_local,
     create_migratable, establish, submit,
 };
-pub use cage::CageSource;
-pub(crate) use cage::CapturedCageSource;
 pub use current::Current;
-pub use dispatch::{enter, enter_discardable_segment, enter_recoverable, observe_idle, vacate};
+pub use dispatch::{enter, enter_discardable_segment, enter_recoverable, vacate};
 pub use fund::{
-    ChargeSettlement, FundAttachFailure, FundConfig, FundError, FundEstablishFailure, PeriodKey,
-    PeriodRecord, PeriodSettlement, PreparedFund, advance_funded_period, attach_fund,
-    closed_funded_period, create_funded, create_funded_segment, enter_funded, funded_period,
+    FundAttachFailure, FundConfig, FundError, FundEstablishFailure, PreparedFund,
+    advance_funded_period, attach_fund, create_funded, create_funded_segment, enter_funded,
     service_funded_deadlines, vacate_funded,
 };
 pub use segment::create_segment;
@@ -29,7 +25,7 @@ pub use wait::{DeadlineError, DeadlineProgress, service_deadlines};
 use crate::{
     basis::{
         cage::Error as CageError,
-        flat, nest, pend,
+        nest,
         room::{self, Occupancy, Room, RoomState},
         unit::{self, Units},
     },
@@ -55,27 +51,13 @@ pub enum Error {
     State,
     Unsupported,
     Cage(CageError),
-    Flat(flat::Error),
     Nest(nest::Error),
-    Pend(pend::Error),
     Budget,
 }
 
 impl From<CageError> for Error {
     fn from(error: CageError) -> Self {
         Self::Cage(error)
-    }
-}
-
-impl From<flat::Error> for Error {
-    fn from(error: flat::Error) -> Self {
-        Self::Flat(error)
-    }
-}
-
-impl From<pend::Error> for Error {
-    fn from(error: pend::Error) -> Self {
-        Self::Pend(error)
     }
 }
 
@@ -102,6 +84,8 @@ impl From<unit::Error> for Error {
 impl From<room::Error> for Error {
     fn from(error: room::Error) -> Self {
         match error {
+            room::Error::Acquire(error) => error.into(),
+            room::Error::Dispatcher(error) => error.into(),
             room::Error::Busy => Self::Busy,
             room::Error::Capacity => Self::Capacity,
             room::Error::Gone => Self::Gone,
@@ -126,7 +110,7 @@ impl From<TurnAcquireError> for Error {
 impl From<treaty::DispatchError> for Error {
     fn from(error: treaty::DispatchError) -> Self {
         match error {
-            treaty::DispatchError::Bound => Self::Busy,
+            treaty::DispatchError::Bound | treaty::DispatchError::Busy => Self::Busy,
             treaty::DispatchError::Capacity => Self::Capacity,
             treaty::DispatchError::Context => Self::Protection,
             treaty::DispatchError::Gone => Self::Gone,

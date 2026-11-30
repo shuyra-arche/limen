@@ -9,7 +9,7 @@ use super::{
 use crate::basis::sign::SignId;
 use crate::metal::{
     chrono::treaty::{Clock, Deadline, LocalTiming, MeterReceipt},
-    processor::treaty::{LeaveReceipt, ProcessorId},
+    processor::treaty::{DispatchSet, LeaveReceipt, ProcessorId},
 };
 
 mod period;
@@ -35,6 +35,31 @@ impl Room {
             room: self.unit_scope,
             participant,
         }
+    }
+
+    /// Observe the current window of the original idle funded participant.
+    pub fn funded_period(
+        &self,
+        dispatchers: &DispatchSet<Occupancy>,
+        fund: FundId,
+    ) -> Result<PeriodKey, Error> {
+        let processor = self.local_dispatcher(dispatchers)?;
+        self.state
+            .acquire(|state| state.funded_period(processor, fund))
+            .map_err(Error::Acquire)?
+    }
+
+    /// Read the immutable settlement of a closed original window.
+    pub fn closed_funded_period(
+        &self,
+        dispatchers: &DispatchSet<Occupancy>,
+        fund: FundId,
+        key: PeriodKey,
+    ) -> Result<PeriodSettlement, Error> {
+        let processor = self.local_dispatcher(dispatchers)?;
+        self.state
+            .acquire(|state| state.closed_period(processor, fund, key))
+            .map_err(Error::Acquire)?
     }
 }
 

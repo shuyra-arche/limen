@@ -14,7 +14,7 @@ use crate::metal::{
         execution::runtime::request_return,
         executor::local::{self, stack::Stack},
         treaty::{
-            Interrupt, Terminal, can_switch,
+            Interrupt, ProcessorId, Terminal, can_switch,
             execution::{NativeSwitch, current, current_in_interrupt, interrupt_dispatcher},
             try_current_processor,
         },
@@ -75,6 +75,7 @@ impl<Occupancy, const CAPACITY: usize> Default for Dispatchers<Occupancy, CAPACI
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DispatchError {
     Bound,
+    Busy,
     Capacity,
     Context,
     Gone,
@@ -127,6 +128,27 @@ impl<Occupancy: 'static> DispatchSet<Occupancy> {
 }
 
 impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
+    pub(crate) fn current_dispatcher(
+        &self,
+    ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), DispatchError> {
+        try_current_processor().ok_or(DispatchError::Context)?;
+        let (processor, local) = current(self.records).ok_or(DispatchError::Unsupported)?;
+        if !cooperative_ready() {
+            return Err(DispatchError::Unsupported);
+        }
+        if !can_switch() {
+            return Err(DispatchError::Context);
+        }
+        if !local.on_dispatcher_stack() {
+            return Err(if local.running().is_some() {
+                DispatchError::Busy
+            } else {
+                DispatchError::Context
+            });
+        }
+        Ok((processor, local))
+    }
+
     pub fn pending_leave(&self) -> Result<Option<Occupancy>, DispatchError> {
         try_current_processor().ok_or(DispatchError::Context)?;
         Ok(current(self.records)

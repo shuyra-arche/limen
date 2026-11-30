@@ -9,9 +9,9 @@ use core::{
     time::Duration,
 };
 use guest::execution::Resident;
+use limen_server::basis::room::{ChargeSettlement, PeriodKey, PeriodRecord};
 use limen_server::cross::execution::{
-    self as handoff, ChargeSettlement, Current, DeadlineProgress, Error, FundConfig, FundError,
-    PeriodKey, PeriodRecord, PreparedFund,
+    self as handoff, Current, DeadlineProgress, Error, FundConfig, FundError, PreparedFund,
 };
 
 use limen_server::{
@@ -154,8 +154,10 @@ fn dispatch(
     assert_eq!(unsafe { VECTORS.install() }, Err(InstallError::Occupied));
     let owner = handoff::attach_fund(&execution.room, &execution.dispatchers, rejected.prepared)
         .expect("attach original Fund");
-    let first_period =
-        handoff::funded_period(&execution.room, &execution.dispatchers, owner).unwrap();
+    let first_period = execution
+        .room
+        .funded_period(&execution.dispatchers, owner)
+        .unwrap();
     assert_eq!(first_period.window().get(), 1);
     assert_eq!(
         handoff::advance_funded_period(
@@ -339,7 +341,10 @@ fn dispatch(
     assert_eq!(execution.units.lifecycle(blocked), Ok(Lifecycle::Live));
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(comparison(), u64::MAX);
-    let last = handoff::funded_period(&execution.room, &execution.dispatchers, owner).unwrap();
+    let last = execution
+        .room
+        .funded_period(&execution.dispatchers, owner)
+        .unwrap();
     while clock.sample().unwrap().count() < shuts + 2 * hertz.get() + hertz.get() / 100 {
         spin_loop();
     }
@@ -349,12 +354,14 @@ fn dispatch(
     assert_eq!(closed.period, last);
     assert_eq!(closed.spent + closed.free, closed.quota);
     assert_eq!(
-        handoff::closed_funded_period(&execution.room, &execution.dispatchers, owner, last),
+        execution
+            .room
+            .closed_funded_period(&execution.dispatchers, owner, last),
         Ok(closed)
     );
     assert_eq!(
-        handoff::funded_period(&execution.room, &execution.dispatchers, owner),
-        Err(FundError::Execution(Error::Gone)),
+        execution.room.funded_period(&execution.dispatchers, owner),
+        Err(limen_server::basis::room::Error::Gone),
     );
     assert_eq!(
         handoff::enter_funded(
@@ -529,7 +536,10 @@ fn cross_period(
     assert_eq!(old.spent, old_charge.spent);
     assert_eq!(old.free, old_charge.free);
     assert_eq!(old.excess, Duration::ZERO);
-    let next = handoff::funded_period(&execution.room, &execution.dispatchers, owner).unwrap();
+    let next = execution
+        .room
+        .funded_period(&execution.dispatchers, owner)
+        .unwrap();
     assert_eq!(next.window().get(), 2);
     assert_ne!(next, first);
     assert_eq!(
@@ -537,7 +547,9 @@ fn cross_period(
         Err(FundError::Execution(Error::Gone)),
     );
     assert_eq!(
-        handoff::closed_funded_period(&execution.room, &execution.dispatchers, owner, first),
+        execution
+            .room
+            .closed_funded_period(&execution.dispatchers, owner, first),
         Ok(old)
     );
 
@@ -595,7 +607,9 @@ fn cross_period(
     assert_eq!(new_charge.period, next);
     assert_eq!(new_charge.spent, new_charge.evidence.maximum);
     assert_eq!(
-        handoff::closed_funded_period(&execution.room, &execution.dispatchers, owner, first),
+        execution
+            .room
+            .closed_funded_period(&execution.dispatchers, owner, first),
         Ok(old)
     );
     handoff::finish_end(&execution.units, &execution.room, waiter).unwrap();

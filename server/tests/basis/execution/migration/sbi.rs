@@ -134,7 +134,9 @@ fn notified(current: &mut Current) -> u64 {
 }
 
 pub(super) fn dispatch_notified(execution: &'static Resident, processor: usize) {
-    let idle = handoff::observe_idle(&execution.room, &execution.dispatchers)
+    let idle = execution
+        .room
+        .observe_idle(&execution.dispatchers)
         .unwrap()
         .expect("compatible queue empty");
     await_ready(processor, idle);
@@ -175,8 +177,10 @@ fn await_flag(flag: &AtomicBool, state: &str) {
 
 pub(super) fn submit_and_notify(boot: &Boot<'_>, execution: &Resident, processor: usize) {
     assert!(matches!(
-        handoff::observe_idle(&execution.room, &execution.dispatchers),
-        Err(Error::Unsupported)
+        execution.room.observe_idle(&execution.dispatchers),
+        Err(limen_server::basis::room::Error::Dispatcher(
+            limen_server::metal::processor::treaty::DispatchError::Unsupported
+        ))
     ));
     let unit = unsafe { handoff::create_migratable(&execution.units, notified) }.unwrap();
     let cpus = boot.riscv_cpus();

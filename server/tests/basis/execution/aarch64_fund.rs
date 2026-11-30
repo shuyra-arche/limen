@@ -8,8 +8,9 @@ use core::{
     time::Duration,
 };
 use guest::execution::Resident;
+use limen_server::basis::room::PeriodRecord;
 use limen_server::cross::execution::{
-    self as handoff, Current, DeadlineProgress, Error, FundConfig, PeriodRecord, PreparedFund,
+    self as handoff, Current, DeadlineProgress, Error, FundConfig, PreparedFund,
 };
 
 use limen_server::{
@@ -130,7 +131,10 @@ fn schedule(
     assert_eq!(unsafe { VECTORS.install() }, Err(InstallError::Occupied));
     let owner = handoff::attach_fund(&execution.room, &execution.dispatchers, owner).unwrap();
 
-    let period = handoff::funded_period(&execution.room, &execution.dispatchers, owner).unwrap();
+    let period = execution
+        .room
+        .funded_period(&execution.dispatchers, owner)
+        .unwrap();
     let span =
         (&raw const limen_test_arm_fund_begin).addr()..(&raw const limen_test_arm_fund_end).addr();
     let unit =

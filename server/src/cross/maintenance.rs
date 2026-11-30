@@ -15,21 +15,21 @@ use crate::{
 
 use super::{
     HoldingSource,
-    execution::{self, CageSource},
+    cage::{CageSource, SourceError},
     holding::CAGE_HOLDING_TURNS,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
-    Source(execution::Error),
+    Source(SourceError),
     Cage(cage::Error),
     Flat(flat::Error),
     Pend(pend::Error),
     Acquire(TurnAcquireError),
 }
 
-impl From<execution::Error> for Error {
-    fn from(error: execution::Error) -> Self {
+impl From<SourceError> for Error {
+    fn from(error: SourceError) -> Self {
         Self::Source(error)
     }
 }

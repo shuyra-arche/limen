@@ -357,7 +357,9 @@ fn schedule_major(initial: &'static Initial) -> ! {
     );
     let major = initial.major;
 
-    let idle = handoff::observe_idle(&execution.room, &execution.dispatchers)
+    let idle = execution
+        .room
+        .observe_idle(&execution.dispatchers)
         .unwrap()
         .expect("initial queue empty");
     let unit = unsafe { handoff::create_migratable(&execution.units, migratable) }
@@ -374,7 +376,9 @@ fn schedule_major(initial: &'static Initial) -> ! {
     handoff::submit(&execution.units, &execution.room, unit).unwrap();
     assert!(idle.changed());
     assert!(
-        handoff::observe_idle(&execution.room, &execution.dispatchers)
+        execution
+            .room
+            .observe_idle(&execution.dispatchers)
             .unwrap()
             .is_none()
     );
@@ -450,7 +454,9 @@ fn schedule_major(initial: &'static Initial) -> ! {
         ),
         Ok(None)
     );
-    let idle = handoff::observe_idle(&execution.room, &execution.dispatchers)
+    let idle = execution
+        .room
+        .observe_idle(&execution.dispatchers)
         .unwrap()
         .expect("queue drained");
     assert!(!idle.changed());

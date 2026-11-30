@@ -223,7 +223,9 @@ fn schedule(_: &'static ()) -> ! {
         RECHECKED.store(round, Release);
     }
 
-    let observation = handoff::observe_idle(&execution.room, &execution.dispatchers)
+    let observation = execution
+        .room
+        .observe_idle(&execution.dispatchers)
         .unwrap()
         .expect("Room empty");
     let mut first = true;
@@ -267,7 +269,9 @@ fn schedule(_: &'static ()) -> ! {
         Ok(End::Returned { value: RESULT })
     );
     assert!(
-        handoff::observe_idle(&execution.room, &execution.dispatchers)
+        execution
+            .room
+            .observe_idle(&execution.dispatchers)
             .unwrap()
             .is_some()
     );

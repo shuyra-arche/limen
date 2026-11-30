@@ -41,6 +41,20 @@ dormant and Ending Units before any Room participation. This profile keeps
 the major Executor and its supply resident for the lifetime of the Room.
 Ordinary and funded attachment require the same minimum from each worker.
 
+`finish_end` uses two distinct Turn nodes for Unit and Room, three with
+either Nest or Cage, and four with both. Its initial Unit lookup finishes
+before the joint commit. That commit returns the original native continuation,
+stack and any bindings in one operation. No new stack or record is needed for
+recovery. This profile keeps the original Executor available and has no
+processor detach or CPU removal operation.
+
+The RV64 compiler layout includes a 176-byte Unit record, a 104-byte Room,
+a 152-byte participant slot, a 160-byte prepaid Period record and a
+33,536-byte dispatcher with its 32 KiB stack. The dispatcher's 248-byte
+accounting record is included in that size. A 216-byte `PreparedFund` owns
+the original supplies until attachment commits. The former 224-byte resident
+Fund is gone. Each Unit pool retains its original two 16 KiB stacks.
+
 After trusted entry the image calls `DispatchSet::run` with its resident
 `RuntimeEntry`. Processor binds one machine record to the current Executor
 and transfers to that record's 32 KiB dispatcher stack. The entry's input
@@ -96,7 +110,7 @@ stack while a prior result remains observable.
 
 ## Idle dispatch
 
-An attached dispatcher calls `cross::execution::observe_idle` in ordinary execution
+An attached dispatcher calls `Room::observe_idle` in ordinary execution
 to check the compatible Ready queue under Room's Turn. If the queue is empty,
 the returned observation can check for another Ready publication with one
 atomic read during the native wait. A publication for a different dispatcher

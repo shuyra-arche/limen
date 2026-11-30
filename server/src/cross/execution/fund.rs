@@ -12,7 +12,10 @@ use super::{
 };
 use crate::{
     basis::{
-        room::{FundId, LeaveDestination, Occupancy, Room, Schedule},
+        room::{
+            ChargeSettlement, FundId, LeaveDestination, Occupancy, PeriodKey, PeriodRecord,
+            PeriodSettlement, Room, Schedule,
+        },
         sign::{Sign, SignId},
         unit::{End, KernelProfile, Queue, UnitId},
     },
@@ -23,8 +26,6 @@ use crate::{
         processor::treaty::{self, DispatchSet, LocalExecution, ProcessorId, Terminal},
     },
 };
-
-pub use crate::basis::room::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
 
 pub struct FundConfig<'clock> {
     /// First certified ordinary window. The supplied record count fixes the
@@ -257,36 +258,6 @@ fn check_local() -> Result<ProcessorId, Error> {
         return Err(Error::Protection);
     }
     treaty::try_current_processor().ok_or(Error::Protection)
-}
-
-pub fn funded_period(
-    room: &Room,
-    dispatchers: &DispatchSet<Occupancy>,
-    fund: FundId,
-) -> Result<PeriodKey, FundError> {
-    let (processor, _) = dispatcher(room, dispatchers)?;
-    check_local()?;
-    Ok(room
-        .state
-        .acquire(|room| room.funded_period(processor, fund))
-        .map_err(Error::from)?
-        .map_err(Error::from)?)
-}
-
-/// Observe a previously closed, immutable original Period.
-pub fn closed_funded_period(
-    room: &Room,
-    dispatchers: &DispatchSet<Occupancy>,
-    fund: FundId,
-    key: PeriodKey,
-) -> Result<PeriodSettlement, FundError> {
-    let (processor, _) = dispatcher(room, dispatchers)?;
-    check_local()?;
-    Ok(room
-        .state
-        .acquire(|room| room.closed_period(processor, fund, key))
-        .map_err(Error::from)?
-        .map_err(Error::from)?)
 }
 
 /// Close the exact old window after its boundary is reached and its

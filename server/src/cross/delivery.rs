@@ -12,21 +12,21 @@ use limen_treaty::model::InternalRange;
 
 use super::{
     HoldingSource,
-    execution::{self, CageSource},
+    cage::{CageSource, SourceError},
     holding::{Admission, CAGE_HOLDING_TURNS},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
-    Source(execution::Error),
+    Source(SourceError),
     Cage(cage::Error),
     Nest(nest::Error),
     Pend(pend::Error),
     Acquire(TurnAcquireError),
 }
 
-impl From<execution::Error> for Error {
-    fn from(error: execution::Error) -> Self {
+impl From<SourceError> for Error {
+    fn from(error: SourceError) -> Self {
         Self::Source(error)
     }
 }

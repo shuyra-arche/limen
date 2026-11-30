@@ -9,10 +9,11 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::cross::delivery::{
     Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
 };
-use limen_server::cross::execution::{self as handoff, CageSource, Current, Error, KernelBinding};
+use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
     basis::{
@@ -132,7 +133,7 @@ fn use_closing_space(current: &mut Current) -> u64 {
     source.release(probe.handles[1], Fast).unwrap();
     assert_eq!(
         source.release(probe.handles[1], Fast),
-        Err(Error::Cage(cage::Error::StaleHandle))
+        Err(SourceError::Cage(cage::Error::StaleHandle))
     );
     assert_eq!(
         probe.space.receipts().result(probe.receipts[0]),
@@ -153,7 +154,7 @@ fn observe_receipts(current: &mut Current) -> u64 {
     assert!(matches!(source.receive_result(receipts[0]), Ok(Some(_))));
     assert_eq!(
         source.receive_result(receipts[1]),
-        Err(Error::Cage(cage::Error::Cancelled))
+        Err(SourceError::Cage(cage::Error::Cancelled))
     );
     18
 }
@@ -168,21 +169,21 @@ fn reject_old_receipts(current: &mut Current) -> u64 {
         assert_ne!(new, receipt);
         assert_eq!(
             source.receive_result(receipt),
-            Err(Error::Cage(cage::Error::StaleReceive))
+            Err(SourceError::Cage(cage::Error::StaleReceive))
         );
         assert_eq!(
             source.forget_receive(receipt),
-            Err(Error::Cage(cage::Error::StaleReceive))
+            Err(SourceError::Cage(cage::Error::StaleReceive))
         );
         assert_eq!(source.receive_result(new), Ok(None));
         assert_eq!(
             source.forget_receive(new),
-            Err(Error::Cage(cage::Error::Pending))
+            Err(SourceError::Cage(cage::Error::Pending))
         );
         assert_eq!(source.cancel_receive(new), Ok(Cancel::Cancelled));
         assert_eq!(
             source.receive_result(new),
-            Err(Error::Cage(cage::Error::Cancelled))
+            Err(SourceError::Cage(cage::Error::Cancelled))
         );
         source.forget_receive(new).unwrap();
     }
@@ -199,7 +200,7 @@ fn leave_open_receipts(current: &mut Current) -> u64 {
         assert!(!receives.contains(&old));
         assert_eq!(
             source.forget_receive(old),
-            Err(Error::Cage(cage::Error::StaleReceive))
+            Err(SourceError::Cage(cage::Error::StaleReceive))
         );
     }
     current.yield_now().unwrap();
@@ -961,7 +962,7 @@ fn schedule(initial: &'static Initial) -> ! {
     );
     assert_eq!(
         CageSource::from_owner(&fixture.space).release(fixture.handles[2], Fast),
-        Err(Error::Cage(cage::Error::StaleHandle))
+        Err(SourceError::Cage(cage::Error::StaleHandle))
     );
     assert_eq!(
         fixture.space.advance_close(Fast),

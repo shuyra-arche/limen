@@ -3,11 +3,11 @@
 use crate::{
     basis::{
         nest::{Binding as NestBinding, NestRef},
-        room::{IdleObservation, LeaveDestination, Occupancy, Room},
+        room::{LeaveDestination, Occupancy, Room},
         unit::{End, KernelProfile},
     },
     metal::{
-        processor::treaty::{self, DispatchSet, LocalExecution, ProcessorId, Terminal},
+        processor::treaty::{DispatchSet, LocalExecution, ProcessorId, Terminal},
         sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
@@ -20,34 +20,7 @@ pub(super) fn dispatcher(
     dispatchers: &DispatchSet<Occupancy>,
 ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), Error> {
     check_dispatchers(room, dispatchers)?;
-    let (id, local) = local(dispatchers.records)?;
-    if !treaty::cooperative_ready() {
-        return Err(Error::Unsupported);
-    }
-    if !treaty::can_switch() {
-        return Err(Error::Protection);
-    }
-    if !local.on_dispatcher_stack() {
-        return Err(if local.running().is_some() {
-            Error::Busy
-        } else {
-            Error::Protection
-        });
-    }
-    Ok((id, local))
-}
-
-/// Observe an attached dispatcher's empty compatible queue in ordinary execution.
-/// The later hardware wait can check the observation without retaining a Turn.
-/// The caller supplies valid wake coverage for subsequent Ready publications.
-pub fn observe_idle(
-    room: &Room,
-    dispatchers: &DispatchSet<Occupancy>,
-) -> Result<Option<IdleObservation>, Error> {
-    let (processor, _) = dispatcher(room, dispatchers)?;
-    room.state
-        .acquire(|room| room.observe_idle(processor))?
-        .map_err(Error::from)
+    Ok(dispatchers.current_dispatcher()?)
 }
 
 /// Run one ready Unit until it yields or returns on its own stack.

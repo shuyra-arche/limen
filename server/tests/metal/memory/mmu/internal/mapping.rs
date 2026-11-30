@@ -1,7 +1,7 @@
 //! Common ordinary RAM Mapping lifecycle through a real installed local Nest.
 
 use core::mem::MaybeUninit;
-use limen_server::cross::execution::{CageSource, Error as ExecutionError};
+use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::table::{TableId, TableProgress};
 
 use limen_server::cross::{
@@ -1404,7 +1404,7 @@ unsafe fn check_maintenance(
             &DATA_MAINTENANCE,
             Fast,
         ),
-        Err(MaintenanceError::Source(ExecutionError::Cage(
+        Err(MaintenanceError::Source(SourceError::Cage(
             cage::Error::TypeMismatch
         ))),
     );
@@ -1417,7 +1417,7 @@ unsafe fn check_maintenance(
             next_receive,
             Fast
         ),
-        Err(DeliveryError::Source(ExecutionError::Cage(
+        Err(DeliveryError::Source(SourceError::Cage(
             cage::Error::TypeMismatch
         )))
     );
@@ -1440,7 +1440,7 @@ unsafe fn check_maintenance(
     .unwrap();
     assert_eq!(
         stale.transfer(Fast),
-        Err(DeliveryError::Source(ExecutionError::Cage(
+        Err(DeliveryError::Source(SourceError::Cage(
             cage::Error::StaleHandle
         ))),
     );
@@ -1457,7 +1457,7 @@ unsafe fn check_maintenance(
     CageSource::from_owner(&space).release(moved, Fast).unwrap();
     assert_eq!(
         releasing.transfer(Fast),
-        Err(DeliveryError::Source(ExecutionError::Cage(
+        Err(DeliveryError::Source(SourceError::Cage(
             cage::Error::StaleHandle
         )))
     );

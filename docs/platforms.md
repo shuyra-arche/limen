@@ -232,13 +232,11 @@ and repeats the write after its matching completion store. The RV64 guest
 also checks the controller's debug translation interface and completion
 across command queue wrap.
 
-Owned CPU page tables use `basis::nest::table` for Cell/Pend custody, joint
-publication, and retirement of the original allocation. `TableFormat` and
-`LocalContext` in the Metal MMU Treaty supply descriptor rules and actual
-installation, ordering, and synchronization effects. Basis composes those
-effects with the original table and Cell ownership. Observing a new root
-confirms the local installation. Retirement also requires the original
-withdrawal and completion evidence before Basis returns the material.
+Metal MMU owns the table tree, and the dedicated Cell adapter supplies the
+original accepted page and its exact return. The Internal MMU backend owns
+native format, descriptor, installation and synchronization effects. Observing
+a new root confirms local installation. Retirement requires the original
+withdrawal and completion evidence before returning its accepted material.
 
 These tests exercise individual controller and translation backends.
 Delivery to a waiting Unit, system-wide retirement of mappings and physical

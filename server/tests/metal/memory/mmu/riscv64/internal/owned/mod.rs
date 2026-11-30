@@ -2,7 +2,7 @@
 //! The guest maps only its retained image, qualified RAM and original DTB.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
-use limen_server::cross::execution::{CageSource, Error as ExecutionError};
+use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::table::TableId;
 
 use limen_server::cross::delivery::{
@@ -756,7 +756,7 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     assert_eq!(space.receipts().result(receive), Ok(Some(moved)));
     assert_eq!(
         reserve_nest_span((source, moved), &mut *owner, window, Fast),
-        Err(DeliveryError::Source(ExecutionError::Cage(
+        Err(DeliveryError::Source(SourceError::Cage(
             cage::Error::StaleHandle
         ))),
     );

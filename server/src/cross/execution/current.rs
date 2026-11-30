@@ -15,6 +15,7 @@ use crate::{
 use core::{marker::PhantomData, ops::Range};
 
 use super::{Entry, Error, UnitPool, fund, local, wait::wait_until, with_unit_room};
+use crate::cross::cage::CageSource;
 
 /// The currently running trusted Unit, scoped to its entry and continuation.
 pub struct Current {
@@ -67,6 +68,20 @@ impl Current {
             let (binding, _) = units.live(self.unit)?;
             Ok(binding.cage.as_ref().map(CageBinding::reference))
         })
+    }
+
+    pub fn cage_source(&self) -> Result<Option<CageSource<'_>>, Error> {
+        Ok(self
+            .cage()?
+            .map(|reference| CageSource::from_current(self, reference)))
+    }
+
+    pub(in crate::cross) fn source_unit(&self) -> (&'static UnitPool, UnitId) {
+        (self.units, self.unit)
+    }
+
+    pub(in crate::cross) fn has_current_source(&self) -> bool {
+        self.running().is_ok()
     }
 
     /// Observe the exact current dispatch, not the previous suspended one.

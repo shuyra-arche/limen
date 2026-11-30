@@ -825,34 +825,32 @@ impl Flat {
         if receiver.replay(expected, id, access, cancel)? {
             return Ok(());
         }
-        let original = match receiver.slice(access) {
-            Ok(original) => original,
-            Err(error) => {
-                if receiver.replay(expected, id, access, cancel)? {
-                    return Ok(());
-                }
-                return Err(error.into());
+        let attempt = (|| {
+            let original = receiver.slice(access)?;
+            if original.held != expected || original.round != id {
+                return Err(cell::Error::Scope.into());
             }
-        };
-        if original.held != expected || original.round != id {
-            return Err(cell::Error::Scope.into());
+            self.with_holding_plan::<3, _>(
+                expected,
+                mode,
+                |plan| {
+                    receiver.plan(plan);
+                    Ok(())
+                },
+                |held, cell| {
+                    Ok(receiver.0.settle(
+                        held,
+                        [cell],
+                        [access],
+                        MaintenanceReceiver::Zero(receiver),
+                        cancel,
+                    )?)
+                },
+            )
+        })();
+        if attempt.is_err() && receiver.replay(expected, id, access, cancel)? {
+            return Ok(());
         }
-        self.with_holding_plan::<3, _>(
-            expected,
-            mode,
-            |plan| {
-                receiver.plan(plan);
-                Ok(())
-            },
-            |held, cell| {
-                Ok(receiver.0.settle(
-                    held,
-                    [cell],
-                    [access],
-                    MaintenanceReceiver::Zero(receiver),
-                    cancel,
-                )?)
-            },
-        )
+        attempt
     }
 }

@@ -1,6 +1,8 @@
 //! Material retained for an exact owned translation table node.
 
-use core::{mem::MaybeUninit, ptr::NonNull};
+use core::mem::MaybeUninit;
+#[cfg(limen_cooperative)]
+use core::ptr::NonNull;
 use limen_treaty::model::PhysicalRange;
 
 use crate::metal::{

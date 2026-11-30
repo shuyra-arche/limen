@@ -11,7 +11,8 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
-use limen_server::cross::execution::{self as handoff, CageSource, Current, Error, KernelBinding};
+use limen_server::cross::cage::{CageSource, SourceError};
+use limen_server::cross::execution::{self as handoff, Current, KernelBinding};
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -319,7 +320,12 @@ pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRan
             assert!(result.is_ok(), "{result:?}");
         }
         if order == 1 {
-            assert_eq!(result, Err(DeliveryError::Source(Error::UnitNotLive)));
+            assert_eq!(
+                result,
+                Err(DeliveryError::Source(SourceError::Unit(
+                    limen_server::basis::unit::Error::NotLive
+                )))
+            );
         }
         await_flag(&ENDING, "observe peer's actual Ending state");
         let access = CageSource::from_owner(&source);
@@ -328,13 +334,15 @@ pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRan
                 assert_eq!(target.receipts().result(receive), Ok(Some(installed)));
                 assert_eq!(
                     access.release(handle, Fast),
-                    Err(Error::Cage(cage::Error::StaleHandle))
+                    Err(SourceError::Cage(cage::Error::StaleHandle))
                 );
                 CageSource::from_owner(target)
                     .release(installed, Fast)
                     .unwrap();
             }
-            Err(DeliveryError::Source(Error::UnitNotLive)) => {
+            Err(DeliveryError::Source(SourceError::Unit(
+                limen_server::basis::unit::Error::NotLive,
+            ))) => {
                 assert_eq!(target.receipts().result(receive), Ok(None));
                 target.receipts().cancel(receive).unwrap();
                 access.release(handle, Fast).unwrap();
@@ -345,7 +353,9 @@ pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRan
         await_flag(&DONE, "retire original binding");
         assert_eq!(
             replay.transfer(Slow),
-            Err(DeliveryError::Source(Error::Gone))
+            Err(DeliveryError::Source(SourceError::Unit(
+                limen_server::basis::unit::Error::Gone
+            )))
         );
         target.receipts().forget(receive).unwrap();
         source.receipts().forget(original).unwrap();

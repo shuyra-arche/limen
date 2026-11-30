@@ -6,13 +6,46 @@ use crate::{
             self, CageBinding, CageBindingRef, CageOwner, CageRef, Cancel, LocalHandle,
             LocalReceive,
         },
-        pend::HoldingAccess,
-        unit::UnitId,
+        pend::{self, HoldingAccess},
+        unit::{self, UnitId},
     },
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::{Current, Error, UnitPool};
+use super::execution::{Current, UnitPool};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SourceError {
+    Protection,
+    Acquire(TurnAcquireError),
+    Cage(cage::Error),
+    Pend(pend::Error),
+    Unit(unit::Error),
+}
+
+impl From<TurnAcquireError> for SourceError {
+    fn from(error: TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
+}
+
+impl From<cage::Error> for SourceError {
+    fn from(error: cage::Error) -> Self {
+        Self::Cage(error)
+    }
+}
+
+impl From<pend::Error> for SourceError {
+    fn from(error: pend::Error) -> Self {
+        Self::Pend(error)
+    }
+}
+
+impl From<unit::Error> for SourceError {
+    fn from(error: unit::Error) -> Self {
+        Self::Unit(error)
+    }
+}
 
 /// A trusted open-space owner or the original currently executing Unit.
 /// Only the latter can use an already installed source during closure.
@@ -22,16 +55,14 @@ pub struct CageSource<'current> {
     current: Option<&'current Current>,
 }
 
-impl Current {
-    pub fn cage_source(&self) -> Result<Option<CageSource<'_>>, super::Error> {
-        Ok(self.cage()?.map(|reference| CageSource {
-            reference,
-            current: Some(self),
-        }))
-    }
-}
-
 impl<'owner> CageSource<'owner> {
+    pub(super) fn from_current(current: &'owner Current, reference: CageRef) -> Self {
+        Self {
+            reference,
+            current: Some(current),
+        }
+    }
+
     pub fn from_owner(owner: &'owner CageOwner) -> Self {
         Self {
             reference: owner.reference(),
@@ -44,16 +75,22 @@ impl CageSource<'_> {
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         self.reference.plan(plan);
         if let Some(current) = self.current {
-            let _ = plan.insert(&current.units.state);
+            let _ = plan.insert(&current.source_unit().0.state);
         }
     }
 
-    fn origin(self, held: &mut TurnAccess<'_>) -> Result<Option<CageBindingRef>, Error> {
+    fn origin(self, held: &mut TurnAccess<'_>) -> Result<Option<CageBindingRef>, SourceError> {
         let Some(current) = self.current else {
             return Ok(None);
         };
-        current.occupancy()?;
-        let space = live_binding(held, current.units, current.unit)?;
+        // The original dispatcher issues Leave only after this stack gives
+        // up its occupancy. Reacquire that machine evidence before checking
+        // the exact live Unit and its Cage under their joint Turn.
+        if !current.has_current_source() {
+            return Err(SourceError::Protection);
+        }
+        let (units, unit) = current.source_unit();
+        let space = live_binding(held, units, unit)?;
         if space.reference() != self.reference {
             return Err(cage::Error::StaleBinding.into());
         }
@@ -63,7 +100,7 @@ impl CageSource<'_> {
     pub(crate) fn discover_holding<Permit: Copy>(
         self,
         handle: LocalHandle,
-    ) -> Result<(HoldingAccess<Permit>, CapturedCageSource), Error> {
+    ) -> Result<(HoldingAccess<Permit>, CapturedCageSource), SourceError> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
@@ -71,10 +108,11 @@ impl CageSource<'_> {
             let origin = self.origin(held)?;
             let holding = self.reference.holding(held, handle, origin)?;
             let unit = if let Some(current) = self.current {
+                let (units, unit) = current.source_unit();
                 Some(BoundUnit {
-                    units: current.units,
-                    unit: current.unit,
-                    binding: origin.ok_or(Error::Protection)?,
+                    units,
+                    unit,
+                    binding: origin.ok_or(SourceError::Protection)?,
                 })
             } else {
                 None
@@ -91,7 +129,7 @@ impl CageSource<'_> {
     }
 
     /// Settle the exact holding even if its namespace or branch is closed.
-    pub fn release(self, handle: LocalHandle, mode: TurnMode) -> Result<(), Error> {
+    pub fn release(self, handle: LocalHandle, mode: TurnMode) -> Result<(), SourceError> {
         let release = self.reference.prepare_release(handle)?;
         let mut work = TurnWorkspace::<4>::new();
         let mut plan = work.plan();
@@ -105,42 +143,42 @@ impl CageSource<'_> {
 
     /// Reserve for this exact Unit binding alone. A copied receive token
     /// confers no observation authority on another binding or the owner.
-    pub fn reserve_receive(self) -> Result<LocalReceive, Error> {
+    pub fn reserve_receive(self) -> Result<LocalReceive, SourceError> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
         plan.acquire(TurnMode::Fast, |held| {
-            let binding = self.origin(held)?.ok_or(Error::Protection)?;
+            let binding = self.origin(held)?.ok_or(SourceError::Protection)?;
             Ok(self.reference.reserve_bound(held, binding)?)
         })?
     }
 
-    pub fn receive_result(self, receive: LocalReceive) -> Result<Option<LocalHandle>, Error> {
+    pub fn receive_result(self, receive: LocalReceive) -> Result<Option<LocalHandle>, SourceError> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
         plan.acquire(TurnMode::Fast, |held| {
-            let binding = self.origin(held)?.ok_or(Error::Protection)?;
+            let binding = self.origin(held)?.ok_or(SourceError::Protection)?;
             Ok(self.reference.result_bound(held, binding, receive)?)
         })?
     }
 
-    pub fn cancel_receive(self, receive: LocalReceive) -> Result<Cancel, Error> {
+    pub fn cancel_receive(self, receive: LocalReceive) -> Result<Cancel, SourceError> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
         plan.acquire(TurnMode::Fast, |held| {
-            let binding = self.origin(held)?.ok_or(Error::Protection)?;
+            let binding = self.origin(held)?.ok_or(SourceError::Protection)?;
             Ok(self.reference.cancel_bound(held, binding, receive)?)
         })?
     }
 
-    pub fn forget_receive(self, receive: LocalReceive) -> Result<(), Error> {
+    pub fn forget_receive(self, receive: LocalReceive) -> Result<(), SourceError> {
         let mut work = TurnWorkspace::<2>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
         plan.acquire(TurnMode::Fast, |held| {
-            let binding = self.origin(held)?.ok_or(Error::Protection)?;
+            let binding = self.origin(held)?.ok_or(SourceError::Protection)?;
             Ok(self.reference.forget_bound(held, binding, receive)?)
         })?
     }
@@ -150,13 +188,13 @@ fn live_binding<'a>(
     held: &'a mut TurnAccess<'_>,
     units: &'static UnitPool,
     unit: UnitId,
-) -> Result<&'a CageBinding, Error> {
-    let units = held.access(&units.state).ok_or(Error::Protection)?;
+) -> Result<&'a CageBinding, SourceError> {
+    let units = held.access(&units.state).ok_or(SourceError::Protection)?;
     let (binding, _) = units.live(unit)?;
     binding
         .cage
         .as_ref()
-        .ok_or(Error::Cage(cage::Error::StaleBinding))
+        .ok_or(SourceError::Cage(cage::Error::StaleBinding))
 }
 
 struct BoundUnit {
@@ -185,7 +223,7 @@ impl CapturedCageSource {
         &self,
         held: &mut TurnAccess<'_>,
         original: HoldingAccess<Permit>,
-    ) -> Result<(), Error> {
+    ) -> Result<(), SourceError> {
         let origin = if let Some(unit) = &self.unit {
             let binding = live_binding(held, unit.units, unit.unit)?.proof();
             if binding != unit.binding {

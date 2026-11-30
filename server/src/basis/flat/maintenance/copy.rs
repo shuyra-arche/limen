@@ -257,23 +257,21 @@ impl Flat {
         if receiver.replay([self.id, destination.id], accesses, cancel)? {
             return Ok(());
         }
-        let slices = match receiver.slices(accesses) {
-            Ok(slices) => slices,
-            Err(error) => {
-                if receiver.replay([self.id, destination.id], accesses, cancel)? {
-                    return Ok(());
-                }
-                return Err(error.into());
-            }
-        };
-        self.with_copy(destination, slices, receiver, None, mode, |held, cells| {
-            Ok(receiver.0.settle(
-                held,
-                cells,
-                accesses,
-                MaintenanceReceiver::Copy(receiver),
-                cancel,
-            )?)
-        })
+        let attempt = (|| {
+            let slices = receiver.slices(accesses)?;
+            self.with_copy(destination, slices, receiver, None, mode, |held, cells| {
+                Ok(receiver.0.settle(
+                    held,
+                    cells,
+                    accesses,
+                    MaintenanceReceiver::Copy(receiver),
+                    cancel,
+                )?)
+            })
+        })();
+        if attempt.is_err() && receiver.replay([self.id, destination.id], accesses, cancel)? {
+            return Ok(());
+        }
+        attempt
     }
 }

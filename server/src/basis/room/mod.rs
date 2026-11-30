@@ -14,8 +14,8 @@ use super::{
     unit::{Queue, Scope as UnitScope, UnitId},
 };
 use crate::metal::{
-    processor::treaty::{DispatchIdentity, LeaveReceipt, ProcessorId},
-    sync::treaty::TurnLock,
+    processor::treaty::{DispatchError, DispatchIdentity, DispatchSet, LeaveReceipt, ProcessorId},
+    sync::treaty::{TurnAcquireError, TurnLock},
 };
 
 mod fund;
@@ -39,7 +39,9 @@ impl Processors {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Error {
+pub enum Error {
+    Acquire(TurnAcquireError),
+    Dispatcher(DispatchError),
     Busy,
     Capacity,
     Gone,
@@ -235,6 +237,28 @@ impl Room {
             return Err(Error::Gone);
         }
         Ok(())
+    }
+
+    /// Observe the original participant's empty compatible queue. Platforms
+    /// use the observation to recheck publication during actual idle wait.
+    pub fn observe_idle(
+        &self,
+        dispatchers: &DispatchSet<Occupancy>,
+    ) -> Result<Option<IdleObservation>, Error> {
+        let processor = self.local_dispatcher(dispatchers)?;
+        self.state
+            .acquire(|room| room.observe_idle(processor))
+            .map_err(Error::Acquire)?
+    }
+
+    fn local_dispatcher(&self, dispatchers: &DispatchSet<Occupancy>) -> Result<ProcessorId, Error> {
+        if self.dispatchers != dispatchers.identity() {
+            return Err(Error::Dispatcher(DispatchError::Context));
+        }
+        let (processor, _) = dispatchers
+            .current_dispatcher()
+            .map_err(Error::Dispatcher)?;
+        Ok(processor)
     }
 }
 

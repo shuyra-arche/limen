@@ -58,6 +58,10 @@ publishes Completed only after its last byte access. Accepted and Executing
 retain the original mappings. Finish matches actual completion and both
 original access identities, returns the mappings, clears both Holding receiver
 links and leaves each Cell at its own Synchronizing boundary.
+If the ordinary settlement fails during lookup or the joint attempt, the
+receiver can replay its exact terminal result for that Flat, ordered sides,
+original round and access identities. Recovery from either side continues
+to use the original receiver.
 
 The accepted DELETE owner can observe its original cursor through
 `retirement_maintenance`. Either Copy side can rediscover the receiver
@@ -77,7 +81,7 @@ Flat and Cell positions and receiver. No per-access allocation is required.
 The RV64 layout comparison uses the compiler's type-size output. Sizes are
 bytes under the repository's pinned target configuration.
 
-| Type | `44d0f217` | Flat and Cell split |
+| Type | `44d0f217` | Current RV64 |
 | --- | ---: | ---: |
 | Holding | 200 | 232 |
 | MaintenanceRequest | 264 | 248 |
@@ -108,3 +112,18 @@ borrowed through the original installation. The supplied storage retains
 detached nodes through actual synchronization, refund and acknowledgment.
 Existing CPU profiles supply their own 4 KiB table geometry and bounded leaf
 workspaces. External controller mechanisms retain their existing contracts.
+
+The dedicated publication Turn uses at most four distinct nodes. A single
+table/material operation uses two, branch publication and detachment use at
+most four, and refund acknowledgment accesses at most two table positions.
+Internal translation preparation uses at most four. Two-root supply publication
+uses at most eight, or six when the parent table and material are shared.
+Retirement retains one pending original page and allocator receipt at a time.
+Supply retains at most two root publications and needs no new allocation to
+finish an accepted publication.
+
+The RV64 compiler layout is 264 bytes per `TableStore`, 200 per node,
+40 per branch slot and 280 per retirement cursor, including its 256-byte
+pending refund position. The Cell adapter's 160-byte prepared page and
+88-byte accepted page occupy alternative states in the node. The physical
+table pages and Cell slots remain independently supplied.

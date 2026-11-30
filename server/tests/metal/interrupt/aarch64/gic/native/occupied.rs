@@ -73,8 +73,10 @@ pub(super) fn in_interrupt() {
         Err(DispatchError::Context)
     );
     assert!(matches!(
-        handoff::observe_idle(&execution().room, &execution().dispatchers),
-        Err(Error::Protection)
+        execution().room.observe_idle(&execution().dispatchers),
+        Err(limen_server::basis::room::Error::Dispatcher(
+            limen_server::metal::processor::treaty::DispatchError::Context
+        ))
     ));
 }
 
@@ -95,8 +97,10 @@ fn receive(current: &mut Current) -> u64 {
     assert!((stack..stack + size_of::<Stacks>()).contains(&address));
     assert_eq!(execution().dispatchers.pending_leave(), Ok(None));
     assert!(matches!(
-        handoff::observe_idle(&execution().room, &execution().dispatchers),
-        Err(Error::Busy)
+        execution().room.observe_idle(&execution().dispatchers),
+        Err(limen_server::basis::room::Error::Dispatcher(
+            limen_server::metal::processor::treaty::DispatchError::Busy
+        ))
     ));
     let frame = super::scenario::interrupt_unit(take_frame(), current.processor());
     assert_eq!(execution().dispatchers.pending_leave(), Ok(None));
@@ -215,14 +219,18 @@ pub(super) fn publish_ready() {
 
 fn wake_dispatcher(execution: &'static Resident, frame: Frame<'static>) -> Frame<'static> {
     let processor = frame.affinity();
-    let idle = handoff::observe_idle(&execution.room, &execution.dispatchers)
+    let idle = execution
+        .room
+        .observe_idle(&execution.dispatchers)
         .unwrap()
         .expect("empty compatible Ready queue");
     assert!(!idle.changed());
     let frame = super::scenario::wake_room(frame, processor, &idle);
     assert!(idle.changed());
     assert!(
-        handoff::observe_idle(&execution.room, &execution.dispatchers)
+        execution
+            .room
+            .observe_idle(&execution.dispatchers)
             .unwrap()
             .is_none()
     );
@@ -256,7 +264,9 @@ fn wake_dispatcher(execution: &'static Resident, frame: Frame<'static>) -> Frame
             value: WOKEN_RETURN
         })
     );
-    let drained = handoff::observe_idle(&execution.room, &execution.dispatchers)
+    let drained = execution
+        .room
+        .observe_idle(&execution.dispatchers)
         .unwrap()
         .expect("drained Ready queue");
     assert!(!drained.changed());

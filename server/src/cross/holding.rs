@@ -2,7 +2,7 @@
 
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 
-use super::execution::{CageSource, CapturedCageSource, Error};
+use super::cage::{CageSource, CapturedCageSource, SourceError};
 use crate::basis::{
     cage::LocalHandle,
     pend::{HOLDING_TURNS, HoldingAccess},
@@ -33,7 +33,7 @@ impl<'a, Permit: Copy> From<(CageSource<'a>, LocalHandle)> for HoldingSource<'a,
 }
 
 impl<'a, Permit: Copy> HoldingSource<'a, Permit> {
-    pub(crate) fn discover(self) -> Result<Admission<Permit>, Error> {
+    pub(crate) fn discover(self) -> Result<Admission<Permit>, SourceError> {
         let (holding, source) = match self.0 {
             Origin::Direct(holding) => (holding, None),
             Origin::Cage(cage, handle) => {
@@ -51,7 +51,7 @@ pub(crate) struct Admission<Permit: 'static> {
 }
 
 impl<Permit: Copy> Admission<Permit> {
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), SourceError> {
         if let Some(source) = &self.source {
             source.plan(plan);
         }
@@ -61,7 +61,7 @@ impl<Permit: Copy> Admission<Permit> {
     pub(crate) fn holding(
         &self,
         held: &mut TurnAccess<'_>,
-    ) -> Result<HoldingAccess<Permit>, Error> {
+    ) -> Result<HoldingAccess<Permit>, SourceError> {
         if let Some(source) = &self.source {
             source.check(held, self.holding)?;
         }
