@@ -80,11 +80,11 @@ impl NestIssuer {
             nest: binding.id(),
             window,
         };
-        let mut workspace = TurnWorkspace::<2>::new();
+        let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state())
             .expect("original installed Nest");
-        receiver.plan(&mut plan);
+        receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             binding.check_current_open(held)?;
             receiver.publish(held, permit).map_err(Error::Pend)
@@ -196,12 +196,12 @@ impl NestIssuer {
     ) -> Result<(RootHolding<NestReserve>, RootRevoker), Error> {
         check_span_alignment(window)?;
         let binding = self.0;
-        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 3 }>::new();
+        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 4 }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state())
             .expect("original installed Nest");
         source.plan(&mut plan).map_err(Error::Pend)?;
-        receiver.plan(&mut plan);
+        receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             binding.check_current_open(held)?;
             let parent = source.resolve(held).map_err(Error::Pend)?;
@@ -228,12 +228,12 @@ impl NestIssuer {
         check_span_alignment(window)?;
         let delivery = owner.delivery(receive).map_err(Error::Pend)?;
         let binding = self.0;
-        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 5 }>::new();
+        let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 6 }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         source.plan(&mut plan).map_err(Error::Pend)?;
         delivery.plan(&mut plan);
-        storage.plan(&mut plan);
+        storage.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             binding.check_current_open(held)?;
             let parent = source.resolve(held).map_err(Error::Pend)?;

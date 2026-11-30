@@ -63,6 +63,10 @@ impl<T: Copy + Eq, const N: usize> Index<T, N> {
             .any(|edge| edge.ordinal == ordinal && edge.value == value)
     }
 
+    pub(super) fn has(&self, value: T) -> bool {
+        self.edges.iter().flatten().any(|edge| edge.value == value)
+    }
+
     pub(super) fn remove(&mut self, value: T) -> bool {
         for slot in &mut self.edges {
             if slot.is_some_and(|edge| edge.value == value) {

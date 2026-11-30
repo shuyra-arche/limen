@@ -10,7 +10,7 @@ use limen_server::{
         nest::{
             self, LocalNest, MappingStorage, Nest, NestIssuer, NestReserve, Progress, SpanStorage,
         },
-        pend::{self, Handle, Initial, InitialSpend, RootSlot},
+        pend::{self, Handle, Initial, InitialSpend, Pend, RootSlot},
         table::{LocalRoot, TableBranch, TableError, TableId, TableStore},
     },
     entry::boot::Boot,
@@ -19,6 +19,7 @@ use limen_server::{
             allocator::treaty::{
                 AllocationConstruction, AllocationId, Allowance, Config, LookupObservation,
                 MappedStorage, RamPurpose, Request, Search,
+                pool::{GroupSlot, Pool, Retirement},
             },
             mmu::{
                 internal::riscv64::{
@@ -41,11 +42,15 @@ use limen_treaty::model::{
 mod memory;
 use memory::{extent, mapped, retirement};
 
+#[path = "../../../../../entry/boot/material/pool.rs"]
+mod pool_material;
+
 #[path = "../../internal/mapping.rs"]
 mod mapping;
 
 const PAGE: u64 = 4096;
 const BASE: u64 = 0x8460_0000;
+const PEND_BASE: u64 = 0x8430_0000;
 const PAGES: usize = 32;
 const BACKING: usize = 8;
 const CAPACITY: usize = 16;
@@ -70,6 +75,10 @@ static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static RESERVE_AUTHORITY: RootSlot<NestReserve> = RootSlot::new();
 static SHARE_RECEIVER: RootSlot<NestReserve> = RootSlot::new();
 static SPACE_CHILD: RootSlot<NestReserve> = RootSlot::new();
+type PendPool = Pool<'static, Pend<NestReserve>>;
+static mut PEND_GROUPS: [GroupSlot<'static, Pend<NestReserve>>; 1] = [GroupSlot::EMPTY];
+static mut PEND_POOL: MaybeUninit<PendPool> = MaybeUninit::uninit();
+static mut POOLED_CHILD: MaybeUninit<RootSlot<NestReserve>> = MaybeUninit::uninit();
 static RESERVE_SPACE: CageStorage = CageStorage::new();
 static PEER_SPACE: CageStorage = CageStorage::new();
 static SPENDING: InitialSpend = InitialSpend::for_page_tables();
@@ -330,6 +339,24 @@ pub fn check(boot: &Boot<'_>) {
     assert!(matches!(mmu.maximum(), MaximumMode::Paged(mode) if mode >= FORMAT));
     let mut control = unsafe { admit_context(mmu) }.unwrap();
 
+    let mut pend_material = None;
+    let mut pend_budget = None;
+    let mut pend_receipt = None;
+    let (pend_pool, pend_group, pend_source) = unsafe {
+        pool_material::install(
+            boot,
+            PEND_BASE,
+            &mut *(&raw mut PEND_GROUPS),
+            &mut pend_material,
+            &mut pend_budget,
+            &mut pend_receipt,
+        )
+    };
+    let pend_pool = unsafe { (&mut *(&raw mut PEND_POOL)).write(pend_pool) };
+    let pooled_child =
+        unsafe { (&mut *(&raw mut POOLED_CHILD)).write(RootSlot::with_pool(pend_pool)) };
+    let pend_storage = pend_pool.supply(pend_group).unwrap();
+
     let range = extent(BASE, BASE + PAGES as u64 * PAGE);
     let evidence = retirement(boot, range);
     let mut storage = [None; 1];
@@ -396,6 +423,10 @@ pub fn check(boot: &Boot<'_>) {
     tree.identity(extent(read_only, writable), LeafAccess::ReadOnly);
     tree.identity(extent(writable, image.end().get()), LeafAccess::ReadWrite);
     tree.identity(range, LeafAccess::ReadWrite);
+    tree.identity(
+        extent(PEND_BASE, PEND_BASE + 2 * PAGE),
+        LeafAccess::ReadWrite,
+    );
 
     // The original firmware description stays readable through the switch.
     // Its whole pages belong to the retained, independently described RAM.
@@ -463,6 +494,11 @@ pub fn check(boot: &Boot<'_>) {
     // private chains are required by the same two-page Mapping.
     let dynamic_address = ALIAS + (2 << 30) - PAGE;
     check_reserve_authority(&mut owner, &issuer, dynamic_address);
+    check_pooled_pend(&mut owner, &issuer, pooled_child, dynamic_address);
+    assert_eq!(
+        pend_pool.capacity().unwrap().free,
+        pend_storage.geometry.slots
+    );
     let left = tree.node(1, dynamic_address);
     let left_leaf = tree.node(0, dynamic_address);
     let right = tree.node(1, dynamic_address + PAGE);
@@ -543,6 +579,30 @@ pub fn check(boot: &Boot<'_>) {
         assert_eq!(node.store.locate(node.allocation), Ok(None));
     }
     assert_eq!(allowance.balance(), Ok(original));
+    let budget = pend_budget.as_ref().unwrap();
+    assert_eq!(budget.balance().unwrap().occupied().get(), PAGE);
+    assert_eq!(
+        pend_pool.shut(pend_group),
+        Ok(pool_material::group_extent(PEND_BASE))
+    );
+    // The actual owning translation has returned to Bare and all Pend
+    // users and the typed ledger have settled.
+    unsafe { pend_pool.begin_return(pend_group, Fast) }.unwrap();
+    let Retirement::Returning(recovered) = pend_pool.retirement(&mut 0, 1).unwrap() else {
+        panic!("missing original Pend Pool return");
+    };
+    let refund = pend_source
+        .finish_return(pend_storage.retirement, Fast)
+        .unwrap();
+    assert_eq!(refund.allocation, pend_storage.allocation);
+    assert_eq!(refund.physical, pool_material::group_extent(PEND_BASE));
+    assert_eq!(pend_pool.finish_return(recovered, Fast), Ok(refund));
+    assert_eq!(budget.balance().unwrap().occupied().get(), 0);
+    pend_receipt
+        .as_ref()
+        .unwrap()
+        .acknowledge(pend_pool)
+        .unwrap();
     closing.as_ref().unwrap().revoke().unwrap();
     handle.release().unwrap();
     limen_server::metal::platform::boot::treaty::write(
@@ -681,4 +741,48 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-reserve-authority scope=1 revoke=1 stale=1 settlement=1 share=1 transfer=1 derive=1 space=1\n",
     );
+}
+
+#[inline(never)]
+fn check_pooled_pend(
+    owner: &mut LocalNest<'_, '_>,
+    issuer: &NestIssuer,
+    pooled: &'static RootSlot<NestReserve>,
+    start: u64,
+) {
+    let address = InternalAddress::new(start);
+    let window = address.range(ByteLength::new(PAGE)).unwrap();
+    let (holding, revoker) = issuer.issue_reserve(pooled, window, Fast).unwrap();
+    let span = owner
+        .reserve_span_authorized(window, holding, Fast)
+        .unwrap();
+    let sweep = revoker.revoke().unwrap();
+    holding
+        .with_borrow(Fast, |borrow| {
+            assert_eq!(
+                issuer.advance_reservation_revoke(&sweep, Fast),
+                Ok(nest::RevocationProgress::Pending)
+            );
+            assert_eq!(
+                unsafe { owner.advance_revoked_span(span, Fast) },
+                Ok(Progress::Retired)
+            );
+            assert_eq!(
+                issuer.advance_reservation_revoke(&sweep, Fast),
+                Ok(nest::RevocationProgress::Settled)
+            );
+            assert!(borrow.observe().unwrap().revoked);
+            holding.release().unwrap();
+            assert_eq!(
+                pooled.reclaim(sweep.branch_id(), Fast),
+                Err(pend::Error::References)
+            );
+        })
+        .unwrap();
+    pooled.reclaim(sweep.branch_id(), Fast).unwrap();
+    let (next, _) = issuer.issue_reserve(pooled, window, Fast).unwrap();
+    assert_ne!(next.pend_id(), holding.pend_id());
+    assert_eq!(holding.release(), Err(pend::Error::Receiver));
+    next.release().unwrap();
+    pooled.reclaim(next.branch_id(), Fast).unwrap();
 }

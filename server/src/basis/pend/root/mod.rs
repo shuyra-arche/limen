@@ -27,6 +27,8 @@ mod tests;
 pub(crate) use revocation::{Discovery, Registration, UseTarget};
 
 use super::{Admission, Error, Pend};
+#[cfg(limen_cooperative)]
+use crate::metal::memory::allocator::treaty::pool::{Occupied, Pool, Reservation};
 use crate::metal::{
     identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -85,10 +87,37 @@ impl Branch {
     }
 }
 
+enum Ledger<Permit: 'static> {
+    Resident(Option<Pend<Permit>>),
+    #[cfg(limen_cooperative)]
+    Pooled {
+        record: Option<Occupied<'static, 'static, Pend<Permit>>>,
+        preparing: Option<Reservation<'static, 'static, Pend<Permit>>>,
+    },
+}
+
+impl<Permit> Ledger<Permit> {
+    fn get(&self) -> Option<&Pend<Permit>> {
+        match self {
+            Self::Resident(record) => record.as_ref(),
+            #[cfg(limen_cooperative)]
+            Self::Pooled { record, .. } => record.as_ref().map(Occupied::get),
+        }
+    }
+
+    fn get_mut(&mut self) -> Option<&mut Pend<Permit>> {
+        match self {
+            Self::Resident(record) => record.as_mut(),
+            #[cfg(limen_cooperative)]
+            Self::Pooled { record, .. } => record.as_mut().map(Occupied::get_mut),
+        }
+    }
+}
+
 struct Slot<Permit: 'static> {
     holding: HoldingPosition,
     generation: Option<Generation>,
-    pend: Option<Pend<Permit>>,
+    ledger: Ledger<Permit>,
     branch: Branch,
 }
 
@@ -97,14 +126,14 @@ impl<Permit: Copy> Slot<Permit> {
         if self.generation != Some(generation) {
             return Err(Error::Receiver);
         }
-        self.pend.as_ref().ok_or(Error::Receiver)
+        self.ledger.get().ok_or(Error::Receiver)
     }
 
     fn pend_mut(&mut self, generation: Generation) -> Result<&mut Pend<Permit>, Error> {
         if self.generation != Some(generation) {
             return Err(Error::Receiver);
         }
-        self.pend.as_mut().ok_or(Error::Receiver)
+        self.ledger.get_mut().ok_or(Error::Receiver)
     }
 
     fn ready_to_reclaim(&self, generation: Generation, references: usize) -> Result<(), Error> {
@@ -120,8 +149,12 @@ impl<Permit: Copy> Slot<Permit> {
     #[cfg(any(limen_cooperative, test))]
     fn next_root(&self, references: usize) -> Result<Generation, Error> {
         if let Some(generation) = self.generation {
-            if self.pend.is_some() {
+            if self.ledger.get().is_some() {
                 self.ready_to_reclaim(generation, references)?;
+                #[cfg(limen_cooperative)]
+                if matches!(self.ledger, Ledger::Pooled { .. }) {
+                    return Err(Error::Installed);
+                }
                 if self.branch.parent.is_some() {
                     return Err(Error::References);
                 }
@@ -134,7 +167,11 @@ impl<Permit: Copy> Slot<Permit> {
 /// The kernel supplies this position before issuance. Its one local authority
 /// record and one receiving position have distinct generations and may refer
 /// to different roots. The Turn remains resident across reuse of either.
-pub struct RootSlot<Permit: 'static>(TurnLock<Slot<Permit>>, AtomicUsize);
+pub struct RootSlot<Permit: 'static>(
+    TurnLock<Slot<Permit>>,
+    AtomicUsize,
+    #[cfg(limen_cooperative)] Option<&'static Pool<'static, Pend<Permit>>>,
+);
 
 impl<Permit: Copy> RootSlot<Permit> {
     pub const fn new() -> Self {
@@ -142,11 +179,44 @@ impl<Permit: Copy> RootSlot<Permit> {
             TurnLock::new(Slot {
                 holding: HoldingPosition::EMPTY,
                 generation: None,
-                pend: None,
+                ledger: Ledger::Resident(None),
                 branch: Branch::OPEN,
             }),
             AtomicUsize::new(0),
+            #[cfg(limen_cooperative)]
+            None,
         )
+    }
+
+    /// Supply an anchored identity position whose typed ledger is charged
+    /// to the original Pool. The anchor and the Pool directory must outlive
+    /// all published generations and their borrows.
+    #[cfg(limen_cooperative)]
+    pub const fn with_pool(pool: &'static Pool<'static, Pend<Permit>>) -> Self
+    where
+        Permit: Send + Sync,
+    {
+        Self(
+            TurnLock::new(Slot {
+                holding: HoldingPosition::EMPTY,
+                generation: None,
+                ledger: Ledger::Pooled {
+                    record: None,
+                    preparing: None,
+                },
+                branch: Branch::OPEN,
+            }),
+            AtomicUsize::new(0),
+            Some(pool),
+        )
+    }
+
+    #[cfg(limen_cooperative)]
+    pub(crate) fn plan_publication(&'static self, plan: &mut TurnPlan<'_, '_>) {
+        self.plan(plan);
+        if let Some(pool) = self.2 {
+            let _ = pool.plan(plan);
+        }
     }
 
     pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
@@ -209,8 +279,41 @@ impl<Permit: Copy> RootSlot<Permit> {
     {
         let slot = held.access(&self.0).ok_or(Error::Protection)?;
         let generation = slot.next_root(self.1.load(Ordering::Acquire))?;
+        #[cfg(limen_cooperative)]
+        if let Some(pool) = self.2 {
+            pool.reserve_held(held, &self.0, |slot| {
+                let Ledger::Pooled { preparing, .. } = &mut slot.ledger else {
+                    unreachable!("original pooled ledger");
+                };
+                preparing
+            })
+            .map_err(Error::Pool)?;
+            let slot = held.access(&self.0).expect("protected ledger preparation");
+            let Ledger::Pooled { preparing, .. } = &mut slot.ledger else {
+                unreachable!("original pooled ledger");
+            };
+            let prepared = preparing
+                .take()
+                .expect("original reservation")
+                .initialize(Pend::held(permit));
+            assert!(
+                prepared
+                    .publish_held(held, &self.0, |slot| {
+                        let Ledger::Pooled { record, .. } = &mut slot.ledger else {
+                            unreachable!("original pooled ledger");
+                        };
+                        record
+                    })
+                    .is_ok()
+            );
+        }
+        let slot = held.access(&self.0).expect("protected root");
+        match &mut slot.ledger {
+            Ledger::Resident(record) => *record = Some(Pend::held(permit)),
+            #[cfg(limen_cooperative)]
+            Ledger::Pooled { .. } => {}
+        }
         slot.generation = Some(generation);
-        slot.pend = Some(Pend::held(permit));
         slot.branch = Branch {
             parent,
             ..Branch::OPEN
@@ -237,9 +340,13 @@ impl<Permit: Copy> RootSlot<Permit> {
             state.ready_to_reclaim(generation, self.1.load(Ordering::Acquire))?;
             Ok::<_, Error>(state.branch.parent)
         })??;
-        let mut work = TurnWorkspace::<2>::new();
+        let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
+        #[cfg(limen_cooperative)]
+        if let Some(pool) = self.2 {
+            let _ = pool.plan(&mut plan);
+        }
         if let Some(parent) = parent {
             parent.plan(&mut plan);
         }
@@ -260,18 +367,38 @@ impl<Permit: Copy> RootSlot<Permit> {
         if state.branch.parent != parent {
             return Err(Error::Receiver);
         }
-        if let Some(parent) = parent {
-            let original = parent.get(held)?;
-            if !original.children.remove(BranchRef {
-                storage: self,
-                generation,
-                depth: parent.depth + 1,
-            }) {
-                return Err(Error::Receiver);
+        let target = BranchRef {
+            storage: self,
+            generation,
+            depth: 1,
+        };
+        if let Some(parent) = parent
+            && !parent.get(held)?.children.has(target)
+        {
+            return Err(Error::Receiver);
+        }
+
+        let slot = held.access(&self.0).expect("original protected record");
+        match &mut slot.ledger {
+            Ledger::Resident(record) => *record = None,
+            #[cfg(limen_cooperative)]
+            Ledger::Pooled { record, .. } => {
+                let original = record.take().expect("checked pooled ledger");
+                if let Err((original, error)) = original.release_trivial_held(held) {
+                    let slot = held.access(&self.0).expect("protected pooled ledger");
+                    let Ledger::Pooled { record, .. } = &mut slot.ledger else {
+                        unreachable!("original pooled ledger");
+                    };
+                    *record = Some(original);
+                    return Err(Error::Pool(error));
+                }
             }
         }
+        if let Some(parent) = parent {
+            let original = parent.get(held).expect("checked parent");
+            assert!(original.children.remove(target));
+        }
         let state = held.access(&self.0).expect("original protected record");
-        state.pend = None;
         state.branch.parent = None;
         Ok(())
     }

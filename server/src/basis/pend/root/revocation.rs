@@ -372,7 +372,7 @@ impl<Permit: Copy + Send> RootSlot<Permit> {
             let Some(generation) = state.generation else {
                 return Ok(None);
             };
-            if state.pend.is_none() || state.branch.check_open().is_ok() {
+            if state.ledger.get().is_none() || state.branch.check_open().is_ok() {
                 return Ok(None);
             }
             Ok(Some(Revocation(BranchRef {

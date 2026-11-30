@@ -38,6 +38,8 @@ pub enum Error {
     Protection,
     Source(allocator::Error),
     Acquire(TurnAcquireError),
+    #[cfg(limen_cooperative)]
+    Pool(allocator::pool::Error),
 }
 
 impl From<allocator::Error> for Error {
@@ -66,7 +68,9 @@ struct Branch {
     admission: Admission,
 }
 
-struct Pend<Permit> {
+/// Typed authorization ledger supplied by a resident position or its
+/// original Pool. Only a domain issuer may publish a value.
+pub struct Pend<Permit> {
     permit: Permit,
     holding: HoldingState,
 }

@@ -7,6 +7,7 @@ use core::{
 
 use crate::metal::{
     identity::treaty::Generation,
+    memory::allocator::treaty::pool::{self, Occupied, Pool, Reservation},
     sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
@@ -19,6 +20,9 @@ const HANDLES: usize = 4;
 const RECEIVES: usize = 4;
 const BINDINGS: usize = 16;
 const BORROWS: usize = 16;
+const SUPPLIED_HANDLES: usize = 2;
+const SUPPLIED_RECEIVES: usize = 2;
+const SUPPLIED_BINDINGS: usize = 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
@@ -72,13 +76,44 @@ struct BindingPosition {
     active: bool,
 }
 
+/// A bounded set of additional identity positions. One such segment may
+/// be supplied to each Cage generation from its original typed Pool.
+pub struct Segment(Tables<SUPPLIED_HANDLES, SUPPLIED_RECEIVES, SUPPLIED_BINDINGS>);
+
+const _: () = assert!(core::mem::size_of::<Segment>() <= pool::VALUE_BYTES);
+
+struct Tables<const H: usize, const R: usize, const B: usize> {
+    binding_slots: [BindingPosition; B],
+    handles: [HandlePosition; H],
+    receives: [ReceivePosition; R],
+}
+
+impl<const H: usize, const R: usize, const B: usize> Tables<H, R, B> {
+    const EMPTY: Self = Self {
+        binding_slots: [const {
+            BindingPosition {
+                generation: None,
+                active: false,
+            }
+        }; B],
+        handles: [const { HandlePosition::EMPTY }; H],
+        receives: [const {
+            ReceivePosition {
+                generation: None,
+                observer: None,
+                state: ReceiveState::Vacant,
+            }
+        }; R],
+    };
+}
+
 struct State {
     generation: Option<Generation>,
     phase: Phase,
     bindings: usize,
-    binding_slots: [BindingPosition; BINDINGS],
-    handles: [HandlePosition; HANDLES],
-    receives: [ReceivePosition; RECEIVES],
+    resident: Tables<HANDLES, RECEIVES, BINDINGS>,
+    supplied: Option<Occupied<'static, 'static, Segment>>,
+    preparing: Option<Reservation<'static, 'static, Segment>>,
     closing_at: usize,
 }
 
@@ -87,22 +122,39 @@ impl State {
         generation: None,
         phase: Phase::Vacant,
         bindings: 0,
-        binding_slots: [const {
-            BindingPosition {
-                generation: None,
-                active: false,
-            }
-        }; BINDINGS],
-        handles: [const { HandlePosition::EMPTY }; HANDLES],
-        receives: [const {
-            ReceivePosition {
-                generation: None,
-                observer: None,
-                state: ReceiveState::Vacant,
-            }
-        }; RECEIVES],
+        resident: Tables::EMPTY,
+        supplied: None,
+        preparing: None,
         closing_at: 0,
     };
+
+    fn handle_positions(&mut self) -> impl Iterator<Item = &mut HandlePosition> {
+        self.resident.handles.iter_mut().chain(
+            self.supplied
+                .iter_mut()
+                .flat_map(|segment| segment.get_mut().0.handles.iter_mut()),
+        )
+    }
+
+    fn receive_positions(&mut self) -> impl Iterator<Item = &mut ReceivePosition> {
+        self.resident.receives.iter_mut().chain(
+            self.supplied
+                .iter_mut()
+                .flat_map(|segment| segment.get_mut().0.receives.iter_mut()),
+        )
+    }
+
+    fn binding_positions(&mut self) -> impl Iterator<Item = &mut BindingPosition> {
+        self.resident.binding_slots.iter_mut().chain(
+            self.supplied
+                .iter_mut()
+                .flat_map(|segment| segment.get_mut().0.binding_slots.iter_mut()),
+        )
+    }
+
+    fn receive_capacity(&self) -> usize {
+        RECEIVES + SUPPLIED_RECEIVES * usize::from(self.supplied.is_some())
+    }
 
     fn live(&self) -> Result<(), Error> {
         match self.phase {
@@ -113,7 +165,10 @@ impl State {
     }
 
     fn handle(&mut self, id: LocalHandle) -> Result<&mut HandlePosition, Error> {
-        let original = self.handles.get_mut(id.slot).ok_or(Error::Receiver)?;
+        let original = self
+            .handle_positions()
+            .nth(id.slot)
+            .ok_or(Error::Receiver)?;
         if original.holding.generation() != Some(id.generation) {
             return Err(Error::Receiver);
         }
@@ -125,7 +180,10 @@ impl State {
     }
 
     fn receipt(&mut self, id: LocalReceive) -> Result<&mut ReceivePosition, Error> {
-        let original = self.receives.get_mut(id.slot).ok_or(Error::Receiver)?;
+        let original = self
+            .receive_positions()
+            .nth(id.slot)
+            .ok_or(Error::Receiver)?;
         if original.generation != Some(id.generation) {
             return Err(Error::Receiver);
         }
@@ -133,8 +191,11 @@ impl State {
     }
 
     fn has_binding(&self, binding: CageBindingRef) -> bool {
-        let slot = &self.binding_slots[binding.slot];
-        slot.generation == Some(binding.generation) && slot.active
+        let slot = self.resident.binding_slots.get(binding.slot).or_else(|| {
+            let index = binding.slot.checked_sub(BINDINGS)?;
+            self.supplied.as_ref()?.get().0.binding_slots.get(index)
+        });
+        slot.is_some_and(|slot| slot.generation == Some(binding.generation) && slot.active)
     }
 
     fn holding(&mut self, cage: CageRef, id: LocalHandle) -> Result<ErasedHoldingRef, Error> {
@@ -152,18 +213,16 @@ impl State {
         observer: Option<CageBindingRef>,
     ) -> Result<LocalReceive, Error> {
         self.live()?;
-        let (slot, position, generation) = self
-            .receives
-            .iter_mut()
+        let (slot, generation) = self
+            .receive_positions()
             .enumerate()
             .filter(|(_, entry)| matches!(entry.state, ReceiveState::Vacant))
             .find_map(|(slot, entry)| {
-                Generation::next(entry.generation).map(|generation| (slot, entry, generation))
+                Generation::next(entry.generation).map(|generation| (slot, generation))
             })
             .ok_or(Error::Capacity)?;
         let (handle_slot, handle_position, handle_generation) = self
-            .handles
-            .iter_mut()
+            .handle_positions()
             .enumerate()
             .filter(|(_, entry)| !entry.reserved)
             .find_map(|(slot, entry)| {
@@ -178,7 +237,10 @@ impl State {
         };
         handle_position.holding.reserve(handle_generation);
         handle_position.reserved = true;
-        *position = ReceivePosition {
+        *self
+            .receive_positions()
+            .nth(slot)
+            .expect("preflighted receive") = ReceivePosition {
             generation: Some(generation),
             observer,
             state: ReceiveState::Reserved(handle),
@@ -249,16 +311,28 @@ impl State {
     /// The internal Unit audience has one exact binding and no reissue or
     /// delegation path. Owner-held receipts have no automatic expiry proof.
     fn retire_abandoned_receive(&mut self) -> bool {
-        let retired = self.receives.iter().position(|receipt| {
-            matches!(
-                receipt.state,
-                ReceiveState::Delivered(_) | ReceiveState::Cancelled
-            ) && receipt
-                .observer
-                .is_some_and(|observer| !self.has_binding(observer))
-        });
+        let retired = self
+            .resident
+            .receives
+            .iter()
+            .chain(
+                self.supplied
+                    .iter()
+                    .flat_map(|segment| segment.get().0.receives.iter()),
+            )
+            .position(|receipt| {
+                matches!(
+                    receipt.state,
+                    ReceiveState::Delivered(_) | ReceiveState::Cancelled
+                ) && receipt
+                    .observer
+                    .is_some_and(|observer| !self.has_binding(observer))
+            });
         if let Some(index) = retired {
-            self.receives[index].state = ReceiveState::Vacant;
+            self.receive_positions()
+                .nth(index)
+                .expect("original receive")
+                .state = ReceiveState::Vacant;
         }
         retired.is_some()
     }
@@ -323,7 +397,11 @@ impl PositionAccess for CageStorage {
         if state.generation != epoch || state.phase == Phase::Vacant {
             return Err(Error::Receiver);
         }
-        Ok(&mut state.handles.get_mut(index).ok_or(Error::Receiver)?.holding)
+        Ok(&mut state
+            .handle_positions()
+            .nth(index)
+            .ok_or(Error::Receiver)?
+            .holding)
     }
 }
 
@@ -386,8 +464,7 @@ impl CageRef {
         let state = self.locked(held)?;
         state.live()?;
         let (slot, position, generation) = state
-            .binding_slots
-            .iter_mut()
+            .binding_positions()
             .enumerate()
             .filter(|(_, position)| !position.active)
             .find_map(|(slot, position)| {
@@ -424,6 +501,31 @@ impl CageRef {
         self.storage.state.acquire(|state| {
             self.check(state)?;
             Ok((state.bindings, self.storage.borrows.load(Ordering::Acquire)))
+        })?
+    }
+
+    fn return_segment(
+        self,
+        pool: &'static Pool<'static, Segment>,
+        mode: TurnMode,
+    ) -> Result<CloseProgress, Error> {
+        let mut work = TurnWorkspace::<2>::new();
+        let mut plan = work.plan();
+        self.plan(&mut plan);
+        let _ = pool.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let original = self
+                .locked(held)?
+                .supplied
+                .take()
+                .expect("original segment");
+            assert!(ptr::eq(original.pool(), pool));
+            if let Err((original, error)) = original.release_trivial_held(held) {
+                self.locked(held)?.supplied = Some(original);
+                return Err(Error::Pool(error));
+            }
+            self.locked(held)?.phase = Phase::Vacant;
+            Ok(CloseProgress::Retired)
         })?
     }
 
@@ -577,7 +679,11 @@ impl CageBinding {
             .locked(held)
             .expect("original bound space");
         assert!(state.has_binding(binding));
-        state.binding_slots[binding.slot].active = false;
+        state
+            .binding_positions()
+            .nth(binding.slot)
+            .expect("original binding")
+            .active = false;
         state.bindings -= 1;
     }
 }
@@ -595,6 +701,42 @@ pub struct CageOwner(CageRef);
 impl CageOwner {
     pub fn reference(&self) -> CageRef {
         self.0
+    }
+
+    /// Publish additional Handle, Receive and Binding positions from an
+    /// already funded typed Pool. Ordinary reservations never grow the Cage.
+    pub fn supply(
+        &self,
+        pool: &'static Pool<'static, Segment>,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let reference = self.0;
+        let segment = Segment(Tables::EMPTY);
+        let mut work = TurnWorkspace::<2>::new();
+        let mut plan = work.plan();
+        reference.plan(&mut plan);
+        let _ = pool.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let state = reference.locked(held)?;
+            state.live()?;
+            if state.supplied.is_some() {
+                return Err(Error::Capacity);
+            }
+            pool.reserve_held(held, &reference.storage.state, |state| &mut state.preparing)
+                .map_err(Error::Pool)?;
+            let original = reference
+                .locked(held)?
+                .preparing
+                .take()
+                .expect("original allocation");
+            let prepared = original.initialize(segment);
+            assert!(
+                prepared
+                    .publish_held(held, &reference.storage.state, |state| &mut state.supplied)
+                    .is_ok()
+            );
+            Ok(())
+        })?
     }
 
     /// Reserve a receipt with retained trusted-owner observation rights.
@@ -676,10 +818,12 @@ impl CageOwner {
                 return Err(Error::Protection);
             }
             let cursor = state.closing_at;
-            if let Some(receive) = state.receives.get(cursor) {
+            let receive_capacity = state.receive_capacity();
+            let receive = state.receive_positions().nth(cursor);
+            if let Some(receive) = receive {
                 if let ReceiveState::Reserved(handle) = receive.state {
+                    receive.state = ReceiveState::Cancelled;
                     state.handle(handle)?.reserved = false;
-                    state.receives[cursor].state = ReceiveState::Cancelled;
                 }
                 state.closing_at += 1;
                 return Ok(CloseStep::Pending);
@@ -690,29 +834,32 @@ impl CageOwner {
             if state.bindings != 0 || reference.storage.borrows.load(Ordering::Acquire) != 0 {
                 return Ok(CloseStep::Pending);
             }
-            let slot = cursor - RECEIVES;
-            if slot >= HANDLES {
+            let slot = cursor - receive_capacity;
+            let position = state.handle_positions().nth(slot);
+            if let Some(position) = position {
+                if let Some(holding) = position.holding.observe(reference.position(slot)) {
+                    return Ok(CloseStep::Release(HandleRelease {
+                        reference,
+                        handle: LocalHandle {
+                            space: reference.id(),
+                            slot,
+                            generation: position.holding.generation().expect("original handle"),
+                        },
+                        holding,
+                    }));
+                }
+            } else {
                 if state
-                    .receives
-                    .iter()
+                    .receive_positions()
                     .any(|entry| !matches!(entry.state, ReceiveState::Vacant))
                 {
                     return Ok(CloseStep::Pending);
                 }
+                if let Some(segment) = state.supplied.as_ref() {
+                    return Ok(CloseStep::ReturnSegment(segment.pool()));
+                }
                 state.phase = Phase::Vacant;
                 return Ok(CloseStep::Retired);
-            }
-            let position = &mut state.handles[slot];
-            if let Some(holding) = position.holding.observe(reference.position(slot)) {
-                return Ok(CloseStep::Release(HandleRelease {
-                    reference,
-                    handle: LocalHandle {
-                        space: reference.id(),
-                        slot,
-                        generation: position.holding.generation().expect("original handle"),
-                    },
-                    holding,
-                }));
             }
             state.closing_at += 1;
             Ok(CloseStep::Pending)
@@ -720,6 +867,7 @@ impl CageOwner {
         let release = match pending {
             CloseStep::Pending => return Ok(CloseProgress::Pending),
             CloseStep::Retired => return Ok(CloseProgress::Retired),
+            CloseStep::ReturnSegment(pool) => return reference.return_segment(pool, mode),
             CloseStep::Release(release) => release,
         };
         let mut work = TurnWorkspace::<3>::new();
@@ -728,7 +876,7 @@ impl CageOwner {
         let handle = release.handle;
         plan.acquire(mode, |held| {
             let state = reference.locked(held)?;
-            if state.closing_at != RECEIVES + handle.slot
+            if state.closing_at != state.receive_capacity() + handle.slot
                 || state.handle(handle)?.holding.is_vacant()
             {
                 return Ok(CloseProgress::Pending);
@@ -743,6 +891,7 @@ impl CageOwner {
 enum CloseStep {
     Pending,
     Release(HandleRelease),
+    ReturnSegment(&'static Pool<'static, Segment>),
     Retired,
 }
 

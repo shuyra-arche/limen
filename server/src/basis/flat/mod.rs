@@ -121,9 +121,12 @@ impl FlatIssuer {
         {
             return Err(Error::Scope);
         }
-        let mut workspace = TurnWorkspace::<2>::new();
+        let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
         plan.insert(&flat.slot.state).expect("original Flat issuer");
+        #[cfg(limen_cooperative)]
+        receiver.plan_publication(&mut plan);
+        #[cfg(not(limen_cooperative))]
         receiver.plan(&mut plan);
         let permit = FlatPermit {
             flat: self.flat,

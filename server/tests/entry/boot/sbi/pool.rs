@@ -2,6 +2,10 @@ use core::{mem::MaybeUninit, ptr};
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 
 use limen_server::{
+    basis::{
+        cage::{CageRef, CageStorage, Cancel, CloseProgress, Segment},
+        pend,
+    },
     entry::boot::Boot,
     metal::{
         memory::allocator::treaty::{
@@ -21,6 +25,9 @@ use super::{
     pool_material::{PAGE, group_extent, install},
 };
 
+const TYPED_BASE: u64 = 0x8420_0000;
+const CAGE_BASE: u64 = 0x8430_0000;
+
 type Entry = Stable<TurnLock<usize>>;
 
 static mut GROUPS: [GroupSlot<'static, Entry>; 1] = [GroupSlot::EMPTY];
@@ -34,9 +41,10 @@ pub(super) fn check(boot: &Boot<'_>) {
     let allowance = unsafe { &mut *(&raw mut ALLOWANCE) };
     let directory = unsafe { &mut *(&raw mut GROUPS) };
     let receipt = unsafe { &mut *(&raw mut GROUP_RECEIPT) };
-    let (pool, group, source) = unsafe { install(boot, directory, allocation, allowance, receipt) };
+    let (pool, group, source) =
+        unsafe { install(boot, TYPED_BASE, directory, allocation, allowance, receipt) };
     let pool = unsafe { (&mut *(&raw mut TYPED)).write(pool) };
-    let physical = group_extent();
+    let physical = group_extent(TYPED_BASE);
 
     let supply = pool.supply(group).unwrap();
     let geometry = supply.geometry;
@@ -139,4 +147,112 @@ pub(super) fn check(boot: &Boot<'_>) {
     receipt.as_ref().unwrap().acknowledge(pool).unwrap();
     assert_eq!(pool.finish_return(group, Fast), Err(Error::Stale));
     boot_diagnostic::write("PASS typed-pool mapped=1 slots=1 reuse=1 joint=1 stable=1 refund=1\n");
+    check_cage(boot);
+}
+
+static CAGE: CageStorage = CageStorage::new();
+static mut CAGE_GROUPS: [GroupSlot<'static, Segment>; 1] = [GroupSlot::EMPTY];
+static mut CAGE_POOL: MaybeUninit<Pool<'static, Segment>> = MaybeUninit::uninit();
+
+fn with_cage_borrows(cage: CageRef, count: usize, check: impl FnOnce()) {
+    if count == 0 {
+        check();
+    } else {
+        cage.with_borrow(|| with_cage_borrows(cage, count - 1, check))
+            .unwrap();
+    }
+}
+
+#[inline(never)]
+fn check_cage(boot: &Boot<'_>) {
+    let physical = group_extent(CAGE_BASE);
+    let mut allocation = None;
+    let mut allowance = None;
+    let mut receipt = None;
+    let groups = unsafe { &mut *(&raw mut CAGE_GROUPS) };
+    let (pool, group, source) = unsafe {
+        install(
+            boot,
+            CAGE_BASE,
+            groups,
+            &mut allocation,
+            &mut allowance,
+            &mut receipt,
+        )
+    };
+    let pool = unsafe { (&mut *(&raw mut CAGE_POOL)).write(pool) };
+    let original = pool.supply(group).unwrap();
+    let cage = CAGE.create().unwrap();
+    let mut receipts = [None; 6];
+    for position in &mut receipts[..4] {
+        *position = Some(cage.reserve().unwrap());
+    }
+    assert_eq!(cage.reserve(), Err(pend::Error::Capacity));
+    // Occupy the real Pool so failure cannot enlarge the resident table.
+    let mut temporary = [const { None }; 32];
+    let temporary = &mut temporary[..original.geometry.slots];
+    for position in &mut *temporary {
+        pool.reserve(position).unwrap();
+    }
+    assert_eq!(cage.supply(pool, Fast), Err(pend::Error::Pool(Error::Full)));
+    assert_eq!(cage.reserve(), Err(pend::Error::Capacity));
+    for position in temporary {
+        position.take().unwrap().cancel().ok().unwrap();
+    }
+    cage.supply(pool, Fast).unwrap();
+    assert_eq!(pool.capacity().unwrap().free + 1, original.geometry.slots);
+    assert_eq!(cage.supply(pool, Fast), Err(pend::Error::Capacity));
+    for position in &mut receipts[4..] {
+        *position = Some(cage.reserve().unwrap());
+    }
+    assert_eq!(cage.reserve(), Err(pend::Error::Capacity));
+    assert_eq!(pool.shut(group), Err(Error::Busy));
+
+    let cage_ref = cage.reference();
+    with_cage_borrows(cage_ref, 16, || {
+        assert_eq!(cage_ref.with_borrow(|| ()), Err(pend::Error::References));
+        cage.begin_close().unwrap();
+        assert_eq!(cage.supply(pool, Fast), Err(pend::Error::Revoked));
+        let successor = CAGE.resume_close().unwrap().unwrap();
+        for _ in 0..7 {
+            assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
+        }
+        assert_eq!(cage_ref.counts(), Ok((0, 16)));
+    });
+    let successor = CAGE.resume_close().unwrap().unwrap();
+    for receive in receipts.into_iter().flatten() {
+        assert_eq!(successor.cancel(receive), Ok(Cancel::Cancelled));
+        successor.forget(receive).unwrap();
+    }
+    for _ in 0..6 {
+        assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Retired));
+    assert_eq!(pool.capacity().unwrap().free, original.geometry.slots);
+    let next = CAGE.create().unwrap();
+    assert_ne!(next.reference().id(), cage_ref.id());
+    assert_eq!(cage_ref.counts(), Err(pend::Error::Receiver));
+    next.begin_close().unwrap();
+    for _ in 0..8 {
+        assert_eq!(next.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(next.advance_close(Fast), Ok(CloseProgress::Retired));
+
+    // The original Pool and allocator complete the physical return after
+    // the Cage has retired. No processor or device used the identity view.
+    let allowance = allowance.unwrap();
+    assert_eq!(allowance.balance().unwrap().occupied().get(), PAGE as u64);
+    assert_eq!(pool.shut(group), Ok(physical));
+    unsafe { pool.begin_return(group, Fast) }.unwrap();
+    let Retirement::Returning(group) = pool.retirement(&mut 0, 1).unwrap() else {
+        panic!("missing original Cage supply return");
+    };
+    let returned = source.finish_return(original.retirement, Fast).unwrap();
+    assert_eq!(returned.allocation, original.allocation);
+    assert_eq!(returned.physical, physical);
+    assert_eq!(pool.finish_return(group, Fast), Ok(returned));
+    assert_eq!(pool.capacity().unwrap().bytes, 0);
+    assert_eq!(allowance.balance().unwrap().occupied().get(), 0);
+    receipt.as_ref().unwrap().acknowledge(pool).unwrap();
+    boot_diagnostic::write("PASS cage-supply capacity=1 recovery=1 refund=1\n");
 }

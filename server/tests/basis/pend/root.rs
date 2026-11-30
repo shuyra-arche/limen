@@ -203,7 +203,7 @@ fn terminal_generation_cannot_reissue_a_reclaimed_root() {
     original
         .0
         .acquire(|slot| {
-            assert!(slot.pend.is_none());
+            assert!(slot.ledger.get().is_none());
             assert!(slot.holding.is_vacant());
         })
         .unwrap();

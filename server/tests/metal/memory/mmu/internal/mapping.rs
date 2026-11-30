@@ -79,6 +79,7 @@ static DATA_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
 static DATA_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static MAPPING_ROOT: RootSlot<NestReserve> = RootSlot::new();
 static MAPPING_CHILD: RootSlot<NestReserve> = RootSlot::new();
+static MAINTENANCE_NEST: RootSlot<NestReserve> = RootSlot::new();
 static MAINTENANCE_SPACE: CageStorage = CageStorage::new();
 static STAGING_CONTROL: RootSlot<FlatPermit> = RootSlot::new();
 static STAGING_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
@@ -288,7 +289,7 @@ unsafe fn publish_data(
 #[inline(never)]
 pub(super) unsafe fn check(
     owner: &mut LocalNest<'_, '_>,
-    issuer: &NestIssuer,
+    nest_issuer: &NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
     staging: PhysicalRange,
@@ -324,10 +325,10 @@ pub(super) unsafe fn check(
     limen_server::metal::platform::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
     let virtual_range = range(address, address + 2 * LENGTH);
-    let (parent_holding, revoker) = issuer
+    let (parent_holding, revoker) = nest_issuer
         .issue_reserve(&MAPPING_ROOT, virtual_range, Fast)
         .unwrap();
-    let (authorization, _) = issuer
+    let (authorization, _) = nest_issuer
         .derive_reserve(parent_holding, &MAPPING_CHILD, virtual_range, Fast)
         .unwrap();
     let span = owner
@@ -843,6 +844,7 @@ pub(super) unsafe fn check(
     unsafe {
         check_cell_closure(
             owner,
+            nest_issuer,
             allowance,
             physical,
             mapped,
@@ -874,6 +876,7 @@ pub(super) unsafe fn check(
 #[inline(never)]
 unsafe fn check_cell_closure(
     owner: &mut LocalNest<'_, '_>,
+    nest_issuer: &NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -1154,6 +1157,7 @@ unsafe fn check_cell_closure(
     let (mapping, read, write) = unsafe {
         check_maintenance(
             owner,
+            nest_issuer,
             &left,
             &left_issuer,
             back,
@@ -1307,6 +1311,7 @@ unsafe fn check_cell_closure(
 #[inline(never)]
 unsafe fn check_maintenance(
     owner: &mut LocalNest<'_, '_>,
+    nest_issuer: &NestIssuer,
     flat: &Flat,
     issuer: &FlatIssuer,
     held: HeldAt,
@@ -1342,6 +1347,48 @@ unsafe fn check_maintenance(
     let receive = space.reserve().unwrap();
     let handle = issuer
         .share_maintenance_to_cage(flat, current, &space, receive, Fast)
+        .unwrap();
+    let nest_receive = space.reserve().unwrap();
+    let (nest_holding, nest_revoker) = nest_issuer
+        .issue_reserve(&MAINTENANCE_NEST, original.range, Fast)
+        .unwrap();
+    let nest_handle = nest_issuer
+        .transfer_reserve_to_cage(nest_holding, &space, nest_receive, Fast)
+        .unwrap();
+    assert_eq!(
+        flat.prepare_maintenance(
+            held,
+            MaintenanceMode::ReadWrite,
+            (space.source(), nest_handle),
+            successor.reference(),
+            &DATA_MAINTENANCE,
+            Fast,
+        ),
+        Err(flat::Error::Pend(pend::Error::Receiver)),
+    );
+    assert_eq!(
+        owner.reserve_span_authorized(original.range, (space.source(), handle), Fast),
+        Err(nest::Error::Pend(pend::Error::Receiver))
+    );
+    let next_receive = space.reserve().unwrap();
+    let moved = nest_issuer
+        .transfer_reserve_to_cage((space.source(), nest_handle), &space, next_receive, Fast)
+        .unwrap();
+    let empty = space.reserve().unwrap();
+    assert_eq!(
+        nest_issuer.transfer_reserve_to_cage((space.source(), nest_handle), &space, empty, Fast),
+        Err(nest::Error::Pend(pend::Error::Receiver)),
+    );
+    assert_eq!(space.result(empty), Ok(None));
+    assert_eq!(space.result(nest_receive), Ok(Some(nest_handle)));
+    assert_eq!(space.result(next_receive), Ok(Some(moved)));
+    space.cancel(empty).unwrap();
+    space.forget(empty).unwrap();
+    space.source().release(moved, Fast).unwrap();
+    space.forget(nest_receive).unwrap();
+    space.forget(next_receive).unwrap();
+    MAINTENANCE_NEST
+        .reclaim(nest_revoker.branch_id(), Fast)
         .unwrap();
     let source = (space.source(), handle);
     assert_eq!(
