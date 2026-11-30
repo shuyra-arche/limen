@@ -14,8 +14,8 @@ use crate::metal::{
         execution::runtime::request_return,
         executor::local::{self, stack::Stack},
         treaty::{
-            can_switch,
-            execution::{NativeSwitch, current, current_in_interrupt},
+            Interrupt, Terminal, can_switch,
+            execution::{NativeSwitch, current, current_in_interrupt, interrupt_dispatcher},
             try_current_processor,
         },
     },
@@ -154,6 +154,36 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
             .request_stop(occupancy, receipt)
             .then_some(())
             .ok_or(DispatchError::Unsupported)
+    }
+
+    /// Accept the original local comparator interrupt for an attached
+    /// accounting record. Every active measurement must leave on this receipt.
+    pub fn funded_interrupt(
+        &self,
+        terminal: Terminal,
+        interrupt: Interrupt<'_>,
+    ) -> Result<bool, DispatchError> {
+        let local = interrupt_dispatcher(self.records, &interrupt).ok_or(DispatchError::Context)?;
+        let active = local
+            .accounting()
+            .observed()
+            .map_err(|()| DispatchError::Context)?;
+        let mut timer = local
+            .accounting()
+            .timer()
+            .ok_or(DispatchError::Unsupported)?;
+        let receipt = match unsafe { timer.accept_interrupt(interrupt) } {
+            Ok(None) => return Ok(false),
+            Ok(Some(receipt)) => receipt,
+            Err(error) => terminal.reject(format_args!("FAIL Fund timer {error:?}")),
+        };
+        if let Some(active) = active {
+            if let Err(error) = self.request_stop(receipt, active) {
+                // The comparison may be the only remaining stop coverage.
+                terminal.reject(format_args!("FAIL Fund stop {error:?}"));
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -484,6 +514,10 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
 }
 
 impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
+    pub(crate) fn arm_meter(&self, occupancy: Occupancy) {
+        self.record.accounting.arm(occupancy);
+    }
+
     pub(crate) fn allow_stop_in(&self, span: Range<usize>) -> bool {
         if span.is_empty()
             || !matches!(self.record.stop.get(), Stop::Closed)

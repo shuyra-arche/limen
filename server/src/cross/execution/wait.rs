@@ -4,18 +4,18 @@ use crate::{
     basis::{
         room::{self, LeaveDestination, Occupancy, Room, RoomState},
         sign::{Deadlines, Sign},
-        unit::UnitId,
+        unit::Queue,
     },
     metal::{
         chrono::treaty::Deadline,
         interrupt::treaty::{Reminder, ReminderError, ReminderProgress},
-        processor::treaty::{self, DispatchSet, Dispatcher},
+        processor::treaty::{self, DispatchSet, ProcessorId},
         sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
 use core::num::NonZeroUsize;
 
-use super::{Error, UnitPool, dispatch::dispatcher, local};
+use super::{Current, Error, dispatch::dispatcher};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DeadlineProgress {
@@ -135,14 +135,14 @@ fn with_room_sign<const N: usize, R>(
 }
 
 pub(super) fn wait_until<const N: usize>(
-    units: &UnitPool,
-    room: &Room,
-    records: &'static [Dispatcher<Occupancy>],
-    unit: UnitId,
+    current: &Current,
     sign: &Sign<'_, N, Occupancy>,
     deadline: Deadline<'_>,
 ) -> Result<(), Error> {
-    let (processor, local) = local(records)?;
+    let running = current.running()?;
+    let occupancy = running.occupancy;
+    let local = running.local;
+    let processor = ProcessorId::new(occupancy.processor());
     if !treaty::cooperative_ready() || !treaty::can_switch() {
         return Err(Error::Protection);
     }
@@ -153,10 +153,20 @@ pub(super) fn wait_until<const N: usize>(
     if count == u64::MAX {
         return Err(Error::Timing);
     }
-    let occupancy = local
-        .running()
-        .filter(|active| active.unit() == unit)
-        .ok_or(Error::Gone)?;
+    if current.funded.is_some() {
+        if current.dispatchers.len() != 1 {
+            return Err(Error::Unsupported);
+        }
+        if !treaty::stop_ready() || local.accounting().observed() != Ok(Some(occupancy)) {
+            return Err(Error::Protection);
+        }
+        let qualification = local.accounting().qualification().ok_or(Error::Gone)?;
+        if !core::ptr::eq(sign.clock, qualification.timing.clock()) {
+            return Err(Error::Timing);
+        }
+    }
+    let units = current.units;
+    let room = current.room;
     let mut workspace = TurnWorkspace::<3>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
@@ -164,14 +174,25 @@ pub(super) fn wait_until<const N: usize>(
     plan.insert(&sign.deadlines).expect("Sign owner");
     let context = plan.acquire(TurnMode::Slow, |held| {
         let units = held.access(&units.state).expect("Unit protection");
-        let (binding, context) = units.live(unit)?;
+        let (binding, context) = units.live(current.unit)?;
         if binding.affinity != Some(processor) {
             return Err(Error::Unsupported);
         }
+        let queue = binding.queue;
         let (room, deadlines) = held
             .access_pair(&room.state, &sign.deadlines)
             .expect("Room and Sign protection");
-        room.check_occupied(occupancy)?;
+        match (queue, current.funded) {
+            (Queue::Ordinary, None) => room.check_unfunded(occupancy)?,
+            (Queue::Funded(id), Some(expected)) if id == expected => {
+                room.check_funded(id, occupancy)?;
+                let fund = room.fund(processor, id)?;
+                if fund.sign != sign.identity() || count >= fund.schedule.closes() {
+                    return Err(Error::Timing);
+                }
+            }
+            _ => return Err(Error::Gone),
+        }
         if sign.clock.sample().ok_or(Error::Timing)?.count() >= count {
             return Ok(None);
         }

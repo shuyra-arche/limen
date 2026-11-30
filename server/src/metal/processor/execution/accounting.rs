@@ -1,9 +1,9 @@
 //! Resident timing and receipts for the original funded dispatcher.
 
-use core::cell::{Ref, RefCell, RefMut};
+use core::cell::{OnceCell, Ref, RefCell, RefMut};
 
 use crate::metal::{
-    chrono::treaty::{LocalTiming, Meter, MeterReceipt, PreparedMeter, Sample},
+    chrono::treaty::{LocalTiming, Meter, MeterReceipt, PreparedMeter, Sample, StopBounds},
     interrupt::treaty::{StopFailure, StopTimer},
 };
 
@@ -30,13 +30,20 @@ enum State<Occupancy> {
 }
 
 pub(crate) struct Accounting<Occupancy> {
+    timing: OnceCell<Qualification>,
     timer: RefCell<Option<Comparator>>,
     state: RefCell<State<Occupancy>>,
+}
+
+pub(crate) struct Qualification {
+    pub(crate) timing: LocalTiming<'static>,
+    pub(crate) stop: StopBounds,
 }
 
 impl<Occupancy> Accounting<Occupancy> {
     pub(super) const fn new() -> Self {
         Self {
+            timing: OnceCell::new(),
             timer: RefCell::new(None),
             state: RefCell::new(State::Idle),
         }
@@ -45,12 +52,17 @@ impl<Occupancy> Accounting<Occupancy> {
 
 impl<Occupancy: Copy + Eq> Accounting<Occupancy> {
     pub(crate) fn available(&self) -> bool {
-        self.timer.borrow().is_none()
+        self.timing.get().is_none() && self.timer.borrow().is_none() && self.idle()
     }
 
-    pub(crate) fn attach(&self, timer: Comparator) {
-        assert!(self.available() && self.idle());
+    pub(crate) fn attach(&self, timer: Comparator, timing: LocalTiming<'static>, stop: StopBounds) {
+        assert!(self.available());
+        assert!(self.timing.set(Qualification { timing, stop }).is_ok());
         *self.timer.borrow_mut() = Some(timer);
+    }
+
+    pub(crate) fn qualification(&self) -> Option<&Qualification> {
+        self.timing.get()
     }
 
     pub(crate) fn timer(&self) -> Option<RefMut<'_, Comparator>> {
@@ -70,8 +82,9 @@ impl<Occupancy: Copy + Eq> Accounting<Occupancy> {
         }
     }
 
-    pub(crate) fn arm(&self, timing: &'static LocalTiming<'static>, occupancy: Occupancy) {
+    pub(super) fn arm(&'static self, occupancy: Occupancy) {
         assert!(self.idle());
+        let timing = &self.qualification().expect("original local timing").timing;
         *self.state.borrow_mut() = State::Armed(PreparedMeter::new(timing, occupancy));
     }
 

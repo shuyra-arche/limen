@@ -112,7 +112,7 @@ pub fn enter(
         dispatchers: dispatchers.records,
         terminal,
         entry,
-        fund: None,
+        funded: None,
         segment,
     };
     // Room retains this exact occupancy until this processor completes the
@@ -203,7 +203,7 @@ unsafe fn enter_with_stop(
         dispatchers: dispatchers.records,
         terminal,
         entry,
-        fund: None,
+        funded: None,
         segment,
     };
     unsafe {

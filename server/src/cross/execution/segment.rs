@@ -65,17 +65,21 @@ impl Current {
             return Err(Error::Unsupported);
         }
         let terminal = self.segment_terminal.ok_or(Error::Unsupported)?;
-        let occupancy = self.occupancy()?;
+        let running = self.running()?;
+        let occupancy = running.occupancy;
         let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
-        if let Some(fund) = self.fund {
-            fund.check_segment(self.room, &self.running()?.local, occupancy)?;
+        if self.funded.is_some()
+            && (!treaty::stop_ready()
+                || running.local.accounting().observed() != Ok(Some(occupancy)))
+        {
+            return Err(Error::Protection);
         }
         let supply = with_unit_room(self.units, self.room, |units, room| {
             let (binding, _) = units.live(self.unit)?;
-            match self.fund {
+            match self.funded {
                 None => room.check_unfunded(occupancy)?,
-                Some(fund) if binding.queue == Queue::Funded(fund.id()) => {
-                    room.check_occupied(occupancy)?;
+                Some(fund) if binding.queue == Queue::Funded(fund) => {
+                    room.check_funded(fund, occupancy)?;
                 }
                 Some(_) => return Err(Error::State),
             }
@@ -94,7 +98,7 @@ impl Current {
         unsafe {
             supply.run(&mut || {
                 // Every admitted group is closed before entering Rust.
-                if self.fund.is_some() {
+                if self.funded.is_some() {
                     terminal.reject(format_args!("FAIL Limen funded segment pause\n"));
                 }
                 // An accepted IRQ may have retained and resumed this same

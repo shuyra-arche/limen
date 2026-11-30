@@ -15,14 +15,14 @@ use core::{
 use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::execution::{
-    self as handoff, ChargeSettlement, Current, DeadlineProgress, Error, Fund, FundConfig,
-    FundError, KernelBinding, PeriodRecord,
+    self as handoff, ChargeSettlement, Current, DeadlineProgress, Error, FundConfig, FundError,
+    KernelBinding, PeriodRecord, PreparedFund,
 };
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
     basis::{
-        room::{Admissions, Occupancy, Participants},
+        room::{Admissions, FundId, Occupancy, Participants},
         sign::Sign,
         unit::{End, Stacks, UnitRecord},
     },
@@ -64,7 +64,7 @@ struct Local {
     counter: UnsafeCell<MaybeUninit<Counter<'static>>>,
     sign: UnsafeCell<MaybeUninit<Sign<'static, 1, Occupancy>>>,
     timer: UnsafeCell<MaybeUninit<StopSource<Timer<'static>>>>,
-    fund: UnsafeCell<MaybeUninit<Fund<'static>>>,
+    fund: UnsafeCell<MaybeUninit<FundId>>,
     periods: UnsafeCell<[PeriodRecord; 1]>,
     first: UnsafeCell<MaybeUninit<Occupancy>>,
     ready: AtomicUsize,
@@ -104,9 +104,9 @@ impl Local {
         }
     }
 
-    fn fund(&'static self) -> &'static Fund<'static> {
+    fn fund(&'static self) -> FundId {
         assert_eq!(self.ready.load(Acquire), 1);
-        unsafe { (&*self.fund.get()).assume_init_ref() }
+        unsafe { (&*self.fund.get()).assume_init_read() }
     }
 
     fn sign(&'static self) -> &'static Sign<'static, 1, Occupancy> {
@@ -286,10 +286,10 @@ fn prepare(index: usize) {
     let sign = unsafe { (&mut *local.sign.get()).write(Sign::new(clock)) };
     let periods = unsafe { &mut *local.periods.get() };
     let timer = unsafe { (&mut *local.timer.get()).write(StopSource::new(timer)) };
-    let fund = unsafe { Fund::new(timer, timing, config, sign, periods) }.unwrap();
-    let fund = unsafe { (&mut *local.fund.get()).write(fund) };
+    let fund = unsafe { PreparedFund::new(timer, timing, config, sign, periods) }.unwrap();
     unsafe { VECTORS[index].install() }.unwrap();
-    handoff::attach_fund(&execution().room, &execution().dispatchers, fund).unwrap();
+    let fund = handoff::attach_fund(&execution().room, &execution().dispatchers, fund).unwrap();
+    unsafe { (&mut *local.fund.get()).write(fund) };
     local.ready.store(1, Release);
 }
 
@@ -316,7 +316,7 @@ fn schedule(index: usize) {
     await_flag(counter, &other.ready);
     assert_eq!(
         handoff::funded_period(&execution.room, &execution.dispatchers, other.fund()),
-        Err(FundError::Execution(Error::Protection)),
+        Err(FundError::Execution(Error::Gone)),
     );
     assert_eq!(
         handoff::service_funded_deadlines(
@@ -374,7 +374,7 @@ fn schedule(index: usize) {
             other.fund(),
             first
         ),
-        Err(FundError::Execution(Error::Protection)),
+        Err(FundError::Execution(Error::Gone)),
     );
     assert_eq!(
         handoff::advance_funded_period(&execution.room, &execution.dispatchers, fund, period),
@@ -439,7 +439,7 @@ fn schedule(index: usize) {
 
 fn settle(
     execution: &Resident,
-    fund: &Fund<'_>,
+    fund: FundId,
     occupancy: Occupancy,
     counter: &Counter<'_>,
 ) -> ChargeSettlement {
@@ -468,14 +468,10 @@ fn settle(
 fn interrupt(index: &usize, capture: Interrupt<'_>) {
     let local = &LOCALS[*index];
     assert_eq!(capture.processor().get(), local.processor.load(Relaxed));
-    if local
-        .fund()
-        .on_timer(
-            &execution().room,
-            &execution().dispatchers,
-            execution().terminal,
-            capture,
-        )
+    let execution = execution();
+    if execution
+        .dispatchers
+        .funded_interrupt(execution.terminal, capture)
         .unwrap()
     {
         local.interrupts.fetch_add(1, Relaxed);

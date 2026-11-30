@@ -17,9 +17,10 @@ pub(crate) use cage::CapturedCageSource;
 pub use current::Current;
 pub use dispatch::{enter, enter_discardable_segment, enter_recoverable, observe_idle, vacate};
 pub use fund::{
-    ChargeSettlement, Fund, FundConfig, FundError, FundEstablishFailure, PeriodKey, PeriodRecord,
-    PeriodSettlement, advance_funded_period, attach_fund, closed_funded_period, create_funded,
-    create_funded_segment, enter_funded, funded_period, service_funded_deadlines, vacate_funded,
+    ChargeSettlement, FundAttachFailure, FundConfig, FundError, FundEstablishFailure, PeriodKey,
+    PeriodRecord, PeriodSettlement, PreparedFund, advance_funded_period, attach_fund,
+    closed_funded_period, create_funded, create_funded_segment, enter_funded, funded_period,
+    service_funded_deadlines, vacate_funded,
 };
 pub use segment::create_segment;
 pub use termination::{finish_end, stop_dormant};

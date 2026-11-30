@@ -19,9 +19,9 @@ use crate::metal::{
 };
 
 mod fund;
-use fund::Periods;
+use fund::Fund;
 pub(crate) use fund::Schedule;
-pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
+pub use fund::{ChargeSettlement, FundId, PeriodKey, PeriodRecord, PeriodSettlement};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Processors {
@@ -54,7 +54,7 @@ pub struct AdmissionId(NonZeroU64);
 
 // Participants do not detach or reuse slots in the cooperative Room.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ParticipationId(usize);
+pub(crate) struct ParticipationId(usize);
 
 // This sequence is scoped by the admission in Occupancy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,7 +124,7 @@ struct Participant {
     processor: ProcessorId,
     occupied: Option<usize>,
     queue: Queue,
-    periods: Option<Periods>,
+    fund: Option<Fund>,
 }
 
 impl Participant {
@@ -133,7 +133,7 @@ impl Participant {
             processor,
             occupied: None,
             queue: Queue::Ordinary,
-            periods: None,
+            fund: None,
         }
     }
 }
@@ -266,16 +266,23 @@ impl RoomState {
 
     /// Called after the trusted entry has established the Executor.
     pub(crate) fn attach(&mut self, processor: ProcessorId) -> Result<(), Error> {
+        let position = self.attachment_position(processor)?;
+        self.participants[position.0] = Some(Participant::new(processor));
+        Ok(())
+    }
+
+    pub(crate) fn attachment_position(
+        &self,
+        processor: ProcessorId,
+    ) -> Result<ParticipationId, Error> {
         if self.participation(processor).is_some() {
             return Err(Error::Busy);
         }
-        let index = self
-            .participants
+        self.participants
             .iter()
             .position(Option::is_none)
-            .ok_or(Error::Capacity)?;
-        self.participants[index] = Some(Participant::new(processor));
-        Ok(())
+            .map(ParticipationId)
+            .ok_or(Error::Capacity)
     }
 
     pub(crate) fn submit(

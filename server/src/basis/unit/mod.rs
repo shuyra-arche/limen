@@ -15,6 +15,7 @@ use crate::{
     basis::{
         cage::{CageBinding, CageRef},
         nest::{NestId, NestRef},
+        room::FundId,
     },
     metal::processor::treaty::{ProcessorId, extension::Lease},
 };
@@ -106,7 +107,7 @@ pub enum KernelProfile {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Queue {
     Ordinary,
-    Funded(usize),
+    Funded(FundId),
 }
 
 /// Trusted entry and actual execution binding retained by one Unit.

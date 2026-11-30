@@ -9,7 +9,7 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::cross::execution::{
-    self as handoff, Current, DeadlineProgress, Error, Fund, FundConfig, PeriodRecord,
+    self as handoff, Current, DeadlineProgress, Error, FundConfig, PeriodRecord, PreparedFund,
 };
 
 use limen_server::{
@@ -50,7 +50,6 @@ static mut RECEIVER: MaybeUninit<CpuInterface<'static>> = MaybeUninit::uninit();
 static mut TIMER: MaybeUninit<StopSource<LocalTimer<'static, 'static, 'static>>> =
     MaybeUninit::uninit();
 static mut SIGN: MaybeUninit<Sign<'static, 1, Occupancy>> = MaybeUninit::uninit();
-static mut FUND: MaybeUninit<Fund<'static>> = MaybeUninit::uninit();
 static mut PERIODS: [PeriodRecord; 1] = [PeriodRecord::EMPTY];
 static mut EXECUTION: Option<&'static Resident> = None;
 static ENTRIES: AtomicU8 = AtomicU8::new(0);
@@ -60,19 +59,11 @@ static LIMIT: AtomicU64 = AtomicU64::new(0);
 static HOOK: Binding<()> = Binding::new((), interrupt);
 static VECTORS: RuntimeTrap = RuntimeTrap::new(HOOK.entry());
 
-fn fund() -> &'static Fund<'static> {
-    unsafe { (&*(&raw const FUND)).assume_init_ref() }
-}
-
 fn interrupt(_: &(), capture: Interrupt<'_>) {
     let execution = unsafe { (&raw const EXECUTION).read() }.unwrap();
-    if fund()
-        .on_timer(
-            &execution.room,
-            &execution.dispatchers,
-            execution.terminal,
-            capture,
-        )
+    if execution
+        .dispatchers
+        .funded_interrupt(execution.terminal, capture)
         .unwrap()
     {
         INTERRUPTS.fetch_add(1, Ordering::Release);
@@ -133,12 +124,11 @@ fn schedule(
     };
     let sign = unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(clock)) };
     let records = unsafe { &mut *(&raw mut PERIODS) };
-    let owner = unsafe { Fund::new(timer, timing, config, sign, records) }.unwrap();
-    let owner = unsafe { (&mut *(&raw mut FUND)).write(owner) };
+    let owner = unsafe { PreparedFund::new(timer, timing, config, sign, records) }.unwrap();
     unsafe { (&raw mut EXECUTION).write(Some(execution)) };
     unsafe { VECTORS.install() }.unwrap();
     assert_eq!(unsafe { VECTORS.install() }, Err(InstallError::Occupied));
-    handoff::attach_fund(&execution.room, &execution.dispatchers, owner).unwrap();
+    let owner = handoff::attach_fund(&execution.room, &execution.dispatchers, owner).unwrap();
 
     let period = handoff::funded_period(&execution.room, &execution.dispatchers, owner).unwrap();
     let span =

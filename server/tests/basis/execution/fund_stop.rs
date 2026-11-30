@@ -10,13 +10,13 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::cross::execution::{
-    self as handoff, ChargeSettlement, Current, DeadlineProgress, Error, Fund, FundConfig,
-    FundError, PeriodKey, PeriodRecord,
+    self as handoff, ChargeSettlement, Current, DeadlineProgress, Error, FundConfig, FundError,
+    PeriodKey, PeriodRecord, PreparedFund,
 };
 
 use limen_server::{
     basis::{
-        room::Occupancy,
+        room::{FundId, Occupancy},
         sign::Sign,
         unit::{End, Lifecycle},
     },
@@ -46,7 +46,6 @@ const STOP: StopBounds = StopBounds {
 const RETURNED: u64 = 33;
 
 static mut TIMER: MaybeUninit<StopSource<Timer<'static>>> = MaybeUninit::uninit();
-static mut FUND: MaybeUninit<Fund<'static>> = MaybeUninit::uninit();
 static mut PERIODS: [PeriodRecord; 2] = [const { PeriodRecord::EMPTY }; 2];
 static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
 static WAIT_AT: AtomicU64 = AtomicU64::new(0);
@@ -144,13 +143,16 @@ fn dispatch(
         unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(clock)) };
     let records = unsafe { &mut *(&raw mut PERIODS) };
     let timer = unsafe { (&mut *(&raw mut TIMER)).write(StopSource::new(timer)) };
-    let owner =
-        unsafe { Fund::new(timer, timing, configuration, sign, records) }.expect("original Fund");
-    let owner = unsafe { (&mut *(&raw mut FUND)).write(owner) };
+    let owner = unsafe { PreparedFund::new(timer, timing, configuration, sign, records) }
+        .expect("original Fund");
+    let execution = setup::execution();
+    let Err(rejected) = handoff::attach_fund(&execution.room, &execution.dispatchers, owner) else {
+        panic!("unqualified comparator was attached");
+    };
+    assert_eq!(rejected.reason, FundError::Execution(Error::Protection));
     unsafe { VECTORS.install() }.expect("permanent native timer entry");
     assert_eq!(unsafe { VECTORS.install() }, Err(InstallError::Occupied));
-    let execution = setup::execution();
-    handoff::attach_fund(&execution.room, &execution.dispatchers, owner)
+    let owner = handoff::attach_fund(&execution.room, &execution.dispatchers, rejected.prepared)
         .expect("attach original Fund");
     let first_period =
         handoff::funded_period(&execution.room, &execution.dispatchers, owner).unwrap();
@@ -374,7 +376,7 @@ fn dispatch(
 
 fn extension_budget(
     execution: &'static Resident,
-    owner: &'static Fund<'static>,
+    owner: FundId,
     sign: &'static Sign<'static, 2, Occupancy>,
     period: PeriodKey,
 ) {
@@ -472,7 +474,7 @@ unsafe extern "C" fn extension_work(_window: *mut (), _pause: Pause, _argument: 
 
 fn cross_period(
     execution: &'static Resident,
-    owner: &'static Fund<'static>,
+    owner: FundId,
     sign: &'static Sign<'static, 2, Occupancy>,
     span: core::ops::Range<usize>,
     first: PeriodKey,
@@ -604,11 +606,7 @@ fn cross_period(
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
 }
 
-fn service(
-    execution: &Resident,
-    owner: &Fund<'_>,
-    sign: &Sign<'_, 2, Occupancy>,
-) -> DeadlineProgress {
+fn service(execution: &Resident, owner: FundId, sign: &Sign<'_, 2, Occupancy>) -> DeadlineProgress {
     let clock = setup::counter().clock();
     let limit = clock.sample().unwrap().count() + clock.frequency().get();
     loop {
@@ -634,7 +632,7 @@ fn service(
 
 fn shared_deadline(
     execution: &'static Resident,
-    owner: &'static Fund<'static>,
+    owner: FundId,
     sign: &'static Sign<'static, 2, Occupancy>,
     span: core::ops::Range<usize>,
     previous: ChargeSettlement,
@@ -934,7 +932,7 @@ fn shared_work(_: &mut Current) -> u64 {
     }
 }
 
-fn settle(execution: &Resident, owner: &Fund<'_>, occupancy: Occupancy) -> ChargeSettlement {
+fn settle(execution: &Resident, owner: FundId, occupancy: Occupancy) -> ChargeSettlement {
     assert_eq!(
         handoff::vacate(
             &execution.units,
@@ -981,15 +979,10 @@ fn timer_interrupt(_: &(), mut capture: Interrupt<'_>) {
     // fully saved. Deliberately overwrite the same register as its Unit.
     let scratch = unsafe { (&mut *(&raw mut HANDLER_SEGMENT)).assume_init_mut() };
     assert_eq!(unsafe { capture.run_segment(scratch) }, Some(0));
-    // The original resident owner is published before installing this entry.
-    let owner = unsafe { (&*(&raw const FUND)).assume_init_ref() };
-    if owner
-        .on_timer(
-            &setup::execution().room,
-            &setup::execution().dispatchers,
-            setup::execution().terminal,
-            capture,
-        )
+    let execution = setup::execution();
+    if execution
+        .dispatchers
+        .funded_interrupt(execution.terminal, capture)
         .expect("original funded timer")
     {
         INTERRUPTS.fetch_add(1, Ordering::Relaxed);

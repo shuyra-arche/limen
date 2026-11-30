@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cage::{CageBinding, CageRef},
-        room::{LeaveDestination, Occupancy, Room},
+        room::{FundId, LeaveDestination, Occupancy, Room},
         sign::Sign,
         unit::{End, UnitId},
     },
@@ -14,7 +14,7 @@ use crate::{
 };
 use core::{marker::PhantomData, ops::Range};
 
-use super::{Entry, Error, Fund, UnitPool, local, wait::wait_until, with_unit_room};
+use super::{Entry, Error, UnitPool, fund, local, wait::wait_until, with_unit_room};
 
 /// The currently running trusted Unit, scoped to its entry and continuation.
 pub struct Current {
@@ -23,7 +23,7 @@ pub struct Current {
     pub(super) dispatchers: &'static [Dispatcher<Occupancy>],
     pub(super) unit: UnitId,
     local: PhantomData<*mut ()>,
-    pub(super) fund: Option<&'static Fund<'static>>,
+    pub(super) funded: Option<FundId>,
     pub(super) segment_terminal: Option<Terminal>,
 }
 
@@ -94,7 +94,7 @@ impl Current {
     /// example by using an assembly unmask with a compiler memory clobber.
     /// A switch or terminal return closes this permission.
     pub unsafe fn allow_stop_in(&mut self, span: Range<usize>) -> Result<Occupancy, Error> {
-        if self.fund.is_some() {
+        if self.funded.is_some() {
             return Err(Error::Unsupported);
         }
         if !treaty::cooperative_ready() || !treaty::can_switch() {
@@ -119,7 +119,7 @@ impl Current {
     /// Yield the processor. Success is returned after a new dispatch resumes this
     /// continuation.
     pub fn yield_now(&mut self) -> Result<(), Error> {
-        if self.fund.is_some() {
+        if self.funded.is_some() {
             return Err(Error::Unsupported);
         }
         self.leave(None)
@@ -175,17 +175,7 @@ impl Current {
         sign: &Sign<'_, N, Occupancy>,
         deadline: Deadline<'_>,
     ) -> Result<(), Error> {
-        if let Some(fund) = self.fund {
-            fund.check_wait(self, sign, deadline)?;
-        }
-        wait_until(
-            self.units,
-            self.room,
-            self.dispatchers,
-            self.unit,
-            sign,
-            deadline,
-        )
+        wait_until(self, sign, deadline)
     }
 }
 
@@ -195,7 +185,7 @@ pub(super) struct Start {
     pub(super) room: &'static Room,
     pub(super) dispatchers: &'static [Dispatcher<Occupancy>],
     pub(super) entry: Entry,
-    pub(super) fund: Option<&'static Fund<'static>>,
+    pub(super) funded: Option<FundId>,
     pub(super) segment: bool,
 }
 
@@ -210,12 +200,12 @@ pub(super) extern "C" fn start(argument: *const ()) -> ! {
         dispatchers: start.dispatchers,
         unit,
         local: PhantomData,
-        fund: start.fund,
+        funded: start.funded,
         segment_terminal: start.segment.then_some(start.terminal),
     };
     let value = (start.entry)(&mut current);
-    if let Some(fund) = start.fund {
-        fund.end(&current, start.terminal, value);
+    if start.funded.is_some() {
+        fund::end(&current, start.terminal, value);
     }
     if let Err(error) = current.leave(Some(value)) {
         start.terminal.reject(format_args!(

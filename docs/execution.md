@@ -217,11 +217,18 @@ physical timing bounds require a separately qualified target.
 
 ## Funded execution
 
-A trusted platform can attach a resident Fund to an isolated dispatcher.
-The Fund owns the original dedicated timer. Room owns one ordinary
-Period with a fixed quota and an exclusive Charge slot. A funded Unit is
-pinned to that participant and enters only with a new Charge. The
-trusted profile supplies validity, frequency and read-error bounds for
+A trusted platform prepares the original schedule, period storage and
+local comparator for funded attachment. Rejected attachment returns
+the linear preparation. Successful attachment moves the Schedule and
+prepaid Periods into Room and the comparator, LocalTiming and StopBounds
+into the original Metal dispatcher. Room derives a FundId from the
+original Room scope and its one-shot Participation. The Unit queue and
+Current retain that typed FundId. The IRQ receiver uses the dispatcher
+and its actual comparator and Occupancy.
+
+A funded Unit is pinned to that participant and enters only with a
+Charge against its current Period. The trusted profile supplies
+validity, frequency and read-error bounds for
 the original clock, the worst entry delay, and separate elapsed and
 charged stop tails. Measure these obligations from the verified platform
 profile. The board's nominal frequency and an emulator run cannot supply
@@ -251,11 +258,13 @@ actual elapsed interval before releasing its admission.
 The approved span must preserve local machine controls and allow
 suspension at any reachable interrupt point. Start and terminal paths
 remain masked and fit the admitted bounds. Funded Units in this profile
-use native budget suspension or return; cooperative Yield and Sign
-waiting remain available to the ordinary execution profile. This Fund
-uses its dedicated comparator and one fixed Period. Period rollover,
-Promises, cross-processor charging and a shared Sign/Fund comparator
-require their own ownership and admission.
+use native budget suspension or return. The original comparator can also
+cover the original Sign. A deadline wait from a funded Unit requires the
+single-dispatcher profile and the same qualified Sign and clock.
+Period advance closes the old account using its exact key and retains its
+settlement. Each funded participation has its own schedule and comparator.
+The RV64 and AArch64 guests exercise actual interrupt and settlement
+sequencing. Hardware worst-case time bounds remain independently qualified.
 
 ## Same-level IRQ entry
 

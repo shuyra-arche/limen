@@ -3,16 +3,40 @@
 use core::{num::NonZeroUsize, time::Duration};
 
 use super::{
-    Error, LeaveDestination, LeaveRequest, Occupancy, Placement, Queue, RoomState, UnitId,
+    Error, LeaveDestination, LeaveRequest, Occupancy, Participant, ParticipationId, Placement,
+    Queue, Room, RoomState, UnitId, UnitScope,
 };
+use crate::basis::sign::SignId;
 use crate::metal::{
     chrono::treaty::{Clock, Deadline, LocalTiming, MeterReceipt},
     processor::treaty::{LeaveReceipt, ProcessorId},
 };
 
 mod period;
-pub(in crate::basis::room) use period::Periods;
+use period::Periods;
 pub use period::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
+
+/// The actual Room and its non-reused funded participation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FundId {
+    room: UnitScope,
+    participant: ParticipationId,
+}
+
+pub(crate) struct Fund {
+    pub(crate) schedule: Schedule<'static>,
+    pub(crate) sign: SignId,
+    periods: Periods,
+}
+
+impl Room {
+    pub(crate) fn fund_identity(&self, participant: ParticipationId) -> FundId {
+        FundId {
+            room: self.unit_scope,
+            participant,
+        }
+    }
+}
 
 /// The exact finite window supply admitted for one Room Fund.
 pub(crate) struct Schedule<'clock> {
@@ -66,7 +90,7 @@ impl<'clock> Schedule<'clock> {
 
     pub(crate) fn window(
         &self,
-        fund: usize,
+        fund: FundId,
         key: PeriodKey,
     ) -> Option<(Deadline<'clock>, Deadline<'clock>)> {
         let window = key.window();
@@ -86,28 +110,49 @@ impl RoomState {
     pub(crate) fn attach_fund(
         &mut self,
         processor: ProcessorId,
-        fund: usize,
-        quota: Duration,
+        fund: FundId,
+        schedule: Schedule<'static>,
+        sign: SignId,
         records: &'static mut [PeriodRecord],
-    ) -> Result<(), (Error, &'static mut [PeriodRecord])> {
-        if quota.is_zero() || !PeriodRecord::accepts(records) {
-            return Err((Error::Timing, records));
-        }
-        if let Err(error) = self.attach(processor) {
-            return Err((error, records));
-        }
-        let index = self.participation(processor).expect("attached Fund");
-        let participant = self.participants[index.0].as_mut().expect("participant");
+    ) {
+        let slot = &mut self.participants[fund.participant.0];
+        assert!(slot.is_none());
+        let mut participant = Participant::new(processor);
         participant.queue = Queue::Funded(fund);
-        participant.periods = Some(Periods::new(fund, quota, records));
+        let periods = Periods::new(fund, schedule.quota, records);
+        participant.fund = Some(Fund {
+            schedule,
+            sign,
+            periods,
+        });
+        *slot = Some(participant);
+    }
+
+    pub(crate) fn fund(&self, processor: ProcessorId, id: FundId) -> Result<&Fund, Error> {
+        let slot = self
+            .participants
+            .get(id.participant.0)
+            .and_then(Option::as_ref)
+            .filter(|slot| slot.processor == processor && slot.queue == Queue::Funded(id))
+            .ok_or(Error::Gone)?;
+        Ok(slot.fund.as_ref().expect("funded participant"))
+    }
+
+    pub(crate) fn check_funded(&self, id: FundId, occupancy: Occupancy) -> Result<(), Error> {
+        self.active(occupancy)?;
+        self.fund(occupancy.processor, id)?;
+        if id.participant != occupancy.participation {
+            return Err(Error::Gone);
+        }
         Ok(())
     }
 
     pub(crate) fn funded_period(
         &self,
         processor: ProcessorId,
-        fund: usize,
+        fund: FundId,
     ) -> Result<PeriodKey, Error> {
+        self.fund(processor, fund)?;
         let index = self.available(processor, Queue::Funded(fund))?;
         self.periods(index).key()
     }
@@ -115,9 +160,10 @@ impl RoomState {
     pub(crate) fn closed_period(
         &self,
         processor: ProcessorId,
-        fund: usize,
+        fund: FundId,
         key: PeriodKey,
     ) -> Result<PeriodSettlement, Error> {
+        self.fund(processor, fund)?;
         let index = self.available(processor, Queue::Funded(fund))?;
         self.periods(index).closed(key)
     }
@@ -125,7 +171,7 @@ impl RoomState {
     pub(crate) fn advance_period(
         &mut self,
         processor: ProcessorId,
-        fund: usize,
+        fund: FundId,
         expected: PeriodKey,
     ) -> Result<PeriodSettlement, Error> {
         let index = self.available(processor, Queue::Funded(fund))?;
@@ -135,7 +181,7 @@ impl RoomState {
     pub(crate) fn funded_candidate(
         &self,
         processor: ProcessorId,
-        fund: usize,
+        fund: FundId,
         ceiling: Duration,
     ) -> Result<Option<(UnitId, PeriodKey)>, Error> {
         let queue = Queue::Funded(fund);
@@ -150,7 +196,7 @@ impl RoomState {
     pub(crate) fn occupy_funded(
         &mut self,
         processor: ProcessorId,
-        fund: usize,
+        fund: FundId,
         unit: UnitId,
         expected: PeriodKey,
         ceiling: Duration,
@@ -171,7 +217,7 @@ impl RoomState {
     /// None consumes only an already published Wait and a cooperative Leave.
     pub(crate) fn settle_funded(
         &mut self,
-        fund: usize,
+        fund: FundId,
         leave: LeaveReceipt<Occupancy>,
         meter: &MeterReceipt<Occupancy>,
         destination: Option<LeaveDestination>,
@@ -224,14 +270,14 @@ impl RoomState {
     fn periods(&self, id: super::ParticipationId) -> &Periods {
         self.participants[id.0]
             .as_ref()
-            .and_then(|p| p.periods.as_ref())
+            .and_then(|p| p.fund.as_ref().map(|fund| &fund.periods))
             .expect("funded participant")
     }
 
     fn periods_mut(&mut self, id: super::ParticipationId) -> &mut Periods {
         self.participants[id.0]
             .as_mut()
-            .and_then(|p| p.periods.as_mut())
+            .and_then(|p| p.fund.as_mut().map(|fund| &mut fund.periods))
             .expect("funded participant")
     }
 }
