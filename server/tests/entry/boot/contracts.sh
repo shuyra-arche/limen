@@ -18,7 +18,7 @@ compile=(rustc --edition 2024 --crate-type lib --emit metadata --error-format js
 "${compile[@]}"
 for contract in receiver role mapping material grant mapping-move material-move \
     return-authority return-clone return-construction pend-pool-lifetime pend-pool-permit \
-    pend-pool-thread cage-close-owner cage-close-receipt current-construction room-construction +    dispatcher-construction; do
+    pend-pool-thread cage-close-owner cage-close-receipt current-construction room-construction dispatcher-construction; do
     expected=E0616
     case "$contract" in
         *-move) expected=E0382 ;;

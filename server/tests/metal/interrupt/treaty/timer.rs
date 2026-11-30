@@ -31,11 +31,13 @@ pub fn escape(receipt: limen_server::metal::interrupt::treaty::TimerReceipt<'_>)
 
 #[cfg(contract = "stop-without-receipt")]
 pub fn stop(
-    execution: &Resident,
+    dispatchers: &limen_server::metal::processor::treaty::DispatchSet<
+        limen_server::basis::room::Occupancy,
+    >,
     capture: limen_server::metal::processor::treaty::Interrupt<'_>,
     occupancy: limen_server::basis::room::Occupancy,
 ) {
-    let _ = handoff::request_stop(&execution.dispatchers, capture, occupancy);
+    let _ = limen_server::cross::execution::request_stop(dispatchers, capture, occupancy);
 }
 
 #[cfg(contract = "timer-receipt-issue-scope")]
@@ -56,5 +58,4 @@ pub fn unqualified() {
 #[cfg(all(target_arch = "x86_64", contract = "relative-reminder-stop"))]
 pub fn relative(timer: limen_server::metal::interrupt::x86_64::internal::apic::CountdownTimer<'_, '_>) {
     let _ = limen_server::metal::interrupt::treaty::StopSource::new(timer);
-}use limen_server::cross::execution as handoff;
-use guest::execution::Resident;
+}
