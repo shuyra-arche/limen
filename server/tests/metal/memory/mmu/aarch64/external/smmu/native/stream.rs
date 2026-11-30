@@ -12,7 +12,7 @@ use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 
 pub(super) const IOVA: u32 = 0x0020_0000;
 pub(super) const PATTERNS: [u32; 2] = [0x9e55_e71c, 0x9ad0_815e];
-pub(super) const SECOND: u32 = 7 << 3;
+const SECOND: u16 = 7 << 3;
 #[repr(C, align(4096))]
 struct Page([u64; 512]);
 #[repr(C, align(4096))]
@@ -47,12 +47,11 @@ pub(super) unsafe fn directory() -> (Storage<'static>, StreamTable) {
 #[path = "../../../../../../../../verify/guest/pci/ecam.rs"]
 mod pci;
 use pci::Edu;
-pub(super) use pci::RID;
+use pci::RID;
 
 pub(super) struct Endpoint {
     edu: Edu,
     index: usize,
-    requester: u32,
 }
 
 impl Endpoint {
@@ -68,8 +67,11 @@ impl Endpoint {
         Self {
             edu: Edu::open(tree, expected, requester, None, order, now, hertz),
             index,
-            requester,
         }
+    }
+
+    pub(super) fn input(&self) -> u32 {
+        self.edu.input()
     }
 
     fn page(&self) -> *mut Page {
@@ -115,7 +117,7 @@ impl Endpoint {
             .unwrap();
         order();
         let context = Context {
-            stream: self.requester,
+            stream: self.input(),
             root: address(&raw mut pages[0]),
             vmid: (self.index + 1) as u8,
         };

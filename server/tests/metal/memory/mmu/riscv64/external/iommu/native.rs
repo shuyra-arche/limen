@@ -25,7 +25,7 @@ static mut BINDINGS: [Option<iommu::Binding>; 3] = [None; 3];
 static mut SEQUENCE: Sequence = Sequence::FRESH;
 static mut TABLES: [[Page; 3]; 2] = [const { [const { Page([0; 512]) }; 3] }; 2];
 static mut PAYLOADS: [Page; 2] = [const { Page([0; 512]) }; 2];
-const SECOND_RID: u32 = 7 << 3;
+const SECOND_RID: u16 = 7 << 3;
 #[path = "../../../../../../../verify/guest/pci/ecam.rs"]
 mod pci;
 
@@ -140,7 +140,9 @@ pub fn check(boot: Boot<'_>) {
 
     let tables = unsafe { &mut *(&raw mut TABLES) };
     let mut words = [core::ptr::null_mut::<u32>(); 2];
-    for (index, did) in [pci::RID, SECOND_RID].into_iter().enumerate() {
+    let inputs = endpoints.each_ref().map(pci::Edu::input);
+    assert_ne!(inputs[0], inputs[1]);
+    for (index, did) in inputs.into_iter().enumerate() {
         let payload = unsafe { payloads.add(index) };
         assert_ne!(u64::from(IOVA), physical(payload).get());
         words[index] = payload.cast();
@@ -210,8 +212,8 @@ pub fn check(boot: Boot<'_>) {
         .unwrap();
     unsafe { (&raw mut tables[0][2].0[1]).write_volatile(leaf) };
     order();
-    let original = controller.binding(pci::RID).unwrap();
-    let other = controller.binding(SECOND_RID).unwrap();
+    let original = controller.binding(inputs[0]).unwrap();
+    let other = controller.binding(inputs[1]).unwrap();
     let diagnostic = controller.binding(0).unwrap();
     let commands = unsafe { &mut *(&raw mut COMMANDS) };
     let address = PhysicalAddress::new(core::ptr::from_ref(commands).addr() as u64);
@@ -259,7 +261,7 @@ pub fn check(boot: Boot<'_>) {
         controller.observe(previous.unwrap()),
         Err(iommu::Error::Stale)
     );
-    assert_eq!(controller.binding(pci::RID), None);
+    assert_eq!(controller.binding(inputs[0]), None);
     assert_eq!(controller.pending_command(), Some(unbind.command()));
     assert!(controller.pending_change(other).is_none());
     assert_eq!(
@@ -294,6 +296,6 @@ pub fn check(boot: Boot<'_>) {
         Err(iommu::Error::Mode)
     );
     boot_diagnostic::write(
-        "\nPASS riscv-iommu sv39=1 directory=1 replacement-rejected=1 off=1 fences=130 walk=1 fault=1 dma=1 downgrade=1 bindings=2 unbound=1 stale=1 recovered=1 queue-return=2\n",
+        "\nPASS pci-iommu-route functions=2 native-inputs=2 dma=1\nPASS riscv-iommu sv39=1 directory=1 replacement-rejected=1 off=1 fences=130 walk=1 fault=1 dma=1 downgrade=1 bindings=2 unbound=1 stale=1 recovered=1 queue-return=2\n",
     );
 }

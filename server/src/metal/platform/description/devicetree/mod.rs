@@ -3,7 +3,10 @@
 use core::{fmt, ops::Range};
 
 pub mod memory;
+mod pci;
 mod registers;
+
+pub use pci::PciIommuRoute;
 
 pub(crate) const ALIGNMENT: usize = 8;
 pub(crate) const HEADER_SIZE: usize = 40;
