@@ -1272,11 +1272,11 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_eq!(ticket.observe(), Ok(MaintenanceRequestState::Offered));
             assert_eq!(
                 right.begin_maintenance(next, ticket, initial, Fast),
-                Err(flat::Error::Cell(CellError::Access))
+                Err(flat::Error::Conflict)
             );
             assert_eq!(
                 right.accept_maintenance(next, ticket, reserve, Fast),
-                Err(flat::Error::Cell(CellError::Scope))
+                Err(flat::Error::Scope)
             );
             right
                 .accept_maintenance(next, ticket, successor, Fast)
@@ -1290,7 +1290,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             );
             assert_eq!(
                 right.begin_maintenance(next, ticket, initial, Fast),
-                Err(flat::Error::Cell(CellError::Access))
+                Err(flat::Error::Conflict)
             );
             revoke_initial.revoke().unwrap();
             right
@@ -1299,7 +1299,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_eq!(ticket.takeover_recorded(), Ok(true));
             assert_eq!(
                 right.takeover_maintenance(next, round, ticket, successor, Fast),
-                Err(flat::Error::Cell(CellError::Scope))
+                Err(flat::Error::Scope)
             );
             assert_eq!(
                 construction.prepare(published, range, Rights::READ, third, Fast),
@@ -1392,12 +1392,12 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             );
             assert_eq!(
                 right.prepare_zero(zero(round, None, half), other_work, Fast),
-                Err(flat::Error::Cell(CellError::Access))
+                Err(flat::Error::Conflict)
             );
-            assert_eq!(unsafe { work.clear(canceled) }, Err(CellError::Access));
+            assert_eq!(unsafe { work.clear(canceled) }, Err(flat::Error::Conflict));
             assert_eq!(
                 right.finish_zero(next, round, canceled, work, Fast),
-                Err(flat::Error::Cell(CellError::Access))
+                Err(flat::Error::Conflict)
             );
             right
                 .cancel_zero(next, round, canceled, work, Fast)
@@ -1428,7 +1428,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             );
             assert_eq!(
                 right.prepare_zero(zero(round, Some(canceled), half), work, Fast),
-                Err(flat::Error::Cell(CellError::Occupied))
+                Err(flat::Error::Conflict)
             );
             work.acknowledge(canceled).unwrap();
             assert_eq!(
@@ -1441,18 +1441,18 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_ne!(cleared, canceled);
             assert_eq!(
                 right.accept_zero(next, round, canceled, successor, work, Fast),
-                Err(flat::Error::Cell(CellError::Scope))
+                Err(flat::Error::Scope)
             );
             right
                 .accept_zero(next, round, cleared, successor, work, Fast)
                 .unwrap();
             assert_eq!(
                 right.cancel_zero(next, round, cleared, work, Fast),
-                Err(flat::Error::Cell(CellError::Access))
+                Err(flat::Error::Conflict)
             );
             assert_eq!(
                 right.finish_zero(next, round, cleared, work, Fast),
-                Err(flat::Error::Cell(CellError::Access))
+                Err(flat::Error::Conflict)
             );
             assert_eq!(
                 unsafe { right.advance_maintenance(next, round, Fast) },
@@ -1514,7 +1514,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             assert_eq!(cursor.advance(Fast), Err(CellError::Scope));
             assert_eq!(
                 right.open_maintained(next, round, None, ticket, successor, Fast),
-                Err(flat::Error::Cell(CellError::Scope))
+                Err(flat::Error::Scope)
             );
             let mut final_cursor = right.maintenance_accesses(next, final_round, Fast).unwrap();
             assert_eq!(final_cursor.advance(Fast), Ok(AccessDiscovery::More));
@@ -1767,20 +1767,26 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         if let Some((delete, _)) = closed_flat {
             unsafe { delete.receiver().retire(published, retired, Fast) }
         } else if transfer {
-            unsafe { returning.retire(published, retired, Fast) }
+            unsafe { returning.retire(published, retired, Fast) }.map_err(flat::Error::from)
         } else {
-            unsafe { construction.retire(published, retired, Fast) }
+            unsafe { construction.retire(published, retired, Fast) }.map_err(flat::Error::from)
         }
     };
     if !maintain {
-        assert_eq!(retire(&mut retired), Err(CellError::Access));
+        assert_eq!(
+            retire(&mut retired),
+            Err(flat::Error::Cell(CellError::Access))
+        );
         assert!(retired.is_none());
         // A bounded pass cancels through the original live preparation
         // receivers even after their source holding was revoked and released.
         assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
         assert_eq!(first.observe(), Ok(None));
         assert_eq!(second.observe(), Ok(Some(b)));
-        assert_eq!(retire(&mut retired), Err(CellError::Access));
+        assert_eq!(
+            retire(&mut retired),
+            Err(flat::Error::Cell(CellError::Access))
+        );
         assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
         assert_eq!(second.observe(), Ok(None));
     } else {
@@ -3293,7 +3299,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         revoke_source_control.revoke().unwrap();
         assert_eq!(
             source_flat.finish_copy(&target_flat, ids, copy, Fast),
-            Err(flat::Error::Cell(CellError::Access))
+            Err(flat::Error::Conflict)
         );
         let MaintenanceReceiver::Copy(resident) = target_flat
             .maintenance_receiver(to, write_round, ids[1], Fast)
@@ -3306,21 +3312,21 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         let recovery = MaintenanceReceiver::Copy(resident);
         assert_eq!(
             recovery.recover(ids[1], Fast),
-            Err(CellError::Acquire(TurnAcquireError::Busy))
+            Err(flat::Error::Acquire(TurnAcquireError::Busy))
         );
         if DEEP {
             flat::while_copy_executing(resident, ids, || {
                 assert_eq!(
                     recovery.recover(ids[1], Fast),
-                    Err(CellError::Acquire(TurnAcquireError::Busy))
+                    Err(flat::Error::Acquire(TurnAcquireError::Busy))
                 );
                 assert_eq!(
                     unsafe { resident.copy(ids) },
-                    Err(CellError::Acquire(TurnAcquireError::Busy))
+                    Err(flat::Error::Acquire(TurnAcquireError::Busy))
                 );
                 assert_eq!(
                     source_flat.finish_copy(&target_flat, ids, resident, Fast),
-                    Err(flat::Error::Cell(CellError::Access))
+                    Err(flat::Error::Conflict)
                 );
                 assert_eq!(
                     target_flat.open_maintained(
@@ -3331,7 +3337,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
                         target_control,
                         Fast
                     ),
-                    Err(flat::Error::Cell(CellError::Access))
+                    Err(flat::Error::Conflict)
                 );
             });
             assert_eq!(
@@ -3348,7 +3354,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         source_flat
             .finish_copy(&target_flat, ids, copy, Fast)
             .unwrap();
-        assert_eq!(copy.acknowledge([ids[1], ids[0]]), Err(CellError::Scope));
+        assert_eq!(copy.acknowledge([ids[1], ids[0]]), Err(flat::Error::Scope));
         copy.acknowledge(ids).unwrap();
         source_flat
             .takeover_maintenance(from, read_round, source_ticket, source_reserve, Fast)
@@ -3380,7 +3386,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             Err(flat::Error::Cell(CellError::Pend(PendError::Revoked)))
         );
         assert_eq!(copy.observe(), Ok(Some(next)));
-        assert_eq!(unsafe { copy.copy(next) }, Err(CellError::Access));
+        assert_eq!(unsafe { copy.copy(next) }, Err(flat::Error::Conflict));
         source_flat
             .cancel_copy(&target_flat, next, copy, Fast)
             .unwrap();
@@ -3389,7 +3395,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         assert_eq!(copy.original_pair(next[1]), Ok(next));
         assert_eq!(
             source_flat.finish_copy(&target_flat, next, copy, Fast),
-            Err(flat::Error::Cell(CellError::Access))
+            Err(flat::Error::Conflict)
         );
         history = Some(next);
         read.after = Some(next[0]);
@@ -3456,7 +3462,7 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         copy.acknowledge(ids).unwrap();
         assert_eq!(
             MaintenanceReceiver::Copy(copy).recover(ids[1], Fast),
-            Err(CellError::Scope)
+            Err(flat::Error::Gone)
         );
     }
     assert_eq!(allowance.balance(), Ok(balance));

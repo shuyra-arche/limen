@@ -1,7 +1,7 @@
 //! Acting maintenance authority and projection of an original consent.
 
 use crate::basis::{
-    cell::{self, ControlRef},
+    cell::ControlRef,
     pend::{
         HoldingAccess, HoldingLocator,
         first_issue::{IssueId, Reference},
@@ -92,7 +92,7 @@ impl MaintenanceControl {
         }
     }
 
-    pub fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), cell::Error> {
+    pub fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         match self.0 {
             Authority::Ordinary(holding) => holding.plan(plan)?,
             Authority::Recovery(holding, _) => holding.plan(plan)?,
@@ -116,10 +116,10 @@ pub(in crate::basis::flat) fn recovery(
 
 pub(crate) fn maintenance_successor(
     ticket: MaintenanceRequestId,
-) -> Result<HoldingLocator<FlatPermit>, cell::Error> {
+) -> Result<HoldingLocator<FlatPermit>, Error> {
     match ticket.control_successor()? {
         ControlObservation::Ordinary(reference) => Ok(reference),
-        ControlObservation::Recovery(..) => Err(cell::Error::Scope),
+        ControlObservation::Recovery(..) => Err(Error::Scope),
     }
 }
 
@@ -156,13 +156,10 @@ impl Flat {
         control: MaintenanceControl,
     ) -> Result<(), Error> {
         if let Some(ordinary) = control.ordinary_holding() {
-            return self.check_right(
-                held,
-                expected,
-                ordinary.reference(),
-                FlatRight::Maintain,
-                true,
-            );
+            let state = self.locked(held)?;
+            state.check_ordinary()?;
+            state.check_open()?;
+            return self.check_right(held, expected, ordinary.reference(), FlatRight::Maintain);
         }
         let (holding, issue) = control
             .recovery_holding()

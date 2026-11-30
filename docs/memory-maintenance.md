@@ -8,11 +8,14 @@ its effects settle. Metal Allocator owns physical allocation, conversion and ref
 
 ## Flat modules
 
-- `flat/mod.rs` owns logical identities, the resident Flat, and its sparse
-  Holding index.
-- `flat/holding.rs` owns original Holding lookup, joint protection, and ordinary
-  Hold, Transfer, Select and Release. `flat/holding_request.rs` stores their
-  original requests and receipts.
+- `flat/mod.rs` owns logical identities and the resident Flat. Its original
+  Turn protects the sparse `holding/index.rs` and the DELETE cursor.
+- `flat/holding/` owns ordinary Hold, Transfer, Select and Release. `index.rs`
+  owns prepaid nodes, scoped identities, ordered intervals and replacement
+  capacity. `reference.rs` finds the original Holding and plans its joint
+  Flat and Cell Turn. `request.rs` owns ordinary Holding requests and results.
+- `flat/authority.rs` resolves real Pend grants against the original Flat and
+  logical range. The operation checks the current disposition and admission.
 - `flat/maintenance/` owns maintenance admission and exit. `control.rs` and
   `request.rs` retain control, consent and request history. `receiver.rs`
   implements the shared operation lifetime, exact receipt and recovery.
@@ -20,8 +23,8 @@ its effects settle. Metal Allocator owns physical allocation, conversion and ref
   `resident.rs` handles maintenance rounds for Recoverable residents.
 - `flat/content/` owns Recoverable construction and roles, content decisions
   and evidence, and Candidate construction and disposition.
-- `flat/conversion.rs` commits Split and Merge. `flat/retirement.rs` advances
-  the accepted DELETE and its original return position.
+- `flat/conversion.rs` commits Split and Merge. `flat/retirement/` owns the
+  accepted DELETE record, advancement and independently continued Cell return.
 
 ## Admission and exit
 
@@ -73,10 +76,35 @@ can also run a Ready effect using its original mapping and bounds.
 An Executing effect retains custody until completion. The receiver's terminal
 receipt remains readable after the Holdings and Cells retire, until acknowledged.
 
+DELETE discovery also yields the original maintenance request ID from the
+protected Holding. The eventual exit rechecks the exact request, maintenance
+round, content decision and cursor. Once the Cell has been transferred to
+its return position, physical refund can advance independently.
+
 Cell uses the stable address of the original nonzero receiver only for equality
 with the original Cell, round and non-reused access identity. Recovery takes
 the original typed receiver reference from the checked Holding. The address
 token confers no access or recovery authority.
+
+## Holding replacement and content history
+
+An insertion preflight supplies the future HeldAt and current tree position
+under the owning Turn. Candidate preparation checks that identity before
+publishing the Cell and Holding. Split and Merge verify exact, ordered inputs
+and output coverage. Each slot's generation advances at most once per
+instance issuance. A successful output-generation preflight proves the
+original input slots can be reused. Replacement checks the net capacity and
+recomputes insertion positions after removing inputs. Split and Merge can
+replay the exact retained receipt after a failure anywhere in the attempt,
+including original Cell and Allocator discovery.
+
+ContentHistory can scan up to sixteen prepaid ContentIndex slots per call
+under the original Flat and role Turns. The cursor identifies the Flat
+generation and next slot. A read yields the actual retained decision, which
+can be acknowledged only with matching terminal state and live history
+authority. Restart a scan after concurrent publication or reuse to observe
+new generations. Flat retirement uses the original retained count. If all
+history authority disappears while a record remains, DELETE stays Shutting.
 
 ## Bounded storage and Turns
 
@@ -86,6 +114,14 @@ positions. Each byte grant comes from the originating Cell construction's
 direct authorization. Effect recovery uses at most five locks and needs the
 original Flat and Cell positions and receiver. No per-access allocation is
 required.
+
+Holding lookup and updates use the prepaid sparse tree. Split checks one
+input and up to 32 outputs, and Merge checks up to 32 inputs and one output.
+Each output recomputes its insertion using the modified tree under the same
+Flat Turn. The split and merge workspaces cover up to 48 and 234 distinct
+nodes respectively, including disjoint depth-four authorization paths.
+DELETE maintenance discovery uses three nodes. Its Resident exit uses up to
+six, and the independent Cell return uses three.
 
 The RV64 layout comparison uses the compiler's type-size output. Sizes are
 bytes under the repository's pinned target configuration.
@@ -99,6 +135,12 @@ bytes under the repository's pinned target configuration.
 | CellSlot | 592 | 432 |
 | AccessStore | 176 | 168 |
 | AccessRecord | 96 | 96 |
+
+Index encapsulation changes the RV64 FlatSlot from 224 to 232 bytes. The
+resident DELETE record and return storage together remain 960 bytes. Its
+maintenance observation grows from 128 to 144 bytes to include the original
+request ID. ContentIndex remains 72 bytes. History cursor and result values
+are 24 and 208 bytes and live in caller storage.
 
 ## Owned translation tables
 

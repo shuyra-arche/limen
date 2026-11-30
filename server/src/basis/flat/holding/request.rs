@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-use super::{Error, FlatId, FlatPermit, HeldAt};
+use super::super::{Error, FlatId, FlatPermit, HeldAt};
 
 /// The original operation and authority identities, without operable grants.
 /// A preparation only reserves the receiver. The operation still has to

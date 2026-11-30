@@ -20,12 +20,12 @@ for contract in receiver role mapping material grant mapping-move material-move 
     return-authority return-clone return-construction pend-pool-lifetime pend-pool-permit \
     pend-pool-thread cage-close-owner cage-close-receipt current-construction room-construction \
     dispatcher-construction local-qualification table-material-publication table-native-descriptor \
-    table-format-alias cell-root-alias; do
+    table-format-alias cell-root-alias flat-holding-plan history-cursor-construction; do
     expected=E0616
     case "$contract" in
         *-move) expected=E0382 ;;
         grant|table-material-publication) expected=E0624 ;;
-        local-qualification|table-native-descriptor) expected=E0603 ;;
+        local-qualification|table-native-descriptor|flat-holding-plan) expected=E0603 ;;
         table-format-alias|cell-root-alias) expected=E0432 ;;
         return-authority|cage-close-*) expected=E0599 ;;
         return-clone|pend-pool-thread) expected=E0277 ;;

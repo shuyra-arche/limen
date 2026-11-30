@@ -3,9 +3,9 @@
 use limen_treaty::model::{ByteRange, PageCount, PageOffset};
 
 use super::super::{
-    Error, Flat, FlatDelete, FlatRetirement, HeldAt, HoldingId, MaintenanceControl,
-    MaintenanceRequest, MaintenanceRequestId, MaintenanceResult, Phase, TurnAccess, TurnMode,
-    TurnWorkspace, maintenance::request::Control, reserve_error,
+    Error, Flat, FlatDelete, FlatRetirement, HeldAt, MaintenanceControl, MaintenanceRequest,
+    MaintenanceRequestId, MaintenanceResult, Phase, TurnAccess, TurnMode, TurnWorkspace,
+    maintenance::request::Control,
 };
 use super::{
     ContentBoundary, ContentCancellation, ContentDecisionId, ContentDisposition, ContentEvidence,
@@ -20,7 +20,7 @@ use crate::{
         },
         pend::initial::Handle,
     },
-    metal::{identity::treaty::Generation, memory::allocator::treaty::MappedStorage},
+    metal::memory::allocator::treaty::MappedStorage,
 };
 
 impl Flat {
@@ -119,13 +119,7 @@ impl Flat {
                 let state = self.locked(held)?;
                 state.recovery_return()?;
                 let placement = state.prepare_interval(range)?;
-                let key = state.entries.next_key().map_err(reserve_error)?;
-                let serial = Generation::next(state.last_holding).ok_or(Error::Exhausted)?;
-                let at = HeldAt {
-                    flat: self.id,
-                    start: page,
-                    holding: HoldingId(key, serial),
-                };
+                let at = placement.at();
                 let candidate = construction.preflight_initial_cell(
                     held,
                     slot,
@@ -142,11 +136,11 @@ impl Flat {
                     current.reference().physical(),
                 );
                 let state = self.locked(held).expect("preflighted original Flat");
-                let published = state.publish(placement, range, cell);
+                let published = state.publish(placement, cell);
                 assert_eq!(published, at);
                 state
-                    .entries
-                    .get_mut(key)
+                    .holdings
+                    .original_mut(at)
                     .expect("new Candidate Holding")
                     .content = Some(ContentHolding::candidate(at));
                 self.bind_request(held, at, ticket);

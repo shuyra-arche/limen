@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{self, AccessId, CellConstruction, CellRef, MaintenanceId, Rights},
+        cell::{AccessId, CellConstruction, CellRef, MaintenanceId, Rights},
         pend::HOLDING_TURNS,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
@@ -25,19 +25,19 @@ impl MaintenanceZero {
         self.0.plan(plan);
     }
 
-    pub fn observe(&self) -> Result<Option<AccessId>, cell::Error> {
+    pub fn observe(&self) -> Result<Option<AccessId>, Error> {
         Ok(self.0.observe()?.map(|[access]| access))
     }
 
-    pub fn receipt(&self, access: AccessId) -> Result<Option<MaintenanceOutcome>, cell::Error> {
+    pub fn receipt(&self, access: AccessId) -> Result<Option<MaintenanceOutcome>, Error> {
         self.0.receipt([access])
     }
 
-    pub fn acknowledge(&self, access: AccessId) -> Result<(), cell::Error> {
+    pub fn acknowledge(&self, access: AccessId) -> Result<(), Error> {
         self.0.acknowledge([access])
     }
 
-    fn slice(&self, access: AccessId) -> Result<ObservedSlice, cell::Error> {
+    fn slice(&self, access: AccessId) -> Result<ObservedSlice, Error> {
         Ok(self.0.slices([access])?[0])
     }
 
@@ -47,7 +47,7 @@ impl MaintenanceZero {
         round: MaintenanceId,
         access: AccessId,
         cancel: bool,
-    ) -> Result<bool, cell::Error> {
+    ) -> Result<bool, Error> {
         self.0.replay([access], cancel, |[side]| {
             side.held == at && side.round == round
         })
@@ -58,7 +58,7 @@ impl MaintenanceZero {
     /// # Safety
     /// Preserve the original coherent-RAM qualification and exclude
     /// conflicting access until completion is published.
-    pub unsafe fn clear(&'static self, access: AccessId) -> Result<(), cell::Error> {
+    pub unsafe fn clear(&'static self, access: AccessId) -> Result<(), Error> {
         if let Some([bytes]) = self.0.claim([access])? {
             unsafe { bytes.clear() };
             self.0.complete();
@@ -214,7 +214,7 @@ impl Flat {
         let attempt = (|| {
             let original = receiver.slice(access)?;
             if original.held != expected || original.round != id {
-                return Err(cell::Error::Scope.into());
+                return Err(Error::Scope);
             }
             self.with_holding_plan::<3, _>(
                 expected,

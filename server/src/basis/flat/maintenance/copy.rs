@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{self, AccessId, CellRef, Rights},
+        cell::{AccessId, CellRef, Rights},
         pend::HOLDING_TURNS,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
@@ -31,26 +31,23 @@ impl MaintenanceCopy {
         self.0.plan(plan);
     }
 
-    pub fn observe(&self) -> Result<Option<[AccessId; 2]>, cell::Error> {
+    pub fn observe(&self) -> Result<Option<[AccessId; 2]>, Error> {
         self.0.observe()
     }
 
-    pub fn original_pair(&self, side: AccessId) -> Result<[AccessId; 2], cell::Error> {
+    pub fn original_pair(&self, side: AccessId) -> Result<[AccessId; 2], Error> {
         self.0.original_operation(side)
     }
 
-    pub fn receipt(
-        &self,
-        accesses: [AccessId; 2],
-    ) -> Result<Option<MaintenanceOutcome>, cell::Error> {
+    pub fn receipt(&self, accesses: [AccessId; 2]) -> Result<Option<MaintenanceOutcome>, Error> {
         self.0.receipt(accesses)
     }
 
-    pub fn acknowledge(&self, accesses: [AccessId; 2]) -> Result<(), cell::Error> {
+    pub fn acknowledge(&self, accesses: [AccessId; 2]) -> Result<(), Error> {
         self.0.acknowledge(accesses)
     }
 
-    fn slices(&self, accesses: [AccessId; 2]) -> Result<[ObservedSlice; 2], cell::Error> {
+    fn slices(&self, accesses: [AccessId; 2]) -> Result<[ObservedSlice; 2], Error> {
         self.0.slices(accesses)
     }
 
@@ -59,7 +56,7 @@ impl MaintenanceCopy {
         flats: [FlatId; 2],
         accesses: [AccessId; 2],
         cancel: bool,
-    ) -> Result<bool, cell::Error> {
+    ) -> Result<bool, Error> {
         self.0.replay(accesses, cancel, |sides| {
             flats == sides.map(|side| side.held.flat)
         })
@@ -70,7 +67,7 @@ impl MaintenanceCopy {
     /// # Safety
     /// Preserve the admitted coherent-RAM mappings and exclude all
     /// conflicting access to either non-aliasing extent.
-    pub unsafe fn copy(&'static self, accesses: [AccessId; 2]) -> Result<(), cell::Error> {
+    pub unsafe fn copy(&'static self, accesses: [AccessId; 2]) -> Result<(), Error> {
         if let Some([source, destination]) = self.0.claim(accesses)? {
             unsafe { source.copy_to(destination) };
             self.0.complete();
@@ -99,20 +96,19 @@ impl Flat {
         apply: impl FnOnce(&mut TurnAccess<'_>, [CellRef; 2]) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let [read, write] = slices;
-        let source = self.reference(read.held)?;
-        let target = destination.reference(write.held)?;
-        if source.id() == target.id() || source.physical().overlaps(target.physical()) {
+        let source = self.prepare_holding(read.held)?;
+        let target = destination.prepare_holding(write.held)?;
+        let first = source.reference();
+        let second = target.reference();
+        if first.id() == second.id() || first.physical().overlaps(second.physical()) {
             return Err(Error::Scope);
         }
         // Two Flats, two Cells, two physical grant positions, one receiver,
         // and both independent full logical holding paths.
         let mut workspace = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.slot.state).expect("source Flat");
-        plan.insert(&destination.slot.state)
-            .expect("destination Flat");
-        source.slot().plan(&mut plan);
-        target.slot().plan(&mut plan);
+        source.plan(&mut plan);
+        target.plan(&mut plan);
         receiver.plan(&mut plan);
         if let Some([read_control, write_control]) = controls {
             read.authority.plan_disposition(&mut plan);
@@ -121,20 +117,12 @@ impl Flat {
             write_control.plan(&mut plan)?;
         }
         plan.acquire(mode, |held| {
-            for (side, (flat, slice, original)) in
-                [(self, read, source), (destination, write, target)]
-                    .into_iter()
-                    .enumerate()
-            {
-                let state = flat.locked(held)?;
-                if state.original(slice.held)?.cell.id() != original.id() {
-                    return Err(Error::Scope);
-                }
-                if let Some(controls) = controls {
-                    flat.check_maintenance_access_locked(held, slice.held, controls[side])?;
-                }
+            let cells = [source.cell(held)?, target.cell(held)?];
+            if let Some([read_control, write_control]) = controls {
+                self.check_maintenance_access_locked(held, read.held, read_control)?;
+                destination.check_maintenance_access_locked(held, write.held, write_control)?;
             }
-            apply(held, [source, target])
+            apply(held, cells)
         })?
     }
 
@@ -167,7 +155,7 @@ impl Flat {
                 let write_cancellation =
                     destination.plan_content_access_locked(held, write_boundary)?;
                 if read.range.length() != write.range.length() {
-                    return Err(cell::Error::Scope.into());
+                    return Err(Error::Scope);
                 }
                 let accesses = receiver.0.prepare(
                     held,

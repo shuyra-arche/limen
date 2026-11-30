@@ -77,7 +77,7 @@ pub fn prepare_flat_maintenance(
     request.plan(&mut plan);
     plan.acquire(mode, |held| {
         let current = source.holding(held)?;
-        Ok(original.offer_maintenance_held(held, maintenance, current, successor, request)?)
+        Ok(flat.offer_maintenance_held(original, held, maintenance, current, successor, request)?)
     })?
 }
 
@@ -88,7 +88,7 @@ pub fn begin_flat_maintenance(
     ticket: MaintenanceRequestId,
     mode: TurnMode,
 ) -> Result<MaintenanceId, Error> {
-    let successor = flat::maintenance_successor(ticket).map_err(flat::Error::Cell)?;
+    let successor = flat::maintenance_successor(ticket)?;
     let source = HoldingSource::from(source).discover()?;
     let original = flat.prepare_holding(expected)?;
     let mut work = TurnWorkspace::<{ PAIR_MAINTENANCE_TURNS + 2 }>::new();
@@ -99,7 +99,7 @@ pub fn begin_flat_maintenance(
     ticket.plan(&mut plan);
     plan.acquire(mode, |held| {
         let current = source.holding(held)?;
-        Ok(original.begin_maintenance_held(held, ticket, current, successor)?)
+        Ok(flat.begin_maintenance_held(original, held, ticket, current, successor)?)
     })?
 }
 

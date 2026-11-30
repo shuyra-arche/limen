@@ -1,5 +1,6 @@
 //! Content decisions from a real Recoverable Flat's source authority.
 
+use core::num::NonZeroUsize;
 use limen_treaty::model::{PageOffset, PageRange};
 
 use crate::basis::pend::first_issue::{IssueId, ReceiveId};
@@ -7,8 +8,8 @@ use crate::basis::pend::first_issue::{IssueId, ReceiveId};
 use super::super::{Error, Flat, TurnAccess, TurnLock, TurnMode, TurnWorkspace};
 use super::{
     ContentAction, ContentDecision, ContentDecisionId, ContentEvidenceConsent,
-    ContentEvidenceIssuer, ContentEvidenceOffer, ContentEvidencePermit, ContentSpec,
-    RecoveryHolding, RecoveryRole,
+    ContentEvidenceIssuer, ContentEvidenceOffer, ContentEvidencePermit, ContentHistoryCursor,
+    ContentHistoryDiscovery, ContentSpec, RecoveryHolding, RecoveryRole,
 };
 
 /// The original confirmation and evidence-delivery result. Its retention is
@@ -202,6 +203,36 @@ impl Flat {
             )?;
             let state = self.locked(held)?;
             Ok(state.content_index()?.inspect(decision, state.phase)?)
+        })?
+    }
+
+    /// Discover original decision records without a confirmation receipt or
+    /// a decision ID. Each call examines up to sixteen prepaid slots. Restart
+    /// after concurrent publication or acknowledgment to see new generations.
+    /// The ordinary acknowledgment path still matches an exact terminal result.
+    pub fn discover_content_history(
+        &self,
+        authority: &RecoveryHolding,
+        cursor: Option<ContentHistoryCursor>,
+        budget: NonZeroUsize,
+        mode: TurnMode,
+    ) -> Result<ContentHistoryDiscovery, Error> {
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.slot.state)
+            .expect("original recoverable Flat");
+        authority.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            self.check_recovery_role_locked(
+                held,
+                authority,
+                RecoveryRole::ContentHistory,
+                self.content_extent(),
+            )?;
+            let state = self.locked(held)?;
+            Ok(state
+                .content_index()?
+                .discover(cursor, budget, state.phase)?)
         })?
     }
 

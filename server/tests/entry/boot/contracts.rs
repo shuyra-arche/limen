@@ -159,3 +159,13 @@ pub use limen_server::metal::memory::mmu::treaty::InternalFormat;
 
 #[cfg(contract = "cell-root-alias")]
 pub use limen_server::basis::cell::table::LocalRoot;
+
+#[cfg(contract = "flat-holding-plan")]
+pub fn expose_holding_plan(_: limen_server::basis::flat::holding::reference::HoldingPlan) {}
+
+#[cfg(contract = "history-cursor-construction")]
+pub fn forge_history_cursor(
+    original: limen_server::basis::flat::ContentHistoryCursor,
+) -> limen_server::basis::flat::ContentHistoryCursor {
+    limen_server::basis::flat::ContentHistoryCursor { next: 0, ..original }
+}

@@ -1290,7 +1290,7 @@ unsafe fn check_cell_closure(
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(
         unsafe { cell_return.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Access)
+        Err(flat::Error::Cell(cell::Error::Access))
     );
     assert_eq!(
         allowance.balance().unwrap().occupied().get(),
@@ -1302,7 +1302,7 @@ unsafe fn check_cell_closure(
     );
     assert_eq!(
         unsafe { cell_return.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Access)
+        Err(flat::Error::Cell(cell::Error::Access))
     );
     assert_eq!(
         unsafe { owner.advance_mapping(mapping, Fast) },
@@ -1485,9 +1485,7 @@ unsafe fn check_maintenance(
             &DATA_MAINTENANCE,
             Fast,
         ),
-        Err(MaintenanceError::Flat(flat::Error::Cell(
-            cell::Error::Scope
-        ))),
+        Err(MaintenanceError::Flat(flat::Error::Scope)),
     );
     let ticket = prepare_flat_maintenance(
         source,
@@ -1501,9 +1499,7 @@ unsafe fn check_maintenance(
     .unwrap();
     assert_eq!(
         begin_flat_maintenance(source, flat, held, ticket, Fast),
-        Err(MaintenanceError::Flat(flat::Error::Cell(
-            cell::Error::Access
-        )))
+        Err(MaintenanceError::Flat(flat::Error::Conflict))
     );
     flat.accept_maintenance(held, ticket, successor, Fast)
         .unwrap();
@@ -1528,7 +1524,7 @@ unsafe fn check_maintenance(
         .unwrap();
     assert_eq!(
         flat.takeover_maintenance(held, round, ticket, successor, Fast),
-        Err(flat::Error::Cell(cell::Error::Scope))
+        Err(flat::Error::Scope)
     );
     original_revoker.revoke().unwrap();
     source.0.release(handle, Fast).unwrap();
@@ -1808,7 +1804,7 @@ unsafe fn check_copy_and_zero(
     };
     assert_eq!(
         flat.prepare_copy(source, staging_flat, wrong, copy, Fast),
-        Err(flat::Error::Cell(cell::Error::Scope))
+        Err(flat::Error::Scope)
     );
     assert_eq!(copy.observe(), Ok(None));
     assert_eq!(
@@ -1823,7 +1819,7 @@ unsafe fn check_copy_and_zero(
     let canceled = flat
         .prepare_copy(source, staging_flat, destination, copy, Fast)
         .unwrap();
-    assert_eq!(unsafe { copy.copy(canceled) }, Err(cell::Error::Access));
+    assert_eq!(unsafe { copy.copy(canceled) }, Err(flat::Error::Conflict));
     let MaintenanceReceiver::Copy(recovered) = flat
         .maintenance_receiver(held, round, canceled[0], Fast)
         .unwrap()
@@ -1859,7 +1855,7 @@ unsafe fn check_copy_and_zero(
     assert_ne!(saved[0], canceled[0]);
     assert_ne!(saved[1], canceled[1]);
     assert_eq!(copy.observe(), Ok(Some(saved)));
-    assert_eq!(copy.acknowledge(canceled), Err(cell::Error::Scope));
+    assert_eq!(copy.acknowledge(canceled), Err(flat::Error::Scope));
     assert_eq!(
         flat.accept_copy(
             staging_flat,
@@ -1868,7 +1864,7 @@ unsafe fn check_copy_and_zero(
             copy,
             Fast
         ),
-        Err(flat::Error::Cell(cell::Error::Scope))
+        Err(flat::Error::Scope)
     );
     flat.accept_copy(
         staging_flat,
@@ -1880,15 +1876,15 @@ unsafe fn check_copy_and_zero(
     .unwrap();
     assert_eq!(
         flat.finish_copy(staging_flat, saved, copy, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
+        Err(flat::Error::Conflict)
     );
     assert_eq!(
         flat.cancel_copy(staging_flat, saved, copy, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
+        Err(flat::Error::Conflict)
     );
     assert_eq!(
         flat.open_maintained(held, round, source.after, ticket, control, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
+        Err(flat::Error::Conflict)
     );
     assert_eq!(
         staging_flat.open_maintained(
@@ -1899,7 +1895,7 @@ unsafe fn check_copy_and_zero(
             stage_control,
             Fast,
         ),
-        Err(flat::Error::Cell(cell::Error::Access))
+        Err(flat::Error::Conflict)
     );
     let MaintenanceReceiver::Copy(recovered) = staging_flat
         .maintenance_receiver(staging_held, stage_round, saved[1], Fast)

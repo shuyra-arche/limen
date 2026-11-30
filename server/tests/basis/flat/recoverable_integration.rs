@@ -1,4 +1,4 @@
-use core::num::NonZeroU64;
+use core::num::{NonZeroU64, NonZeroUsize};
 
 use limen_treaty::model::{
     Alignment, ByteLength, ByteOffset, ByteRange, PageCount, PageOffset, PageRange, PageSize,
@@ -17,9 +17,9 @@ use crate::{
         },
         flat::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
-            ContentEvidence, ContentEvidenceIssue, ContentEvidenceReceiver, ContentSpec,
-            ContentState, ContentStorage, Flat, FlatDelete, FlatRight, RECOVERY_ROLE_COUNT,
-            RecoveryHolding, RecoveryIssue, RecoveryReceiver,
+            ContentEvidence, ContentEvidenceIssue, ContentEvidenceReceiver,
+            ContentHistoryDiscovery, ContentSpec, ContentState, ContentStorage, Flat, FlatDelete,
+            FlatRight, RECOVERY_ROLE_COUNT, RecoveryHolding, RecoveryIssue, RecoveryReceiver,
         },
         flat::{MaintenanceRequest, MaintenanceRequestState, MaintenanceResult},
         pend::{
@@ -140,6 +140,15 @@ fn one_page(
 
 #[test]
 fn candidate_starts_closed_and_original_withdrawal_refunds_its_real_page() {
+    withdraw_candidate_with_history::<false>();
+}
+
+#[test]
+fn losing_all_content_history_authority_keeps_the_original_flat_shutting() {
+    withdraw_candidate_with_history::<true>();
+}
+
+fn withdraw_candidate_with_history<const LOSE_HISTORY: bool>() {
     std::thread::spawn(|| {
         local::supply::<{ RECOVERY_ROLE_COUNT + 4 }>();
         let (allocator, allowance) = source(&mut None, 8 * PAGE);
@@ -285,6 +294,7 @@ fn candidate_starts_closed_and_original_withdrawal_refunds_its_real_page() {
         );
         let lookup = confirmation.observe(abandoned.issue).unwrap().unwrap();
         assert_eq!(lookup, abandoned);
+        confirmation.acknowledge(abandoned).unwrap();
         let issuer = Box::leak(Box::new(ContentEvidenceIssue::new()))
             .claim()
             .unwrap();
@@ -303,9 +313,20 @@ fn candidate_starts_closed_and_original_withdrawal_refunds_its_real_page() {
         foreign_delete
             .acknowledge(foreign_delete.receipt().unwrap().unwrap(), Fast)
             .unwrap();
-        let prepared = flat
-            .inspect_content(&history, lookup.decision, Fast)
-            .unwrap();
+        let ContentHistoryDiscovery::Found {
+            decision: prepared,
+            next,
+        } = flat
+            .discover_content_history(&history, None, NonZeroUsize::MIN, Fast)
+            .unwrap()
+        else {
+            panic!("independent history recipient must find the lost original result")
+        };
+        assert_eq!(prepared.id, lookup.decision);
+        assert_eq!(
+            flat.discover_content_history(foreign_history, Some(next), NonZeroUsize::MIN, Fast),
+            Err(flat::Error::Pend(pend::Error::Receiver))
+        );
         assert_eq!(prepared.state, ContentState::Prepared);
         flat.begin_delete(delete, Fast).unwrap();
         let cancelled = flat
@@ -352,16 +373,43 @@ fn candidate_starts_closed_and_original_withdrawal_refunds_its_real_page() {
             flat.advance_retirement(delete, Fast),
             Err(flat::Error::Conflict)
         );
+        if LOSE_HISTORY {
+            history.release().unwrap();
+            assert_eq!(
+                flat.discover_content_history(&history, None, NonZeroUsize::MIN, Fast),
+                Err(flat::Error::Pend(pend::Error::Exhausted))
+            );
+            assert_eq!(flat.phase(), Ok(flat::Phase::Shutting));
+            assert_eq!(
+                flat.advance_retirement(delete, Fast),
+                Err(flat::Error::Conflict)
+            );
+            assert_eq!(delete.receipt(), Ok(None));
+            evidence.release().unwrap();
+            assert_eq!(allowance.balance(), Ok(initial_budget));
+            return;
+        }
         assert_eq!(
             flat.acknowledge_content(foreign_history, cancelled, Fast),
             Err(flat::Error::Pend(pend::Error::Receiver))
         );
-        flat.acknowledge_content(&history, cancelled, Fast).unwrap();
+        let ContentHistoryDiscovery::Found {
+            decision: discovered,
+            ..
+        } = flat
+            .discover_content_history(&history, None, NonZeroUsize::MIN, Fast)
+            .unwrap()
+        else {
+            panic!("terminal history survives original caller and Holding")
+        };
+        assert_eq!(discovered, cancelled);
+        flat.acknowledge_content(&history, discovered, Fast)
+            .unwrap();
         assert!(
             flat.inspect_content(&history, lookup.decision, Fast)
                 .is_err()
         );
-        confirmation.acknowledge(abandoned).unwrap();
+        assert_eq!(confirmation.observe(abandoned.issue), Ok(None));
         evidence.release().unwrap();
         assert_eq!(allowance.balance(), Ok(initial_budget));
         assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
@@ -646,8 +694,19 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
             Ok(MaintenanceRequestState::Active(maintenance))
         );
         successor.release().unwrap();
-        flat.release_content_for_delete(boundary, ticket, delete, confirmed.decision, &saved, Fast)
-            .unwrap();
+        let original = flat.retirement_maintenance(delete, Fast).unwrap().unwrap();
+        assert_eq!(original.held, held);
+        assert_eq!(original.round, maintenance);
+        assert_eq!(original.request, ticket);
+        flat.release_content_for_delete(
+            boundary,
+            original.request,
+            delete,
+            confirmed.decision,
+            &saved,
+            Fast,
+        )
+        .unwrap();
     } else {
         flat.release_content(
             boundary,

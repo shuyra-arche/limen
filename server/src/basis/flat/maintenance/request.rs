@@ -3,14 +3,14 @@
 use core::{fmt, ptr};
 
 use crate::{
-    basis::cell::{AccessId, CellId, Error, MaintenanceId, MaintenanceMode},
+    basis::cell::{AccessId, CellId, MaintenanceId, MaintenanceMode},
     metal::{
         identity::treaty::Generation,
         sync::treaty::{TurnAccess, TurnLock, TurnPlan},
     },
 };
 
-use super::super::HeldAt;
+use super::super::{Error, HeldAt};
 use super::control::ControlObservation;
 
 /// Prepaid storage for one offer, active request or unacknowledged result.
@@ -161,7 +161,7 @@ impl MaintenanceRequest {
             Phase::Offered(original) | Phase::Ready(original) if original == offer => {
                 request.generation.expect("original maintenance offer")
             }
-            _ => return Err(Error::Occupied),
+            _ => return Err(Error::Conflict),
         };
         Ok(MaintenanceRequestId {
             request: self,
@@ -177,7 +177,7 @@ impl MaintenanceRequest {
     ) -> Result<MaintenanceRequestId, Error> {
         let request = held.access(&self.0).ok_or(Error::Scope)?;
         if !matches!(request.phase, Phase::Empty) {
-            return Err(Error::Occupied);
+            return Err(Error::Conflict);
         }
         let generation = Generation::next(request.generation).ok_or(Error::Exhausted)?;
         Ok(MaintenanceRequestId {
@@ -223,7 +223,7 @@ impl MaintenanceRequestId {
         let request = self.original(held)?;
         let offer = match request.phase {
             Phase::Offered(offer) | Phase::Ready(offer) => offer,
-            _ => return Err(Error::Access),
+            _ => return Err(Error::Conflict),
         };
         if offer.held != at || offer.cell != cell || offer.successor != successor {
             return Err(Error::Scope);
@@ -243,7 +243,7 @@ impl MaintenanceRequestId {
         successor: ControlObservation,
     ) -> Result<Offer, Error> {
         let Phase::Ready(offer) = self.original(held)?.phase else {
-            return Err(Error::Access);
+            return Err(Error::Conflict);
         };
         if offer.held != at
             || offer.cell != cell
@@ -260,7 +260,7 @@ impl MaintenanceRequestId {
             self.check(request)?;
             match request.phase {
                 Phase::Ready(offer) => Ok(offer.successor),
-                _ => Err(Error::Access),
+                _ => Err(Error::Conflict),
             }
         })?
     }
@@ -377,7 +377,7 @@ impl MaintenanceRequestId {
             match request.phase {
                 Phase::Active(active) => Ok(matches!(active.control, Control::TakenOver(_))),
                 Phase::Done(receipt) => Ok(receipt.taken_over),
-                _ => Err(Error::Access),
+                _ => Err(Error::Conflict),
             }
         })?
     }

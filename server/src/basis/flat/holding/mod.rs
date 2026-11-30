@@ -1,6 +1,6 @@
 //! Original Holding lookup, joint protection and ordinary disposition.
 
-use core::{cmp::Ordering, ptr};
+use core::ptr;
 
 use limen_treaty::model::{ByteRange, PageOffset, PageRange};
 
@@ -10,8 +10,13 @@ use super::{
 };
 use crate::basis::{
     cell::{AccessId, AccessPreparation, CellConstruction, CellId, CellRef, CellReturn, Rights},
-    pend::{HOLDING_TURNS, HoldingAccess, HoldingLocator},
+    pend::{HOLDING_TURNS, HoldingAccess},
 };
+
+pub(super) mod index;
+pub(super) mod reference;
+pub(super) mod request;
+use reference::{HoldingPlan, HoldingRef};
 
 fn holding_request(
     ticket: HoldingRequestId,
@@ -29,37 +34,19 @@ fn holding_request(
     }
 }
 
-pub(crate) struct HoldingTurn<'a> {
-    pub(super) flat: &'a Flat,
-    pub(super) expected: HeldAt,
-    cell: CellRef,
-}
-
-impl<'a> HoldingTurn<'a> {
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'a, '_>) {
-        let _ = plan.insert(&self.flat.slot.state);
-        self.cell.slot().plan(plan);
-    }
-
-    pub(super) fn cell(&self, held: &mut TurnAccess<'_>) -> Result<CellRef, Error> {
-        let state = self.flat.locked(held)?;
-        if state.original(self.expected)?.cell.id() != self.cell.id() {
+impl Flat {
+    pub(crate) fn prepare_holding(&self, expected: HeldAt) -> Result<HoldingPlan, Error> {
+        if expected.flat != self.id {
             return Err(Error::Scope);
         }
-        Ok(self.cell)
-    }
-}
-
-impl Flat {
-    pub(crate) fn prepare_holding(&self, expected: HeldAt) -> Result<HoldingTurn<'_>, Error> {
-        Ok(HoldingTurn {
-            flat: self,
-            expected,
-            cell: self.reference(expected)?,
-        })
+        HoldingRef::new(self, expected).discover()
     }
 
-    pub(super) fn range(&self, at: PageOffset, cell: CellRef) -> Result<PageRange, Error> {
+    pub(in crate::basis::flat) fn range(
+        &self,
+        at: PageOffset,
+        cell: CellRef,
+    ) -> Result<PageRange, Error> {
         let length = self.granule.covering(cell.physical().length());
         let range = at.range(length).ok_or(Error::Scope)?;
         if range.end().get() > self.pages.get() {
@@ -68,11 +55,8 @@ impl Flat {
         Ok(range)
     }
 
-    pub(super) fn reference(&self, expected: HeldAt) -> Result<CellRef, Error> {
-        self.slot.state.acquire(|state| {
-            state.check_instance(self.id)?;
-            Ok(state.original(expected)?.cell.reference())
-        })?
+    pub(in crate::basis::flat) fn reference(&self, expected: HeldAt) -> Result<CellRef, Error> {
+        Ok(self.prepare_holding(expected)?.reference())
     }
 
     pub fn inspect(&self, at: PageOffset) -> Result<Option<HoldingInfo>, Error> {
@@ -81,33 +65,7 @@ impl Flat {
         }
         self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
-            let Some(slot) = state.tree.find(|slot| {
-                let range = state
-                    .entries
-                    .published_at(slot.index())
-                    .expect("indexed Holding")
-                    .1
-                    .range;
-                if at < range.start() {
-                    Ordering::Less
-                } else if at >= range.end() {
-                    Ordering::Greater
-                } else {
-                    Ordering::Equal
-                }
-            }) else {
-                return Ok(None);
-            };
-            let (key, holding) = state
-                .entries
-                .published_at(slot.index())
-                .expect("indexed Holding");
-            Ok(Some(HoldingInfo {
-                held: state.held_at(key, holding),
-                range: holding.range,
-                cell: holding.cell.id(),
-                physical: holding.cell.physical(),
-            }))
+            Ok(state.holdings.containing(at))
         })?
     }
 
@@ -148,7 +106,7 @@ impl Flat {
                 let position = self.locked(held)?.prepare(range)?;
                 let disposition = source.take_disposition(held, cell)?;
                 let state = self.locked(held).expect("validated target Flat");
-                let result = HoldingResult::Held(state.publish(position, range, disposition));
+                let result = HoldingResult::Held(state.publish(position, disposition));
                 ticket.finish(held, input, result);
                 Ok(result)
             })?
@@ -185,13 +143,13 @@ impl Flat {
             if ptr::eq(self.slot, target.slot) {
                 return Err(Error::Scope);
             }
-            let cell = self.reference(expected)?;
+            let original_plan = self.prepare_holding(expected)?;
+            let cell = original_plan.reference();
             let range = target.range(at, cell)?;
             let mut workspace = TurnWorkspace::<{ 4 + 2 * HOLDING_TURNS }>::new();
             let mut plan = workspace.plan();
-            plan.insert(&self.slot.state).expect("source Flat");
+            original_plan.plan(&mut plan);
             plan.insert(&target.slot.state).expect("target Flat");
-            cell.slot().plan(&mut plan);
             transfer.plan(&mut plan)?;
             hold.plan(&mut plan)?;
             ticket.plan(&mut plan);
@@ -199,27 +157,18 @@ impl Flat {
                 if let Some(result) = ticket.check(held, input)? {
                     return Ok(result);
                 }
-                self.check_right(
-                    held,
-                    expected,
-                    transfer.reference(),
-                    FlatRight::Transfer,
-                    false,
-                )?;
+                self.locked(held)?.check_ordinary()?;
+                self.check_right(held, expected, transfer.reference(), FlatRight::Transfer)?;
                 hold.resolve(held)?
                     .verify_range(target.id, range, FlatRight::Hold)?;
-                cell.check_open(held)?;
+                original_plan.cell(held)?.check_open(held)?;
                 let (source, destination) = held
                     .access_pair(&self.slot.state, &target.slot.state)
                     .expect("distinct Flat slots");
                 destination.check_instance(target.id)?;
-                if source.original(expected)?.cell.id() != cell.id() {
-                    return Err(Error::Scope);
-                }
                 let position = destination.prepare(range)?;
                 let original = source.remove(expected);
-                let result =
-                    HoldingResult::Transferred(destination.publish(position, range, original));
+                let result = HoldingResult::Transferred(destination.publish(position, original));
                 ticket.finish(held, input, result);
                 Ok(result)
             })?
@@ -242,7 +191,8 @@ impl Flat {
         receiver: &'static AccessPreparation,
         mode: TurnMode,
     ) -> Result<AccessId, Error> {
-        let cell = self.reference(expected)?;
+        let original_plan = self.prepare_holding(expected)?;
+        let cell = original_plan.reference();
         let logical_page = |offset: u64| {
             expected
                 .start
@@ -256,14 +206,15 @@ impl Flat {
         let pages = PageRange::new(first, end).ok_or(Error::Scope)?;
         let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.slot.state).expect("source Flat");
+        original_plan.plan(&mut plan);
         select.plan(&mut plan)?;
         authority.plan_access_preparation(&mut plan, cell, receiver);
         plan.acquire(mode, |held| {
+            original_plan.cell(held)?;
             let state = self.locked(held)?;
             state.check_ordinary()?;
             let original = state.original(expected)?;
-            if original.cell.id() != cell.id() || !original.range.covers(pages) {
+            if !original.range.covers(pages) {
                 return Err(Error::Scope);
             }
             select
@@ -306,13 +257,8 @@ impl Flat {
                     if let Some(result) = ticket.check(held, input)? {
                         return Ok(result);
                     }
-                    self.check_right(
-                        held,
-                        expected,
-                        release.reference(),
-                        FlatRight::Release,
-                        false,
-                    )?;
+                    self.locked(held)?.check_ordinary()?;
+                    self.check_right(held, expected, release.reference(), FlatRight::Release)?;
                     receiver.check_empty(held)?;
                     cell.check_open(held)?;
                     let state = self.locked(held).expect("validated source Flat");
@@ -335,7 +281,7 @@ impl Flat {
 
     // Keep the original Holding identity and the actual Cell protected
     // together for each bounded joint decision.
-    pub(super) fn with_holding<R>(
+    pub(in crate::basis::flat) fn with_holding<R>(
         &self,
         expected: HeldAt,
         mode: TurnMode,
@@ -344,7 +290,7 @@ impl Flat {
         self.with_holding_plan::<2, R>(expected, mode, |_| Ok(()), apply)
     }
 
-    pub(super) fn with_holding_plan<'a, const N: usize, R>(
+    pub(in crate::basis::flat) fn with_holding_plan<'a, const N: usize, R>(
         &'a self,
         expected: HeldAt,
         mode: TurnMode,
@@ -360,22 +306,5 @@ impl Flat {
             let cell = original.cell(held)?;
             apply(held, cell)
         })?
-    }
-
-    pub(super) fn check_right(
-        &self,
-        held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        root: HoldingLocator<FlatPermit>,
-        right: FlatRight,
-        open: bool,
-    ) -> Result<(), Error> {
-        let state = self.locked(held)?;
-        state.check_ordinary()?;
-        if open {
-            state.check_open()?;
-        }
-        let range = state.original(at)?.range;
-        root.resolve(held)?.verify(at, range, right)
     }
 }

@@ -8,7 +8,7 @@ use core::{
     },
 };
 
-use super::super::{Error, Flat, FlatSlot, HeldAt, Holding};
+use super::super::{Error, Flat, HeldAt, holding::reference::HoldingRef};
 use super::{MaintenanceCopy, MaintenanceZero, ObservedSlice};
 use crate::{
     basis::cell::{
@@ -21,57 +21,20 @@ use crate::{
     },
 };
 
-#[derive(Clone, Copy)]
-pub(super) struct HoldingRef {
-    slot: &'static FlatSlot,
-    held: HeldAt,
-}
-
 impl HoldingRef {
-    pub(super) fn new(flat: &Flat, held: HeldAt) -> Self {
-        assert_eq!(flat.id, held.flat);
-        Self {
-            slot: flat.slot,
-            held,
-        }
-    }
-
-    fn locked<'a>(self, held: &'a mut TurnAccess<'_>) -> Result<&'a mut Holding, cell::Error> {
-        let state = held.access(&self.slot.state).ok_or(cell::Error::Scope)?;
-        state
-            .check_instance(self.held.flat)
-            .map_err(|_| cell::Error::Scope)?;
-        state
-            .original_mut(self.held)
-            .map_err(|_| cell::Error::Scope)
-    }
-
-    fn reference(self) -> Result<CellRef, cell::Error> {
-        self.slot.state.acquire(|state| {
-            state
-                .check_instance(self.held.flat)
-                .map_err(|_| cell::Error::Scope)?;
-            let original = state.original(self.held).map_err(|_| cell::Error::Scope)?;
-            Ok(original.cell.reference())
-        })?
-    }
-
     fn check_receiver(
         self,
         held: &mut TurnAccess<'_>,
         cell: CellRef,
         expected: Option<MaintenanceReceiver>,
-    ) -> Result<(), cell::Error> {
-        let original = self.locked(held)?;
-        let binding = original.maintenance.ok_or(cell::Error::Scope)?;
-        if original.cell.id() != cell.id() {
-            return Err(cell::Error::Scope);
-        }
+    ) -> Result<(), Error> {
+        self.candidate(cell).cell(held)?;
+        let binding = self.locked(held)?.maintenance.ok_or(Error::Scope)?;
         if binding.receiver != expected {
             return Err(if expected.is_none() {
-                cell::Error::Access
+                Error::Conflict
             } else {
-                cell::Error::Scope
+                Error::Scope
             });
         }
         Ok(())
@@ -103,7 +66,7 @@ impl Side {
 
     fn slice(self) -> ObservedSlice {
         ObservedSlice {
-            held: self.holding.held,
+            held: self.holding.at,
             round: self.physical.round,
             after: self.physical.after,
             control: self.physical.control,
@@ -114,7 +77,7 @@ impl Side {
 
     fn history(self, access: AccessId) -> History {
         History {
-            held: self.holding.held,
+            held: self.holding.at,
             round: self.physical.round,
             access,
         }
@@ -156,11 +119,7 @@ impl MaintenanceReceiver {
 
     /// Cancel an original preparation or finish an already completed effect.
     /// An accepted effect still waiting or executing retains its material.
-    pub fn recover(
-        self,
-        access: AccessId,
-        mode: TurnMode,
-    ) -> Result<MaintenanceOutcome, cell::Error> {
+    pub fn recover(self, access: AccessId, mode: TurnMode) -> Result<MaintenanceOutcome, Error> {
         match self {
             Self::Zero(receiver) => receiver.0.recover(access, self, mode),
             Self::Copy(receiver) => receiver.0.recover(access, self, mode),
@@ -177,9 +136,9 @@ impl MaintenanceReceiver {
         self,
         access: AccessId,
         mode: TurnMode,
-    ) -> Result<MaintenanceOutcome, cell::Error> {
+    ) -> Result<MaintenanceOutcome, Error> {
         match self.recover(access, mode) {
-            Err(cell::Error::Acquire(TurnAcquireError::Busy)) => {}
+            Err(Error::Acquire(TurnAcquireError::Busy)) => {}
             result => return result,
         }
         match self {
@@ -292,9 +251,9 @@ impl<const N: usize> Operation<N> {
         cells: [CellRef; N],
         rights: [Rights; N],
         receiver: MaintenanceReceiver,
-    ) -> Result<[AccessId; N], cell::Error> {
+    ) -> Result<[AccessId; N], Error> {
         if !matches!(self.position(held), Position::Empty) {
-            return Err(cell::Error::Occupied);
+            return Err(Error::Conflict);
         }
         let mut plans = [const { None }; N];
         for (index, (side, cell)) in sides.into_iter().zip(cells).enumerate() {
@@ -318,35 +277,27 @@ impl<const N: usize> Operation<N> {
         Ok(ids)
     }
 
-    pub(super) fn observe(&self) -> Result<Option<[AccessId; N]>, cell::Error> {
+    pub(super) fn observe(&self) -> Result<Option<[AccessId; N]>, Error> {
         Ok(self
             .position
             .acquire(|position| position.active().map(|(_, accesses)| accesses))?)
     }
 
-    pub(super) fn original_operation(
-        &self,
-        access: AccessId,
-    ) -> Result<[AccessId; N], cell::Error> {
+    pub(super) fn original_operation(&self, access: AccessId) -> Result<[AccessId; N], Error> {
         self.position.acquire(|position| {
             let ids = match position {
                 Position::Settled(receipt) => receipt.sides.map(|side| side.access),
-                _ => position.active().ok_or(cell::Error::Scope)?.1,
+                _ => position.active().ok_or(Error::Gone)?.1,
             };
-            ids.contains(&access)
-                .then_some(ids)
-                .ok_or(cell::Error::Scope)
+            ids.contains(&access).then_some(ids).ok_or(Error::Scope)
         })?
     }
 
-    pub(super) fn slices(
-        &self,
-        accesses: [AccessId; N],
-    ) -> Result<[ObservedSlice; N], cell::Error> {
+    pub(super) fn slices(&self, accesses: [AccessId; N]) -> Result<[ObservedSlice; N], Error> {
         self.position.acquire(|position| {
-            let (sides, ids) = position.active().ok_or(cell::Error::Scope)?;
+            let (sides, ids) = position.active().ok_or(Error::Gone)?;
             if ids != accesses {
-                return Err(cell::Error::Scope);
+                return Err(Error::Scope);
             }
             Ok(sides.map(Side::slice))
         })?
@@ -355,15 +306,15 @@ impl<const N: usize> Operation<N> {
     pub(super) fn receipt(
         &self,
         accesses: [AccessId; N],
-    ) -> Result<Option<MaintenanceOutcome>, cell::Error> {
+    ) -> Result<Option<MaintenanceOutcome>, Error> {
         Ok(self
             .position
             .acquire(|position| position.receipt(accesses).map(|receipt| receipt.outcome))?)
     }
 
-    pub(super) fn acknowledge(&self, accesses: [AccessId; N]) -> Result<(), cell::Error> {
+    pub(super) fn acknowledge(&self, accesses: [AccessId; N]) -> Result<(), Error> {
         self.position.acquire(|position| {
-            position.receipt(accesses).ok_or(cell::Error::Scope)?;
+            position.receipt(accesses).ok_or(Error::Scope)?;
             *position = Position::Empty;
             Ok(())
         })?
@@ -374,16 +325,16 @@ impl<const N: usize> Operation<N> {
         accesses: [AccessId; N],
         cancel: bool,
         matches: impl FnOnce([History; N]) -> bool,
-    ) -> Result<bool, cell::Error> {
+    ) -> Result<bool, Error> {
         self.position.acquire(|position| {
             let Some(receipt) = position.receipt(accesses) else {
                 return Ok(false);
             };
             if !matches(receipt.sides) {
-                return Err(cell::Error::Scope);
+                return Err(Error::Scope);
             }
             if receipt.outcome != MaintenanceOutcome::settlement(cancel) {
-                return Err(cell::Error::Access);
+                return Err(Error::Conflict);
             }
             Ok(true)
         })?
@@ -395,14 +346,14 @@ impl<const N: usize> Operation<N> {
         cells: [CellRef; N],
         accesses: [AccessId; N],
         receiver: MaintenanceReceiver,
-    ) -> Result<(), cell::Error> {
+    ) -> Result<(), Error> {
         let position = self.position(held);
-        let (sides, ids) = position.active().ok_or(cell::Error::Scope)?;
+        let (sides, ids) = position.active().ok_or(Error::Gone)?;
         if ids != accesses {
-            return Err(cell::Error::Scope);
+            return Err(Error::Scope);
         }
         let Position::Prepared(work) = position else {
-            return Err(cell::Error::Access);
+            return Err(Error::Conflict);
         };
         let checks = work.accesses.each_ref().map(PreparedAccess::check);
         for ((side, cell), check) in sides.into_iter().zip(cells).zip(checks) {
@@ -426,20 +377,20 @@ impl<const N: usize> Operation<N> {
     pub(super) fn claim(
         &'static self,
         ids: [AccessId; N],
-    ) -> Result<Option<[RetainedBytes; N]>, cell::Error> {
+    ) -> Result<Option<[RetainedBytes; N]>, Error> {
         self.position.acquire(|position| {
             if let Some(receipt) = position.receipt(ids) {
                 return match receipt.outcome {
                     MaintenanceOutcome::Completed => Ok(None),
-                    MaintenanceOutcome::Cancelled => Err(cell::Error::Access),
+                    MaintenanceOutcome::Cancelled => Err(Error::Conflict),
                 };
             }
-            let (_, active) = position.active().ok_or(cell::Error::Scope)?;
+            let (_, active) = position.active().ok_or(Error::Gone)?;
             if active != ids {
-                return Err(cell::Error::Scope);
+                return Err(Error::Scope);
             }
             let Position::Accepted(work) = position else {
-                return Err(cell::Error::Access);
+                return Err(Error::Conflict);
             };
             let mut spans = [const { None }; N];
             for (span, access) in spans.iter_mut().zip(&work.accesses) {
@@ -469,19 +420,19 @@ impl<const N: usize> Operation<N> {
         accesses: [AccessId; N],
         receiver: MaintenanceReceiver,
         cancel: bool,
-    ) -> Result<(), cell::Error> {
+    ) -> Result<(), Error> {
         let position = self.position(held);
         let outcome = MaintenanceOutcome::settlement(cancel);
         if let Some(receipt) = position.receipt(accesses) {
             return if receipt.outcome == outcome {
                 Ok(())
             } else {
-                Err(cell::Error::Access)
+                Err(Error::Conflict)
             };
         }
-        let (sides, ids) = position.active().ok_or(cell::Error::Scope)?;
+        let (sides, ids) = position.active().ok_or(Error::Gone)?;
         if ids != accesses {
-            return Err(cell::Error::Scope);
+            return Err(Error::Scope);
         }
         let checks = match position {
             Position::Prepared(work) if cancel => {
@@ -490,7 +441,7 @@ impl<const N: usize> Operation<N> {
             Position::Accepted(work) if !cancel && self.effect.load(Acquire) == COMPLETED => {
                 work.accesses.each_ref().map(AcceptedAccess::check)
             }
-            _ => return Err(cell::Error::Access),
+            _ => return Err(Error::Conflict),
         };
         for ((side, cell), check) in sides.into_iter().zip(cells).zip(checks) {
             side.holding.check_receiver(held, cell, Some(receiver))?;
@@ -531,18 +482,18 @@ impl<const N: usize> Operation<N> {
         access: AccessId,
         receiver: MaintenanceReceiver,
         mode: TurnMode,
-    ) -> Result<MaintenanceOutcome, cell::Error> {
+    ) -> Result<MaintenanceOutcome, Error> {
         let original = self.position.acquire(|position| {
             if let Position::Settled(receipt) = position {
                 return if receipt.sides.iter().any(|side| side.access == access) {
                     Ok(Err(receipt.outcome))
                 } else {
-                    Err(cell::Error::Scope)
+                    Err(Error::Scope)
                 };
             }
-            let (sides, ids) = position.active().ok_or(cell::Error::Scope)?;
+            let (sides, ids) = position.active().ok_or(Error::Gone)?;
             if !ids.contains(&access) {
-                return Err(cell::Error::Scope);
+                return Err(Error::Scope);
             }
             let cancel = matches!(position, Position::Prepared(_));
             if !cancel && self.effect.load(Acquire) != COMPLETED {
@@ -555,19 +506,20 @@ impl<const N: usize> Operation<N> {
             Err(outcome) => return Ok(outcome),
         };
         let result = (|| {
-            let mut cells = [None; N];
-            for (cell, side) in cells.iter_mut().zip(sides) {
-                *cell = Some(side.holding.reference()?);
+            let mut candidates = [None; N];
+            for (candidate, side) in candidates.iter_mut().zip(sides) {
+                *candidate = Some(side.holding.discover()?);
             }
-            let cells = cells.map(|cell| cell.expect("one original Cell per side"));
+            let candidates =
+                candidates.map(|candidate| candidate.expect("one original plan per side"));
             let mut work = TurnWorkspace::<5>::new();
             let mut plan = work.plan();
             self.plan(&mut plan);
-            for (side, cell) in sides.into_iter().zip(cells) {
-                let _ = plan.insert(&side.holding.slot.state);
-                cell.slot().plan(&mut plan);
+            for candidate in candidates {
+                candidate.plan(&mut plan);
             }
             plan.acquire(mode, |held| {
+                let cells = candidates.map(|candidate| candidate.reference());
                 self.settle(held, cells, ids, receiver, cancel)?;
                 Ok(MaintenanceOutcome::settlement(cancel))
             })?
@@ -598,7 +550,7 @@ impl Flat {
                 .original(expected)?
                 .maintenance
                 .and_then(|binding| binding.receiver)
-                .ok_or(cell::Error::Scope)?;
+                .ok_or(Error::Scope)?;
             cell.check_maintenance_receiver(held, id, access, receiver.id())?;
             Ok(receiver)
         })

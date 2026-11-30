@@ -206,7 +206,19 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
     let split_receipt = Box::leak(Box::new(FlatConversion::new()));
     let returning = Box::leak(Box::new(CellReturn::new()));
 
-    let outcome = flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast);
+    let outcome = if NODES < 10 || HOLDINGS < 2 {
+        flat.split(boundary, cut, outputs, split_permit, split_receipt, Fast)
+    } else {
+        flat::interleave_split(
+            &flat,
+            boundary,
+            cut,
+            outputs,
+            split_permit,
+            split_receipt,
+            Fast,
+        )
+    };
     if NODES < 10 || HOLDINGS < 2 {
         let expected = if NODES < 10 {
             flat::Error::Acquire(TurnAcquireError::Capacity)
@@ -279,13 +291,24 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         let left = quiesce(&flat, split_outputs[0].held, left_control, successor);
         let right = quiesce(&flat, split_outputs[1].held, right_control, successor);
         let merge_receipt = Box::leak(Box::new(FlatConversion::new()));
-        let outcome = flat.merge(
-            [left, right],
-            initial_slot,
-            merge_permit,
-            merge_receipt,
-            Fast,
-        );
+        let outcome = if NODES < 12 {
+            flat.merge(
+                [left, right],
+                initial_slot,
+                merge_permit,
+                merge_receipt,
+                Fast,
+            )
+        } else {
+            flat::interleave_merge(
+                &flat,
+                [left, right],
+                initial_slot,
+                merge_permit,
+                merge_receipt,
+                Fast,
+            )
+        };
         if NODES < 12 {
             assert_eq!(
                 outcome,

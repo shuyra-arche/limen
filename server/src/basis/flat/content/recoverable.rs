@@ -263,13 +263,7 @@ impl State {
         let Disposition::Recoverable { content, .. } = &mut self.disposition else {
             return Err(Error::Scope);
         };
-        let holding = self
-            .entries
-            .get_mut(expected.holding.0)
-            .filter(|holding| {
-                holding.range.start() == expected.start && holding.serial == expected.holding.1
-            })
-            .ok_or(Error::Gone)?;
+        let holding = self.holdings.original_mut(expected)?;
         Ok((content, holding.content.as_mut().ok_or(Error::Scope)?))
     }
 

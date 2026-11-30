@@ -6,7 +6,10 @@
 //! current control before committing a plan. An identity, snapshot or plan
 //! returned here confers no authority on its own.
 
-use core::{marker::PhantomData, num::NonZeroU64};
+use core::{
+    marker::PhantomData,
+    num::{NonZeroU64, NonZeroUsize},
+};
 
 use crate::{
     basis::{
@@ -163,6 +166,23 @@ pub struct ContentDecision {
     pub id: ContentDecisionId,
     pub spec: ContentSpec,
     pub state: ContentState,
+}
+
+/// A bounded scan position in one exact Recoverable Flat generation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContentHistoryCursor {
+    flat: FlatId,
+    next: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ContentHistoryDiscovery {
+    Found {
+        decision: ContentDecision,
+        next: ContentHistoryCursor,
+    },
+    Continue(ContentHistoryCursor),
+    Complete,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -513,6 +533,46 @@ impl ContentIndex {
         phase: Phase,
     ) -> Result<ContentDecision, ContentError> {
         Ok(self.original(id)?.observed(phase))
+    }
+
+    pub(super) fn discover(
+        &self,
+        cursor: Option<ContentHistoryCursor>,
+        budget: NonZeroUsize,
+        phase: Phase,
+    ) -> Result<ContentHistoryDiscovery, ContentError> {
+        const MAX_SLOTS: usize = 16;
+        let capacity = self.records.capacity();
+        let cursor = cursor.unwrap_or(ContentHistoryCursor {
+            flat: self.flat,
+            next: 0,
+        });
+        if cursor.flat != self.flat || cursor.next > capacity {
+            return Err(ContentError::Scope);
+        }
+        let end = cursor
+            .next
+            .saturating_add(budget.get().min(MAX_SLOTS))
+            .min(capacity);
+        for index in cursor.next..end {
+            if let Some((_, record)) = self.records.published_at(index) {
+                return Ok(ContentHistoryDiscovery::Found {
+                    decision: record.observed(phase),
+                    next: ContentHistoryCursor {
+                        next: index + 1,
+                        ..cursor
+                    },
+                });
+            }
+        }
+        Ok(if end == capacity {
+            ContentHistoryDiscovery::Complete
+        } else {
+            ContentHistoryDiscovery::Continue(ContentHistoryCursor {
+                next: end,
+                ..cursor
+            })
+        })
     }
 
     pub(super) fn evidence(

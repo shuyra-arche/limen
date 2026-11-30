@@ -1,40 +1,45 @@
 //! Sparse logical holdings of unique physical dispositions.
 
-use core::{cmp::Ordering, ptr};
+use core::ptr;
 
 use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize, PhysicalRange};
 
 use super::{
     cell::{self, Cell, CellId},
-    pend::{self, BranchRevoker, DirectSlot, HoldingAccess, HoldingLocator},
+    pend::{self, DirectSlot, HoldingAccess, HoldingLocator},
 };
 use crate::metal::{
-    identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
-    index::{Insertion, Link, Tree},
+    identity::treaty::{Generation, Key},
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
+mod authority;
 mod content;
 mod conversion;
 mod holding;
-mod holding_request;
 mod maintenance;
 #[cfg(limen_cooperative)]
 pub(crate) use maintenance::PAIR_MAINTENANCE_TURNS;
 mod retirement;
 
+pub use authority::{FlatIssuer, FlatPermit, FlatRight};
 use content::Disposition;
 pub use content::{
     ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
     ContentDecision, ContentDecisionId, ContentDisposition, ContentError, ContentEvidence,
     ContentEvidenceConsent, ContentEvidenceIssue, ContentEvidenceIssuer, ContentEvidenceOffer,
-    ContentEvidencePermit, ContentEvidenceReceiver, ContentEvidenceRole, ContentPublication,
-    ContentSpec, ContentState, ContentStorage, RECOVERY_ROLE_COUNT, RecoverableConstruction,
-    RecoveryConsent, RecoveryHolding, RecoveryIssue, RecoveryIssuer, RecoveryOffer, RecoveryPermit,
-    RecoveryReceiver, RecoveryReference, RecoveryRole,
+    ContentEvidencePermit, ContentEvidenceReceiver, ContentEvidenceRole, ContentHistoryCursor,
+    ContentHistoryDiscovery, ContentPublication, ContentSpec, ContentState, ContentStorage,
+    RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoveryConsent, RecoveryHolding, RecoveryIssue,
+    RecoveryIssuer, RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference,
+    RecoveryRole,
 };
+#[cfg(test)]
+pub(crate) use conversion::tests::{interleave_merge, interleave_split};
 pub use conversion::{ConversionReceipt, ConversionSource, FlatConversion};
-pub use holding_request::{
+pub use holding::index::HoldingStorage;
+use holding::index::{HoldingIndex, HoldingInsertion};
+pub use holding::request::{
     HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
 };
 #[cfg(limen_cooperative)]
@@ -74,70 +79,6 @@ pub struct HoldingInfo {
     pub range: PageRange,
     pub cell: CellId,
     pub physical: PhysicalRange,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FlatRight {
-    Maintain,
-    Release,
-    Delete,
-    Select,
-    Hold,
-    Transfer,
-    Split,
-    Merge,
-}
-
-/// One root's immutable authority on this Flat and window. A byte grant
-/// or a retained reference to the same Flat does not confer this right.
-#[derive(Clone, Copy)]
-pub struct FlatPermit {
-    flat: FlatId,
-    range: PageRange,
-    right: FlatRight,
-}
-
-/// The original Flat constructor's authority to publish independent roots
-/// to supplied receiving positions. Ordinary Flat references cannot issue.
-pub struct FlatIssuer {
-    flat: FlatId,
-    pages: PageCount,
-}
-
-impl FlatIssuer {
-    pub fn issue(
-        &self,
-        flat: &Flat,
-        receiver: &'static DirectSlot<FlatPermit>,
-        range: PageRange,
-        right: FlatRight,
-        mode: TurnMode,
-    ) -> Result<(HoldingAccess<FlatPermit>, BranchRevoker), Error> {
-        if self.flat != flat.id
-            || range.end().get() > self.pages.get()
-            || right == FlatRight::Delete
-        {
-            return Err(Error::Scope);
-        }
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&flat.slot.state).expect("original Flat issuer");
-        #[cfg(limen_cooperative)]
-        receiver.plan_publication(&mut plan);
-        #[cfg(not(limen_cooperative))]
-        receiver.plan(&mut plan);
-        let permit = FlatPermit {
-            flat: self.flat,
-            range,
-            right,
-        };
-        plan.acquire(mode, |held| {
-            let state = flat.locked(held)?;
-            state.check_open()?;
-            state.check_ordinary()?;
-            Ok(receiver.publish(held, permit)?)
-        })?
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -185,13 +126,6 @@ impl From<crate::metal::memory::allocator::treaty::Error> for Error {
     }
 }
 
-fn reserve_error(error: ReserveError) -> Error {
-    match error {
-        ReserveError::IdentityExhausted => Error::Exhausted,
-        _ => Error::Capacity,
-    }
-}
-
 #[derive(Clone, Copy)]
 struct MaintenanceBinding {
     request: MaintenanceRequestId,
@@ -206,39 +140,6 @@ struct Holding {
     content: Option<content::ContentHolding>,
 }
 
-impl FlatPermit {
-    fn verify(self, at: HeldAt, range: PageRange, right: FlatRight) -> Result<(), Error> {
-        self.verify_range(at.flat, range, right)
-    }
-
-    fn verify_range(self, flat: FlatId, range: PageRange, right: FlatRight) -> Result<(), Error> {
-        if self.flat != flat || self.right != right || !self.range.covers(range) {
-            return Err(Error::Scope);
-        }
-        Ok(())
-    }
-}
-
-pub struct HoldingStorage<const CAPACITY: usize> {
-    entries: [Entry<Holding>; CAPACITY],
-    links: [Link; CAPACITY],
-}
-
-impl<const CAPACITY: usize> HoldingStorage<CAPACITY> {
-    pub const fn new() -> Self {
-        Self {
-            entries: [const { Entry::EMPTY }; CAPACITY],
-            links: [Link::EMPTY; CAPACITY],
-        }
-    }
-}
-
-impl<const CAPACITY: usize> Default for HoldingStorage<CAPACITY> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
     Open,
@@ -250,11 +151,9 @@ struct State {
     id: FlatId,
     published: bool,
     phase: Phase,
-    last_holding: Option<Generation>,
     next_retirement: PageOffset,
     disposition: Disposition,
-    entries: GenerationTable<'static, FlatId, Holding>,
-    tree: Tree,
+    holdings: HoldingIndex,
 }
 
 /// Prepaid resident instance and sparse Holding storage. Only a fully
@@ -296,92 +195,38 @@ impl State {
     }
 
     fn original(&self, expected: HeldAt) -> Result<&Holding, Error> {
-        if expected.flat != self.id || expected.flat != expected.holding.0.scope() {
-            return Err(Error::Scope);
-        }
-        self.entries
-            .get(expected.holding.0)
-            .filter(|holding| {
-                holding.range.start() == expected.start && holding.serial == expected.holding.1
-            })
-            .ok_or(Error::Gone)
+        self.check_holding_scope(expected)?;
+        self.holdings.original(expected)
     }
 
     fn original_mut(&mut self, expected: HeldAt) -> Result<&mut Holding, Error> {
-        self.original(expected)?;
-        self.entries.get_mut(expected.holding.0).ok_or(Error::Gone)
+        self.check_holding_scope(expected)?;
+        self.holdings.original_mut(expected)
     }
 
-    fn held_at(&self, key: Key<FlatId>, holding: &Holding) -> HeldAt {
-        HeldAt {
-            flat: self.id,
-            start: holding.range.start(),
-            holding: HoldingId(key, holding.serial),
+    fn check_holding_scope(&self, expected: HeldAt) -> Result<(), Error> {
+        if expected.flat != self.id || expected.flat != expected.holding.0.scope() {
+            return Err(Error::Scope);
         }
+        Ok(())
     }
 
-    fn prepare(&self, range: PageRange) -> Result<Insertion, Error> {
+    fn prepare(&self, range: PageRange) -> Result<HoldingInsertion, Error> {
         self.check_ordinary()?;
         self.prepare_interval(range)
     }
 
-    fn prepare_interval(&self, range: PageRange) -> Result<Insertion, Error> {
+    fn prepare_interval(&self, range: PageRange) -> Result<HoldingInsertion, Error> {
         self.check_open()?;
-        Generation::next(self.last_holding).ok_or(Error::Exhausted)?;
-        let position = self
-            .tree
-            .prepare(|slot| {
-                let existing = self
-                    .entries
-                    .published_at(slot.index())
-                    .expect("indexed Holding")
-                    .1
-                    .range;
-                if range.end() <= existing.start() {
-                    Ordering::Less
-                } else if range.start() >= existing.end() {
-                    Ordering::Greater
-                } else {
-                    Ordering::Equal
-                }
-            })
-            .map_err(|_| Error::Conflict)?;
-        self.entries.check_reserve(1).map_err(reserve_error)?;
-        Ok(position)
+        self.holdings.prepare(range)
     }
 
-    fn publish(&mut self, position: Insertion, range: PageRange, cell: Cell) -> HeldAt {
-        let serial = Generation::next(self.last_holding).expect("preflighted Holding identity");
-        let reservation = self.entries.reserve().expect("preflighted Holding slot");
-        let key = reservation.key();
-        let holding = Holding {
-            serial,
-            range,
-            cell,
-            maintenance: None,
-            content: None,
-        };
-        let at = self.held_at(key, &holding);
-        assert!(self.entries.publish(reservation, holding).is_ok());
-        self.tree.insert(key.slot(), position);
-        self.last_holding = Some(serial);
-        at
+    fn publish(&mut self, insertion: HoldingInsertion, cell: Cell) -> HeldAt {
+        self.holdings.publish(insertion, cell)
     }
 
     fn remove(&mut self, expected: HeldAt) -> Cell {
-        assert!(
-            self.original(expected)
-                .expect("original Holding")
-                .maintenance
-                .is_none(),
-            "settle original maintenance before removing its Holding",
-        );
-        let key = expected.holding.0;
-        self.tree.remove(key.slot());
-        self.entries.detach(key).expect("original Holding");
-        let (reclamation, holding) = self.entries.reclaim(key).expect("detached Holding");
-        self.entries.release(reclamation).expect("settled Holding");
-        holding.cell
+        self.holdings.remove(expected)
     }
 }
 
@@ -397,19 +242,16 @@ impl FlatSlot {
             slot: identity,
             generation: Generation::FIRST,
         };
-        let entries =
-            GenerationTable::new(id, &mut storage.entries).map_err(|_| Error::Capacity)?;
+        let holdings = HoldingIndex::new(id, storage)?;
         Ok(Self {
             identity,
             state: TurnLock::new(State {
                 id,
                 published: false,
                 phase: Phase::Retired,
-                last_holding: None,
                 next_retirement: PageOffset::new(0),
                 disposition: Disposition::Ordinary,
-                entries,
-                tree: Tree::new(&mut storage.links),
+                holdings,
             }),
         })
     }
@@ -460,17 +302,13 @@ impl FlatSlot {
     }
 
     fn install(&self, state: &mut State, id: FlatId, disposition: Disposition) {
-        assert!(state.tree.is_empty());
+        assert!(state.holdings.is_empty());
         if state.published {
-            state
-                .entries
-                .recycle_empty(id)
-                .expect("fully retired Holding storage");
+            state.holdings.recycle(id);
         }
         state.id = id;
         state.published = true;
         state.phase = Phase::Open;
-        state.last_holding = None;
         state.next_retirement = PageOffset::new(0);
         state.disposition = disposition;
     }
