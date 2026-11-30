@@ -15,6 +15,7 @@ use super::pend::{self, HoldingPosition};
 use binding::BindingPosition;
 pub(crate) use binding::{CageBinding, CageBindingRef};
 pub use handle::LocalHandle;
+pub(crate) use receive::Delivery;
 use receive::{Audience, ReceivePosition, ReceiveState};
 pub use receive::{CageReceipts, Cancel, LocalReceive};
 pub use retirement::{CageClose, CloseProgress};

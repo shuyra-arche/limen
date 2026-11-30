@@ -3,26 +3,29 @@
 mod branch;
 #[cfg(any(limen_cooperative, test))]
 pub mod first_issue;
+mod holding;
 pub mod initial;
 mod leaf;
 mod record;
+mod reference;
 
-pub use branch::{
-    BranchId, BranchRevoker, DirectSlot, HoldingAccess, HoldingLocator, PendId, RecordObservation,
-    RecordSlot, StorageBorrow, Sweep,
-};
-#[cfg(any(limen_cooperative, test))]
-pub(crate) use branch::{DeliveryMode, HOLDING_TURNS};
+#[cfg(limen_cooperative)]
+pub(super) use branch::derive;
+pub use branch::{BranchId, BranchRevoker, Sweep};
 #[cfg(limen_cooperative)]
 pub(crate) use branch::{Discovery, MAX_DEPTH, Registration, UseTarget};
+pub use holding::HoldingAccess;
+#[cfg(any(limen_cooperative, test))]
+pub(crate) use holding::{DeliveryMode, HOLDING_TURNS};
 #[cfg(limen_cooperative)]
-pub(super) use branch::{
+pub(super) use holding::{
     ErasedHoldingRef, HoldingPosition, Installation, PositionAccess, PositionRef,
 };
 pub(crate) use leaf::LeafAuthorization;
 use leaf::LeafSlot;
 use record::Admission;
-pub use record::Pend;
+pub use record::{DirectSlot, Pend, PendId, RecordSlot};
+pub use reference::{HoldingLocator, RecordObservation, StorageBorrow};
 
 use crate::metal::{memory::allocator::treaty as allocator, sync::treaty::TurnAcquireError};
 

@@ -5,6 +5,7 @@ use core::any::TypeId;
 use crate::metal::identity::treaty::Slot as IdentitySlot;
 
 use super::*;
+use crate::metal::identity::treaty::Generation;
 
 /// The resource owner's exact generational identity. Its type and original
 /// scope identify which owner must interpret it and settle the use.
@@ -146,7 +147,7 @@ impl Registration {
 }
 
 impl BranchLocator {
-    fn prepare_use(
+    pub(in crate::basis::pend) fn prepare_use(
         self,
         held: &mut TurnAccess<'_>,
         target: UseTarget,
@@ -157,17 +158,6 @@ impl BranchLocator {
             position,
             target,
         })
-    }
-}
-
-impl<Permit: Copy> HoldingAccess<Permit> {
-    pub(crate) fn register_use(
-        self,
-        held: &mut TurnAccess<'_>,
-        target: UseTarget,
-    ) -> Result<Registration, Error> {
-        self.resolve(held)?;
-        Ok(self.0.pend.0.prepare_use(held, target)?.publish(held))
     }
 }
 
@@ -367,27 +357,5 @@ impl Sweep {
         }
         // Published paths are limited to MAX_DEPTH. No longer path is valid.
         Err(Error::Protection)
-    }
-}
-
-impl<Permit: Copy + Send, Placement: Send + 'static> BranchStorage<Permit, Placement> {
-    /// Recover only an already closed branch.
-    pub fn resume_revocation(&'static self) -> Result<Option<Sweep>, Error> {
-        self.0.acquire(|state| {
-            let Some(generation) = state.generation else {
-                return Ok(None);
-            };
-            if state.ledger.get().is_none() || state.branch.check_open().is_ok() {
-                return Ok(None);
-            }
-            Ok(Some(Sweep(BranchLocator {
-                storage: self,
-                generation,
-                depth: state
-                    .branch
-                    .parent
-                    .map_or(1, |parent| parent.branch.depth + 1),
-            })))
-        })?
     }
 }

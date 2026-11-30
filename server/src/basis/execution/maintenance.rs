@@ -5,12 +5,12 @@ use crate::{
         cage::{CageOwner, LocalHandle, LocalReceive},
         cell::{MaintenanceId, MaintenanceMode, MaintenanceRequest, MaintenanceRequestId},
         flat::{self, Flat, FlatIssuer, FlatPermit, HeldAt, PAIR_MAINTENANCE_TURNS},
-        pend::{DeliveryMode, HOLDING_TURNS, HoldingAccess, HoldingLocator},
+        pend::{DeliveryMode, HoldingLocator},
     },
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
-use super::{CageSource, Error, HoldingSource};
+use super::{CAGE_HOLDING_TURNS, CageSource, Error, HoldingSource};
 
 impl CageSource<'_> {
     pub fn prepare_flat_maintenance(
@@ -61,24 +61,24 @@ impl CageSource<'_> {
     }
 }
 
-impl FlatIssuer {
-    pub fn share_maintenance_to_cage(
-        &self,
-        flat: &Flat,
-        source: HoldingAccess<FlatPermit>,
-        owner: &CageOwner,
-        receive: LocalReceive,
-        mode: TurnMode,
-    ) -> Result<LocalHandle, Error> {
-        let delivery = owner.delivery(receive)?;
-        let mut work = TurnWorkspace::<{ 1 + HOLDING_TURNS + 1 }>::new();
-        let mut plan = work.plan();
-        self.plan_maintenance_delivery(flat, &mut plan);
-        source.plan(&mut plan)?;
-        delivery.plan(&mut plan);
-        plan.acquire(mode, |held| {
-            self.check_maintenance_delivery(flat, held, source)?;
-            Ok(delivery.deliver(held, source, DeliveryMode::Share)?)
-        })?
-    }
+pub fn share_maintenance_to_cage<'a>(
+    issuer: &FlatIssuer,
+    flat: &Flat,
+    source: impl Into<HoldingSource<'a, FlatPermit>>,
+    owner: &CageOwner,
+    receive: LocalReceive,
+    mode: TurnMode,
+) -> Result<LocalHandle, Error> {
+    let delivery = owner.delivery(receive)?;
+    let source = source.into().discover()?;
+    let mut work = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS + 1 }>::new();
+    let mut plan = work.plan();
+    issuer.plan_maintenance_delivery(flat, &mut plan);
+    source.plan(&mut plan)?;
+    delivery.plan(&mut plan);
+    plan.acquire(mode, |held| {
+        let source = source.holding(held)?;
+        issuer.check_maintenance_delivery(flat, held, source)?;
+        Ok(delivery.deliver(held, source, DeliveryMode::Share)?)
+    })?
 }

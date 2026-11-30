@@ -90,6 +90,8 @@ impl CageBinding {
         let binding = self.0;
         let state = binding.reference.locked(held).expect("original bound cage");
         assert!(state.has_binding(binding));
+        // Receipts retain this exact proof. Returning it makes their work
+        // discoverable without a second queue or scanning the Unit table.
         state
             .binding_positions()
             .nth(binding.slot)

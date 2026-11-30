@@ -175,10 +175,12 @@ impl NestIssuer {
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             let narrowed = self.check_reserve_derivation(held, source, window)?;
-            source.derive(held, receiver, narrowed).map_err(Error::Pend)
+            receiver.derive(held, source, narrowed).map_err(Error::Pend)
         })?
     }
+}
 
+impl LocalNest<'_, '_> {
     /// Deliver one outstanding revoke to its resident recovery owner.
     /// The affected Span or Mapping remains indexed through native retirement.
     pub fn advance_reservation_revoke(
@@ -192,7 +194,7 @@ impl NestIssuer {
             Discovery::Settled => return Ok(RevocationProgress::Settled),
             Discovery::Use(original) => original,
         };
-        let binding = self.0;
+        let binding = self.binding();
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
@@ -218,22 +220,6 @@ impl NestIssuer {
             use_record.acknowledge_handoff(held);
             Ok(RevocationProgress::Pending)
         })?
-    }
-}
-
-impl LocalNest<'_, '_> {
-    /// Resume a previously accepted closure from the resident branch slot,
-    /// independently of its issuer or the original revocation caller.
-    pub fn advance_authorization_revoke(
-        &self,
-        branch: &'static DirectSlot<NestReserve>,
-        mode: TurnMode,
-    ) -> Result<RevocationProgress, Error> {
-        let closed = branch
-            .resume_revocation()
-            .map_err(Error::Pend)?
-            .ok_or(Error::State)?;
-        NestIssuer(self.binding()).advance_reservation_revoke(&closed, mode)
     }
 
     /// Reserve an ordinary span in the exact authorized window. Completion

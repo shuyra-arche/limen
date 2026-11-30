@@ -1,6 +1,8 @@
 //! Receipt identities, audiences and protected delivery.
 
-use crate::basis::pend::{BranchRevoker, DeliveryMode, HoldingAccess, Installation, RecordSlot};
+use crate::basis::pend::{
+    self, BranchRevoker, DeliveryMode, HoldingAccess, Installation, RecordSlot,
+};
 
 use super::{
     CageBindingRef, CageId, CageOwner, CageRef, Error, Generation, LocalHandle, State, TurnAccess,
@@ -69,7 +71,9 @@ impl State {
             .receive_positions()
             .nth(id.slot)
             .ok_or(Error::StaleReceive)?;
-        if original.generation != Some(id.generation) {
+        if original.generation != Some(id.generation)
+            || matches!(original.state, ReceiveState::Vacant)
+        {
             return Err(Error::StaleReceive);
         }
         Ok(original)
@@ -83,6 +87,9 @@ impl State {
         audience: Audience,
     ) -> Result<LocalReceive, Error> {
         self.check_open()?;
+        // Make one abandoned obligation progress even when no separate
+        // worker is running. The original receive table is the work index.
+        self.retire_abandoned_receive()?;
         let (slot, generation) = self
             .receive_positions()
             .enumerate()
@@ -177,8 +184,9 @@ impl State {
     }
 
     /// The internal Unit audience has one exact binding and no reissue or
-    /// delegation path. Owner-held receipts have no automatic expiry proof.
-    pub(super) fn retire_abandoned_receive(&mut self) -> bool {
+    /// delegation path. Its returned binding generation remains retired
+    /// after reuse. Owner-held receipts have no automatic expiry proof.
+    pub(super) fn retire_abandoned_receive(&mut self) -> Result<bool, Error> {
         let retired = self
             .resident
             .receives
@@ -188,23 +196,50 @@ impl State {
                     .iter()
                     .flat_map(|segment| segment.get().0.receives.iter()),
             )
-            .position(|receipt| {
-                matches!(
-                    receipt.state,
-                    ReceiveState::Delivered(_) | ReceiveState::Cancelled
-                ) && matches!(receipt.audience, Audience::Binding(binding) if !self.has_binding(binding))
-            });
-        if let Some(index) = retired {
-            self.receive_positions()
-                .nth(index)
-                .expect("original receive")
-                .state = ReceiveState::Vacant;
+            .enumerate()
+            .find(|(_, receipt)| {
+                !matches!(receipt.state, ReceiveState::Vacant)
+                    && matches!(receipt.audience, Audience::Binding(binding) if !self.has_binding(binding))
+            })
+            .map(|(index, receipt)| (index, receipt.state));
+        let Some((index, original)) = retired else {
+            return Ok(false);
+        };
+        if let ReceiveState::Reserved(handle) = original {
+            // The internal delivery effect commits entirely under this
+            // same Turn. A prepared identity has no outstanding effect.
+            self.handle(handle)?.cancel_reservation();
         }
-        retired.is_some()
+        self.receive_positions()
+            .nth(index)
+            .expect("original receive")
+            .state = ReceiveState::Vacant;
+        Ok(true)
+    }
+
+    fn delivery_destination(&mut self, receive: LocalReceive) -> Result<LocalHandle, Error> {
+        self.check_open()?;
+        let receipt = self.receipt(receive)?;
+        let (audience, state) = (receipt.audience, receipt.state);
+        let handle = state.destination()?;
+        if matches!(audience, Audience::Binding(binding) if !self.has_binding(binding)) {
+            return Err(Error::StaleBinding);
+        }
+        Ok(handle)
     }
 }
 
 impl CageRef {
+    /// Advance at most one receive obligation whose exact internal binding
+    /// permanently returned, while the Cage is open or shutting.
+    /// An already published holding remains installed.
+    pub fn advance_receive_retirement(self) -> Result<bool, Error> {
+        self.storage.state.acquire(|state| {
+            self.check(state)?;
+            state.retire_abandoned_receive()
+        })?
+    }
+
     pub(crate) fn reserve_bound(
         self,
         held: &mut TurnAccess<'_>,
@@ -271,8 +306,7 @@ impl CageOwner {
         }
         reference.storage.state.acquire(|state| {
             reference.check(state)?;
-            state.check_open()?;
-            let handle = state.receive(receive)?.destination()?;
+            let handle = state.delivery_destination(receive)?;
             Ok(Delivery {
                 reference,
                 receive,
@@ -333,8 +367,7 @@ impl Delivery {
 
     fn check(&self, held: &mut TurnAccess<'_>) -> Result<Installation, Error> {
         let state = self.reference.locked(held)?;
-        state.check_open()?;
-        if state.receive(self.receive)?.destination()? != self.handle {
+        if state.delivery_destination(self.receive)? != self.handle {
             return Err(Error::StaleReceive);
         }
         if !state.handle(self.handle)?.is_reserved() {
@@ -365,7 +398,7 @@ impl Delivery {
         narrowed: Permit,
     ) -> Result<(LocalHandle, BranchRevoker), Error> {
         let destination = self.check(held)?;
-        let (_, revoker) = source.derive_into(held, storage, destination, narrowed)?;
+        let (_, revoker) = pend::derive(source, held, storage, destination, narrowed)?;
         Ok((self.publish(held), revoker))
     }
 

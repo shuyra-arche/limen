@@ -27,10 +27,10 @@ impl Current {
     }
 }
 
-impl CageOwner {
-    pub fn source(&self) -> CageSource<'_> {
-        CageSource {
-            reference: self.reference(),
+impl<'owner> CageSource<'owner> {
+    pub fn from_owner(owner: &'owner CageOwner) -> Self {
+        Self {
+            reference: owner.reference(),
             current: None,
         }
     }

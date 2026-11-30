@@ -71,7 +71,7 @@ impl CageClose {
                 state.closing_at += 1;
                 return Ok(CloseStep::Pending);
             }
-            if state.retire_abandoned_receive() {
+            if state.retire_abandoned_receive()? {
                 return Ok(CloseStep::Pending);
             }
             if state.bindings != 0 || reference.storage.borrows.load(Ordering::Acquire) != 0 {

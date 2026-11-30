@@ -14,6 +14,10 @@ pub use fund::{
     PeriodSettlement,
 };
 pub use holding::HoldingSource;
+pub use maintenance::share_maintenance_to_cage;
+pub use reserve::{
+    ReserveDelivery, derive_reserve_to_cage, share_reserve_to_cage, transfer_reserve_to_cage,
+};
 
 use crate::{
     basis::{

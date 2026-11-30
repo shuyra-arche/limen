@@ -2,6 +2,10 @@
 
 use core::mem::MaybeUninit;
 
+use limen_server::basis::execution::{
+    CageSource, ReserveDelivery, share_maintenance_to_cage, share_reserve_to_cage,
+    transfer_reserve_to_cage,
+};
 use limen_server::{
     basis::{
         cage::{self, CageStorage, CloseProgress},
@@ -767,7 +771,10 @@ pub(super) unsafe fn check(
     // hint, including the first handoff of the child.
     for _ in 0..3 {
         assert_eq!(
-            owner.advance_authorization_revoke(&MAPPING_ROOT, Fast),
+            owner.advance_reservation_revoke(
+                &MAPPING_ROOT.resume_revocation().unwrap().unwrap(),
+                Fast
+            ),
             Ok(RevocationProgress::Pending),
         );
     }
@@ -776,12 +783,12 @@ pub(super) unsafe fn check(
         MappingPhase::Removing
     );
     assert_eq!(
-        owner.advance_authorization_revoke(&MAPPING_ROOT, Fast),
+        owner.advance_reservation_revoke(&MAPPING_ROOT.resume_revocation().unwrap().unwrap(), Fast),
         Ok(RevocationProgress::Pending),
     );
     authorization.release().unwrap();
     assert_eq!(
-        owner.advance_authorization_revoke(&MAPPING_ROOT, Fast),
+        owner.advance_reservation_revoke(&MAPPING_ROOT.resume_revocation().unwrap().unwrap(), Fast),
         Ok(RevocationProgress::Pending),
     );
     limen_server::metal::platform::boot::treaty::write(
@@ -804,11 +811,11 @@ pub(super) unsafe fn check(
     );
     owner.finish_release_span(span).unwrap();
     assert_eq!(
-        owner.advance_authorization_revoke(&MAPPING_ROOT, Fast),
+        owner.advance_reservation_revoke(&MAPPING_ROOT.resume_revocation().unwrap().unwrap(), Fast),
         Ok(RevocationProgress::Pending),
     );
     assert_eq!(
-        owner.advance_authorization_revoke(&MAPPING_ROOT, Fast),
+        owner.advance_reservation_revoke(&MAPPING_ROOT.resume_revocation().unwrap().unwrap(), Fast),
         Ok(RevocationProgress::Settled),
     );
     parent_holding.release().unwrap();
@@ -1356,18 +1363,15 @@ unsafe fn check_maintenance(
         .unwrap();
     let space = MAINTENANCE_SPACE.create().unwrap();
     let receive = space.reserve().unwrap();
-    let handle = issuer
-        .share_maintenance_to_cage(flat, current, &space, receive, Fast)
-        .unwrap();
+    let handle = share_maintenance_to_cage(&issuer, flat, current, &space, receive, Fast).unwrap();
     let nest_receive = space.reserve().unwrap();
     let (nest_holding, nest_revoker) = nest_issuer
         .issue_reserve(&MAINTENANCE_NEST, original.range, Fast)
         .unwrap();
-    let nest_handle = nest_issuer
-        .transfer_reserve_to_cage(nest_holding, &space, nest_receive, Fast)
-        .unwrap();
+    let nest_handle =
+        transfer_reserve_to_cage(nest_issuer, nest_holding, &space, nest_receive, Fast).unwrap();
     assert_eq!(
-        space.source().prepare_flat_maintenance(
+        CageSource::from_owner(&space).prepare_flat_maintenance(
             nest_handle,
             flat,
             held,
@@ -1380,30 +1384,60 @@ unsafe fn check_maintenance(
     );
     let next_receive = space.reserve().unwrap();
     assert_eq!(
-        nest_issuer.share_reserve_to_cage((space.source(), handle), &space, next_receive, Fast),
+        share_reserve_to_cage(
+            nest_issuer,
+            (CageSource::from_owner(&space), handle),
+            &space,
+            next_receive,
+            Fast
+        ),
         Err(ExecutionError::Cage(cage::Error::TypeMismatch))
     );
     assert_eq!(space.receipts().result(next_receive), Ok(None));
-    let moved = nest_issuer
-        .transfer_reserve_to_cage((space.source(), nest_handle), &space, next_receive, Fast)
-        .unwrap();
     let empty = space.reserve().unwrap();
+    let stale = ReserveDelivery::prepare(
+        nest_issuer,
+        (CageSource::from_owner(&space), nest_handle),
+        &space,
+        empty,
+    )
+    .unwrap();
+    let moved = transfer_reserve_to_cage(
+        nest_issuer,
+        (CageSource::from_owner(&space), nest_handle),
+        &space,
+        next_receive,
+        Fast,
+    )
+    .unwrap();
     assert_eq!(
-        nest_issuer.transfer_reserve_to_cage((space.source(), nest_handle), &space, empty, Fast),
+        stale.transfer(Fast),
         Err(ExecutionError::Cage(cage::Error::StaleHandle)),
     );
     assert_eq!(space.receipts().result(empty), Ok(None));
     assert_eq!(space.receipts().result(nest_receive), Ok(Some(nest_handle)));
     assert_eq!(space.receipts().result(next_receive), Ok(Some(moved)));
+    let releasing = ReserveDelivery::prepare(
+        nest_issuer,
+        (CageSource::from_owner(&space), moved),
+        &space,
+        empty,
+    )
+    .unwrap();
+    CageSource::from_owner(&space).release(moved, Fast).unwrap();
+    assert_eq!(
+        releasing.transfer(Fast),
+        Err(ExecutionError::Cage(cage::Error::StaleHandle))
+    );
+    assert_eq!(space.receipts().result(empty), Ok(None));
     space.receipts().cancel(empty).unwrap();
     space.receipts().forget(empty).unwrap();
-    space.source().release(moved, Fast).unwrap();
     space.receipts().forget(nest_receive).unwrap();
     space.receipts().forget(next_receive).unwrap();
     MAINTENANCE_NEST
         .reclaim(nest_revoker.branch_id(), Fast)
         .unwrap();
-    let source = (space.source(), handle);
+    let source = (CageSource::from_owner(&space), handle);
     assert_eq!(
         source.0.prepare_flat_maintenance(
             source.1,

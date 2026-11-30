@@ -1,6 +1,16 @@
 //! Exact holding observations and counted storage borrows.
 
-use super::*;
+use core::sync::atomic::Ordering;
+
+#[cfg(any(limen_cooperative, test))]
+use crate::metal::sync::treaty::TurnPlan;
+use crate::metal::{identity::treaty::Generation, sync::treaty::TurnAccess};
+
+use super::{
+    Error,
+    holding::PositionRef,
+    record::{PendId, PendLocator},
+};
 
 /// An exact observation of a position, its generation and its installed
 /// record. It carries no right to move or release the holding.
@@ -29,17 +39,13 @@ impl<Permit> Eq for HoldingLocator<Permit> {}
 
 impl<Permit: Copy> HoldingLocator<Permit> {
     pub fn pend_id(self) -> PendId {
-        let id = self.pend.0.id();
-        PendId {
-            position: id.position,
-            generation: id.generation,
-        }
+        self.pend.id()
     }
 
     #[cfg(any(limen_cooperative, test))]
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.slot.plan(plan);
-        self.pend.0.plan_chain(plan)
+        self.pend.branch().plan_chain(plan)
     }
 
     pub(super) fn check_holding(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -53,13 +59,13 @@ impl<Permit: Copy> HoldingLocator<Permit> {
     #[cfg(any(limen_cooperative, test))]
     pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
         self.check_holding(held)?;
-        self.pend.0.check_chain(held)?;
+        self.pend.branch().check_chain(held)?;
         self.pend.ledger::<Permit>(held)?.resolve()
     }
 }
 
 /// Storage retention limited to the scope of `HoldingAccess::with_borrow`.
-pub struct StorageBorrow(pub(super) BranchLocator);
+pub struct StorageBorrow(PendLocator);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecordObservation {
@@ -67,7 +73,19 @@ pub struct RecordObservation {
     pub revoked: bool,
 }
 
+const REFERENCE_LIMIT: usize = 64;
+
 impl StorageBorrow {
+    pub(super) fn retain(original: PendLocator, held: &mut TurnAccess<'_>) -> Result<Self, Error> {
+        original.branch().get(held)?;
+        let references = original.storage.references();
+        if references.load(Ordering::Relaxed) == REFERENCE_LIMIT {
+            return Err(Error::References);
+        }
+        references.fetch_add(1, Ordering::Relaxed);
+        Ok(Self(original))
+    }
+
     pub fn observe(&self) -> Result<RecordObservation, Error> {
         self.0.storage.observe(self.0.generation)
     }

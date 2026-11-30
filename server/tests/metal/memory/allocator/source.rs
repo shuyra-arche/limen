@@ -135,7 +135,7 @@ fn derive_flat_grant(
     receiver.plan(&mut plan);
     plan.acquire(Fast, |held| {
         let permit = parent.resolve(held)?;
-        parent.derive(held, receiver, permit)
+        receiver.derive(held, parent, permit)
     })
     .unwrap()
     .unwrap()

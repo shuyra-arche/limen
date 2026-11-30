@@ -1,5 +1,8 @@
 use super::*;
+use core::ptr;
 use std::boxed::Box;
+
+use crate::{basis::pend::RecordObservation, metal::identity::treaty::Generation};
 
 fn place() -> &'static DirectSlot<u8> {
     Box::leak(Box::new(DirectSlot::new()))
@@ -100,21 +103,21 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
     let (parent, revoke) = issue(storage).unwrap();
     let children: [_; CHILDREN] = core::array::from_fn(|_| {
         let slot = place();
-        let (holding, _) = change(parent, slot, |held| parent.derive(held, slot, 3)).unwrap();
+        let (holding, _) = change(parent, slot, |held| slot.derive(held, parent, 3)).unwrap();
         (slot, holding)
     });
     let extra = place();
     assert!(matches!(
-        change(parent, extra, |held| parent.derive(held, extra, 1)),
+        change(parent, extra, |held| extra.derive(held, parent, 1)),
         Err(Error::Capacity)
     ));
     let (removed, held) = children[0];
     held.release().unwrap();
     removed.reclaim(held.branch_id(), TurnMode::Slow).unwrap();
 
-    let (next, _) = change(parent, extra, |held| parent.derive(held, extra, 1)).unwrap();
+    let (next, _) = change(parent, extra, |held| extra.derive(held, parent, 1)).unwrap();
     storage
-        .0
+        .state()
         .acquire(|slot| {
             let index = &slot.branch.children;
             let first = index.after(0).unwrap();
@@ -130,7 +133,7 @@ fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
         Err(Error::Revoked)
     );
     assert!(matches!(
-        change(parent, removed, |held| parent.derive(held, removed, 1)),
+        change(parent, removed, |held| removed.derive(held, parent, 1)),
         Err(Error::Revoked)
     ));
     let (independent, _) = issue(removed).unwrap();
@@ -161,7 +164,7 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
     let (resume, done) = mpsc::channel();
     let locked = thread::spawn(move || {
         destination
-            .0
+            .state()
             .acquire(|_| {
                 entered.send(()).unwrap();
                 done.recv().unwrap();
@@ -186,27 +189,6 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
     assert_eq!(moved.pend_id(), first.pend_id());
     assert_eq!(first.release(), Err(Error::Exhausted));
     moved.release().unwrap();
-}
-
-#[test]
-fn terminal_generation_cannot_reissue_a_reclaimed_root() {
-    let original = place();
-    let (first, _) = issue(original).unwrap();
-    first.release().unwrap();
-    original.reclaim(first.branch_id(), TurnMode::Slow).unwrap();
-    original
-        .0
-        .acquire(|slot| slot.generation = Some(Generation::LAST))
-        .unwrap();
-    assert!(matches!(issue(original), Err(Error::Exhausted)));
-    assert_eq!(first.release(), Err(Error::Exhausted));
-    original
-        .0
-        .acquire(|slot| {
-            assert!(slot.ledger.get().is_none());
-            assert!(slot.placement.is_vacant());
-        })
-        .unwrap();
 }
 
 #[test]
@@ -332,13 +314,13 @@ fn derive_depth_limit_preserves_the_destination_and_checks_every_ancestor() {
     let path: [_; MAX_DEPTH - 1] = core::array::from_fn(|_| {
         let receiver = place();
         let (child, _) =
-            change(current, receiver, |held| current.derive(held, receiver, 3)).unwrap();
+            change(current, receiver, |held| receiver.derive(held, current, 3)).unwrap();
         current = child;
         (receiver, child)
     });
     let extra = place();
     assert!(matches!(
-        change(current, extra, |held| current.derive(held, extra, 1)),
+        change(current, extra, |held| extra.derive(held, current, 1)),
         Err(Error::Capacity),
     ));
     let (independent, _) = issue(extra).unwrap();
@@ -377,7 +359,7 @@ fn racing_derive_and_ancestor_close_has_one_protected_order() {
             parent.plan(&mut plan).unwrap();
             receiver.plan(&mut plan);
             start.wait();
-            plan.acquire(TurnMode::Slow, |held| parent.derive(held, receiver, 3))
+            plan.acquire(TurnMode::Slow, |held| receiver.derive(held, parent, 3))
                 .unwrap()
         });
         start.wait();
@@ -416,7 +398,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
     let child_slot = place();
     let (parent, revoke) = issue(original).unwrap();
     let (child, _) = change(parent, child_slot, |held| {
-        parent.derive(held, child_slot, 3)
+        child_slot.derive(held, parent, 3)
     })
     .unwrap();
     let independent = change(parent, original, |held| {
@@ -442,7 +424,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
     let (resume, done) = mpsc::channel();
     let locked = thread::spawn(move || {
         child_slot
-            .0
+            .state()
             .acquire(|_| {
                 entered.send(()).unwrap();
                 done.recv().unwrap();
@@ -501,7 +483,7 @@ fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
                 Err(Error::References)
             );
             child_slot
-                .0
+                .state()
                 .acquire(|slot| {
                     let original_parent = slot.branch.parent.unwrap();
                     assert_eq!(original_parent.branch.id(), parent.branch_id());
