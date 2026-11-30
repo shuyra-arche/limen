@@ -118,6 +118,8 @@ static MAINTENANCE_ZERO: MaintenanceZero = MaintenanceZero::new();
 mod flat_conversion;
 #[path = "flat_recoverable.rs"]
 mod flat_recoverable;
+#[path = "mapping_target.rs"]
+mod mapping_target;
 
 type Table = (&'static TableStore, TableId);
 
@@ -807,6 +809,8 @@ pub(super) unsafe fn check(
         Ok(ProjectionProgress::Removed)
     );
     assert_eq!(owner.observe_projection(projection), Err(nest::Error::Gone));
+
+    unsafe { mapping_target::check(owner, span, virtual_address, cell, &load, adjacent) };
 
     // A second change loses to Unmap after the first target Make.
     // Both the old and possible target effects must be retired by the

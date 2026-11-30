@@ -63,6 +63,13 @@ impl AccessPreparation {
 }
 
 impl PreparedAccess {
+    pub(in crate::basis) fn region(&self) -> super::CellRegion {
+        super::CellRegion {
+            cell: self.id.0.scope(),
+            bytes: self.range,
+        }
+    }
+
     pub(in crate::basis) fn physical(&self) -> PhysicalRange {
         self.physical
     }
