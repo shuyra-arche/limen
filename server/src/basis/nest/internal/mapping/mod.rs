@@ -68,12 +68,33 @@ impl Placement {
     }
 }
 
+/// The relation retained by the address owner from Map through settlement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MappingObservation {
+    pub id: MappingId,
+    pub placement: Placement,
+    pub range: InternalRange,
+    pub target: cell::CellRegion,
+}
+
 struct Mapping {
+    target: cell::CellRegion,
     id: MappingId,
     placement: Placement,
     range: InternalRange,
     retirement: Option<&'static MappingRetirement>,
     projection: Projection,
+}
+
+impl Mapping {
+    fn relation(&self) -> MappingObservation {
+        MappingObservation {
+            id: self.id,
+            placement: self.placement,
+            range: self.range,
+            target: self.target,
+        }
+    }
 }
 
 pub struct MappingStorage<const CAPACITY: usize> {
@@ -141,6 +162,29 @@ impl MappingIndex {
                 .expect("indexed Mapping")
                 .1
                 .id,
+        )
+    }
+
+    fn at(&self, address: InternalAddress) -> Option<MappingObservation> {
+        let slot = self.tree.find(|slot| {
+            let (_, mapping) = self
+                .entries
+                .published_at(slot.index())
+                .expect("indexed Mapping");
+            if address < mapping.range.start() {
+                Ordering::Less
+            } else if address >= mapping.range.end() {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        })?;
+        Some(
+            self.entries
+                .published_at(slot.index())
+                .expect("indexed Mapping")
+                .1
+                .relation(),
         )
     }
 
@@ -244,6 +288,27 @@ impl Work {
 }
 
 impl LocalNest<'_, '_> {
+    /// Inspect the exact retained address relation, including a partially
+    /// installed or withdrawing Mapping. Observation grants no access.
+    pub fn observe_mapping(&self, id: MappingId) -> Result<MappingObservation, Error> {
+        self.binding.state().acquire(|state| {
+            state.record(self.id())?;
+            Ok(state.mappings.original(id)?.relation())
+        })?
+    }
+
+    /// Look up one byte in the original half-open address index. A Span
+    /// reservation or a vacant slot has no Mapping target.
+    pub fn mapping_at(
+        &self,
+        address: InternalAddress,
+    ) -> Result<Option<MappingObservation>, Error> {
+        self.binding.state().acquire(|state| {
+            state.record(self.id())?;
+            Ok(state.mappings.at(address))
+        })?
+    }
+
     /// Consume a Prepared access only if the selected placement, Cell authority,
     /// Mapping slot and retained native leaf can jointly admit it.
     /// Failure leaves the original preparation in its original receiver.
@@ -329,6 +394,7 @@ impl LocalNest<'_, '_> {
                 state.mappings.publish(
                     position,
                     Mapping {
+                        target: input.region(),
                         id,
                         placement,
                         range,

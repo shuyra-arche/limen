@@ -18,8 +18,8 @@ mod retirement;
 mod span;
 pub use authority::{NestIssuer, NestReserve, RevocationProgress};
 pub use mapping::{
-    MappingId, MappingStorage, Placement, ProjectionId, ProjectionObservation, ProjectionPhase,
-    ProjectionProgress,
+    MappingId, MappingObservation, MappingStorage, Placement, ProjectionId, ProjectionObservation,
+    ProjectionPhase, ProjectionProgress,
 };
 use mapping::{MappingIndex, Work};
 pub use retirement::{MappingRetired, MappingRetirement};
