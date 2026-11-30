@@ -7,6 +7,9 @@ use core::ptr;
 use limen_treaty::model::{ByteLength, InternalAddress, InternalRange};
 
 mod authority;
+mod context;
+pub use context::{ContextId, ContextObservation, ContextPermit, ContextRights, ContextStorage};
+use context::{ContextIndex, Material};
 mod mapping;
 mod retirement;
 mod span;
@@ -53,17 +56,6 @@ impl NestId {
     fn use_identity<K: 'static>(self, target: UseTarget) -> Option<Key<Self>> {
         let (slot, generation) = target.identity::<K>(self.scope, self.generation)?;
         Some(Key::new(self, slot, generation))
-    }
-}
-
-/// Logical identity of the one execution Context admitted by a LocalRoot.
-/// Its lifetime is exactly one published Nest generation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContextId(NestId);
-
-impl ContextId {
-    pub fn nest(self) -> NestId {
-        self.0
     }
 }
 
@@ -128,6 +120,7 @@ pub struct Nest {
 pub(crate) struct State {
     generation: Option<Generation>,
     record: Option<Record>,
+    contexts: Option<ContextIndex>,
     spans: SpanIndex,
     mappings: MappingIndex,
 }
@@ -202,7 +195,7 @@ impl Binding {
     }
 
     pub(crate) fn context(self) -> ContextId {
-        ContextId(self.id)
+        ContextId::local(self.id)
     }
 
     pub(crate) fn state(self) -> &'static TurnLock<State> {
@@ -229,10 +222,27 @@ impl Nest {
         spans: &'static mut SpanStorage<SPANS>,
         mappings: &'static mut MappingStorage<MAPPINGS>,
     ) -> Result<Self, Error> {
+        Self::with_storage(spans, mappings, None)
+    }
+
+    pub fn new_with_contexts<const SPANS: usize, const MAPPINGS: usize, const CONTEXTS: usize>(
+        spans: &'static mut SpanStorage<SPANS>,
+        mappings: &'static mut MappingStorage<MAPPINGS>,
+        contexts: &'static mut ContextStorage<CONTEXTS>,
+    ) -> Result<Self, Error> {
+        Self::with_storage(spans, mappings, Some(ContextIndex::new(contexts)?))
+    }
+
+    fn with_storage<const SPANS: usize, const MAPPINGS: usize>(
+        spans: &'static mut SpanStorage<SPANS>,
+        mappings: &'static mut MappingStorage<MAPPINGS>,
+        contexts: Option<ContextIndex>,
+    ) -> Result<Self, Error> {
         Ok(Self {
             state: TurnLock::new(State {
                 generation: None,
                 record: None,
+                contexts,
                 spans: SpanIndex::new(spans)?,
                 mappings: MappingIndex::new(mappings)?,
             }),
@@ -270,12 +280,16 @@ impl Nest {
                     phase: Phase::Open,
                     recoverable_refs: 0,
                 });
-                Ok(id)
+                Ok((
+                    id,
+                    state.contexts.as_mut().map(ContextIndex::take_materials),
+                ))
             })
             .map_err(Error::from)
             .and_then(core::convert::identity);
         match published {
-            Ok(id) => Ok(LocalNest {
+            Ok((id, context_material)) => Ok(LocalNest {
+                context_material,
                 binding: Binding { nest: self, id },
                 root,
                 work: Work::new(),
@@ -302,6 +316,7 @@ impl Nest {
 /// handle does not reopen its table pages or erase the stable record.
 #[must_use]
 pub struct LocalNest<'control, 'scope> {
+    context_material: Option<&'static mut [Option<Material>]>,
     binding: Binding,
     root: LocalRoot<'control, 'scope, CellPage>,
     work: Work,
@@ -592,6 +607,9 @@ impl LocalNest<'_, '_> {
             }
             return Ok(Progress::Pending);
         }
+        if self.context_material.is_some() && self.drain_contexts()? {
+            return Ok(Progress::Pending);
+        }
         // Draining closes new admission. Never retain the Nest Turn across
         // native root installation or an independently protected refund.
         if unsafe { self.root.advance_retirement(TurnMode::Slow) }.map_err(Error::from)?
@@ -605,6 +623,13 @@ impl LocalNest<'_, '_> {
             assert_eq!(record.recoverable_refs, 0);
             assert!(state.spans.is_empty());
             assert!(state.mappings.is_empty());
+            if let Some(material) = self.context_material.take() {
+                state
+                    .contexts
+                    .as_mut()
+                    .expect("original Context directory")
+                    .return_materials(material);
+            }
             state.record = None;
             Ok::<(), Error>(())
         })??;

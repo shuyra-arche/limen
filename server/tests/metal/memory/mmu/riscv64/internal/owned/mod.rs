@@ -16,7 +16,8 @@ use limen_server::{
         cell::CellSlot,
         cell::table::{CellPage, TableError, publish as publish_table_cell},
         nest::{
-            self, LocalNest, MappingStorage, Nest, NestIssuer, NestReserve, Progress, SpanStorage,
+            self, ContextStorage, LocalNest, MappingStorage, Nest, NestIssuer, NestReserve,
+            Progress, SpanStorage,
         },
         pend::{
             self, DirectSlot, Pend, RecordSlot,
@@ -70,7 +71,7 @@ const BASE: u64 = 0x8460_0000;
 const PEND_BASE: u64 = 0x8430_0000;
 const PAGES: usize = 32;
 const BACKING: usize = 8;
-const CAPACITY: usize = 16;
+const CAPACITY: usize = 19;
 const FORMAT: Format = Format::Sv39;
 const ALIAS: u64 = 0xffff_ffc0_0000_0000;
 
@@ -88,6 +89,11 @@ static REPLACEMENT: Witness = Witness([0x8c11_772e_3210_6543; 512]);
 static mut WRITABLE: u64 = 0x1234;
 static mut ISSUER: MaybeUninit<NestIssuer> = MaybeUninit::uninit();
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+static SUCCESSOR_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+static LAST_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static RESERVE_AUTHORITY: DirectSlot<NestReserve> = DirectSlot::new();
@@ -417,6 +423,107 @@ fn check_retained_root<'control, 'scope>(
     active
 }
 
+#[inline(never)]
+fn retained_node(tree: &Tree<'_>, slot: usize) -> (Node, RetainedRoot<CellPage>) {
+    let node = tree.allocate_node(slot, FORMAT.levels() - 1, 0);
+    let root = unsafe { RetainedRoot::prepare(node.store, node.id, Fast) }.unwrap();
+    (node, root)
+}
+
+#[inline(never)]
+fn check_contexts(nest: &Nest, owner: &mut LocalNest<'_, '_>, tree: &Tree<'_>) {
+    let balance = tree.allowance.balance().unwrap();
+    let primary = owner.context();
+    let primary_view = nest.observe_context(primary).unwrap();
+    let (first, root) = retained_node(tree, CAPACITY - 2);
+    let (id, admin, revoker) = owner.create_context(root, &ADMIN, Fast).ok().unwrap();
+    assert_ne!(id, primary);
+    assert_eq!(id.nest(), primary.nest());
+    assert_eq!(nest.observe_context(id).unwrap().root, first.id);
+    assert_eq!(
+        owner.advance_context_retirement(id, Fast),
+        Err(nest::Error::State)
+    );
+    let (second, root) = retained_node(tree, CAPACITY - 3);
+    let (root, error) = owner
+        .create_context(root, &SUCCESSOR_ADMIN, Fast)
+        .err()
+        .unwrap();
+    assert_eq!(error, nest::Error::Capacity);
+    assert_eq!(root.id(), second.id);
+    let (inspect, _) = owner
+        .derive_context(admin, &INSPECT, nest::ContextRights::Inspect, Fast)
+        .unwrap();
+    assert!(matches!(
+        owner.derive_context(
+            inspect,
+            &LAST_ADMIN,
+            nest::ContextRights::InspectAndShut,
+            Fast
+        ),
+        Err(nest::Error::Scope)
+    ));
+    assert_eq!(
+        nest.inspect_context(inspect, Fast),
+        nest.observe_context(id)
+    );
+    assert_eq!(
+        nest.shut_context_authorized(inspect, Fast),
+        Err(nest::Error::Scope)
+    );
+    nest.shut_context_authorized(admin, Fast).unwrap();
+    revoker.revoke().unwrap();
+    assert_eq!(
+        nest.inspect_context(inspect, Fast),
+        Err(nest::Error::Pend(pend::Error::Revoked))
+    );
+    assert_eq!(
+        owner.advance_context_retirement(id, Fast),
+        Ok(Progress::Pending)
+    );
+    owner.shut_context(id).unwrap();
+    assert_eq!(
+        nest.observe_context(id).unwrap().phase,
+        nest::Phase::Draining
+    );
+    for _ in 0..16 {
+        if owner.advance_context_retirement(id, Fast).unwrap() == Progress::Retired {
+            break;
+        }
+    }
+    assert_eq!(nest.observe_context(id), Err(nest::Error::Gone));
+    assert_eq!(first.store.locate(first.allocation), Ok(None));
+    let (root, failure) = owner.create_context(root, &ADMIN, Fast).err().unwrap();
+    assert!(matches!(failure, nest::Error::Pend(_)));
+    assert_eq!(root.id(), second.id);
+    inspect.release().unwrap();
+    admin.release().unwrap();
+    let (next, next_admin, _) = owner
+        .create_context(root, &SUCCESSOR_ADMIN, Fast)
+        .ok()
+        .unwrap();
+    assert_ne!(id, next);
+    assert_eq!(owner.shut_context(id), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_context(next).unwrap().root, second.id);
+    nest.shut_context_authorized(next_admin, Fast).unwrap();
+    for _ in 0..16 {
+        if owner.advance_context_retirement(next, Fast).unwrap() == Progress::Retired {
+            break;
+        }
+    }
+    assert_eq!(nest.observe_context(next), Err(nest::Error::Gone));
+    assert_eq!(
+        nest.inspect_context(next_admin, Fast),
+        Err(nest::Error::Gone)
+    );
+    next_admin.release().unwrap();
+    assert_eq!(tree.allowance.balance(), Ok(balance));
+    assert_eq!(nest.observe_context(primary), Ok(primary_view));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS nest-context retained=2 capacity-return=1 reused=1 stale=1 independent-refund=1 derive=1 revoke=1\n",
+    );
+}
+
 pub fn check(boot: &mut Boot<'_>) {
     smp::start(boot);
     smp::check_pool(boot);
@@ -563,10 +670,17 @@ pub fn check(boot: &mut Boot<'_>) {
     assert_eq!(allowance.balance(), Ok(charged));
 
     let nest = unsafe {
-        (&mut *(&raw mut NEST))
-            .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap())
+        (&mut *(&raw mut NEST)).write(
+            Nest::new_with_contexts(
+                &mut *(&raw mut SPANS),
+                &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut CONTEXTS),
+            )
+            .unwrap(),
+        )
     };
     let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
+    check_contexts(nest, &mut owner, &tree);
     let issuer = unsafe { (&mut *(&raw mut ISSUER)).write(issuer) };
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
     assert!(data_start - PAGE >= BASE + (BACKING + CAPACITY) as u64 * PAGE);
@@ -661,8 +775,21 @@ pub fn check(boot: &mut Boot<'_>) {
     unsafe { asm!("ld {}, 0({})", out(reg) witness, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(witness, WITNESS.0[0]);
     limen_server::metal::platform::boot::treaty::write("BEGIN owned root retirement\n");
+    let (last, root) = retained_node(&tree, CAPACITY - 4);
+    let (last_context, last_admin, _) = owner.create_context(root, &LAST_ADMIN, Fast).ok().unwrap();
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
+    // Parent retirement discovers the open child and carries the original
+    // tree through its own return before withdrawing the primary installation.
+    for _ in 0..18 {
+        if nest.observe_context(last_context) == Err(nest::Error::Gone) {
+            break;
+        }
+        assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
+    }
+    assert_eq!(nest.observe_context(last_context), Err(nest::Error::Gone));
+    last_admin.release().unwrap();
+    assert_eq!(last.store.locate(last.allocation), Ok(None));
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
     assert_eq!(Context::current(), Some(Context::BARE));
     // More than one real subtree is owned by this root. Each refund
