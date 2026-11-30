@@ -1,10 +1,12 @@
 //! Bounded discovery of original uses under a closed ordinary admission gate.
 
+#[cfg(limen_cooperative)]
+use super::AccessConsumer;
 #[cfg(any(limen_cooperative, test))]
 use super::maintenance::{MaintenanceId, MaintenancePhase};
 use super::{
-    AccessId, AccessOwner, AccessPhase, AccessPreparation, Admission, CellConstruction, CellId,
-    CellSlot, Error, Role, State, TurnMode,
+    AccessId, AccessPreparation, AccessState, Admission, CellConstruction, CellId, CellSlot, Error,
+    Role, State, TurnMode,
 };
 
 /// A single original position is examined per discovery step. End means
@@ -14,8 +16,8 @@ use super::{
 pub enum AccessDiscovery {
     More,
     #[cfg(limen_cooperative)]
-    Mapping {
-        mapping: crate::basis::nest::MappingId,
+    Accepted {
+        consumer: AccessConsumer,
         access: AccessId,
     },
     End,
@@ -25,8 +27,8 @@ enum Position {
     Empty,
     Prepared(&'static AccessPreparation, AccessId),
     #[cfg(limen_cooperative)]
-    Mapping {
-        mapping: crate::basis::nest::MappingId,
+    Accepted {
+        consumer: AccessConsumer,
         access: AccessId,
     },
     End,
@@ -157,13 +159,11 @@ impl AccessCursor {
         {
             return Err(Error::Scope);
         }
-        match (record.phase, record.owner) {
-            (AccessPhase::Prepared, AccessOwner::Preparation(receiver)) => {
-                Ok(Position::Prepared(receiver, record.id))
-            }
+        match record.state {
+            AccessState::Prepared { receiver, .. } => Ok(Position::Prepared(receiver, record.id)),
             #[cfg(limen_cooperative)]
-            (AccessPhase::Accepted, AccessOwner::Mapping(mapping)) => Ok(Position::Mapping {
-                mapping,
+            AccessState::Accepted(consumer) => Ok(Position::Accepted {
+                consumer,
                 access: record.id,
             }),
             _ => Err(Error::Access),
@@ -171,8 +171,8 @@ impl AccessCursor {
     }
 
     /// Cancel a real unaccepted preparation or discover an accepted
-    /// Mapping. In the latter case keep the cursor at its exact position
-    /// until the original Nest jointly takes the retirement responsibility.
+    /// consumer. Keep the cursor at its exact position until the original
+    /// consumer jointly takes the retirement responsibility.
     /// Busy or a failed cancellation does not skip the original record.
     pub fn advance(&mut self, mode: TurnMode) -> Result<AccessDiscovery, Error> {
         let slot = self.slot;
@@ -196,8 +196,8 @@ impl AccessCursor {
                 Ok(AccessDiscovery::More)
             }
             #[cfg(limen_cooperative)]
-            Position::Mapping { mapping, access } => {
-                Ok(AccessDiscovery::Mapping { mapping, access })
+            Position::Accepted { consumer, access } => {
+                Ok(AccessDiscovery::Accepted { consumer, access })
             }
         }
     }
@@ -207,14 +207,14 @@ impl AccessCursor {
         self.slot
     }
 
-    /// The original Cell and Nest are jointly protected. Confirm that
-    /// this exact discovered use still belongs to that Mapping; an empty
+    /// The original Cell and consumer are jointly protected. Confirm that
+    /// this exact discovered use still belongs to that consumer; an empty
     /// position in the same closed generation is already settled.
     #[cfg(limen_cooperative)]
-    pub(in crate::basis) fn check_mapping(
+    pub(in crate::basis) fn check_consumer(
         &self,
         held: &mut super::CellTurn<'_>,
-        mapping: crate::basis::nest::MappingId,
+        consumer: AccessConsumer,
         access: AccessId,
     ) -> Result<bool, Error> {
         if !core::ptr::eq(held.slot, self.slot)
@@ -225,15 +225,15 @@ impl AccessCursor {
         }
         match self.position(held.state)? {
             Position::Empty => Ok(false),
-            Position::Mapping {
-                mapping: original,
+            Position::Accepted {
+                consumer: original,
                 access: id,
-            } if original == mapping && id == access => Ok(true),
+            } if original == consumer && id == access => Ok(true),
             _ => Err(Error::Scope),
         }
     }
 
-    /// Called only after the original joint Nest/Cell handoff or proof
+    /// Called only after the original joint consumer handoff or proof
     /// of absence. Not a public cursor skip.
     #[cfg(limen_cooperative)]
     pub(in crate::basis) fn acknowledge(

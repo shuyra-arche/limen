@@ -12,14 +12,18 @@ use core::{
     },
     time::Duration,
 };
+use guest::execution::Resident;
+use limen_server::basis::room::{ChargeSettlement, PeriodRecord};
+use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::execution::{
+    self as handoff, Current, DeadlineProgress, Error, FundConfig, FundError, KernelBinding,
+    PreparedFund,
+};
+use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
     basis::{
-        execution::{
-            ChargeSettlement, Current, DeadlineProgress, Error, Execution, Fund, FundConfig,
-            FundError, KernelBinding, PeriodRecord, RuntimeEntry,
-        },
-        room::{Occupancy, Participants},
+        room::{Admissions, FundId, Occupancy, Participants},
         sign::Sign,
         unit::{End, Stacks, UnitRecord},
     },
@@ -59,9 +63,9 @@ struct Local {
     processor: AtomicUsize,
     line: UnsafeCell<MaybeUninit<Reception>>,
     counter: UnsafeCell<MaybeUninit<Counter<'static>>>,
-    sign: UnsafeCell<MaybeUninit<Sign<'static, 1>>>,
+    sign: UnsafeCell<MaybeUninit<Sign<'static, 1, Occupancy>>>,
     timer: UnsafeCell<MaybeUninit<StopSource<Timer<'static>>>>,
-    fund: UnsafeCell<MaybeUninit<Fund<'static>>>,
+    fund: UnsafeCell<MaybeUninit<FundId>>,
     periods: UnsafeCell<[PeriodRecord; 1]>,
     first: UnsafeCell<MaybeUninit<Occupancy>>,
     ready: AtomicUsize,
@@ -101,12 +105,12 @@ impl Local {
         }
     }
 
-    fn fund(&'static self) -> &'static Fund<'static> {
+    fn fund(&'static self) -> FundId {
         assert_eq!(self.ready.load(Acquire), 1);
-        unsafe { (&*self.fund.get()).assume_init_ref() }
+        unsafe { (&*self.fund.get()).assume_init_read() }
     }
 
-    fn sign(&'static self) -> &'static Sign<'static, 1> {
+    fn sign(&'static self) -> &'static Sign<'static, 1, Occupancy> {
         assert_eq!(self.ready.load(Acquire), 1);
         unsafe { (&*self.sign.get()).assume_init_ref() }
     }
@@ -122,25 +126,36 @@ impl Local {
     }
 }
 
-static LOCALS: [Local; 2] = [const { Local::new() }; 2];
-static HOOKS: [Binding<usize>; 2] = [Binding::new(0, interrupt), Binding::new(1, interrupt)];
-static VECTORS: [RuntimeTrap; 2] = [
+static LOCALS: [Local; 3] = [const { Local::new() }; 3];
+static HOOKS: [Binding<usize>; 3] = [
+    Binding::new(0, interrupt),
+    Binding::new(1, interrupt),
+    Binding::new(2, interrupt),
+];
+static VECTORS: [RuntimeTrap; 3] = [
     RuntimeTrap::new(HOOKS[0].entry(), Sources::Timer),
     RuntimeTrap::new(HOOKS[1].entry(), Sources::Timer),
+    RuntimeTrap::new(HOOKS[2].entry(), Sources::Timer),
 ];
 static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
+static LIMITED_STACK: Stack<{ 32 * 1024 }> = Stack::new();
+static LIMITED_LOCAL: LocalStorage<2> = LocalStorage::new(Supply::new());
+static LIMITED: Minor = Minor::new(&LIMITED_STACK, &LIMITED_LOCAL);
+static SETTLEMENT_REJECTED: AtomicUsize = AtomicUsize::new(0);
 
 static mut TREE: [u8; 64 * 1024] = [0; 64 * 1024];
 static mut DESCRIPTION: MaybeUninit<DeviceTree<'static>> = MaybeUninit::uninit();
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
-static mut PARTICIPANTS: Participants<2> = Participants::new();
-static mut DISPATCHERS: Dispatchers<Occupancy, 2> = Dispatchers::new();
-static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static mut ADMISSIONS: Admissions<2> = Admissions::new();
+static mut PARTICIPANTS: Participants<3> = Participants::new();
+static mut DISPATCHERS: Dispatchers<Occupancy, 3> = Dispatchers::new();
+static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut MAJOR_RUNTIME: MaybeUninit<RuntimeEntry<fn() -> !>> = MaybeUninit::uninit();
 static MINOR_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(schedule_minor, ());
+static LIMITED_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(reject_attachment, ());
 
 unsafe extern "C" {
     static limen_test_shared_fund_begin: u8;
@@ -149,16 +164,18 @@ unsafe extern "C" {
 
 pub(crate) fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let major = boot.processor();
-    let peer = (0..2)
+    let mut peers = (0..3)
         .filter(|processor| *processor != major)
-        .find(|processor| {
+        .filter(|processor| {
             boot.riscv_cpus()
                 .cpu(*processor as u64)
                 .is_some_and(|cpu| cpu.enabled())
-        })
-        .expect("actual second processor");
+        });
+    let peer = peers.next().expect("actual second processor");
+    let limited = peers.next().expect("actual third processor");
     LOCALS[0].processor.store(major, Relaxed);
     LOCALS[1].processor.store(peer, Relaxed);
+    LOCALS[2].processor.store(limited, Relaxed);
     let description = boot.device_tree_description().unwrap();
     let bytes = description.bytes();
     let tree = unsafe { &mut *(&raw mut TREE) };
@@ -171,11 +188,13 @@ pub(crate) fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     assert_eq!(line.hart(), major as u64);
     assert!(matches!(Supervisor::take(), Err(ReceptionError::Busy)));
     unsafe { (&mut *LOCALS[0].line.get()).write(line) };
-    let execution = Execution::new(
+    let execution = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
+        KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
     )
@@ -189,31 +208,38 @@ pub(crate) fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
             .unwrap(),
     );
     unsafe { MINOR.start(peer, minor, 1, &mut startup) }.unwrap();
+    unsafe { LIMITED.start(limited, minor, 2, &mut startup) }.unwrap();
     let runtime = unsafe {
         (&mut *(&raw mut MAJOR_RUNTIME)).write(RuntimeEntry::new(schedule_major, complete))
     };
-    unsafe { execution.run(runtime) }.expect("major dispatcher")
+    unsafe { execution.dispatchers.run(runtime) }.expect("major dispatcher")
 }
 
-fn execution() -> &'static Execution {
+fn execution() -> &'static Resident {
     unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
 }
 
 fn minor(processor: usize, index: usize) -> ! {
-    assert_eq!(index, 1);
-    assert_eq!(LOCALS[1].processor.load(Relaxed), processor);
+    assert!((1..3).contains(&index));
+    assert_eq!(LOCALS[index].processor.load(Relaxed), processor);
     let line = Supervisor::take().expect("original minor reception").timer;
     assert_eq!(line.hart(), processor as u64);
     assert!(matches!(Supervisor::take(), Err(ReceptionError::Busy)));
-    unsafe { (&mut *LOCALS[1].line.get()).write(line) };
-    unsafe { execution().run(&MINOR_RUNTIME) }.expect("minor dispatcher")
+    unsafe { (&mut *LOCALS[index].line.get()).write(line) };
+    let runtime = if index == 1 {
+        &MINOR_RUNTIME
+    } else {
+        &LIMITED_RUNTIME
+    };
+    unsafe { execution().dispatchers.run(runtime) }.expect("minor dispatcher")
 }
 
 fn schedule_major(complete: &'static fn() -> !) -> ! {
     schedule(0);
     await_flag(LOCALS[0].counter(), &LOCALS[1].done);
+    await_flag(LOCALS[0].counter(), &SETTLEMENT_REJECTED);
     write(
-        "PASS rv64-fund-smp processors=2 overlapping=2 native-stops=2 exact-accounts=4 cross-rejected=2 masked-wait-denied=2\n",
+        "PASS rv64-fund-smp funded-processors=2 overlapping=2 native-stops=2 exact-accounts=4 cross-rejected=2 masked-wait-denied=2 low-supply-rejections=2\n",
     );
     complete()
 }
@@ -229,7 +255,31 @@ fn quota(index: usize) -> Duration {
     Duration::from_secs(4 + index as u64)
 }
 
-fn prepare(index: usize) {
+fn reject_attachment(_: &'static ()) -> ! {
+    assert_eq!(limen_server::metal::sync::treaty::turn_capacity(), Some(2));
+    let execution = execution();
+    let prepared = prepare(2);
+    let rejected = handoff::attach_fund(&execution.room, &execution.dispatchers, prepared)
+        .expect_err("two nodes cannot settle Direct with Cage");
+    assert_eq!(rejected.reason, FundError::Execution(Error::Capacity));
+    let (timer, periods) = rejected.prepared.return_supply();
+    assert_eq!(
+        core::ptr::from_mut(timer).addr(),
+        LOCALS[2].timer.get().addr()
+    );
+    assert_eq!(periods.as_ptr(), LOCALS[2].periods.get().cast());
+    assert!(matches!(timer.confirmed_deadline(), Ok(None)));
+    assert_eq!(
+        handoff::attach(&execution.room, &execution.dispatchers),
+        Err(Error::Capacity)
+    );
+    SETTLEMENT_REJECTED.store(1, Release);
+    loop {
+        spin_loop();
+    }
+}
+
+fn prepare(index: usize) -> PreparedFund<'static> {
     let local = &LOCALS[index];
     let hart = local.processor.load(Relaxed) as u64;
     let tree = unsafe { *(&*(&raw const DESCRIPTION)).assume_init_ref() };
@@ -280,11 +330,9 @@ fn prepare(index: usize) {
     let sign = unsafe { (&mut *local.sign.get()).write(Sign::new(clock)) };
     let periods = unsafe { &mut *local.periods.get() };
     let timer = unsafe { (&mut *local.timer.get()).write(StopSource::new(timer)) };
-    let fund = unsafe { Fund::new(timer, timing, config, sign, periods) }.unwrap();
-    let fund = unsafe { (&mut *local.fund.get()).write(fund) };
+    let fund = unsafe { PreparedFund::new(timer, timing, config, sign, periods) }.unwrap();
     unsafe { VECTORS[index].install() }.unwrap();
-    execution().attach_fund(fund).unwrap();
-    local.ready.store(1, Release);
+    fund
 }
 
 fn await_flag(counter: &Counter<'_>, flag: &AtomicUsize) {
@@ -300,33 +348,58 @@ fn await_flag(counter: &Counter<'_>, flag: &AtomicUsize) {
 }
 
 fn schedule(index: usize) {
-    prepare(index);
     let local = &LOCALS[index];
     let other = &LOCALS[1 - index];
     let execution = execution();
+    let fund = handoff::attach_fund(&execution.room, &execution.dispatchers, prepare(index))
+        .expect("original funded participation");
+    unsafe { (&mut *local.fund.get()).write(fund) };
+    local.ready.store(1, Release);
     let fund = local.fund();
     let sign = local.sign();
     let counter = local.counter();
     await_flag(counter, &other.ready);
     assert_eq!(
-        execution.funded_period(other.fund()),
-        Err(FundError::Execution(Error::Protection)),
+        execution
+            .room
+            .funded_period(&execution.dispatchers, other.fund()),
+        Err(limen_server::basis::room::Error::Gone),
     );
     assert_eq!(
-        execution.service_funded_deadlines(fund, other.sign(), NonZeroUsize::MIN),
+        handoff::service_funded_deadlines(
+            &execution.room,
+            &execution.dispatchers,
+            fund,
+            other.sign(),
+            NonZeroUsize::MIN
+        ),
         Err(FundError::Execution(Error::Timing)),
     );
-    let period = execution.funded_period(fund).unwrap();
+    let period = execution
+        .room
+        .funded_period(&execution.dispatchers, fund)
+        .unwrap();
     let span = (&raw const limen_test_shared_fund_begin).addr()
         ..(&raw const limen_test_shared_fund_end).addr();
-    let unit = unsafe { execution.create_funded(fund, work, span) }.unwrap();
-    let admission = execution.submit(unit).unwrap();
+    let unit =
+        unsafe { handoff::create_funded(&execution.units, &execution.room, fund, work, span) }
+            .unwrap();
+    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
 
-    let first = execution.enter_funded(fund, sign).unwrap().unwrap();
+    let first = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        fund,
+        sign,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(first.unit(), unit);
     assert_eq!(first.admission(), admission);
     assert_eq!(first.processor(), local.processor.load(Relaxed));
-    assert_eq!(execution.pending_leave(), Ok(Some(first)));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(first)));
     assert_eq!(local.overlap.load(Acquire), 1);
     assert_eq!(local.spans.load(Relaxed), 1);
     assert_eq!(local.interrupts.load(Relaxed), 1);
@@ -334,15 +407,27 @@ fn schedule(index: usize) {
     local.stopped.store(1, Release);
     await_flag(counter, &other.stopped);
     assert_eq!(
-        execution.vacate_funded(fund, other.first()),
+        handoff::vacate_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            fund,
+            other.first()
+        ),
         Err(FundError::Execution(Error::Gone)),
     );
     assert_eq!(
-        execution.vacate_funded(other.fund(), first),
-        Err(FundError::Execution(Error::Protection)),
+        handoff::vacate_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            other.fund(),
+            first
+        ),
+        Err(FundError::Execution(Error::Gone)),
     );
     assert_eq!(
-        execution.advance_funded_period(fund, period),
+        handoff::advance_funded_period(&execution.room, &execution.dispatchers, fund, period),
         Err(FundError::Execution(Error::Busy)),
     );
     let initial = settle(execution, fund, first, counter);
@@ -353,7 +438,16 @@ fn schedule(index: usize) {
     assert!(initial.spent > Duration::ZERO);
     local.finish.store(1, Release);
 
-    let next = execution.enter_funded(fund, sign).unwrap().unwrap();
+    let next = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        fund,
+        sign,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(next.unit(), unit);
     assert_eq!(next.admission(), admission);
     assert_eq!(next.processor(), first.processor());
@@ -361,7 +455,13 @@ fn schedule(index: usize) {
     assert_eq!(local.spans.load(Relaxed), 1);
     assert_eq!(local.interrupts.load(Relaxed), 1);
     assert_eq!(
-        execution.vacate_funded(fund, first),
+        handoff::vacate_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            fund,
+            first
+        ),
         Err(FundError::Execution(Error::Gone)),
     );
     let closed = settle(execution, fund, next, counter);
@@ -369,25 +469,40 @@ fn schedule(index: usize) {
     assert_eq!(closed.spent, initial.spent + closed.evidence.maximum);
     assert_eq!(closed.spent + closed.free, quota(index));
     assert_eq!(closed.excess, Duration::ZERO);
-    execution.finish_end(unit).unwrap();
-    assert_eq!(execution.reap(unit), Ok(End::Returned { value: RETURNED }));
+    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(
-        execution.service_funded_deadlines(fund, sign, NonZeroUsize::MIN),
+        execution.units.reap(unit),
+        Ok(End::Returned { value: RETURNED })
+    );
+    assert_eq!(
+        handoff::service_funded_deadlines(
+            &execution.room,
+            &execution.dispatchers,
+            fund,
+            sign,
+            NonZeroUsize::MIN
+        ),
         Ok(DeadlineProgress::Idle),
     );
     local.done.store(1, Release);
 }
 
 fn settle(
-    execution: &Execution,
-    fund: &Fund<'_>,
+    execution: &Resident,
+    fund: FundId,
     occupancy: Occupancy,
     counter: &Counter<'_>,
 ) -> ChargeSettlement {
     let clock = counter.clock();
     let limit = clock.sample().unwrap().count() + clock.frequency().get();
     loop {
-        match execution.vacate_funded(fund, occupancy) {
+        match handoff::vacate_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            fund,
+            occupancy,
+        ) {
             Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
                 assert!(
                     clock.sample().unwrap().count() < limit,
@@ -403,7 +518,12 @@ fn settle(
 fn interrupt(index: &usize, capture: Interrupt<'_>) {
     let local = &LOCALS[*index];
     assert_eq!(capture.processor().get(), local.processor.load(Relaxed));
-    if local.fund().on_timer(execution(), capture).unwrap() {
+    let execution = execution();
+    if execution
+        .dispatchers
+        .funded_interrupt(execution.terminal, capture)
+        .unwrap()
+    {
         local.interrupts.fetch_add(1, Relaxed);
     }
 }

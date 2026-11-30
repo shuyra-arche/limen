@@ -6,10 +6,14 @@ use crate::metal::{interrupt::treaty::TimerReceipt, processor::executor::local};
 
 pub(crate) use crate::metal::processor::execution::{
     continuation::Continuation,
-    dispatcher::{Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready, start_dispatcher},
+    dispatcher::{DispatchIdentity, Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready},
 };
 
-use super::ProcessorId;
+pub use crate::metal::processor::execution::dispatcher::{
+    DispatchError, DispatchSet, Dispatchers, RuntimeEntry,
+};
+
+use super::{Interrupt, ProcessorId};
 
 pub(crate) fn stop_ready() -> bool {
     cooperative_ready()
@@ -35,32 +39,12 @@ pub(crate) fn current_in_interrupt<Occupancy: 'static>(
     Some(unsafe { records.get(slot)?.local() })
 }
 
-/// Resident storage for the machine records, supplied by the trusted image.
-pub struct Dispatchers<Occupancy, const CAPACITY: usize> {
-    records: [Dispatcher<Occupancy>; CAPACITY],
-}
-
-impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
-    pub const fn new() -> Self {
-        Self {
-            records: [const { Dispatcher::new() }; CAPACITY],
-        }
-    }
-
-    pub(crate) fn records(&'static mut self) -> &'static [Dispatcher<Occupancy>] {
-        &self.records
-    }
-}
-
-impl<Occupancy, const CAPACITY: usize> Default for Dispatchers<Occupancy, CAPACITY> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-pub(crate) enum DispatchError {
-    Bound,
-    Capacity,
+pub(crate) fn interrupt_dispatcher<Occupancy: 'static>(
+    records: &'static [Dispatcher<Occupancy>],
+    interrupt: &Interrupt<'_>,
+) -> Option<LocalExecution<'static, Occupancy>> {
+    let slot = local::interrupt_cooperative_slot(records.as_ptr().addr(), interrupt.processor())?;
+    Some(unsafe { records.get(slot)?.local() })
 }
 
 /// Ordinary ABI continuation operations for the actual linked save shape.

@@ -9,6 +9,11 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
+use guest::execution::Resident;
+use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::cage::{CageSource, SourceError};
+use limen_server::cross::execution::{self as handoff, Current, KernelBinding};
+use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
     basis::{
@@ -16,15 +21,12 @@ use limen_server::{
             self, CageOwner, CageRef, CageStorage, CloseProgress, LocalHandle, LocalReceive,
             Segment,
         },
-        execution::{
-            CageSource, Current, Error, Execution, KernelBinding, ReserveDelivery, RuntimeEntry,
-            share_reserve_to_cage,
-        },
         nest::{NestIssuer, NestReserve},
         pend::DirectSlot,
-        room::{Occupancy, Participants},
+        room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitRecord},
     },
+    cross::delivery::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
     entry::boot::Boot,
     metal::{
         chrono::riscv64::description::RiscvTimebase,
@@ -53,9 +55,10 @@ static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
 static DEADLINE_TICKS: AtomicU64 = AtomicU64::new(0);
-static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
+static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<2> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 2> = Dispatchers::new();
 
@@ -72,6 +75,7 @@ static SOURCE: CageStorage = CageStorage::new();
 static TARGET: CageStorage = CageStorage::new();
 static mut TARGET_OWNER: MaybeUninit<CageOwner> = MaybeUninit::uninit();
 static ROOT: DirectSlot<NestReserve> = DirectSlot::new();
+static PATH: [DirectSlot<NestReserve>; 3] = [const { DirectSlot::new() }; 3];
 static UNIT: TurnLock<Option<UnitWork>> = TurnLock::new(None);
 static PREPARED: TurnLock<Option<[ReserveDelivery<'static>; 2]>> = TurnLock::new(None);
 
@@ -117,7 +121,7 @@ fn await_flag(flag: &AtomicBool, label: &str) {
     }
 }
 
-fn execution() -> &'static Execution {
+fn execution() -> &'static Resident {
     unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
 }
 
@@ -136,11 +140,13 @@ pub(super) fn start(boot: &mut Boot<'_>) {
     let frequency = RiscvTimebase::describe(&tree).unwrap().unwrap().hertz();
     DEADLINE_TICKS.store(u64::from(frequency) * 10, Relaxed);
 
-    let instance = Execution::new(
+    let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
+        KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
     )
@@ -158,7 +164,7 @@ pub(super) fn start(boot: &mut Boot<'_>) {
 
 fn minor(processor: usize, _: usize) -> ! {
     assert_eq!(processor, PEER.load(Relaxed));
-    unsafe { execution().run(&RUNTIME) }.expect("original peer dispatcher")
+    unsafe { execution().dispatchers.run(&RUNTIME) }.expect("original peer dispatcher")
 }
 
 fn issue(work: Work) {
@@ -174,7 +180,7 @@ fn issue(work: Work) {
 
 fn dispatch(_: &'static ()) -> ! {
     let execution = execution();
-    execution.attach().unwrap();
+    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
     loop {
         if !REQUEST.swap(false, Acquire) {
             spin_loop();
@@ -200,17 +206,32 @@ fn dispatch(_: &'static ()) -> ! {
             Work::Unit(input) => {
                 UNIT.acquire(|slot| assert!(slot.replace(input).is_none()))
                     .unwrap();
-                let unit =
-                    unsafe { execution.create_in_cage(prepare_on_peer, input.source) }.unwrap();
-                execution.submit(unit).unwrap();
-                let occupancy = execution.enter().unwrap().unwrap();
+                let unit = unsafe {
+                    handoff::create_in_cage(&execution.units, prepare_on_peer, input.source)
+                }
+                .unwrap();
+                handoff::submit(&execution.units, &execution.room, unit).unwrap();
+                let occupancy = handoff::enter(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    execution.terminal,
+                )
+                .unwrap()
+                .unwrap();
                 assert_eq!(occupancy.unit(), unit);
-                assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Ending));
+                assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
                 ENDING.store(true, Release);
                 await_flag(&FINALIZE, "verify Ending before binding settlement");
-                execution.vacate(occupancy).unwrap();
-                execution.finish_end(unit).unwrap();
-                assert_eq!(execution.reap(unit), Ok(End::Returned { value: 67 }));
+                handoff::vacate(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    occupancy,
+                )
+                .unwrap();
+                handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+                assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 67 }));
             }
         }
         DONE.store(true, Release);
@@ -260,7 +281,13 @@ fn prepare_on_peer(current: &mut Current) -> u64 {
 pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRange) {
     let source = SOURCE.create().unwrap();
     let target = unsafe { (&mut *(&raw mut TARGET_OWNER)).write(TARGET.create().unwrap()) };
-    let (holding, _) = issuer.issue_reserve(&ROOT, window, Fast).unwrap();
+    let (root, _) = issuer.issue_reserve(&ROOT, window, Fast).unwrap();
+    let mut holding = root;
+    let mut chain = [root; PATH.len()];
+    for (slot, child) in PATH.iter().zip(&mut chain) {
+        (holding, _) = issuer.derive_reserve(holding, slot, window, Fast).unwrap();
+        *child = holding;
+    }
     for order in 0..10 {
         let original = source.reserve().unwrap();
         let handle = share_reserve_to_cage(issuer, holding, &source, original, Fast).unwrap();
@@ -293,7 +320,12 @@ pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRan
             assert!(result.is_ok(), "{result:?}");
         }
         if order == 1 {
-            assert_eq!(result, Err(Error::UnitNotLive));
+            assert_eq!(
+                result,
+                Err(DeliveryError::Source(SourceError::Unit(
+                    limen_server::basis::unit::Error::NotLive
+                )))
+            );
         }
         await_flag(&ENDING, "observe peer's actual Ending state");
         let access = CageSource::from_owner(&source);
@@ -302,13 +334,15 @@ pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRan
                 assert_eq!(target.receipts().result(receive), Ok(Some(installed)));
                 assert_eq!(
                     access.release(handle, Fast),
-                    Err(Error::Cage(cage::Error::StaleHandle))
+                    Err(SourceError::Cage(cage::Error::StaleHandle))
                 );
                 CageSource::from_owner(target)
                     .release(installed, Fast)
                     .unwrap();
             }
-            Err(Error::UnitNotLive) => {
+            Err(DeliveryError::Source(SourceError::Unit(
+                limen_server::basis::unit::Error::NotLive,
+            ))) => {
                 assert_eq!(target.receipts().result(receive), Ok(None));
                 target.receipts().cancel(receive).unwrap();
                 access.release(handle, Fast).unwrap();
@@ -317,7 +351,12 @@ pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRan
         }
         FINALIZE.store(true, Release);
         await_flag(&DONE, "retire original binding");
-        assert_eq!(replay.transfer(Slow), Err(Error::Gone));
+        assert_eq!(
+            replay.transfer(Slow),
+            Err(DeliveryError::Source(SourceError::Unit(
+                limen_server::basis::unit::Error::Gone
+            )))
+        );
         target.receipts().forget(receive).unwrap();
         source.receipts().forget(original).unwrap();
         holding
@@ -326,13 +365,19 @@ pub(super) fn check_unit_commit(issuer: &'static NestIssuer, window: InternalRan
             })
             .unwrap();
     }
-    holding.release().unwrap();
-    ROOT.reclaim(holding.branch_id(), Fast).unwrap();
+    for (slot, holding) in PATH.iter().zip(chain).rev() {
+        holding.release().unwrap();
+        slot.reclaim(holding.branch_id(), Fast).unwrap();
+    }
+    root.release().unwrap();
+    ROOT.reclaim(root.branch_id(), Fast).unwrap();
     source.begin_close().unwrap();
     target.begin_close().unwrap();
     retire(&SOURCE, 8);
     retire(&TARGET, 8);
-    write("PASS pend-cage-smp harts=2 commit-first=1 ending-first=1 concurrent=8 holdings=exact\n");
+    write(
+        "PASS pend-cage-smp harts=2 depth=4 commit-first=1 ending-first=1 concurrent=8 holdings=exact\n",
+    );
 }
 
 fn retire(storage: &'static CageStorage, positions: usize) {

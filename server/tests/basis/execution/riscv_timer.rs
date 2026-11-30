@@ -1,11 +1,14 @@
 //! The original RISC-V counter, timer and resident test dispatcher.
 
 use core::{arch::asm, cell::UnsafeCell, mem::MaybeUninit, ops::Range};
+use guest::execution::Resident;
+use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::execution::{self as handoff, Error, KernelBinding};
+use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
     basis::{
-        execution::{Error, Execution, KernelBinding, RuntimeEntry},
-        room::{Occupancy, Participants},
+        room::{Admissions, Occupancy, Participants},
         unit::{Stacks, UnitRecord},
     },
     entry::boot::Boot,
@@ -33,9 +36,10 @@ use limen_server::{
 
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
+static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
-static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 static mut TREE: [u8; 64 * 1024] = [0; 64 * 1024];
 static mut COUNTER: MaybeUninit<Counter<'static>> = MaybeUninit::uninit();
@@ -75,18 +79,23 @@ pub(super) fn run(
     let major = boot.take_major().expect("original major relation");
     let timer_line = Supervisor::take().expect("original supervisor lines").timer;
     assert_eq!(timer_line.hart(), boot.processor() as u64);
-    let execution = Execution::new(
+    let execution = Resident::new(
         major,
         boot.terminal(),
+        KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
     )
     .map_err(|failure| failure.reason)
     .expect("resident execution supplies");
     let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
-    assert_eq!(execution.attach(), Err(Error::Unsupported));
+    assert_eq!(
+        handoff::attach(&execution.room, &execution.dispatchers),
+        Err(Error::Unsupported)
+    );
     let initial = Initial {
         major_stack: boot.stack_range(),
         tree,
@@ -96,7 +105,7 @@ pub(super) fn run(
         complete,
     };
     let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(prepare, initial)) };
-    unsafe { execution.run(entry) }.expect("resident dispatcher");
+    unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher");
 }
 
 fn prepare(initial: &'static Initial) -> ! {
@@ -164,7 +173,7 @@ pub(super) fn counter() -> &'static Counter<'static> {
     unsafe { (&*(&raw const COUNTER)).assume_init_ref() }
 }
 
-pub(super) fn execution() -> &'static Execution {
+pub(super) fn execution() -> &'static Resident {
     // Boot publishes this exact owner before entering the dispatcher.
     unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
 }

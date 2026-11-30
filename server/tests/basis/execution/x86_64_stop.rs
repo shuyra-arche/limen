@@ -6,10 +6,11 @@ use core::{
     sync::atomic::{AtomicU8, Ordering},
     time::Duration,
 };
+use guest::execution::Resident;
+use limen_server::cross::execution::{self as handoff, Current, Error};
 
 use limen_server::{
     basis::{
-        execution::{Current, Error, Execution},
         room::Occupancy,
         unit::{End, Lifecycle},
     },
@@ -41,10 +42,10 @@ pub(super) fn on_receipt(receipt: Option<TimerReceipt<'_>>) {
     let execution = unsafe { (&*(&raw const EXECUTION)).assume_init_ref() };
     let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
     assert_eq!(
-        execution.request_stop(receipt, occupancy),
+        execution.dispatchers.request_stop(receipt, occupancy),
         match mode {
-            OUTSIDE => Err(Error::Unsupported),
-            STALE => Err(Error::Gone),
+            OUTSIDE => Err(limen_server::metal::processor::treaty::DispatchError::Unsupported),
+            STALE => Err(limen_server::metal::processor::treaty::DispatchError::Gone),
             STOP => Ok(()),
             _ => unreachable!(),
         }
@@ -76,28 +77,46 @@ fn drain() {
     });
 }
 
-pub(super) fn check(execution: &'static Execution) {
+pub(super) fn check(execution: &'static Resident) {
     let mut prior = None;
     for mode in [OUTSIDE, STALE, STOP, OUTSIDE] {
         MODE.store(mode, Ordering::Relaxed);
-        let unit = unsafe { execution.create(terminal_work) }.unwrap();
-        let admission = execution.submit(unit).unwrap();
+        let unit = unsafe { handoff::create(&execution.units, terminal_work) }.unwrap();
+        let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
         arm();
         let before = ordinary_state();
-        let leave = execution.enter().unwrap().unwrap();
+        let leave = handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+        .unwrap()
+        .unwrap();
         MODE.store(0, Ordering::Relaxed);
         assert_eq!(ordinary_state(), before);
         assert_eq!(leave.unit(), unit);
         assert_eq!(leave.admission(), admission);
-        assert_eq!(execution.pending_leave(), Ok(Some(leave)));
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
         if let Some(previous) = prior {
             assert_ne!(leave, previous);
-            assert_eq!(execution.vacate(previous), Err(Error::Gone));
+            assert_eq!(
+                handoff::vacate(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    previous
+                ),
+                Err(Error::Gone)
+            );
         }
         unsafe { (&raw mut EXPECTED).write(Some(leave)) };
-        assert_eq!(execution.finish_end(unit), Err(Error::Busy));
         assert_eq!(
-            execution.lifecycle(unit),
+            handoff::finish_end(&execution.units, &execution.room, unit),
+            Err(Error::Busy)
+        );
+        assert_eq!(
+            execution.units.lifecycle(unit),
             Ok(if mode == STOP {
                 Lifecycle::Live
             } else {
@@ -105,18 +124,32 @@ pub(super) fn check(execution: &'static Execution) {
             })
         );
         drain();
-        execution.vacate(leave).unwrap();
-        execution.finish_end(unit).unwrap();
+        handoff::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            leave,
+        )
+        .unwrap();
+        handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
         assert_eq!(
-            execution.reap(unit),
+            execution.units.reap(unit),
             Ok(if mode == STOP {
                 End::Cancelled
             } else {
                 End::Returned { value: RETURNED }
             })
         );
-        assert_eq!(execution.pending_leave(), Ok(None));
-        assert_eq!(execution.vacate(leave), Err(Error::Gone));
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+        assert_eq!(
+            handoff::vacate(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                leave
+            ),
+            Err(Error::Gone)
+        );
         prior = Some(leave);
     }
     write("PASS x86-native-stop outside=2 stale=1 cancelled=1 leaves=4\n");
@@ -204,28 +237,60 @@ fn ordinary_state() -> (usize, u16, u32) {
     (stack, control, mxcsr)
 }
 
-fn check_recovery(execution: &'static Execution) {
-    let unit = unsafe { execution.create(recoverable_work) }.unwrap();
-    let admission = execution.submit(unit).unwrap();
+fn check_recovery(execution: &'static Resident) {
+    let unit = unsafe { handoff::create(&execution.units, recoverable_work) }.unwrap();
+    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
     let mut prior = None;
     for stage in 0..3 {
         if let Some(previous) = prior {
-            assert_eq!(execution.enter(), Err(Error::Unsupported));
             assert_eq!(
-                unsafe { execution.enter_recoverable(discard_span()) },
+                handoff::enter(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    execution.terminal
+                ),
                 Err(Error::Unsupported)
             );
-            assert_eq!(execution.pending_leave(), Ok(None));
-            assert_eq!(execution.vacate(previous), Err(Error::Gone));
+            assert_eq!(
+                unsafe {
+                    handoff::enter_recoverable(
+                        &execution.units,
+                        &execution.room,
+                        &execution.dispatchers,
+                        execution.terminal,
+                        discard_span(),
+                    )
+                },
+                Err(Error::Unsupported)
+            );
+            assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+            assert_eq!(
+                handoff::vacate(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    previous
+                ),
+                Err(Error::Gone)
+            );
             GATES[stage - 1].store(0, Ordering::Release);
         }
         MODE.store(if stage < 2 { STOP } else { 0 }, Ordering::Relaxed);
         arm();
         let captured = RECEPTION.owner().captured.load(Ordering::Acquire);
         let before = ordinary_state();
-        let leave = unsafe { execution.enter_recoverable(recovery_span()) }
-            .unwrap()
-            .unwrap();
+        let leave = unsafe {
+            handoff::enter_recoverable(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                execution.terminal,
+                recovery_span(),
+            )
+        }
+        .unwrap()
+        .unwrap();
         MODE.store(0, Ordering::Relaxed);
         assert_eq!(ordinary_state(), before);
         if stage == 2 {
@@ -233,30 +298,58 @@ fn check_recovery(execution: &'static Execution) {
         }
         assert_eq!(leave.unit(), unit);
         assert_eq!(leave.admission(), admission);
-        assert_eq!(execution.pending_leave(), Ok(Some(leave)));
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
         assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
         assert_eq!(usize::from(STAGES.load(Ordering::Relaxed)), stage);
         if let Some(previous) = prior {
             assert_ne!(leave, previous);
-            assert_eq!(execution.vacate(previous), Err(Error::Gone));
+            assert_eq!(
+                handoff::vacate(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    previous
+                ),
+                Err(Error::Gone)
+            );
         }
         assert_eq!(
-            execution.lifecycle(unit),
+            execution.units.lifecycle(unit),
             Ok(if stage < 2 {
                 Lifecycle::Live
             } else {
                 Lifecycle::Ending
             })
         );
-        assert_eq!(execution.finish_end(unit), Err(Error::Busy));
+        assert_eq!(
+            handoff::finish_end(&execution.units, &execution.room, unit),
+            Err(Error::Busy)
+        );
         drain();
-        execution.vacate(leave).unwrap();
-        assert_eq!(execution.pending_leave(), Ok(None));
+        handoff::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            leave,
+        )
+        .unwrap();
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
         prior = Some(leave);
     }
-    execution.finish_end(unit).unwrap();
-    assert_eq!(execution.reap(unit), Ok(End::Returned { value: RETURNED }));
-    assert_eq!(execution.enter(), Ok(None));
+    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(
+        execution.units.reap(unit),
+        Ok(End::Returned { value: RETURNED })
+    );
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Ok(None)
+    );
     write("PASS x86-native-recovery stopped=2 resumed=2 leaves=3 registers=1\n");
 }
 

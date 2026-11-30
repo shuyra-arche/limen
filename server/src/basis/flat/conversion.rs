@@ -4,17 +4,56 @@ use core::{array, ptr};
 
 use limen_treaty::model::{PageOffset, PageRange, PhysicalAddress};
 
+use super::MaintenanceRequestId;
 use super::{
-    Error, Flat, FlatPermit, FlatRight, HOLDING_TURNS, HeldAt, HoldingAccess, HoldingInfo,
-    HoldingLocator, State, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, reserve_error,
+    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, HoldingInfo, HoldingLocator,
+    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, maintenance::control,
 };
-use crate::basis::cell::{
-    AccessId, Cell, CellSlot, ConversionSource, MaintenanceId, MaintenanceRequestId, conversion,
-};
-use crate::metal::{
-    identity::treaty::Generation,
-    memory::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS},
-};
+use crate::basis::cell::{AccessId, CellSlot, MaintenanceId, conversion};
+use crate::basis::pend::HOLDING_TURNS;
+use crate::metal::memory::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS};
+
+#[cfg(test)]
+#[path = "../../../tests/basis/flat/conversion.rs"]
+pub(super) mod tests;
+
+fn replay_attempt<T>(
+    mut replay: impl FnMut() -> Result<Option<T>, Error>,
+    attempt: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    if let Some(result) = replay()? {
+        return Ok(result);
+    }
+    match attempt() {
+        Ok(result) => Ok(result),
+        Err(error) => replay().ok().flatten().ok_or(error),
+    }
+}
+
+/// The original maintained Holding and its live controller for conversion.
+#[derive(Clone, Copy)]
+pub struct ConversionSource {
+    pub held: HeldAt,
+    pub round: MaintenanceId,
+    pub after: Option<AccessId>,
+    pub request: MaintenanceRequestId,
+    pub control: HoldingAccess<FlatPermit>,
+}
+
+impl ConversionSource {
+    fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.request.plan(plan);
+        Ok(self.control.plan(plan)?)
+    }
+
+    fn physical(self) -> conversion::ConversionSource {
+        conversion::ConversionSource {
+            round: self.round,
+            after: self.after,
+            control: control::ordinary(self.control.reference()).physical(),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 struct Boundary {
@@ -50,6 +89,34 @@ enum Operation<const N: usize> {
         slot: usize,
         authority: HoldingLocator<FlatPermit>,
     },
+}
+
+impl<const N: usize> Operation<N> {
+    fn split(
+        source: ConversionSource,
+        cuts: &[PageOffset],
+        outputs: [&'static CellSlot; N],
+        authority: HoldingAccess<FlatPermit>,
+    ) -> Self {
+        Self::Split {
+            source: source.into(),
+            cuts: array::from_fn(|index| cuts.get(index).copied()),
+            slots: outputs.map(|slot| ptr::from_ref(slot).addr()),
+            authority: authority.reference(),
+        }
+    }
+
+    fn merge(
+        sources: [ConversionSource; N],
+        output: &'static CellSlot,
+        authority: HoldingAccess<FlatPermit>,
+    ) -> Self {
+        Self::Merge {
+            sources: sources.map(Boundary::from),
+            slot: ptr::from_ref(output).addr(),
+            authority: authority.reference(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -144,36 +211,6 @@ impl<const N: usize> Default for FlatConversion<N> {
     }
 }
 
-impl State {
-    fn check_replacement<const INPUTS: usize, const OUTPUTS: usize>(&self) -> Result<(), Error> {
-        self.check_ordinary()?;
-        self.check_open()?;
-        let mut last = self.last_holding;
-        for _ in 0..OUTPUTS {
-            last = Some(Generation::next(last).ok_or(Error::Exhausted)?);
-        }
-        // Any input slot becomes usable: its issuance count can be no
-        // greater than this Flat's checked whole-instance consumption.
-        self.entries
-            .check_reserve(OUTPUTS.saturating_sub(INPUTS))
-            .map_err(reserve_error)
-    }
-
-    fn publish_converted(&mut self, range: PageRange, cell: Cell) -> HoldingInfo {
-        let insertion = self
-            .prepare(range)
-            .expect("preflighted replacement coverage");
-        let id = cell.id();
-        let physical = cell.physical();
-        HoldingInfo {
-            held: self.publish(insertion, range, cell),
-            range,
-            cell: id,
-            physical,
-        }
-    }
-}
-
 impl Flat {
     /// Split one complete quiescent Holding at an interior logical page.
     /// The original bytes and accounting remain assigned to the outputs.
@@ -206,108 +243,125 @@ impl Flat {
         if source.held.flat != self.id {
             return Err(Error::Scope);
         }
-        let operation = Operation::Split {
-            source: source.into(),
-            cuts: array::from_fn(|index| cuts.get(index).copied()),
-            slots: outputs.map(|slot| ptr::from_ref(slot).addr()),
-            authority: authority.reference(),
-        };
-        if let Some(done) = receipt.replay(operation)? {
-            return Ok(done);
-        }
+        let operation = Operation::split(source, cuts, outputs, authority);
+        replay_attempt(
+            || receipt.replay(operation),
+            || {
+                let original_plan = self.prepare_holding(source.held)?;
+                let cell = original_plan.reference();
+                let extent = self.range(source.held.start, cell)?;
+                let mut ranges = [extent; N];
+                let mut physical_cuts = [PhysicalAddress::new(0); N];
+                let mut start = extent.start();
+                for (index, &cut) in cuts.iter().enumerate() {
+                    if cut >= extent.end() {
+                        return Err(Error::Scope);
+                    }
+                    ranges[index] = PageRange::new(start, cut).ok_or(Error::Scope)?;
+                    let bytes = (cut.get() - extent.start().get())
+                        .checked_mul(self.granule.get())
+                        .ok_or(Error::Scope)?;
+                    physical_cuts[index] = PhysicalAddress::new(
+                        cell.physical()
+                            .start()
+                            .get()
+                            .checked_add(bytes)
+                            .ok_or(Error::Scope)?,
+                    );
+                    start = cut;
+                }
+                ranges[N - 1] = PageRange::new(start, extent.end()).expect("last cut within scope");
+                let allocator = cell
+                    .conversion_input()?
+                    .plan_split_many::<N>(&physical_cuts[..N - 1])?;
+                let physical = allocator.outputs();
 
-        let cell = self.reference(source.held)?;
-        let extent = self.range(source.held.start, cell)?;
-        let mut ranges = [extent; N];
-        let mut physical_cuts = [PhysicalAddress::new(0); N];
-        let mut start = extent.start();
-        for (index, &cut) in cuts.iter().enumerate() {
-            if cut >= extent.end() {
-                return Err(Error::Scope);
-            }
-            ranges[index] = PageRange::new(start, cut).ok_or(Error::Scope)?;
-            let bytes = (cut.get() - extent.start().get())
-                .checked_mul(self.granule.get())
-                .ok_or(Error::Scope)?;
-            physical_cuts[index] = PhysicalAddress::new(
-                cell.physical()
-                    .start()
-                    .get()
-                    .checked_add(bytes)
-                    .ok_or(Error::Scope)?,
-            );
-            start = cut;
-        }
-        ranges[N - 1] = PageRange::new(start, extent.end()).expect("last cut within scope");
-        let allocator = cell
-            .conversion_input()?
-            .plan_split_many::<N>(&physical_cuts[..N - 1])?;
-        let physical = allocator.outputs();
+                // Flat, input Cell and request, conversion receipt, Region, Allowance,
+                // the output Cells, and two separately installed grants.
+                let mut workspace =
+                    TurnWorkspace::<{ MAX_CONVERSION_PARTS + 6 + 2 * HOLDING_TURNS }>::new();
+                let mut plan = workspace.plan();
+                original_plan.plan(&mut plan);
+                source.plan(&mut plan)?;
+                for output in outputs {
+                    output.plan(&mut plan);
+                }
+                authority.plan(&mut plan)?;
+                receipt.plan(&mut plan);
+                allocator.plan(&mut plan)?;
+                plan.acquire(mode, |held| {
+                    if let Some(done) = receipt.check(held, operation)? {
+                        return Ok(done);
+                    }
+                    let state = self.locked(held)?;
+                    state.check_ordinary()?;
+                    state.check_open()?;
+                    self.check_right(held, source.held, authority.reference(), FlatRight::Split)?;
+                    self.check_right(
+                        held,
+                        source.held,
+                        source.control.reference(),
+                        FlatRight::Maintain,
+                    )?;
+                    original_plan.cell(held)?;
+                    let state = self.locked(held)?;
+                    state.holdings.check_replacement([source.held], ranges)?;
+                    let active = self.check_exit(
+                        held,
+                        source.held,
+                        cell,
+                        source.round,
+                        source.after,
+                        source.request,
+                        Some(control::ordinary(source.control.reference())),
+                    )?;
+                    let physical_source = source.physical();
+                    let inputs =
+                        conversion::check_split_many(held, (cell, physical_source), physical)?;
+                    let output_slots = conversion::check_outputs(held, outputs)?;
+                    let ready = allocator.preflight(held, inputs)?;
 
-        // Flat, input Cell and request, conversion receipt, Region, Allowance,
-        // the output Cells, and two separately installed grants.
-        let mut workspace =
-            TurnWorkspace::<{ MAX_CONVERSION_PARTS + 6 + 2 * HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.slot.state).expect("original Flat");
-        cell.slot().plan(&mut plan);
-        source.plan(&mut plan)?;
-        for output in outputs {
-            output.plan(&mut plan);
-        }
-        authority.plan(&mut plan)?;
-        receipt.plan(&mut plan);
-        allocator.plan(&mut plan)?;
-        plan.acquire(mode, |held| {
-            if let Some(done) = receipt.check(held, operation)? {
-                return Ok(done);
-            }
-            self.check_right(
-                held,
-                source.held,
-                authority.reference(),
-                FlatRight::Split,
-                true,
-            )?;
-            let state = self.locked(held)?;
-            let original = state.original(source.held)?;
-            if original.cell.id() != cell.id() || original.range != extent {
-                return Err(Error::Scope);
-            }
-            state.check_replacement::<1, N>()?;
-            let inputs = conversion::check_split_many(held, (cell, source), physical)?;
-            let output_slots = conversion::check_outputs(held, outputs)?;
-            let ready = allocator.preflight(held, inputs)?;
-
-            let original = self
-                .locked(held)
-                .expect("original Flat")
-                .remove(source.held);
-            // All source, Cell, Flat, and resident result checks precede the
-            // first write, and the output slots stay in this same Turn.
-            let (retired, mappings) =
-                unsafe { conversion::split_material_many(held, (original, source), physical) };
-            let allocations = unsafe { ready.commit(held, retired) };
-            let mut outputs = output_slots
-                .into_iter()
-                .zip(allocations)
-                .zip(mappings)
-                .zip(ranges);
-            let outputs = array::from_fn(|_| {
-                let (((slot, allocation), mapping), range) =
-                    outputs.next().expect("preflighted output");
-                let cell = slot.publish(held, allocation, mapping);
-                self.locked(held)
-                    .expect("original Flat")
-                    .publish_converted(range, cell)
-            });
-            let result = ConversionReceipt::Split {
-                original: source.held,
-                outputs,
-            };
-            receipt.finish(held, operation, result);
-            Ok(result)
-        })?
+                    self.finish_request(
+                        held,
+                        source.held,
+                        source.request,
+                        active,
+                        source.after,
+                        super::MaintenanceResult::Converted,
+                    );
+                    let original = self
+                        .locked(held)
+                        .expect("original Flat")
+                        .remove(source.held);
+                    // All source, Cell, Flat, and resident result checks precede the
+                    // first write, and the output slots stay in this same Turn.
+                    let (retired, mappings) = unsafe {
+                        conversion::split_material_many(held, (original, physical_source), physical)
+                    };
+                    let allocations = unsafe { ready.commit(held, retired) };
+                    let mut outputs = output_slots
+                        .into_iter()
+                        .zip(allocations)
+                        .zip(mappings)
+                        .zip(ranges);
+                    let outputs = array::from_fn(|_| {
+                        let (((slot, allocation), mapping), range) =
+                            outputs.next().expect("preflighted output");
+                        let cell = slot.publish(held, allocation, mapping);
+                        self.locked(held)
+                            .expect("original Flat")
+                            .holdings
+                            .publish_replacement(range, cell)
+                    });
+                    let result = ConversionReceipt::Split {
+                        original: source.held,
+                        outputs,
+                    };
+                    receipt.finish(held, operation, result);
+                    Ok(result)
+                })?
+            },
+        )
     }
 
     /// Merge two consecutive quiescent sibling ranges.
@@ -338,94 +392,132 @@ impl Flat {
         if sources.iter().any(|source| source.held.flat != self.id) {
             return Err(Error::Scope);
         }
-        let operation = Operation::Merge {
-            sources: sources.map(Boundary::from),
-            slot: ptr::from_ref(output).addr(),
-            authority: authority.reference(),
-        };
-        if let Some(done) = receipt.replay(operation)? {
-            return Ok(done);
-        }
-        let mut cells = [None; N];
-        let mut allocations = [None; N];
-        for (index, source) in sources.iter().enumerate() {
-            let cell = self.reference(source.held)?;
-            cells[index] = Some(cell);
-            allocations[index] = Some(cell.conversion_input()?);
-        }
-        let cells = cells.map(|cell| cell.expect("original Cell"));
-        let allocator = ConversionInput::plan_merge_many(
-            allocations.map(|item| item.expect("original Allocation")),
-        )?;
-        let [physical] = allocator.outputs();
-
-        // Flat, output Cell, conversion receipt, Region, Allowance, and the
-        // disposition grant; each input adds a Cell, request, and grant.
-        let mut workspace = TurnWorkspace::<
-            { 5 + HOLDING_TURNS + (2 + HOLDING_TURNS) * MAX_CONVERSION_PARTS },
-        >::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.slot.state).expect("original Flat");
-        for (cell, source) in cells.into_iter().zip(sources) {
-            cell.slot().plan(&mut plan);
-            source.plan(&mut plan)?;
-        }
-        output.plan(&mut plan);
-        authority.plan(&mut plan)?;
-        receipt.plan(&mut plan);
-        allocator.plan(&mut plan)?;
-        plan.acquire(mode, |held| {
-            if let Some(done) = receipt.check(held, operation)? {
-                return Ok(done);
-            }
-            for source in sources {
-                self.check_right(
-                    held,
-                    source.held,
-                    authority.reference(),
-                    FlatRight::Merge,
-                    true,
+        let operation = Operation::merge(sources, output, authority);
+        replay_attempt(
+            || receipt.replay(operation),
+            || {
+                let mut originals = [None; N];
+                let mut allocations = [None; N];
+                for (index, source) in sources.iter().enumerate() {
+                    let original = self.prepare_holding(source.held)?;
+                    allocations[index] = Some(original.reference().conversion_input()?);
+                    originals[index] = Some(original);
+                }
+                let originals = originals.map(|original| original.expect("original Holding"));
+                let cells = originals.map(|original| original.reference());
+                let allocator = ConversionInput::plan_merge_many(
+                    allocations.map(|item| item.expect("original Allocation")),
                 )?;
-            }
-            let state = self.locked(held)?;
-            let start = sources[0].held.start;
-            let mut end = start;
-            for (index, (source, cell)) in sources.into_iter().zip(cells).enumerate() {
-                let original = state.original(source.held)?;
-                if original.cell.id() != cell.id() || original.range.start() != end {
-                    return Err(Error::Scope);
-                }
-                end = original.range.end();
-                if index != N - 1
-                    && (end.get() - original.range.start().get()).checked_mul(self.granule.get())
-                        != Some(cell.physical().length().get())
-                {
-                    return Err(Error::Scope);
-                }
-            }
-            let range = PageRange::new(start, end).expect("ordered inputs");
-            state.check_replacement::<N, 1>()?;
-            let witnesses: [_; N] = array::from_fn(|index| (cells[index], sources[index]));
-            let inputs = conversion::check_merge_many(held, witnesses, physical)?;
-            let [slot] = conversion::check_outputs(held, [output])?;
-            let ready = allocator.preflight(held, inputs)?;
+                let [physical] = allocator.outputs();
 
-            let state = self.locked(held).expect("original Flat");
-            let originals = sources.map(|source| (state.remove(source.held), source));
-            // The exact sources and output owner are preflighted and protected.
-            let (retired, [mapping]) = unsafe { conversion::merge_material_many(held, originals) };
-            let [allocation] = unsafe { ready.commit(held, retired) };
-            let cell = slot.publish(held, allocation, mapping);
-            let output = self
-                .locked(held)
-                .expect("original Flat")
-                .publish_converted(range, cell);
-            let result = ConversionReceipt::Merge {
-                originals: sources.map(|source| source.held),
-                output,
-            };
-            receipt.finish(held, operation, result);
-            Ok(result)
-        })?
+                // Flat, output Cell, conversion receipt, Region, Allowance, and the
+                // disposition grant; each input adds a Cell, request, and grant.
+                let mut workspace = TurnWorkspace::<
+                    { 5 + HOLDING_TURNS + (2 + HOLDING_TURNS) * MAX_CONVERSION_PARTS },
+                >::new();
+                let mut plan = workspace.plan();
+                for (original, source) in originals.into_iter().zip(sources) {
+                    original.plan(&mut plan);
+                    source.plan(&mut plan)?;
+                }
+                output.plan(&mut plan);
+                authority.plan(&mut plan)?;
+                receipt.plan(&mut plan);
+                allocator.plan(&mut plan)?;
+                plan.acquire(mode, |held| {
+                    if let Some(done) = receipt.check(held, operation)? {
+                        return Ok(done);
+                    }
+                    let state = self.locked(held)?;
+                    state.check_ordinary()?;
+                    state.check_open()?;
+                    for source in sources {
+                        self.check_right(
+                            held,
+                            source.held,
+                            authority.reference(),
+                            FlatRight::Merge,
+                        )?;
+                        self.check_right(
+                            held,
+                            source.held,
+                            source.control.reference(),
+                            FlatRight::Maintain,
+                        )?;
+                    }
+                    for original in originals {
+                        original.cell(held)?;
+                    }
+                    let state = self.locked(held)?;
+                    let start = sources[0].held.start;
+                    let mut end = start;
+                    for (index, (source, cell)) in sources.into_iter().zip(cells).enumerate() {
+                        let original = state.original(source.held)?;
+                        if original.range.start() != end {
+                            return Err(Error::Scope);
+                        }
+                        end = original.range.end();
+                        if index != N - 1
+                            && (end.get() - original.range.start().get())
+                                .checked_mul(self.granule.get())
+                                != Some(cell.physical().length().get())
+                        {
+                            return Err(Error::Scope);
+                        }
+                    }
+                    let range = PageRange::new(start, end).expect("ordered inputs");
+                    state
+                        .holdings
+                        .check_replacement(sources.map(|source| source.held), [range])?;
+                    let mut active = [None; N];
+                    for (index, source) in sources.iter().enumerate() {
+                        active[index] = Some(self.check_exit(
+                            held,
+                            source.held,
+                            cells[index],
+                            source.round,
+                            source.after,
+                            source.request,
+                            Some(control::ordinary(source.control.reference())),
+                        )?);
+                    }
+                    let witnesses: [_; N] =
+                        array::from_fn(|index| (cells[index], sources[index].physical()));
+                    let inputs = conversion::check_merge_many(held, witnesses, physical)?;
+                    let [slot] = conversion::check_outputs(held, [output])?;
+                    let ready = allocator.preflight(held, inputs)?;
+
+                    for (source, active) in sources.iter().zip(active) {
+                        self.finish_request(
+                            held,
+                            source.held,
+                            source.request,
+                            active.expect("preflighted exit"),
+                            source.after,
+                            super::MaintenanceResult::Converted,
+                        );
+                    }
+                    let state = self.locked(held).expect("original Flat");
+                    let originals =
+                        sources.map(|source| (state.remove(source.held), source.physical()));
+                    // The exact sources and output owner are preflighted and protected.
+                    let (retired, [mapping]) =
+                        unsafe { conversion::merge_material_many(held, originals) };
+                    let [allocation] = unsafe { ready.commit(held, retired) };
+                    let cell = slot.publish(held, allocation, mapping);
+                    let output = self
+                        .locked(held)
+                        .expect("original Flat")
+                        .holdings
+                        .publish_replacement(range, cell);
+                    let result = ConversionReceipt::Merge {
+                        originals: sources.map(|source| source.held),
+                        output,
+                    };
+                    receipt.finish(held, operation, result);
+                    Ok(result)
+                })?
+            },
+        )
     }
 }

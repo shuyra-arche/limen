@@ -1,0 +1,296 @@
+//! Ordinary access preparation, acceptance and settlement.
+
+use core::ptr;
+
+use limen_treaty::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange};
+
+use super::{
+    AccessConsumer, AccessId, AccessPreparation, AccessState, Admission, CellAccess,
+    CellConstruction, CellSlot, Error, Rights, Role, TurnAccess, TurnPlan,
+};
+
+fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
+    let start = base
+        .advance(ByteLength::new(range.start().get()))
+        .ok_or(Error::Scope)?;
+    start.range(range.length()).ok_or(Error::Scope)
+}
+
+/// Discovery snapshot of a real preparation. None of these copied values
+/// authorizes acceptance after dropping protection.
+pub(in crate::basis) struct PreparedAccess {
+    receiver: &'static AccessPreparation,
+    source: &'static CellConstruction,
+    slot: &'static CellSlot,
+    id: AccessId,
+    range: ByteRange,
+    rights: Rights,
+    physical: PhysicalRange,
+}
+
+impl AccessPreparation {
+    pub(in crate::basis) fn discover(&'static self, id: AccessId) -> Result<PreparedAccess, Error> {
+        let (slot, original_source) = self.0.acquire(|state| {
+            state
+                .as_ref()
+                .filter(|original| original.access.id == id)
+                .map(|original| (original.slot, original.source))
+                .ok_or(Error::Scope)
+        })??;
+        slot.0.acquire(|state| {
+            let cell = state.cell.as_ref().ok_or(Error::Scope)?;
+            if state.generation != Some(id.0.scope().generation) {
+                return Err(Error::Scope);
+            }
+            let record = state.accesses.ordinary()?.original(id)?;
+            if !matches!(record.state, AccessState::Prepared { receiver, source }
+                if ptr::eq(receiver, self) && ptr::eq(source, original_source))
+            {
+                return Err(Error::Scope);
+            }
+            let physical = physical(cell.allocation.physical().start(), record.range)?;
+            Ok(PreparedAccess {
+                receiver: self,
+                source: original_source,
+                slot,
+                id,
+                range: record.range,
+                rights: record.rights,
+                physical,
+            })
+        })?
+    }
+}
+
+impl PreparedAccess {
+    pub(in crate::basis) fn physical(&self) -> PhysicalRange {
+        self.physical
+    }
+
+    pub(in crate::basis) fn rights(&self) -> Rights {
+        self.rights
+    }
+
+    pub(in crate::basis) fn slot(&self) -> &'static CellSlot {
+        self.slot
+    }
+
+    pub(in crate::basis) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
+        plan.insert(&self.source.0).expect("original Cell holding");
+        self.slot.plan(plan);
+        plan.insert(&self.receiver.0)
+            .expect("original access receiver");
+    }
+
+    /// Accept the exact discovered preparation under the complete plan.
+    /// The caller must first check the target descriptor plan, exact
+    /// original Mapping and extent under this same protection.
+    pub(in crate::basis) fn accept(
+        &self,
+        held: &mut TurnAccess<'_>,
+        owner: AccessConsumer,
+    ) -> Result<AcceptedAccess, Error> {
+        let cell_id = self.id.0.scope();
+        let source = held.access(&self.source.0).expect("original Cell holding");
+        let original = CellConstruction::original(source, cell_id)?;
+        let permit = original.holding.resolve()?;
+        if !ptr::eq(original.cell.slot(), self.slot)
+            || permit.cell != cell_id
+            || permit.role != Role::Ordinary
+            || !permit.range.covers(self.range)
+            || !permit.rights.covers(self.rights)
+        {
+            return Err(Error::Scope);
+        }
+        let (receiver, locked) = self.slot.together(held, &self.receiver.0);
+        let original = receiver
+            .as_ref()
+            .filter(|p| p.access.id == self.id)
+            .ok_or(Error::Scope)?;
+        if !ptr::eq(original.slot, self.slot) || !ptr::eq(original.source, self.source) {
+            return Err(Error::Scope);
+        }
+        let state = locked.state;
+        let cell = state.cell.as_ref().ok_or(Error::Scope)?;
+        if state.generation != Some(cell_id.generation)
+            || cell.role != Role::Ordinary
+            || cell_id.slot != ptr::from_ref(self.slot).addr()
+        {
+            return Err(Error::Scope);
+        }
+        if cell.admission != Admission::Open {
+            return Err(Error::Shut);
+        }
+        if physical(cell.allocation.physical().start(), self.range)? != self.physical {
+            return Err(Error::Scope);
+        }
+        let record = state.accesses.ordinary()?.original(self.id)?;
+        record.accept_ordinary(
+            &original.access,
+            self.receiver,
+            self.source,
+            self.range,
+            self.rights,
+            owner,
+        )?;
+        let original = receiver.take().expect("validated prepared access");
+        Ok(AcceptedAccess {
+            slot: self.slot,
+            access: original.access,
+        })
+    }
+}
+
+/// Linear credential retained by the original Mapping, not by its caller.
+#[must_use]
+pub(in crate::basis) struct AcceptedAccess {
+    slot: &'static CellSlot,
+    access: CellAccess,
+}
+
+impl AcceptedAccess {
+    pub(in crate::basis) fn id(&self) -> AccessId {
+        self.access.id
+    }
+
+    pub(in crate::basis) fn slot(&self) -> &'static CellSlot {
+        self.slot
+    }
+
+    fn original_locked<'a>(
+        &self,
+        held: &'a mut super::CellTurn<'_>,
+        owner: AccessConsumer,
+        extent: PhysicalRange,
+    ) -> Result<&'a mut super::AccessRecord, Error> {
+        if !ptr::eq(held.slot, self.slot) {
+            return Err(Error::Scope);
+        }
+        let state = &mut *held.state;
+        let id = self.access.id;
+        let cell = state.cell.as_ref().ok_or(Error::Scope)?;
+        if state.generation != Some(id.0.scope().generation) || cell.role != Role::Ordinary {
+            return Err(Error::Scope);
+        }
+        let base = cell.allocation.physical().start();
+        let record = state.accesses.ordinary()?.original(id)?;
+        record.check_consumer(&self.access, owner)?;
+        if physical(base, record.range)? != extent {
+            return Err(Error::Scope);
+        }
+        Ok(record)
+    }
+
+    /// Validate the original accepted use and, for widening, match the
+    /// new preparation to precisely the same Cell instance and byte range.
+    /// The target holding is revalidated by accept.
+    pub(in crate::basis) fn check_protection(
+        &self,
+        held: &mut super::CellTurn<'_>,
+        owner: AccessConsumer,
+        extent: PhysicalRange,
+        old: Rights,
+        replacement: Option<&PreparedAccess>,
+    ) -> Result<(), Error> {
+        let record = self.original_locked(held, owner, extent)?;
+        if record.rights != old {
+            return Err(Error::Access);
+        }
+        if let Some(input) = replacement
+            && (!ptr::eq(self.slot, input.slot)
+                || self.id().0.scope() != input.id.0.scope()
+                || self.id() == input.id
+                || record.range != input.range
+                || input.physical != extent)
+        {
+            return Err(Error::Scope);
+        }
+        Ok(())
+    }
+
+    /// Narrow the original accepted access once the consumer has retired writes.
+    pub(in crate::basis) fn narrow(
+        &self,
+        held: &mut super::CellTurn<'_>,
+        owner: AccessConsumer,
+        extent: PhysicalRange,
+    ) -> Result<(), Error> {
+        let record = self.original_locked(held, owner, extent)?;
+        if record.rights != Rights::READ_WRITE {
+            return Err(Error::Access);
+        }
+        record.rights = Rights::READ;
+        Ok(())
+    }
+
+    fn check_pair(
+        &self,
+        held: &mut super::CellTurn<'_>,
+        owner: AccessConsumer,
+        replacement: &Self,
+        extent: PhysicalRange,
+    ) -> Result<(), Error> {
+        if !ptr::eq(self.slot, replacement.slot)
+            || self.id().0.scope() != replacement.id().0.scope()
+            || self.id() == replacement.id()
+        {
+            return Err(Error::Scope);
+        }
+        let old = self.original_locked(held, owner, extent)?;
+        if old.rights != Rights::READ {
+            return Err(Error::Access);
+        }
+        let range = old.range;
+        let new = replacement.original_locked(held, owner, extent)?;
+        if new.rights != Rights::READ_WRITE || new.range != range {
+            return Err(Error::Access);
+        }
+        Ok(())
+    }
+
+    fn settle(&self, held: &mut super::CellTurn<'_>) {
+        let id = self.access.id;
+        let store = held
+            .state
+            .accesses
+            .ordinary()
+            .expect("validated ordinary access store");
+        let key = super::Key::new(store.scope, id.0.slot(), id.0.generation());
+        store.remove(key);
+    }
+
+    /// Settle the old access after the consumer installs its replacement.
+    pub(in crate::basis) fn settle_replaced(
+        &self,
+        held: &mut super::CellTurn<'_>,
+        owner: AccessConsumer,
+        replacement: &Self,
+        extent: PhysicalRange,
+    ) -> Result<(), Error> {
+        self.check_pair(held, owner, replacement, extent)?;
+        self.settle(held);
+        Ok(())
+    }
+
+    /// Validate every original access before settling any of them.
+    pub(in crate::basis) fn finish_locked(
+        &self,
+        held: &mut super::CellTurn<'_>,
+        owner: AccessConsumer,
+        extent: PhysicalRange,
+        rights: Rights,
+        replacement: Option<&Self>,
+    ) -> Result<(), Error> {
+        if let Some(replacement) = replacement {
+            self.check_pair(held, owner, replacement, extent)?;
+            replacement.settle(held);
+        } else {
+            let record = self.original_locked(held, owner, extent)?;
+            if !record.rights.covers(rights) {
+                return Err(Error::Scope);
+            }
+        }
+        self.settle(held);
+        Ok(())
+    }
+}

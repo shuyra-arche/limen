@@ -1,0 +1,57 @@
+//! Native installation contract for the actual internal translation owner.
+
+use crate::metal::memory::mmu::internal::InternalFormat;
+use crate::metal::memory::mmu::treaty::SwitchError;
+use limen_treaty::model::{InternalAddress, PhysicalAddress};
+
+/// The original local native translation scope. A supported format or a raw
+/// control observation does not establish installation authority.
+///
+/// # Safety
+/// Implementations must check the actual current processor and local entry,
+/// observe exact controls even when unexpected, and only admit transitions
+/// within the original retained scope. Installation and maintenance must
+/// perform the actual native writes and required ordering before returning;
+/// these operations do not prove remote synchronization or storage retirement.
+pub(super) unsafe trait NativeInstallation {
+    type Controls: Copy + Eq + core::fmt::Debug;
+    type Profile: Copy + Eq + core::fmt::Debug;
+    type Preparation;
+
+    fn check(processor: usize) -> Result<(), SwitchError>;
+    fn profile(&self) -> Self::Profile;
+    /// # Safety
+    /// The caller has established the real native access and processor scope.
+    unsafe fn observe() -> Self::Controls;
+
+    fn physical_root(&self, controls: Self::Controls) -> Option<PhysicalAddress>;
+    fn supports(&self, previous: Self::Controls, requested: Self::Controls) -> bool;
+    /// Qualify a supplied native input without changing the original machine.
+    fn prepare(&self, previous: Self::Controls, input: Self::Preparation)
+    -> Option<Self::Controls>;
+    /// Qualify an owned table in the actual native format and retained scope.
+    fn prepare_table(
+        &self,
+        previous: Self::Controls,
+        table: InternalFormat,
+        root: PhysicalAddress,
+    ) -> Option<Self::Controls>;
+
+    /// # Safety
+    /// The caller retains both actual roots, original controls and all
+    /// necessary mappings. The original effect has already been issued.
+    unsafe fn install(&self, requested: Self::Controls);
+
+    /// # Safety
+    /// The original local owner has initialized the private table.
+    #[cfg(limen_cooperative)]
+    unsafe fn order_table();
+    /// # Safety
+    /// The caller retains the actual edited tree under its admitted context.
+    #[cfg(limen_cooperative)]
+    unsafe fn synchronize_tree();
+    /// # Safety
+    /// The caller retains the actual edited leaf and its admitted context.
+    #[cfg(limen_cooperative)]
+    unsafe fn synchronize_leaf(address: InternalAddress);
+}

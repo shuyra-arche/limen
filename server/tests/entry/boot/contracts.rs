@@ -105,3 +105,74 @@ pub fn observe_on_recovery(
 ) {
     let _ = close.result(receive);
 }
+
+#[cfg(contract = "current-construction")]
+pub fn reconstruct_current(
+    original: limen_server::cross::execution::Current,
+) -> limen_server::cross::execution::Current {
+    limen_server::cross::execution::Current { ..original }
+}
+
+#[cfg(contract = "room-construction")]
+pub fn reconstruct_room(
+    original: limen_server::basis::room::Room,
+) -> limen_server::basis::room::Room {
+    limen_server::basis::room::Room { ..original }
+}
+
+#[cfg(contract = "dispatcher-construction")]
+pub fn reconstruct_dispatchers(
+    original: limen_server::metal::processor::treaty::DispatchSet<
+        limen_server::basis::room::Occupancy,
+    >,
+) -> limen_server::metal::processor::treaty::DispatchSet<limen_server::basis::room::Occupancy> {
+    limen_server::metal::processor::treaty::DispatchSet { ..original }
+}
+
+#[cfg(contract = "local-qualification")]
+pub fn expose_local_qualification(
+    _: limen_server::metal::processor::treaty::LocalExecution<
+        '_,
+        limen_server::basis::room::Occupancy,
+    >,
+) {
+}
+
+#[cfg(contract = "table-material-publication")]
+pub fn publish_unaccepted(
+    table: &limen_server::metal::memory::mmu::internal::OwnedTable<limen_server::basis::cell::table::CellPage>,
+    held: &mut limen_server::metal::sync::treaty::TurnAccess<'_>,
+    id: limen_server::metal::memory::mmu::table::TableId,
+    material: limen_server::basis::cell::table::PreparedPage,
+) {
+    table.publish_preparation(held, id, material);
+}
+
+#[cfg(contract = "table-native-descriptor")]
+pub fn raw_descriptor(
+    _: limen_server::metal::memory::mmu::internal::descriptor::LiveEntry,
+) {
+}
+
+#[cfg(contract = "table-format-alias")]
+pub use limen_server::metal::memory::mmu::treaty::InternalFormat;
+
+#[cfg(contract = "table-native-switch")]
+pub fn attach_native_switch(
+    error: limen_server::metal::memory::mmu::treaty::SwitchError,
+) -> limen_server::metal::memory::mmu::table::TableError<()> {
+    limen_server::metal::memory::mmu::table::TableError::Switch(error)
+}
+
+#[cfg(contract = "cell-root-alias")]
+pub use limen_server::basis::cell::table::LocalRoot;
+
+#[cfg(contract = "flat-holding-plan")]
+pub fn expose_holding_plan(_: limen_server::basis::flat::holding::reference::HoldingPlan) {}
+
+#[cfg(contract = "history-cursor-construction")]
+pub fn forge_history_cursor(
+    original: limen_server::basis::flat::ContentHistoryCursor,
+) -> limen_server::basis::flat::ContentHistoryCursor {
+    limen_server::basis::flat::ContentHistoryCursor { next: 0, ..original }
+}

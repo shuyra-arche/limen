@@ -5,10 +5,7 @@ use limen_server::{
     basis::{
         cell::{
             self, AccessDiscovery, AccessId, AccessPreparation, AccessStorage, CellConstruction,
-            CellId, CellSlot, MaintenanceControl, MaintenanceCopy, MaintenanceId, MaintenanceMode,
-            MaintenanceOutcome, MaintenancePhase, MaintenanceReceipt, MaintenanceRequest,
-            MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult, MaintenanceSlice,
-            Rights,
+            CellId, CellSlot, MaintenanceId, MaintenanceMode, MaintenancePhase, Rights,
         },
         flat::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentDecisionId,
@@ -17,6 +14,11 @@ use limen_server::{
             FlatId, FlatRetirement, FlatRight, FlatSlot, HeldAt, HoldingOperation, HoldingRequest,
             HoldingResult, HoldingStorage, Phase, RECOVERY_ROLE_COUNT, RecoveryHolding,
             RecoveryIssue, RecoveryReceiver,
+        },
+        flat::{MaintenanceControl, MaintenanceSlice},
+        flat::{
+            MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt, MaintenanceRequest,
+            MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
         },
         nest::{LocalNest, MappingId, MappingProgress, SpanId},
         pend::{
@@ -168,13 +170,13 @@ unsafe fn drain(
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
     assert_eq!(
         cursor.advance(Fast),
-        Ok(AccessDiscovery::Mapping {
-            mapping: view.mapping,
+        Ok(AccessDiscovery::Accepted {
+            consumer: view.mapping.consumer(),
             access: view.access
         })
     );
     owner
-        .accept_closed_access(&mut cursor, view.mapping, view.access, Fast)
+        .accept_closed_access(&mut cursor, view.mapping.consumer(), view.access, Fast)
         .unwrap();
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     unsafe { finish_unmap(owner, view) };

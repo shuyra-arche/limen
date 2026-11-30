@@ -6,10 +6,10 @@ use core::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::Duration,
 };
+use limen_server::cross::execution::{self as handoff, Current, Error};
 
 use limen_server::{
     basis::{
-        execution::{Current, Error},
         room::Occupancy,
         unit::{End, Lifecycle},
     },
@@ -155,7 +155,10 @@ fn after(receipt: TimerReceipt<'_>) {
     extensions_off();
     if STOP.load(Ordering::Relaxed) {
         let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
-        setup::execution().request_stop(receipt, occupancy).unwrap();
+        setup::execution()
+            .dispatchers
+            .request_stop(receipt, occupancy)
+            .unwrap();
     }
     OBSERVED.fetch_add(1, Ordering::Release);
 }
@@ -178,21 +181,49 @@ fn schedule(
     assert!(direct);
     reception::install();
     let execution = setup::execution();
-    execution.attach().unwrap();
-    let first =
-        unsafe { execution.create_segment(work, (&*(&raw const FIRST.supply)).assume_init_ref()) }
-            .unwrap();
-    let second =
-        unsafe { execution.create_segment(work, (&*(&raw const SECOND.supply)).assume_init_ref()) }
-            .unwrap();
-    let admission = execution.submit(first).unwrap();
-    execution.submit(second).unwrap();
+    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
+    let first = unsafe {
+        handoff::create_segment(
+            &execution.units,
+            work,
+            (&*(&raw const FIRST.supply)).assume_init_ref(),
+            None,
+        )
+    }
+    .unwrap();
+    let second = unsafe {
+        handoff::create_segment(
+            &execution.units,
+            work,
+            (&*(&raw const SECOND.supply)).assume_init_ref(),
+            None,
+        )
+    }
+    .unwrap();
+    let admission = handoff::submit(&execution.units, &execution.room, first).unwrap();
+    handoff::submit(&execution.units, &execution.room, second).unwrap();
     let span = span();
 
     // The segment may only enter with its original trusted recovery span.
-    assert_eq!(execution.enter(), Err(Error::Unsupported));
     assert_eq!(
-        unsafe { execution.enter_recoverable(span.start..span.end - 1) },
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Err(Error::Unsupported)
+    );
+    assert_eq!(
+        unsafe {
+            handoff::enter_recoverable(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                execution.terminal,
+                span.start..span.end - 1,
+            )
+        },
         Err(Error::Unsupported)
     );
 
@@ -205,16 +236,33 @@ fn schedule(
         .unwrap();
     timer.arm_at(target).unwrap();
     let stopped = reception::capture(&mut timer, Some(after), |_| unsafe {
-        execution.enter_recoverable(span.clone()).unwrap().unwrap()
+        handoff::enter_recoverable(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            span.clone(),
+        )
+        .unwrap()
+        .unwrap()
     });
     assert_eq!(stopped.unit(), first);
     assert_eq!(stopped.admission(), admission);
-    assert_eq!(execution.lifecycle(first), Ok(Lifecycle::Live));
-    assert_eq!(execution.pending_leave(), Ok(Some(stopped)));
-    assert_eq!(execution.finish_end(first), Err(Error::Busy));
+    assert_eq!(execution.units.lifecycle(first), Ok(Lifecycle::Live));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(stopped)));
+    assert_eq!(
+        handoff::finish_end(&execution.units, &execution.room, first),
+        Err(Error::Busy)
+    );
     assert_eq!(OBSERVED.load(Ordering::Acquire), 1);
     extensions_off();
-    execution.vacate(stopped).unwrap();
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        stopped,
+    )
+    .unwrap();
     setup::clear_inherited(setup::counter(), &mut timer);
     setup::check_comparison(&timer, None, true);
 
@@ -229,43 +277,101 @@ fn schedule(
         .unwrap();
     timer.arm_at(target).unwrap();
     let returned = reception::capture(&mut timer, Some(after), |_| unsafe {
-        execution.enter_recoverable(span.clone()).unwrap().unwrap()
+        handoff::enter_recoverable(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            span.clone(),
+        )
+        .unwrap()
+        .unwrap()
     });
     assert_eq!(returned.unit(), second);
-    assert_eq!(execution.lifecycle(second), Ok(Lifecycle::Ending));
+    assert_eq!(execution.units.lifecycle(second), Ok(Lifecycle::Ending));
     assert_eq!(OBSERVED.load(Ordering::Acquire), 2);
     extensions_off();
-    execution.vacate(returned).unwrap();
-    execution.finish_end(second).unwrap();
-    assert_eq!(execution.reap(second), Ok(End::Returned { value: 2 }));
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        returned,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, second).unwrap();
+    assert_eq!(execution.units.reap(second), Ok(End::Returned { value: 2 }));
     setup::clear_inherited(setup::counter(), &mut timer);
     setup::check_comparison(&timer, None, true);
 
     // Resume the original interrupted PC, stack and extension snapshot,
     // not a new invocation of the native body or the other Unit's image.
-    assert_eq!(execution.enter(), Err(Error::Unsupported));
     assert_eq!(
-        unsafe { execution.enter_discardable_segment(span.clone()) },
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
         Err(Error::Unsupported)
     );
-    let resumed = unsafe { execution.enter_recoverable(span.clone()) }
-        .unwrap()
-        .unwrap();
+    assert_eq!(
+        unsafe {
+            handoff::enter_discardable_segment(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                execution.terminal,
+                span.clone(),
+            )
+        },
+        Err(Error::Unsupported)
+    );
+    let resumed = unsafe {
+        handoff::enter_recoverable(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            span.clone(),
+        )
+    }
+    .unwrap()
+    .unwrap();
     assert_eq!(resumed.unit(), first);
     assert_eq!(resumed.admission(), admission);
     assert_ne!(resumed, stopped);
     assert_eq!(resumed.processor(), stopped.processor());
-    assert_eq!(execution.lifecycle(first), Ok(Lifecycle::Ending));
+    assert_eq!(execution.units.lifecycle(first), Ok(Lifecycle::Ending));
     extensions_off();
-    execution.vacate(resumed).unwrap();
-    execution.finish_end(first).unwrap();
-    assert_eq!(execution.reap(first), Ok(End::Returned { value: 1 }));
-    assert_eq!(execution.enter(), Ok(None));
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        resumed,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, first).unwrap();
+    assert_eq!(execution.units.reap(first), Ok(End::Returned { value: 1 }));
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Ok(None)
+    );
 
-    let lazy =
-        unsafe { execution.create_segment(work, (&*(&raw const LAZY.supply)).assume_init_ref()) }
-            .unwrap();
-    execution.submit(lazy).unwrap();
+    let lazy = unsafe {
+        handoff::create_segment(
+            &execution.units,
+            work,
+            (&*(&raw const LAZY.supply)).assume_init_ref(),
+            None,
+        )
+    }
+    .unwrap();
+    handoff::submit(&execution.units, &execution.room, lazy).unwrap();
     STOP.store(true, Ordering::Relaxed);
     let range = lazy_span();
     let target = setup::counter()
@@ -278,37 +384,99 @@ fn schedule(
     // The physical IRQ preserves a resident Window with every group Off.
     // Then the Unit cooperatively checks Absent, Initial and restoration.
     let stopped_lazy = reception::capture(&mut timer, Some(after), |_| unsafe {
-        execution.enter_recoverable(range.clone()).unwrap().unwrap()
+        handoff::enter_recoverable(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            range.clone(),
+        )
+        .unwrap()
+        .unwrap()
     });
     assert_eq!(stopped_lazy.unit(), lazy);
     assert_eq!(OBSERVED.load(Ordering::Acquire), 3);
-    assert_eq!(execution.lifecycle(lazy), Ok(Lifecycle::Live));
-    execution.vacate(stopped_lazy).unwrap();
+    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Live));
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        stopped_lazy,
+    )
+    .unwrap();
     setup::clear_inherited(setup::counter(), &mut timer);
 
-    let paused = unsafe { execution.enter_recoverable(range.clone()).unwrap().unwrap() };
+    let paused = unsafe {
+        handoff::enter_recoverable(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            range.clone(),
+        )
+        .unwrap()
+        .unwrap()
+    };
     assert_eq!(paused.unit(), lazy);
     assert_ne!(paused, stopped_lazy);
-    assert_eq!(execution.lifecycle(lazy), Ok(Lifecycle::Live));
-    execution.vacate(paused).unwrap();
+    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Live));
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        paused,
+    )
+    .unwrap();
 
-    let initialized = unsafe { execution.enter_recoverable(range.clone()).unwrap().unwrap() };
+    let initialized = unsafe {
+        handoff::enter_recoverable(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            range.clone(),
+        )
+        .unwrap()
+        .unwrap()
+    };
     assert_eq!(initialized.unit(), lazy);
     assert_ne!(paused, initialized);
-    assert_eq!(execution.lifecycle(lazy), Ok(Lifecycle::Live));
-    execution.vacate(initialized).unwrap();
+    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Live));
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        initialized,
+    )
+    .unwrap();
 
-    let ended = unsafe { execution.enter_recoverable(range).unwrap().unwrap() };
+    let ended = unsafe {
+        handoff::enter_recoverable(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            range,
+        )
+        .unwrap()
+        .unwrap()
+    };
     assert_eq!(ended.unit(), lazy);
-    assert_eq!(execution.lifecycle(lazy), Ok(Lifecycle::Ending));
+    assert_eq!(execution.units.lifecycle(lazy), Ok(Lifecycle::Ending));
     extensions_off();
-    execution.vacate(ended).unwrap();
-    execution.finish_end(lazy).unwrap();
-    assert_eq!(execution.reap(lazy), Ok(End::Returned { value: 3 }));
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        ended,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, lazy).unwrap();
+    assert_eq!(execution.units.reap(lazy), Ok(End::Returned { value: 3 }));
 
     let supply = unsafe { (&*(&raw const DISCARD.supply)).assume_init_ref() };
-    let discard = unsafe { execution.create_segment(work, supply) }.unwrap();
-    execution.submit(discard).unwrap();
+    let discard = unsafe { handoff::create_segment(&execution.units, work, supply, None) }.unwrap();
+    handoff::submit(&execution.units, &execution.room, discard).unwrap();
     STOP.store(true, Ordering::Relaxed);
     let clock = setup::counter().clock();
     let target = clock
@@ -318,35 +486,65 @@ fn schedule(
         .unwrap();
     timer.arm_at(target).unwrap();
     let discarded = reception::capture(&mut timer, Some(after), |_| unsafe {
-        execution
-            .enter_discardable_segment(span.clone())
-            .unwrap()
-            .unwrap()
+        handoff::enter_discardable_segment(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            span.clone(),
+        )
+        .unwrap()
+        .unwrap()
     });
     assert_eq!(discarded.unit(), discard);
     assert_eq!(OBSERVED.load(Ordering::Acquire), 4);
-    assert_eq!(execution.finish_end(discard), Err(Error::Busy));
-    extensions_off();
-    execution.vacate(discarded).unwrap();
-    assert_eq!(execution.lifecycle(discard), Ok(Lifecycle::Ending));
     assert_eq!(
-        unsafe { execution.create_segment(work, supply) },
+        handoff::finish_end(&execution.units, &execution.room, discard),
         Err(Error::Busy)
     );
-    execution.finish_end(discard).unwrap();
-    assert_eq!(execution.reap(discard), Ok(End::Cancelled));
+    extensions_off();
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        discarded,
+    )
+    .unwrap();
+    assert_eq!(execution.units.lifecycle(discard), Ok(Lifecycle::Ending));
+    assert_eq!(
+        unsafe { handoff::create_segment(&execution.units, work, supply, None) },
+        Err(Error::Busy)
+    );
+    handoff::finish_end(&execution.units, &execution.room, discard).unwrap();
+    assert_eq!(execution.units.reap(discard), Ok(End::Cancelled));
     setup::clear_inherited(setup::counter(), &mut timer);
 
     // The new Unit inherits neither the old suspended stack nor dirty data.
     STOP.store(false, Ordering::Relaxed);
-    let fresh = unsafe { execution.create_segment(work, supply) }.unwrap();
-    execution.submit(fresh).unwrap();
-    let returned = unsafe { execution.enter_recoverable(span).unwrap().unwrap() };
+    let fresh = unsafe { handoff::create_segment(&execution.units, work, supply, None) }.unwrap();
+    handoff::submit(&execution.units, &execution.room, fresh).unwrap();
+    let returned = unsafe {
+        handoff::enter_recoverable(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            span,
+        )
+        .unwrap()
+        .unwrap()
+    };
     assert_eq!(returned.unit(), fresh);
-    assert_eq!(execution.lifecycle(fresh), Ok(Lifecycle::Ending));
-    execution.vacate(returned).unwrap();
-    execution.finish_end(fresh).unwrap();
-    assert_eq!(execution.reap(fresh), Ok(End::Returned { value: 4 }));
+    assert_eq!(execution.units.lifecycle(fresh), Ok(Lifecycle::Ending));
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        returned,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, fresh).unwrap();
+    assert_eq!(execution.units.reap(fresh), Ok(End::Returned { value: 4 }));
     extensions_off();
 
     // A subsequent integer-only IRQ must not recover either retired

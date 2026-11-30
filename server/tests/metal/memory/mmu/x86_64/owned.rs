@@ -4,14 +4,19 @@ use core::{
     arch::asm,
     ptr::{self, NonNull},
 };
+use limen_server::metal::memory::mmu::internal::InternalFormat;
+use limen_server::metal::memory::mmu::internal::{
+    LocalRoot, LocalTableError, map_leaf, read_private,
+};
 
 use limen_server::{
-    basis::table::{TableError, TableProgress},
+    basis::cell::table::TableError,
     entry::boot::{Boot, Retirement},
+    metal::memory::mmu::table::TableProgress,
     metal::{
         memory::mmu::{
             internal::x86_64::{context::Controls, installation::admit_root},
-            treaty::{LeafAccess, Memory, TableFormat},
+            treaty::{LeafAccess, Memory, SwitchError},
         },
         sync::treaty::TurnMode::Fast,
     },
@@ -64,12 +69,13 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert!(boot.image().end().get() <= COVERAGE);
     assert!(range.end().get() <= COVERAGE && (original.cr3 as u64) < COVERAGE);
 
-    let tree = unsafe { Tree::prepare(boot, range, evidence, TableFormat::X86_64(format), 0) };
+    let tree = unsafe { Tree::prepare(boot, range, evidence, InternalFormat::X86_64(format), 0) };
     let [leaf, _, _, root] = tree.nodes;
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
     assert!(boot.image().covers(extent(witness, witness + PAGE)));
     unsafe {
-        leaf.store.map_leaf(
+        map_leaf(
+            leaf.store,
             leaf.id,
             0,
             PhysicalAddress::new(witness),
@@ -81,7 +87,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     .unwrap();
     tree.link([0, 0, slot]);
     let charged = tree.allowance.balance().unwrap();
-    let physical = root.store.cell(root.id).unwrap().1.start();
+    let physical = root.store.material(root.id).unwrap().1.start();
 
     // Wrong source and empty original slot cannot publish a shared
     // relation or freeze the private root.
@@ -91,23 +97,18 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     .unwrap();
     assert!(matches!(
         unsafe {
-            root.store
-                .prepare_shared(root.id, &mut control, wrong, INHERITED, Fast)
+            LocalRoot::prepare_shared(root.store, root.id, &mut control, wrong, INHERITED, Fast)
         },
-        Err(TableError::Scope)
+        Err(LocalTableError::Switch(SwitchError::Scope))
     ));
     assert!(matches!(
-        unsafe {
-            root.store
-                .prepare_shared(root.id, &mut control, old, slot, Fast)
-        },
-        Err(TableError::Scope)
+        unsafe { LocalRoot::prepare_shared(root.store, root.id, &mut control, old, slot, Fast) },
+        Err(LocalTableError::Switch(SwitchError::Scope))
     ));
-    assert_eq!(root.store.descriptor(root.id, INHERITED, Fast), Ok(0));
+    assert_eq!(read_private(root.store, root.id, INHERITED, Fast), Ok(0));
 
     let mut active = unsafe {
-        root.store
-            .prepare_shared(root.id, &mut control, old, INHERITED, Fast)
+        LocalRoot::prepare_shared(root.store, root.id, &mut control, old, INHERITED, Fast)
     }
     .unwrap();
     let mut retired = None;
@@ -130,7 +131,9 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(value, WITNESS.0[0]);
 
     // Retain the actual live leaf slot, not a second private byte borrow.
-    use limen_server::{basis::table::TranslationPhase, metal::memory::mmu::treaty::SwitchError};
+    use limen_server::{
+        metal::memory::mmu::internal::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
+    };
     let address = InternalAddress::new(alias + PAGE);
     let target = PhysicalAddress::new(witness);
     let mut edit = active
@@ -151,7 +154,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             LeafAccess::ReadOnly,
             Fast
         ),
-        Err(limen_server::basis::table::TableError::Occupied)
+        Err(limen_server::basis::cell::table::TableError::Occupied)
     ));
     assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
     unsafe { active.install_translation(&mut edit, Fast) }.unwrap();
@@ -219,7 +222,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         Ok(TableProgress::Pending)
     );
     assert_eq!(
-        root.store.descriptor(root.id, INHERITED, Fast),
+        read_private(root.store, root.id, INHERITED, Fast),
         Err(TableError::State)
     );
     let after = unsafe { old.as_ptr().add(INHERITED).read_volatile() };

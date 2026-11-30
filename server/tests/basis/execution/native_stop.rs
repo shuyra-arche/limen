@@ -6,10 +6,11 @@ use core::{
     sync::atomic::{AtomicPtr, AtomicU8, AtomicUsize, Ordering::Relaxed},
     time::Duration,
 };
+use guest::execution::Resident;
+use limen_server::cross::execution::{self as handoff, Current, Error};
 
 use limen_server::{
     basis::{
-        execution::{Current, Error, Execution},
         room::Occupancy,
         unit::{End, Lifecycle},
     },
@@ -34,12 +35,12 @@ static STACK: AtomicUsize = AtomicUsize::new(0);
 static CAPTURED: AtomicPtr<bool> = AtomicPtr::new(ptr::null_mut());
 static mut EXPECTED: Option<Occupancy> = None;
 
-pub(super) fn check(execution: &'static Execution, timer: &mut Timer<'_>) {
+pub(super) fn check(execution: &'static Resident, timer: &mut Timer<'_>) {
     let mut previous = None;
     for mode in [OUTSIDE, STALE, STOP, OUTSIDE] {
         MODE.store(mode, Relaxed);
-        let unit = unsafe { execution.create(work) }.unwrap();
-        let admission = execution.submit(unit).unwrap();
+        let unit = unsafe { handoff::create(&execution.units, work) }.unwrap();
+        let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
         let target = counter()
             .clock()
             .sample()
@@ -49,13 +50,28 @@ pub(super) fn check(execution: &'static Execution, timer: &mut Timer<'_>) {
         timer.arm_at(target).unwrap();
         let leave = reception::capture(timer, Some(after_receipt), |captured| {
             CAPTURED.store(captured.as_ptr(), Relaxed);
-            execution.enter().unwrap().unwrap()
+            handoff::enter(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                execution.terminal,
+            )
+            .unwrap()
+            .unwrap()
         });
         CAPTURED.store(ptr::null_mut(), Relaxed);
         assert_eq!(leave.unit(), unit);
         assert_eq!(leave.admission(), admission);
-        assert_eq!(execution.pending_leave(), Ok(Some(leave)));
-        assert_eq!(execution.enter(), Err(Error::Busy));
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
+        assert_eq!(
+            handoff::enter(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                execution.terminal
+            ),
+            Err(Error::Busy)
+        );
         let status: usize;
         unsafe { asm!("csrr {}, sstatus", out(reg) status, options(nostack, nomem)) }
         assert_eq!(status & 2, 0);
@@ -63,35 +79,68 @@ pub(super) fn check(execution: &'static Execution, timer: &mut Timer<'_>) {
         if let Some(previous) = previous {
             assert_ne!(leave, previous);
             assert_ne!(leave.unit(), previous.unit());
-            assert_eq!(execution.vacate(previous), Err(Error::Gone));
+            assert_eq!(
+                handoff::vacate(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    previous
+                ),
+                Err(Error::Gone)
+            );
         }
         previous = Some(leave);
         unsafe { (&raw mut EXPECTED).write(Some(leave)) };
         assert_eq!(
-            execution.lifecycle(unit),
+            execution.units.lifecycle(unit),
             Ok(if mode == STOP {
                 Lifecycle::Live
             } else {
                 Lifecycle::Ending
             })
         );
-        assert_eq!(execution.finish_end(unit), Err(Error::Busy));
-        execution.vacate(leave).unwrap();
-        assert_eq!(execution.pending_leave(), Ok(None));
-        execution.finish_end(unit).unwrap();
         assert_eq!(
-            execution.reap(unit),
+            handoff::finish_end(&execution.units, &execution.room, unit),
+            Err(Error::Busy)
+        );
+        handoff::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            leave,
+        )
+        .unwrap();
+        assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+        handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+        assert_eq!(
+            execution.units.reap(unit),
             Ok(if mode == STOP {
                 End::Cancelled
             } else {
                 End::Returned { value: RETURNED }
             })
         );
-        assert_eq!(execution.vacate(leave), Err(Error::Gone));
+        assert_eq!(
+            handoff::vacate(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                leave
+            ),
+            Err(Error::Gone)
+        );
         clear_inherited(counter(), timer);
         check_comparison(timer, None, true);
     }
-    assert_eq!(execution.enter(), Ok(None));
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Ok(None)
+    );
     write("PASS native-stop outside=2 stale=1 cancelled=1 vacate=4 reused=1\n");
 }
 
@@ -99,10 +148,10 @@ fn after_receipt(receipt: TimerReceipt<'_>) {
     let execution = execution();
     let occupancy = unsafe { (&raw const EXPECTED).read() }.unwrap();
     assert_eq!(
-        execution.request_stop(receipt, occupancy),
+        execution.dispatchers.request_stop(receipt, occupancy),
         match MODE.load(Relaxed) {
-            OUTSIDE => Err(Error::Unsupported),
-            STALE => Err(Error::Gone),
+            OUTSIDE => Err(limen_server::metal::processor::treaty::DispatchError::Unsupported),
+            STALE => Err(limen_server::metal::processor::treaty::DispatchError::Gone),
             STOP => Ok(()),
             _ => unreachable!(),
         }

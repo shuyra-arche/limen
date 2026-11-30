@@ -9,21 +9,22 @@ use core::{
     },
 };
 
-use super::{sign::TockId, unit::UnitId};
-use crate::metal::processor::treaty::{LeaveReceipt, ProcessorId};
+use super::{
+    sign::TockId,
+    unit::{Queue, Scope as UnitScope, UnitId},
+};
+use crate::metal::{
+    processor::treaty::{DispatchError, DispatchIdentity, DispatchSet, LeaveReceipt, ProcessorId},
+    sync::treaty::{TurnAcquireError, TurnLock},
+};
 
 mod fund;
-use fund::Periods;
-pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Queue {
-    Ordinary,
-    Funded(usize),
-}
+use fund::Fund;
+pub(crate) use fund::Schedule;
+pub use fund::{ChargeSettlement, FundId, PeriodKey, PeriodRecord, PeriodSettlement};
 
 #[derive(Clone, Copy)]
-pub(super) enum Processors {
+pub(crate) enum Processors {
     Any,
     Qualified(ProcessorId, Option<ProcessorId>),
 }
@@ -38,7 +39,9 @@ impl Processors {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Error {
+pub enum Error {
+    Acquire(TurnAcquireError),
+    Dispatcher(DispatchError),
     Busy,
     Capacity,
     Gone,
@@ -53,7 +56,7 @@ pub struct AdmissionId(NonZeroU64);
 
 // Participants do not detach or reuse slots in the cooperative Room.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ParticipationId(usize);
+pub(crate) struct ParticipationId(usize);
 
 // This sequence is scoped by the admission in Occupancy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -123,7 +126,7 @@ struct Participant {
     processor: ProcessorId,
     occupied: Option<usize>,
     queue: Queue,
-    periods: Option<Periods>,
+    fund: Option<Fund>,
 }
 
 impl Participant {
@@ -132,32 +135,54 @@ impl Participant {
             processor,
             occupied: None,
             queue: Queue::Ordinary,
-            periods: None,
+            fund: None,
         }
+    }
+}
+
+/// Stable storage for one Room's admissions and its Ready index.
+pub struct Admissions<const CAPACITY: usize> {
+    units: [Option<UnitEntry>; CAPACITY],
+    ready: [usize; CAPACITY],
+    ready_revision: AtomicU64,
+}
+
+impl<const CAPACITY: usize> Admissions<CAPACITY> {
+    pub const fn new() -> Self {
+        Self {
+            units: [const { None }; CAPACITY],
+            ready: [0; CAPACITY],
+            ready_revision: AtomicU64::new(0),
+        }
+    }
+
+    pub(crate) fn accepts(&self) -> bool {
+        CAPACITY != 0
+            && self.units.iter().all(Option::is_none)
+            && self.ready_revision.load(Relaxed) == 0
+    }
+}
+
+impl<const CAPACITY: usize> Default for Admissions<CAPACITY> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
 /// Stable storage for actual Room participants.
 pub struct Participants<const CAPACITY: usize> {
     entries: [Option<Participant>; CAPACITY],
-    ready_revision: AtomicU64,
 }
 
 impl<const CAPACITY: usize> Participants<CAPACITY> {
     pub const fn new() -> Self {
         Self {
             entries: [const { None }; CAPACITY],
-            ready_revision: AtomicU64::new(0),
         }
     }
 
-    pub(super) fn accepts(&self) -> bool {
+    pub(crate) fn accepts(&self) -> bool {
         CAPACITY != 0 && self.entries.iter().all(Option::is_none)
-    }
-
-    pub(super) fn room<const UNITS: usize>(&'static mut self) -> Room<UNITS> {
-        assert!(self.accepts());
-        Room::new(&mut self.entries, &self.ready_revision)
     }
 }
 
@@ -183,46 +208,108 @@ impl IdleObservation {
     }
 }
 
-pub(crate) struct Room<const CAPACITY: usize> {
-    units: [Option<UnitEntry>; CAPACITY],
+/// Independently supplied admissions and participants for one dispatcher scope.
+pub struct Room {
+    pub(crate) state: TurnLock<RoomState>,
+    pub(crate) dispatchers: DispatchIdentity,
+    pub(crate) settlement_nodes: usize,
+    unit_scope: UnitScope,
+}
+
+impl Room {
+    pub(crate) fn new<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
+        unit_scope: UnitScope,
+        dispatchers: DispatchIdentity,
+        settlement_nodes: usize,
+        admissions: &'static mut Admissions<ADMISSIONS>,
+        participants: &'static mut Participants<PARTICIPANTS>,
+    ) -> Self {
+        Self {
+            state: TurnLock::new(RoomState::new(admissions, participants)),
+            dispatchers,
+            settlement_nodes,
+            unit_scope,
+        }
+    }
+
+    pub(crate) fn check_scope(&self, scope: UnitScope) -> Result<(), Error> {
+        if self.unit_scope != scope {
+            return Err(Error::Gone);
+        }
+        Ok(())
+    }
+
+    /// Observe the original participant's empty compatible queue. Platforms
+    /// use the observation to recheck publication during actual idle wait.
+    pub fn observe_idle(
+        &self,
+        dispatchers: &DispatchSet<Occupancy>,
+    ) -> Result<Option<IdleObservation>, Error> {
+        let processor = self.local_dispatcher(dispatchers)?;
+        self.state
+            .acquire(|room| room.observe_idle(processor))
+            .map_err(Error::Acquire)?
+    }
+
+    fn local_dispatcher(&self, dispatchers: &DispatchSet<Occupancy>) -> Result<ProcessorId, Error> {
+        if self.dispatchers != dispatchers.identity() {
+            return Err(Error::Dispatcher(DispatchError::Context));
+        }
+        let (processor, _) = dispatchers
+            .current_dispatcher()
+            .map_err(Error::Dispatcher)?;
+        Ok(processor)
+    }
+}
+
+pub(crate) struct RoomState {
+    units: &'static mut [Option<UnitEntry>],
     participants: &'static mut [Option<Participant>],
     // Both discovery indices point to the UnitEntry that owns the placement.
-    ready: [usize; CAPACITY],
+    ready: &'static mut [usize],
     ready_len: usize,
     ready_revision: &'static AtomicU64,
     next_admission: Option<AdmissionId>,
 }
 
-impl<const CAPACITY: usize> Room<CAPACITY> {
-    fn new(
-        participants: &'static mut [Option<Participant>],
-        ready_revision: &'static AtomicU64,
+impl RoomState {
+    fn new<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
+        admissions: &'static mut Admissions<ADMISSIONS>,
+        participants: &'static mut Participants<PARTICIPANTS>,
     ) -> Self {
+        assert!(admissions.accepts() && participants.accepts());
         Self {
-            units: [const { None }; CAPACITY],
-            participants,
-            ready: [0; CAPACITY],
+            units: &mut admissions.units,
+            participants: &mut participants.entries,
+            ready: &mut admissions.ready,
             ready_len: 0,
-            ready_revision,
+            ready_revision: &admissions.ready_revision,
             next_admission: Some(AdmissionId(NonZeroU64::MIN)),
         }
     }
 
     /// Called after the trusted entry has established the Executor.
-    pub(super) fn attach(&mut self, processor: ProcessorId) -> Result<(), Error> {
-        if self.participation(processor).is_some() {
-            return Err(Error::Busy);
-        }
-        let index = self
-            .participants
-            .iter()
-            .position(Option::is_none)
-            .ok_or(Error::Capacity)?;
-        self.participants[index] = Some(Participant::new(processor));
+    pub(crate) fn attach(&mut self, processor: ProcessorId) -> Result<(), Error> {
+        let position = self.attachment_position(processor)?;
+        self.participants[position.0] = Some(Participant::new(processor));
         Ok(())
     }
 
-    pub(super) fn submit(
+    pub(crate) fn attachment_position(
+        &self,
+        processor: ProcessorId,
+    ) -> Result<ParticipationId, Error> {
+        if self.participation(processor).is_some() {
+            return Err(Error::Busy);
+        }
+        self.participants
+            .iter()
+            .position(Option::is_none)
+            .map(ParticipationId)
+            .ok_or(Error::Capacity)
+    }
+
+    pub(crate) fn submit(
         &mut self,
         unit: UnitId,
         processors: Processors,
@@ -311,7 +398,7 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
             .map(|(_, slot)| self.units[slot].as_ref().expect("ready Unit").unit))
     }
 
-    pub(super) fn observe_idle(
+    pub(crate) fn observe_idle(
         &self,
         processor: ProcessorId,
     ) -> Result<Option<IdleObservation>, Error> {
@@ -333,7 +420,7 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
         self.occupy_for(processor, unit, Queue::Ordinary, false)
     }
 
-    pub(in crate::basis) fn occupy_recoverable(
+    pub(crate) fn occupy_recoverable(
         &mut self,
         processor: ProcessorId,
         unit: UnitId,
@@ -428,7 +515,7 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
     }
 
     /// An ordinary departure may never consume an outstanding funded Charge.
-    pub(in crate::basis) fn check_unfunded(&self, occupancy: Occupancy) -> Result<(), Error> {
+    pub(crate) fn check_unfunded(&self, occupancy: Occupancy) -> Result<(), Error> {
         self.check_occupied(occupancy)?;
         let participant = self.participants[occupancy.participation.0]
             .as_ref()
@@ -474,7 +561,7 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
         Ok(())
     }
 
-    pub(super) fn settle_timeout(
+    pub(crate) fn settle_timeout(
         &mut self,
         occupancy: Occupancy,
         tock: TockId,

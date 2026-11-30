@@ -1,71 +1,212 @@
 //! Joint Room admission and departure for the original funded participant.
 
-use core::time::Duration;
+use core::{num::NonZeroUsize, time::Duration};
 
-use super::{Error, LeaveDestination, LeaveRequest, Occupancy, Placement, Queue, Room, UnitId};
+use super::{
+    Error, LeaveDestination, LeaveRequest, Occupancy, Participant, ParticipationId, Placement,
+    Queue, Room, RoomState, UnitId, UnitScope,
+};
+use crate::basis::sign::SignId;
 use crate::metal::{
-    chrono::treaty::MeterReceipt,
-    processor::treaty::{LeaveReceipt, ProcessorId},
+    chrono::treaty::{Clock, Deadline, LocalTiming, MeterReceipt},
+    processor::treaty::{DispatchSet, LeaveReceipt, ProcessorId},
 };
 
 mod period;
-pub(in crate::basis::room) use period::Periods;
+use period::Periods;
 pub use period::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
 
-impl<const CAPACITY: usize> Room<CAPACITY> {
-    pub(in crate::basis) fn attach_fund(
+/// The actual Room and its non-reused funded participation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FundId {
+    room: UnitScope,
+    participant: ParticipationId,
+}
+
+pub(crate) struct Fund {
+    pub(crate) schedule: Schedule<'static>,
+    pub(crate) sign: SignId,
+    periods: Periods,
+}
+
+impl Room {
+    pub(crate) fn fund_identity(&self, participant: ParticipationId) -> FundId {
+        FundId {
+            room: self.unit_scope,
+            participant,
+        }
+    }
+
+    /// Observe the current window of the original idle funded participant.
+    pub fn funded_period(
+        &self,
+        dispatchers: &DispatchSet<Occupancy>,
+        fund: FundId,
+    ) -> Result<PeriodKey, Error> {
+        let processor = self.local_dispatcher(dispatchers)?;
+        self.state
+            .acquire(|state| state.funded_period(processor, fund))
+            .map_err(Error::Acquire)?
+    }
+
+    /// Read the immutable settlement of a closed original window.
+    pub fn closed_funded_period(
+        &self,
+        dispatchers: &DispatchSet<Occupancy>,
+        fund: FundId,
+        key: PeriodKey,
+    ) -> Result<PeriodSettlement, Error> {
+        let processor = self.local_dispatcher(dispatchers)?;
+        self.state
+            .acquire(|state| state.closed_period(processor, fund, key))
+            .map_err(Error::Acquire)?
+    }
+}
+
+/// The exact finite window supply admitted for one Room Fund.
+pub(crate) struct Schedule<'clock> {
+    clock: &'clock Clock,
+    first: u64,
+    width: u64,
+    last: u64,
+    windows: NonZeroUsize,
+    pub(crate) quota: Duration,
+    pub(crate) ceiling: Duration,
+}
+
+impl<'clock> Schedule<'clock> {
+    pub(crate) fn new(
+        timing: &LocalTiming<'clock>,
+        opens: Deadline<'clock>,
+        shuts: Deadline<'clock>,
+        quota: Duration,
+        ceiling: Duration,
+        records: &[PeriodRecord],
+    ) -> Option<Self> {
+        if quota < ceiling
+            || ceiling.is_zero()
+            || !PeriodRecord::accepts(records)
+            || !timing.window_valid(opens, shuts)
+        {
+            return None;
+        }
+        let clock = timing.clock();
+        let windows = NonZeroUsize::new(records.len())?;
+        let first = clock.count_for(opens)?;
+        let width = clock.count_for(shuts)?.checked_sub(first)?;
+        let last = first.checked_add(width.checked_mul(u64::try_from(windows.get()).ok()?)?)?;
+        if last == u64::MAX || !timing.window_valid(opens, clock.deadline(last)) {
+            return None;
+        }
+        Some(Self {
+            clock,
+            first,
+            width,
+            last,
+            windows,
+            quota,
+            ceiling,
+        })
+    }
+
+    pub(crate) fn closes(&self) -> u64 {
+        self.last
+    }
+
+    pub(crate) fn window(
+        &self,
+        fund: FundId,
+        key: PeriodKey,
+    ) -> Option<(Deadline<'clock>, Deadline<'clock>)> {
+        let window = key.window();
+        if !key.belongs_to(fund) || window > self.windows {
+            return None;
+        }
+        // Construction checked multiplication and addition for the last window.
+        let shuts = self.first + self.width * u64::try_from(window.get()).ok()?;
+        Some((
+            self.clock.deadline(shuts - self.width),
+            self.clock.deadline(shuts),
+        ))
+    }
+}
+
+impl RoomState {
+    pub(crate) fn attach_fund(
         &mut self,
         processor: ProcessorId,
-        fund: usize,
-        quota: Duration,
+        fund: FundId,
+        schedule: Schedule<'static>,
+        sign: SignId,
         records: &'static mut [PeriodRecord],
-    ) -> Result<(), (Error, &'static mut [PeriodRecord])> {
-        if quota.is_zero() || !PeriodRecord::accepts(records) {
-            return Err((Error::Timing, records));
-        }
-        if let Err(error) = self.attach(processor) {
-            return Err((error, records));
-        }
-        let index = self.participation(processor).expect("attached Fund");
-        let participant = self.participants[index.0].as_mut().expect("participant");
+    ) {
+        let slot = &mut self.participants[fund.participant.0];
+        assert!(slot.is_none());
+        let mut participant = Participant::new(processor);
         participant.queue = Queue::Funded(fund);
-        participant.periods = Some(Periods::new(fund, quota, records));
+        let periods = Periods::new(fund, schedule.quota, records);
+        participant.fund = Some(Fund {
+            schedule,
+            sign,
+            periods,
+        });
+        *slot = Some(participant);
+    }
+
+    pub(crate) fn fund(&self, processor: ProcessorId, id: FundId) -> Result<&Fund, Error> {
+        let slot = self
+            .participants
+            .get(id.participant.0)
+            .and_then(Option::as_ref)
+            .filter(|slot| slot.processor == processor && slot.queue == Queue::Funded(id))
+            .ok_or(Error::Gone)?;
+        Ok(slot.fund.as_ref().expect("funded participant"))
+    }
+
+    pub(crate) fn check_funded(&self, id: FundId, occupancy: Occupancy) -> Result<(), Error> {
+        self.active(occupancy)?;
+        self.fund(occupancy.processor, id)?;
+        if id.participant != occupancy.participation {
+            return Err(Error::Gone);
+        }
         Ok(())
     }
 
-    pub(in crate::basis) fn funded_period(
+    pub(crate) fn funded_period(
         &self,
         processor: ProcessorId,
-        fund: usize,
+        fund: FundId,
     ) -> Result<PeriodKey, Error> {
+        self.fund(processor, fund)?;
         let index = self.available(processor, Queue::Funded(fund))?;
         self.periods(index).key()
     }
 
-    pub(in crate::basis) fn closed_period(
+    pub(crate) fn closed_period(
         &self,
         processor: ProcessorId,
-        fund: usize,
+        fund: FundId,
         key: PeriodKey,
     ) -> Result<PeriodSettlement, Error> {
+        self.fund(processor, fund)?;
         let index = self.available(processor, Queue::Funded(fund))?;
         self.periods(index).closed(key)
     }
 
-    pub(in crate::basis) fn advance_period(
+    pub(crate) fn advance_period(
         &mut self,
         processor: ProcessorId,
-        fund: usize,
+        fund: FundId,
         expected: PeriodKey,
     ) -> Result<PeriodSettlement, Error> {
         let index = self.available(processor, Queue::Funded(fund))?;
         self.periods_mut(index).advance(expected)
     }
 
-    pub(in crate::basis) fn funded_candidate(
+    pub(crate) fn funded_candidate(
         &self,
         processor: ProcessorId,
-        fund: usize,
+        fund: FundId,
         ceiling: Duration,
     ) -> Result<Option<(UnitId, PeriodKey)>, Error> {
         let queue = Queue::Funded(fund);
@@ -77,10 +218,10 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
         Ok(Some((unit, reservation.key())))
     }
 
-    pub(in crate::basis) fn occupy_funded(
+    pub(crate) fn occupy_funded(
         &mut self,
         processor: ProcessorId,
-        fund: usize,
+        fund: FundId,
         unit: UnitId,
         expected: PeriodKey,
         ceiling: Duration,
@@ -99,9 +240,9 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
 
     /// A new destination is supplied for a stop or terminal return.
     /// None consumes only an already published Wait and a cooperative Leave.
-    pub(in crate::basis) fn settle_funded(
+    pub(crate) fn settle_funded(
         &mut self,
-        fund: usize,
+        fund: FundId,
         leave: LeaveReceipt<Occupancy>,
         meter: &MeterReceipt<Occupancy>,
         destination: Option<LeaveDestination>,
@@ -154,14 +295,14 @@ impl<const CAPACITY: usize> Room<CAPACITY> {
     fn periods(&self, id: super::ParticipationId) -> &Periods {
         self.participants[id.0]
             .as_ref()
-            .and_then(|p| p.periods.as_ref())
+            .and_then(|p| p.fund.as_ref().map(|fund| &fund.periods))
             .expect("funded participant")
     }
 
     fn periods_mut(&mut self, id: super::ParticipationId) -> &mut Periods {
         self.participants[id.0]
             .as_mut()
-            .and_then(|p| p.periods.as_mut())
+            .and_then(|p| p.fund.as_mut().map(|fund| &mut fund.periods))
             .expect("funded participant")
     }
 }

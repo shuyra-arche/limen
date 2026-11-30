@@ -8,18 +8,206 @@ use core::{
 };
 
 use crate::metal::{
+    chrono::treaty::Sample,
     interrupt::treaty::TimerReceipt,
     processor::{
         execution::runtime::request_return,
         executor::local::{self, stack::Stack},
-        treaty::{DispatchError, can_switch, execution::NativeSwitch},
+        treaty::{
+            Interrupt, ProcessorId, Terminal, can_switch,
+            execution::{NativeSwitch, current, current_in_interrupt, interrupt_dispatcher},
+            try_current_processor,
+        },
     },
 };
 
 use super::{
+    accounting::Accounting,
     backend::{continuation::Saved, cooperative},
     continuation::Continuation,
 };
+
+/// Resident storage for the machine records, supplied by the trusted image.
+pub struct Dispatchers<Occupancy, const CAPACITY: usize> {
+    records: [Dispatcher<Occupancy>; CAPACITY],
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct DispatchIdentity(usize);
+
+impl DispatchIdentity {
+    pub(crate) fn of<Occupancy>(records: &[Dispatcher<Occupancy>]) -> Self {
+        Self(records.as_ptr().addr())
+    }
+}
+
+/// The original machine records, bound once from resident storage.
+pub struct DispatchSet<Occupancy: 'static> {
+    pub(crate) records: &'static [Dispatcher<Occupancy>],
+}
+
+impl<Occupancy: 'static> DispatchSet<Occupancy> {
+    pub(crate) fn identity(&self) -> DispatchIdentity {
+        DispatchIdentity::of(self.records)
+    }
+}
+
+impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
+    pub const fn new() -> Self {
+        Self {
+            records: [const { Dispatcher::new() }; CAPACITY],
+        }
+    }
+
+    pub(crate) fn bind(&'static mut self) -> DispatchSet<Occupancy> {
+        DispatchSet {
+            records: &self.records,
+        }
+    }
+}
+
+impl<Occupancy, const CAPACITY: usize> Default for Dispatchers<Occupancy, CAPACITY> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DispatchError {
+    Bound,
+    Busy,
+    Capacity,
+    Context,
+    Gone,
+    Unsupported,
+}
+
+/// The trusted runtime entry and its input in permanent storage.
+pub struct RuntimeEntry<T: 'static> {
+    entry: fn(&'static T) -> !,
+    input: T,
+}
+
+impl<T: 'static> RuntimeEntry<T> {
+    pub const fn new(entry: fn(&'static T) -> !, input: T) -> Self {
+        Self { entry, input }
+    }
+
+    extern "C" fn enter(argument: *const ()) -> ! {
+        // The only caller transfers a static reference to this original entry.
+        let runtime = unsafe { &*argument.cast::<Self>() };
+        (runtime.entry)(&runtime.input)
+    }
+}
+
+impl<Occupancy: 'static> DispatchSet<Occupancy> {
+    /// Transfer once to the current Executor's resident 32 KiB dispatcher stack.
+    /// The entry can then attach this Executor to Room. Success never returns.
+    ///
+    /// # Safety
+    /// The trusted dispatch loop and its callees must fit the supplied stack
+    /// and preserve the native profile and local entry. Before switching,
+    /// settle or transfer all obligations of the abandoned frames. The owner
+    /// of the boot material must establish its independent retirement evidence.
+    pub unsafe fn run<T>(&self, entry: &'static RuntimeEntry<T>) -> Result<!, DispatchError> {
+        try_current_processor().ok_or(DispatchError::Context)?;
+        if !cooperative_ready() {
+            return Err(DispatchError::Unsupported);
+        }
+        if !can_switch() {
+            return Err(DispatchError::Context);
+        }
+        unsafe {
+            start_dispatcher(
+                self.records,
+                RuntimeEntry::<T>::enter,
+                core::ptr::from_ref(entry).cast(),
+            )
+        }
+    }
+}
+
+impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
+    pub(crate) fn current_dispatcher(
+        &self,
+    ) -> Result<(ProcessorId, LocalExecution<'static, Occupancy>), DispatchError> {
+        try_current_processor().ok_or(DispatchError::Context)?;
+        let (processor, local) = current(self.records).ok_or(DispatchError::Unsupported)?;
+        if !cooperative_ready() {
+            return Err(DispatchError::Unsupported);
+        }
+        if !can_switch() {
+            return Err(DispatchError::Context);
+        }
+        if !local.on_dispatcher_stack() {
+            return Err(if local.running().is_some() {
+                DispatchError::Busy
+            } else {
+                DispatchError::Context
+            });
+        }
+        Ok((processor, local))
+    }
+
+    pub fn pending_leave(&self) -> Result<Option<Occupancy>, DispatchError> {
+        try_current_processor().ok_or(DispatchError::Context)?;
+        Ok(current(self.records)
+            .ok_or(DispatchError::Unsupported)?
+            .1
+            .stopped()
+            .map(LeaveReceipt::occupancy))
+    }
+
+    /// Select the dispatcher as the return target of the accepted local timer.
+    /// The IRQ handler retains any unfinished native acknowledgement. A stale
+    /// occupancy, unaccepted interrupt or instruction outside the allowed span
+    /// leaves the original Unit frame unchanged. Only the resumed dispatcher
+    /// can publish the corresponding Leave receipt.
+    pub fn request_stop(
+        &self,
+        receipt: TimerReceipt<'_>,
+        occupancy: Occupancy,
+    ) -> Result<(), DispatchError> {
+        let local = current_in_interrupt(self.records, &receipt).ok_or(DispatchError::Context)?;
+        if local.running() != Some(occupancy) {
+            return Err(DispatchError::Gone);
+        }
+        local
+            .request_stop(occupancy, receipt)
+            .then_some(())
+            .ok_or(DispatchError::Unsupported)
+    }
+
+    /// Accept the original local comparator interrupt for an attached
+    /// accounting record. Every active measurement must leave on this receipt.
+    pub fn funded_interrupt(
+        &self,
+        terminal: Terminal,
+        interrupt: Interrupt<'_>,
+    ) -> Result<bool, DispatchError> {
+        let local = interrupt_dispatcher(self.records, &interrupt).ok_or(DispatchError::Context)?;
+        let active = local
+            .accounting()
+            .observed()
+            .map_err(|()| DispatchError::Context)?;
+        let mut timer = local
+            .accounting()
+            .timer()
+            .ok_or(DispatchError::Unsupported)?;
+        let receipt = match unsafe { timer.accept_interrupt(interrupt) } {
+            Ok(None) => return Ok(false),
+            Ok(Some(receipt)) => receipt,
+            Err(error) => terminal.reject(format_args!("FAIL Fund timer {error:?}")),
+        };
+        if let Some(active) = active {
+            if let Err(error) = self.request_stop(receipt, active) {
+                // The comparison may be the only remaining stop coverage.
+                terminal.reject(format_args!("FAIL Fund stop {error:?}"));
+            }
+        }
+        Ok(true)
+    }
+}
 
 pub(crate) fn cooperative_ready() -> bool {
     cooperative::ready()
@@ -65,6 +253,7 @@ pub(crate) struct Dispatcher<Occupancy> {
     dispatcher: Continuation,
     state: Cell<State<Occupancy>>,
     stop: Cell<Stop>,
+    accounting: Accounting<Occupancy>,
 }
 
 // Only the LocalExecution for the matching Executor accesses the
@@ -84,6 +273,7 @@ impl<Occupancy> Dispatcher<Occupancy> {
             dispatcher: Continuation::new(),
             state: Cell::new(State::Idle),
             stop: Cell::new(Stop::Closed),
+            accounting: Accounting::new(),
         }
     }
 
@@ -140,6 +330,52 @@ impl<Occupancy> LeaveReceipt<Occupancy> {
 }
 
 impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
+    pub(crate) fn accounting(&self) -> &Accounting<Occupancy> {
+        &self.record.accounting
+    }
+
+    /// Delivery stays masked from the start decision to native entry or cancellation.
+    pub(crate) unsafe fn start_meter(
+        &self,
+        occupancy: Occupancy,
+        context: &'static Continuation,
+        sample: Option<Sample<'static>>,
+    ) -> bool {
+        match self.accounting().start(occupancy, context, sample) {
+            Ok(()) => true,
+            Err(prepared) => {
+                unsafe { self.cancel_unstarted(occupancy) };
+                self.accounting().cancel(prepared);
+                false
+            }
+        }
+    }
+
+    pub(crate) fn record_metered_return(
+        &self,
+        occupancy: Occupancy,
+        value: u64,
+    ) -> Option<&'static Continuation> {
+        if self.running() != Some(occupancy) {
+            return None;
+        }
+        self.accounting().record_return(occupancy, value)
+    }
+
+    pub(crate) fn close_meter(&self, occupancy: Occupancy, sample: Option<Sample<'static>>) {
+        assert!(
+            self.stopped()
+                .is_some_and(|leave| leave.occupancy() == occupancy)
+        );
+        self.accounting().close(occupancy, sample);
+    }
+
+    /// The same Turn has settled the original Room charge and departure.
+    pub(crate) fn settle_meter(&self, receipt: LeaveReceipt<Occupancy>) {
+        self.accounting().acknowledge(receipt.occupancy());
+        self.settle(receipt);
+    }
+
     pub(crate) fn on_dispatcher_stack(&self) -> bool {
         let top = self.record.stack.top();
         (top - DISPATCH_BYTES..top).contains(&local::stack_pointer())
@@ -300,6 +536,10 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
 }
 
 impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
+    pub(crate) fn arm_meter(&self, occupancy: Occupancy) {
+        self.record.accounting.arm(occupancy);
+    }
+
     pub(crate) fn allow_stop_in(&self, span: Range<usize>) -> bool {
         if span.is_empty()
             || !matches!(self.record.stop.get(), Stop::Closed)

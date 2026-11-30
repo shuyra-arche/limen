@@ -1,4 +1,4 @@
-use core::mem::MaybeUninit;
+use core::{mem::MaybeUninit, num::NonZeroUsize};
 use std::boxed::Box;
 
 use limen_treaty::model::{
@@ -7,13 +7,12 @@ use limen_treaty::model::{
 
 use crate::{
     basis::{
-        cell::{
-            AccessStorage, CellConstruction, CellSlot, MaintenanceAccess, MaintenanceMode,
-            MaintenanceRequest, MaintenanceSlice,
-        },
+        cell::{AccessStorage, CellConstruction, CellSlot, MaintenanceMode, MaintenancePhase},
+        flat::MaintenanceSlice,
         flat::{
             FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingStorage,
         },
+        flat::{MaintenanceRequest, MaintenanceZero},
         pend::{
             DirectSlot,
             initial::{Initial as InitialPend, InitialSpend},
@@ -36,6 +35,7 @@ use crate::{
     },
 };
 
+use super::index::{ContentIndex, ContentPreparation};
 use super::*;
 
 // Use actual generated Holding, maintenance and access identities from the
@@ -225,7 +225,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         maintenance,
         after: None,
     };
-    let receiver = Box::leak(Box::new(MaintenanceAccess::new()));
+    let receiver = Box::leak(Box::new(MaintenanceZero::new()));
     let access = flat
         .prepare_zero(
             MaintenanceSlice {
@@ -276,6 +276,20 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             publish_prepared(&mut index, &mut holding, plan, first);
         let pending = index.replay(id, first, Phase::Open).unwrap();
         assert_eq!(pending.state, ContentState::Prepared);
+        let ContentHistoryDiscovery::Found {
+            decision: first_found,
+            next,
+        } = index
+            .discover(None, NonZeroUsize::MIN, Phase::Open)
+            .unwrap()
+        else {
+            panic!("discover the originally retained preparation")
+        };
+        assert_eq!(first_found, pending);
+        assert_eq!(
+            index.discover(Some(next), NonZeroUsize::MIN, Phase::Open),
+            Ok(ContentHistoryDiscovery::Complete)
+        );
         assert_eq!(
             index.acknowledge(pending, Phase::Open),
             Err(ContentError::Busy)
@@ -412,6 +426,16 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             .unwrap();
         let (resumed, resume_proof, _) = publish_prepared(&mut index, &mut holding, plan, resume);
         assert_ne!(resumed, id);
+        let ContentHistoryDiscovery::Found {
+            decision: reissued, ..
+        } = index
+            .discover(None, NonZeroUsize::MIN, Phase::Open)
+            .unwrap()
+        else {
+            panic!("the original index slot has been reused")
+        };
+        assert_eq!(reissued.id, resumed);
+        assert_eq!(reissued.state, ContentState::Prepared);
         assert_eq!(
             index.acknowledge(cancelled, Phase::Open),
             Err(ContentError::Gone)

@@ -12,7 +12,7 @@ mod native;
 guest::entry! {
     platform: platform::Platform {
         sstc: platform::Setting::On,
-        ..platform::Platform::native(2)
+        ..platform::Platform::native(3)
     },
     test: |boot| {
         native::check(boot, guest::finish)

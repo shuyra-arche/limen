@@ -17,33 +17,64 @@ record instead of the replacement runtime tables.
 
 ## Provisioning
 
-The trusted image transfers the admitted Major and Terminal from Boot to
-`basis::execution::Execution::new`. It supplies resident Unit records and
-two 16 KiB Unit stacks. Room holds participation in independent
-`room::Participants<N>` storage. Processor holds the machine continuations and
-dispatcher stacks in separately supplied `processor::treaty::Dispatchers`.
+The trusted image transfers the admitted Major from Boot to
+`cross::execution::establish` and receives the original Unit pool, Room and
+dispatcher set as independent values. It supplies resident Unit records
+and two 16 KiB Unit stacks. Room takes independent admission slots in
+`room::Admissions<N>` and participation in `room::Participants<N>`.
+Processor holds machine continuations and dispatcher stacks in the
+separately supplied `processor::treaty::Dispatchers`.
 Unit owns each exclusive stack lease until its continuation has retired.
 RV64 uses Bare translation and integer continuations. The UEFI profiles
 validate their respective native save shapes before entry.
 
-On rejection, `EstablishFailure` returns the original Major, Terminal and
-storage for retry. The image uses `processor::treaty::Minor` to start secondary
+On rejection, `EstablishFailure` returns the original Major and storage
+for retry. The image retains its Terminal for dispatch and uses
+`processor::treaty::Minor` to start secondary
 processors. Processor retains a launch with uncertain delivery.
 
-After trusted entry the image calls `Execution::run` with a resident
+Establishment requires an ordinary major Executor with a fixed Turn node
+supply. The Direct profile allows Cage and needs three nodes. LocalNest
+also retains Nest and needs four. The terminal commit uses one node each for
+Unit, Room and each retained binding owner. The original major can settle
+dormant and Ending Units before any Room participation. This profile keeps
+the major Executor and its supply resident for the lifetime of the Room.
+Ordinary and funded attachment require the same minimum from each worker.
+
+`finish_end` uses two distinct Turn nodes for Unit and Room, three with
+either Nest or Cage, and four with both. Its initial Unit lookup finishes
+before the joint commit. That commit returns the original native continuation,
+stack and any bindings in one operation. No new stack or record is needed for
+recovery. This profile keeps the original Executor available and has no
+processor detach or CPU removal operation.
+
+The RV64 compiler layout includes a 176-byte Unit record, a 104-byte Room,
+a 152-byte participant slot, a 160-byte prepaid Period record and a
+33,536-byte dispatcher with its 32 KiB stack. The dispatcher's 248-byte
+accounting record is included in that size. A 216-byte `PreparedFund` owns
+the original supplies until attachment commits. The former 224-byte resident
+Fund is gone. Each Unit pool retains its original two 16 KiB stacks.
+
+After trusted entry the image calls `DispatchSet::run` with its resident
 `RuntimeEntry`. Processor binds one machine record to the current Executor
 and transfers to that record's 32 KiB dispatcher stack. The entry's input
 stays in its own permanent storage. The image settles or transfers
 obligations of the abandoned frames before switching. Any firmware borrows
 or outstanding machine effects retain their own retirement conditions.
-The callback calls `Execution::attach` from the dispatcher stack to publish
+The callback calls `cross::execution::attach` with the matching Room and
+dispatcher set from the dispatcher stack to publish
 Room participation. Only then can Room give this Executor an occupancy.
+Room retains the original Unit and dispatcher scope identities established
+at provisioning. Operations using either scope verify that identity.
 Duplicate and exhausted stack requests fail before publishing a binding.
 
 Trusted Unit entries must fit their stack and preserve the selected supervisor
 execution profile. `create` pins the Unit to its creating processor.
 `create_migratable` requires a trusted entry that can resume on any attached
 compatible processor and yields without retaining processor-local resources.
+The fixed-local profile uses `create_local` to bind each Unit to an exact
+installed Nest and optional Cage. Dispatch rechecks that Unit’s original
+Nest before admitting an occupancy. The matching End returns its reference.
 
 ## Dispatch and settlement
 
@@ -58,8 +89,9 @@ A normal return from the Unit's entry records its sole end value. The terminal
 handoff returns to the dispatcher and the Unit's continuation is no longer
 eligible to run. A successful Yield returns `Ok(())` when a later dispatch
 resumes the Unit. Metal issues the leave receipt after the dispatcher resumes
-on its own stack. `pending_leave` reports the stopped occupancy to its owning
-dispatcher. Room matches the private Metal receipt to the exact current
+on its own stack. The dispatcher observes its stopped occupancy with
+`DispatchSet::pending_leave` and accepts native stop through
+`DispatchSet::request_stop`. Room matches the private Metal receipt to the exact current
 occupancy before making the Unit ready again or releasing the admission.
 Unit and Room each own a Turn. Admission and settlement acquire both
 in canonical order. Unit-only and Room-only operations acquire their own Turn. Metal rejects a switch while the processor has
@@ -71,12 +103,14 @@ A yielded continuation becomes available to another compatible processor only
 after settlement. An Ending Unit keeps its binding until the
 admission is released. `finish_end` clears and returns the stack before the
 Ended result becomes visible. Its Unit identity and result persist until
-`reap` releases the identity slot. A replacement can reuse an available
+`Pool::reap` releases the identity slot. The Unit pool also provides
+lifecycle and original Nest and Cage observations while the binding remains.
+A replacement can reuse an available
 stack while a prior result remains observable.
 
 ## Idle dispatch
 
-An attached dispatcher calls `Execution::observe_idle` in ordinary execution
+An attached dispatcher calls `Room::observe_idle` in ordinary execution
 to check the compatible Ready queue under Room's Turn. If the queue is empty,
 the returned observation can check for another Ready publication with one
 atomic read during the native wait. A publication for a different dispatcher
@@ -99,7 +133,7 @@ Tock and the matching Room leave destination under the joint Turn. The
 dispatcher must consume the original native leave before a timed-out Tock
 can return that Unit to Ready.
 
-The resident dispatcher calls `Execution::service_deadlines` with a
+The resident dispatcher calls `cross::execution::service_deadlines` with a
 comparator dedicated to this Sign. The service uses a fresh same-clock
 sample and bounded Scheduled and Due work. It advances a still-live
 comparison to an earlier target and confirms outstanding native effects
@@ -197,11 +231,18 @@ physical timing bounds require a separately qualified target.
 
 ## Funded execution
 
-A trusted platform can attach a resident Fund to an isolated dispatcher.
-The Fund owns the original dedicated timer. Room owns one ordinary
-Period with a fixed quota and an exclusive Charge slot. A funded Unit is
-pinned to that participant and enters only with a new Charge. The
-trusted profile supplies validity, frequency and read-error bounds for
+A trusted platform prepares the original schedule, period storage and
+local comparator for funded attachment. Rejected attachment returns
+the linear preparation. Successful attachment moves the Schedule and
+prepaid Periods into Room and the comparator, LocalTiming and StopBounds
+into the original Metal dispatcher. Room derives a FundId from the
+original Room scope and its one-shot Participation. The Unit queue and
+Current retain that typed FundId. The IRQ receiver uses the dispatcher
+and its actual comparator and Occupancy.
+
+A funded Unit is pinned to that participant and enters only with a
+Charge against its current Period. The trusted profile supplies
+validity, frequency and read-error bounds for
 the original clock, the worst entry delay, and separate elapsed and
 charged stop tails. Measure these obligations from the verified platform
 profile. The board's nominal frequency and an emulator run cannot supply
@@ -231,11 +272,14 @@ actual elapsed interval before releasing its admission.
 The approved span must preserve local machine controls and allow
 suspension at any reachable interrupt point. Start and terminal paths
 remain masked and fit the admitted bounds. Funded Units in this profile
-use native budget suspension or return; cooperative Yield and Sign
-waiting remain available to the ordinary execution profile. This Fund
-uses its dedicated comparator and one fixed Period. Period rollover,
-Promises, cross-processor charging and a shared Sign/Fund comparator
-require their own ownership and admission.
+use native budget suspension or return. The original comparator can also
+cover the original Sign. A deadline wait from a funded Unit requires the
+single-dispatcher profile and the same qualified Sign and clock.
+Period advance closes the old account using its exact key and retains its
+settlement. Each funded participation has its own schedule and comparator.
+The RV64 and AArch64 guests exercise actual interrupt and settlement
+sequencing. Hardware worst-case time bounds require separate platform
+qualification.
 
 ## Same-level IRQ entry
 

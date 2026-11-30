@@ -646,6 +646,12 @@ pub struct Reference<Source: 'static, Permit: 'static> {
     issued_by: IssueId,
 }
 
+impl<Source, Permit> Reference<Source, Permit> {
+    pub(in crate::basis) fn identity(self) -> (ReceiveId, IssueId) {
+        (self.id, self.issued_by)
+    }
+}
+
 impl<Source, Permit> PartialEq for Reference<Source, Permit> {
     fn eq(&self, other: &Self) -> bool {
         ptr::eq(self.position, other.position)

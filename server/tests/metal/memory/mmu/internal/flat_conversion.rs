@@ -6,13 +6,16 @@ use limen_server::{
     basis::{
         cell::{
             self, AccessDiscovery, AccessPreparation, AccessStorage, CellConstruction, CellSlot,
-            ConversionSource, MaintenanceMode, MaintenancePhase, MaintenanceReceipt,
-            MaintenanceRequest, MaintenanceRequestState, MaintenanceResult, Rights,
+            MaintenanceMode, MaintenancePhase, Rights,
         },
+        flat::ConversionSource,
         flat::{
             self, ConversionReceipt, Flat, FlatConversion, FlatIssuer, FlatPermit, FlatRetirement,
             FlatRight, FlatSlot, HeldAt, HoldingOperation, HoldingRequest, HoldingResult,
             HoldingStorage, Phase,
+        },
+        flat::{
+            MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestState, MaintenanceResult,
         },
         nest::{LocalNest, MappingProgress},
         pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
@@ -238,10 +241,13 @@ pub(super) unsafe fn check(
     let mut cursor = flat.maintenance_accesses(held, source.round, Fast).unwrap();
     assert_eq!(
         cursor.advance(Fast),
-        Ok(AccessDiscovery::Mapping { mapping, access })
+        Ok(AccessDiscovery::Accepted {
+            consumer: mapping.consumer(),
+            access
+        })
     );
     owner
-        .accept_closed_access(&mut cursor, mapping, access, Fast)
+        .accept_closed_access(&mut cursor, mapping.consumer(), access, Fast)
         .unwrap();
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(

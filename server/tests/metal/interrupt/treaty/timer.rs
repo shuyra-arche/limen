@@ -31,11 +31,13 @@ pub fn escape(receipt: limen_server::metal::interrupt::treaty::TimerReceipt<'_>)
 
 #[cfg(contract = "stop-without-receipt")]
 pub fn stop(
-    execution: &limen_server::basis::execution::Execution,
+    dispatchers: &limen_server::metal::processor::treaty::DispatchSet<
+        limen_server::basis::room::Occupancy,
+    >,
     capture: limen_server::metal::processor::treaty::Interrupt<'_>,
     occupancy: limen_server::basis::room::Occupancy,
 ) {
-    let _ = execution.request_stop(capture, occupancy);
+    let _ = dispatchers.request_stop(capture, occupancy);
 }
 
 #[cfg(contract = "timer-receipt-issue-scope")]

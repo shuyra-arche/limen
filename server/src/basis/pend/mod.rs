@@ -9,11 +9,13 @@ mod leaf;
 mod record;
 mod reference;
 
+#[cfg(any(limen_cooperative, test))]
+pub(crate) use branch::UseTarget;
 #[cfg(limen_cooperative)]
 pub(super) use branch::derive;
 pub use branch::{BranchId, BranchRevoker, Sweep};
 #[cfg(limen_cooperative)]
-pub(crate) use branch::{Discovery, MAX_DEPTH, Registration, UseTarget};
+pub(crate) use branch::{Discovery, MAX_DEPTH, Registration};
 pub use holding::HoldingAccess;
 #[cfg(any(limen_cooperative, test))]
 pub(crate) use holding::{DeliveryMode, HOLDING_TURNS};
@@ -25,6 +27,8 @@ pub(crate) use leaf::LeafAuthorization;
 use leaf::LeafSlot;
 use record::Admission;
 pub use record::{DirectSlot, Pend, PendId, RecordSlot};
+#[cfg(any(limen_cooperative, test))]
+pub(super) use reference::HoldingIdentity;
 pub use reference::{HoldingLocator, RecordObservation, StorageBorrow};
 
 use crate::metal::{memory::allocator::treaty as allocator, sync::treaty::TurnAcquireError};

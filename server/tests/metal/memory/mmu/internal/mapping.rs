@@ -1,26 +1,38 @@
 //! Common ordinary RAM Mapping lifecycle through a real installed local Nest.
 
 use core::mem::MaybeUninit;
+use limen_server::cross::cage::{CageSource, SourceError};
+use limen_server::metal::memory::mmu::internal::read_private;
+use limen_server::metal::memory::mmu::table::{TableId, TableProgress};
 
-use limen_server::basis::execution::{
-    CageSource, ReserveDelivery, share_maintenance_to_cage, share_reserve_to_cage,
-    transfer_reserve_to_cage,
+use limen_server::cross::{
+    delivery::{
+        Error as DeliveryError, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
+    },
+    maintenance::{
+        Error as MaintenanceError, begin_flat_maintenance, prepare_flat_maintenance,
+        share_maintenance_to_cage,
+    },
 };
 use limen_server::{
     basis::{
         cage::{self, CageStorage, CloseProgress},
+        cell::table::{CellPage, TableError},
         cell::{
             self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
-            CellConstruction, CellId, CellReturn, CellSlot, MaintenanceAccess, MaintenanceCopy,
-            MaintenanceId, MaintenanceMode, MaintenanceOutcome, MaintenancePhase,
-            MaintenanceReceipt, MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId,
-            MaintenanceRequestState, MaintenanceResult, MaintenanceSlice, Rights,
+            CellConstruction, CellId, CellReturn, CellSlot, MaintenanceId, MaintenanceMode,
+            MaintenancePhase, Rights,
         },
-        execution::Error as ExecutionError,
+        flat::MaintenanceSlice,
         flat::{
             self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot,
             HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
             HoldingStorage, Phase as FlatPhase,
+        },
+        flat::{
+            MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt, MaintenanceReceiver,
+            MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
+            MaintenanceZero,
         },
         nest::{
             self, LocalNest, MappingId, MappingPhase, MappingProgress, NestIssuer, NestReserve,
@@ -30,7 +42,6 @@ use limen_server::{
             self, DirectSlot, HoldingAccess,
             initial::{Initial as InitialPend, InitialSpend},
         },
-        table::{TableError, TableId, TableProgress, TableStore},
     },
     metal::{
         memory::{
@@ -47,6 +58,10 @@ use limen_treaty::model::{
     Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, InternalRange, PageCount,
     PageOffset, PageRange, PageSize, PhysicalAddress, PhysicalRange,
 };
+
+use limen_server::metal::memory::mmu::internal::OwnedTable;
+
+type TableStore = OwnedTable<CellPage>;
 
 static DATA_SPENDING: InitialSpend = InitialSpend::for_cells();
 static DATA_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
@@ -84,6 +99,8 @@ static HOLDING_REQUEST: HoldingRequest = HoldingRequest::new();
 static TRANSFER_REPLAY: HoldingRequest = HoldingRequest::new();
 static DATA_CONTROL: DirectSlot<FlatPermit> = DirectSlot::new();
 static DATA_SUCCESSOR: DirectSlot<FlatPermit> = DirectSlot::new();
+static CONTROL_PATH: [DirectSlot<FlatPermit>; 3] = [const { DirectSlot::new() }; 3];
+static SUCCESSOR_PATH: [DirectSlot<FlatPermit>; 3] = [const { DirectSlot::new() }; 3];
 static DATA_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static MAPPING_ROOT: DirectSlot<NestReserve> = DirectSlot::new();
 static MAPPING_CHILD: DirectSlot<NestReserve> = DirectSlot::new();
@@ -95,7 +112,7 @@ static STAGING_OLD_PERMIT: DirectSlot<FlatPermit> = DirectSlot::new();
 static STAGING_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static REISSUE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static MAINTENANCE_COPY: MaintenanceCopy = MaintenanceCopy::new();
-static MAINTENANCE_ZERO: MaintenanceAccess = MaintenanceAccess::new();
+static MAINTENANCE_ZERO: MaintenanceZero = MaintenanceZero::new();
 
 #[path = "flat_conversion.rs"]
 mod flat_conversion;
@@ -218,7 +235,7 @@ fn range(start: u64, end: u64) -> InternalRange {
 // The actual supplied terminal table's original coherent identity mapping
 // stays resident. These diagnostics only read its real hardware descriptor.
 unsafe fn descriptor(table: Table, address: u64) -> u64 {
-    let physical = table.0.cell(table.1).unwrap().1.start();
+    let physical = table.0.material(table.1).unwrap().1.start();
     let words = core::ptr::with_exposed_provenance::<u64>(physical.get() as usize);
     let index = ((address >> 12) & 511) as usize;
     u64::from_le(unsafe { words.wrapping_add(index).read_volatile() })
@@ -398,7 +415,7 @@ pub(super) unsafe fn check(
         Err(nest::Error::Table(TableError::Layout))
     );
     for &(root, id) in roots {
-        assert!(root.descriptor(id, 0, Fast).is_ok());
+        assert!(read_private(root, id, 0, Fast).is_ok());
     }
     assert!(
         owner
@@ -453,10 +470,10 @@ pub(super) unsafe fn check(
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(first)));
     for &(root, id) in roots {
-        assert_eq!(root.descriptor(id, 0, Fast), Err(TableError::State));
+        assert_eq!(read_private(root, id, 0, Fast), Err(TableError::State));
     }
     for &(_, _, (child, id)) in links {
-        assert_eq!(child.descriptor(id, 0, Fast), Err(TableError::State));
+        assert_eq!(read_private(child, id, 0, Fast), Err(TableError::State));
     }
     unsafe { owner.advance_supply(Fast) }.unwrap();
     limen_server::metal::platform::boot::treaty::write("PASS ordinary table supply\n");
@@ -1236,14 +1253,14 @@ unsafe fn check_cell_closure(
     let mut visited = [None; 2];
     for entry in &mut visited {
         let discovery = cursor.advance(Fast).unwrap();
-        let AccessDiscovery::Mapping {
-            mapping: found,
+        let AccessDiscovery::Accepted {
+            consumer: found,
             access,
         } = discovery
         else {
             panic!("original accepted CellAccess");
         };
-        assert_eq!(found, mapping);
+        assert_eq!(found, mapping.consumer());
         let other = if access == read {
             write
         } else {
@@ -1273,7 +1290,7 @@ unsafe fn check_cell_closure(
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(
         unsafe { cell_return.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Access)
+        Err(flat::Error::Cell(cell::Error::Access))
     );
     assert_eq!(
         allowance.balance().unwrap().occupied().get(),
@@ -1285,7 +1302,7 @@ unsafe fn check_cell_closure(
     );
     assert_eq!(
         unsafe { cell_return.retire(cell, &mut retired, Fast) },
-        Err(cell::Error::Access)
+        Err(flat::Error::Cell(cell::Error::Access))
     );
     assert_eq!(
         unsafe { owner.advance_mapping(mapping, Fast) },
@@ -1347,10 +1364,10 @@ unsafe fn check_maintenance(
     let address = original.range.start();
     let last = address.get() + 4096;
     let before = flat.inspect(held.start).unwrap().unwrap();
-    let (current, original_revoker) = issuer
+    let (current_root, original_revoker) = issuer
         .issue(flat, &DATA_CONTROL, before.range, FlatRight::Maintain, Fast)
         .unwrap();
-    let (successor, _) = issuer
+    let (successor_root, _) = issuer
         .issue(
             flat,
             &DATA_SUCCESSOR,
@@ -1359,6 +1376,20 @@ unsafe fn check_maintenance(
             Fast,
         )
         .unwrap();
+    let deepen = |root, path: &'static [DirectSlot<FlatPermit>; 3]| {
+        let mut chain = [root; 4];
+        for (index, receiver) in path.iter().enumerate() {
+            chain[index + 1] = issuer
+                .derive_maintenance(flat, chain[index], receiver, before.range, Fast)
+                .unwrap()
+                .0;
+        }
+        chain
+    };
+    let current_chain = deepen(current_root, &CONTROL_PATH);
+    let successor_chain = deepen(successor_root, &SUCCESSOR_PATH);
+    let current = current_chain[3];
+    let successor = successor_chain[3];
     let space = MAINTENANCE_SPACE.create().unwrap();
     let receive = space.reserve().unwrap();
     let handle = share_maintenance_to_cage(&issuer, flat, current, &space, receive, Fast).unwrap();
@@ -1369,8 +1400,8 @@ unsafe fn check_maintenance(
     let nest_handle =
         transfer_reserve_to_cage(nest_issuer, nest_holding, &space, nest_receive, Fast).unwrap();
     assert_eq!(
-        CageSource::from_owner(&space).prepare_flat_maintenance(
-            nest_handle,
+        prepare_flat_maintenance(
+            (CageSource::from_owner(&space), nest_handle),
             flat,
             held,
             MaintenanceMode::ReadWrite,
@@ -1378,7 +1409,9 @@ unsafe fn check_maintenance(
             &DATA_MAINTENANCE,
             Fast,
         ),
-        Err(ExecutionError::Cage(cage::Error::TypeMismatch)),
+        Err(MaintenanceError::Source(SourceError::Cage(
+            cage::Error::TypeMismatch
+        ))),
     );
     let next_receive = space.reserve().unwrap();
     assert_eq!(
@@ -1389,7 +1422,9 @@ unsafe fn check_maintenance(
             next_receive,
             Fast
         ),
-        Err(ExecutionError::Cage(cage::Error::TypeMismatch))
+        Err(DeliveryError::Source(SourceError::Cage(
+            cage::Error::TypeMismatch
+        )))
     );
     assert_eq!(space.receipts().result(next_receive), Ok(None));
     let empty = space.reserve().unwrap();
@@ -1410,7 +1445,9 @@ unsafe fn check_maintenance(
     .unwrap();
     assert_eq!(
         stale.transfer(Fast),
-        Err(ExecutionError::Cage(cage::Error::StaleHandle)),
+        Err(DeliveryError::Source(SourceError::Cage(
+            cage::Error::StaleHandle
+        ))),
     );
     assert_eq!(space.receipts().result(empty), Ok(None));
     assert_eq!(space.receipts().result(nest_receive), Ok(Some(nest_handle)));
@@ -1425,7 +1462,9 @@ unsafe fn check_maintenance(
     CageSource::from_owner(&space).release(moved, Fast).unwrap();
     assert_eq!(
         releasing.transfer(Fast),
-        Err(ExecutionError::Cage(cage::Error::StaleHandle))
+        Err(DeliveryError::Source(SourceError::Cage(
+            cage::Error::StaleHandle
+        )))
     );
     assert_eq!(space.receipts().result(empty), Ok(None));
     space.receipts().cancel(empty).unwrap();
@@ -1437,8 +1476,8 @@ unsafe fn check_maintenance(
         .unwrap();
     let source = (CageSource::from_owner(&space), handle);
     assert_eq!(
-        source.0.prepare_flat_maintenance(
-            source.1,
+        prepare_flat_maintenance(
+            source,
             flat,
             held,
             MaintenanceMode::ReadWrite,
@@ -1446,32 +1485,25 @@ unsafe fn check_maintenance(
             &DATA_MAINTENANCE,
             Fast,
         ),
-        Err(ExecutionError::Flat(flat::Error::Cell(cell::Error::Scope))),
+        Err(MaintenanceError::Flat(flat::Error::Scope)),
     );
-    let ticket = source
-        .0
-        .prepare_flat_maintenance(
-            source.1,
-            flat,
-            held,
-            MaintenanceMode::ReadWrite,
-            successor.reference(),
-            &DATA_MAINTENANCE,
-            Fast,
-        )
-        .unwrap();
+    let ticket = prepare_flat_maintenance(
+        source,
+        flat,
+        held,
+        MaintenanceMode::ReadWrite,
+        successor.reference(),
+        &DATA_MAINTENANCE,
+        Fast,
+    )
+    .unwrap();
     assert_eq!(
-        source
-            .0
-            .begin_flat_maintenance(source.1, flat, held, ticket, Fast),
-        Err(ExecutionError::Flat(flat::Error::Cell(cell::Error::Access)))
+        begin_flat_maintenance(source, flat, held, ticket, Fast),
+        Err(MaintenanceError::Flat(flat::Error::Conflict))
     );
     flat.accept_maintenance(held, ticket, successor, Fast)
         .unwrap();
-    let round = source
-        .0
-        .begin_flat_maintenance(source.1, flat, held, ticket, Fast)
-        .unwrap();
+    let round = begin_flat_maintenance(source, flat, held, ticket, Fast).unwrap();
     assert_eq!(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
         Err(cell::Error::Shut)
@@ -1492,10 +1524,9 @@ unsafe fn check_maintenance(
         .unwrap();
     assert_eq!(
         flat.takeover_maintenance(held, round, ticket, successor, Fast),
-        Err(flat::Error::Cell(cell::Error::Scope))
+        Err(flat::Error::Scope)
     );
     original_revoker.revoke().unwrap();
-    current.release().unwrap();
     source.0.release(handle, Fast).unwrap();
     space.receipts().forget(receive).unwrap();
     space.begin_close().unwrap();
@@ -1503,6 +1534,7 @@ unsafe fn check_maintenance(
         assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
     }
     assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Retired));
+    release_maintenance_chain(&DATA_CONTROL, &CONTROL_PATH, current_chain);
 
     // Both receivers refer to the one persisted drain cursor.
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
@@ -1510,11 +1542,11 @@ unsafe fn check_maintenance(
     let mut handed = false;
     for work in [&mut cursor, &mut resumed] {
         match work.advance(Fast).unwrap() {
-            AccessDiscovery::Mapping {
-                mapping: found,
+            AccessDiscovery::Accepted {
+                consumer: found,
                 access,
             } => {
-                assert_eq!(found, mapping);
+                assert_eq!(found, mapping.consumer());
                 assert_eq!(access, original.access);
                 owner
                     .accept_closed_access(work, found, access, Fast)
@@ -1591,7 +1623,7 @@ unsafe fn check_maintenance(
     };
     assert_eq!(ticket.observe(), Ok(MaintenanceRequestState::Done(receipt)));
     ticket.acknowledge(receipt).unwrap();
-    successor.release().unwrap();
+    release_maintenance_chain(&DATA_SUCCESSOR, &SUCCESSOR_PATH, successor_chain);
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
     assert_eq!(resumed.advance(Fast), Err(cell::Error::Scope));
     let read = DATA_CONSTRUCTION
@@ -1620,9 +1652,21 @@ unsafe fn check_maintenance(
     assert_eq!(load(address.get() + 16), 0x5678);
     assert_eq!(load(last), 0xabcd);
     limen_server::metal::platform::boot::treaty::write(
-        "PASS cell-maintenance drain=1 sync=1 reopen=1 retained-holding=1 stale-round=1 zero=1 bounded=1 after=1 copy=1 staging=1 takeover=1 receipts=1 delete=1\n",
+        "PASS cell-maintenance drain=1 sync=1 reopen=1 retained-holding=1 stale-round=1 zero=1 bounded=1 after=1 copy=1 staging=1 takeover=1 receipts=1 delete=1 cage-depth=4 successor-depth=4\n",
     );
     (next, read, next_write)
+}
+
+fn release_maintenance_chain(
+    root: &'static DirectSlot<FlatPermit>,
+    path: &'static [DirectSlot<FlatPermit>; 3],
+    chain: [HoldingAccess<FlatPermit>; 4],
+) {
+    let positions = [root, &path[0], &path[1], &path[2]];
+    for (position, holding) in positions.into_iter().zip(chain).rev() {
+        holding.release().unwrap();
+        position.reclaim(holding.branch_id(), Fast).unwrap();
+    }
 }
 
 /// Save real bytes to an independently allocated staging Cell, clear
@@ -1760,7 +1804,7 @@ unsafe fn check_copy_and_zero(
     };
     assert_eq!(
         flat.prepare_copy(source, staging_flat, wrong, copy, Fast),
-        Err(flat::Error::Cell(cell::Error::Scope))
+        Err(flat::Error::Scope)
     );
     assert_eq!(copy.observe(), Ok(None));
     assert_eq!(
@@ -1775,7 +1819,7 @@ unsafe fn check_copy_and_zero(
     let canceled = flat
         .prepare_copy(source, staging_flat, destination, copy, Fast)
         .unwrap();
-    assert_eq!(unsafe { copy.copy(canceled) }, Err(cell::Error::Access));
+    assert_eq!(unsafe { copy.copy(canceled) }, Err(flat::Error::Conflict));
     let MaintenanceReceiver::Copy(recovered) = flat
         .maintenance_receiver(held, round, canceled[0], Fast)
         .unwrap()
@@ -1811,7 +1855,7 @@ unsafe fn check_copy_and_zero(
     assert_ne!(saved[0], canceled[0]);
     assert_ne!(saved[1], canceled[1]);
     assert_eq!(copy.observe(), Ok(Some(saved)));
-    assert_eq!(copy.acknowledge(canceled), Err(cell::Error::Scope));
+    assert_eq!(copy.acknowledge(canceled), Err(flat::Error::Scope));
     assert_eq!(
         flat.accept_copy(
             staging_flat,
@@ -1820,7 +1864,7 @@ unsafe fn check_copy_and_zero(
             copy,
             Fast
         ),
-        Err(flat::Error::Cell(cell::Error::Scope))
+        Err(flat::Error::Scope)
     );
     flat.accept_copy(
         staging_flat,
@@ -1832,15 +1876,15 @@ unsafe fn check_copy_and_zero(
     .unwrap();
     assert_eq!(
         flat.finish_copy(staging_flat, saved, copy, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
+        Err(flat::Error::Conflict)
     );
     assert_eq!(
         flat.cancel_copy(staging_flat, saved, copy, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
+        Err(flat::Error::Conflict)
     );
     assert_eq!(
         flat.open_maintained(held, round, source.after, ticket, control, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
+        Err(flat::Error::Conflict)
     );
     assert_eq!(
         staging_flat.open_maintained(
@@ -1851,7 +1895,7 @@ unsafe fn check_copy_and_zero(
             stage_control,
             Fast,
         ),
-        Err(flat::Error::Cell(cell::Error::Access))
+        Err(flat::Error::Conflict)
     );
     let MaintenanceReceiver::Copy(recovered) = staging_flat
         .maintenance_receiver(staging_held, stage_round, saved[1], Fast)
@@ -2188,7 +2232,7 @@ unsafe fn check_flat_reuse(
             Fast,
         )
         .unwrap();
-    ticket.cancel_offer(control).unwrap();
+    limen_server::basis::flat::cancel_maintenance_offer(ticket, control).unwrap();
     old_permit.release().unwrap();
     control.release().unwrap();
     successor.release().unwrap();
@@ -2508,8 +2552,8 @@ pub(super) unsafe fn check_pruning(
                 .find(|&(_, candidate)| candidate == id)
                 .expect("only the original supplied forest is empty");
             assert_eq!(allowance.balance(), Ok(balance));
-            assert!(store.cell(id).is_ok());
-            assert_eq!(store.descriptor(id, 0, Fast), Err(TableError::State));
+            assert!(store.material(id).is_ok());
+            assert_eq!(read_private(store, id, 0, Fast), Err(TableError::State));
             assert_eq!(
                 owner.missing_table(span, address, Fast),
                 Err(nest::Error::Table(TableError::State))
@@ -2532,7 +2576,7 @@ pub(super) unsafe fn check_pruning(
                 Ok(TableProgress::Pending)
             );
             assert_eq!(allowance.balance(), Ok(balance));
-            assert_eq!(store.descriptor(id, 0, Fast), Err(TableError::State));
+            assert_eq!(read_private(store, id, 0, Fast), Err(TableError::State));
             let mut refunded = false;
             let mut complete = false;
             for _ in 0..5 {
@@ -2549,7 +2593,7 @@ pub(super) unsafe fn check_pruning(
                     complete = true;
                     break;
                 }
-                assert_eq!(store.descriptor(id, 0, Fast), Err(TableError::State));
+                assert_eq!(read_private(store, id, 0, Fast), Err(TableError::State));
                 assert_eq!(
                     unsafe { store.retire_private(id, &mut retired, Fast) },
                     Err(TableError::State)
@@ -2557,7 +2601,7 @@ pub(super) unsafe fn check_pruning(
                 assert!(retired.is_none());
             }
             assert!(refunded && complete);
-            assert!(store.cell(id).is_err());
+            assert!(store.material(id).is_err());
             assert_eq!(
                 unsafe { owner.advance_prune(Fast) },
                 Ok(TableProgress::Complete)

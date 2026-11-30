@@ -5,7 +5,8 @@
 | [CPU boot](boot.md) | Major admission, minor launch records, readiness and retry |
 | [Platform contracts](platforms.md) | What the OpenSBI and UEFI images supply and what each backend establishes |
 | [Early exceptions](exceptions.md) | Emergency stack ownership, saved CPU state and failure shutdown |
-| [Kernel Unit execution](execution.md) | RV64 dispatch, yield, migration, cancellation and reclamation |
+| [Kernel Unit execution](execution.md) | Independent Unit, Room and dispatcher supply, handoff and settlement |
+| [Flat and Cell maintenance](memory-maintenance.md) | Logical consent, physical access, bounded Copy and DELETE recovery |
 | [Verification](../server/tests/README.md) | Host checks, QEMU guests and their expected observations |
 | [Source history](history.md) | Upstream checkpoints and notices |
 
@@ -14,6 +15,23 @@ handoff can establish an Allocator from admitted RAM and an exclusive mapped
 root. Allocator owns exact physical allocation and return, while Internal MMU
 validates mapped storage and its Host tests exercise the RV64 page-table entry
 algorithms. See the [formal Metal organization](https://github.com/shuyra-arche/document-limen/blob/c6911e2f09384c9473467472edec2a7e6bfc3692/server/metal/README.md).
+
+Basis retains each original owner. Cross joins the owners needed for execution,
+Cage delivery and Flat maintenance. The Unit retains the original Nest and Cage
+binding. Room retains admission, participation and its Fund ledger. Metal
+retains the local comparator loan, running meter and machine departure receipts.
+
+Flat holds maintenance consent, content decisions and operation receivers.
+It checks the exact maintenance grant or recovery role in the same Turn as
+the Cell transition. Cell retains the physical round, current control identity,
+drain and access registration. A completed Mapping settles its original Cell
+access and any persistent Pend registration in the retirement commit.
+
+The owned translation tree is in `metal/memory/mmu/table`. Internal MMU owns
+CPU geometry, native descriptor access, installation and visibility
+effects. An inherited branch keeps its original owner. Device directories,
+queues and the existing IOMMU binding contracts live in Metal. Only a real
+translated context has an owned page tree.
 
 Module reads bounded ELF64 `ET_DYN` program headers and a source-scoped
 `PT_NOTE` declaration to select a unique exact interface name, ABI and

@@ -11,11 +11,15 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use guest::execution::Resident;
+use limen_server::basis::unit::Error as UnitError;
+use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
+use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
     basis::{
-        execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
-        room::{Occupancy, Participants},
+        room::{Admissions, Occupancy, Participants},
         unit::{End, Stacks, UnitRecord},
     },
     entry::{boot::Boot, hook::Binding},
@@ -53,9 +57,10 @@ static RECHECKED: AtomicUsize = AtomicUsize::new(0);
 static RECEIVED: AtomicUsize = AtomicUsize::new(0);
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 1] = [const { UnitRecord::EMPTY }; 1];
+static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
-static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(schedule, ());
 
 struct Receiver {
@@ -111,7 +116,7 @@ fn masked() -> bool {
     flags & (1 << 9) == 0
 }
 
-fn execution() -> &'static Execution {
+fn execution() -> &'static Resident {
     // The major initializes this before releasing the minor.
     unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
 }
@@ -154,8 +159,11 @@ fn minor(processor: usize, argument: usize) -> ! {
         Err(Failure::Scope)
     ));
 
-    assert!(matches!(execution().attach(), Err(Error::Unsupported)));
-    unsafe { execution().run(&RUNTIME) }.expect("resident minor dispatcher")
+    assert!(matches!(
+        handoff::attach(&execution().room, &execution().dispatchers),
+        Err(Error::Unsupported)
+    ));
+    unsafe { execution().dispatchers.run(&RUNTIME) }.expect("resident minor dispatcher")
 }
 
 fn schedule(_: &'static ()) -> ! {
@@ -166,7 +174,8 @@ fn schedule(_: &'static ()) -> ! {
             .contains(&ptr::from_ref(black_box(&mark)).addr())
     );
     let execution = execution();
-    execution.attach().expect("attach from resident dispatcher");
+    handoff::attach(&execution.room, &execution.dispatchers)
+        .expect("attach from resident dispatcher");
     let receiver = HOOK.owner();
     let endpoint = unsafe { (&*receiver.endpoint.get()).assume_init_ref() };
     let idle = || {
@@ -214,7 +223,11 @@ fn schedule(_: &'static ()) -> ! {
         RECHECKED.store(round, Release);
     }
 
-    let observation = execution.observe_idle().unwrap().expect("Room empty");
+    let observation = execution
+        .room
+        .observe_idle(&execution.dispatchers)
+        .unwrap()
+        .expect("Room empty");
     let mut first = true;
     let observation_changed = unsafe {
         idle().unwrap().wait(|| {
@@ -232,17 +245,36 @@ fn schedule(_: &'static ()) -> ! {
     assert_eq!(RECEIVED.load(Acquire), 3);
     let controller = unsafe { (&*receiver.controller.get()).as_ref().unwrap() };
     assert_eq!(controller.reception(), Reception::Idle);
-    let occupied = execution.enter().unwrap().expect("original Ready Unit");
+    let occupied = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .expect("original Ready Unit");
     assert_eq!(occupied.processor(), fixture::q35::processor());
-    assert_eq!(execution.pending_leave(), Ok(Some(occupied)));
-    execution.vacate(occupied).expect("matching native leave");
-    assert_eq!(execution.pending_leave(), Ok(None));
-    execution.finish_end(occupied.unit()).unwrap();
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupied)));
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        occupied,
+    )
+    .expect("matching native leave");
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+    handoff::finish_end(&execution.units, &execution.room, occupied.unit()).unwrap();
     assert_eq!(
-        execution.reap(occupied.unit()),
+        execution.units.reap(occupied.unit()),
         Ok(End::Returned { value: RESULT })
     );
-    assert!(execution.observe_idle().unwrap().is_some());
+    assert!(
+        execution
+            .room
+            .observe_idle(&execution.dispatchers)
+            .unwrap()
+            .is_some()
+    );
     RECHECKED.store(ROOM_ROUND, Release);
     loop {
         spin_loop()
@@ -270,11 +302,13 @@ fn issue(sender: &mut IpiRoute<'_, '_>) {
 
 pub fn check(mut boot: Boot<'_>) {
     let major = boot.take_major().expect("admitted major");
-    let runtime = Execution::new(
+    let runtime = Resident::new(
         major,
         boot.terminal(),
+        KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
     )
@@ -282,7 +316,8 @@ pub fn check(mut boot: Boot<'_>) {
     .expect("admit cooperative profile");
     unsafe { (&mut *(&raw mut EXECUTION)).write(runtime) };
     let execution = execution();
-    let unit = unsafe { execution.create_migratable(unit) }.expect("native wake Unit");
+    let unit =
+        unsafe { handoff::create_migratable(&execution.units, unit) }.expect("native wake Unit");
 
     let view = fixture::check_handoff(&boot, Some(&MINOR));
     let mut startup = fixture::inspect(&boot, &view);
@@ -324,9 +359,9 @@ pub fn check(mut boot: Boot<'_>) {
     await_phase(&RECHECKED, 3);
     write("PASS x86 native idle: final-check=2 receive=2 eoi=2 if-masked=2 ready=2 recheck=1\n");
     await_phase(&WINDOW, ROOM_ROUND);
-    execution.submit(unit).expect("original Room Ready");
+    handoff::submit(&execution.units, &execution.room, unit).expect("original Room Ready");
     issue(&mut sender);
     await_phase(&RECHECKED, ROOM_ROUND);
-    assert_eq!(execution.lifecycle(unit), Err(Error::Gone));
+    assert_eq!(execution.units.lifecycle(unit), Err(UnitError::Gone));
     write("PASS x86 room-idle resident=1 ready=1 ipi=1 eoi=1 dispatched=1 leave=1 reaped=1\n");
 }

@@ -1,9 +1,10 @@
 //! Pure Sign deadlines through the original AArch64 virtual timer and GIC PPI.
 
 use core::{arch::asm, hint::black_box, mem::MaybeUninit, num::NonZeroUsize, time::Duration};
+use guest::execution::Resident;
+use limen_server::cross::execution::{self as handoff, Current, DeadlineProgress, Error};
 use limen_server::{
     basis::{
-        execution::{Current, DeadlineProgress, Error, Execution},
         room::{AdmissionId, Occupancy},
         sign::Sign,
         unit::{End, Lifecycle, UnitId},
@@ -28,7 +29,7 @@ mod reception;
 #[path = "aarch64_timer.rs"]
 mod setup;
 
-static mut SIGN: MaybeUninit<Sign<'static, 2>> = MaybeUninit::uninit();
+static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
 
 const EARLY: Duration = Duration::from_millis(200);
 const LATE: Duration = Duration::from_secs(2);
@@ -59,12 +60,17 @@ fn schedule(
 ) -> ! {
     let sign = unsafe { (&mut *(&raw mut SIGN)).write(Sign::new(counter.clock())) };
     reception::install();
-    execution
-        .attach()
+    handoff::attach(&execution.room, &execution.dispatchers)
         .expect("Room participation on resident stack");
 
     let late = park(execution, wait_late);
-    execution.vacate(late.leave).unwrap();
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        late.leave,
+    )
+    .unwrap();
     receiver.prepare_ppi(&mut ppi).unwrap();
     let comparator = unsafe { VirtualTimer::admit(description, counter, &mut ppi) }.unwrap();
     let mut timer = LocalTimer::bind(comparator, &mut receiver)
@@ -106,7 +112,7 @@ fn schedule(
         DeadlineProgress::AwaitInterrupt
     );
     assert_eq!(timer.pending(), Ok(true));
-    assert_eq!(execution.pending_leave(), Ok(Some(early.leave)));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(early.leave)));
     reception::receive(&mut timer, later);
     assert!(timer.confirmed_deadline().unwrap().is_none());
     assert!(timer.pending_effect().unwrap().is_none());
@@ -114,10 +120,22 @@ fn schedule(
         service(execution, sign, &mut timer),
         DeadlineProgress::Recheck
     );
-    assert_eq!(execution.enter(), Err(Error::Busy));
-    execution
-        .vacate(early.leave)
-        .expect("exact early machine leave");
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Err(Error::Busy)
+    );
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        early.leave,
+    )
+    .expect("exact early machine leave");
 
     // The same resident owner reopens its exact completed PPI while
     // arming the later wait. No destruction or re-admission is required.
@@ -127,7 +145,15 @@ fn schedule(
     );
     assert_eq!(comparison(), later);
     finish(execution, early, EARLY_END);
-    assert_eq!(execution.enter(), Ok(None));
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Ok(None)
+    );
 
     wait_for_ppi(&timer);
     assert_eq!(
@@ -140,7 +166,15 @@ fn schedule(
     assert!(timer.confirmed_deadline().unwrap().is_none());
     assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
     finish(execution, late, LATE_END);
-    assert_eq!(execution.enter(), Ok(None));
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Ok(None)
+    );
 
     native_stop::check(execution, counter.clock(), &mut timer);
     assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
@@ -184,21 +218,37 @@ fn comparison() -> u64 {
 }
 
 fn service(
-    execution: &Execution,
-    sign: &Sign<'_, 2>,
+    execution: &Resident,
+    sign: &Sign<'_, 2, Occupancy>,
     timer: &mut LocalTimer<'_, '_, '_>,
 ) -> DeadlineProgress {
-    unsafe { execution.service_deadlines(sign, timer, NonZeroUsize::MIN) }.unwrap()
+    unsafe {
+        handoff::service_deadlines(
+            &execution.room,
+            &execution.dispatchers,
+            sign,
+            timer,
+            NonZeroUsize::MIN,
+        )
+    }
+    .unwrap()
 }
 
-fn park(execution: &'static Execution, entry: fn(&mut Current) -> u64) -> Parked {
-    let unit = unsafe { execution.create(entry) }.unwrap();
-    let admission = execution.submit(unit).unwrap();
-    let leave = execution.enter().unwrap().expect("parked Unit");
+fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked {
+    let unit = unsafe { handoff::create(&execution.units, entry) }.unwrap();
+    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let leave = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .expect("parked Unit");
     assert_eq!(leave.unit(), unit);
     assert_eq!(leave.admission(), admission);
-    assert_eq!(execution.pending_leave(), Ok(Some(leave)));
-    assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(leave)));
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Live));
     Parked {
         unit,
         admission,
@@ -206,17 +256,41 @@ fn park(execution: &'static Execution, entry: fn(&mut Current) -> u64) -> Parked
     }
 }
 
-fn finish(execution: &'static Execution, parked: Parked, value: u64) {
-    let returned = execution.enter().unwrap().expect("resumed original Unit");
+fn finish(execution: &'static Resident, parked: Parked, value: u64) {
+    let returned = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .expect("resumed original Unit");
     assert_eq!(returned.unit(), parked.unit);
     assert_eq!(returned.admission(), parked.admission);
     assert_eq!(returned.processor(), parked.leave.processor());
     assert_ne!(returned, parked.leave);
-    assert_eq!(execution.vacate(parked.leave), Err(Error::Gone));
-    assert_eq!(execution.pending_leave(), Ok(Some(returned)));
-    execution.vacate(returned).unwrap();
-    execution.finish_end(parked.unit).unwrap();
-    assert_eq!(execution.reap(parked.unit), Ok(End::Returned { value }));
+    assert_eq!(
+        handoff::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            parked.leave
+        ),
+        Err(Error::Gone)
+    );
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(returned)));
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        returned,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, parked.unit).unwrap();
+    assert_eq!(
+        execution.units.reap(parked.unit),
+        Ok(End::Returned { value })
+    );
 }
 
 fn wait_early(current: &mut Current) -> u64 {

@@ -1,15 +1,16 @@
 //! Common material for the two real four-level owned-root UEFI scenarios.
 
 use core::{mem::MaybeUninit, ptr};
+use limen_server::metal::memory::mmu::table::TableId;
 
 use limen_server::{
     basis::{
         cell::CellSlot,
+        cell::table::{CellPage, publish as publish_table_cell},
         pend::{
             self,
             initial::{Initial, InitialSpend, Revoker},
         },
-        table::{TableBranch, TableId, TableStore},
     },
     entry::boot::{Boot, Retirement},
     metal::{
@@ -18,7 +19,7 @@ use limen_server::{
                 Allocation, AllocationConstruction, AllocationId, Allowance, Balance, Config,
                 LookupObservation, MappedStorage, RamPurpose, Request, Search,
             },
-            mmu::treaty::TableFormat,
+            mmu::internal::InternalFormat,
         },
         sync::treaty::TurnMode::Fast,
     },
@@ -26,6 +27,11 @@ use limen_server::{
 use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
 
 use super::memory::{extent, mapped};
+
+use limen_server::metal::memory::mmu::internal::{OwnedBranch, OwnedTable};
+
+type TableStore = OwnedTable<CellPage>;
+type TableBranch = OwnedBranch<CellPage>;
 
 pub(super) const PAGES: usize = 14;
 const PAGE: u64 = 4096;
@@ -83,8 +89,7 @@ unsafe fn make_table(
     let material = unsafe { MappedStorage::prepare(original.take().unwrap(), mapped(range)) }
         .ok()
         .unwrap();
-    let id = store
-        .publish_cell(&CELLS[slot], handle, material, Fast)
+    let id = publish_table_cell(store, &CELLS[slot], handle, material, Fast)
         .ok()
         .unwrap();
     store.prepare(id, Fast).unwrap();
@@ -118,7 +123,7 @@ impl Tree {
         boot: &Boot<'_>,
         range: PhysicalRange,
         evidence: &Retirement,
-        format: TableFormat,
+        format: InternalFormat,
         additional_pages: usize,
     ) -> Self {
         let pages = LEVELS
@@ -217,7 +222,7 @@ impl Tree {
     /// through all native traversal and retirement.
     pub(super) unsafe fn prepare_node(
         &mut self,
-        format: TableFormat,
+        format: InternalFormat,
         level: usize,
         range: PhysicalRange,
     ) -> Node {

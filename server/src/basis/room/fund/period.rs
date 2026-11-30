@@ -3,6 +3,7 @@
 use core::{num::NonZeroUsize, time::Duration};
 
 use super::super::{Error, Occupancy};
+use super::FundId;
 use crate::metal::chrono::treaty::DurationBounds;
 
 #[derive(Clone, Copy)]
@@ -15,12 +16,12 @@ struct Charge {
 /// reused in that Fund, even after its account has closed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PeriodKey {
-    fund: usize,
+    fund: FundId,
     window: NonZeroUsize,
 }
 
 impl PeriodKey {
-    pub(in crate::basis) fn belongs_to(self, fund: usize) -> bool {
+    pub(super) fn belongs_to(self, fund: FundId) -> bool {
         self.fund == fund
     }
 
@@ -198,7 +199,7 @@ impl Periods {
         self.current_mut().settle(settlement);
     }
 
-    pub(super) fn new(fund: usize, quota: Duration, records: &'static mut [PeriodRecord]) -> Self {
+    pub(super) fn new(fund: FundId, quota: Duration, records: &'static mut [PeriodRecord]) -> Self {
         let key = PeriodKey {
             fund,
             window: NonZeroUsize::MIN,

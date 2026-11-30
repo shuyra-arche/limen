@@ -6,9 +6,9 @@ use core::{
     num::NonZeroU32,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
+use limen_server::metal::processor::treaty::DispatchError;
 
 use limen_server::{
-    basis::execution::Error,
     entry::{boot::Boot, hook::Binding},
     metal::{
         interrupt::{
@@ -74,7 +74,10 @@ pub(super) fn install(boot: &Boot<'_>) {
 }
 
 fn interrupt(owner: &Local, mut irq: Interrupt<'_>) {
-    assert_eq!(super::execution().pending_leave(), Err(Error::Protection));
+    assert_eq!(
+        super::execution().dispatchers.pending_leave(),
+        Err(DispatchError::Context)
+    );
     assert_eq!(irq.vector(), VECTOR);
     let processor = irq.processor().get();
     owner.controller(|controller| {
@@ -124,7 +127,7 @@ pub(super) fn receive(processor: usize) {
         assert_eq!(flags & IF, 0);
         assert_eq!(register, REGISTER);
     }
-    assert_eq!(super::execution().pending_leave(), Ok(None));
+    assert_eq!(super::execution().dispatchers.pending_leave(), Ok(None));
 
     let mut controller = owner.controller.take().unwrap();
     assert_eq!(controller.reception(), Reception::Idle);

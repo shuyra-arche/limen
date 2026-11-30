@@ -6,6 +6,8 @@
 )]
 
 pub mod basis;
+#[cfg(limen_cooperative)]
+pub mod cross;
 pub mod entry;
 pub mod metal;
 

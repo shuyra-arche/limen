@@ -37,7 +37,28 @@ impl<Permit> PartialEq for HoldingLocator<Permit> {
 
 impl<Permit> Eq for HoldingLocator<Permit> {}
 
+/// Exact installed holding identity, with no projection back to authority.
+#[cfg(any(limen_cooperative, test))]
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::basis) struct HoldingIdentity {
+    slot: PositionRef,
+    generation: Generation,
+    pend: PendId,
+}
+
+#[cfg(any(limen_cooperative, test))]
+impl Eq for HoldingIdentity {}
+
 impl<Permit: Copy> HoldingLocator<Permit> {
+    #[cfg(any(limen_cooperative, test))]
+    pub(in crate::basis) fn identity(self) -> HoldingIdentity {
+        HoldingIdentity {
+            slot: self.slot,
+            generation: self.generation,
+            pend: self.pend.id(),
+        }
+    }
+
     pub fn pend_id(self) -> PendId {
         self.pend.id()
     }

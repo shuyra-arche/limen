@@ -3,15 +3,25 @@
 use core::num::NonZeroU64;
 
 mod stack;
-use crate::metal::processor::treaty::Continuation;
-pub(super) use stack::STACK_CAPACITY;
+use crate::metal::{
+    processor::treaty::Continuation,
+    sync::treaty::{TurnAcquireError, TurnLock},
+};
 pub use stack::Stacks;
 use stack::{StackLease, StackPool};
 
 use crate::metal::identity::treaty::Slot;
+use crate::{
+    basis::{
+        cage::{CageBinding, CageRef},
+        nest::{NestId, NestRef},
+        room::FundId,
+    },
+    metal::processor::treaty::{ProcessorId, extension::Lease},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Scope(usize);
+pub(crate) struct Scope(usize);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UnitId {
@@ -21,6 +31,10 @@ pub struct UnitId {
 }
 
 impl UnitId {
+    pub(crate) fn scope(self) -> Scope {
+        self.scope
+    }
+
     pub(super) fn slot(self) -> usize {
         self.slot.index()
     }
@@ -40,13 +54,20 @@ pub enum Lifecycle {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Error {
+pub enum Error {
+    Acquire(TurnAcquireError),
     Capacity,
     IdentityExhausted,
     Gone,
     NotLive,
     NotEnding,
     NotEnded,
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
 }
 
 enum State<Binding> {
@@ -75,7 +96,78 @@ struct Bound<Binding> {
     stack: StackLease,
 }
 
-pub(super) struct Units<Binding: 'static> {
+/// The placement policy supplied for this Unit pool.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum KernelProfile {
+    Direct,
+    LocalNest,
+}
+
+/// The dispatch class appointed when publishing the original Unit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Queue {
+    Ordinary,
+    Funded(FundId),
+}
+
+/// Trusted entry and actual execution binding retained by one Unit.
+pub struct KernelBinding<Entry> {
+    pub(crate) entry: Entry,
+    pub(crate) affinity: Option<ProcessorId>,
+    pub(crate) queue: Queue,
+    pub(crate) nest: Option<NestRef>,
+    pub(crate) cage: Option<CageBinding>,
+    pub(crate) span: Option<(usize, usize)>,
+    pub(crate) extension: Option<Lease>,
+}
+
+/// Independently supplied Unit records and the stacks they own.
+pub struct Pool<Binding: 'static> {
+    pub(crate) state: TurnLock<Units<Binding>>,
+    pub(crate) profile: KernelProfile,
+    pub(crate) scope: Scope,
+}
+
+impl<Binding: 'static> Pool<Binding> {
+    pub(crate) fn new(state: Units<Binding>, profile: KernelProfile) -> Self {
+        let scope = state.scope();
+        Self {
+            state: TurnLock::new(state),
+            profile,
+            scope,
+        }
+    }
+
+    pub fn lifecycle(&self, unit: UnitId) -> Result<Lifecycle, Error> {
+        self.state.acquire(|units| units.lifecycle(unit))?
+    }
+
+    pub fn reap(&self, unit: UnitId) -> Result<End, Error> {
+        self.state.acquire(|units| units.reap(unit))?
+    }
+}
+
+impl<Entry: 'static> Pool<KernelBinding<Entry>> {
+    /// Observe the original Nest while the exact Unit retains its binding.
+    pub fn nest(&self, unit: UnitId) -> Result<Option<NestId>, Error> {
+        self.state.acquire(|units| {
+            Ok(units
+                .binding(unit)?
+                .and_then(|binding| binding.nest.as_ref().map(NestRef::id)))
+        })?
+    }
+
+    /// Observe the original Cage while the exact Unit retains its binding.
+    pub fn cage(&self, unit: UnitId) -> Result<Option<CageRef>, Error> {
+        self.state.acquire(|units| {
+            Ok(units
+                .binding(unit)?
+                .and_then(|binding| binding.cage.as_ref().map(CageBinding::reference)))
+        })?
+    }
+}
+
+pub(crate) struct Units<Binding: 'static> {
     scope: Scope,
     records: &'static mut [UnitRecord<Binding>],
     free: Option<Slot>,
@@ -84,7 +176,7 @@ pub(super) struct Units<Binding: 'static> {
 }
 
 impl<Binding: 'static> Units<Binding> {
-    pub(super) fn accepts(records: &[UnitRecord<Binding>]) -> bool {
+    pub(crate) fn accepts(records: &[UnitRecord<Binding>]) -> bool {
         !records.is_empty()
             && Slot::new(records.len() - 1).is_some()
             && records.iter().all(|record| {
@@ -92,7 +184,7 @@ impl<Binding: 'static> Units<Binding> {
             })
     }
 
-    pub(super) fn new(
+    pub(crate) fn new(
         stacks: &'static mut Stacks,
         records: &'static mut [UnitRecord<Binding>],
     ) -> Self {
@@ -112,10 +204,8 @@ impl<Binding: 'static> Units<Binding> {
         }
     }
 
-    pub(super) fn fresh(&self) -> bool {
-        self.records
-            .iter()
-            .all(|record| record.generation.is_none())
+    pub(crate) fn scope(&self) -> Scope {
+        self.scope
     }
 
     pub(crate) fn vacant(&self) -> Result<UnitId, Error> {
@@ -140,7 +230,7 @@ impl<Binding: 'static> Units<Binding> {
     }
 
     /// Commit the observed free position in the same protected scope.
-    pub(super) fn publish(
+    pub(crate) fn publish(
         &mut self,
         id: UnitId,
         binding: Binding,
@@ -187,7 +277,7 @@ impl<Binding: 'static> Units<Binding> {
         })
     }
 
-    pub(super) fn binding(&mut self, id: UnitId) -> Result<Option<&Binding>, Error> {
+    pub(crate) fn binding(&mut self, id: UnitId) -> Result<Option<&Binding>, Error> {
         Ok(match self.record(id)? {
             State::Live(bound) | State::Ending { binding: bound, .. } => Some(&bound.binding),
             State::Ended(_) => None,
@@ -195,7 +285,7 @@ impl<Binding: 'static> Units<Binding> {
         })
     }
 
-    pub(super) fn live(&mut self, id: UnitId) -> Result<(&Binding, &'static Continuation), Error> {
+    pub(crate) fn live(&mut self, id: UnitId) -> Result<(&Binding, &'static Continuation), Error> {
         match self.record(id)? {
             State::Live(bound) => Ok((&bound.binding, bound.stack.context())),
             _ => Err(Error::NotLive),
@@ -222,7 +312,7 @@ impl<Binding: 'static> Units<Binding> {
     ///
     /// The caller holds the protection that proves Room has released the
     /// admission and Metal no longer holds any use of the continuation.
-    pub(super) unsafe fn finish_end(&mut self, id: UnitId) -> Result<Option<Binding>, Error> {
+    pub(crate) unsafe fn finish_end(&mut self, id: UnitId) -> Result<Option<Binding>, Error> {
         let state = self.record(id)?;
         let end = match state {
             State::Ending { end, .. } => *end,

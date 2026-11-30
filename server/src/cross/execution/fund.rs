@@ -1,0 +1,601 @@
+//! One fixed-local Fund, sharing its original comparator with Sign.
+
+use core::{num::NonZeroUsize, ops::Range, ptr, time::Duration};
+
+use super::{
+    Current, DeadlineError, DeadlineProgress, Entry, Error, KernelBinding, UnitPool,
+    admission::{publish_unit, qualify_attachment},
+    current::Start,
+    dispatch::dispatcher,
+    wait::{program_deadlines, settle_deadlines},
+    with_unit_room,
+};
+use crate::{
+    basis::{
+        room::{
+            ChargeSettlement, FundId, LeaveDestination, Occupancy, PeriodKey, PeriodRecord,
+            PeriodSettlement, Room, Schedule,
+        },
+        sign::{Sign, SignId},
+        unit::{End, KernelProfile, Queue, UnitId},
+    },
+    metal::{
+        chrono::treaty::{Deadline, LocalTiming, StopBounds},
+        interrupt::treaty::{ReminderProgress, StopFailure, StopTimer},
+        processor::treaty::extension::{ClaimError, Supply},
+        processor::treaty::{self, DispatchSet, LocalExecution, ProcessorId, Terminal},
+    },
+};
+
+pub struct FundConfig<'clock> {
+    /// First certified ordinary window. The supplied record count fixes the
+    /// number of contiguous equal-width windows at this original quota.
+    pub opens: Deadline<'clock>,
+    pub shuts: Deadline<'clock>,
+    pub quota: Duration,
+    pub ceiling: Duration,
+    pub stop: crate::metal::chrono::treaty::StopBounds,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FundError {
+    Execution(Error),
+    Timer(StopFailure),
+}
+
+/// Rejection leaves the original comparator and its effects with the caller.
+pub struct FundEstablishFailure<'clock> {
+    pub timer: &'clock mut dyn StopTimer<Failure = StopFailure>,
+    pub periods: &'static mut [PeriodRecord],
+    pub reason: FundError,
+}
+
+impl core::fmt::Debug for FundEstablishFailure<'_> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.reason.fmt(formatter)
+    }
+}
+
+impl From<Error> for FundError {
+    fn from(value: Error) -> Self {
+        Self::Execution(value)
+    }
+}
+
+impl From<StopFailure> for FundError {
+    fn from(value: StopFailure) -> Self {
+        Self::Timer(value)
+    }
+}
+
+impl From<DeadlineError<StopFailure>> for FundError {
+    fn from(value: DeadlineError<StopFailure>) -> Self {
+        match value {
+            DeadlineError::Execution(error) => Self::Execution(error),
+            DeadlineError::Timer(error) => Self::Timer(error),
+        }
+    }
+}
+
+/// Linear supplies and proofs for one unaccepted funded participation.
+pub struct PreparedFund<'clock> {
+    timing: LocalTiming<'clock>,
+    schedule: Schedule<'clock>,
+    stop: StopBounds,
+    periods: &'static mut [PeriodRecord],
+    comparator: &'clock mut dyn StopTimer<Failure = StopFailure>,
+    sign: SignId,
+}
+
+impl<'clock> PreparedFund<'clock> {
+    /// Bind the original local clock, resident Sign and settled comparator.
+    ///
+    /// # Safety
+    /// The trusted platform must reserve this processor's funded execution
+    /// supply and comparator for every supplied window and connect the
+    /// original Timer Hook to the funded dispatcher. The borrowed source and
+    /// Sign must remain resident; only the original dispatcher and its
+    /// non-nested receiver access them. Keep the actual timer routing,
+    /// priority, and interrupt profile qualified for the entire admission.
+    /// No other enabled interrupt may bypass this bounded stop contract.
+    /// The caller certifies the whole finite schedule, including its quota
+    /// per window and the resources to service Sign across boundaries.
+    /// Supply timing bounds for this exact machine, IRQ configuration,
+    /// permitted native spans and Rust entry and exit tails.
+    /// Account for programming, delivery and masking,
+    /// the machine switch, and the final meter read. A nominal frequency
+    /// or observed emulator timing does not establish those bounds.
+    pub unsafe fn new<const N: usize>(
+        timer: &'clock mut dyn StopTimer<Failure = StopFailure>,
+        timing: LocalTiming<'clock>,
+        config: FundConfig<'clock>,
+        sign: &'clock Sign<'clock, N, Occupancy>,
+        periods: &'static mut [PeriodRecord],
+    ) -> Result<Self, FundEstablishFailure<'clock>> {
+        let schedule = Schedule::new(
+            &timing,
+            config.opens,
+            config.shuts,
+            config.quota,
+            config.ceiling,
+            periods,
+        );
+        let result = if !ptr::eq(timer.clock(), timing.clock())
+            || !ptr::eq(sign.clock, timing.clock())
+            || schedule.is_none()
+        {
+            Err(Error::Timing.into())
+        } else {
+            match timer.confirmed_deadline() {
+                Ok(None) => Ok(()),
+                Ok(Some(_)) => Err(Error::Busy.into()),
+                Err(error) => Err(error.into()),
+            }
+        };
+        if let Err(reason) = result {
+            return Err(FundEstablishFailure {
+                timer,
+                periods,
+                reason,
+            });
+        }
+        Ok(Self {
+            timing,
+            schedule: schedule.expect("checked original Room schedule"),
+            stop: config.stop,
+            periods,
+            comparator: timer,
+            sign: sign.identity(),
+        })
+    }
+
+    /// Abandon unaccepted admission and return its original linear supplies.
+    pub fn return_supply(
+        self,
+    ) -> (
+        &'clock mut dyn StopTimer<Failure = StopFailure>,
+        &'static mut [PeriodRecord],
+    ) {
+        (self.comparator, self.periods)
+    }
+}
+
+/// Attachment rejection retains every original unconsumed supply.
+pub struct FundAttachFailure {
+    pub prepared: PreparedFund<'static>,
+    pub reason: FundError,
+}
+
+impl core::fmt::Debug for FundAttachFailure {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.reason.fmt(formatter)
+    }
+}
+
+pub fn attach_fund(
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    prepared: PreparedFund<'static>,
+) -> Result<FundId, FundAttachFailure> {
+    let (processor, local) = match qualify_attachment(room, dispatchers) {
+        Ok(local) => local,
+        Err(reason) => {
+            return Err(FundAttachFailure {
+                prepared,
+                reason: reason.into(),
+            });
+        }
+    };
+    if !treaty::stop_ready() || processor.get() != prepared.timing.clock().processor() {
+        return Err(FundAttachFailure {
+            prepared,
+            reason: Error::Protection.into(),
+        });
+    }
+    if !local.accounting().available() {
+        return Err(FundAttachFailure {
+            prepared,
+            reason: Error::Busy.into(),
+        });
+    }
+    let mut original = Some(prepared);
+    let result = room.state.acquire(|state| {
+        let position = state.attachment_position(processor)?;
+        let id = room.fund_identity(position);
+        let prepared = original.take().expect("original unaccepted Fund");
+        state.attach_fund(
+            processor,
+            id,
+            prepared.schedule,
+            prepared.sign,
+            prepared.periods,
+        );
+        local
+            .accounting()
+            .attach(prepared.comparator, prepared.timing, prepared.stop);
+        Ok::<_, crate::basis::room::Error>(id)
+    });
+    match result {
+        Ok(Ok(id)) => Ok(id),
+        Ok(Err(error)) => Err(FundAttachFailure {
+            prepared: original.expect("unaccepted Fund"),
+            reason: Error::from(error).into(),
+        }),
+        Err(error) => Err(FundAttachFailure {
+            prepared: original.expect("unaccepted Fund"),
+            reason: Error::from(error).into(),
+        }),
+    }
+}
+
+pub(super) fn end(current: &Current, terminal: Terminal, value: u64) -> ! {
+    if !treaty::stop_ready() || !treaty::can_switch() {
+        terminal.reject(format_args!("FAIL Fund terminal gate"));
+    }
+    let Ok(running) = current.running() else {
+        terminal.reject(format_args!("FAIL Fund terminal gate"));
+    };
+    let Some(context) = running
+        .local
+        .record_metered_return(running.occupancy, value)
+    else {
+        terminal.reject(format_args!("FAIL Fund terminal occupation"));
+    };
+    unsafe { running.local.leave(running.occupancy, context) };
+    terminal.reject(format_args!("FAIL Fund terminal continuation resumed"));
+}
+
+fn confirm_timer(local: &LocalExecution<'_, Occupancy>) -> Result<(), FundError> {
+    let mut timer = local.accounting().timer().ok_or(Error::State)?;
+    if timer.pending_effect()?.is_some() {
+        timer.confirm_effect()?;
+    }
+    Ok(())
+}
+
+fn check_local() -> Result<ProcessorId, Error> {
+    if !treaty::stop_ready() {
+        return Err(Error::Protection);
+    }
+    treaty::try_current_processor().ok_or(Error::Protection)
+}
+
+/// Close the exact old window after its boundary is reached and its
+/// execution and charge are settled. Open the next pre-admitted window,
+/// if any; the final close exhausts the finite schedule.
+/// Neither the original Sign registrations nor the Timer are changed.
+pub fn advance_funded_period(
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    fund: FundId,
+    expected: PeriodKey,
+) -> Result<PeriodSettlement, FundError> {
+    let (processor, local) = dispatcher(room, dispatchers)?;
+    check_local()?;
+    if !local.accounting().idle() {
+        return Err(Error::Busy.into());
+    }
+    let qualification = local.accounting().qualification().ok_or(Error::State)?;
+    let timing = &qualification.timing;
+    Ok(room
+        .state
+        .acquire(|room| {
+            if room.funded_period(processor, fund)? != expected {
+                return Err(crate::basis::room::Error::Gone);
+            }
+            let (_, shuts) = room
+                .fund(processor, fund)?
+                .schedule
+                .window(fund, expected)
+                .ok_or(crate::basis::room::Error::Gone)?;
+            let sample = timing.sample().ok_or(crate::basis::room::Error::Timing)?;
+            if !timing.reached(sample, shuts) {
+                return Err(crate::basis::room::Error::Timing);
+            }
+            room.advance_period(processor, fund, expected)
+        })
+        .map_err(Error::from)?
+        .map_err(Error::from)?)
+}
+
+/// A funded Unit uses the exact Timer profile for every admission.
+///
+/// # Safety
+/// In addition to the fixed-local kernel entry requirements, the entry
+/// must enable IRQs only within the approved resident native span,
+/// with publication ordered before enabling delivery. It must close
+/// that span with IRQs masked. Every live value at an interrupted PC
+/// must permit suspension and later resumption on this same processor.
+/// While masked, the start and exit paths must fit the Fund's certified
+/// bounds. The span may not take ordinary locks or alter machine setup.
+pub unsafe fn create_funded(
+    units: &UnitPool,
+    room: &Room,
+    fund: FundId,
+    entry: Entry,
+    span: Range<usize>,
+) -> Result<UnitId, Error> {
+    let affinity = funded_processor(units, room, fund)?;
+    if span.is_empty() {
+        return Err(Error::State);
+    }
+    publish_unit(
+        units,
+        KernelBinding {
+            entry,
+            affinity: Some(affinity),
+            queue: Queue::Funded(fund),
+            nest: None,
+            cage: None,
+            span: Some((span.start, span.end)),
+            extension: None,
+        },
+    )
+}
+
+/// Admit the original native segment under this Fund's recoverable span.
+///
+/// # Safety
+/// In addition to `create_funded` and `create_segment`, the certified
+/// bounds cover the Unit's whole masked prefix and tail, all possible
+/// first-use initialization, and complete native save and restore. The
+/// body does not invoke Pause. The certified IRQ range is exactly the
+/// range on the supplied native segment.
+pub unsafe fn create_funded_segment(
+    units: &UnitPool,
+    room: &Room,
+    fund: FundId,
+    entry: Entry,
+    supply: &'static Supply,
+) -> Result<UnitId, Error> {
+    let processor = funded_processor(units, room, fund)?;
+    let span = supply.recovery().ok_or(Error::Unsupported)?;
+    let lease = supply.claim(processor).map_err(|error| match error {
+        ClaimError::Busy => Error::Busy,
+        ClaimError::Processor => Error::Unsupported,
+    })?;
+    publish_unit(
+        units,
+        KernelBinding {
+            entry,
+            affinity: Some(processor),
+            queue: Queue::Funded(fund),
+            nest: None,
+            cage: None,
+            span: Some(span),
+            extension: Some(lease),
+        },
+    )
+}
+
+fn funded_processor(units: &UnitPool, room: &Room, fund: FundId) -> Result<ProcessorId, Error> {
+    let processor = check_local()?;
+    room.check_scope(units.scope)?;
+    // The installed Nest profile has not admitted the funded stop path.
+    if units.profile == KernelProfile::LocalNest {
+        return Err(Error::Unsupported);
+    }
+    room.state
+        .acquire(|room| room.fund(processor, fund).map(|_| ()))??;
+    Ok(processor)
+}
+
+/// Recheck the bound Sign on the original comparator, without a live
+/// Charge. An expired setting is left for its actual native receiver.
+pub fn service_funded_deadlines<const N: usize>(
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    fund: FundId,
+    sign: &Sign<'_, N, Occupancy>,
+    budget: NonZeroUsize,
+) -> Result<DeadlineProgress, FundError> {
+    let (processor, local) = dispatcher(room, dispatchers)?;
+    check_local()?;
+    let qualification = local.accounting().qualification().ok_or(Error::State)?;
+    let original = room
+        .state
+        .acquire(|room| room.fund(processor, fund).map(|fund| fund.sign))
+        .map_err(Error::from)?
+        .map_err(Error::from)?;
+    if original != sign.identity() || !ptr::eq(sign.clock, qualification.timing.clock()) {
+        return Err(Error::Timing.into());
+    }
+    if !local.accounting().idle() {
+        return Err(Error::Busy.into());
+    }
+    let (next, due) = settle_deadlines(room, sign, budget.get().min(N))?;
+    let mut timer = local.accounting().timer().ok_or(Error::State)?;
+    let progress = program_deadlines(sign, &mut **timer, next, due)?;
+    if next.is_none() && !due && progress == DeadlineProgress::Armed {
+        // There is no live Charge or Sign registration left to cover.
+        // All publication of these local waits occurs on this processor.
+        return Ok(match unsafe { timer.settle_idle() }? {
+            ReminderProgress::Idle => DeadlineProgress::Idle,
+            ReminderProgress::Armed => DeadlineProgress::Armed,
+            ReminderProgress::AwaitInterrupt => DeadlineProgress::AwaitInterrupt,
+            ReminderProgress::Recheck => DeadlineProgress::Recheck,
+        });
+    }
+    Ok(progress)
+}
+
+/// Confirm coverage of the original stop bound before opening the Meter.
+/// The actual setting can be an earlier comparison owned by the same Timer.
+pub fn enter_funded<const N: usize>(
+    units: &'static UnitPool,
+    room: &'static Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    terminal: Terminal,
+    fund: FundId,
+    sign: &Sign<'_, N, Occupancy>,
+) -> Result<Option<Occupancy>, FundError> {
+    let (processor, local) = dispatcher(room, dispatchers)?;
+    check_local()?;
+    if !local.accounting().idle() {
+        return Err(Error::Busy.into());
+    }
+    match service_funded_deadlines(room, dispatchers, fund, sign, NonZeroUsize::MIN)? {
+        DeadlineProgress::Armed | DeadlineProgress::Idle => {}
+        DeadlineProgress::Recheck | DeadlineProgress::AwaitInterrupt => {
+            return Err(Error::Busy.into());
+        }
+    }
+    let Some((unit, period, ceiling, (opens, shuts))) = room
+        .state
+        .acquire(|room| {
+            let configuration = room.fund(processor, fund)?;
+            let ceiling = configuration.schedule.ceiling;
+            let Some((unit, period)) = room.funded_candidate(processor, fund, ceiling)? else {
+                return Ok::<_, crate::basis::room::Error>(None);
+            };
+            let window = configuration
+                .schedule
+                .window(fund, period)
+                .ok_or(crate::basis::room::Error::Gone)?;
+            Ok(Some((unit, period, ceiling, window)))
+        })
+        .map_err(Error::from)?
+        .map_err(Error::from)?
+    else {
+        return Ok(None);
+    };
+    let qualification = local.accounting().qualification().ok_or(Error::State)?;
+    let timing = &qualification.timing;
+    let stop = qualification.stop;
+    let estimate = timing.sample().ok_or(Error::Timing)?;
+    if !timing.in_window(estimate, opens, shuts) {
+        return Err(Error::Timing.into());
+    }
+    let planned = timing
+        .stop(estimate, shuts, ceiling, stop)
+        .ok_or(Error::Timing)?;
+    let prepared = (|| {
+        let mut timer = local.accounting().timer().ok_or(Error::State)?;
+        let clock = timing.clock();
+        let target = clock.count_for(planned).ok_or(Error::Timing)?;
+        let armed = timer
+            .confirmed_deadline()?
+            .map(|deadline| clock.count_for(deadline).ok_or(Error::Timing))
+            .transpose()?;
+        match armed {
+            None => timer.arm_at(planned)?,
+            Some(old) if old > target => timer.advance_deadline(planned)?,
+            Some(_) => {}
+        }
+        let confirmed = timer.coverage()?;
+        Ok(with_unit_room(units, room, |units, room| {
+            let (binding, context) = units.live(unit)?;
+            if binding.queue != Queue::Funded(fund) {
+                return Err(Error::Gone);
+            }
+            let entry = binding.entry;
+            let (begin, end) = binding.span.ok_or(Error::State)?;
+            if !unsafe { local.permits_recovery(context, &(begin..end)) } {
+                return Err(Error::Unsupported);
+            }
+            let opening = timing.sample().ok_or(Error::Timing)?;
+            if !timing.can_start(opening, opens, planned, confirmed, stop.start) {
+                return Err(Error::Timing);
+            }
+            let occupancy = room.occupy_funded(processor, fund, unit, period, ceiling)?;
+            // The prepaid Charge and preallocated local Meter become
+            // Armed together. Dispatch can still be safely cancelled.
+            local.arm_meter(occupancy);
+            Ok((
+                occupancy,
+                context,
+                entry,
+                begin..end,
+                binding.extension.is_some(),
+            ))
+        })?)
+    })();
+    let (occupancy, context, entry, span, segment) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            // No Charge or Start committed. Keep any native effect and
+            // existing Sign coverage for the next dispatcher recheck.
+            return Err(error);
+        }
+    };
+    let start = Start {
+        units,
+        room,
+        dispatchers: dispatchers.records,
+        terminal,
+        entry,
+        funded: Some(fund),
+        segment,
+    };
+    // A queued Turn release can wait on a remote successor. Recheck after
+    // all ordinary protection has ended so that latency cannot silently
+    // consume the certified final entry margin.
+    let opening = {
+        let mut timer = local.accounting().timer().ok_or(Error::State)?;
+        let confirmed = timer.coverage().ok();
+        timing.sample().filter(|sample| {
+            confirmed
+                .is_some_and(|target| timing.can_start(*sample, opens, planned, target, stop.start))
+        })
+    };
+    if !unsafe { local.start_meter(occupancy, context, opening) } {
+        // On an unsettled timer effect the exact unused receipts remain
+        // pending and the dispatcher can retry vacate_funded.
+        vacate_funded(units, room, dispatchers, fund, occupancy)?;
+        return Err(Error::Timing.into());
+    }
+    unsafe { local.enter_recoverable(occupancy, context, (&raw const start).cast(), span) };
+    // This is the first ordinary read on the physically restored
+    // dispatcher. Receipt and original clock stay paired through retry.
+    local.close_meter(occupancy, timing.sample());
+    Ok(Some(occupancy))
+}
+
+pub fn vacate_funded(
+    units: &UnitPool,
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    fund: FundId,
+    occupancy: Occupancy,
+) -> Result<ChargeSettlement, FundError> {
+    check_local()?;
+    let (_, local) = dispatcher(room, dispatchers)?;
+    let leave = local
+        .stopped()
+        .filter(|leave| leave.occupancy() == occupancy)
+        .ok_or(Error::Gone)?;
+    let closed = local.accounting().closed(occupancy).ok_or(Error::Gone)?;
+    let destination = match (
+        closed.result,
+        leave.suspended() || leave.unused(),
+        leave.discarded(),
+    ) {
+        (None, true, false) => Some(LeaveDestination::Ready),
+        (Some(_), false, false) => Some(LeaveDestination::Release),
+        // Cooperative Wait already published its exact destination with
+        // Sign before physically leaving the Unit.
+        (None, false, false) => None,
+        _ => return Err(Error::State.into()),
+    };
+    room.state
+        .acquire(|room| room.check_funded(fund, occupancy))
+        .map_err(Error::from)?
+        .map_err(Error::from)?;
+    confirm_timer(&local)?;
+    let result = with_unit_room(units, room, |units, room| {
+        let (binding, _) = units.live(occupancy.unit())?;
+        if binding.queue != Queue::Funded(fund) {
+            return Err(Error::Gone);
+        }
+        let result = room.settle_funded(fund, leave, &closed.receipt, destination)?;
+        if let Some(value) = closed.result {
+            units
+                .begin_end(occupancy.unit(), End::Returned { value })
+                .expect("original live Unit");
+        }
+        drop(closed);
+        local.settle_meter(leave);
+        Ok(result)
+    })?;
+    Ok(result)
+}

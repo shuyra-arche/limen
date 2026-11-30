@@ -1,11 +1,14 @@
 //! Prepare one resident execution and its actual local virtual timer route.
 
 use core::{arch::asm, mem::MaybeUninit, ops::Range};
+use guest::execution::Resident;
+use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::execution::{self as handoff, Error, KernelBinding};
+use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
     basis::{
-        execution::{Error, Execution, KernelBinding, RuntimeEntry},
-        room::{Occupancy, Participants},
+        room::{Admissions, Occupancy, Participants},
         unit::{Stacks, UnitRecord},
     },
     entry::boot::Boot,
@@ -31,9 +34,10 @@ use limen_treaty::model::{InternalAddress, PhysicalRange};
 
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
+static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
-static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 static mut TREE: [u8; 2 * 1024 * 1024] = [0; 2 * 1024 * 1024];
 static mut COUNTER: MaybeUninit<VirtualCounter<'static>> = MaybeUninit::uninit();
@@ -48,7 +52,7 @@ struct Initial {
 
 /// The actual prepared owners, before any Runtime or Room admission.
 pub(super) struct Prepared {
-    pub(super) execution: &'static Execution,
+    pub(super) execution: &'static Resident,
     pub(super) counter: &'static VirtualCounter<'static>,
     pub(super) description: GenericTimer<'static>,
     pub(super) receiver: CpuInterface<'static>,
@@ -73,11 +77,13 @@ pub(super) fn run(mut boot: Boot<'_>, scenario: fn(Prepared) -> !, complete: fn(
         scenario,
         complete,
     };
-    let execution = Execution::new(
+    let execution = Resident::new(
         boot.take_major().expect("original major relation"),
         boot.terminal(),
+        KernelProfile::Direct,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
+        unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
         unsafe { &mut *(&raw mut DISPATCHERS) },
     )
@@ -85,8 +91,11 @@ pub(super) fn run(mut boot: Boot<'_>, scenario: fn(Prepared) -> !, complete: fn(
     .expect("original execution material");
     let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
     let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
-    assert_eq!(execution.attach(), Err(Error::Unsupported));
-    unsafe { execution.run(entry) }.expect("resident dispatcher")
+    assert_eq!(
+        handoff::attach(&execution.room, &execution.dispatchers),
+        Err(Error::Unsupported)
+    );
+    unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher")
 }
 
 fn window(range: PhysicalRange) -> DeviceWindow<'static> {

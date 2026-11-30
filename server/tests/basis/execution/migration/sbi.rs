@@ -11,9 +11,10 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
+use guest::execution::Resident;
+use limen_server::cross::execution::{self as handoff, Current, Error};
 use limen_server::{
     basis::{
-        execution::{Current, Error, Execution},
         room::IdleObservation,
         unit::{End, Lifecycle, UnitId},
     },
@@ -132,19 +133,36 @@ fn notified(current: &mut Current) -> u64 {
     RESULT
 }
 
-pub(super) fn dispatch_notified(execution: &'static Execution, processor: usize) {
+pub(super) fn dispatch_notified(execution: &'static Resident, processor: usize) {
     let idle = execution
-        .observe_idle()
+        .room
+        .observe_idle(&execution.dispatchers)
         .unwrap()
         .expect("compatible queue empty");
     await_ready(processor, idle);
-    let occupancy = execution.enter().unwrap().expect("notified Ready Unit");
+    let occupancy = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .expect("notified Ready Unit");
     assert_eq!(occupancy.processor(), processor);
-    assert_eq!(execution.pending_leave(), Ok(Some(occupancy)));
-    assert_eq!(execution.finish_end(occupancy.unit()), Err(Error::Busy));
-    execution.vacate(occupancy).unwrap();
-    execution.finish_end(occupancy.unit()).unwrap();
-    assert_eq!(execution.pending_leave(), Ok(None));
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupancy)));
+    assert_eq!(
+        handoff::finish_end(&execution.units, &execution.room, occupancy.unit()),
+        Err(Error::Busy)
+    );
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        occupancy,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, occupancy.unit()).unwrap();
+    assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     SETTLED.store(true, Release);
 }
 
@@ -157,9 +175,14 @@ fn await_flag(flag: &AtomicBool, state: &str) {
     }
 }
 
-pub(super) fn submit_and_notify(boot: &Boot<'_>, execution: &Execution, processor: usize) {
-    assert!(matches!(execution.observe_idle(), Err(Error::Unsupported)));
-    let unit = unsafe { execution.create_migratable(notified) }.unwrap();
+pub(super) fn submit_and_notify(boot: &Boot<'_>, execution: &Resident, processor: usize) {
+    assert!(matches!(
+        execution.room.observe_idle(&execution.dispatchers),
+        Err(limen_server::basis::room::Error::Dispatcher(
+            limen_server::metal::processor::treaty::DispatchError::Unsupported
+        ))
+    ));
+    let unit = unsafe { handoff::create_migratable(&execution.units, notified) }.unwrap();
     let cpus = boot.riscv_cpus();
     let services = boot.sbi_services();
     let target = Target::describe(&cpus.cpu(processor as u64).unwrap()).unwrap();
@@ -177,16 +200,19 @@ pub(super) fn submit_and_notify(boot: &Boot<'_>, execution: &Execution, processo
     }
     .unwrap();
     await_flag(&WAITING, "minor fixed idle observation");
-    execution.submit(unit).unwrap();
+    handoff::submit(&execution.units, &execution.room, unit).unwrap();
     let mut route = unsafe { sender.bind_ipi(&target) }.unwrap();
     assert!(matches!(route.notify(), Ok(Issuance::Confirmed(_))));
     assert_eq!(route.pending(), Ok(None));
     await_flag(&SETTLED, "minor Room leave");
     assert_eq!(
-        execution.lifecycle(unit),
+        execution.units.lifecycle(unit),
         Ok(Lifecycle::Ended(End::Returned { value: RESULT }))
     );
-    assert_eq!(execution.reap(unit), Ok(End::Returned { value: RESULT }));
+    assert_eq!(
+        execution.units.reap(unit),
+        Ok(End::Returned { value: RESULT })
+    );
     limen_server::metal::platform::boot::treaty::write(
         "PASS room-idle resident_dispatcher=1 pre_attach_submit=1 sbi_ipi=1 ack=1 dispatched=1 leave=1\n",
     );
@@ -229,7 +255,7 @@ pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
     )
 }
 
-pub(super) fn extension_unit(execution: &Execution) -> UnitId {
+pub(super) fn extension_unit(execution: &Resident) -> UnitId {
     let (shape, component) = unsafe { Component::floating(cpu_scope()) }.unwrap();
     assert_eq!(shape, Floating::Double);
     // The minor published its exact admitted shape before announcing Ready.
@@ -243,7 +269,7 @@ pub(super) fn extension_unit(execution: &Execution) -> UnitId {
         Supply::new((&mut *(&raw mut EXTENSION_SEGMENT)).write(segment))
     };
     let supply = unsafe { (&mut *(&raw mut EXTENSION_SUPPLY)).write(supply) };
-    unsafe { execution.create_segment(run_extension, supply) }.unwrap()
+    unsafe { handoff::create_segment(&execution.units, run_extension, supply, None) }.unwrap()
 }
 
 fn run_extension(current: &mut Current) -> u64 {

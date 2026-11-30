@@ -1,465 +1,128 @@
-//! Exact bounded byte access of an original maintained Cell.
-//! Zero and two-sided copy share the same exception, storage and settlement.
+//! Single-sided, linear byte access to an original maintained Cell.
 
-use core::{
-    mem, ptr,
-    sync::atomic::{AtomicU8, Ordering},
-};
+use core::{marker::PhantomData, mem, ptr};
+
 use limen_treaty::model::ByteRange;
 
-use super::{
-    MaintenanceControl, MaintenanceControlRef, MaintenanceCopy, MaintenanceId, MaintenanceMode,
-    MaintenancePhase, phase, set_phase,
-};
+use super::{ControlRef, MaintenanceId, MaintenanceMode, MaintenancePhase, phase, set_phase};
 use crate::{
-    basis::{
-        cell::{
-            AccessId, AccessOwner, AccessPhase, AccessRecord, CellAccess, CellConstruction,
-            CellRef, Error, Generation, Key, Rights, Role, Slot, State, Storage, TurnAccess,
-            full_range,
-        },
-        flat::{FlatPermit, HeldAt},
-        pend::HoldingAccess,
+    basis::cell::{
+        AccessId, AccessPhase, AccessRecord, AccessState, CellAccess, CellConstruction, CellRef,
+        Error, Generation, Key, Rights, Role, Slot, State, Storage, TurnAccess, full_range,
     },
-    metal::{
-        memory::access::treaty::ram::{RetainedBytes, RetainedRange},
-        sync::treaty::{TurnAcquireError, TurnLock, TurnPlan},
-    },
+    metal::memory::access::treaty::ram::{RetainedBytes, RetainedRange},
 };
 
 const MAX_BYTES: u64 = 4096;
 
-/// An exact stable boundary and independently authorized byte range.
-/// This is an input to joint admission, not itself byte authority.
+/// Identity of the actual resident destination. The original Cell, round
+/// and access generation distinguish different uses of the same position.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(in crate::basis) struct ReceiverId(usize);
+
+impl ReceiverId {
+    pub(in crate::basis) fn of<T>(receiver: &'static T) -> Self {
+        assert_ne!(core::mem::size_of::<T>(), 0);
+        Self(ptr::from_ref(receiver).addr())
+    }
+}
+
+pub(in crate::basis::cell) struct Exception {
+    record: AccessRecord,
+    receiver: ReceiverId,
+}
+
 #[derive(Clone, Copy)]
-pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>> {
-    pub held: HeldAt,
+pub(in crate::basis) struct AccessSpec {
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
-    pub control: C,
+    pub control: ControlRef,
     pub authority: &'static CellConstruction,
     pub range: ByteRange,
 }
 
-pub(in crate::basis) type ObservedSlice = MaintenanceSlice<MaintenanceControlRef>;
-
-impl<C: Into<MaintenanceControl>> MaintenanceSlice<C> {
-    pub(in crate::basis) fn observe_control(self) -> (ObservedSlice, MaintenanceControl) {
-        let control = self.control.into();
-        let observed = ObservedSlice {
-            held: self.held,
-            round: self.round,
-            after: self.after,
-            control: control.reference(),
-            authority: self.authority,
-            range: self.range,
-        };
-        (observed, control)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MaintenanceOutcome {
-    Cancelled,
-    Completed,
-}
-
-impl MaintenanceOutcome {
-    fn settlement(cancel: bool) -> Self {
-        if cancel {
-            Self::Cancelled
-        } else {
-            Self::Completed
-        }
-    }
-}
-
-/// The Cell exception's actual permanent receiver. Copy sides share one
-/// receiver and cannot be completed or detached independently.
+/// A non-authorizing observation of the exact registered use.
 #[derive(Clone, Copy)]
-pub enum MaintenanceReceiver {
-    Zero(&'static MaintenanceAccess),
-    Copy(&'static MaintenanceCopy),
-}
-
-impl PartialEq for MaintenanceReceiver {
-    fn eq(&self, other: &Self) -> bool {
-        match (*self, *other) {
-            (Self::Zero(left), Self::Zero(right)) => ptr::eq(left, right),
-            (Self::Copy(left), Self::Copy(right)) => ptr::eq(left, right),
-            _ => false,
-        }
-    }
-}
-
-impl Eq for MaintenanceReceiver {}
-
-pub(in crate::basis::cell) struct Exception {
-    record: AccessRecord,
-    receiver: MaintenanceReceiver,
-}
-
-#[derive(Clone, Copy)]
-struct Original {
-    slice: ObservedSlice,
-    access: AccessId,
+pub(in crate::basis) struct Check {
+    spec: AccessSpec,
     rights: Rights,
+    id: AccessId,
+    receiver: ReceiverId,
 }
 
-pub(super) struct Work {
-    original: Original,
+/// The next exception in the uninterrupted joint Turn.
+pub(in crate::basis) struct Plan<'held> {
+    check: Check,
+    turn: PhantomData<fn(&'held ()) -> &'held ()>,
+}
+
+/// The Cell still holds the retained mapping in this stage.
+pub(in crate::basis) struct PreparedAccess {
+    spec: AccessSpec,
+    rights: Rights,
+    receiver: ReceiverId,
     access: CellAccess,
-    storage: Option<RetainedRange<'static>>,
 }
 
-/// Preflight of the next actual exception identity. The unchanged joint
-/// Turn must cover publication into the original Cell and receiver.
-pub(super) struct Plan(Original);
-
-#[derive(Clone, Copy)]
-struct Receipt<const SIDES: usize> {
-    originals: [Original; SIDES],
-    outcome: MaintenanceOutcome,
+/// The original receiver now holds the actual mapping.
+pub(in crate::basis) struct AcceptedAccess {
+    prepared: PreparedAccess,
+    storage: RetainedRange<'static>,
 }
 
-enum Position<const SIDES: usize> {
-    Empty,
-    Active([Work; SIDES]),
-    Settled(Receipt<SIDES>),
-}
+impl PreparedAccess {
+    pub(in crate::basis) fn id(&self) -> AccessId {
+        self.access.id
+    }
 
-impl<const SIDES: usize> Position<SIDES> {
-    fn active(&self, accesses: [AccessId; SIDES]) -> Result<&[Work; SIDES], Error> {
-        match self {
-            Self::Active(work) if accesses == work.each_ref().map(|side| side.access.id) => {
-                Ok(work)
-            }
-            _ => Err(Error::Scope),
+    pub(in crate::basis) fn check(&self) -> Check {
+        Check {
+            spec: self.spec,
+            rights: self.rights,
+            receiver: self.receiver,
+            id: self.id(),
         }
     }
 
-    fn originals(&self, accesses: [AccessId; SIDES]) -> Result<[Original; SIDES], Error> {
-        if let Self::Settled(receipt) = self
-            && accesses == receipt.originals.map(|side| side.access)
-        {
-            return Ok(receipt.originals);
-        }
-        Ok(self.active(accesses)?.each_ref().map(|work| work.original))
-    }
-
-    fn receipt(&self, accesses: [AccessId; SIDES]) -> Option<Receipt<SIDES>> {
-        match self {
-            Self::Settled(receipt) if accesses == receipt.originals.map(|side| side.access) => {
-                Some(*receipt)
-            }
-            _ => None,
-        }
+    pub(in crate::basis) fn spec(&self) -> AccessSpec {
+        self.spec
     }
 }
 
-const READY: u8 = 0;
-const EXECUTING: u8 = 1;
-const COMPLETED: u8 = 2;
-
-/// One explicitly supplied operation, including its terminal result position.
-/// Only the completion word is updated outside the receiver's Turn.
-pub(super) struct Resident<const SIDES: usize> {
-    position: TurnLock<Position<SIDES>>,
-    effect: AtomicU8,
-}
-
-impl<const SIDES: usize> Resident<SIDES> {
-    pub(super) const fn new() -> Self {
-        Self {
-            position: TurnLock::new(Position::Empty),
-            effect: AtomicU8::new(READY),
-        }
+impl AcceptedAccess {
+    pub(in crate::basis) fn id(&self) -> AccessId {
+        self.prepared.id()
     }
 
-    pub(super) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        plan.insert(&self.position)
-            .expect("original maintenance receiver");
+    pub(in crate::basis) fn check(&self) -> Check {
+        self.prepared.check()
     }
 
-    fn position<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut Position<SIDES> {
-        held.access(&self.position)
-            .expect("original maintenance receiver")
+    pub(in crate::basis) fn spec(&self) -> AccessSpec {
+        self.prepared.spec()
     }
 
-    pub(super) fn check_empty(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        if !matches!(self.position(held), Position::Empty) {
-            return Err(Error::Occupied);
-        }
-        Ok(())
-    }
-
-    pub(super) fn publish(
-        &self,
-        held: &mut TurnAccess<'_>,
-        work: [Work; SIDES],
-    ) -> [AccessId; SIDES] {
-        let accesses = work.each_ref().map(|side| side.access.id);
-        self.effect.store(READY, Ordering::Relaxed);
-        *self.position(held) = Position::Active(work);
-        accesses
-    }
-
-    pub(super) fn observe(&self) -> Result<Option<[AccessId; SIDES]>, Error> {
-        Ok(self.position.acquire(|position| match position {
-            Position::Active(work) => Some(work.each_ref().map(|side| side.access.id)),
-            _ => None,
-        })?)
-    }
-
-    pub(super) fn original_operation(&self, access: AccessId) -> Result<[AccessId; SIDES], Error> {
-        self.position.acquire(|position| {
-            let accesses = match position {
-                Position::Empty => return Err(Error::Scope),
-                Position::Active(work) => work.each_ref().map(|side| side.access.id),
-                Position::Settled(receipt) => receipt.originals.map(|side| side.access),
-            };
-            if !accesses.contains(&access) {
-                return Err(Error::Scope);
-            }
-            Ok(accesses)
-        })?
-    }
-
-    pub(super) fn slices(
-        &self,
-        accesses: [AccessId; SIDES],
-    ) -> Result<[ObservedSlice; SIDES], Error> {
-        self.position
-            .acquire(|position| Ok(position.originals(accesses)?.map(|original| original.slice)))?
-    }
-
-    pub(super) fn receipt(
-        &self,
-        accesses: [AccessId; SIDES],
-    ) -> Result<Option<MaintenanceOutcome>, Error> {
-        Ok(self
-            .position
-            .acquire(|position| position.receipt(accesses).map(|receipt| receipt.outcome))?)
-    }
-
-    pub(super) fn acknowledge(&self, accesses: [AccessId; SIDES]) -> Result<(), Error> {
-        self.position.acquire(|position| {
-            position.receipt(accesses).ok_or(Error::Scope)?;
-            *position = Position::Empty;
-            Ok(())
-        })?
-    }
-
-    pub(super) fn replay(
-        &self,
-        accesses: [AccessId; SIDES],
-        cancel: bool,
-        matches: impl FnOnce([ObservedSlice; SIDES]) -> bool,
-    ) -> Result<bool, Error> {
-        self.position.acquire(|position| {
-            let Some(receipt) = position.receipt(accesses) else {
-                return Ok(false);
-            };
-            if !matches(receipt.originals.map(|original| original.slice)) {
-                return Err(Error::Scope);
-            }
-            if receipt.outcome != MaintenanceOutcome::settlement(cancel) {
-                return Err(Error::Access);
-            }
-            Ok(true)
-        })?
-    }
-
-    pub(super) fn accept(
-        &self,
-        held: &mut TurnAccess<'_>,
-        cells: [CellRef; SIDES],
-        accesses: [AccessId; SIDES],
-        controls: [MaintenanceControl; SIDES],
-        receiver: MaintenanceReceiver,
-    ) -> Result<(), Error> {
-        let originals = {
-            let work = self.position(held).active(accesses)?;
-            if work.iter().any(|side| side.storage.is_some()) {
-                return Err(Error::Access);
-            }
-            work.each_ref().map(|side| side.original)
-        };
-        for ((cell, original), control) in cells.into_iter().zip(originals).zip(controls) {
-            cell.check_acceptance(held, original, control, receiver)?;
-        }
-        // Transfer both actual mappings only after every fallible check.
-        let storage = core::array::from_fn::<_, SIDES, _>(|side| {
-            cells[side].accept_work(held, originals[side])
-        });
-        let Position::Active(work) = self.position(held) else {
-            unreachable!("original prepared operation");
-        };
-        for (side, storage) in work.iter_mut().zip(storage) {
-            side.storage = Some(storage);
-        }
-        Ok(())
-    }
-
-    pub(super) fn claim(
-        &'static self,
-        accesses: [AccessId; SIDES],
-    ) -> Result<Option<[RetainedBytes; SIDES]>, Error> {
-        self.position.acquire(|position| {
-            if let Some(receipt) = position.receipt(accesses) {
-                return match receipt.outcome {
-                    MaintenanceOutcome::Completed => Ok(None),
-                    MaintenanceOutcome::Cancelled => Err(Error::Access),
-                };
-            }
-            let work = position.active(accesses)?;
-            let mut spans = [const { None }; SIDES];
-            for (span, side) in spans.iter_mut().zip(work) {
-                let storage = side.storage.as_ref().ok_or(Error::Access)?;
-                *span = storage.bytes_in(side.original.slice.range);
-                if span.is_none() {
-                    return Err(Error::Scope);
-                }
-            }
-            match self.effect.compare_exchange(
-                READY,
-                EXECUTING,
-                Ordering::Acquire,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => Ok(Some(
-                    spans.map(|span| span.expect("validated retained span")),
-                )),
-                Err(COMPLETED) => Ok(None),
-                Err(EXECUTING) => Err(TurnAcquireError::Busy.into()),
-                Err(_) => unreachable!("original effect state"),
-            }
-        })?
-    }
-
-    pub(super) fn complete(&self) {
-        // Once published, settlement can reclaim the mappings immediately.
-        // The executor must not touch either original after this point.
-        self.effect.store(COMPLETED, Ordering::Release);
-    }
-
-    pub(super) fn settle(
-        &self,
-        held: &mut TurnAccess<'_>,
-        cells: [CellRef; SIDES],
-        accesses: [AccessId; SIDES],
-        receiver: MaintenanceReceiver,
-        cancel: bool,
-    ) -> Result<(), Error> {
-        let outcome = MaintenanceOutcome::settlement(cancel);
-        let position = self.position(held);
-        if let Some(receipt) = position.receipt(accesses) {
-            return if receipt.outcome == outcome {
-                Ok(())
-            } else {
-                Err(Error::Access)
-            };
-        }
-        let work = position.active(accesses)?;
-        if work.iter().any(|side| side.storage.is_some() == cancel)
-            || (!cancel && self.effect.load(Ordering::Acquire) != COMPLETED)
-        {
-            return Err(Error::Access);
-        }
-        let originals = work.each_ref().map(|side| side.original);
-        for (cell, original) in cells.into_iter().zip(originals) {
-            cell.check_settlement(held, original, receiver, cancel)?;
-        }
-        let Position::Active(work) = mem::replace(
-            self.position(held),
-            Position::Settled(Receipt { originals, outcome }),
-        ) else {
-            unreachable!("original settled operation");
-        };
-        for (cell, side) in cells.into_iter().zip(work) {
-            cell.settle_work(held, side);
-        }
-        Ok(())
-    }
-}
-
-/// An explicitly supplied resident receiver for one maintenance clear.
-/// Active ownership and one unacknowledged result remain at this position.
-pub struct MaintenanceAccess(Resident<1>);
-
-impl MaintenanceAccess {
-    pub const fn new() -> Self {
-        Self(Resident::new())
-    }
-
-    pub(in crate::basis) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
-        self.0.plan(plan);
-    }
-
-    pub fn observe(&self) -> Result<Option<AccessId>, Error> {
-        Ok(self.0.observe()?.map(|[access]| access))
-    }
-
-    pub fn receipt(&self, access: AccessId) -> Result<Option<MaintenanceOutcome>, Error> {
-        self.0.receipt([access])
-    }
-
-    pub fn acknowledge(&self, access: AccessId) -> Result<(), Error> {
-        self.0.acknowledge([access])
-    }
-
-    pub(in crate::basis) fn slice(&self, access: AccessId) -> Result<ObservedSlice, Error> {
-        Ok(self.0.slices([access])?[0])
-    }
-
-    pub(in crate::basis) fn replay(
-        &self,
-        at: HeldAt,
-        id: MaintenanceId,
-        access: AccessId,
-        cancel: bool,
-    ) -> Result<bool, Error> {
-        self.0.replay([access], cancel, |[slice]| {
-            slice.held == at && slice.round == id
-        })
-    }
-
-    /// Execute the accepted clear outside all ordinary Turns. The resident
-    /// receiver still owns the actual retained mapping while bytes are written.
-    ///
-    /// # Safety
-    /// Preserve the admitted local coherent-RAM exclusion and original
-    /// mapping. No conflicting software or hardware access may resume.
-    pub unsafe fn clear(&'static self, access: AccessId) -> Result<(), Error> {
-        if let Some([bytes]) = self.0.claim([access])? {
-            unsafe { bytes.clear() };
-            self.0.complete();
-        }
-        Ok(())
-    }
-}
-
-impl Default for MaintenanceAccess {
-    fn default() -> Self {
-        Self::new()
+    /// A temporary checked byte span. The caller must establish exclusive
+    /// execution of the actual effect and retain this accepted access until
+    /// it has published completion.
+    pub(in crate::basis) fn bytes(&self) -> Option<RetainedBytes> {
+        self.storage.bytes_in(self.prepared.spec().range)
     }
 }
 
 fn check_authority(
     held: &mut TurnAccess<'_>,
     cell: CellRef,
-    slice: ObservedSlice,
+    spec: AccessSpec,
     rights: Rights,
 ) -> Result<(), Error> {
-    let source = held
-        .access(&slice.authority.0)
-        .expect("original Cell authority");
+    let source = held.access(&spec.authority.0).ok_or(Error::Scope)?;
     let original = CellConstruction::original(source, cell.id())?;
     let permit = original.holding.resolve()?;
     if !ptr::eq(original.cell.slot(), cell.slot())
         || permit.cell != cell.id()
         || permit.role != Role::Ordinary
-        || !permit.range.covers(slice.range)
+        || !permit.range.covers(spec.range)
         || !permit.rights.covers(rights)
     {
         return Err(Error::Scope);
@@ -469,22 +132,25 @@ fn check_authority(
 
 fn check_record(
     state: &mut State,
-    original: Original,
-    receiver: MaintenanceReceiver,
+    Check {
+        spec,
+        rights,
+        id,
+        receiver,
+    }: Check,
     expected: AccessPhase,
 ) -> Result<(), Error> {
     let store = state.accesses.ordinary()?;
     let exception = store.exception.as_ref().ok_or(Error::Scope)?;
     let record = &exception.record;
-    if record.id != original.access || exception.receiver != receiver {
+    if record.id != id || exception.receiver != receiver {
         return Err(Error::Scope);
     }
     if store.active != 0
-        || record.owner != AccessOwner::Maintenance(original.slice.round)
-        || record.phase != expected
-        || record.range != original.slice.range
-        || record.rights != original.rights
-        || record.authority != Some(ptr::from_ref(original.slice.authority).addr())
+        || !matches!(record.state, AccessState::Maintenance { round, phase, source }
+            if round == spec.round && phase == expected && ptr::eq(source, spec.authority))
+        || record.range != spec.range
+        || record.rights != rights
     {
         return Err(Error::Access);
     }
@@ -506,23 +172,21 @@ fn check_mode(state: &State, rights: Rights) -> Result<(), Error> {
 }
 
 impl CellRef {
-    pub(super) fn plan_access(
+    pub(in crate::basis) fn plan_access<'held>(
         self,
-        held: &mut TurnAccess<'_>,
-        slice: ObservedSlice,
-        control: MaintenanceControl,
+        held: &mut TurnAccess<'held>,
+        spec: AccessSpec,
         rights: Rights,
-    ) -> Result<Plan, Error> {
-        if slice.control != control.reference()
-            || !full_range(self.physical()).covers(slice.range)
-            || slice.range.length().get() > MAX_BYTES
+        receiver: ReceiverId,
+    ) -> Result<Plan<'held>, Error> {
+        if !full_range(self.physical()).covers(spec.range) || spec.range.length().get() > MAX_BYTES
         {
             return Err(Error::Scope);
         }
-        self.check_maintenance_control(held, slice.held, slice.round, control)?;
-        check_authority(held, self, slice, rights)?;
-        let state = self.maintained(held, slice.held, slice.round)?;
-        if phase(state) != (MaintenancePhase::Quiescent { after: slice.after })
+        self.check_maintenance_control(held, spec.round, spec.control)?;
+        check_authority(held, self, spec, rights)?;
+        let state = self.maintained(held, spec.round)?;
+        if phase(state) != (MaintenancePhase::Quiescent { after: spec.after })
             || !state.accesses.is_empty()
         {
             return Err(Error::Access);
@@ -531,76 +195,79 @@ impl CellRef {
         let store = state.accesses.ordinary()?;
         let generation = Generation::next(store.exception_generation).ok_or(Error::Exhausted)?;
         let slot = Slot::new(store.entries.capacity()).expect("prepaid exception position");
-        Ok(Plan(Original {
-            slice,
-            rights,
-            access: AccessId(Key::new(self.id(), slot, generation)),
-        }))
+        Ok(Plan {
+            check: Check {
+                spec,
+                rights,
+                id: AccessId(Key::new(self.id(), slot, generation)),
+                receiver,
+            },
+            turn: PhantomData,
+        })
     }
 
-    /// The unchanged joint Turn covers both the Cell and its actual
-    /// permanent receiver. No operation that can fail remains.
-    pub(super) fn publish_access(
+    /// Publish a preflighted access in the same joint Turn as the receiver.
+    pub(in crate::basis) fn publish_access<'held>(
         self,
-        held: &mut TurnAccess<'_>,
-        plan: Plan,
-        receiver: MaintenanceReceiver,
-    ) -> Work {
-        let original = plan.0;
+        held: &mut TurnAccess<'held>,
+        plan: Plan<'held>,
+    ) -> PreparedAccess {
+        let Check {
+            spec,
+            rights,
+            id,
+            receiver,
+        } = plan.check;
         let state = self
-            .maintained(held, original.slice.held, original.slice.round)
+            .maintained(held, spec.round)
             .expect("preflighted round");
         let store = state.accesses.ordinary().expect("preflighted AccessStore");
         assert!(store.exception.is_none());
-        let (mut record, access) = AccessRecord::prepare(
-            original.access,
-            original.slice.range,
-            original.rights,
-            AccessOwner::Maintenance(original.slice.round),
-        );
-        record.authority = Some(ptr::from_ref(original.slice.authority).addr());
-        store.exception_generation = Some(original.access.0.generation());
-        store.exception = Some(Exception { record, receiver });
-        set_phase(
-            state,
-            MaintenancePhase::Accessing {
-                access: original.access,
+        let (record, access) = AccessRecord::prepare(
+            id,
+            spec.range,
+            rights,
+            AccessState::Maintenance {
+                round: spec.round,
+                phase: AccessPhase::Prepared,
+                source: spec.authority,
             },
         );
-        Work {
-            original,
+        store.exception_generation = Some(id.0.generation());
+        store.exception = Some(Exception { record, receiver });
+        set_phase(state, MaintenancePhase::Accessing { access: id });
+        PreparedAccess {
+            spec,
+            rights,
+            receiver,
             access,
-            storage: None,
         }
     }
 
-    fn check_acceptance(
+    pub(in crate::basis) fn check_acceptance(
         self,
         held: &mut TurnAccess<'_>,
-        original: Original,
-        control: MaintenanceControl,
-        receiver: MaintenanceReceiver,
+        access: Check,
     ) -> Result<(), Error> {
-        if original.slice.control != control.reference() {
-            return Err(Error::Scope);
-        }
-        self.check_maintenance_control(held, original.slice.held, original.slice.round, control)?;
-        check_authority(held, self, original.slice, original.rights)?;
-        let state = self.maintained(held, original.slice.held, original.slice.round)?;
-        if phase(state)
-            != (MaintenancePhase::Accessing {
-                access: original.access,
-            })
-        {
+        let spec = access.spec;
+        self.check_maintenance_control(held, spec.round, spec.control)?;
+        check_authority(held, self, spec, access.rights)?;
+        let state = self.maintained(held, spec.round)?;
+        if phase(state) != (MaintenancePhase::Accessing { access: access.id }) {
             return Err(Error::Access);
         }
-        check_record(state, original, receiver, AccessPhase::Prepared)?;
-        check_mode(state, original.rights)
+        check_record(state, access, AccessPhase::Prepared)?;
+        check_mode(state, access.rights)
     }
 
-    fn accept_work(self, held: &mut TurnAccess<'_>, original: Original) -> RetainedRange<'static> {
+    /// Move the original material after all sides are checked in this Turn.
+    pub(in crate::basis) fn accept_work(
+        self,
+        held: &mut TurnAccess<'_>,
+        prepared: PreparedAccess,
+    ) -> AcceptedAccess {
         let state = self
-            .maintained(held, original.slice.held, original.slice.round)
+            .maintained(held, prepared.spec().round)
             .expect("preflighted round");
         let record = &mut state
             .accesses
@@ -610,63 +277,98 @@ impl CellRef {
             .as_mut()
             .expect("original preparation")
             .record;
-        record.phase = AccessPhase::Accepted;
+        let AccessState::Maintenance { phase, .. } = &mut record.state else {
+            unreachable!("preflighted maintenance access");
+        };
+        *phase = AccessPhase::Accepted;
         let cell = state.cell.as_mut().expect("live Cell");
         let Storage::Retained(storage) =
-            mem::replace(&mut cell.storage, Storage::Maintaining(original.access))
+            mem::replace(&mut cell.storage, Storage::Maintaining(prepared.id()))
         else {
             unreachable!("preflighted retained mapping");
         };
-        storage
+        AcceptedAccess { prepared, storage }
     }
 
     fn check_settlement(
         self,
         held: &mut TurnAccess<'_>,
-        original: Original,
-        receiver: MaintenanceReceiver,
-        cancel: bool,
+        access: Check,
+        expected: AccessPhase,
     ) -> Result<(), Error> {
-        let state = self.maintained(held, original.slice.held, original.slice.round)?;
-        let access = original.access;
-        if phase(state) != (MaintenancePhase::Accessing { access }) {
+        let state = self.maintained(held, access.spec.round)?;
+        let id = access.id;
+        if phase(state) != (MaintenancePhase::Accessing { access: id }) {
             return Err(Error::Access);
         }
-        let cell = state.cell.as_ref().expect("live Cell");
-        let expected = match (cancel, &cell.storage) {
-            (true, Storage::Retained(_)) => AccessPhase::Prepared,
-            (false, Storage::Maintaining(id)) if *id == access => AccessPhase::Accepted,
+        match (expected, &state.cell.as_ref().expect("live Cell").storage) {
+            (AccessPhase::Prepared, Storage::Retained(_)) => {}
+            (AccessPhase::Accepted, Storage::Maintaining(original)) if *original == id => {}
             _ => return Err(Error::Access),
-        };
-        check_record(state, original, receiver, expected)
+        }
+        check_record(state, access, expected)
     }
 
-    fn settle_work(self, held: &mut TurnAccess<'_>, work: Work) {
+    pub(in crate::basis) fn check_cancellation(
+        self,
+        held: &mut TurnAccess<'_>,
+        access: Check,
+    ) -> Result<(), Error> {
+        self.check_settlement(held, access, AccessPhase::Prepared)
+    }
+
+    pub(in crate::basis) fn check_finish(
+        self,
+        held: &mut TurnAccess<'_>,
+        access: Check,
+    ) -> Result<(), Error> {
+        self.check_settlement(held, access, AccessPhase::Accepted)
+    }
+
+    pub(in crate::basis) fn cancel_access(self, held: &mut TurnAccess<'_>, access: PreparedAccess) {
+        self.settle(held, access, None);
+    }
+
+    /// # Safety
+    /// The receiver observed actual completion and all relevant Cells
+    /// were preflighted in this same Turn. No effect still uses the mapping.
+    pub(in crate::basis) unsafe fn finish_access(
+        self,
+        held: &mut TurnAccess<'_>,
+        access: AcceptedAccess,
+    ) {
+        self.settle(held, access.prepared, Some(access.storage));
+    }
+
+    fn settle(
+        self,
+        held: &mut TurnAccess<'_>,
+        access: PreparedAccess,
+        storage: Option<RetainedRange<'static>>,
+    ) {
         let state = self
-            .maintained(held, work.original.slice.held, work.original.slice.round)
+            .maintained(held, access.spec().round)
             .expect("preflighted round");
-        let access = work.access.id;
-        if let Some(storage) = work.storage {
+        if let Some(storage) = storage {
             state.cell.as_mut().expect("live Cell").storage = Storage::Retained(storage);
         }
-        let store = state.accesses.ordinary().expect("ordinary Cell");
-        store.exception = None;
+        state.accesses.ordinary().expect("ordinary Cell").exception = None;
         set_phase(
             state,
             MaintenancePhase::Synchronizing {
-                after: Some(access),
+                after: Some(access.id()),
             },
         );
     }
 
-    pub(in crate::basis) fn maintenance_receiver(
+    pub(in crate::basis) fn check_maintenance_receiver(
         self,
         held: &mut TurnAccess<'_>,
-        at: HeldAt,
         id: MaintenanceId,
         access: AccessId,
-    ) -> Result<MaintenanceReceiver, Error> {
-        let state = self.maintained(held, at, id)?;
+        receiver: ReceiverId,
+    ) -> Result<(), Error> {
+        let state = self.maintained(held, id)?;
         if phase(state) != (MaintenancePhase::Accessing { access }) {
             return Err(Error::Scope);
         }
@@ -675,65 +377,10 @@ impl CellRef {
             .ordinary()?
             .exception
             .as_ref()
-            .filter(|exception| exception.record.id == access)
             .ok_or(Error::Scope)?;
-        Ok(exception.receiver)
-    }
-
-    pub(in crate::basis) fn prepare_zero(
-        self,
-        held: &mut TurnAccess<'_>,
-        slice: ObservedSlice,
-        control: MaintenanceControl,
-        receiver: &'static MaintenanceAccess,
-    ) -> Result<AccessId, Error> {
-        receiver.0.check_empty(held)?;
-        let plan = self.plan_access(held, slice, control, Rights::WRITE)?;
-        let work = self.publish_access(held, plan, MaintenanceReceiver::Zero(receiver));
-        Ok(receiver.0.publish(held, [work])[0])
-    }
-
-    pub(in crate::basis) fn accept_zero(
-        self,
-        held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        id: MaintenanceId,
-        access: AccessId,
-        control: MaintenanceControl,
-        receiver: &'static MaintenanceAccess,
-    ) -> Result<(), Error> {
-        let original = receiver.0.position(held).active([access])?[0].original;
-        if original.slice.held != at || original.slice.round != id {
+        if exception.receiver != receiver || exception.record.id != access {
             return Err(Error::Scope);
         }
-        receiver.0.accept(
-            held,
-            [self],
-            [access],
-            [control],
-            MaintenanceReceiver::Zero(receiver),
-        )
-    }
-
-    pub(in crate::basis) fn settle_zero(
-        self,
-        held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        id: MaintenanceId,
-        access: AccessId,
-        receiver: &'static MaintenanceAccess,
-        cancel: bool,
-    ) -> Result<(), Error> {
-        let [original] = receiver.0.position(held).originals([access])?;
-        if original.slice.held != at || original.slice.round != id {
-            return Err(Error::Scope);
-        }
-        receiver.0.settle(
-            held,
-            [self],
-            [access],
-            MaintenanceReceiver::Zero(receiver),
-            cancel,
-        )
+        Ok(())
     }
 }
