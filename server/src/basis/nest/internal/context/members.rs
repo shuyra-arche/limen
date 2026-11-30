@@ -76,16 +76,14 @@ impl Nest {
             return Err(Error::Capacity);
         }
         let scope = core::ptr::from_ref(storage).addr();
-        self.state.acquire(|state| {
-            if state.generation.is_some() || state.members.is_some() {
-                return Err(Error::State);
-            }
-            state.members = Some(Members {
-                records: GenerationTable::new(scope, &mut storage.0)
-                    .map_err(|_| Error::Capacity)?,
-            });
-            Ok(())
-        })?
+        let state = self.state.get_mut();
+        if state.generation.is_some() || state.members.is_some() {
+            return Err(Error::State);
+        }
+        state.members = Some(Members {
+            records: GenerationTable::new(scope, &mut storage.0).map_err(|_| Error::Capacity)?,
+        });
+        Ok(())
     }
 }
 
