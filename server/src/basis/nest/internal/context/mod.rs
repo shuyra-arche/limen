@@ -1,7 +1,9 @@
 //! Additional logical CPU contexts and the native trees retained on their behalf.
 
 mod authority;
+pub(super) mod members;
 pub use authority::{ContextPermit, ContextRights};
+pub use members::MemberStorage;
 
 use super::{CellPage, Error, LocalNest, Nest, NestId, Phase, Progress, TableId, TurnMode};
 use crate::basis::pend::{BranchRevoker, DirectSlot, HoldingAccess};

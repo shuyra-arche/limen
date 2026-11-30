@@ -208,9 +208,13 @@ pub(super) fn publish_unit_with_space(
             binding.memory = Some(
                 held.access(nest.state())
                     .expect("original Nest owner")
-                    .retain(nest, affinity.get())?,
+                    .retain(nest, affinity.get(), unit)?,
             );
         }
+        let position = binding
+            .memory
+            .as_ref()
+            .and_then(|reference| reference.position());
         let result = (|| {
             if let Some(space) = space {
                 binding.cage = Some(space.bind(held)?);
@@ -232,7 +236,7 @@ pub(super) fn publish_unit_with_space(
         {
             held.access(nest.state())
                 .expect("original Nest owner")
-                .release(nest.id())
+                .release(nest.id(), unit, position)
                 .expect("original unpublished Nest reference");
         }
         result
