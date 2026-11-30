@@ -648,6 +648,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     unsafe {
         mapping::check(
             &mut owner,
+            None,
             &issuer,
             tree.allowance,
             data,

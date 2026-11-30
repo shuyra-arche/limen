@@ -11,7 +11,8 @@ use super::{
 };
 use crate::basis::{
     cell::{
-        AccessId, AccessPreparation, Cell, CellConstruction, CellId, CellRef, CellReturn, Rights,
+        AccessId, AccessPreparation, AccessRequest, Cell, CellConstruction, CellId, CellRef,
+        CellReturn,
     },
     pend::{HOLDING_TURNS, HoldingAccess},
 };
@@ -224,10 +225,11 @@ impl Flat {
         select: HoldingAccess<FlatPermit>,
         authority: &'static CellConstruction,
         range: ByteRange,
-        rights: Rights,
+        request: impl Into<AccessRequest>,
         receiver: &'static AccessPreparation,
         mode: TurnMode,
     ) -> Result<AccessId, Error> {
+        let request = request.into();
         let original_plan = self.prepare_holding(expected)?;
         let cell = original_plan.reference();
         let logical_page = |offset: u64| {
@@ -257,7 +259,7 @@ impl Flat {
             select
                 .resolve(held)?
                 .verify(expected, pages, FlatRight::Select)?;
-            Ok(authority.prepare_locked(held, cell, range, rights, receiver)?)
+            Ok(authority.prepare_locked(held, cell, range, request, receiver)?)
         })?
     }
 

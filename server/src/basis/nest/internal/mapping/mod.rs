@@ -322,7 +322,7 @@ impl LocalNest<'_, '_> {
                     return Err(Error::Cell(cell::Error::Scope));
                 }
                 let accepted = input
-                    .accept(held, projection.consumer())
+                    .accept(held, projection.consumer(), projection.context())
                     .map_err(Error::Cell)?;
                 let authorization = prepared_authorization.map(|prepared| prepared.publish(held));
                 let state = held.access(binding.state()).expect("original Nest");

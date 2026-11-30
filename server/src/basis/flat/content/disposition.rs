@@ -15,7 +15,7 @@ use super::{
 use crate::{
     basis::{
         cell::{
-            AccessId, AccessPreparation, CellConstruction, CellSlot, MaintenanceId, Rights,
+            AccessId, AccessPreparation, AccessRequest, CellConstruction, CellSlot, MaintenanceId,
             construction::ClearedCell,
         },
         pend::initial::Handle,
@@ -173,10 +173,11 @@ impl Flat {
         select: &RecoveryHolding,
         authority: &'static CellConstruction,
         range: ByteRange,
-        rights: Rights,
+        request: impl Into<AccessRequest>,
         receiver: &'static AccessPreparation,
         mode: TurnMode,
     ) -> Result<AccessId, Error> {
+        let request = request.into();
         let cell = self.reference(at)?;
         let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
@@ -195,7 +196,7 @@ impl Flat {
             }
             let extent = holding.range;
             self.check_recovery_role_locked(held, select, RecoveryRole::Select, extent)?;
-            Ok(authority.prepare_locked(held, cell, range, rights, receiver)?)
+            Ok(authority.prepare_locked(held, cell, range, request, receiver)?)
         })?
     }
 

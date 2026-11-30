@@ -439,7 +439,7 @@ impl LocalNest<'_, '_> {
             // commit write; nothing fallible follows.
             let replacement = input
                 .as_ref()
-                .map(|input| input.accept(held, id.consumer()))
+                .map(|input| input.accept(held, id.consumer(), id.context()))
                 .transpose()
                 .map_err(Error::Cell)?;
             let state = held.access(binding.state()).expect("original Nest");
