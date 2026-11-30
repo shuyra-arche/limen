@@ -648,15 +648,25 @@ fn check_processor_context(
     let node = prepare_working_tree(&mut peer, boot, range);
     let address = node.store.material(node.id).unwrap().1.start();
     let root = unsafe { RetainedRoot::prepare(node.store, node.id, Fast) }.unwrap();
+    let (root, failure) = owner
+        .create_managed_context(root, &ADMIN, nest::ContextRights::Unproject, Fast)
+        .err()
+        .unwrap();
+    assert_eq!(failure, nest::Error::Scope);
+    assert_eq!(root.id(), node.id);
     let (id, admin, _) = owner
-        .create_editable_context(root, &ADMIN, Fast)
+        .create_managed_context(root, &ADMIN, nest::ContextRights::ManageCpuContext, Fast)
         .ok()
+        .unwrap();
+    static EDITS: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let (edits, _) = owner
+        .derive_context(admin, &EDITS, nest::ContextRights::ManageCpuContext, Fast)
         .unwrap();
     let (bind, revoke) = owner
         .derive_context(admin, &BIND, nest::ContextRights::BindUnit, Fast)
         .unwrap();
     let (inspect, _) = owner
-        .derive_context(admin, &INSPECT, nest::ContextRights::InspectAndShut, Fast)
+        .derive_context(edits, &INSPECT, nest::ContextRights::InspectAndShut, Fast)
         .unwrap();
     assert!(matches!(
         owner.derive_context(inspect, &CHILD, nest::ContextRights::BindUnit, Fast),
@@ -706,7 +716,7 @@ fn check_processor_context(
         id,
         project,
         inspect,
-        admin,
+        edits,
         project_revoker,
         |owner, additional, change, input| {
             smp::check_unit_commit(issuer, window, id);
@@ -748,6 +758,7 @@ fn check_processor_context(
         },
     );
     project.release().unwrap();
+    edits.release().unwrap();
     for _ in 0..(CAPACITY * 8 + 4) {
         if owner.advance_context_retirement(id, Fast).unwrap() == Progress::Retired {
             break;

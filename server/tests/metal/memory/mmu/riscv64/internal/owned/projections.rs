@@ -129,6 +129,7 @@ pub(super) fn check(
             unsafe { owner.advance_projection(inline, Fast) },
             Ok(ProjectionProgress::Active)
         );
+        assert!(owner.mapping_projections(mapping).unwrap().eq([inline]));
         let request = owner
             .prepare_project(mapping, context, grant, Rights::READ)
             .unwrap();
@@ -162,10 +163,20 @@ pub(super) fn check(
             additional = project(request, prepare(bytes)).unwrap();
             assert_ne!(stale, additional);
             assert_eq!(owner.unproject(stale, 1), Err(nest::Error::Gone));
+            assert_eq!(
+                owner.unproject_authorized(stale, 1, admin, Fast),
+                Err(nest::Error::Gone)
+            );
             let duplicate = prepare(bytes);
             assert_eq!(project(request, duplicate), Err(nest::Error::Conflict));
             PEER.cancel(duplicate, Fast).unwrap();
         }
+        assert!(
+            owner
+                .mapping_projections(mapping)
+                .unwrap()
+                .eq([inline, additional])
+        );
         assert_ne!(inline, additional);
         assert_eq!(additional.context(), context);
         assert_eq!(additional.mapping(), mapping);
@@ -201,11 +212,20 @@ pub(super) fn check(
             issue(Command::Advance(additional, ProjectionProgress::Active));
             issue(Command::Write(value + 2));
             assert_eq!(unsafe { (start as *const u64).read_volatile() }, value + 2);
-            owner.unproject(additional, 2).unwrap();
+            let sole = owner.mapping_projections(mapping).unwrap();
+            assert!(sole.eq([additional]));
+            check_unproject(owner, additional, grant, admin);
+            assert!(matches!(
+                owner.prepare_project(mapping, context, grant, Rights::READ),
+                Err(nest::Error::Shut)
+            ));
             let closed = prepare(bytes);
-            assert!(matches!(project(request, closed), Err(nest::Error::Shut)));
-            PEER.cancel(closed, Fast).unwrap();
+            // The processor still holds the native Break. It refuses a new
+            // edit until removal settles; retrying then sees the original gone.
+            assert_eq!(project(request, closed), Err(nest::Error::Busy));
             issue(Command::Advance(additional, ProjectionProgress::Removed));
+            assert_eq!(project(request, closed), Err(nest::Error::Gone));
+            PEER.cancel(closed, Fast).unwrap();
         } else {
             let widen = owner
                 .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
@@ -251,12 +271,19 @@ pub(super) fn check(
         assert_eq!(descriptor(primary_table), 0);
         assert_eq!(descriptor(peer_table), 0);
         assert_eq!(owner.mapping_at(address), Ok(None));
+        assert!(matches!(
+            owner.mapping_projections(mapping),
+            Err(nest::Error::Gone)
+        ));
         let receipt = RECEIPT.observe(mapping).unwrap().unwrap();
         assert_eq!(receipt.mapping, mapping);
         RECEIPT.acknowledge(receipt).unwrap();
     }
     limen_server::metal::platform::boot::treaty::write(
         "PASS cpu-protect-standalone primary-first=1 peer-write=1 project-ancestor-denied=1 replacement-returned=1\n",
+    );
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS cpu-unproject delegated=1 committed-revision=1 stale=1 revoked-ancestor=1 delegate-lost=1 original-discovered=1 exact-retirement=1\n",
     );
     // Retain a third pair while a genuine accepted Unit reaches Ending. The
     // scheduler can discover the original leaf and withdraw it during close.
@@ -577,4 +604,60 @@ pub(super) fn reject_closed_context(request: nest::ProtectRequest, input: Access
     limen_server::metal::platform::boot::treaty::write(
         "PASS cpu-protect-close accepted-unit-ended=1 change-denied=1 preparation-returned=1\n",
     );
+}
+
+// The delegate closes an already accepted protection. The processor can find
+// and discharge it even if that delegate disappears before native removal.
+#[inline(never)]
+fn check_unproject(
+    owner: &mut LocalNest<'_, '_>,
+    id: ProjectionId,
+    project: HoldingAccess<nest::ContextPermit>,
+    admin: HoldingAccess<nest::ContextPermit>,
+) {
+    static PARENT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static DUTY: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let (parent, revoke) = owner
+        .derive_context(admin, &PARENT, nest::ContextRights::Unproject, Fast)
+        .unwrap();
+    let (child, _) = owner
+        .derive_context(parent, &CHILD, nest::ContextRights::Unproject, Fast)
+        .unwrap();
+    let (delegate, release) = owner
+        .derive_context(admin, &DUTY, nest::ContextRights::Unproject, Fast)
+        .unwrap();
+    let change = owner.prepare_protect(id, 2, Rights::READ, admin).unwrap();
+    issue(Command::Protect(change, None, Ok(3)));
+    issue(Command::Advance(id, ProjectionProgress::Pending));
+    assert_eq!(
+        owner.unproject_authorized(id, 2, project, Fast),
+        Err(nest::Error::Scope)
+    );
+    revoke.revoke().unwrap();
+    assert_eq!(
+        owner.unproject_authorized(id, 2, child, Fast),
+        Err(nest::Error::Pend(pend::Error::Revoked))
+    );
+    assert_eq!(
+        owner.unproject_authorized(id, 3, delegate, Fast),
+        Err(nest::Error::State)
+    );
+    let old = owner.observe_projection(id).unwrap();
+    assert_eq!(old.phase, nest::ProjectionPhase::Protecting);
+    assert_eq!(old.target, Some((3, Rights::READ)));
+    owner.unproject_authorized(id, 2, delegate, Fast).unwrap();
+    release.revoke().unwrap();
+    delegate.release().unwrap();
+    child.release().unwrap();
+    parent.release().unwrap();
+    let original = owner
+        .mapping_projections(id.mapping())
+        .unwrap()
+        .next()
+        .unwrap();
+    assert_eq!(original, id);
+    let removing = owner.observe_projection(original).unwrap();
+    assert_eq!(removing.phase, nest::ProjectionPhase::Removing);
+    assert_eq!((removing.access, removing.target), (old.access, old.target));
 }

@@ -258,6 +258,15 @@ impl Projection {
 }
 
 impl State {
+    fn close_revision(&mut self, id: ProjectionId, revision: u64) -> Result<(), Error> {
+        let view = self.view(id)?.projection;
+        if view.revision != revision {
+            return Err(Error::State);
+        }
+        view.phase = ProjectionPhase::Removing;
+        Ok(())
+    }
+
     pub(super) fn view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
         let mapping = self.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
@@ -398,17 +407,60 @@ impl LocalNest<'_, '_> {
         })?
     }
 
+    /// Return a bounded snapshot of the original projection identities still
+    /// held by this Mapping, including native effects awaiting withdrawal.
+    /// Revalidate each identity before acting on it after this observation.
+    pub fn mapping_projections(
+        &self,
+        id: MappingId,
+    ) -> Result<impl Iterator<Item = ProjectionId> + use<>, Error> {
+        let views = self.binding.state().acquire(|state| {
+            state.record(self.id())?;
+            let mapping = state.mappings.original(id)?;
+            let primary = matches!(mapping.primary, Inline::Live(_)).then(|| id.projection());
+            Ok::<_, Error>([primary, mapping.secondary])
+        })??;
+        Ok(views.into_iter().flatten())
+    }
+
     /// Close this exact projection while its committed revision still matches.
     /// An accepted Protect keeps both accesses until native retirement completes.
     pub fn unproject(&mut self, id: ProjectionId, revision: u64) -> Result<(), Error> {
         self.binding.state().acquire(|state| {
             state.record(self.id())?;
-            let projection = state.view(id)?.projection;
-            if projection.revision != revision {
-                return Err(Error::State);
+            state.close_revision(id, revision)
+        })?
+    }
+
+    /// Join the address owner with the additional Context's Unproject holding
+    /// to close the committed revision. Retirement survives the requester
+    /// and keeps both sides of an in-flight protection until native withdrawal.
+    pub fn unproject_authorized(
+        &mut self,
+        id: ProjectionId,
+        revision: u64,
+        permit: HoldingAccess<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        if id.mapping().nest() != self.id() || id.context().is_local() {
+            return Err(Error::Scope);
+        }
+        let binding = self.binding;
+        let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
+        let mut plan = space.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        permit.plan(&mut plan).map_err(Error::Pend)?;
+        plan.acquire(mode, |held| {
+            if !permit
+                .resolve(held)
+                .map_err(Error::Pend)?
+                .admits_unproject(id.context())
+            {
+                return Err(Error::Scope);
             }
-            projection.phase = ProjectionPhase::Removing;
-            Ok(())
+            let state = held.access(binding.state()).expect("original Nest");
+            state.record(binding.id())?;
+            state.close_revision(id, revision)
         })?
     }
 
