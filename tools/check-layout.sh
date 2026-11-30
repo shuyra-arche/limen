@@ -32,7 +32,7 @@ if git grep --cached -nE \
     status=1
 fi
 if git grep --cached -nE \
-    '(::internal::|^[[:space:]]*internal::|\b(InternalFormat|LocalRoot|CLAIM_WORDS|TABLE_ENTRIES|PAGE_BYTES|LiveEntry)\b|\bdescriptor::)' \
+    '(::internal::|^[[:space:]]*internal::|\b(InternalFormat|LocalRoot|LocalTableError|SwitchError|CLAIM_WORDS|TABLE_ENTRIES|PAGE_BYTES|LiveEntry)\b|\bdescriptor::)' \
     -- 'server/src/metal/memory/mmu/table/*.rs' 'server/src/metal/memory/mmu/treaty/format.rs'; then
     printf '%s\n' 'The common MMU tree and structural format contract must not depend on native CPU table machinery.' >&2
     status=1

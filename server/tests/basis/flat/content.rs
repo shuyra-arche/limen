@@ -1,4 +1,4 @@
-use core::mem::MaybeUninit;
+use core::{mem::MaybeUninit, num::NonZeroUsize};
 use std::boxed::Box;
 
 use limen_treaty::model::{
@@ -7,7 +7,7 @@ use limen_treaty::model::{
 
 use crate::{
     basis::{
-        cell::{AccessStorage, CellConstruction, CellSlot, MaintenanceMode},
+        cell::{AccessStorage, CellConstruction, CellSlot, MaintenanceMode, MaintenancePhase},
         flat::MaintenanceSlice,
         flat::{
             FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingStorage,
@@ -35,6 +35,7 @@ use crate::{
     },
 };
 
+use super::index::{ContentIndex, ContentPreparation};
 use super::*;
 
 // Use actual generated Holding, maintenance and access identities from the

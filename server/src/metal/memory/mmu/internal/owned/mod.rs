@@ -30,6 +30,25 @@ pub use translation::{LocalTranslation, TranslationPhase};
 
 use crate::metal::memory::mmu::treaty::TableMaterial;
 
+/// Failures from the original local root or its retained table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LocalTableError<Material> {
+    Table(TableError<Material>),
+    Switch(SwitchError),
+}
+
+impl<Material> From<TableError<Material>> for LocalTableError<Material> {
+    fn from(error: TableError<Material>) -> Self {
+        Self::Table(error)
+    }
+}
+
+impl<Material> From<SwitchError> for LocalTableError<Material> {
+    fn from(error: SwitchError) -> Self {
+        Self::Switch(error)
+    }
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Stage {
     Prepared,
@@ -81,7 +100,7 @@ impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
         id: TableId,
         control: &'control mut LocalContext<'scope>,
         mode: TurnMode,
-    ) -> Result<Self, TableError<M::Error>> {
+    ) -> Result<Self, LocalTableError<M::Error>> {
         unsafe { Self::retain(table, id, control, mode, None) }
     }
 
@@ -104,11 +123,10 @@ impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
         original: core::ptr::NonNull<u64>,
         index: usize,
         mode: TurnMode,
-    ) -> Result<Self, TableError<M::Error>> {
-        let previous = control.current().ok_or(TableError::State)?;
+    ) -> Result<Self, LocalTableError<M::Error>> {
+        let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
         let root = previous.root().ok_or(TableError::Scope)?;
-        let descriptor =
-            unsafe { control.original_branch(original, index) }.map_err(|_| TableError::Scope)?;
+        let descriptor = unsafe { control.original_branch(original, index) }?;
         let borrowed = BorrowedBranch {
             original: root,
             index,
@@ -123,17 +141,20 @@ impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
         control: &'control mut LocalContext<'scope>,
         mode: TurnMode,
         borrowed: Option<BorrowedBranch>,
-    ) -> Result<Self, TableError<M::Error>> {
-        let previous = control.current().ok_or(TableError::State)?;
+    ) -> Result<Self, LocalTableError<M::Error>> {
+        let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
         if table.level + 1 != table.format.levels() {
-            return Err(TableError::Layout);
+            return Err(TableError::Layout.into());
         }
         #[cfg(limen_cooperative)]
         let mut available = [0u64; super::format::CLAIM_WORDS];
         let next = table.with_node(id, mode, |node, held| {
             let page = node.private()?;
-            let next = unsafe { control.prepare_table(table.format, page.physical().start()) }
-                .map_err(|_| TableError::Scope)?;
+            let next = match unsafe { control.prepare_table(table.format, page.physical().start()) }
+            {
+                Ok(next) => next,
+                Err(error) => return Ok(Err(error)),
+            };
             #[cfg(limen_cooperative)]
             {
                 let bytes = page.material.bytes(held).map_err(TableError::Material)?;
@@ -166,8 +187,8 @@ impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
                 return Err(TableError::Material(error));
             }
             page.exposure = Exposure::Root(borrowed);
-            Ok(next)
-        })?;
+            Ok(Ok(next))
+        })??;
         Ok(LocalRoot {
             table,
             id,
@@ -249,7 +270,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
     pub unsafe fn advance_retirement(
         &mut self,
         mode: TurnMode,
-    ) -> Result<TableProgress, TableError<M::Error>> {
+    ) -> Result<TableProgress, LocalTableError<M::Error>> {
         if self.has_pending_supply() {
             unsafe { self.advance_supply(mode) }?;
             return Ok(TableProgress::Pending);
@@ -260,7 +281,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         }
         match self.stage {
             Stage::Installed | Stage::Restoring => {
-                unsafe { self.restore() }.map_err(TableError::Switch)?;
+                unsafe { self.restore() }?;
             }
             Stage::Restored => {
                 self.release_exposure(mode, Exposure::Retiring(self.id))?;
@@ -273,7 +294,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
                 }
             }
             Stage::Retired => return Ok(TableProgress::Complete),
-            _ => return Err(TableError::State),
+            _ => return Err(TableError::State.into()),
         }
         Ok(TableProgress::Pending)
     }

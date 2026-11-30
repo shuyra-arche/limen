@@ -2,21 +2,58 @@
 
 use core::ptr;
 
-use limen_treaty::model::{ByteRange, PageOffset, PageRange};
+use limen_treaty::model::{ByteRange, PageOffset, PageRange, PhysicalRange};
 
 use super::{
-    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingInfo, HoldingOperation, HoldingRequestId,
-    HoldingResult, TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
+    Error, Flat, FlatId, FlatPermit, FlatRight, HoldingOperation, HoldingRequestId, HoldingResult,
+    TurnAccess, TurnMode, TurnPlan, TurnWorkspace, content::ContentHolding,
+    maintenance::MaintenanceBinding,
 };
 use crate::basis::{
-    cell::{AccessId, AccessPreparation, CellConstruction, CellId, CellRef, CellReturn, Rights},
+    cell::{
+        AccessId, AccessPreparation, Cell, CellConstruction, CellId, CellRef, CellReturn, Rights,
+    },
     pend::{HOLDING_TURNS, HoldingAccess},
 };
+
+use crate::metal::identity::treaty::{Generation, Key};
 
 pub(super) mod index;
 pub(super) mod reference;
 pub(super) mod request;
 use reference::{HoldingPlan, HoldingRef};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HoldingId(Key<FlatId>, Generation);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeldAt {
+    pub flat: FlatId,
+    pub start: PageOffset,
+    pub holding: HoldingId,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HoldingInfo {
+    pub held: HeldAt,
+    pub range: PageRange,
+    pub cell: CellId,
+    pub physical: PhysicalRange,
+}
+
+impl HeldAt {
+    pub(in crate::basis::flat) fn in_scope(self, flat: FlatId) -> bool {
+        self.flat == flat && self.holding.0.scope() == flat
+    }
+}
+
+pub(super) struct Holding {
+    pub(super) serial: Generation,
+    pub(super) range: PageRange,
+    pub(super) cell: Cell,
+    pub(super) maintenance: Option<MaintenanceBinding>,
+    pub(super) content: Option<ContentHolding>,
+}
 
 fn holding_request(
     ticket: HoldingRequestId,

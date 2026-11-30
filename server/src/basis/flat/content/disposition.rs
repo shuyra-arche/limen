@@ -8,9 +8,9 @@ use super::super::{
     maintenance::request::Control,
 };
 use super::{
-    ContentBoundary, ContentCancellation, ContentDecisionId, ContentDisposition, ContentEvidence,
-    ContentExit, ContentHolding, ContentPublication, RecoveryHolding, RecoveryPermit,
-    RecoveryReference, RecoveryRole,
+    ContentBoundary, ContentDecisionId, ContentDisposition, ContentEvidence, ContentExit,
+    ContentHolding, ContentPublication, RecoveryHolding, RecoveryPermit, RecoveryReference,
+    RecoveryRole, index::ContentCancellation,
 };
 use crate::{
     basis::{

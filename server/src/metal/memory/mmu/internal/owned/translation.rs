@@ -5,7 +5,7 @@ use limen_treaty::model::{
 };
 
 use super::{
-    LocalRoot, TableError, TableId, TablePage,
+    LocalRoot, LocalTableError, TableError, TableId, TablePage,
     path::{Path, Position},
 };
 use crate::metal::memory::mmu::internal::{
@@ -280,12 +280,12 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         &mut self,
         translation: &mut LocalTranslation<M>,
         mode: TurnMode,
-    ) -> Result<(), TableError<M::Error>> {
+    ) -> Result<(), LocalTableError<M::Error>> {
         self.check_translation(translation)?;
         match translation.phase {
             TranslationPhase::Prepared | TranslationPhase::Installing => {}
             TranslationPhase::Active => return Ok(()),
-            _ => return Err(TableError::State),
+            _ => return Err(TableError::State.into()),
         }
         translation.phase = TranslationPhase::Installing;
         if unsafe { self.install_step(translation, mode) }? {
@@ -298,7 +298,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         &mut self,
         translation: &mut LocalTranslation<M>,
         mode: TurnMode,
-    ) -> Result<bool, TableError<M::Error>> {
+    ) -> Result<bool, LocalTableError<M::Error>> {
         let offset = translation
             .leaves
             .iter()
@@ -324,9 +324,9 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
                 })?;
             }
             TranslationPhase::Installing => {}
-            _ => return Err(TableError::State),
+            _ => return Err(TableError::State.into()),
         }
-        unsafe { self.control.synchronize_leaf(self.next, address) }.map_err(TableError::Switch)?;
+        unsafe { self.control.synchronize_leaf(self.next, address) }?;
         let position = leaf.position;
         position.store.with_node(position.id, mode, |node, held| {
             let page = position.page(node)?;
@@ -361,13 +361,13 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         &mut self,
         translation: &mut LocalTranslation<M>,
         mode: TurnMode,
-    ) -> Result<(), TableError<M::Error>> {
+    ) -> Result<(), LocalTableError<M::Error>> {
         self.check_translation(translation)?;
         if translation.phase == TranslationPhase::Active && translation.protection.is_none() {
             return Ok(());
         }
         if translation.phase != TranslationPhase::Protecting {
-            return Err(TableError::State);
+            return Err(TableError::State.into());
         }
         let protection = translation.protection.as_ref().ok_or(TableError::State)?;
         if protection.phase == ProtectionPhase::Breaking {
@@ -416,7 +416,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         leaf: &mut Leaf<M>,
         address: InternalAddress,
         mode: TurnMode,
-    ) -> Result<(), TableError<M::Error>> {
+    ) -> Result<(), LocalTableError<M::Error>> {
         let position = leaf.position;
         if matches!(
             leaf.phase,
@@ -440,10 +440,9 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             })?;
         }
         if leaf.phase == TranslationPhase::Removing {
-            unsafe { self.control.synchronize_leaf(self.next, address) }
-                .map_err(TableError::Switch)?;
+            unsafe { self.control.synchronize_leaf(self.next, address) }?;
         } else if leaf.phase != TranslationPhase::Prepared {
-            return Err(TableError::State);
+            return Err(TableError::State.into());
         }
         position.store.with_node(position.id, mode, |node, held| {
             let page = position.page(node)?;
@@ -452,7 +451,8 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
                 return Err(TableError::State);
             }
             Ok(())
-        })
+        })?;
+        Ok(())
     }
 
     /// Advance one original leaf removal. A never-written leaf releases
@@ -467,9 +467,9 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         &mut self,
         translation: &mut LocalTranslation<M>,
         mode: TurnMode,
-    ) -> Result<(), TableError<M::Error>> {
+    ) -> Result<(), LocalTableError<M::Error>> {
         if translation.root != self.id {
-            return Err(TableError::Scope);
+            return Err(TableError::Scope.into());
         }
         if translation.phase == TranslationPhase::Removed {
             return Ok(());

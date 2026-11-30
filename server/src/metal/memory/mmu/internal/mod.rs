@@ -17,7 +17,7 @@ pub use table::{OwnedBranch, OwnedTable, map_leaf, read_private};
 #[cfg(limen_target)]
 mod owned;
 #[cfg(limen_target)]
-pub use owned::LocalRoot;
+pub use owned::{LocalRoot, LocalTableError};
 #[cfg(limen_cooperative)]
 pub use owned::{LocalTranslation, TranslationPhase};
 

@@ -3,7 +3,7 @@
 use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
 
 use super::{
-    Exposure, LocalRoot, TableError, TableId, TableStore,
+    Exposure, LocalRoot, LocalTableError, TableError, TableId, TableStore,
     path::{Path, Position},
     translation::LEAVES,
 };
@@ -303,14 +303,17 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
     /// # Safety
     /// The original local context and retained table material remain live
     /// under the same platform qualifications.
-    pub unsafe fn advance_supply(&mut self, mode: TurnMode) -> Result<(), TableError<M::Error>> {
+    pub unsafe fn advance_supply(
+        &mut self,
+        mode: TurnMode,
+    ) -> Result<(), LocalTableError<M::Error>> {
         let Some(pending) = self.supply.as_ref() else {
             return Ok(());
         };
         if self.installed().is_none() {
-            return Err(TableError::State);
+            return Err(TableError::State.into());
         }
-        unsafe { self.control.synchronize_tree(self.next) }.map_err(TableError::Switch)?;
+        unsafe { self.control.synchronize_tree(self.next) }?;
         for publication in pending.publications.iter().flatten() {
             let Publication {
                 parent,

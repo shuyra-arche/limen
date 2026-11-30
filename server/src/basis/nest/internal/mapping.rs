@@ -416,7 +416,7 @@ impl LocalNest<'_, '_> {
             // At most four original, never-written leaves. A failed step
             // retains the exact remaining claims for a later cancellation.
             while translation.phase() != TranslationPhase::Removed {
-                unsafe { self.root.remove_translation(translation, mode) }.map_err(Error::Table)?;
+                unsafe { self.root.remove_translation(translation, mode) }.map_err(Error::from)?;
             }
             self.work.prepared = None;
         }
@@ -750,10 +750,11 @@ impl LocalNest<'_, '_> {
             if let Err(error) =
                 unsafe { self.root.install_translation(&mut work.translation, mode) }
             {
-                if error != TableError::Acquire(TurnAcquireError::Busy) {
+                let error = Error::from(error);
+                if error != Error::Table(TableError::Acquire(TurnAcquireError::Busy)) {
                     work.failed_install = true;
                 }
-                return Err(Error::Table(error));
+                return Err(error);
             }
             if work.translation.phase() != TranslationPhase::Active {
                 return Ok(MappingProgress::Pending);
@@ -774,10 +775,11 @@ impl LocalNest<'_, '_> {
         if phase == MappingPhase::Protecting {
             if let Err(error) = unsafe { self.root.advance_protection(&mut work.translation, mode) }
             {
-                if error != TableError::Acquire(TurnAcquireError::Busy) {
+                let error = Error::from(error);
+                if error != Error::Table(TableError::Acquire(TurnAcquireError::Busy)) {
                     work.failed_install = true;
                 }
-                return Err(Error::Table(error));
+                return Err(error);
             }
             if work.translation.phase() != TranslationPhase::Active {
                 return Ok(MappingProgress::Pending);
@@ -842,7 +844,7 @@ impl LocalNest<'_, '_> {
         }
 
         unsafe { self.root.remove_translation(&mut work.translation, mode) }
-            .map_err(Error::Table)?;
+            .map_err(Error::from)?;
         if work.translation.phase() != TranslationPhase::Removed {
             return Ok(MappingProgress::Pending);
         }

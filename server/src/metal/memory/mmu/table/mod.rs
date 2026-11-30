@@ -7,7 +7,7 @@ use crate::metal::{
     identity::treaty::Generation,
     memory::{
         allocator::treaty::{AllocationId, Retired},
-        mmu::treaty::{SwitchError, TableFormat, TableMaterial, TableMaterialInfo},
+        mmu::treaty::{TableFormat, TableMaterial, TableMaterialInfo},
     },
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
@@ -45,7 +45,6 @@ impl TableId {
 pub enum TableError<Material> {
     Acquire(TurnAcquireError),
     Material(Material),
-    Switch(SwitchError),
     Return(crate::metal::memory::allocator::treaty::Error),
     Layout,
     Scope,

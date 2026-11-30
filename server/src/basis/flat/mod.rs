@@ -2,14 +2,14 @@
 
 use core::ptr;
 
-use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize, PhysicalRange};
+use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
 
 use super::{
-    cell::{self, Cell, CellId},
+    cell::{self, Cell},
     pend::{self, DirectSlot, HoldingAccess, HoldingLocator},
 };
 use crate::metal::{
-    identity::treaty::{Generation, Key},
+    identity::treaty::Generation,
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
@@ -37,11 +37,13 @@ pub use content::{
 #[cfg(test)]
 pub(crate) use conversion::tests::{interleave_merge, interleave_split};
 pub use conversion::{ConversionReceipt, ConversionSource, FlatConversion};
+use holding::Holding;
 pub use holding::index::HoldingStorage;
 use holding::index::{HoldingIndex, HoldingInsertion};
 pub use holding::request::{
     HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
 };
+pub use holding::{HeldAt, HoldingId, HoldingInfo};
 #[cfg(limen_cooperative)]
 pub(crate) use maintenance::maintenance_successor;
 #[cfg(test)]
@@ -61,24 +63,6 @@ pub use retirement::{
 pub struct FlatId {
     slot: usize,
     generation: Generation,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HoldingId(Key<FlatId>, Generation);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HeldAt {
-    pub flat: FlatId,
-    pub start: PageOffset,
-    pub holding: HoldingId,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HoldingInfo {
-    pub held: HeldAt,
-    pub range: PageRange,
-    pub cell: CellId,
-    pub physical: PhysicalRange,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,20 +108,6 @@ impl From<crate::metal::memory::allocator::treaty::Error> for Error {
     fn from(error: crate::metal::memory::allocator::treaty::Error) -> Self {
         Self::Source(error)
     }
-}
-
-#[derive(Clone, Copy)]
-struct MaintenanceBinding {
-    request: MaintenanceRequestId,
-    receiver: Option<MaintenanceReceiver>,
-}
-
-struct Holding {
-    serial: Generation,
-    range: PageRange,
-    cell: Cell,
-    maintenance: Option<MaintenanceBinding>,
-    content: Option<content::ContentHolding>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -205,7 +175,7 @@ impl State {
     }
 
     fn check_holding_scope(&self, expected: HeldAt) -> Result<(), Error> {
-        if expected.flat != self.id || expected.flat != expected.holding.0.scope() {
+        if !expected.in_scope(self.id) {
             return Err(Error::Scope);
         }
         Ok(())

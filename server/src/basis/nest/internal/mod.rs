@@ -20,7 +20,7 @@ pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 use crate::basis::{
     cell::{
         self,
-        table::{CellPage, TableError},
+        table::{CellPage, MaterialError, TableError},
     },
     pend::{self, UseTarget},
 };
@@ -28,9 +28,9 @@ use crate::basis::{
 use crate::metal::{
     identity::treaty::{Generation, Key},
     memory::mmu::{
-        internal::{LocalRoot, OwnedTable, PAGE_BYTES},
+        internal::{LocalRoot, LocalTableError, OwnedTable, PAGE_BYTES},
         table::{TableId, TableProgress},
-        treaty::Context,
+        treaty::{Context, SwitchError},
     },
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnWorkspace},
 };
@@ -77,6 +77,7 @@ pub struct Observation {
 pub enum Error {
     Acquire(TurnAcquireError),
     Table(TableError),
+    Switch(SwitchError),
     Cell(cell::Error),
     Pend(pend::Error),
     Busy,
@@ -92,6 +93,15 @@ pub enum Error {
 impl From<TurnAcquireError> for Error {
     fn from(error: TurnAcquireError) -> Self {
         Self::Acquire(error)
+    }
+}
+
+impl From<LocalTableError<MaterialError>> for Error {
+    fn from(error: LocalTableError<MaterialError>) -> Self {
+        match error {
+            LocalTableError::Table(error) => Self::Table(error),
+            LocalTableError::Switch(error) => Self::Switch(error),
+        }
     }
 }
 
@@ -377,7 +387,7 @@ impl LocalNest<'_, '_> {
     /// # Safety
     /// Retain the original local context and all table material.
     pub unsafe fn advance_supply(&mut self, mode: TurnMode) -> Result<(), Error> {
-        unsafe { self.root.advance_supply(mode) }.map_err(Error::Table)
+        unsafe { self.root.advance_supply(mode) }.map_err(Error::from)
     }
 
     /// Start removing the deepest empty owned table on this path.
@@ -410,7 +420,7 @@ impl LocalNest<'_, '_> {
     /// # Safety
     /// Retain the original control and table storage through settlement.
     pub unsafe fn advance_prune(&mut self, mode: TurnMode) -> Result<TableProgress, Error> {
-        unsafe { self.root.advance_prune(mode) }.map_err(Error::Table)
+        unsafe { self.root.advance_prune(mode) }.map_err(Error::from)
     }
 
     pub fn observe_span(&self, id: SpanId) -> Result<SpanObservation, Error> {
@@ -552,7 +562,7 @@ impl LocalNest<'_, '_> {
         }
         // Draining closes new admission. Never retain the Nest Turn across
         // native root installation or an independently protected refund.
-        if unsafe { self.root.advance_retirement(TurnMode::Slow) }.map_err(Error::Table)?
+        if unsafe { self.root.advance_retirement(TurnMode::Slow) }.map_err(Error::from)?
             == TableProgress::Pending
         {
             return Ok(Progress::Pending);

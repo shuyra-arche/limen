@@ -157,6 +157,13 @@ pub fn raw_descriptor(
 #[cfg(contract = "table-format-alias")]
 pub use limen_server::metal::memory::mmu::treaty::InternalFormat;
 
+#[cfg(contract = "table-native-switch")]
+pub fn attach_native_switch(
+    error: limen_server::metal::memory::mmu::treaty::SwitchError,
+) -> limen_server::metal::memory::mmu::table::TableError<()> {
+    limen_server::metal::memory::mmu::table::TableError::Switch(error)
+}
+
 #[cfg(contract = "cell-root-alias")]
 pub use limen_server::basis::cell::table::LocalRoot;
 

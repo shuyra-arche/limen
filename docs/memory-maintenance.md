@@ -8,21 +8,24 @@ its effects settle. Metal Allocator owns physical allocation, conversion and ref
 
 ## Flat modules
 
-- `flat/mod.rs` owns logical identities and the resident Flat. Its original
+- `flat/mod.rs` owns the Flat identity and the resident Flat. Its original
   Turn protects the sparse `holding/index.rs` and the DELETE cursor.
-- `flat/holding/` owns ordinary Hold, Transfer, Select and Release. `index.rs`
+- `flat/holding/` owns the Holding record and identity and ordinary Hold,
+  Transfer, Select and Release. `index.rs`
   owns prepaid nodes, scoped identities, ordered intervals and replacement
   capacity. `reference.rs` finds the original Holding and plans its joint
   Flat and Cell Turn. `request.rs` owns ordinary Holding requests and results.
 - `flat/authority.rs` resolves real Pend grants against the original Flat and
   logical range. The operation checks the current disposition and admission.
-- `flat/maintenance/` owns maintenance admission and exit. `control.rs` and
+- `flat/maintenance/` owns the Holding's maintenance binding, admission and
+  exit. `control.rs` and
   `request.rs` retain control, consent and request history. `receiver.rs`
   implements the shared operation lifetime, exact receipt and recovery.
   `zero.rs` and `copy.rs` own their respective byte operations and entry points.
   `resident.rs` handles maintenance rounds for Recoverable residents.
 - `flat/content/` owns Recoverable construction and roles, content decisions
-  and evidence, and Candidate construction and disposition.
+  and evidence, and Candidate construction and disposition. `index.rs` owns
+  the prepaid decision records, transitions and bounded history scan.
 - `flat/conversion.rs` commits Split and Merge. `flat/retirement/` owns the
   accepted DELETE record, advancement and independently continued Cell return.
 
@@ -152,7 +155,9 @@ per-level layout, actual empty entries and exact branch matching.
 
 Internal MMU translates CPU addresses into index paths. It owns the 4 KiB
 geometry, native descriptors, leaf claims, root installation and restore,
-and hardware synchronization. A root retains the original borrowed firmware
+and hardware synchronization. Its `LocalTableError` retains the exact native
+switch failure or the common structural, acquisition, material or return
+error. A root retains the original borrowed firmware
 branch alongside its exposure, under the same node protection. An empty
 descriptor is eligible for admission only after checking existing claims,
 borrowed entries and retained child custody. Nest owns authorized spans and

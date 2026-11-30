@@ -26,9 +26,7 @@ use crate::{
 
 #[cfg(limen_cooperative)]
 use super::FlatIssuer;
-use super::{
-    Error, Flat, FlatPermit, FlatRight, HeldAt, MaintenanceBinding, holding::reference::HoldingPlan,
-};
+use super::{Error, Flat, FlatPermit, FlatRight, HeldAt, holding::reference::HoldingPlan};
 
 pub(super) mod control;
 use control::ControlObservation;
@@ -50,6 +48,12 @@ pub use request::{
     MaintenanceResult,
 };
 pub use zero::MaintenanceZero;
+
+#[derive(Clone, Copy)]
+pub(super) struct MaintenanceBinding {
+    pub(super) request: MaintenanceRequestId,
+    pub(super) receiver: Option<MaintenanceReceiver>,
+}
 
 #[derive(Clone, Copy)]
 struct ObservedSlice {

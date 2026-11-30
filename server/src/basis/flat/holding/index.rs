@@ -8,7 +8,8 @@ use crate::metal::{
     index::{Insertion, Link, Tree},
 };
 
-use super::super::{Cell, Error, FlatId, HeldAt, Holding, HoldingId, HoldingInfo};
+use super::super::{Error, FlatId};
+use super::{Cell, HeldAt, Holding, HoldingId, HoldingInfo};
 
 pub struct HoldingStorage<const CAPACITY: usize> {
     entries: [Entry<Holding>; CAPACITY],
@@ -94,9 +95,7 @@ impl HoldingIndex {
     }
 
     fn matches(at: HeldAt, holding: &Holding) -> bool {
-        at.flat == at.holding.0.scope()
-            && at.start == holding.range.start()
-            && at.holding.1 == holding.serial
+        at.in_scope(at.flat) && at.start == holding.range.start() && at.holding.1 == holding.serial
     }
 
     fn held_at(key: Key<FlatId>, holding: &Holding) -> HeldAt {

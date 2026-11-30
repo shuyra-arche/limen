@@ -3,7 +3,7 @@
 use limen_treaty::model::InternalAddress;
 
 use super::{
-    Exposure, LocalRoot, TableError, TableId,
+    Exposure, LocalRoot, LocalTableError, TableError, TableId,
     path::{Path, Position},
 };
 use crate::metal::memory::mmu::{
@@ -131,12 +131,12 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
     pub unsafe fn advance_prune(
         &mut self,
         mode: TurnMode,
-    ) -> Result<TableProgress, TableError<M::Error>> {
+    ) -> Result<TableProgress, LocalTableError<M::Error>> {
         let Some(pruning) = self.pruning else {
             return Ok(TableProgress::Complete);
         };
         if self.installed().is_none() {
-            return Err(TableError::State);
+            return Err(TableError::State.into());
         }
         let Pruning {
             parent,
@@ -146,7 +146,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         } = pruning;
         match phase {
             Phase::Breaking => {
-                unsafe { self.control.synchronize_tree(self.next) }.map_err(TableError::Switch)?;
+                unsafe { self.control.synchronize_tree(self.next) }?;
                 parent.store.with_branch(
                     parent.id,
                     branch,

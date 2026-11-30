@@ -6,7 +6,7 @@ use super::super::{
     Error, Flat, FlatDelete, FlatId, FlatRetirement, FlatSlot, HeldAt, Phase, State, TurnAccess,
     TurnLock, TurnMode, TurnWorkspace,
 };
-use super::{ContentDisposition, ContentHolding, ContentIndex, ContentStorage};
+use super::{ContentDisposition, ContentHolding, ContentStorage, index::ContentIndex};
 use crate::basis::pend::first_issue::{self, IssueId, ReceiveId};
 
 pub const RECOVERY_ROLE_COUNT: usize = 10;
@@ -257,7 +257,7 @@ impl State {
         &mut self,
         expected: HeldAt,
     ) -> Result<(&mut ContentIndex, &mut ContentHolding), Error> {
-        if expected.flat != self.id || expected.flat != expected.holding.0.scope() {
+        if !expected.in_scope(self.id) {
             return Err(Error::Scope);
         }
         let Disposition::Recoverable { content, .. } = &mut self.disposition else {

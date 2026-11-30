@@ -1,6 +1,7 @@
 //! Stable lookup of the exact original Holding and its planned Cell.
 
-use super::super::{Error, Flat, FlatSlot, HeldAt, Holding, TurnAccess, TurnPlan};
+use super::super::{Error, Flat, FlatSlot, TurnAccess, TurnPlan};
+use super::{HeldAt, Holding};
 use crate::basis::cell::CellRef;
 
 /// A locator with no grant or retention of the original Holding.
