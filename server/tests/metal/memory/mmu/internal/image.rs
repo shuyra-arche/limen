@@ -1,6 +1,10 @@
 //! Execute a fixed position-independent native function from an ordinary image Cell.
 use super::*;
 
+#[cfg(target_arch = "riscv64")]
+#[path = "image/riscv64.rs"]
+mod riscv64;
+
 macro_rules! witness {
     ($result:literal) => {
         core::arch::global_asm!(
@@ -117,6 +121,10 @@ pub(super) unsafe fn check(
         .unwrap();
     active(owner);
     check_descriptor(unsafe { descriptor(table, address) }, false);
+    #[cfg(target_arch = "riscv64")]
+    unsafe {
+        riscv64::expect_fetch_fault(address)
+    };
     assert!(
         owner
             .begin_protect(id, second, Rights::READ_EXECUTE, None, Fast)
@@ -148,6 +156,10 @@ pub(super) unsafe fn check(
             == ProjectionProgress::Removed)
     );
     assert_eq!(unsafe { descriptor(table, address) }, 0);
+    #[cfg(target_arch = "riscv64")]
+    unsafe {
+        riscv64::expect_fetch_fault(address)
+    };
     SOURCE.shut(cell, Fast).unwrap();
     SOURCE.release(cell).unwrap();
     let mut retired = None;
@@ -160,6 +172,10 @@ pub(super) unsafe fn check(
     assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
+    #[cfg(target_arch = "riscv64")]
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS sv39 ordinary-rx revoked-fetch-fault=1 unmapped-fetch-fault=1\n",
+    );
     limen_server::metal::platform::boot::treaty::write(
         "PASS ordinary-rx fetch=2 no-write=1 narrow=1 reauthorize=1 refund=1\n",
     );
