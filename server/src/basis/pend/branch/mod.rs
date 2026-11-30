@@ -4,9 +4,9 @@ mod index;
 use index::Index;
 #[cfg(any(limen_cooperative, test))]
 mod revocation;
-#[cfg(any(limen_cooperative, test))]
 #[cfg(limen_cooperative)]
 pub(crate) use revocation::PreparedUse;
+#[cfg(any(limen_cooperative, test))]
 pub(crate) use revocation::{Discovery, Registration, UseTarget};
 #[cfg(test)]
 #[path = "../../../../tests/basis/pend/branch.rs"]
