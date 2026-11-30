@@ -524,6 +524,26 @@ fn check_contexts(nest: &Nest, owner: &mut LocalNest<'_, '_>, tree: &Tree<'_>) {
     );
 }
 
+#[inline(never)]
+fn drain_last_context(nest: &Nest, owner: &mut LocalNest<'_, '_>, tree: &Tree<'_>) {
+    let (last, root) = retained_node(tree, CAPACITY - 4);
+    let (last_context, last_admin, _) = owner.create_context(root, &LAST_ADMIN, Fast).ok().unwrap();
+    owner.begin_delete().unwrap();
+    owner.begin_drain().unwrap();
+    // Parent retirement discovers the open child and carries the original
+    // tree through its own return before withdrawing the primary installation.
+    for _ in 0..18 {
+        if nest.observe_context(last_context) == Err(nest::Error::Gone) {
+            break;
+        }
+        assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
+    }
+    assert_eq!(nest.observe_context(last_context), Err(nest::Error::Gone));
+    last_admin.release().unwrap();
+    assert_eq!(last.store.locate(last.allocation), Ok(None));
+    assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
+}
+
 pub fn check(boot: &mut Boot<'_>) {
     smp::start(boot);
     smp::check_pool(boot);
@@ -775,22 +795,7 @@ pub fn check(boot: &mut Boot<'_>) {
     unsafe { asm!("ld {}, 0({})", out(reg) witness, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(witness, WITNESS.0[0]);
     limen_server::metal::platform::boot::treaty::write("BEGIN owned root retirement\n");
-    let (last, root) = retained_node(&tree, CAPACITY - 4);
-    let (last_context, last_admin, _) = owner.create_context(root, &LAST_ADMIN, Fast).ok().unwrap();
-    owner.begin_delete().unwrap();
-    owner.begin_drain().unwrap();
-    // Parent retirement discovers the open child and carries the original
-    // tree through its own return before withdrawing the primary installation.
-    for _ in 0..18 {
-        if nest.observe_context(last_context) == Err(nest::Error::Gone) {
-            break;
-        }
-        assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
-    }
-    assert_eq!(nest.observe_context(last_context), Err(nest::Error::Gone));
-    last_admin.release().unwrap();
-    assert_eq!(last.store.locate(last.allocation), Ok(None));
-    assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
+    drain_last_context(nest, &mut owner, &tree);
     assert_eq!(Context::current(), Some(Context::BARE));
     // More than one real subtree is owned by this root. Each refund
     // must settle before its detached original branch can disappear.
