@@ -254,6 +254,31 @@ unsafe fn publish_data(
     construction: &'static AllocationConstruction,
     authority: &'static CellConstruction,
 ) -> (CellId, AllocationId) {
+    unsafe {
+        publish_initialized(
+            allowance,
+            physical,
+            mapped,
+            slot,
+            space,
+            construction,
+            authority,
+            None,
+        )
+    }
+}
+
+#[inline(never)]
+unsafe fn publish_initialized(
+    allowance: &Allowance,
+    physical: PhysicalRange,
+    mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
+    slot: &'static CellSlot,
+    space: &'static InitialSpend,
+    construction: &'static AllocationConstruction,
+    authority: &'static CellConstruction,
+    image: Option<&[u8]>,
+) -> (CellId, AllocationId) {
     let length = physical.length().get();
     assert!(length.is_power_of_two());
     let mut spending = None;
@@ -300,10 +325,19 @@ unsafe fn publish_data(
     let material = unsafe { MappedStorage::prepare(material.take().unwrap(), mapped(physical)) }
         .ok()
         .unwrap();
-    let cell = authority
-        .publish(slot, spending, material, Fast)
-        .ok()
-        .unwrap();
+    let cell = match image {
+        Some(image) => {
+            let (material, error) = authority
+                .publish(slot, spending, material, Fast)
+                .err()
+                .unwrap();
+            assert_eq!(error, cell::Error::Scope);
+            authority.publish_image(slot, spending, material, image, Fast)
+        }
+        None => authority.publish(slot, spending, material, Fast),
+    }
+    .ok()
+    .unwrap();
     closing.unwrap().revoke().unwrap();
     spending.release().unwrap();
     (cell, allocation)
@@ -382,6 +416,10 @@ pub(super) unsafe fn check(
     };
     limen_server::metal::platform::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
+    assert_eq!(
+        DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ_EXECUTE, &FIRST_ACCESS, Fast),
+        Err(cell::Error::Scope)
+    );
     let virtual_range = range(address, address + 2 * LENGTH);
     let (parent_holding, revoker) = nest_issuer
         .issue_reserve(&MAPPING_ROOT, virtual_range, Fast)
@@ -1004,6 +1042,11 @@ pub(super) unsafe fn check(
     };
     unsafe { flat_conversion::check(owner, allowance, physical, mapped, address, &load, &store) };
     unsafe { flat_recoverable::check(owner, allowance, physical, mapped, address, &load, &store) };
+    unsafe {
+        image::check(
+            owner, allowance, physical, mapped, slot, address, links[0].2,
+        )
+    };
     assert_eq!(allowance.balance(), Ok(balance));
     limen_server::metal::platform::boot::treaty::write(
         "PASS pend-revoke native-retirement=1 deregistered=1 source-refunded=1 ancestor-settlement=1\n",
@@ -2766,3 +2809,6 @@ pub(super) unsafe fn check_pruning(
         "PASS online-pruning break=1 sync=1 original-return=1 cascade=1 live-root=1\n",
     );
 }
+
+#[path = "image.rs"]
+mod image;

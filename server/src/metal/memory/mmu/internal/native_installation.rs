@@ -54,4 +54,9 @@ pub(super) unsafe trait NativeInstallation {
     /// The caller retains the actual edited leaf and its admitted context.
     #[cfg(limen_cooperative)]
     unsafe fn synchronize_leaf(address: InternalAddress);
+    /// # Safety
+    /// The requester holds the local instruction scope and the image producer
+    /// has published the underlying Normal RAM to the point of unification.
+    #[cfg(limen_cooperative)]
+    unsafe fn synchronize_instructions();
 }

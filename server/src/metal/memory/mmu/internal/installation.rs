@@ -182,6 +182,7 @@ mod bound {
             &self,
             expected: Context,
             address: limen_treaty::model::InternalAddress,
+            executable: bool,
         ) -> Result<(), SwitchError> {
             let (_, observed) = self.confirmed_native().map_err(|error| match error {
                 SwitchError::Unconfirmed => SwitchError::Current,
@@ -191,6 +192,9 @@ mod bound {
                 return Err(SwitchError::Current);
             }
             unsafe { Native::synchronize_leaf(address) };
+            if executable {
+                unsafe { Native::synchronize_instructions() };
+            }
             if !expected.is_current() {
                 return Err(SwitchError::Unconfirmed);
             }

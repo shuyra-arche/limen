@@ -92,12 +92,12 @@ impl<M: TableMaterial> LocalTranslation<M> {
         if self.phase != TranslationPhase::Active || self.protection.is_some() {
             return Err(TableError::State);
         }
-        if !matches!(
-            (self.access, target),
+        match (self.access, target) {
             (LeafAccess::ReadWrite, LeafAccess::ReadOnly)
-                | (LeafAccess::ReadOnly, LeafAccess::ReadWrite)
-        ) {
-            return Err(TableError::Scope);
+            | (LeafAccess::ReadOnly, LeafAccess::ReadWrite) => {}
+            (LeafAccess::ReadExecute, LeafAccess::ReadOnly)
+            | (LeafAccess::ReadOnly, LeafAccess::ReadExecute) => {}
+            _ => return Err(TableError::Scope),
         }
         let mut descriptors = [0; LEAVES];
         for (offset, leaf) in self.leaves.iter().enumerate() {
@@ -170,7 +170,6 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             || !physical.get().is_multiple_of(PAGE_BYTES)
             || length.get() == 0
             || !length.get().is_multiple_of(PAGE_BYTES)
-            || access == LeafAccess::ReadExecute
         {
             return Err(TableError::Layout);
         }
@@ -326,7 +325,13 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             TranslationPhase::Installing => {}
             _ => return Err(TableError::State.into()),
         }
-        unsafe { self.control.synchronize_leaf(self.next, address) }?;
+        unsafe {
+            self.control.synchronize_leaf(
+                self.next,
+                address,
+                translation.access == LeafAccess::ReadExecute,
+            )
+        }?;
         let position = leaf.position;
         position.store.with_node(position.id, mode, |node, held| {
             let page = position.page(node)?;
@@ -440,7 +445,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             })?;
         }
         if leaf.phase == TranslationPhase::Removing {
-            unsafe { self.control.synchronize_leaf(self.next, address) }?;
+            unsafe { self.control.synchronize_leaf(self.next, address, false) }?;
         } else if leaf.phase != TranslationPhase::Prepared {
             return Err(TableError::State.into());
         }
