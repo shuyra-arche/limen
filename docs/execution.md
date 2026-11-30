@@ -17,27 +17,34 @@ record instead of the replacement runtime tables.
 
 ## Provisioning
 
-The trusted image transfers the admitted Major and Terminal from Boot to
-`basis::execution::Execution::new`. It supplies resident Unit records and
-two 16 KiB Unit stacks. Room takes independent admission slots in
-`room::Admissions<N>` and participation in `room::Participants<N>`. Processor holds the machine continuations and
-dispatcher stacks in separately supplied `processor::treaty::Dispatchers`.
+The trusted image transfers the admitted Major from Boot to
+`cross::execution::establish` and receives the original Unit pool, Room and
+dispatcher set as independent values. It supplies resident Unit records
+and two 16 KiB Unit stacks. Room takes independent admission slots in
+`room::Admissions<N>` and participation in `room::Participants<N>`.
+Processor holds machine continuations and dispatcher stacks in the
+separately supplied `processor::treaty::Dispatchers`.
 Unit owns each exclusive stack lease until its continuation has retired.
 RV64 uses Bare translation and integer continuations. The UEFI profiles
 validate their respective native save shapes before entry.
 
-On rejection, `EstablishFailure` returns the original Major, Terminal and
-storage for retry. The image uses `processor::treaty::Minor` to start secondary
+On rejection, `EstablishFailure` returns the original Major and storage
+for retry. The image retains its Terminal for dispatch and uses
+`processor::treaty::Minor` to start secondary
 processors. Processor retains a launch with uncertain delivery.
 
-After trusted entry the image calls `Execution::run` with a resident
+After trusted entry the image calls `cross::execution::run` with the
+dispatcher set and a resident
 `RuntimeEntry`. Processor binds one machine record to the current Executor
 and transfers to that record's 32 KiB dispatcher stack. The entry's input
 stays in its own permanent storage. The image settles or transfers
 obligations of the abandoned frames before switching. Any firmware borrows
 or outstanding machine effects retain their own retirement conditions.
-The callback calls `Execution::attach` from the dispatcher stack to publish
+The callback calls `cross::execution::attach` with the matching Room and
+dispatcher set from the dispatcher stack to publish
 Room participation. Only then can Room give this Executor an occupancy.
+Room retains the original Unit and dispatcher scope identities established
+at provisioning. Operations using either scope verify that identity.
 Duplicate and exhausted stack requests fail before publishing a binding.
 
 Trusted Unit entries must fit their stack and preserve the selected supervisor
@@ -79,7 +86,7 @@ stack while a prior result remains observable.
 
 ## Idle dispatch
 
-An attached dispatcher calls `Execution::observe_idle` in ordinary execution
+An attached dispatcher calls `cross::execution::observe_idle` in ordinary execution
 to check the compatible Ready queue under Room's Turn. If the queue is empty,
 the returned observation can check for another Ready publication with one
 atomic read during the native wait. A publication for a different dispatcher
@@ -102,7 +109,7 @@ Tock and the matching Room leave destination under the joint Turn. The
 dispatcher must consume the original native leave before a timed-out Tock
 can return that Unit to Ready.
 
-The resident dispatcher calls `Execution::service_deadlines` with a
+The resident dispatcher calls `cross::execution::service_deadlines` with a
 comparator dedicated to this Sign. The service uses a fresh same-clock
 sample and bounded Scheduled and Due work. It advances a still-live
 comparison to an earlier target and confirms outstanding native effects

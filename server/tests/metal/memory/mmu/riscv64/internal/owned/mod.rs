@@ -2,6 +2,7 @@
 //! The guest maps only its retained image, qualified RAM and original DTB.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
+use limen_server::cross::execution::{CageSource, Error as ExecutionError};
 
 use limen_server::cross::delivery::{
     Error as DeliveryError, derive_reserve_to_cage, reserve_nest_span, transfer_reserve_to_cage,
@@ -10,7 +11,6 @@ use limen_server::{
     basis::{
         cage::{self, CageStorage, Cancel, CloseProgress},
         cell::CellSlot,
-        execution::{CageSource, Error as ExecutionError},
         nest::table::{LocalRoot, TableBranch, TableError, TableId, TableStore},
         nest::{
             self, LocalNest, MappingStorage, Nest, NestIssuer, NestReserve, Progress, SpanStorage,

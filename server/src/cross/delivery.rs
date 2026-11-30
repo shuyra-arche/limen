@@ -3,7 +3,6 @@
 use crate::{
     basis::{
         cage::{self, CageOwner, Delivery, LocalHandle, LocalReceive},
-        execution::{self, CageSource},
         nest::{self, LocalNest, NestIssuer, NestReserve, SpanId},
         pend::{self, BranchRevoker, DeliveryMode, HOLDING_TURNS, HoldingAccess, RecordSlot},
     },
@@ -13,6 +12,7 @@ use limen_treaty::model::InternalRange;
 
 use super::{
     HoldingSource,
+    execution::{self, CageSource},
     holding::{Admission, CAGE_HOLDING_TURNS},
 };
 

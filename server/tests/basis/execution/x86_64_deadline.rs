@@ -11,11 +11,13 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
 };
+use guest::execution::Resident;
+use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::execution::{
+    self as handoff, Current, DeadlineProgress, Error, KernelBinding, RuntimeEntry,
+};
 use limen_server::{
     basis::{
-        execution::{
-            Current, DeadlineProgress, Error, Execution, KernelBinding, KernelProfile, RuntimeEntry,
-        },
         room::{AdmissionId, Admissions, Occupancy, Participants},
         sign::Sign,
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
@@ -48,7 +50,7 @@ static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY 
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
-static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 static mut HPET: MaybeUninit<Hpet> = MaybeUninit::uninit();
 static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
@@ -124,7 +126,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         owner: RefCell::new(Some(owner)),
         complete,
     };
-    let execution = Execution::new(
+    let execution = Resident::new(
         boot.take_major().expect("original major"),
         boot.terminal(),
         KernelProfile::Direct,
@@ -138,8 +140,11 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     .expect("original execution materials");
     let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
     let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
-    assert_eq!(execution.attach(), Err(Error::Unsupported));
-    unsafe { execution.run(entry) }.expect("resident dispatcher")
+    assert_eq!(
+        handoff::attach(&execution.room, &execution.dispatchers),
+        Err(Error::Unsupported)
+    );
+    unsafe { handoff::run(&execution.dispatchers, entry) }.expect("resident dispatcher")
 }
 
 fn hpet() -> &'static Hpet {
@@ -166,20 +171,40 @@ fn schedule(initial: &'static Initial) -> ! {
         .unwrap_or_else(|(_, reason)| panic!("APIC calibration: {reason:?}"));
     let receiver = RECEPTION.owner();
     assert!(receiver.timer.replace(Some(timer)).is_none());
-    execution.attach().expect("original Room participation");
+    handoff::attach(&execution.room, &execution.dispatchers).expect("original Room participation");
 
     let late = park(execution, wait_late);
-    execution.vacate(late.leave).unwrap();
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        late.leave,
+    )
+    .unwrap();
     assert_eq!(service(execution), DeadlineProgress::Armed);
     let original = receiver.with_timer(|timer| timer.countdown().unwrap());
 
     let early = park(execution, wait_early);
-    execution.vacate(early.leave).unwrap();
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        early.leave,
+    )
+    .unwrap();
     assert_eq!(service(execution), DeadlineProgress::Armed);
     let advanced = receiver.with_timer(|timer| timer.countdown().unwrap());
     assert_eq!(advanced.divider, original.divider);
     assert!(advanced.ticks < original.ticks);
-    assert_eq!(execution.enter(), Ok(None));
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Ok(None)
+    );
     assert_eq!(receiver.captured.load(Ordering::Acquire), 0);
 
     // A reminder may be early: retain the same Sign deadline and rearm
@@ -206,7 +231,14 @@ fn schedule(initial: &'static Initial) -> ! {
                         < Duration::from_secs(4)
                 );
             };
-            if let Some(occupancy) = execution.enter().unwrap() {
+            if let Some(occupancy) = handoff::enter(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                execution.terminal,
+            )
+            .unwrap()
+            {
                 break occupancy;
             }
             assert!(matches!(
@@ -240,8 +272,16 @@ fn schedule(initial: &'static Initial) -> ! {
         match service(execution) {
             DeadlineProgress::Idle => {
                 assert!(received >= 2);
-                assert_eq!(execution.enter(), Ok(None));
-                assert_eq!(execution.pending_leave(), Ok(None));
+                assert_eq!(
+                    handoff::enter(
+                        &execution.units,
+                        &execution.room,
+                        &execution.dispatchers,
+                        execution.terminal
+                    ),
+                    Ok(None)
+                );
+                assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
                 native_stop::check(execution);
                 write(
                     "PASS x86-sign-deadline hpet=1 calibrated=1 advanced=1 native-irq=1 resumed=2 leaves=4\n",
@@ -257,9 +297,18 @@ fn schedule(initial: &'static Initial) -> ! {
     panic!("original reminder remained unsettled");
 }
 
-fn service(execution: &Execution) -> DeadlineProgress {
+fn service(execution: &Resident) -> DeadlineProgress {
     RECEPTION.owner().with_timer(|timer| {
-        unsafe { execution.service_deadlines(sign(), timer, NonZeroUsize::MIN) }.unwrap()
+        unsafe {
+            handoff::service_deadlines(
+                &execution.room,
+                &execution.dispatchers,
+                sign(),
+                timer,
+                NonZeroUsize::MIN,
+            )
+        }
+        .unwrap()
     })
 }
 
@@ -276,14 +325,27 @@ fn receive_next(previous: usize) {
     }
 }
 
-fn park(execution: &'static Execution, entry: fn(&mut Current) -> u64) -> Parked {
-    let unit = unsafe { execution.create(entry) }.unwrap();
-    let admission = execution.submit(unit).unwrap();
-    let leave = execution.enter().unwrap().expect("original waiting Unit");
+fn park(execution: &'static Resident, entry: fn(&mut Current) -> u64) -> Parked {
+    let unit = unsafe { handoff::create(&execution.units, entry) }.unwrap();
+    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let leave = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .expect("original waiting Unit");
     assert_eq!(leave.unit(), unit);
     assert_eq!(leave.admission(), admission);
-    assert_eq!(execution.pending_leave(), Ok(Some(leave)));
-    assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(leave))
+    );
+    assert_eq!(
+        handoff::lifecycle(&execution.units, unit),
+        Ok(Lifecycle::Live)
+    );
     Parked {
         unit,
         admission,
@@ -291,16 +353,36 @@ fn park(execution: &'static Execution, entry: fn(&mut Current) -> u64) -> Parked
     }
 }
 
-fn finish(execution: &Execution, parked: Parked, returned: Occupancy, value: u64) {
+fn finish(execution: &Resident, parked: Parked, returned: Occupancy, value: u64) {
     assert_eq!(returned.unit(), parked.unit);
     assert_eq!(returned.admission(), parked.admission);
     assert_eq!(returned.processor(), parked.leave.processor());
     assert_ne!(returned, parked.leave);
-    assert_eq!(execution.vacate(parked.leave), Err(Error::Gone));
-    assert_eq!(execution.pending_leave(), Ok(Some(returned)));
-    execution.vacate(returned).unwrap();
-    execution.finish_end(parked.unit).unwrap();
-    assert_eq!(execution.reap(parked.unit), Ok(End::Returned { value }));
+    assert_eq!(
+        handoff::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            parked.leave
+        ),
+        Err(Error::Gone)
+    );
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(returned))
+    );
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        returned,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, parked.unit).unwrap();
+    assert_eq!(
+        handoff::reap(&execution.units, parked.unit),
+        Ok(End::Returned { value })
+    );
 }
 
 fn wait_early(current: &mut Current) -> u64 {

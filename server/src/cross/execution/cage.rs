@@ -12,7 +12,7 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::{Current, Error, Execution};
+use super::{Current, Error, UnitPool};
 
 /// A trusted open-space owner or the original currently executing Unit.
 /// Only the latter can use an already installed source during closure.
@@ -44,7 +44,7 @@ impl CageSource<'_> {
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         self.reference.plan(plan);
         if let Some(current) = self.current {
-            let _ = plan.insert(&current.execution.units);
+            let _ = plan.insert(&current.units.state);
         }
     }
 
@@ -53,7 +53,7 @@ impl CageSource<'_> {
             return Ok(None);
         };
         current.occupancy()?;
-        let space = live_binding(held, current.execution, current.unit)?;
+        let space = live_binding(held, current.units, current.unit)?;
         if space.reference() != self.reference {
             return Err(cage::Error::StaleBinding.into());
         }
@@ -72,7 +72,7 @@ impl CageSource<'_> {
             let holding = self.reference.holding(held, handle, origin)?;
             let unit = if let Some(current) = self.current {
                 Some(BoundUnit {
-                    execution: current.execution,
+                    units: current.units,
                     unit: current.unit,
                     binding: origin.ok_or(Error::Protection)?,
                 })
@@ -148,10 +148,10 @@ impl CageSource<'_> {
 
 fn live_binding<'a>(
     held: &'a mut TurnAccess<'_>,
-    execution: &'static Execution,
+    units: &'static UnitPool,
     unit: UnitId,
 ) -> Result<&'a CageBinding, Error> {
-    let units = held.access(&execution.units).ok_or(Error::Protection)?;
+    let units = held.access(&units.state).ok_or(Error::Protection)?;
     let (binding, _) = units.live(unit)?;
     binding
         .cage
@@ -160,7 +160,7 @@ fn live_binding<'a>(
 }
 
 struct BoundUnit {
-    execution: &'static Execution,
+    units: &'static UnitPool,
     unit: UnitId,
     binding: CageBindingRef,
 }
@@ -177,7 +177,7 @@ impl CapturedCageSource {
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
         self.reference.plan(plan);
         if let Some(unit) = &self.unit {
-            let _ = plan.insert(&unit.execution.units);
+            let _ = plan.insert(&unit.units.state);
         }
     }
 
@@ -187,7 +187,7 @@ impl CapturedCageSource {
         original: HoldingAccess<Permit>,
     ) -> Result<(), Error> {
         let origin = if let Some(unit) = &self.unit {
-            let binding = live_binding(held, unit.execution, unit.unit)?.proof();
+            let binding = live_binding(held, unit.units, unit.unit)?.proof();
             if binding != unit.binding {
                 return Err(cage::Error::StaleBinding.into());
             }

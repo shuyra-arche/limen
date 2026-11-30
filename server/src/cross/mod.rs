@@ -1,6 +1,8 @@
 //! Joint operations over independently owned state.
 
 pub mod delivery;
+#[cfg(limen_cooperative)]
+pub mod execution;
 mod holding;
 pub mod maintenance;
 

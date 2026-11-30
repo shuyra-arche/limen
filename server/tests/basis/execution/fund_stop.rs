@@ -8,13 +8,14 @@ use core::{
     sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     time::Duration,
 };
+use guest::execution::Resident;
+use limen_server::cross::execution::{
+    self as handoff, ChargeSettlement, Current, DeadlineProgress, Error, Fund, FundConfig,
+    FundError, PeriodKey, PeriodRecord,
+};
 
 use limen_server::{
     basis::{
-        execution::{
-            ChargeSettlement, Current, DeadlineProgress, Error, Execution, Fund, FundConfig,
-            FundError, PeriodKey, PeriodRecord,
-        },
         room::Occupancy,
         sign::Sign,
         unit::{End, Lifecycle},
@@ -117,7 +118,7 @@ fn dispatch(
     let hertz = clock.frequency();
     let shuts = start + 2 * hertz.get();
     // This fixture supplies a timing profile for the original QEMU virtual
-    // counter. Execution tests the actual IRQ and accounting sequence.
+    // counter. The native test covers the actual IRQ and accounting sequence.
     let timing = unsafe {
         LocalTiming::admit(
             clock,
@@ -149,31 +150,77 @@ fn dispatch(
     unsafe { VECTORS.install() }.expect("permanent native timer entry");
     assert_eq!(unsafe { VECTORS.install() }, Err(InstallError::Occupied));
     let execution = setup::execution();
-    execution.attach_fund(owner).expect("attach original Fund");
-    let first_period = execution.funded_period(owner).unwrap();
+    handoff::attach_fund(&execution.room, &execution.dispatchers, owner)
+        .expect("attach original Fund");
+    let first_period =
+        handoff::funded_period(&execution.room, &execution.dispatchers, owner).unwrap();
     assert_eq!(first_period.window().get(), 1);
     assert_eq!(
-        execution.advance_funded_period(owner, first_period),
+        handoff::advance_funded_period(
+            &execution.room,
+            &execution.dispatchers,
+            owner,
+            first_period
+        ),
         Err(FundError::Execution(Error::Timing)),
     );
     let span =
         (&raw const limen_test_budget_begin).addr()..(&raw const limen_test_budget_end).addr();
-    let unit =
-        unsafe { execution.create_funded(owner, work, span.clone()) }.expect("funded native work");
-    let admission = execution.submit(unit).expect("one original admission");
+    let unit = unsafe {
+        handoff::create_funded(&execution.units, &execution.room, owner, work, span.clone())
+    }
+    .expect("funded native work");
+    let admission =
+        handoff::submit(&execution.units, &execution.room, unit).expect("one original admission");
 
-    let first = execution
-        .enter_funded(owner, sign)
-        .unwrap()
-        .expect("stopped occupancy");
+    let first = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        owner,
+        sign,
+    )
+    .unwrap()
+    .expect("stopped occupancy");
     assert_eq!(first.unit(), unit);
     assert_eq!(first.admission(), admission);
-    assert_eq!(execution.pending_leave(), Ok(Some(first)));
-    assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Live));
-    assert_eq!(execution.finish_end(unit), Err(Error::Busy));
-    assert!(execution.enter_funded(owner, sign).is_err());
-    assert_eq!(execution.vacate(first), Err(Error::Unsupported));
-    assert_eq!(execution.pending_leave(), Ok(Some(first)));
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(first))
+    );
+    assert_eq!(
+        handoff::lifecycle(&execution.units, unit),
+        Ok(Lifecycle::Live)
+    );
+    assert_eq!(
+        handoff::finish_end(&execution.units, &execution.room, unit),
+        Err(Error::Busy)
+    );
+    assert!(
+        handoff::enter_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            owner,
+            sign
+        )
+        .is_err()
+    );
+    assert_eq!(
+        handoff::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            first
+        ),
+        Err(Error::Unsupported)
+    );
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(first))
+    );
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(SPAN_ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(INTERRUPTS.load(Ordering::Relaxed), 1);
@@ -183,7 +230,12 @@ fn dispatch(
     assert!(target - origin < CEILING.as_millis() as u64 * hertz.get() / 1000);
 
     assert_eq!(
-        execution.advance_funded_period(owner, first_period),
+        handoff::advance_funded_period(
+            &execution.room,
+            &execution.dispatchers,
+            owner,
+            first_period
+        ),
         Err(FundError::Execution(Error::Busy)),
     );
     let first_charge = settle(execution, owner, first);
@@ -191,31 +243,58 @@ fn dispatch(
     assert_eq!(first_charge.occupancy, first);
     assert_eq!(first_charge.spent, first_charge.evidence.maximum);
     check_charge(&first_charge);
-    assert_eq!(execution.pending_leave(), Ok(None));
+    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
     assert!(matches!(
-        execution.vacate_funded(owner, first),
+        handoff::vacate_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            owner,
+            first
+        ),
         Err(FundError::Execution(Error::Gone))
     ));
 
     MAY_FINISH.store(true, Ordering::Release);
-    let second = execution
-        .enter_funded(owner, sign)
-        .unwrap()
-        .expect("resumed occupancy");
+    let second = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        owner,
+        sign,
+    )
+    .unwrap()
+    .expect("resumed occupancy");
     assert_ne!(second, first);
     assert_eq!(second.unit(), unit);
     assert_eq!(second.admission(), admission);
     assert_eq!(second.processor(), first.processor());
-    assert_eq!(execution.pending_leave(), Ok(Some(second)));
-    assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(second))
+    );
+    assert_eq!(
+        handoff::lifecycle(&execution.units, unit),
+        Ok(Lifecycle::Live)
+    );
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(SPAN_ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(INTERRUPTS.load(Ordering::Relaxed), 1);
     assert!(matches!(
-        execution.vacate_funded(owner, first),
+        handoff::vacate_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            owner,
+            first
+        ),
         Err(FundError::Execution(Error::Gone))
     ));
-    assert_eq!(execution.pending_leave(), Ok(Some(second)));
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(second))
+    );
     let second_charge = settle(execution, owner, second);
     assert_eq!(second_charge.period, first_period);
     assert_eq!(second_charge.occupancy, second);
@@ -226,20 +305,35 @@ fn dispatch(
     assert!(second_charge.free < first_charge.free);
     check_charge(&second_charge);
 
-    assert_eq!(execution.pending_leave(), Ok(None));
+    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
-    assert!(execution.enter_funded(owner, sign).unwrap().is_none());
-    execution
-        .finish_end(unit)
+    assert!(
+        handoff::enter_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            owner,
+            sign
+        )
+        .unwrap()
+        .is_none()
+    );
+    handoff::finish_end(&execution.units, &execution.room, unit)
         .expect("returned continuation retired");
-    assert_eq!(execution.reap(unit), Ok(End::Returned { value: RETURNED }));
+    assert_eq!(
+        handoff::reap(&execution.units, unit),
+        Ok(End::Returned { value: RETURNED })
+    );
 
     shared_deadline(execution, owner, sign, span.clone(), second_charge);
     extension_budget(execution, owner, sign, first_period);
     cross_period(execution, owner, sign, span.clone(), first_period, shuts);
 
-    let blocked = unsafe { execution.create_funded(owner, work, span) }.unwrap();
-    execution.submit(blocked).unwrap();
+    let blocked =
+        unsafe { handoff::create_funded(&execution.units, &execution.room, owner, work, span) }
+            .unwrap();
+    handoff::submit(&execution.units, &execution.room, blocked).unwrap();
     let near_shut = shuts + 2 * hertz.get() - hertz.get() / 10;
     while clock.sample().unwrap().count() < near_shut {
         spin_loop();
@@ -247,27 +341,49 @@ fn dispatch(
     // This Period has remaining quota, but less elapsed time than the
     // admitted stop tail. There is no comparison that can cover a Start.
     assert!(matches!(
-        execution.enter_funded(owner, sign),
+        handoff::enter_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            owner,
+            sign
+        ),
         Err(FundError::Execution(Error::Timing))
     ));
-    assert_eq!(execution.pending_leave(), Ok(None));
-    assert_eq!(execution.lifecycle(blocked), Ok(Lifecycle::Live));
+    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+    assert_eq!(
+        handoff::lifecycle(&execution.units, blocked),
+        Ok(Lifecycle::Live)
+    );
     assert_eq!(ENTRIES.load(Ordering::Relaxed), 1);
     assert_eq!(comparison(), u64::MAX);
-    let last = execution.funded_period(owner).unwrap();
+    let last = handoff::funded_period(&execution.room, &execution.dispatchers, owner).unwrap();
     while clock.sample().unwrap().count() < shuts + 2 * hertz.get() + hertz.get() / 100 {
         spin_loop();
     }
-    let closed = execution.advance_funded_period(owner, last).unwrap();
+    let closed =
+        handoff::advance_funded_period(&execution.room, &execution.dispatchers, owner, last)
+            .unwrap();
     assert_eq!(closed.period, last);
     assert_eq!(closed.spent + closed.free, closed.quota);
-    assert_eq!(execution.closed_funded_period(owner, last), Ok(closed));
     assert_eq!(
-        execution.funded_period(owner),
+        handoff::closed_funded_period(&execution.room, &execution.dispatchers, owner, last),
+        Ok(closed)
+    );
+    assert_eq!(
+        handoff::funded_period(&execution.room, &execution.dispatchers, owner),
         Err(FundError::Execution(Error::Gone)),
     );
     assert_eq!(
-        execution.enter_funded(owner, sign),
+        handoff::enter_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            owner,
+            sign
+        ),
         Err(FundError::Execution(Error::Gone)),
     );
 
@@ -278,26 +394,56 @@ fn dispatch(
 }
 
 fn extension_budget(
-    execution: &'static Execution,
+    execution: &'static Resident,
     owner: &'static Fund<'static>,
     sign: &'static Sign<'static, 2, Occupancy>,
     period: PeriodKey,
 ) {
     let supply = unsafe { (&*(&raw const EXTENSION_SUPPLY)).assume_init_ref() };
-    let unit = unsafe { execution.create_funded_segment(owner, run_extension, supply) }.unwrap();
-    let admission = execution.submit(unit).unwrap();
+    let unit = unsafe {
+        handoff::create_funded_segment(
+            &execution.units,
+            &execution.room,
+            owner,
+            run_extension,
+            supply,
+        )
+    }
+    .unwrap();
+    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
     let interrupts = INTERRUPTS.load(Ordering::Relaxed);
-    let stopped = execution.enter_funded(owner, sign).unwrap().unwrap();
+    let stopped = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        owner,
+        sign,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(stopped.unit(), unit);
     assert_eq!(stopped.admission(), admission);
-    assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Live));
+    assert_eq!(
+        handoff::lifecycle(&execution.units, unit),
+        Ok(Lifecycle::Live)
+    );
     assert_eq!(INTERRUPTS.load(Ordering::Relaxed), interrupts + 1);
     let first = settle(execution, owner, stopped);
     assert_eq!(first.period, period);
     check_charge(&first);
 
     EXTENSION_FINISH.store(true, Ordering::Release);
-    let returned = execution.enter_funded(owner, sign).unwrap().unwrap();
+    let returned = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        owner,
+        sign,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(returned.unit(), unit);
     assert_eq!(returned.admission(), admission);
     assert_eq!(returned.processor(), stopped.processor());
@@ -307,8 +453,11 @@ fn extension_budget(
     assert_eq!(second.period, period);
     assert_eq!(second.spent, first.spent + second.evidence.maximum);
     check_charge(&second);
-    execution.finish_end(unit).unwrap();
-    assert_eq!(execution.reap(unit), Ok(End::Returned { value: RETURNED }));
+    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(
+        handoff::reap(&execution.units, unit),
+        Ok(End::Returned { value: RETURNED })
+    );
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
     write("PASS rv64-fund-extension first-use=1 budget-stop=1 restore=1 separate-charges=1\n");
 }
@@ -346,7 +495,7 @@ unsafe extern "C" fn extension_work(_window: *mut (), _pause: Pause, _argument: 
 }
 
 fn cross_period(
-    execution: &'static Execution,
+    execution: &'static Resident,
     owner: &'static Fund<'static>,
     sign: &'static Sign<'static, 2, Occupancy>,
     span: core::ops::Range<usize>,
@@ -357,12 +506,33 @@ fn cross_period(
     let hertz = clock.frequency().get();
     let deadline = shuts + hertz / 2;
     WAIT_AT.store(deadline, Ordering::Relaxed);
-    let waiter = unsafe { execution.create_funded(owner, wait_for_sign, span) }.unwrap();
-    let admission = execution.submit(waiter).unwrap();
-    let parked = execution.enter_funded(owner, sign).unwrap().unwrap();
+    let waiter = unsafe {
+        handoff::create_funded(
+            &execution.units,
+            &execution.room,
+            owner,
+            wait_for_sign,
+            span,
+        )
+    }
+    .unwrap();
+    let admission = handoff::submit(&execution.units, &execution.room, waiter).unwrap();
+    let parked = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        owner,
+        sign,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(parked.unit(), waiter);
     assert_eq!(parked.admission(), admission);
-    assert_eq!(execution.pending_leave(), Ok(Some(parked)));
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(parked))
+    );
     assert!(clock.sample().unwrap().count() < shuts);
 
     // Actual departure and Meter close have occurred, but the original
@@ -371,26 +541,30 @@ fn cross_period(
         spin_loop();
     }
     assert_eq!(
-        execution.advance_funded_period(owner, first),
+        handoff::advance_funded_period(&execution.room, &execution.dispatchers, owner, first),
         Err(FundError::Execution(Error::Busy)),
     );
     let old_charge = settle(execution, owner, parked);
     check_charge(&old_charge);
     assert_eq!(old_charge.period, first);
-    let old = execution.advance_funded_period(owner, first).unwrap();
+    let old = handoff::advance_funded_period(&execution.room, &execution.dispatchers, owner, first)
+        .unwrap();
     assert_eq!(old.period, first);
     assert_eq!(old.quota, QUOTA);
     assert_eq!(old.spent, old_charge.spent);
     assert_eq!(old.free, old_charge.free);
     assert_eq!(old.excess, Duration::ZERO);
-    let next = execution.funded_period(owner).unwrap();
+    let next = handoff::funded_period(&execution.room, &execution.dispatchers, owner).unwrap();
     assert_eq!(next.window().get(), 2);
     assert_ne!(next, first);
     assert_eq!(
-        execution.advance_funded_period(owner, first),
+        handoff::advance_funded_period(&execution.room, &execution.dispatchers, owner, first),
         Err(FundError::Execution(Error::Gone)),
     );
-    assert_eq!(execution.closed_funded_period(owner, first), Ok(old));
+    assert_eq!(
+        handoff::closed_funded_period(&execution.room, &execution.dispatchers, owner, first),
+        Ok(old)
+    );
 
     // The original old budget comparison may still need actual reception.
     // Advance itself cannot erase the original timer or Sign obligation.
@@ -403,40 +577,75 @@ fn cross_period(
     }
     assert_eq!(comparison(), deadline);
     assert!(clock.sample().unwrap().count() < deadline);
-    assert!(execution.enter_funded(owner, sign).unwrap().is_none());
+    assert!(
+        handoff::enter_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            owner,
+            sign
+        )
+        .unwrap()
+        .is_none()
+    );
 
     receive_idle(deadline + hertz);
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
-    let resumed = execution.enter_funded(owner, sign).unwrap().unwrap();
+    let resumed = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        owner,
+        sign,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(resumed.unit(), waiter);
     assert_eq!(resumed.admission(), admission);
     assert_ne!(resumed, parked);
     assert_eq!(
-        execution.vacate_funded(owner, parked),
+        handoff::vacate_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            owner,
+            parked
+        ),
         Err(FundError::Execution(Error::Gone)),
     );
     let new_charge = settle(execution, owner, resumed);
     check_charge(&new_charge);
     assert_eq!(new_charge.period, next);
     assert_eq!(new_charge.spent, new_charge.evidence.maximum);
-    assert_eq!(execution.closed_funded_period(owner, first), Ok(old));
-    execution.finish_end(waiter).unwrap();
     assert_eq!(
-        execution.reap(waiter),
+        handoff::closed_funded_period(&execution.room, &execution.dispatchers, owner, first),
+        Ok(old)
+    );
+    handoff::finish_end(&execution.units, &execution.room, waiter).unwrap();
+    assert_eq!(
+        handoff::reap(&execution.units, waiter),
         Ok(End::Returned { value: RETURNED })
     );
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
 }
 
 fn service(
-    execution: &Execution,
+    execution: &Resident,
     owner: &Fund<'_>,
     sign: &Sign<'_, 2, Occupancy>,
 ) -> DeadlineProgress {
     let clock = setup::counter().clock();
     let limit = clock.sample().unwrap().count() + clock.frequency().get();
     loop {
-        match execution.service_funded_deadlines(owner, sign, NonZeroUsize::MIN) {
+        match handoff::service_funded_deadlines(
+            &execution.room,
+            &execution.dispatchers,
+            owner,
+            sign,
+            NonZeroUsize::MIN,
+        ) {
             Ok(DeadlineProgress::Recheck)
             | Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
                 assert!(
@@ -451,7 +660,7 @@ fn service(
 }
 
 fn shared_deadline(
-    execution: &'static Execution,
+    execution: &'static Resident,
     owner: &'static Fund<'static>,
     sign: &'static Sign<'static, 2, Occupancy>,
     span: core::ops::Range<usize>,
@@ -461,20 +670,64 @@ fn shared_deadline(
     let hertz = clock.frequency().get();
     let wrong = Sign::<1, _>::new(clock);
     assert_eq!(
-        execution.service_funded_deadlines(owner, &wrong, NonZeroUsize::MIN),
+        handoff::service_funded_deadlines(
+            &execution.room,
+            &execution.dispatchers,
+            owner,
+            &wrong,
+            NonZeroUsize::MIN
+        ),
         Err(FundError::Execution(Error::Timing)),
     );
 
-    let waiter = unsafe { execution.create_funded(owner, wait_for_sign, span.clone()) }.unwrap();
-    let runner = unsafe { execution.create_funded(owner, shared_work, span.clone()) }.unwrap();
+    let waiter = unsafe {
+        handoff::create_funded(
+            &execution.units,
+            &execution.room,
+            owner,
+            wait_for_sign,
+            span.clone(),
+        )
+    }
+    .unwrap();
+    let runner = unsafe {
+        handoff::create_funded(
+            &execution.units,
+            &execution.room,
+            owner,
+            shared_work,
+            span.clone(),
+        )
+    }
+    .unwrap();
     let deadline = clock.sample().unwrap().count() + hertz / 10;
     WAIT_AT.store(deadline, Ordering::Relaxed);
-    let wait_admission = execution.submit(waiter).unwrap();
-    let parked = execution.enter_funded(owner, sign).unwrap().unwrap();
+    let wait_admission = handoff::submit(&execution.units, &execution.room, waiter).unwrap();
+    let parked = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        owner,
+        sign,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(parked.unit(), waiter);
     assert_eq!(parked.admission(), wait_admission);
-    assert_eq!(execution.pending_leave(), Ok(Some(parked)));
-    assert_eq!(execution.vacate(parked), Err(Error::Unsupported));
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(parked))
+    );
+    assert_eq!(
+        handoff::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            parked
+        ),
+        Err(Error::Unsupported)
+    );
     let wait_charge = settle(execution, owner, parked);
     check_charge(&wait_charge);
     assert_eq!(
@@ -486,11 +739,31 @@ fn shared_deadline(
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Armed);
     assert_eq!(comparison(), deadline);
     assert!(clock.sample().unwrap().count() < deadline);
-    assert!(execution.enter_funded(owner, sign).unwrap().is_none());
+    assert!(
+        handoff::enter_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+            owner,
+            sign
+        )
+        .unwrap()
+        .is_none()
+    );
 
-    let runner_admission = execution.submit(runner).unwrap();
+    let runner_admission = handoff::submit(&execution.units, &execution.room, runner).unwrap();
     let interrupts = INTERRUPTS.load(Ordering::Relaxed);
-    let stopped = execution.enter_funded(owner, sign).unwrap().unwrap();
+    let stopped = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        owner,
+        sign,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(stopped.unit(), runner);
     assert_eq!(stopped.admission(), runner_admission);
     assert_eq!(SHARED_COMPARISON.load(Ordering::Relaxed), deadline);
@@ -509,24 +782,48 @@ fn shared_deadline(
     // The real comparison was accepted and the original charged Unit
     // left its stack before the Sign waiter could become Ready.
     SHARED_FINISH.store(true, Ordering::Release);
-    let returned = execution.enter_funded(owner, sign).unwrap().unwrap();
+    let returned = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        owner,
+        sign,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(returned.unit(), runner);
     assert_eq!(returned.admission(), runner_admission);
     assert_ne!(returned, stopped);
     assert_eq!(SHARED_SPANS.load(Ordering::Relaxed), 1);
     assert_eq!(
-        execution.vacate_funded(owner, stopped),
+        handoff::vacate_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            owner,
+            stopped
+        ),
         Err(FundError::Execution(Error::Gone)),
     );
     let returned_charge = settle(execution, owner, returned);
     check_charge(&returned_charge);
-    execution.finish_end(runner).unwrap();
+    handoff::finish_end(&execution.units, &execution.room, runner).unwrap();
     assert_eq!(
-        execution.reap(runner),
+        handoff::reap(&execution.units, runner),
         Ok(End::Returned { value: RETURNED })
     );
 
-    let resumed = execution.enter_funded(owner, sign).unwrap().unwrap();
+    let resumed = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        owner,
+        sign,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(resumed.unit(), waiter);
     assert_eq!(resumed.admission(), wait_admission);
     assert_ne!(resumed, parked);
@@ -537,34 +834,61 @@ fn shared_deadline(
         resumed_charge.spent,
         returned_charge.spent + resumed_charge.evidence.maximum,
     );
-    execution.finish_end(waiter).unwrap();
+    handoff::finish_end(&execution.units, &execution.room, waiter).unwrap();
     assert_eq!(
-        execution.reap(waiter),
+        handoff::reap(&execution.units, waiter),
         Ok(End::Returned { value: RETURNED })
     );
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
 
     // The same owner must also accept a native Sign IRQ while no Charge
     // is active, not require a fictitious running Unit.
-    let idle_waiter = unsafe { execution.create_funded(owner, wait_for_sign, span) }.unwrap();
+    let idle_waiter = unsafe {
+        handoff::create_funded(
+            &execution.units,
+            &execution.room,
+            owner,
+            wait_for_sign,
+            span,
+        )
+    }
+    .unwrap();
     let idle_deadline = clock.sample().unwrap().count() + hertz / 10;
     WAIT_AT.store(idle_deadline, Ordering::Relaxed);
-    let idle_admission = execution.submit(idle_waiter).unwrap();
-    let idle_parked = execution.enter_funded(owner, sign).unwrap().unwrap();
+    let idle_admission = handoff::submit(&execution.units, &execution.room, idle_waiter).unwrap();
+    let idle_parked = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        owner,
+        sign,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(idle_parked.unit(), idle_waiter);
     check_charge(&settle(execution, owner, idle_parked));
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Armed);
     assert_eq!(comparison(), idle_deadline);
     receive_idle(idle_deadline + hertz);
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
-    let idle_resumed = execution.enter_funded(owner, sign).unwrap().unwrap();
+    let idle_resumed = handoff::enter_funded(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+        owner,
+        sign,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(idle_resumed.unit(), idle_waiter);
     assert_eq!(idle_resumed.admission(), idle_admission);
     assert_ne!(idle_resumed, idle_parked);
     check_charge(&settle(execution, owner, idle_resumed));
-    execution.finish_end(idle_waiter).unwrap();
+    handoff::finish_end(&execution.units, &execution.room, idle_waiter).unwrap();
     assert_eq!(
-        execution.reap(idle_waiter),
+        handoff::reap(&execution.units, idle_waiter),
         Ok(End::Returned { value: RETURNED })
     );
     assert_eq!(service(execution, owner, sign), DeadlineProgress::Idle);
@@ -640,15 +964,35 @@ fn shared_work(_: &mut Current) -> u64 {
     }
 }
 
-fn settle(execution: &Execution, owner: &Fund<'_>, occupancy: Occupancy) -> ChargeSettlement {
-    assert_eq!(execution.vacate(occupancy), Err(Error::Unsupported));
-    assert_eq!(execution.pending_leave(), Ok(Some(occupancy)));
+fn settle(execution: &Resident, owner: &Fund<'_>, occupancy: Occupancy) -> ChargeSettlement {
+    assert_eq!(
+        handoff::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            occupancy
+        ),
+        Err(Error::Unsupported)
+    );
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(occupancy))
+    );
     let clock = setup::counter().clock();
     let limit = clock.sample().unwrap().count() + clock.frequency().get() / 10;
     loop {
-        match execution.vacate_funded(owner, occupancy) {
+        match handoff::vacate_funded(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            owner,
+            occupancy,
+        ) {
             Err(FundError::Timer(StopFailure::Riscv(Failure::Busy))) => {
-                assert_eq!(execution.pending_leave(), Ok(Some(occupancy)));
+                assert_eq!(
+                    handoff::pending_leave(&execution.dispatchers),
+                    Ok(Some(occupancy))
+                );
                 assert!(
                     clock.sample().unwrap().count() < limit,
                     "native timer failed to drain"
@@ -676,7 +1020,12 @@ fn timer_interrupt(_: &(), mut capture: Interrupt<'_>) {
     // The original resident owner is published before installing this entry.
     let owner = unsafe { (&*(&raw const FUND)).assume_init_ref() };
     if owner
-        .on_timer(setup::execution(), capture)
+        .on_timer(
+            &setup::execution().room,
+            &setup::execution().dispatchers,
+            setup::execution().terminal,
+            capture,
+        )
         .expect("original funded timer")
     {
         INTERRUPTS.fetch_add(1, Ordering::Relaxed);

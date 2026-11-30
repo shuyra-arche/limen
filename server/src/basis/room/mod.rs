@@ -11,23 +11,20 @@ use core::{
 
 use super::{
     sign::TockId,
-    unit::{Scope as UnitScope, UnitId},
+    unit::{Queue, Scope as UnitScope, UnitId},
 };
-use crate::metal::processor::treaty::{LeaveReceipt, ProcessorId};
+use crate::metal::{
+    processor::treaty::{DispatchIdentity, LeaveReceipt, ProcessorId},
+    sync::treaty::TurnLock,
+};
 
 mod fund;
 use fund::Periods;
 pub(crate) use fund::Schedule;
 pub use fund::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Queue {
-    Ordinary,
-    Funded(usize),
-}
-
 #[derive(Clone, Copy)]
-pub(super) enum Processors {
+pub(crate) enum Processors {
     Any,
     Qualified(ProcessorId, Option<ProcessorId>),
 }
@@ -157,7 +154,7 @@ impl<const CAPACITY: usize> Admissions<CAPACITY> {
         }
     }
 
-    pub(super) fn accepts(&self) -> bool {
+    pub(crate) fn accepts(&self) -> bool {
         CAPACITY != 0
             && self.units.iter().all(Option::is_none)
             && self.ready_revision.load(Relaxed) == 0
@@ -182,7 +179,7 @@ impl<const CAPACITY: usize> Participants<CAPACITY> {
         }
     }
 
-    pub(super) fn accepts(&self) -> bool {
+    pub(crate) fn accepts(&self) -> bool {
         CAPACITY != 0 && self.entries.iter().all(Option::is_none)
     }
 }
@@ -209,8 +206,39 @@ impl IdleObservation {
     }
 }
 
-pub(crate) struct Room {
+/// Independently supplied admissions and participants for one dispatcher scope.
+pub struct Room {
+    pub(crate) state: TurnLock<RoomState>,
+    pub(crate) dispatchers: DispatchIdentity,
+    pub(crate) attach_turns: usize,
     unit_scope: UnitScope,
+}
+
+impl Room {
+    pub(crate) fn new<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
+        unit_scope: UnitScope,
+        dispatchers: DispatchIdentity,
+        attach_turns: usize,
+        admissions: &'static mut Admissions<ADMISSIONS>,
+        participants: &'static mut Participants<PARTICIPANTS>,
+    ) -> Self {
+        Self {
+            state: TurnLock::new(RoomState::new(admissions, participants)),
+            dispatchers,
+            attach_turns,
+            unit_scope,
+        }
+    }
+
+    pub(crate) fn check_scope(&self, scope: UnitScope) -> Result<(), Error> {
+        if self.unit_scope != scope {
+            return Err(Error::Gone);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct RoomState {
     units: &'static mut [Option<UnitEntry>],
     participants: &'static mut [Option<Participant>],
     // Both discovery indices point to the UnitEntry that owns the placement.
@@ -220,15 +248,13 @@ pub(crate) struct Room {
     next_admission: Option<AdmissionId>,
 }
 
-impl Room {
-    pub(super) fn new<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
-        unit_scope: UnitScope,
+impl RoomState {
+    fn new<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
         admissions: &'static mut Admissions<ADMISSIONS>,
         participants: &'static mut Participants<PARTICIPANTS>,
     ) -> Self {
         assert!(admissions.accepts() && participants.accepts());
         Self {
-            unit_scope,
             units: &mut admissions.units,
             participants: &mut participants.entries,
             ready: &mut admissions.ready,
@@ -239,7 +265,7 @@ impl Room {
     }
 
     /// Called after the trusted entry has established the Executor.
-    pub(super) fn attach(&mut self, processor: ProcessorId) -> Result<(), Error> {
+    pub(crate) fn attach(&mut self, processor: ProcessorId) -> Result<(), Error> {
         if self.participation(processor).is_some() {
             return Err(Error::Busy);
         }
@@ -252,15 +278,12 @@ impl Room {
         Ok(())
     }
 
-    pub(super) fn submit(
+    pub(crate) fn submit(
         &mut self,
         unit: UnitId,
         processors: Processors,
         queue: Queue,
     ) -> Result<AdmissionId, Error> {
-        if unit.scope() != self.unit_scope {
-            return Err(Error::Gone);
-        }
         if self.admitted(unit) {
             return Err(Error::Busy);
         }
@@ -344,7 +367,7 @@ impl Room {
             .map(|(_, slot)| self.units[slot].as_ref().expect("ready Unit").unit))
     }
 
-    pub(super) fn observe_idle(
+    pub(crate) fn observe_idle(
         &self,
         processor: ProcessorId,
     ) -> Result<Option<IdleObservation>, Error> {
@@ -366,7 +389,7 @@ impl Room {
         self.occupy_for(processor, unit, Queue::Ordinary, false)
     }
 
-    pub(in crate::basis) fn occupy_recoverable(
+    pub(crate) fn occupy_recoverable(
         &mut self,
         processor: ProcessorId,
         unit: UnitId,
@@ -461,7 +484,7 @@ impl Room {
     }
 
     /// An ordinary departure may never consume an outstanding funded Charge.
-    pub(in crate::basis) fn check_unfunded(&self, occupancy: Occupancy) -> Result<(), Error> {
+    pub(crate) fn check_unfunded(&self, occupancy: Occupancy) -> Result<(), Error> {
         self.check_occupied(occupancy)?;
         let participant = self.participants[occupancy.participation.0]
             .as_ref()
@@ -507,7 +530,7 @@ impl Room {
         Ok(())
     }
 
-    pub(super) fn settle_timeout(
+    pub(crate) fn settle_timeout(
         &mut self,
         occupancy: Occupancy,
         tock: TockId,

@@ -95,7 +95,7 @@ pub struct Nest {
     state: TurnLock<State>,
 }
 
-pub(in crate::basis) struct State {
+pub(crate) struct State {
     generation: Option<Generation>,
     record: Option<Record>,
     spans: SpanIndex,
@@ -118,11 +118,7 @@ impl State {
             .ok_or(Error::Gone)
     }
 
-    pub(in crate::basis) fn retain(
-        &mut self,
-        binding: Binding,
-        processor: usize,
-    ) -> Result<NestRef, Error> {
+    pub(crate) fn retain(&mut self, binding: Binding, processor: usize) -> Result<NestRef, Error> {
         let record = self.record(binding.id)?;
         if record.phase != Phase::Open {
             return Err(Error::Shut);
@@ -137,7 +133,7 @@ impl State {
         Ok(NestRef(binding))
     }
 
-    pub(in crate::basis) fn release(&mut self, id: NestId) -> Result<(), Error> {
+    pub(crate) fn release(&mut self, id: NestId) -> Result<(), Error> {
         let record = self.record(id)?;
         record.recoverable_refs = record.recoverable_refs.checked_sub(1).ok_or(Error::State)?;
         Ok(())
@@ -146,14 +142,14 @@ impl State {
 
 /// A non-cloneable execution-lifetime relation. Only Unit publication can
 /// commit it; the original Ended commit explicitly consumes its count.
-pub(in crate::basis) struct NestRef(Binding);
+pub(crate) struct NestRef(Binding);
 
 impl NestRef {
-    pub(in crate::basis) fn id(&self) -> NestId {
+    pub(crate) fn id(&self) -> NestId {
         self.0.id()
     }
 
-    pub(in crate::basis) fn binding(&self) -> Binding {
+    pub(crate) fn binding(&self) -> Binding {
         self.0
     }
 }
@@ -161,21 +157,21 @@ impl NestRef {
 /// Exact installed Kernel Nest identity. This identity
 /// alone does not extend the Nest lifetime or permit another Unit.
 #[derive(Clone, Copy)]
-pub(in crate::basis) struct Binding {
+pub(crate) struct Binding {
     nest: &'static Nest,
     id: NestId,
 }
 
 impl Binding {
-    pub(in crate::basis) fn id(self) -> NestId {
+    pub(crate) fn id(self) -> NestId {
         self.id
     }
 
-    pub(in crate::basis) fn state(self) -> &'static TurnLock<State> {
+    pub(crate) fn state(self) -> &'static TurnLock<State> {
         &self.nest.state
     }
 
-    pub(in crate::basis) fn check_current(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    pub(crate) fn check_current(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let record = held
             .access(self.state())
             .expect("original Nest protection")
@@ -279,7 +275,7 @@ impl LocalNest<'_, '_> {
         self.binding.id
     }
 
-    pub(in crate::basis) fn binding(&self) -> Binding {
+    pub(crate) fn binding(&self) -> Binding {
         self.binding
     }
 

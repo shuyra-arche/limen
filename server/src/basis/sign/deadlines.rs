@@ -46,7 +46,7 @@ enum Slot<Target> {
 
 /// The heap and Due list share the same preallocated slots.
 /// The owner provides the exact target and count of its original clock.
-pub(in crate::basis) struct Deadlines<Target, const CAPACITY: usize> {
+pub(crate) struct Deadlines<Target, const CAPACITY: usize> {
     slots: [Slot<Target>; CAPACITY],
     unused: usize,
     free: Option<usize>,
@@ -74,11 +74,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         }
     }
 
-    pub(in crate::basis) fn arm(
-        &mut self,
-        target: Target,
-        deadline: u64,
-    ) -> Result<TockId, Failure> {
+    pub(crate) fn arm(&mut self, target: Target, deadline: u64) -> Result<TockId, Failure> {
         let slot = match self.free {
             Some(slot) => slot,
             None if self.unused < CAPACITY => {
@@ -107,13 +103,13 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         Ok(TockId { slot, generation })
     }
 
-    pub(in crate::basis) fn earliest(&self) -> Option<u64> {
+    pub(crate) fn earliest(&self) -> Option<u64> {
         (self.scheduled != 0).then(|| self.tock(self.heap[0]).deadline)
     }
 
     /// Transfer at most the supplied number of reached deadlines into the
     /// original Due list. A comparison IRQ alone never calls this transition.
-    pub(in crate::basis) fn discover_due(&mut self, lower: u64, budget: usize) -> usize {
+    pub(crate) fn discover_due(&mut self, lower: u64, budget: usize) -> usize {
         let mut discovered = 0;
         while discovered < budget && self.earliest().is_some_and(|deadline| deadline <= lower) {
             let slot = self.remove_scheduled(0);
@@ -123,7 +119,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         discovered
     }
 
-    pub(in crate::basis) fn due(&self) -> Option<(TockId, Target, u64)> {
+    pub(crate) fn due(&self) -> Option<(TockId, Target, u64)> {
         let slot = self.first_due?;
         let Slot::Armed { generation, tock } = &self.slots[slot] else {
             unreachable!("original Due deadline slot");
@@ -146,11 +142,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     }
 
     /// Move a still-unsettled candidate behind the other Due candidates.
-    pub(in crate::basis) fn rotate_due(
-        &mut self,
-        id: TockId,
-        target: Target,
-    ) -> Result<(), Failure> {
+    pub(crate) fn rotate_due(&mut self, id: TockId, target: Target) -> Result<(), Failure> {
         self.check_due(id, target)?;
         if self.last_due != Some(id.slot) {
             self.unlink_due(id.slot);
@@ -161,11 +153,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
 
     /// Consume the original index registration after the Room timeout commits
     /// under the same protected transition.
-    pub(in crate::basis) fn retire_due(
-        &mut self,
-        id: TockId,
-        target: Target,
-    ) -> Result<(), Failure> {
+    pub(crate) fn retire_due(&mut self, id: TockId, target: Target) -> Result<(), Failure> {
         self.check_due(id, target)?;
         self.unlink_due(id.slot);
         self.recycle(id);
@@ -173,7 +161,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     }
 
     /// Withdraw a scheduled Arm when its joint Room publication cannot commit.
-    pub(in crate::basis) fn unarm(&mut self, id: TockId, target: Target) -> Result<(), Failure> {
+    pub(crate) fn unarm(&mut self, id: TockId, target: Target) -> Result<(), Failure> {
         let Position::Scheduled(position) = self.original(id, target)? else {
             return Err(Failure::AlreadyDue);
         };

@@ -1,3 +1,8 @@
+use guest::execution::Resident;
+use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::execution::{
+    self as handoff, Current, Error, KernelBinding, RuntimeEntry,
+};
 use limen_server::metal::{
     processor::treaty::{LocalStorage, Stack},
     sync::treaty::Supply,
@@ -22,7 +27,6 @@ use core::{
 };
 use limen_server::{
     basis::{
-        execution::{Current, Error, Execution, KernelBinding, KernelProfile, RuntimeEntry},
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
@@ -55,7 +59,7 @@ static FOURTH_STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static FOURTH_LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
 static FOURTH: Minor = Minor::new(&FOURTH_STACK, &FOURTH_LOCAL);
 static EXTRA: AtomicU8 = AtomicU8::new(0);
-static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut MAJOR_RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 static MINOR_RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(schedule_minor, ());
 static mut THIRD_RUNTIME: MaybeUninit<RuntimeEntry<usize>> = MaybeUninit::uninit();
@@ -156,42 +160,78 @@ fn pinned(current: &mut Current) -> u64 {
     17
 }
 
-fn dispatch(execution: &'static Execution, unit: UnitId, processor: usize) -> Occupancy {
-    let occupancy = execution.enter().expect("dispatch").expect("ready unit");
+fn dispatch(execution: &'static Resident, unit: UnitId, processor: usize) -> Occupancy {
+    let occupancy = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .expect("dispatch")
+    .expect("ready unit");
     assert_eq!(occupancy.unit(), unit);
     assert_eq!(occupancy.processor(), processor);
-    assert_eq!(execution.pending_leave(), Ok(Some(occupancy)));
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(occupancy))
+    );
     occupancy
 }
 
-fn finish(execution: &Execution, receipt: Occupancy, value: u64) {
+fn finish(execution: &Resident, receipt: Occupancy, value: u64) {
     let unit = receipt.unit();
-    assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Ending));
-    assert_eq!(execution.finish_end(unit), Err(Error::Busy));
-    assert_eq!(execution.reap(unit), Err(Error::UnitNotEnded));
-    execution.vacate(receipt).expect("matching leave");
-    execution.finish_end(unit).expect("released admission");
     assert_eq!(
-        execution.lifecycle(unit),
+        handoff::lifecycle(&execution.units, unit),
+        Ok(Lifecycle::Ending)
+    );
+    assert_eq!(
+        handoff::finish_end(&execution.units, &execution.room, unit),
+        Err(Error::Busy)
+    );
+    assert_eq!(
+        handoff::reap(&execution.units, unit),
+        Err(Error::UnitNotEnded)
+    );
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        receipt,
+    )
+    .expect("matching leave");
+    handoff::finish_end(&execution.units, &execution.room, unit).expect("released admission");
+    assert_eq!(
+        handoff::lifecycle(&execution.units, unit),
         Ok(Lifecycle::Ended(End::Returned { value }))
     );
-    assert_eq!(execution.reap(unit), Ok(End::Returned { value }));
+    assert_eq!(
+        handoff::reap(&execution.units, unit),
+        Ok(End::Returned { value })
+    );
 }
 
-fn launched(argument: usize) -> &'static Execution {
-    // Boot's launch release covers the resident Execution initialization.
-    unsafe { &*core::ptr::with_exposed_provenance::<Execution>(argument) }
+fn launched(argument: usize) -> &'static Resident {
+    // Boot's launch release covers the resident runtime initialization.
+    unsafe { &*core::ptr::with_exposed_provenance::<Resident>(argument) }
 }
 
-fn execution() -> &'static Execution {
+fn execution() -> &'static Resident {
     // The launch records are published after this original initialization.
     unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
 }
 
 fn run_minor(_: usize, argument: usize) -> ! {
     let execution = launched(argument);
-    assert_eq!(execution.enter(), Err(Error::Unsupported));
-    unsafe { execution.run(&MINOR_RUNTIME) }.expect("resident dispatcher")
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Err(Error::Unsupported)
+    );
+    unsafe { handoff::run(&execution.dispatchers, &MINOR_RUNTIME) }.expect("resident dispatcher")
 }
 
 fn schedule_minor(_: &'static ()) -> ! {
@@ -199,32 +239,77 @@ fn schedule_minor(_: &'static ()) -> ! {
     let mark = black_box(0u8);
     let address = core::ptr::from_ref(black_box(&mark)).addr();
     assert!(!MINOR.stack_range().contains(&address));
-    assert_eq!(execution.enter(), Err(Error::Unsupported));
-    execution.attach().expect("attach actual minor processor");
-    assert_eq!(execution.attach(), Err(Error::Busy));
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Err(Error::Unsupported)
+    );
+    handoff::attach(&execution.room, &execution.dispatchers)
+        .expect("attach actual minor processor");
+    assert_eq!(
+        handoff::attach(&execution.room, &execution.dispatchers),
+        Err(Error::Busy)
+    );
 
     turn::minor::<MINOR_NODES, { MINOR_NODES + 1 }, { MINOR_NODES - 1 }>();
     snapshot::observe();
     assert_eq!(
-        execution.enter(),
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
         Ok(None),
         "minor must reject the Ready Unit pinned to major"
     );
     publish(Phase::AffinityChecked);
     wait(Phase::FirstRunning);
     let Scenario { first, minor, .. } = scenario();
-    assert_eq!(execution.enter(), Ok(None));
-    assert_eq!(execution.lifecycle(first), Ok(Lifecycle::Live));
-    assert_eq!(execution.finish_end(first), Err(Error::Busy));
-    assert_eq!(execution.submit(first), Err(Error::Busy));
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Ok(None)
+    );
+    assert_eq!(
+        handoff::lifecycle(&execution.units, first),
+        Ok(Lifecycle::Live)
+    );
+    assert_eq!(
+        handoff::finish_end(&execution.units, &execution.room, first),
+        Err(Error::Busy)
+    );
+    assert_eq!(
+        handoff::submit(&execution.units, &execution.room, first),
+        Err(Error::Busy)
+    );
 
-    let other = unsafe { execution.create(second) }.expect("create on minor");
-    execution.submit(other).expect("admit on minor");
+    let other = unsafe { handoff::create(&execution.units, second) }.expect("create on minor");
+    handoff::submit(&execution.units, &execution.room, other).expect("admit on minor");
     finish(execution, dispatch(execution, other, minor), 41);
     // The original Unit left its stack. Its exact receipt remains unconsumed.
-    assert_eq!(execution.enter(), Ok(None));
-    assert_eq!(execution.pending_leave(), Ok(None));
-    assert_eq!(execution.finish_end(first), Err(Error::Busy));
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Ok(None)
+    );
+    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+    assert_eq!(
+        handoff::finish_end(&execution.units, &execution.room, first),
+        Err(Error::Busy)
+    );
     publish(Phase::WithheldChecked);
 
     wait(Phase::OldVacated);
@@ -233,12 +318,26 @@ fn schedule_minor(_: &'static ()) -> ! {
     let previous = unsafe { (&*(&raw const PREVIOUS)).assume_init_read() };
     assert_ne!(migrated, previous);
     assert_eq!(migrated.admission(), previous.admission());
-    assert_eq!(execution.vacate(previous), Err(Error::Gone));
-    assert_eq!(execution.pending_leave(), Ok(Some(migrated)));
+    assert_eq!(
+        handoff::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            previous
+        ),
+        Err(Error::Gone)
+    );
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(migrated))
+    );
     publish(Phase::MigratedStopped);
 
     wait(Phase::ReplayChecked);
-    assert_eq!(execution.pending_leave(), Ok(Some(migrated)));
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(migrated))
+    );
     finish(execution, migrated, 0x1234_5678);
     publish(Phase::MigratedEnded);
     loop {
@@ -248,11 +347,19 @@ fn schedule_minor(_: &'static ()) -> ! {
 
 fn run_third(processor: usize, argument: usize) -> ! {
     let execution = launched(argument);
-    assert_eq!(execution.enter(), Err(Error::Unsupported));
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Err(Error::Unsupported)
+    );
     let entry = unsafe {
         (&mut *(&raw mut THIRD_RUNTIME)).write(RuntimeEntry::new(schedule_third, processor))
     };
-    unsafe { execution.run(entry) }.expect("resident dispatcher")
+    unsafe { handoff::run(&execution.dispatchers, entry) }.expect("resident dispatcher")
 }
 
 fn schedule_third(&processor: &'static usize) -> ! {
@@ -260,16 +367,26 @@ fn schedule_third(&processor: &'static usize) -> ! {
     let mark = black_box(0u8);
     let address = core::ptr::from_ref(black_box(&mark)).addr();
     assert!(!THIRD.stack_range().contains(&address));
-    assert_eq!(execution.enter(), Err(Error::Unsupported));
-    execution
-        .attach()
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Err(Error::Unsupported)
+    );
+    handoff::attach(&execution.room, &execution.dispatchers)
         .expect("third supplied participation slot");
     observe(processor);
-    assert_eq!(execution.attach(), Err(Error::Busy));
+    assert_eq!(
+        handoff::attach(&execution.room, &execution.dispatchers),
+        Err(Error::Busy)
+    );
 
-    let unit = unsafe { execution.create(|current| current.processor() as u64) }
+    let unit = unsafe { handoff::create(&execution.units, |current| current.processor() as u64) }
         .expect("create on third processor");
-    execution.submit(unit).expect("admit on third processor");
+    handoff::submit(&execution.units, &execution.room, unit).expect("admit on third processor");
     finish(
         execution,
         dispatch(execution, unit, processor),
@@ -288,12 +405,26 @@ fn unreachable_runtime(_: &'static ()) -> ! {
 fn run_fourth(_: usize, argument: usize) -> ! {
     let execution = launched(argument);
     assert_eq!(
-        unsafe { execution.run(&FOURTH_RUNTIME) },
+        unsafe { handoff::run(&execution.dispatchers, &FOURTH_RUNTIME) },
         Err(Error::Capacity)
     );
-    assert_eq!(execution.attach(), Err(Error::Unsupported));
-    assert_eq!(execution.enter(), Err(Error::Unsupported));
-    assert_eq!(execution.pending_leave(), Err(Error::Unsupported));
+    assert_eq!(
+        handoff::attach(&execution.room, &execution.dispatchers),
+        Err(Error::Unsupported)
+    );
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Err(Error::Unsupported)
+    );
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Err(Error::Unsupported)
+    );
     EXTRA.store(2, Release);
     loop {
         spin_loop();
@@ -323,7 +454,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         .unwrap()
         .expect("SBI HSM");
     let major_stack = boot.stack_range();
-    let runtime = Execution::new(
+    let runtime = Resident::new(
         boot.take_major().expect("original native major relation"),
         boot.terminal(),
         KernelProfile::Direct,
@@ -336,8 +467,11 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     .map_err(|failure| failure.reason)
     .expect("Bare scalar execution");
     // The platform owns the resident objects and initializes them once.
-    let execution: &'static Execution = unsafe { (&mut *(&raw mut EXECUTION)).write(runtime) };
-    assert_eq!(execution.attach(), Err(Error::Unsupported));
+    let execution: &'static Resident = unsafe { (&mut *(&raw mut EXECUTION)).write(runtime) };
+    assert_eq!(
+        handoff::attach(&execution.room, &execution.dispatchers),
+        Err(Error::Unsupported)
+    );
     let initial = Initial {
         major_stack,
         major,
@@ -350,7 +484,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let entry = unsafe {
         (&mut *(&raw mut MAJOR_RUNTIME)).write(RuntimeEntry::new(schedule_major, initial))
     };
-    unsafe { execution.run(entry) }.expect("resident dispatcher")
+    unsafe { handoff::run(&execution.dispatchers, entry) }.expect("resident dispatcher")
 }
 
 struct Initial {
@@ -368,9 +502,20 @@ fn schedule_major(initial: &'static Initial) -> ! {
     let mark = black_box(0u8);
     let address = core::ptr::from_ref(black_box(&mark)).addr();
     assert!(!initial.major_stack.contains(&address));
-    assert_eq!(execution.enter(), Err(Error::Unsupported));
-    execution.attach().expect("attach actual boot processor");
-    assert_eq!(execution.attach(), Err(Error::Busy));
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Err(Error::Unsupported)
+    );
+    handoff::attach(&execution.room, &execution.dispatchers).expect("attach actual boot processor");
+    assert_eq!(
+        handoff::attach(&execution.room, &execution.dispatchers),
+        Err(Error::Busy)
+    );
     let Initial {
         major,
         minor_processor,
@@ -384,9 +529,10 @@ fn schedule_major(initial: &'static Initial) -> ! {
     let argument = core::ptr::from_ref(execution).expose_provenance();
     // The continuation holds scalar locals, the Unit stack and shared fixture
     // state across Yield. It holds no processor-local resource.
-    let a = unsafe { execution.create_migratable(first) }.expect("migratable Unit");
-    let pinned = unsafe { execution.create(pinned) }.expect("create on major");
-    execution.submit(pinned).expect("admit pinned Unit");
+    let a =
+        unsafe { handoff::create_migratable(&execution.units, first) }.expect("migratable Unit");
+    let pinned = unsafe { handoff::create(&execution.units, pinned) }.expect("create on major");
+    handoff::submit(&execution.units, &execution.room, pinned).expect("admit pinned Unit");
     assert!(matches!(
         unsafe { MINOR.start(8, run_minor, argument, &mut Startup::Sbi(service)) },
         Err(StartError::Rejected(_))
@@ -410,25 +556,51 @@ fn schedule_major(initial: &'static Initial) -> ! {
     snapshot::publish();
     wait(Phase::AffinityChecked);
     finish(execution, dispatch(execution, pinned, major), 17);
-    execution.submit(a).expect("admit migratable Unit");
+    handoff::submit(&execution.units, &execution.room, a).expect("admit migratable Unit");
 
     let previous = dispatch(execution, a, major);
     unsafe { (&mut *(&raw mut PREVIOUS)).write(previous) };
     publish(Phase::FirstStopped);
     wait(Phase::WithheldChecked);
-    assert_eq!(execution.pending_leave(), Ok(Some(previous)));
-    execution
-        .vacate(previous)
-        .expect("major settles original Yield");
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(previous))
+    );
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        previous,
+    )
+    .expect("major settles original Yield");
     publish(Phase::OldVacated);
 
     wait(Phase::MigratedStopped);
-    assert_eq!(execution.vacate(previous), Err(Error::Gone));
-    assert_eq!(execution.finish_end(a), Err(Error::Busy));
-    assert_eq!(execution.enter(), Ok(None));
+    assert_eq!(
+        handoff::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            previous
+        ),
+        Err(Error::Gone)
+    );
+    assert_eq!(
+        handoff::finish_end(&execution.units, &execution.room, a),
+        Err(Error::Busy)
+    );
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Ok(None)
+    );
     publish(Phase::ReplayChecked);
     wait(Phase::MigratedEnded);
-    assert_eq!(execution.lifecycle(a), Err(Error::Gone));
+    assert_eq!(handoff::lifecycle(&execution.units, a), Err(Error::Gone));
     assert_eq!(registers::migrations(), 1);
 
     // Three participants have independent machine records while the Unit

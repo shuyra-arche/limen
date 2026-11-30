@@ -7,7 +7,7 @@ pub mod table;
 #[cfg(limen_cooperative)]
 pub(crate) use internal::check_span_alignment;
 #[cfg(limen_cooperative)]
-pub(super) use internal::{Binding, NestRef};
+pub(crate) use internal::{Binding, NestRef};
 #[cfg(limen_cooperative)]
 pub use internal::{
     Error, LocalNest, MappingId, MappingObservation, MappingPhase, MappingProgress, MappingRetired,

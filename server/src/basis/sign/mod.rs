@@ -5,7 +5,7 @@ mod deadlines;
 #[cfg(limen_cooperative)]
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};
 #[cfg(limen_cooperative)]
-pub(super) use deadlines::{Deadlines, TockId};
+pub(crate) use deadlines::{Deadlines, TockId};
 
 /// The preallocated Tocks and expiry order for one exact local clock.
 ///
@@ -14,8 +14,8 @@ pub(super) use deadlines::{Deadlines, TockId};
 /// target until its timeout has been committed.
 #[cfg(limen_cooperative)]
 pub struct Sign<'clock, const CAPACITY: usize, Target> {
-    pub(super) clock: &'clock Clock,
-    pub(super) deadlines: TurnLock<Deadlines<Target, CAPACITY>>,
+    pub(crate) clock: &'clock Clock,
+    pub(crate) deadlines: TurnLock<Deadlines<Target, CAPACITY>>,
 }
 
 #[cfg(limen_cooperative)]

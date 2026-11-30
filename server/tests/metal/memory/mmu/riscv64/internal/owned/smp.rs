@@ -9,15 +9,17 @@ use core::{
         Ordering::{Acquire, Relaxed, Release},
     },
 };
+use guest::execution::Resident;
+use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::execution::{
+    self as handoff, CageSource, Current, Error, KernelBinding, RuntimeEntry,
+};
 
 use limen_server::{
     basis::{
         cage::{
             self, CageOwner, CageRef, CageStorage, CloseProgress, LocalHandle, LocalReceive,
             Segment,
-        },
-        execution::{
-            CageSource, Current, Error, Execution, KernelBinding, KernelProfile, RuntimeEntry,
         },
         nest::{NestIssuer, NestReserve},
         pend::DirectSlot,
@@ -53,7 +55,7 @@ static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
 static DEADLINE_TICKS: AtomicU64 = AtomicU64::new(0);
-static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
@@ -118,7 +120,7 @@ fn await_flag(flag: &AtomicBool, label: &str) {
     }
 }
 
-fn execution() -> &'static Execution {
+fn execution() -> &'static Resident {
     unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
 }
 
@@ -137,7 +139,7 @@ pub(super) fn start(boot: &mut Boot<'_>) {
     let frequency = RiscvTimebase::describe(&tree).unwrap().unwrap().hertz();
     DEADLINE_TICKS.store(u64::from(frequency) * 10, Relaxed);
 
-    let instance = Execution::new(
+    let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
         KernelProfile::Direct,
@@ -161,7 +163,7 @@ pub(super) fn start(boot: &mut Boot<'_>) {
 
 fn minor(processor: usize, _: usize) -> ! {
     assert_eq!(processor, PEER.load(Relaxed));
-    unsafe { execution().run(&RUNTIME) }.expect("original peer dispatcher")
+    unsafe { handoff::run(&execution().dispatchers, &RUNTIME) }.expect("original peer dispatcher")
 }
 
 fn issue(work: Work) {
@@ -177,7 +179,7 @@ fn issue(work: Work) {
 
 fn dispatch(_: &'static ()) -> ! {
     let execution = execution();
-    execution.attach().unwrap();
+    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
     loop {
         if !REQUEST.swap(false, Acquire) {
             spin_loop();
@@ -203,17 +205,38 @@ fn dispatch(_: &'static ()) -> ! {
             Work::Unit(input) => {
                 UNIT.acquire(|slot| assert!(slot.replace(input).is_none()))
                     .unwrap();
-                let unit =
-                    unsafe { execution.create_in_cage(prepare_on_peer, input.source) }.unwrap();
-                execution.submit(unit).unwrap();
-                let occupancy = execution.enter().unwrap().unwrap();
+                let unit = unsafe {
+                    handoff::create_in_cage(&execution.units, prepare_on_peer, input.source)
+                }
+                .unwrap();
+                handoff::submit(&execution.units, &execution.room, unit).unwrap();
+                let occupancy = handoff::enter(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    execution.terminal,
+                )
+                .unwrap()
+                .unwrap();
                 assert_eq!(occupancy.unit(), unit);
-                assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Ending));
+                assert_eq!(
+                    handoff::lifecycle(&execution.units, unit),
+                    Ok(Lifecycle::Ending)
+                );
                 ENDING.store(true, Release);
                 await_flag(&FINALIZE, "verify Ending before binding settlement");
-                execution.vacate(occupancy).unwrap();
-                execution.finish_end(unit).unwrap();
-                assert_eq!(execution.reap(unit), Ok(End::Returned { value: 67 }));
+                handoff::vacate(
+                    &execution.units,
+                    &execution.room,
+                    &execution.dispatchers,
+                    occupancy,
+                )
+                .unwrap();
+                handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+                assert_eq!(
+                    handoff::reap(&execution.units, unit),
+                    Ok(End::Returned { value: 67 })
+                );
             }
         }
         DONE.store(true, Release);

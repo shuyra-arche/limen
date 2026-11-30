@@ -48,6 +48,20 @@ pub struct Dispatchers<Occupancy, const CAPACITY: usize> {
     records: [Dispatcher<Occupancy>; CAPACITY],
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct DispatchIdentity(usize);
+
+/// The original machine records, bound once from resident storage.
+pub struct DispatchSet<Occupancy: 'static> {
+    pub(crate) records: &'static [Dispatcher<Occupancy>],
+}
+
+impl<Occupancy: 'static> DispatchSet<Occupancy> {
+    pub(crate) fn identity(&self) -> DispatchIdentity {
+        DispatchIdentity(self.records.as_ptr().addr())
+    }
+}
+
 impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
     pub const fn new() -> Self {
         Self {
@@ -55,8 +69,10 @@ impl<Occupancy, const CAPACITY: usize> Dispatchers<Occupancy, CAPACITY> {
         }
     }
 
-    pub(crate) fn records(&'static mut self) -> &'static [Dispatcher<Occupancy>] {
-        &self.records
+    pub(crate) fn bind(&'static mut self) -> DispatchSet<Occupancy> {
+        DispatchSet {
+            records: &self.records,
+        }
     }
 }
 

@@ -2,7 +2,9 @@
 
 use core::{num::NonZeroUsize, time::Duration};
 
-use super::{Error, LeaveDestination, LeaveRequest, Occupancy, Placement, Queue, Room, UnitId};
+use super::{
+    Error, LeaveDestination, LeaveRequest, Occupancy, Placement, Queue, RoomState, UnitId,
+};
 use crate::metal::{
     chrono::treaty::{Clock, Deadline, LocalTiming, MeterReceipt},
     processor::treaty::{LeaveReceipt, ProcessorId},
@@ -80,8 +82,8 @@ impl<'clock> Schedule<'clock> {
     }
 }
 
-impl Room {
-    pub(in crate::basis) fn attach_fund(
+impl RoomState {
+    pub(crate) fn attach_fund(
         &mut self,
         processor: ProcessorId,
         fund: usize,
@@ -101,7 +103,7 @@ impl Room {
         Ok(())
     }
 
-    pub(in crate::basis) fn funded_period(
+    pub(crate) fn funded_period(
         &self,
         processor: ProcessorId,
         fund: usize,
@@ -110,7 +112,7 @@ impl Room {
         self.periods(index).key()
     }
 
-    pub(in crate::basis) fn closed_period(
+    pub(crate) fn closed_period(
         &self,
         processor: ProcessorId,
         fund: usize,
@@ -120,7 +122,7 @@ impl Room {
         self.periods(index).closed(key)
     }
 
-    pub(in crate::basis) fn advance_period(
+    pub(crate) fn advance_period(
         &mut self,
         processor: ProcessorId,
         fund: usize,
@@ -130,7 +132,7 @@ impl Room {
         self.periods_mut(index).advance(expected)
     }
 
-    pub(in crate::basis) fn funded_candidate(
+    pub(crate) fn funded_candidate(
         &self,
         processor: ProcessorId,
         fund: usize,
@@ -145,7 +147,7 @@ impl Room {
         Ok(Some((unit, reservation.key())))
     }
 
-    pub(in crate::basis) fn occupy_funded(
+    pub(crate) fn occupy_funded(
         &mut self,
         processor: ProcessorId,
         fund: usize,
@@ -167,7 +169,7 @@ impl Room {
 
     /// A new destination is supplied for a stop or terminal return.
     /// None consumes only an already published Wait and a cooperative Leave.
-    pub(in crate::basis) fn settle_funded(
+    pub(crate) fn settle_funded(
         &mut self,
         fund: usize,
         leave: LeaveReceipt<Occupancy>,

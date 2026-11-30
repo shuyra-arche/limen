@@ -5,45 +5,47 @@ use crate::{
     metal::processor::treaty::{self, extension::Supply},
 };
 
-use super::{Current, Entry, Error, Execution, KernelBinding, Queue};
+use super::{
+    Current, Entry, Error, KernelBinding, Queue, Terminal, UnitPool, publish_unit_with_space,
+    with_unit_room,
+};
 
-impl Execution {
-    /// Construct an ordinary Unit with one exclusive native
-    /// component supply. The supply is returned on failure or settled End.
-    ///
-    /// # Safety
-    /// The entry satisfies `create`. The original native segment, material
-    /// and described hardware stay valid. A local profile requires the actual
-    /// installed Nest and a fixed-local supply. Recoverable or discardable
-    /// entry requires its exact native span and additional safety contract.
-    pub unsafe fn create_segment(
-        &self,
-        entry: Entry,
-        supply: &'static Supply,
-        nest: Option<&LocalNest<'_, '_>>,
-    ) -> Result<UnitId, Error> {
-        let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
-        if !treaty::cooperative_ready() || !treaty::can_switch() {
-            return Err(Error::Unsupported);
-        }
-        let lease = supply.claim(processor).map_err(|error| match error {
-            treaty::extension::ClaimError::Busy => Error::Busy,
-            treaty::extension::ClaimError::Processor => Error::Unsupported,
-        })?;
-        self.publish_unit_with_space(
-            KernelBinding {
-                entry,
-                affinity: supply.affinity(),
-                queue: Queue::Ordinary,
-                nest: None,
-                cage: None,
-                span: None,
-                extension: Some(lease),
-            },
-            None,
-            nest.map(LocalNest::binding),
-        )
+/// Construct an ordinary Unit with one exclusive native
+/// component supply. The supply is returned on failure or settled End.
+///
+/// # Safety
+/// The entry satisfies `create`. The original native segment, material
+/// and described hardware stay valid. A local profile requires the actual
+/// installed Nest and a fixed-local supply. Recoverable or discardable
+/// entry requires its exact native span and additional safety contract.
+pub unsafe fn create_segment(
+    units: &UnitPool,
+    entry: Entry,
+    supply: &'static Supply,
+    nest: Option<&LocalNest<'_, '_>>,
+) -> Result<UnitId, Error> {
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    if !treaty::cooperative_ready() || !treaty::can_switch() {
+        return Err(Error::Unsupported);
     }
+    let lease = supply.claim(processor).map_err(|error| match error {
+        treaty::extension::ClaimError::Busy => Error::Busy,
+        treaty::extension::ClaimError::Processor => Error::Unsupported,
+    })?;
+    publish_unit_with_space(
+        units,
+        KernelBinding {
+            entry,
+            affinity: supply.affinity(),
+            queue: Queue::Ordinary,
+            nest: None,
+            cage: None,
+            span: None,
+            extension: Some(lease),
+        },
+        None,
+        nest.map(LocalNest::binding),
+    )
 }
 
 impl Current {
@@ -54,7 +56,7 @@ impl Current {
     /// The native body satisfies NativeSegment, including the admitted
     /// interrupt window, original controls and no unwinding or independent
     /// abandonment. A dispatcher may authorize terminal IRQ return only
-    /// under `Execution::enter_discardable_segment`.
+    /// under `enter_discardable_segment`.
     pub unsafe fn run_segment(&mut self) -> Result<usize, Error> {
         if !treaty::cooperative_ready() || !treaty::can_switch() {
             return Err(Error::Unsupported);
@@ -62,9 +64,9 @@ impl Current {
         let occupancy = self.occupancy()?;
         let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
         if let Some(fund) = self.fund {
-            fund.check_segment(&self.execution.room, &self.running()?.local, occupancy)?;
+            fund.check_segment(self.room, &self.running()?.local, occupancy)?;
         }
-        let supply = self.execution.with_unit_room(|units, room| {
+        let supply = with_unit_room(self.units, self.room, |units, room| {
             let (binding, _) = units.live(self.unit)?;
             match self.fund {
                 None => room.check_unfunded(occupancy)?,
@@ -83,7 +85,7 @@ impl Current {
             }
             Ok(supply)
         })?;
-        let terminal = self.execution.terminal;
+        let terminal = Terminal::early();
         // The lease remains in the original Live/Ending Unit record. Only
         // this actual occupancy may enter its resident native material.
         unsafe {

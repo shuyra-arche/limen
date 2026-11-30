@@ -4,10 +4,14 @@ use core::{
     arch::{asm, naked_asm},
     mem::MaybeUninit,
 };
+use guest::execution::Resident;
+use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::execution::{
+    self as handoff, Current, Error, KernelBinding, RuntimeEntry,
+};
 
 use limen_server::{
     basis::{
-        execution::{Current, Error, Execution, KernelBinding, KernelProfile, RuntimeEntry},
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitRecord},
     },
@@ -23,7 +27,7 @@ static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY 
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
-static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 
 struct Material {
@@ -85,7 +89,7 @@ static mut FIRST: Material = Material::new();
 static mut SECOND: Material = Material::new();
 
 struct Initial {
-    execution: &'static Execution,
+    execution: &'static Resident,
     first: &'static Supply,
     second: &'static Supply,
     vector: bool,
@@ -95,7 +99,7 @@ struct Initial {
 pub fn check(mut boot: Boot<'_>, shape: Floating, vlenb: Option<usize>, complete: fn() -> !) -> ! {
     let first = unsafe { Material::prepare(&raw mut FIRST, &boot, shape, vlenb, 11) };
     let second = unsafe { Material::prepare(&raw mut SECOND, &boot, shape, vlenb, 29) };
-    let execution = Execution::new(
+    let execution = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
         KernelProfile::Direct,
@@ -116,7 +120,7 @@ pub fn check(mut boot: Boot<'_>, shape: Floating, vlenb: Option<usize>, complete
         complete,
     };
     let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
-    unsafe { execution.run(entry) }.expect("resident dispatcher");
+    unsafe { handoff::run(&execution.dispatchers, entry) }.expect("resident dispatcher");
 }
 
 fn ordinary_extensions_off() {
@@ -127,69 +131,128 @@ fn ordinary_extensions_off() {
 
 fn schedule(initial: &'static Initial) -> ! {
     let execution = initial.execution;
-    execution.attach().unwrap();
-    let first = unsafe { execution.create_segment(work, initial.first, None) }.unwrap();
+    handoff::attach(&execution.room, &execution.dispatchers).unwrap();
+    let first =
+        unsafe { handoff::create_segment(&execution.units, work, initial.first, None) }.unwrap();
     assert_eq!(
-        unsafe { execution.create_segment(work, initial.first, None) },
+        unsafe { handoff::create_segment(&execution.units, work, initial.first, None) },
         Err(Error::Busy)
     );
 
     // Failed Unit construction must release the original supply claim.
-    let filler = unsafe { execution.create(unused) }.unwrap();
+    let filler = unsafe { handoff::create(&execution.units, unused) }.unwrap();
     assert_eq!(
-        unsafe { execution.create_segment(work, initial.second, None) },
+        unsafe { handoff::create_segment(&execution.units, work, initial.second, None) },
         Err(Error::Capacity)
     );
-    execution.stop_dormant(filler).unwrap();
-    execution.finish_end(filler).unwrap();
-    assert_eq!(execution.reap(filler), Ok(End::Cancelled));
+    handoff::stop_dormant(&execution.units, &execution.room, filler).unwrap();
+    handoff::finish_end(&execution.units, &execution.room, filler).unwrap();
+    assert_eq!(handoff::reap(&execution.units, filler), Ok(End::Cancelled));
 
-    let second = unsafe { execution.create_segment(work, initial.second, None) }.unwrap();
-    execution.submit(first).unwrap();
-    execution.submit(second).unwrap();
+    let second =
+        unsafe { handoff::create_segment(&execution.units, work, initial.second, None) }.unwrap();
+    handoff::submit(&execution.units, &execution.room, first).unwrap();
+    handoff::submit(&execution.units, &execution.room, second).unwrap();
 
     let rounds = if initial.vector { 5 } else { 3 };
     for round in 0..rounds {
         for (unit, supply) in [(first, initial.first), (second, initial.second)] {
-            let occupancy = execution.enter().unwrap().expect("original ready Unit");
+            let occupancy = handoff::enter(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                execution.terminal,
+            )
+            .unwrap()
+            .expect("original ready Unit");
             assert_eq!(occupancy.unit(), unit);
             ordinary_extensions_off();
-            assert_eq!(execution.pending_leave(), Ok(Some(occupancy)));
             assert_eq!(
-                unsafe { execution.create_segment(work, supply, None) },
+                handoff::pending_leave(&execution.dispatchers),
+                Ok(Some(occupancy))
+            );
+            assert_eq!(
+                unsafe { handoff::create_segment(&execution.units, work, supply, None) },
                 Err(Error::Busy)
             );
             if round + 1 < rounds {
-                assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Live));
+                assert_eq!(
+                    handoff::lifecycle(&execution.units, unit),
+                    Ok(Lifecycle::Live)
+                );
             }
-            execution.vacate(occupancy).unwrap();
+            handoff::vacate(
+                &execution.units,
+                &execution.room,
+                &execution.dispatchers,
+                occupancy,
+            )
+            .unwrap();
         }
     }
 
     for (unit, value, supply) in [(first, 11, initial.first), (second, 29, initial.second)] {
         assert_eq!(
-            unsafe { execution.create_segment(work, supply, None) },
+            unsafe { handoff::create_segment(&execution.units, work, supply, None) },
             Err(Error::Busy)
         );
-        execution.finish_end(unit).unwrap();
-        assert_eq!(execution.reap(unit), Ok(End::Returned { value }));
+        handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+        assert_eq!(
+            handoff::reap(&execution.units, unit),
+            Ok(End::Returned { value })
+        );
     }
-    assert!(execution.enter().unwrap().is_none());
+    assert!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        )
+        .unwrap()
+        .is_none()
+    );
 
     // A new generation takes the exact old supply only after settled End.
     // The native body checks the initial values before its first write.
-    let reused = unsafe { execution.create_segment(work, initial.first, None) }.unwrap();
+    let reused =
+        unsafe { handoff::create_segment(&execution.units, work, initial.first, None) }.unwrap();
     assert_ne!(first, reused);
-    execution.submit(reused).unwrap();
+    handoff::submit(&execution.units, &execution.room, reused).unwrap();
     for _ in 0..rounds {
-        let occupancy = execution.enter().unwrap().unwrap();
+        let occupancy = handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(occupancy.unit(), reused);
         ordinary_extensions_off();
-        execution.vacate(occupancy).unwrap();
+        handoff::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            occupancy,
+        )
+        .unwrap();
     }
-    execution.finish_end(reused).unwrap();
-    assert_eq!(execution.reap(reused), Ok(End::Returned { value: 11 }));
-    assert!(execution.enter().unwrap().is_none());
+    handoff::finish_end(&execution.units, &execution.room, reused).unwrap();
+    assert_eq!(
+        handoff::reap(&execution.units, reused),
+        Ok(End::Returned { value: 11 })
+    );
+    assert!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        )
+        .unwrap()
+        .is_none()
+    );
     (initial.complete)()
 }
 

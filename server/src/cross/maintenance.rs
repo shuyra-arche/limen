@@ -4,14 +4,17 @@ use crate::{
     basis::{
         cage::{self, CageOwner, LocalHandle, LocalReceive},
         cell::{MaintenanceId, MaintenanceMode, MaintenanceRequest, MaintenanceRequestId},
-        execution::{self, CageSource},
         flat::{self, Flat, FlatIssuer, FlatPermit, HeldAt, PAIR_MAINTENANCE_TURNS},
         pend::{self, DeliveryMode, HoldingLocator},
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
-use super::{HoldingSource, holding::CAGE_HOLDING_TURNS};
+use super::{
+    HoldingSource,
+    execution::{self, CageSource},
+    holding::CAGE_HOLDING_TURNS,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {

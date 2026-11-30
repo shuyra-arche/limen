@@ -3,14 +3,18 @@
 use core::num::NonZeroU64;
 
 mod stack;
-use crate::metal::processor::treaty::Continuation;
+use crate::metal::{processor::treaty::Continuation, sync::treaty::TurnLock};
 pub use stack::Stacks;
 use stack::{StackLease, StackPool};
 
 use crate::metal::identity::treaty::Slot;
+use crate::{
+    basis::{cage::CageBinding, nest::NestRef},
+    metal::processor::treaty::{ProcessorId, extension::Lease},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct Scope(usize);
+pub(crate) struct Scope(usize);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct UnitId {
@@ -20,7 +24,7 @@ pub struct UnitId {
 }
 
 impl UnitId {
-    pub(super) fn scope(self) -> Scope {
+    pub(crate) fn scope(self) -> Scope {
         self.scope
     }
 
@@ -78,7 +82,50 @@ struct Bound<Binding> {
     stack: StackLease,
 }
 
-pub(super) struct Units<Binding: 'static> {
+/// The placement policy supplied for this Unit pool.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum KernelProfile {
+    Direct,
+    LocalNest,
+}
+
+/// The dispatch class appointed when publishing the original Unit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Queue {
+    Ordinary,
+    Funded(usize),
+}
+
+/// Trusted entry and actual execution binding retained by one Unit.
+pub struct KernelBinding<Entry> {
+    pub(crate) entry: Entry,
+    pub(crate) affinity: Option<ProcessorId>,
+    pub(crate) queue: Queue,
+    pub(crate) nest: Option<NestRef>,
+    pub(crate) cage: Option<CageBinding>,
+    pub(crate) span: Option<(usize, usize)>,
+    pub(crate) extension: Option<Lease>,
+}
+
+/// Independently supplied Unit records and the stacks they own.
+pub struct Pool<Binding: 'static> {
+    pub(crate) state: TurnLock<Units<Binding>>,
+    pub(crate) profile: KernelProfile,
+    pub(crate) scope: Scope,
+}
+
+impl<Binding: 'static> Pool<Binding> {
+    pub(crate) fn new(state: Units<Binding>, profile: KernelProfile) -> Self {
+        let scope = state.scope();
+        Self {
+            state: TurnLock::new(state),
+            profile,
+            scope,
+        }
+    }
+}
+
+pub(crate) struct Units<Binding: 'static> {
     scope: Scope,
     records: &'static mut [UnitRecord<Binding>],
     free: Option<Slot>,
@@ -87,7 +134,7 @@ pub(super) struct Units<Binding: 'static> {
 }
 
 impl<Binding: 'static> Units<Binding> {
-    pub(super) fn accepts(records: &[UnitRecord<Binding>]) -> bool {
+    pub(crate) fn accepts(records: &[UnitRecord<Binding>]) -> bool {
         !records.is_empty()
             && Slot::new(records.len() - 1).is_some()
             && records.iter().all(|record| {
@@ -95,7 +142,7 @@ impl<Binding: 'static> Units<Binding> {
             })
     }
 
-    pub(super) fn new(
+    pub(crate) fn new(
         stacks: &'static mut Stacks,
         records: &'static mut [UnitRecord<Binding>],
     ) -> Self {
@@ -115,7 +162,7 @@ impl<Binding: 'static> Units<Binding> {
         }
     }
 
-    pub(super) fn scope(&self) -> Scope {
+    pub(crate) fn scope(&self) -> Scope {
         self.scope
     }
 
@@ -141,7 +188,7 @@ impl<Binding: 'static> Units<Binding> {
     }
 
     /// Commit the observed free position in the same protected scope.
-    pub(super) fn publish(
+    pub(crate) fn publish(
         &mut self,
         id: UnitId,
         binding: Binding,
@@ -188,7 +235,7 @@ impl<Binding: 'static> Units<Binding> {
         })
     }
 
-    pub(super) fn binding(&mut self, id: UnitId) -> Result<Option<&Binding>, Error> {
+    pub(crate) fn binding(&mut self, id: UnitId) -> Result<Option<&Binding>, Error> {
         Ok(match self.record(id)? {
             State::Live(bound) | State::Ending { binding: bound, .. } => Some(&bound.binding),
             State::Ended(_) => None,
@@ -196,7 +243,7 @@ impl<Binding: 'static> Units<Binding> {
         })
     }
 
-    pub(super) fn live(&mut self, id: UnitId) -> Result<(&Binding, &'static Continuation), Error> {
+    pub(crate) fn live(&mut self, id: UnitId) -> Result<(&Binding, &'static Continuation), Error> {
         match self.record(id)? {
             State::Live(bound) => Ok((&bound.binding, bound.stack.context())),
             _ => Err(Error::NotLive),
@@ -223,7 +270,7 @@ impl<Binding: 'static> Units<Binding> {
     ///
     /// The caller holds the protection that proves Room has released the
     /// admission and Metal no longer holds any use of the continuation.
-    pub(super) unsafe fn finish_end(&mut self, id: UnitId) -> Result<Option<Binding>, Error> {
+    pub(crate) unsafe fn finish_end(&mut self, id: UnitId) -> Result<Option<Binding>, Error> {
         let state = self.record(id)?;
         let end = match state {
             State::Ending { end, .. } => *end,

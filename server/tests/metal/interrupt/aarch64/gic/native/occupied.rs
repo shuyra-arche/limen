@@ -6,9 +6,13 @@ use core::{
     mem::{MaybeUninit, size_of},
     sync::atomic::{AtomicUsize, Ordering::Release},
 };
+use guest::execution::Resident;
+use limen_server::basis::unit::KernelProfile;
+use limen_server::cross::execution::{
+    self as handoff, Current, Error, KernelBinding, RuntimeEntry,
+};
 use limen_server::{
     basis::{
-        execution::{Current, Error, Execution, KernelBinding, KernelProfile, RuntimeEntry},
         room::{AdmissionId, Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
     },
@@ -27,7 +31,7 @@ static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY 
 static mut ADMISSIONS: Admissions<1> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
-static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
 static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
 static PUBLISHED: LeafLock<Option<(UnitId, AdmissionId)>> = LeafLock::new(None);
 static FINISHED: AtomicUsize = AtomicUsize::new(0);
@@ -42,7 +46,7 @@ static FRAME: LocalFrame = LocalFrame(UnsafeCell::new(None));
 
 pub(super) fn admit(boot: &mut Boot<'_>) {
     let major = boot.take_major().expect("original major relation");
-    let execution = Execution::new(
+    let execution = Resident::new(
         major,
         boot.terminal(),
         KernelProfile::Direct,
@@ -57,15 +61,21 @@ pub(super) fn admit(boot: &mut Boot<'_>) {
     unsafe { (&raw mut EXECUTION).write(MaybeUninit::new(execution)) };
 }
 
-fn execution() -> &'static Execution {
+fn execution() -> &'static Resident {
     // The major publishes the initialized execution owner before PSCI starts
     // the minor. It remains resident for the duration of the native guest.
     unsafe { (&*(&raw const EXECUTION)).assume_init_ref() }
 }
 
 pub(super) fn in_interrupt() {
-    assert_eq!(execution().pending_leave(), Err(Error::Protection));
-    assert!(matches!(execution().observe_idle(), Err(Error::Protection)));
+    assert_eq!(
+        handoff::pending_leave(&execution().dispatchers),
+        Err(Error::Protection)
+    );
+    assert!(matches!(
+        handoff::observe_idle(&execution().room, &execution().dispatchers),
+        Err(Error::Protection)
+    ));
 }
 
 fn take_frame() -> Frame<'static> {
@@ -83,48 +93,118 @@ fn receive(current: &mut Current) -> u64 {
     let address = black_box(&mark) as *const u64 as usize;
     let stack = (&raw const STACKS).addr();
     assert!((stack..stack + size_of::<Stacks>()).contains(&address));
-    assert_eq!(execution().pending_leave(), Ok(None));
-    assert!(matches!(execution().observe_idle(), Err(Error::Busy)));
+    assert_eq!(handoff::pending_leave(&execution().dispatchers), Ok(None));
+    assert!(matches!(
+        handoff::observe_idle(&execution().room, &execution().dispatchers),
+        Err(Error::Busy)
+    ));
     let frame = super::scenario::interrupt_unit(take_frame(), current.processor());
-    assert_eq!(execution().pending_leave(), Ok(None));
-    assert_eq!(execution().enter(), Err(Error::Busy));
+    assert_eq!(handoff::pending_leave(&execution().dispatchers), Ok(None));
+    assert_eq!(
+        handoff::enter(
+            &execution().units,
+            &execution().room,
+            &execution().dispatchers,
+            execution().terminal
+        ),
+        Err(Error::Busy)
+    );
     retain(frame);
     current.yield_now().unwrap();
-    assert_eq!(execution().pending_leave(), Ok(None));
+    assert_eq!(handoff::pending_leave(&execution().dispatchers), Ok(None));
     assert_eq!(black_box(&mark) as *const u64 as usize, address);
     black_box(mark)
 }
 
 fn dispatch(_: &'static ()) -> ! {
     let execution = execution();
-    execution.attach().expect("actual minor Room participation");
-    let unit = unsafe { execution.create(receive) }.unwrap();
-    let admission = execution.submit(unit).unwrap();
+    handoff::attach(&execution.room, &execution.dispatchers)
+        .expect("actual minor Room participation");
+    let unit = unsafe { handoff::create(&execution.units, receive) }.unwrap();
+    let admission = handoff::submit(&execution.units, &execution.room, unit).unwrap();
     // Room's single admission is exhausted while a second Unit and stack
     // are still available. A failed Submit leaves that Unit dormant.
-    let dormant = unsafe { execution.create(|_| panic!("unadmitted Unit ran")) }.unwrap();
-    assert_eq!(execution.submit(dormant), Err(Error::Capacity));
-    execution.stop_dormant(dormant).unwrap();
-    execution.finish_end(dormant).unwrap();
-    assert_eq!(execution.reap(dormant), Ok(End::Cancelled));
-    let leaving = execution.enter().unwrap().expect("occupied Kernel Unit");
+    let dormant =
+        unsafe { handoff::create(&execution.units, |_| panic!("unadmitted Unit ran")) }.unwrap();
+    assert_eq!(
+        handoff::submit(&execution.units, &execution.room, dormant),
+        Err(Error::Capacity)
+    );
+    handoff::stop_dormant(&execution.units, &execution.room, dormant).unwrap();
+    handoff::finish_end(&execution.units, &execution.room, dormant).unwrap();
+    assert_eq!(handoff::reap(&execution.units, dormant), Ok(End::Cancelled));
+    let leaving = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .expect("occupied Kernel Unit");
     assert_eq!(leaving.unit(), unit);
     assert_eq!(leaving.admission(), admission);
-    assert_eq!(execution.pending_leave(), Ok(Some(leaving)));
-    assert_eq!(execution.lifecycle(unit), Ok(Lifecycle::Live));
-    execution.vacate(leaving).unwrap();
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(leaving))
+    );
+    assert_eq!(
+        handoff::lifecycle(&execution.units, unit),
+        Ok(Lifecycle::Live)
+    );
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        leaving,
+    )
+    .unwrap();
 
-    let ended = execution.enter().unwrap().expect("original Unit resumed");
+    let ended = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .expect("original Unit resumed");
     assert_eq!(ended.unit(), unit);
     assert_eq!(ended.admission(), admission);
     assert_ne!(ended, leaving);
-    assert_eq!(execution.vacate(leaving), Err(Error::Gone));
-    assert_eq!(execution.pending_leave(), Ok(Some(ended)));
-    execution.vacate(ended).unwrap();
-    execution.finish_end(unit).unwrap();
-    assert_eq!(execution.reap(unit), Ok(End::Returned { value: RETURN }));
-    assert_eq!(execution.pending_leave(), Ok(None));
-    assert_eq!(execution.enter(), Ok(None));
+    assert_eq!(
+        handoff::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            leaving
+        ),
+        Err(Error::Gone)
+    );
+    assert_eq!(
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(ended))
+    );
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        ended,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(
+        handoff::reap(&execution.units, unit),
+        Ok(End::Returned { value: RETURN })
+    );
+    assert_eq!(handoff::pending_leave(&execution.dispatchers), Ok(None));
+    assert_eq!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Ok(None)
+    );
 
     let frame = wake_dispatcher(execution, take_frame());
     FINISHED.store(1, Release);
@@ -133,45 +213,62 @@ fn dispatch(_: &'static ()) -> ! {
 
 pub(super) fn publish_ready() {
     let execution = execution();
-    let unit = unsafe { execution.create_migratable(|_| WOKEN_RETURN) }.expect("peer Kernel Unit");
-    let admission = execution.submit(unit).expect("peer Ready publication");
+    let unit = unsafe { handoff::create_migratable(&execution.units, |_| WOKEN_RETURN) }
+        .expect("peer Kernel Unit");
+    let admission =
+        handoff::submit(&execution.units, &execution.room, unit).expect("peer Ready publication");
     PUBLISHED
         .acquire(|slot| assert!(slot.replace((unit, admission)).is_none()))
         .unwrap();
 }
 
-fn wake_dispatcher(execution: &'static Execution, frame: Frame<'static>) -> Frame<'static> {
+fn wake_dispatcher(execution: &'static Resident, frame: Frame<'static>) -> Frame<'static> {
     let processor = frame.affinity();
-    let idle = execution
-        .observe_idle()
+    let idle = handoff::observe_idle(&execution.room, &execution.dispatchers)
         .unwrap()
         .expect("empty compatible Ready queue");
     assert!(!idle.changed());
     let frame = super::scenario::wake_room(frame, processor, &idle);
     assert!(idle.changed());
-    assert!(execution.observe_idle().unwrap().is_none());
+    assert!(
+        handoff::observe_idle(&execution.room, &execution.dispatchers)
+            .unwrap()
+            .is_none()
+    );
     let (unit, admission) = PUBLISHED
         .acquire(Option::take)
         .unwrap()
         .expect("peer's exact Unit and admission");
-    let leave = execution
-        .enter()
-        .unwrap()
-        .expect("dispatch the peer's Unit");
+    let leave = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .expect("dispatch the peer's Unit");
     assert_eq!(leave.unit(), unit);
     assert_eq!(leave.admission(), admission);
     assert_eq!(leave.processor(), processor);
-    assert_eq!(execution.pending_leave(), Ok(Some(leave)));
-    execution.vacate(leave).unwrap();
-    execution.finish_end(unit).unwrap();
     assert_eq!(
-        execution.reap(unit),
+        handoff::pending_leave(&execution.dispatchers),
+        Ok(Some(leave))
+    );
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        leave,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(
+        handoff::reap(&execution.units, unit),
         Ok(End::Returned {
             value: WOKEN_RETURN
         })
     );
-    let drained = execution
-        .observe_idle()
+    let drained = handoff::observe_idle(&execution.room, &execution.dispatchers)
         .unwrap()
         .expect("drained Ready queue");
     assert!(!drained.changed());
@@ -181,8 +278,11 @@ fn wake_dispatcher(execution: &'static Execution, frame: Frame<'static>) -> Fram
 pub(super) fn start(frame: Frame<'static>) -> ! {
     retain(frame);
     let execution = execution();
-    assert_eq!(execution.attach(), Err(Error::Unsupported));
-    unsafe { execution.run(&RUNTIME) }.expect("resident minor dispatcher")
+    assert_eq!(
+        handoff::attach(&execution.room, &execution.dispatchers),
+        Err(Error::Unsupported)
+    );
+    unsafe { handoff::run(&execution.dispatchers, &RUNTIME) }.expect("resident minor dispatcher")
 }
 
 pub(super) fn check_departure() {
