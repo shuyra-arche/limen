@@ -4,7 +4,7 @@
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
-use limen_server::metal::memory::mmu::internal::{LocalRoot, map_leaf, read_private};
+use limen_server::metal::memory::mmu::internal::{LocalRoot, RetainedRoot, map_leaf, read_private};
 use limen_server::metal::memory::mmu::table::TableId;
 
 use limen_server::cross::delivery::{
@@ -147,8 +147,14 @@ impl Tree<'_> {
         if let Some(node) = self.find(level, address) {
             return node;
         }
-        let slot = self.count;
-        assert!(slot < CAPACITY);
+        let node = self.allocate_node(self.count, level, address);
+        self.nodes[self.count] = Some(node);
+        self.count += 1;
+        node
+    }
+
+    fn allocate_node(&self, slot: usize, level: usize, address: u64) -> Node {
+        assert!(slot < CAPACITY && self.nodes[slot].is_none());
         let physical = BASE + (BACKING + slot) as u64 * PAGE;
         let range = extent(physical, physical + PAGE);
         let request = Request::new(
@@ -209,16 +215,13 @@ impl Tree<'_> {
         store.accept(id, Fast).unwrap();
         store.initialize(id, Fast).unwrap();
         assert_eq!(store.locate(allocation), Ok(Some(id)));
-        let node = Node {
+        Node {
             level,
             prefix: Self::prefix(level, address),
             store,
             id,
             allocation,
-        };
-        self.nodes[slot] = Some(node);
-        self.count += 1;
-        node
+        }
     }
 
     fn map(&mut self, address: u64, physical: PhysicalAddress, access: LeafAccess) {
@@ -364,6 +367,56 @@ fn check_leaf(
     assert_eq!(cancelled.phase(), TranslationPhase::Removed);
 }
 
+#[inline(never)]
+fn check_retained_root<'control, 'scope>(
+    tree: &Tree<'_>,
+    root: Node,
+    control: &'control mut limen_server::metal::memory::mmu::treaty::LocalContext<'scope>,
+    boot: &Boot<'_>,
+) -> LocalRoot<'control, 'scope, CellPage> {
+    let charged = tree.allowance.balance().unwrap();
+    let physical = root.store.material(root.id).unwrap().1.start();
+    // Two independently frozen roots. Retire the unused tree through its
+    // own return pipeline while the complete successor stays retained.
+    let retained_root = unsafe { RetainedRoot::prepare(root.store, root.id, Fast) }.unwrap();
+    let unused = tree.allocate_node(CAPACITY - 1, FORMAT.levels() - 1, 0);
+    let unused_root = unsafe { RetainedRoot::prepare(unused.store, unused.id, Fast) }.unwrap();
+    assert!(unsafe { RetainedRoot::prepare(root.store, root.id, Fast) }.is_err());
+    let mut unused_retirement = unused_root.begin_retirement(Fast).ok().unwrap();
+    use limen_server::metal::memory::mmu::table::TableProgress;
+    while unused_retirement.advance(Fast).unwrap() == TableProgress::Pending {}
+    assert_eq!(unused_retirement.advance(Fast), Ok(TableProgress::Complete));
+    assert_eq!(unused.store.locate(unused.allocation), Ok(None));
+    assert_eq!(tree.allowance.balance(), Ok(charged));
+
+    let mut active = unsafe { retained_root.bind(control, Fast) }.ok().unwrap();
+    let mut retired = None;
+    assert_eq!(
+        unsafe { root.store.retire_private(root.id, &mut retired, Fast) },
+        Err(TableError::State)
+    );
+    assert!(retired.is_none());
+    limen_server::metal::platform::boot::treaty::write("BEGIN native root installation\n");
+    unsafe { active.install() }.unwrap();
+    assert_eq!(Context::current(), Context::paged(FORMAT, physical));
+    let (mut active, error) = active
+        .detach(Fast)
+        .err()
+        .expect("installed use stays with original hart");
+    assert_eq!(error, TableError::State);
+    unsafe { active.restore() }.unwrap();
+    assert_eq!(Context::current(), Some(Context::BARE));
+    let detached = active.detach(Fast).ok().unwrap();
+    let detached = smp::use_retained_root(detached, boot.device_tree().unwrap());
+    let mut active = unsafe { detached.bind(control, Fast) }.ok().unwrap();
+    unsafe { active.install() }.unwrap();
+    assert_eq!(Context::current(), Context::paged(FORMAT, physical));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS retained-root harts=2 withdrawn=2 independent-refund=1 live-detach-denied=1\n",
+    );
+    active
+}
+
 pub fn check(boot: &mut Boot<'_>) {
     smp::start(boot);
     smp::check_pool(boot);
@@ -489,17 +542,7 @@ pub fn check(boot: &mut Boot<'_>) {
     let charged = allowance.balance().unwrap();
     assert_eq!(charged.occupied().get(), tree.count as u64 * PAGE);
 
-    let mut active =
-        unsafe { LocalRoot::prepare(root.store, root.id, &mut control, Fast) }.unwrap();
-    let mut retired = None;
-    assert_eq!(
-        unsafe { root.store.retire_private(root.id, &mut retired, Fast) },
-        Err(TableError::State)
-    );
-    assert!(retired.is_none());
-    limen_server::metal::platform::boot::treaty::write("BEGIN native root installation\n");
-    unsafe { active.install() }.unwrap();
-    assert_eq!(Context::current(), Context::paged(FORMAT, physical));
+    let mut active = check_retained_root(&tree, root, &mut control, boot);
     let value: u64;
     unsafe { asm!("ld {}, 0({})", out(reg) value, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(value, WITNESS.0[0]);

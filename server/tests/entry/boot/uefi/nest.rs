@@ -560,6 +560,8 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     ALIAS.store(slot << 39, Ordering::Relaxed);
     let prepared =
         unsafe { LocalRoot::prepare_shared(root.store, root.id, control, old, 0, Fast) }.unwrap();
+    let (prepared, failure) = prepared.detach(Fast).err().unwrap();
+    assert_eq!(failure, TableError::Scope);
     unsafe {
         (&mut *(&raw mut NEST))
             .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap());
