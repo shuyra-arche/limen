@@ -1,8 +1,8 @@
 use super::{
     ATTRIBUTES, Alignment, Allocation, Allocator, Box, ByteLength, Error, Fast, InitialPend,
-    LookupObservation, Mapped, MappedRange, MaybeUninit, PAGE, PendSpace, PhysicalRange, Request,
-    Search, TurnAcquireError, begin_flat_maintenance, begin_return, flat_grant, flat_retirement,
-    flat_slot, holding_request, pages, place_cell, source,
+    InitialSpend, LookupObservation, Mapped, MappedRange, MaybeUninit, PAGE, PhysicalRange,
+    Request, Search, TurnAcquireError, begin_flat_maintenance, begin_return, flat_grant,
+    flat_retirement, flat_slot, holding_request, pages, place_cell, source,
 };
 use crate::{
     basis::{
@@ -14,7 +14,7 @@ use crate::{
         flat::{
             self, ConversionReceipt, Flat, FlatConversion, FlatRight, HeldAt, HoldingOperation,
         },
-        pend::RootHolding,
+        pend::HoldingAccess,
     },
     metal::{
         memory::allocator::treaty::{
@@ -33,8 +33,8 @@ fn cell_slot() -> &'static CellSlot {
 fn quiesce(
     flat: &Flat,
     held: HeldAt,
-    control: RootHolding<flat::FlatPermit>,
-    successor: RootHolding<flat::FlatPermit>,
+    control: HoldingAccess<flat::FlatPermit>,
+    successor: HoldingAccess<flat::FlatPermit>,
 ) -> ConversionSource {
     let (request, round) = begin_flat_maintenance(
         flat,
@@ -98,7 +98,7 @@ fn allocate(
     allowance: &super::Allowance,
     length: ByteLength,
 ) -> (Allocation, super::Handle, super::Revoker) {
-    let space = Box::leak(Box::new(PendSpace::for_cells()));
+    let space = Box::leak(Box::new(InitialSpend::for_cells()));
     let mut spending = None;
     let mut closing = None;
     let alignment = Alignment::new(PAGE).unwrap();

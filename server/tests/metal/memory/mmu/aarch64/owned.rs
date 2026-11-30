@@ -210,7 +210,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         (&mut *(&raw mut NEST))
             .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap())
     };
-    let mut owner = nest.publish(active).ok().unwrap();
+    let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
     let spare_start = range.start().get() + 6 * PAGE;
     let data_start = (spare_start + 3 * PAGE).next_multiple_of(2 * PAGE);
     let data = extent(data_start, data_start + 2 * PAGE);
@@ -236,6 +236,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     unsafe {
         mapping::check(
             &mut owner,
+            &issuer,
             tree.allowance,
             data,
             staging,

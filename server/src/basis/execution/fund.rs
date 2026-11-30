@@ -473,6 +473,7 @@ impl Execution {
             affinity: Some(affinity),
             queue: Queue::Funded(fund.id()),
             nest: None,
+            cage: None,
             span: Some((span.start, span.end)),
             extension: None,
         })
@@ -503,6 +504,7 @@ impl Execution {
             affinity: Some(processor),
             queue: Queue::Funded(fund.id()),
             nest: None,
+            cage: None,
             span: Some(span),
             extension: Some(lease),
         })

@@ -7,12 +7,18 @@ use core::{
     ptr::{self, NonNull},
     sync::atomic::{AtomicUsize, Ordering},
 };
+use limen_server::basis::execution::{
+    CageSource, ReserveDelivery, share_reserve_to_cage, transfer_reserve_to_cage,
+};
 use limen_server::{
     basis::{
+        cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
         execution::{Current, Error, Execution, KernelBinding, RuntimeEntry},
         nest::{
-            self, LocalNest, MappingStorage, Nest, NestId, Phase, Progress, SpanPhase, SpanStorage,
+            self, LocalNest, MappingStorage, Nest, NestId, NestIssuer, NestReserve, Phase,
+            Progress, SpanPhase, SpanStorage,
         },
+        pend::{self, BranchId, DirectSlot},
         room::{Occupancy, Participants},
         table::TableError,
         unit::{End, Lifecycle, Stacks, UnitId, UnitRecord},
@@ -24,7 +30,7 @@ use limen_server::{
             treaty::{LeafAccess, LocalContext, Memory, TableFormat},
         },
         processor::treaty::Dispatchers,
-        sync::treaty::TurnMode::Fast,
+        sync::treaty::{TurnLock, TurnMode::Fast},
     },
 };
 use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
@@ -52,6 +58,17 @@ static mut RECORDS: [UnitRecord<KernelBinding>; 4] = [const { UnitRecord::EMPTY 
 static mut PARTICIPANTS: Participants<1> = Participants::new();
 static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
 static mut EXECUTION: MaybeUninit<Execution> = MaybeUninit::uninit();
+static PROBE_SPACE: CageStorage = CageStorage::new();
+static PEER_SPACE: CageStorage = CageStorage::new();
+static PROBE_ROOT: DirectSlot<NestReserve> = DirectSlot::new();
+static RECEIPT_SPACE: CageStorage = CageStorage::new();
+static RECEIPT_ROOT: DirectSlot<NestReserve> = DirectSlot::new();
+static RECEIPT_WITNESS: TurnLock<Option<[LocalReceive; 2]>> = TurnLock::new(None);
+static OPEN_RECEIPT_SPACE: CageStorage = CageStorage::new();
+static OPEN_RECEIPT_ROOT: DirectSlot<NestReserve> = DirectSlot::new();
+static OPEN_RECEIPT_CHILD: DirectSlot<NestReserve> = DirectSlot::new();
+static OPEN_RECEIPTS: TurnLock<Option<[LocalReceive; 2]>> = TurnLock::new(None);
+static mut PROBE: MaybeUninit<CloseProbe> = MaybeUninit::uninit();
 static mut RUNTIME: MaybeUninit<RuntimeEntry<Initial>> = MaybeUninit::uninit();
 
 #[repr(C, align(4096))]
@@ -65,6 +82,7 @@ pub fn prepare() -> Result<(), Status> {
 
 struct Prepared {
     owner: LocalNest<'static, 'static>,
+    issuer: NestIssuer,
     tree: Tree,
     original: Controls,
     span: nest::SpanId,
@@ -77,7 +95,274 @@ struct Initial {
     id: NestId,
     span: nest::SpanId,
     unit: UnitId,
+    probe: UnitId,
     complete: fn() -> !,
+}
+
+struct CloseProbe {
+    issuer: NestIssuer,
+    space: CageOwner,
+    peer: CageOwner,
+    receipts: [LocalReceive; 3],
+    pending: LocalReceive,
+    handles: [LocalHandle; 3],
+    peer_receive: LocalReceive,
+    branch: BranchId,
+}
+
+fn close_probe() -> &'static CloseProbe {
+    unsafe { (&*(&raw const PROBE)).assume_init_ref() }
+}
+
+fn use_closing_space(current: &mut Current) -> u64 {
+    let probe = close_probe();
+    let source = current.cage_source().unwrap().unwrap();
+    transfer_reserve_to_cage(
+        &probe.issuer,
+        (source, probe.handles[0]),
+        &probe.peer,
+        probe.peer_receive,
+        Fast,
+    )
+    .unwrap();
+    source.release(probe.handles[1], Fast).unwrap();
+    assert_eq!(
+        source.release(probe.handles[1], Fast),
+        Err(Error::Cage(cage::Error::StaleHandle))
+    );
+    assert_eq!(
+        probe.space.receipts().result(probe.receipts[0]),
+        Ok(Some(probe.handles[0]))
+    );
+    17
+}
+
+fn observe_receipts(current: &mut Current) -> u64 {
+    let source = current.cage_source().unwrap().unwrap();
+    let receipts = core::array::from_fn(|_| source.reserve_receive().unwrap());
+    assert_eq!(source.receive_result(receipts[0]), Ok(None));
+    RECEIPT_WITNESS
+        .acquire(|stored| *stored = Some(receipts))
+        .unwrap();
+    current.yield_now().unwrap();
+    let source = current.cage_source().unwrap().unwrap();
+    assert!(matches!(source.receive_result(receipts[0]), Ok(Some(_))));
+    assert_eq!(
+        source.receive_result(receipts[1]),
+        Err(Error::Cage(cage::Error::Cancelled))
+    );
+    18
+}
+
+fn reject_old_receipts(current: &mut Current) -> u64 {
+    let source = current.cage_source().unwrap().unwrap();
+    let previous = RECEIPT_WITNESS
+        .acquire(|stored| stored.take().unwrap())
+        .unwrap();
+    for receipt in previous {
+        let new = source.reserve_receive().unwrap();
+        assert_ne!(new, receipt);
+        assert_eq!(
+            source.receive_result(receipt),
+            Err(Error::Cage(cage::Error::StaleReceive))
+        );
+        assert_eq!(
+            source.forget_receive(receipt),
+            Err(Error::Cage(cage::Error::StaleReceive))
+        );
+        assert_eq!(source.receive_result(new), Ok(None));
+        assert_eq!(
+            source.forget_receive(new),
+            Err(Error::Cage(cage::Error::Pending))
+        );
+        assert_eq!(source.cancel_receive(new), Ok(Cancel::Cancelled));
+        assert_eq!(
+            source.receive_result(new),
+            Err(Error::Cage(cage::Error::Cancelled))
+        );
+        source.forget_receive(new).unwrap();
+    }
+    19
+}
+
+fn leave_open_receipts(current: &mut Current) -> u64 {
+    let source = current.cage_source().unwrap().unwrap();
+    let receives = core::array::from_fn(|_| source.reserve_receive().unwrap());
+    let previous = OPEN_RECEIPTS
+        .acquire(|stored| stored.replace(receives))
+        .unwrap();
+    for old in previous.into_iter().flatten() {
+        assert!(!receives.contains(&old));
+        assert_eq!(
+            source.forget_receive(old),
+            Err(Error::Cage(cage::Error::StaleReceive))
+        );
+    }
+    current.yield_now().unwrap();
+    let source = current.cage_source().unwrap().unwrap();
+    assert!(matches!(source.receive_result(receives[0]), Ok(Some(_))));
+    assert_eq!(source.receive_result(receives[1]), Ok(None));
+    20
+}
+
+#[inline(never)]
+fn check_open_receipt_retirement(execution: &'static Execution, issuer: &NestIssuer, base: u64) {
+    let space = OPEN_RECEIPT_SPACE.create().unwrap();
+    let cage = space.reference();
+    let owner = space.receipts();
+    let source = CageSource::from_owner(&space);
+    let window = range(base, base + 4096);
+    let (holding, revoker) = issuer
+        .issue_reserve(&OPEN_RECEIPT_ROOT, window, Fast)
+        .unwrap();
+    let kept = space.reserve().unwrap();
+    let kept_handle = share_reserve_to_cage(issuer, holding, &space, kept, Fast).unwrap();
+    // Reuse a binding position while the shared Cage and its independent
+    // owner-audience receipt stay open.
+    for round in 0..5 {
+        let unit = unsafe { execution.create_in_cage(leave_open_receipts, cage) }.unwrap();
+        execution.submit(unit).unwrap();
+        let yielded = execution.enter().unwrap().unwrap();
+        assert_eq!(yielded.unit(), unit);
+        execution.vacate(yielded).unwrap();
+        let [delivered, pending] = OPEN_RECEIPTS.acquire(|stored| stored.unwrap()).unwrap();
+        let installed = share_reserve_to_cage(issuer, holding, &space, delivered, Fast).unwrap();
+        let before_end = ReserveDelivery::prepare(issuer, holding, &space, pending).unwrap();
+        let before_reuse = ReserveDelivery::prepare(issuer, holding, &space, pending).unwrap();
+        assert_eq!(cage.advance_receive_retirement(), Ok(false));
+        assert_eq!(owner.forget(delivered), Err(cage::Error::WrongAudience));
+        let ended = execution.enter().unwrap().unwrap();
+        assert_eq!(ended.unit(), unit);
+        execution.vacate(ended).unwrap();
+        execution.finish_end(unit).unwrap();
+        assert_eq!(execution.reap(unit), Ok(End::Returned { value: 20 }));
+        assert_eq!(cage.counts(), Ok((0, 0)));
+        assert_eq!(
+            before_end.transfer(Fast),
+            Err(Error::Cage(cage::Error::StaleBinding))
+        );
+        if round == 0 {
+            // A normal reservation can advance one obligation without a
+            // dedicated worker and can immediately reuse the retired slot.
+            let replacement = space.reserve().unwrap();
+            assert_ne!(replacement, delivered);
+            assert_eq!(owner.cancel(replacement), Ok(Cancel::Cancelled));
+            owner.forget(replacement).unwrap();
+        } else {
+            assert_eq!(cage.advance_receive_retirement(), Ok(true));
+        }
+        assert_eq!(cage.advance_receive_retirement(), Ok(true));
+        assert_eq!(cage.advance_receive_retirement(), Ok(false));
+        assert_eq!(owner.result(kept), Ok(Some(kept_handle)));
+        assert_eq!(owner.forget(delivered), Err(cage::Error::StaleReceive));
+        assert_eq!(
+            before_reuse.transfer(Fast),
+            Err(Error::Cage(cage::Error::StaleReceive))
+        );
+        source.release(installed, Fast).unwrap();
+    }
+
+    let receiving = space.reserve().unwrap();
+    let (child, _) = issuer
+        .derive_reserve(holding, &OPEN_RECEIPT_CHILD, window, Fast)
+        .unwrap();
+    let prepared = ReserveDelivery::prepare(issuer, child, &space, receiving).unwrap();
+    let sweep = revoker.revoke().unwrap();
+    assert_eq!(
+        prepared.share(Fast),
+        Err(Error::Nest(nest::Error::Pend(pend::Error::Revoked)))
+    );
+    assert_eq!(owner.result(receiving), Ok(None));
+    assert_eq!(owner.cancel(receiving), Ok(Cancel::Cancelled));
+    owner.forget(receiving).unwrap();
+    child.release().unwrap();
+    OPEN_RECEIPT_CHILD.reclaim(child.branch_id(), Fast).unwrap();
+    assert_eq!(sweep.branch_id(), holding.branch_id());
+
+    assert_eq!(cage.counts(), Ok((0, 0)));
+    assert_eq!(cage.advance_receive_retirement(), Ok(false));
+    owner.forget(kept).unwrap();
+    source.release(kept_handle, Fast).unwrap();
+    holding.release().unwrap();
+    OPEN_RECEIPT_ROOT
+        .reclaim(holding.branch_id(), Fast)
+        .unwrap();
+    space.begin_close().unwrap();
+    for _ in 0..8 {
+        assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Retired));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS cage-open-receipts bindings=5 owner=1 late=1 reuse=1 ancestor=1\n",
+    );
+}
+
+#[inline(never)]
+fn check_receipt_retirement(execution: &'static Execution, issuer: &NestIssuer, base: u64) {
+    let (receipts, kept, kept_handle, branch) = {
+        let space = RECEIPT_SPACE.create().unwrap();
+        let kept = space.reserve().unwrap();
+        let observer =
+            unsafe { execution.create_in_cage(observe_receipts, space.reference()) }.unwrap();
+        execution.submit(observer).unwrap();
+        let yielded = execution.enter().unwrap().unwrap();
+        assert_eq!(yielded.unit(), observer);
+        execution.vacate(yielded).unwrap();
+        let [delivered, cancelled] = RECEIPT_WITNESS.acquire(|stored| stored.unwrap()).unwrap();
+        let (holding, revoker) = issuer
+            .issue_reserve(&RECEIPT_ROOT, range(base, base + 4096), Fast)
+            .unwrap();
+        let kept_handle = share_reserve_to_cage(issuer, holding, &space, kept, Fast).unwrap();
+        share_reserve_to_cage(issuer, holding, &space, delivered, Fast).unwrap();
+        holding.release().unwrap();
+        assert_eq!(
+            space.receipts().result(delivered),
+            Err(cage::Error::WrongAudience)
+        );
+        assert_eq!(
+            space.receipts().forget(cancelled),
+            Err(cage::Error::WrongAudience)
+        );
+        space.begin_close().unwrap();
+        for _ in 0..9 {
+            assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
+        }
+        assert_eq!(space.reference().counts(), Ok((1, 0)));
+        let ended = execution.enter().unwrap().unwrap();
+        assert_eq!(ended.unit(), observer);
+        execution.vacate(ended).unwrap();
+        execution.finish_end(observer).unwrap();
+        assert_eq!(execution.reap(observer), Ok(End::Returned { value: 18 }));
+        (space.receipts(), kept, kept_handle, revoker.branch_id())
+    };
+
+    // Recover from the resident space. The worker has no Unit-owned token.
+    let successor = RECEIPT_SPACE.resume_close().unwrap().unwrap();
+    for _ in 0..7 {
+        assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(receipts.result(kept), Ok(Some(kept_handle)));
+    receipts.forget(kept).unwrap();
+    assert_eq!(successor.advance_close(Fast), Ok(CloseProgress::Retired));
+    RECEIPT_ROOT.reclaim(branch, Fast).unwrap();
+
+    let next = RECEIPT_SPACE.create().unwrap();
+    assert_eq!(next.receipts().result(kept), Err(cage::Error::StaleReceive));
+    let unit = unsafe { execution.create_in_cage(reject_old_receipts, next.reference()) }.unwrap();
+    execution.submit(unit).unwrap();
+    let ended = execution.enter().unwrap().unwrap();
+    assert_eq!(ended.unit(), unit);
+    execution.vacate(ended).unwrap();
+    execution.finish_end(unit).unwrap();
+    assert_eq!(execution.reap(unit), Ok(End::Returned { value: 19 }));
+    next.begin_close().unwrap();
+    for _ in 0..8 {
+        assert_eq!(next.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(next.advance_close(Fast), Ok(CloseProgress::Retired));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS pendspace-history observer-ended=1 abandoned=2 retained=1 stale=1\n",
+    );
 }
 
 fn execution() -> &'static Execution {
@@ -173,7 +458,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     let (mut prepared, failure) = nest().publish(prepared).err().unwrap();
     assert_eq!(failure, nest::Error::State);
     unsafe { prepared.install() }.unwrap();
-    let mut owner = nest().publish(prepared).ok().unwrap();
+    let (mut owner, issuer) = nest().publish_with_issuer(prepared).ok().unwrap();
     let id = owner.id();
     assert_eq!(nest().observe(id).unwrap().root, root.id);
     check_refs(id, Phase::Open, 0);
@@ -240,6 +525,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     unsafe {
         mapping::check(
             &mut owner,
+            &issuer,
             tree.allowance,
             data,
             staging,
@@ -294,6 +580,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     uefi_fixture::check_major_guard();
     Prepared {
         owner,
+        issuer,
         tree,
         original,
         span: remaining,
@@ -303,7 +590,8 @@ fn construct(boot: &Boot<'_>) -> Prepared {
 #[inline(never)]
 fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     let Prepared {
-        mut owner,
+        owner,
+        issuer,
         tree,
         original,
         span: remaining,
@@ -321,8 +609,101 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     .map_err(|failure| failure.reason)
     .unwrap();
     execution.bind_nest(&owner).unwrap();
+    let space = PROBE_SPACE.create().unwrap();
+    let peer = PEER_SPACE.create().unwrap();
+    let peer_receive = peer.reserve().unwrap();
+    let (holding, revoker) = issuer
+        .issue_reserve(&PROBE_ROOT, range(base, base + 4096), Fast)
+        .unwrap();
+    let receipts = core::array::from_fn(|_| space.reserve().unwrap());
+    let handles = receipts
+        .map(|receive| share_reserve_to_cage(&issuer, holding, &space, receive, Fast).unwrap());
+    let pending = space.reserve().unwrap();
+    let probe = unsafe { execution.create_in_cage(use_closing_space, space.reference()) }.unwrap();
+    let unit = unsafe { execution.create_in_cage(continuation, space.reference()) }.unwrap();
+    assert_eq!(unsafe { execution.create(never) }, Err(Error::Capacity));
+    space.begin_close().unwrap();
+    assert_eq!(space.reserve(), Err(cage::Error::Shutting));
+    assert_eq!(
+        unsafe { execution.create_in_cage(never, space.reference()) },
+        Err(Error::Cage(cage::Error::Shutting))
+    );
+    assert_eq!(
+        share_reserve_to_cage(&issuer, holding, &space, pending, Fast),
+        Err(Error::Cage(cage::Error::Shutting))
+    );
+    holding.release().unwrap();
+    assert_eq!(space.receipts().result(pending), Ok(None));
+    for _ in 0..9 {
+        assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(
+        space.receipts().result(pending),
+        Err(cage::Error::Cancelled)
+    );
+    unsafe {
+        (&mut *(&raw mut PROBE)).write(CloseProbe {
+            issuer,
+            space,
+            peer,
+            receipts,
+            pending,
+            handles,
+            peer_receive,
+            branch: revoker.branch_id(),
+        })
+    };
+    execution.submit(probe).unwrap();
+    let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
+    let initial = Initial {
+        owner: RefCell::new(owner),
+        tree: RefCell::new(Some(tree)),
+        original,
+        id,
+        span: remaining,
+        unit,
+        probe,
+        complete,
+    };
+    let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
+    uefi_fixture::check_major_guard();
+    unsafe { execution.run(entry) }.expect("resident dispatcher")
+}
+
+fn schedule(initial: &'static Initial) -> ! {
+    let execution = execution();
+    let mut owner = initial.owner.borrow_mut();
+    execution.attach().unwrap();
+    let fixture = close_probe();
+    let left = execution.enter().unwrap().unwrap();
+    assert_eq!(left.unit(), initial.probe);
+    execution.vacate(left).unwrap();
+    execution.finish_end(initial.probe).unwrap();
+    assert_eq!(
+        execution.reap(initial.probe),
+        Ok(End::Returned { value: 17 })
+    );
+    assert_eq!(fixture.space.reference().counts(), Ok((1, 0)));
+    assert_eq!(
+        fixture.space.advance_close(Fast),
+        Ok(CloseProgress::Pending)
+    );
+    assert_eq!(
+        fixture.space.receipts().result(fixture.pending),
+        Err(cage::Error::Cancelled)
+    );
+
+    let id = initial.id;
+    let base = owner
+        .observe_span(initial.span)
+        .unwrap()
+        .range
+        .start()
+        .get();
+    check_receipt_retirement(execution, &fixture.issuer, base);
+    check_open_receipt_retirement(execution, &fixture.issuer, base);
     let dormant = unsafe { execution.create(never) }.unwrap();
-    let unit = unsafe { execution.create(continuation) }.unwrap();
+    let unit = initial.unit;
     assert_eq!(execution.unit_nest(dormant), Ok(Some(id)));
     assert_eq!(execution.unit_nest(unit), Ok(Some(id)));
     check_refs(id, Phase::Open, 2);
@@ -359,25 +740,6 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     check_refs(id, Phase::Shutting, 1);
     // Existing Dormant references can still Submit after closure.
     execution.submit(unit).unwrap();
-    let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
-    let initial = Initial {
-        owner: RefCell::new(owner),
-        tree: RefCell::new(Some(tree)),
-        original,
-        id,
-        span: remaining,
-        unit,
-        complete,
-    };
-    let entry = unsafe { (&mut *(&raw mut RUNTIME)).write(RuntimeEntry::new(schedule, initial)) };
-    uefi_fixture::check_major_guard();
-    unsafe { execution.run(entry) }.expect("resident dispatcher")
-}
-
-fn schedule(initial: &'static Initial) -> ! {
-    let execution = execution();
-    let mut owner = initial.owner.borrow_mut();
-    execution.attach().unwrap();
     let yielded = execution.enter().unwrap().unwrap();
     assert_eq!(yielded.unit(), initial.unit);
     assert_eq!(execution.lifecycle(initial.unit), Ok(Lifecycle::Live));
@@ -404,6 +766,55 @@ fn schedule(initial: &'static Initial) -> ! {
         Ok(End::Returned { value: 42 })
     );
     check_refs(initial.id, Phase::Shutting, 0);
+
+    assert_eq!(fixture.space.reference().counts(), Ok((0, 0)));
+    for _ in 0..4 {
+        assert_eq!(
+            fixture.space.advance_close(Fast),
+            Ok(CloseProgress::Pending)
+        );
+    }
+    assert_eq!(
+        fixture.space.receipts().result(fixture.pending),
+        Err(cage::Error::Cancelled)
+    );
+    assert_eq!(
+        fixture.space.receipts().result(fixture.receipts[2]),
+        Ok(Some(fixture.handles[2]))
+    );
+    assert_eq!(
+        CageSource::from_owner(&fixture.space).release(fixture.handles[2], Fast),
+        Err(Error::Cage(cage::Error::StaleHandle))
+    );
+    assert_eq!(
+        fixture.space.advance_close(Fast),
+        Ok(CloseProgress::Pending)
+    );
+    for receive in fixture.receipts.into_iter().chain([fixture.pending]) {
+        fixture.space.receipts().forget(receive).unwrap();
+    }
+    assert_eq!(
+        fixture.space.advance_close(Fast),
+        Ok(CloseProgress::Retired)
+    );
+    let moved = fixture
+        .peer
+        .receipts()
+        .result(fixture.peer_receive)
+        .unwrap()
+        .unwrap();
+    CageSource::from_owner(&fixture.peer)
+        .release(moved, Fast)
+        .unwrap();
+    fixture
+        .peer
+        .receipts()
+        .forget(fixture.peer_receive)
+        .unwrap();
+    PROBE_ROOT.reclaim(fixture.branch, Fast).unwrap();
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS pendspace-shutting bound-source=1 transfer=1 release=1 last-binding=1 receipts=1\n",
+    );
 
     owner.begin_drain().unwrap();
     check_refs(initial.id, Phase::Draining, 0);

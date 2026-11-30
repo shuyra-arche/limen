@@ -5,8 +5,8 @@ use core::{array, ptr};
 use limen_treaty::model::{PageOffset, PageRange, PhysicalAddress};
 
 use super::{
-    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingInfo, RootHolding, RootRef, State,
-    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, reserve_error,
+    Error, Flat, FlatPermit, FlatRight, HOLDING_TURNS, HeldAt, HoldingAccess, HoldingInfo,
+    HoldingLocator, State, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, reserve_error,
 };
 use crate::basis::cell::{
     AccessId, Cell, CellSlot, ConversionSource, MaintenanceId, MaintenanceRequestId, conversion,
@@ -22,7 +22,7 @@ struct Boundary {
     round: MaintenanceId,
     after: Option<AccessId>,
     request: MaintenanceRequestId,
-    control: RootRef<FlatPermit>,
+    control: HoldingLocator<FlatPermit>,
 }
 
 impl From<ConversionSource> for Boundary {
@@ -43,12 +43,12 @@ enum Operation<const N: usize> {
         source: Boundary,
         cuts: [Option<PageOffset>; N],
         slots: [usize; N],
-        authority: RootRef<FlatPermit>,
+        authority: HoldingLocator<FlatPermit>,
     },
     Merge {
         sources: [Boundary; N],
         slot: usize,
-        authority: RootRef<FlatPermit>,
+        authority: HoldingLocator<FlatPermit>,
     },
 }
 
@@ -182,7 +182,7 @@ impl Flat {
         source: ConversionSource,
         cut: PageOffset,
         outputs: [&'static CellSlot; 2],
-        authority: RootHolding<FlatPermit>,
+        authority: HoldingAccess<FlatPermit>,
         receipt: &'static FlatConversion,
         mode: TurnMode,
     ) -> Result<ConversionReceipt, Error> {
@@ -196,7 +196,7 @@ impl Flat {
         source: ConversionSource,
         cuts: &[PageOffset],
         outputs: [&'static CellSlot; N],
-        authority: RootHolding<FlatPermit>,
+        authority: HoldingAccess<FlatPermit>,
         receipt: &'static FlatConversion<N>,
         mode: TurnMode,
     ) -> Result<ConversionReceipt<N>, Error> {
@@ -244,17 +244,18 @@ impl Flat {
             .plan_split_many::<N>(&physical_cuts[..N - 1])?;
         let physical = allocator.outputs();
 
-        // Flat, original Cell, two maintenance positions, outputs, authority,
-        // result position and source Region/Allowance.
-        let mut workspace = TurnWorkspace::<{ MAX_CONVERSION_PARTS + 8 }>::new();
+        // Flat, input Cell and request, conversion receipt, Region, Allowance,
+        // the output Cells, and two separately installed grants.
+        let mut workspace =
+            TurnWorkspace::<{ MAX_CONVERSION_PARTS + 6 + 2 * HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.slot.state).expect("original Flat");
         cell.slot().plan(&mut plan);
-        source.plan(&mut plan);
+        source.plan(&mut plan)?;
         for output in outputs {
             output.plan(&mut plan);
         }
-        authority.plan(&mut plan);
+        authority.plan(&mut plan)?;
         receipt.plan(&mut plan);
         allocator.plan(&mut plan)?;
         plan.acquire(mode, |held| {
@@ -314,7 +315,7 @@ impl Flat {
         &self,
         sources: [ConversionSource; 2],
         output: &'static CellSlot,
-        authority: RootHolding<FlatPermit>,
+        authority: HoldingAccess<FlatPermit>,
         receipt: &'static FlatConversion,
         mode: TurnMode,
     ) -> Result<ConversionReceipt, Error> {
@@ -327,7 +328,7 @@ impl Flat {
         &self,
         sources: [ConversionSource; N],
         output: &'static CellSlot,
-        authority: RootHolding<FlatPermit>,
+        authority: HoldingAccess<FlatPermit>,
         receipt: &'static FlatConversion<N>,
         mode: TurnMode,
     ) -> Result<ConversionReceipt<N>, Error> {
@@ -358,17 +359,19 @@ impl Flat {
         )?;
         let [physical] = allocator.outputs();
 
-        // Flat, input Cells plus two maintenance positions each, one output
-        // Cell, authority, result, and source Region/Allowance.
-        let mut workspace = TurnWorkspace::<{ 3 * MAX_CONVERSION_PARTS + 6 }>::new();
+        // Flat, output Cell, conversion receipt, Region, Allowance, and the
+        // disposition grant; each input adds a Cell, request, and grant.
+        let mut workspace = TurnWorkspace::<
+            { 5 + HOLDING_TURNS + (2 + HOLDING_TURNS) * MAX_CONVERSION_PARTS },
+        >::new();
         let mut plan = workspace.plan();
         plan.insert(&self.slot.state).expect("original Flat");
         for (cell, source) in cells.into_iter().zip(sources) {
             cell.slot().plan(&mut plan);
-            source.plan(&mut plan);
+            source.plan(&mut plan)?;
         }
         output.plan(&mut plan);
-        authority.plan(&mut plan);
+        authority.plan(&mut plan)?;
         receipt.plan(&mut plan);
         allocator.plan(&mut plan)?;
         plan.acquire(mode, |held| {

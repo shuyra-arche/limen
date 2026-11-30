@@ -5,8 +5,8 @@ use limen_treaty::model::{
 };
 
 use super::{
-    ATTRIBUTES, Allocator, Allowance, Box, Fast, InitialPend, LookupObservation, Mapped,
-    MaybeUninit, PAGE, PendSpace, Request, Search, begin_return, flat_grant, flat_retirement,
+    ATTRIBUTES, Allocator, Allowance, Box, Fast, InitialPend, InitialSpend, LookupObservation,
+    Mapped, MaybeUninit, PAGE, Request, Search, begin_return, flat_grant, flat_retirement,
     flat_slot, pages, place_cell, source,
 };
 use crate::{
@@ -22,7 +22,10 @@ use crate::{
             ContentState, ContentStorage, Flat, FlatDelete, FlatRight, RECOVERY_ROLE_COUNT,
             RecoveryHolding, RecoveryIssue, RecoveryReceiver,
         },
-        pend::{self, Handle, Revoker},
+        pend::{
+            self,
+            initial::{Handle, Revoker},
+        },
     },
     metal::{
         memory::{
@@ -82,7 +85,7 @@ fn one_page(
     source: &'static Allocator,
     allowance: &Allowance,
 ) -> (MappedStorage<'static>, Handle, Revoker) {
-    let space = Box::leak(Box::new(PendSpace::for_cells()));
+    let space = Box::leak(Box::new(InitialSpend::for_cells()));
     let mut spending = None;
     let mut closing = None;
     let alignment = Alignment::new(PAGE).unwrap();

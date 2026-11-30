@@ -14,7 +14,10 @@ use crate::{
         flat::{
             FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingStorage,
         },
-        pend::{Initial as InitialPend, PendSpace, RootSlot},
+        pend::{
+            DirectSlot,
+            initial::{Initial as InitialPend, InitialSpend},
+        },
     },
     entry::boot::{
         Boot, Regions,
@@ -91,7 +94,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     }
     .unwrap();
     let allowance = allowance.unwrap();
-    let initial = Box::leak(Box::new(PendSpace::for_cells()));
+    let initial = Box::leak(Box::new(InitialSpend::for_cells()));
     let mut spending = None;
     let mut closing = None;
     let alignment = Alignment::new(PAGE).unwrap();
@@ -163,7 +166,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     let (hold, _) = issuer
         .issue(
             &flat,
-            Box::leak(Box::new(RootSlot::new())),
+            Box::leak(Box::new(DirectSlot::new())),
             window,
             FlatRight::Hold,
             Fast,
@@ -187,7 +190,7 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
         .hold(at, construction, cell, hold, hold_request, Fast)
         .unwrap();
     let control = || {
-        let receiver = Box::leak(Box::new(RootSlot::new()));
+        let receiver = Box::leak(Box::new(DirectSlot::new()));
         issuer
             .issue(&flat, receiver, window, FlatRight::Maintain, Fast)
             .unwrap()

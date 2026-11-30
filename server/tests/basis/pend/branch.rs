@@ -1,0 +1,515 @@
+use super::*;
+use core::ptr;
+use std::boxed::Box;
+
+use crate::{basis::pend::RecordObservation, metal::identity::treaty::Generation};
+
+fn place() -> &'static DirectSlot<u8> {
+    Box::leak(Box::new(DirectSlot::new()))
+}
+
+fn issue(place: &'static DirectSlot<u8>) -> Result<(HoldingAccess<u8>, BranchRevoker), Error> {
+    let mut workspace = TurnWorkspace::<1>::new();
+    let mut plan = workspace.plan();
+    place.plan(&mut plan);
+    plan.acquire(TurnMode::Fast, |held| place.publish(held, 7))?
+}
+
+fn change<T>(
+    source: HoldingAccess<u8>,
+    target: &'static DirectSlot<u8>,
+    commit: impl FnOnce(&mut TurnAccess<'_>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let mut workspace = TurnWorkspace::<{ MAX_DEPTH + 2 }>::new();
+    let mut plan = workspace.plan();
+    source.plan(&mut plan)?;
+    target.plan(&mut plan);
+    plan.acquire(TurnMode::Fast, commit)?
+}
+
+#[test]
+fn physical_receivers_share_and_move_the_original_ledger() {
+    let original = place();
+    let destination = place();
+    let (first, revoker) = issue(original).unwrap();
+    let moved = first
+        .with_borrow(TurnMode::Slow, |borrow| {
+            assert!(matches!(
+                change(first, original, |held| first.deliver(
+                    held,
+                    original,
+                    DeliveryMode::Share
+                )),
+                Err(Error::Installed),
+            ));
+            let second = change(first, destination, |held| {
+                first.deliver(held, destination, DeliveryMode::Share)
+            })
+            .unwrap();
+            assert_eq!(first.pend_id(), second.pend_id());
+            assert_eq!(borrow.observe().unwrap().holdings, 2);
+            first.release().unwrap();
+            assert_eq!(first.release(), Err(Error::Exhausted));
+            assert!(matches!(issue(original), Err(Error::Installed)));
+
+            let moved = change(second, original, |held| {
+                second.deliver(held, original, DeliveryMode::Transfer)
+            })
+            .unwrap();
+            assert_eq!(moved.pend_id(), second.pend_id());
+            assert_eq!(borrow.observe().unwrap().holdings, 1);
+            assert_eq!(second.release(), Err(Error::Exhausted));
+            revoker.revoke().unwrap();
+            assert_eq!(
+                change(moved, destination, |held| moved.resolve(held)),
+                Err(Error::Revoked)
+            );
+            moved.release().unwrap();
+            assert_eq!(
+                borrow.observe(),
+                Ok(RecordObservation {
+                    holdings: 0,
+                    revoked: true
+                })
+            );
+            let branch = first.branch_id();
+            assert_eq!(
+                std::thread::spawn(move || original.reclaim(branch, TurnMode::Slow))
+                    .join()
+                    .unwrap(),
+                Err(Error::References),
+            );
+            moved
+        })
+        .unwrap();
+    let branch = first.branch_id();
+    let other = std::thread::spawn(move || original.reclaim(branch, TurnMode::Slow));
+    let local = original.reclaim(branch, TurnMode::Slow);
+    let remote = other.join().unwrap();
+    assert!(matches!(
+        (local, remote),
+        (Ok(()), Err(Error::Receiver)) | (Err(Error::Receiver), Ok(()))
+    ));
+    let (next, _) = issue(original).unwrap();
+    assert_ne!(next.pend_id(), moved.pend_id());
+    assert!(matches!(revoker.revoke(), Err(Error::Receiver)));
+    assert_eq!(moved.release(), Err(Error::Receiver));
+    next.release().unwrap();
+}
+
+#[test]
+fn derived_branch_reclaims_its_index_entry_and_keeps_other_roots_independent() {
+    let storage = place();
+    let (parent, revoke) = issue(storage).unwrap();
+    let children: [_; CHILDREN] = core::array::from_fn(|_| {
+        let slot = place();
+        let (holding, _) = change(parent, slot, |held| slot.derive(held, parent, 3)).unwrap();
+        (slot, holding)
+    });
+    let extra = place();
+    assert!(matches!(
+        change(parent, extra, |held| extra.derive(held, parent, 1)),
+        Err(Error::Capacity)
+    ));
+    let (removed, held) = children[0];
+    held.release().unwrap();
+    removed.reclaim(held.branch_id(), TurnMode::Slow).unwrap();
+
+    let (next, _) = change(parent, extra, |held| extra.derive(held, parent, 1)).unwrap();
+    storage
+        .state()
+        .acquire(|slot| {
+            let index = &slot.branch.children;
+            let first = index.after(0).unwrap();
+            assert_eq!(first.ordinal, 2);
+            assert!(index.contains(2, first.value));
+            assert!(!index.contains(1, first.value));
+        })
+        .unwrap();
+    assert_eq!(change(next, extra, |held| next.resolve(held)), Ok(1));
+    revoke.revoke().unwrap();
+    assert_eq!(
+        change(next, extra, |held| next.resolve(held)),
+        Err(Error::Revoked)
+    );
+    assert!(matches!(
+        change(parent, removed, |held| removed.derive(held, parent, 1)),
+        Err(Error::Revoked)
+    ));
+    let (independent, _) = issue(removed).unwrap();
+    assert_eq!(
+        change(independent, removed, |held| independent.resolve(held)),
+        Ok(7)
+    );
+    for (slot, holding) in children.into_iter().skip(1) {
+        holding.release().unwrap();
+        slot.reclaim(holding.branch_id(), TurnMode::Slow).unwrap();
+    }
+    next.release().unwrap();
+    extra.reclaim(next.branch_id(), TurnMode::Slow).unwrap();
+    parent.release().unwrap();
+    storage.reclaim(parent.branch_id(), TurnMode::Slow).unwrap();
+    independent.release().unwrap();
+}
+
+#[test]
+fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
+    use crate::metal::sync::treaty::TurnAcquireError;
+    use std::{sync::mpsc, thread};
+
+    let original = place();
+    let destination = place();
+    let (first, _) = issue(original).unwrap();
+    let (entered, waiting) = mpsc::channel();
+    let (resume, done) = mpsc::channel();
+    let locked = thread::spawn(move || {
+        destination
+            .state()
+            .acquire(|_| {
+                entered.send(()).unwrap();
+                done.recv().unwrap();
+            })
+            .unwrap();
+    });
+    waiting.recv().unwrap();
+    let busy = change(first, destination, |held| {
+        first.deliver(held, destination, DeliveryMode::Transfer)
+    });
+    resume.send(()).unwrap();
+    locked.join().unwrap();
+    assert!(matches!(busy, Err(Error::Acquire(TurnAcquireError::Busy))));
+    assert_eq!(
+        change(first, destination, |held| first.resolve(held)),
+        Ok(7)
+    );
+    let moved = change(first, destination, |held| {
+        first.deliver(held, destination, DeliveryMode::Transfer)
+    })
+    .unwrap();
+    assert_eq!(moved.pend_id(), first.pend_id());
+    assert_eq!(first.release(), Err(Error::Exhausted));
+    moved.release().unwrap();
+}
+
+#[test]
+fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
+    use crate::metal::identity::treaty::Slot as IdentitySlot;
+
+    let original = place();
+    let (holding, revoker) = issue(original).unwrap();
+    let make_use = |index| {
+        UseTarget::new::<u8>(
+            ptr::from_ref(original).addr(),
+            Generation::FIRST,
+            IdentitySlot::new(index).unwrap(),
+            Generation::FIRST,
+        )
+    };
+    let registrations: [Registration; 4] = change(holding, original, |held| {
+        let records =
+            core::array::from_fn(|index| holding.register_use(held, make_use(index)).unwrap());
+        assert!(matches!(
+            holding.register_use(held, make_use(4)),
+            Err(Error::Capacity)
+        ));
+        Ok(records)
+    })
+    .unwrap();
+    assert!(
+        make_use(0)
+            .identity::<u16>(ptr::from_ref(original).addr(), Generation::FIRST)
+            .is_none()
+    );
+    let extra = make_use(4);
+    let replacement = change(holding, original, |held| {
+        registrations[3].unregister(held)?;
+        Ok(registrations[0].prepare_use(held, extra)?.publish(held))
+    })
+    .unwrap();
+    let first = registrations[0];
+    assert_eq!(
+        change(holding, original, |held| first.check_admission(held)),
+        Ok(())
+    );
+    revoker.revoke().unwrap();
+    let resumed = original.resume_revocation().unwrap().unwrap();
+    let Discovery::Use(obsolete) = resumed.discover(TurnMode::Fast).unwrap() else {
+        panic!("original first use was not discovered");
+    };
+    assert!(obsolete == first);
+    std::thread::spawn(move || {
+        let mut work = TurnWorkspace::<1>::new();
+        let mut plan = work.plan();
+        obsolete.plan_branch(&mut plan);
+        plan.acquire(TurnMode::Fast, |held| obsolete.unregister(held))
+            .unwrap()
+            .unwrap();
+    })
+    .join()
+    .unwrap();
+    assert_eq!(
+        change(holding, original, |held| obsolete.check_handoff(held)),
+        Ok(false)
+    );
+
+    for expected in [registrations[1], registrations[2], replacement] {
+        let Discovery::Use(candidate) = resumed.discover(TurnMode::Fast).unwrap() else {
+            panic!("skipped the original next use");
+        };
+        assert!(candidate == expected);
+        assert_eq!(candidate.target(), expected.target());
+        let mut work = TurnWorkspace::<1>::new();
+        let mut plan = work.plan();
+        candidate.plan_branch(&mut plan);
+        plan.acquire(TurnMode::Fast, |held| {
+            assert_eq!(candidate.check_handoff(held), Ok(true));
+            candidate.acknowledge_handoff(held);
+        })
+        .unwrap();
+    }
+    assert!(matches!(
+        resumed.discover(TurnMode::Fast),
+        Ok(Discovery::Scanned)
+    ));
+    holding.release().unwrap();
+    assert_eq!(
+        original.reclaim(holding.branch_id(), TurnMode::Slow),
+        Err(Error::References)
+    );
+    change(holding, original, |held| {
+        for registration in [registrations[1], registrations[2], replacement] {
+            registration.unregister(held)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    original
+        .reclaim(holding.branch_id(), TurnMode::Slow)
+        .unwrap();
+    let (new_holding, new_revoker) = issue(original).unwrap();
+    new_revoker.revoke().unwrap();
+    assert!(matches!(
+        resumed.discover(TurnMode::Fast),
+        Err(Error::Receiver)
+    ));
+    assert!(matches!(
+        original
+            .resume_revocation()
+            .unwrap()
+            .unwrap()
+            .discover(TurnMode::Fast),
+        Ok(Discovery::Settled)
+    ));
+    new_holding.release().unwrap();
+    original
+        .reclaim(new_holding.branch_id(), TurnMode::Slow)
+        .unwrap();
+}
+
+#[test]
+fn derive_depth_limit_preserves_the_destination_and_checks_every_ancestor() {
+    let root = place();
+    let (parent, revoke) = issue(root).unwrap();
+    let mut current = parent;
+    let path: [_; MAX_DEPTH - 1] = core::array::from_fn(|_| {
+        let receiver = place();
+        let (child, _) =
+            change(current, receiver, |held| receiver.derive(held, current, 3)).unwrap();
+        current = child;
+        (receiver, child)
+    });
+    let extra = place();
+    assert!(matches!(
+        change(current, extra, |held| extra.derive(held, current, 1)),
+        Err(Error::Capacity),
+    ));
+    let (independent, _) = issue(extra).unwrap();
+    revoke.revoke().unwrap();
+    assert_eq!(
+        change(current, extra, |held| current.resolve(held)),
+        Err(Error::Revoked)
+    );
+    assert_eq!(
+        change(independent, extra, |held| independent.resolve(held)),
+        Ok(7)
+    );
+    for (receiver, holding) in path.into_iter().rev() {
+        holding.release().unwrap();
+        receiver
+            .reclaim(holding.branch_id(), TurnMode::Slow)
+            .unwrap();
+    }
+    parent.release().unwrap();
+    root.reclaim(parent.branch_id(), TurnMode::Slow).unwrap();
+    independent.release().unwrap();
+}
+
+#[test]
+fn racing_derive_and_ancestor_close_has_one_protected_order() {
+    use std::{sync::Barrier, thread};
+
+    let original = place();
+    let receiver = place();
+    let (parent, revoke) = issue(original).unwrap();
+    let start = Barrier::new(2);
+    let outcome = thread::scope(|scope| {
+        let issuer = scope.spawn(|| {
+            let mut workspace = TurnWorkspace::<2>::new();
+            let mut plan = workspace.plan();
+            parent.plan(&mut plan).unwrap();
+            receiver.plan(&mut plan);
+            start.wait();
+            plan.acquire(TurnMode::Slow, |held| receiver.derive(held, parent, 3))
+                .unwrap()
+        });
+        start.wait();
+        revoke.revoke().unwrap();
+        issuer.join().unwrap()
+    });
+
+    match outcome {
+        Ok((child, _)) => {
+            assert_eq!(
+                change(child, receiver, |held| child.resolve(held)),
+                Err(Error::Revoked)
+            );
+            child.release().unwrap();
+            receiver.reclaim(child.branch_id(), TurnMode::Slow).unwrap();
+        }
+        Err(Error::Revoked) => {
+            let (unrelated, _) = issue(receiver).unwrap();
+            unrelated.release().unwrap();
+        }
+        Err(other) => panic!("unexpected derive verdict: {other:?}"),
+    }
+    parent.release().unwrap();
+    original
+        .reclaim(parent.branch_id(), TurnMode::Slow)
+        .unwrap();
+}
+
+#[test]
+fn busy_child_preserves_its_cursor_and_allows_the_independent_use() {
+    use crate::metal::identity::treaty::Slot as IdentitySlot;
+    use crate::metal::sync::treaty::TurnAcquireError;
+    use std::{sync::mpsc, thread};
+
+    let original = place();
+    let child_slot = place();
+    let (parent, revoke) = issue(original).unwrap();
+    let (child, _) = change(parent, child_slot, |held| {
+        child_slot.derive(held, parent, 3)
+    })
+    .unwrap();
+    let independent = change(parent, original, |held| {
+        parent.register_use(
+            held,
+            UseTarget::new::<u8>(
+                ptr::from_ref(original).addr(),
+                Generation::FIRST,
+                IdentitySlot::new(0).unwrap(),
+                Generation::FIRST,
+            ),
+        )
+    })
+    .unwrap();
+    parent.release().unwrap();
+    assert_eq!(change(child, child_slot, |held| child.resolve(held)), Ok(3));
+    let sweep = revoke.revoke().unwrap();
+    assert_eq!(
+        change(child, child_slot, |held| child.resolve(held)),
+        Err(Error::Revoked)
+    );
+    let (entered, waiting) = mpsc::channel();
+    let (resume, done) = mpsc::channel();
+    let locked = thread::spawn(move || {
+        child_slot
+            .state()
+            .acquire(|_| {
+                entered.send(()).unwrap();
+                done.recv().unwrap();
+            })
+            .unwrap();
+    });
+    waiting.recv().unwrap();
+    let attempt = sweep.discover(TurnMode::Fast);
+    let use_attempt = sweep.discover(TurnMode::Fast);
+    resume.send(()).unwrap();
+    locked.join().unwrap();
+
+    assert!(matches!(
+        attempt,
+        Err(Error::Acquire(TurnAcquireError::Busy))
+    ));
+    let Discovery::Use(candidate) = use_attempt.unwrap() else {
+        panic!("Busy child stopped an independent use");
+    };
+    assert!(candidate == independent);
+    change(parent, original, |held| {
+        assert!(candidate.check_handoff(held)?);
+        candidate.acknowledge_handoff(held);
+        candidate.unregister(held)
+    })
+    .unwrap();
+    assert!(child_slot.resume_revocation().unwrap().is_none());
+    assert!(matches!(
+        sweep.discover(TurnMode::Fast),
+        Ok(Discovery::Progress)
+    ));
+    assert!(child_slot.resume_revocation().unwrap().is_some());
+    assert!(matches!(
+        sweep.discover(TurnMode::Fast),
+        Ok(Discovery::Progress)
+    ));
+    child
+        .with_borrow(TurnMode::Fast, |borrow| {
+            assert!(matches!(
+                sweep.discover(TurnMode::Fast),
+                Ok(Discovery::Settled)
+            ));
+            assert_eq!(
+                borrow.observe(),
+                Ok(RecordObservation {
+                    holdings: 1,
+                    revoked: true,
+                })
+            );
+            assert_eq!(
+                child_slot.reclaim(child.branch_id(), TurnMode::Fast),
+                Err(Error::Installed)
+            );
+            assert_eq!(
+                original.reclaim(parent.branch_id(), TurnMode::Fast),
+                Err(Error::References)
+            );
+            child_slot
+                .state()
+                .acquire(|slot| {
+                    let original_parent = slot.branch.parent.unwrap();
+                    assert_eq!(original_parent.branch.id(), parent.branch_id());
+                    assert!(!original_parent.indexed);
+                })
+                .unwrap();
+            child.release().unwrap();
+            assert_eq!(
+                child_slot.advance_child_reclamation(TurnMode::Fast),
+                Err(Error::References)
+            );
+        })
+        .unwrap();
+    assert_eq!(
+        child_slot.advance_child_reclamation(TurnMode::Fast),
+        Ok(true)
+    );
+    let (replacement, _) = issue(child_slot).unwrap();
+    assert_ne!(replacement.branch_id(), child.branch_id());
+    assert_eq!(
+        child_slot.advance_child_reclamation(TurnMode::Fast),
+        Ok(false)
+    );
+    assert_eq!(child.release(), Err(Error::Receiver));
+    replacement.release().unwrap();
+    original
+        .reclaim(parent.branch_id(), TurnMode::Slow)
+        .unwrap();
+}

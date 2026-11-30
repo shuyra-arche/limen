@@ -8,7 +8,10 @@ use core::{
 use limen_server::{
     basis::{
         cell::CellSlot,
-        pend::{self, Initial, PendSpace, Revoker},
+        pend::{
+            self,
+            initial::{Initial, InitialSpend, Revoker},
+        },
         table::{TableError, TableStore},
     },
     entry::boot::Boot,
@@ -26,8 +29,8 @@ use limen_server::{
 };
 use limen_treaty::model::{Alignment, ByteLength, PhysicalRange};
 
-static SPENDING: PendSpace = PendSpace::for_page_tables();
-static OTHER: PendSpace = PendSpace::for_page_tables();
+static SPENDING: InitialSpend = InitialSpend::for_page_tables();
+static OTHER: InitialSpend = InitialSpend::for_page_tables();
 static FIRST: AllocationConstruction = AllocationConstruction::new();
 static SECOND: AllocationConstruction = AllocationConstruction::new();
 static CELL: CellSlot = CellSlot::new();
@@ -35,9 +38,9 @@ static mut TABLE: MaybeUninit<TableStore> = MaybeUninit::uninit();
 static mut RECEIVED: Option<Allocation> = None;
 static mut RETIRED: Option<Retired> = None;
 static mut RECEIPT: Option<ReturnReceipt> = None;
-static mut SPEND: Option<pend::Handle> = None;
+static mut SPEND: Option<pend::initial::Handle> = None;
 static mut CLOSE: Option<Revoker> = None;
-static mut OTHER_SPEND: Option<pend::Handle> = None;
+static mut OTHER_SPEND: Option<pend::initial::Handle> = None;
 static mut OTHER_CLOSE: Option<Revoker> = None;
 
 #[cfg(target_arch = "riscv64")]

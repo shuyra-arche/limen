@@ -11,7 +11,7 @@ use super::{
 use crate::{
     basis::{
         flat::{FlatPermit, HeldAt},
-        pend::RootHolding,
+        pend::HoldingAccess,
     },
     metal::memory::{
         access::treaty::ram::{RetainedRange, RetainedSnapshot},
@@ -27,13 +27,13 @@ pub struct ConversionSource {
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
     pub request: MaintenanceRequestId,
-    pub control: RootHolding<FlatPermit>,
+    pub control: HoldingAccess<FlatPermit>,
 }
 
 impl ConversionSource {
-    pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
+    pub(in crate::basis) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.request.plan(plan);
-        self.control.plan(plan);
+        Ok(self.control.plan(plan)?)
     }
 }
 

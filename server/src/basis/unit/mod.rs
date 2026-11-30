@@ -145,12 +145,18 @@ impl<Binding: 'static> Units<Binding> {
         id: UnitId,
         binding: Binding,
         start: extern "C" fn(*const ()) -> !,
-    ) -> Result<(), Error> {
-        assert_eq!(self.vacant()?, id);
+    ) -> Result<(), (Binding, Error)> {
+        let vacant = match self.vacant() {
+            Ok(vacant) => vacant,
+            Err(error) => return Err((binding, error)),
+        };
+        assert_eq!(vacant, id);
         let State::Vacant(next) = self.records[id.slot()].state else {
             unreachable!("validated free record");
         };
-        let stack = self.stacks.claim(start).ok_or(Error::Capacity)?;
+        let Some(stack) = self.stacks.claim(start) else {
+            return Err((binding, Error::Capacity));
+        };
         self.free = next;
         self.records[id.slot()] = UnitRecord {
             generation: Some(id.generation),

@@ -2,7 +2,10 @@ use core::{mem::MaybeUninit, ptr};
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 
 use limen_server::{
-    basis::pend::{Error, Handle, Initial as InitialPend, PendSpace, Revoker},
+    basis::pend::{
+        Error,
+        initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
+    },
     entry::boot::{Boot, Retirement as PhysicalRetirement},
     metal::{
         memory::access::treaty::ram::MappedRange,
@@ -36,7 +39,7 @@ const CONFIG: Config = Config {
     regions: 1,
     grains: 8,
     roots: 4,
-    // The permanent PendSpace occupies one slot. Both ordinary allocations
+    // The permanent InitialSpend occupies one slot. Both ordinary allocations
     // must use the same remaining slot, each with its own generation.
     allocations: 2,
     returns: 2,
@@ -45,11 +48,11 @@ const CONFIG: Config = Config {
 };
 
 static mut SPACE_GROUP_RECEIPT: Option<GroupReceipt> = None;
-static mut DIRECTORY: [GroupSlot<'static, PendSpace>; 1] = [GroupSlot::EMPTY];
-static mut STORAGE: MaybeUninit<Pool<'static, PendSpace>> = MaybeUninit::uninit();
+static mut DIRECTORY: [GroupSlot<'static, InitialSpend>; 1] = [GroupSlot::EMPTY];
+static mut STORAGE: MaybeUninit<Pool<'static, InitialSpend>> = MaybeUninit::uninit();
 static mut INITIAL: Option<Allocation> = None;
 static mut ALLOWANCE: Option<Allowance> = None;
-static mut SPACE: Option<Occupied<'static, 'static, PendSpace>> = None;
+static mut SPACE: Option<Occupied<'static, 'static, InitialSpend>> = None;
 static mut SPENDING: Option<Handle> = None;
 static mut CLOSING: Option<Revoker> = None;
 static ABANDONED: AllocationConstruction = AllocationConstruction::new();
@@ -334,7 +337,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, start: u64, evidence: &PhysicalRetir
     let pool = unsafe { (&mut *(&raw mut STORAGE)).write(pool) };
     let mut reservation = None;
     pool.reserve(&mut reservation).unwrap();
-    let prepared = reservation.unwrap().initialize(PendSpace::new());
+    let prepared = reservation.unwrap().initialize(InitialSpend::new());
     let receiver = unsafe { &mut *(&raw mut SPACE) };
     prepared.publish(receiver).ok().unwrap();
     let space = receiver.as_ref().unwrap().get();

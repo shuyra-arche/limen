@@ -79,6 +79,10 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
     );
     sibling.withdraw(old_two).unwrap();
     assert_eq!(
+        sibling.0.0.acquire(|state| state.root.generation()),
+        Ok(None)
+    );
+    assert_eq!(
         issue_group(&issuer, offer, [one, old_two], &domain),
         Err(Error::Receiver)
     );
@@ -98,6 +102,11 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
     assert_eq!(ids, [one.id(), two.id()]);
     assert_eq!(domain.acquire(|id| *id), Ok(Some(offer.id())));
     assert_eq!(offer.receipt(), Ok(Some(ids)));
+    assert_eq!(
+        sibling.0.0.acquire(|state| state.root.generation()),
+        Ok(Some(Generation::FIRST))
+    );
+    assert_ne!(two.id().generation, Generation::FIRST);
     assert_eq!(issuer.resume().unwrap().unwrap().id(), offer.id());
     assert_eq!(sibling.resume().unwrap().unwrap().id(), two.id());
     assert!(matches!(sibling.read(ids[0]), Err(Error::Receiver)));
@@ -153,6 +162,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
     );
 
     hold_content.release().unwrap();
+    assert_eq!(hold_content.release(), Err(Error::Exhausted));
     assert!(receiver.read(ids[0]).unwrap().is_none());
     assert_eq!(
         resolve(hold_content, offer.id(), SOURCE),
@@ -167,6 +177,10 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
     assert_eq!(offer.receipt(), Err(Error::Receiver));
     assert!(receiver.read(ids[0]).unwrap().is_none());
     receiver.acknowledge(ids[0]).unwrap();
+    assert_eq!(
+        first.0.acquire(|state| state.root.record.is_none()),
+        Ok(true)
+    );
     assert!(matches!(receiver.read(ids[0]), Err(Error::Receiver)));
     assert_eq!(content_revoker.revoke(), Err(Error::Receiver));
     assert_eq!(

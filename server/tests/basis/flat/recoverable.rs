@@ -1,5 +1,5 @@
 use super::*;
-use crate::basis::flat::{FlatIssuer, FlatRight, HoldingStorage, Phase, RootSlot};
+use crate::basis::flat::{DirectSlot, FlatIssuer, FlatRight, HoldingStorage, Phase};
 use std::boxed::Box;
 
 #[test]
@@ -117,7 +117,7 @@ fn exact_group_publishes_empty_recoverable_flat_and_the_actual_delete_owner() {
             Err(Error::Scope)
         );
         let ordinary = FlatIssuer { flat: id, pages };
-        let recipient = Box::leak(Box::new(RootSlot::new()));
+        let recipient = Box::leak(Box::new(DirectSlot::new()));
         assert!(matches!(
             ordinary.issue(&flat, recipient, extent, FlatRight::Hold, mode),
             Err(Error::Scope)

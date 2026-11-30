@@ -2,8 +2,13 @@
 
 use core::mem::MaybeUninit;
 
+use limen_server::basis::execution::{
+    CageSource, ReserveDelivery, share_maintenance_to_cage, share_reserve_to_cage,
+    transfer_reserve_to_cage,
+};
 use limen_server::{
     basis::{
+        cage::{self, CageStorage, CloseProgress},
         cell::{
             self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
             CellConstruction, CellId, CellReturn, CellSlot, MaintenanceAccess, MaintenanceCopy,
@@ -11,13 +16,20 @@ use limen_server::{
             MaintenanceReceipt, MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId,
             MaintenanceRequestState, MaintenanceResult, MaintenanceSlice, Rights,
         },
+        execution::Error as ExecutionError,
         flat::{
             self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot,
             HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
             HoldingStorage, Phase as FlatPhase,
         },
-        nest::{self, LocalNest, MappingId, MappingPhase, MappingProgress},
-        pend::{self, Initial as InitialPend, PendSpace, RootHolding, RootSlot},
+        nest::{
+            self, LocalNest, MappingId, MappingPhase, MappingProgress, NestIssuer, NestReserve,
+            RevocationProgress,
+        },
+        pend::{
+            self, DirectSlot, HoldingAccess,
+            initial::{Initial as InitialPend, InitialSpend},
+        },
         table::{TableError, TableId, TableProgress, TableStore},
     },
     metal::{
@@ -36,14 +48,14 @@ use limen_treaty::model::{
     PageOffset, PageRange, PageSize, PhysicalAddress, PhysicalRange,
 };
 
-static DATA_SPENDING: PendSpace = PendSpace::for_cells();
+static DATA_SPENDING: InitialSpend = InitialSpend::for_cells();
 static DATA_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static CLOSING_SPENDING: PendSpace = PendSpace::for_cells();
+static CLOSING_SPENDING: InitialSpend = InitialSpend::for_cells();
 static CLOSING_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static DATA_CONSTRUCTION: CellConstruction = CellConstruction::new();
-static STAGING_SPENDING: PendSpace = PendSpace::for_cells();
+static STAGING_SPENDING: InitialSpend = InitialSpend::for_cells();
 static STAGING_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static REISSUE_SPENDING: PendSpace = PendSpace::for_cells();
+static REISSUE_SPENDING: InitialSpend = InitialSpend::for_cells();
 static REISSUE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static STAGING_CONSTRUCTION: CellConstruction = CellConstruction::new();
 static mut STAGING_ACCESSES: AccessStorage<1> = AccessStorage::new();
@@ -60,22 +72,26 @@ static LEFT_RETIREMENT: FlatRetirement = FlatRetirement::new();
 static RIGHT_RETIREMENT: FlatRetirement = FlatRetirement::new();
 static REISSUE_RETIREMENT: FlatRetirement = FlatRetirement::new();
 static CELL_RETURN: CellReturn = CellReturn::new();
-static LEFT_HOLD: RootSlot<FlatPermit> = RootSlot::new();
-static LEFT_TRANSFER: RootSlot<FlatPermit> = RootSlot::new();
-static LEFT_RELEASE: RootSlot<FlatPermit> = RootSlot::new();
-static RIGHT_HOLD: RootSlot<FlatPermit> = RootSlot::new();
-static RIGHT_TRANSFER: RootSlot<FlatPermit> = RootSlot::new();
-static REISSUE_HOLD: RootSlot<FlatPermit> = RootSlot::new();
-static REISSUE_TRANSFER: RootSlot<FlatPermit> = RootSlot::new();
-static REISSUE_RELEASE: RootSlot<FlatPermit> = RootSlot::new();
+static LEFT_HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
+static LEFT_TRANSFER: DirectSlot<FlatPermit> = DirectSlot::new();
+static LEFT_RELEASE: DirectSlot<FlatPermit> = DirectSlot::new();
+static RIGHT_HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
+static RIGHT_TRANSFER: DirectSlot<FlatPermit> = DirectSlot::new();
+static REISSUE_HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
+static REISSUE_TRANSFER: DirectSlot<FlatPermit> = DirectSlot::new();
+static REISSUE_RELEASE: DirectSlot<FlatPermit> = DirectSlot::new();
 static HOLDING_REQUEST: HoldingRequest = HoldingRequest::new();
 static TRANSFER_REPLAY: HoldingRequest = HoldingRequest::new();
-static DATA_CONTROL: RootSlot<FlatPermit> = RootSlot::new();
-static DATA_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
+static DATA_CONTROL: DirectSlot<FlatPermit> = DirectSlot::new();
+static DATA_SUCCESSOR: DirectSlot<FlatPermit> = DirectSlot::new();
 static DATA_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
-static STAGING_CONTROL: RootSlot<FlatPermit> = RootSlot::new();
-static STAGING_SUCCESSOR: RootSlot<FlatPermit> = RootSlot::new();
-static STAGING_OLD_PERMIT: RootSlot<FlatPermit> = RootSlot::new();
+static MAPPING_ROOT: DirectSlot<NestReserve> = DirectSlot::new();
+static MAPPING_CHILD: DirectSlot<NestReserve> = DirectSlot::new();
+static MAINTENANCE_NEST: DirectSlot<NestReserve> = DirectSlot::new();
+static MAINTENANCE_SPACE: CageStorage = CageStorage::new();
+static STAGING_CONTROL: DirectSlot<FlatPermit> = DirectSlot::new();
+static STAGING_SUCCESSOR: DirectSlot<FlatPermit> = DirectSlot::new();
+static STAGING_OLD_PERMIT: DirectSlot<FlatPermit> = DirectSlot::new();
 static STAGING_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static REISSUE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static MAINTENANCE_COPY: MaintenanceCopy = MaintenanceCopy::new();
@@ -93,22 +109,22 @@ struct StagingFlat {
     flat: Flat,
     issuer: FlatIssuer,
     delete: FlatDelete,
-    hold: RootHolding<FlatPermit>,
+    hold: HoldingAccess<FlatPermit>,
 }
 
 #[derive(Clone, Copy)]
 struct OrdinaryGrants {
-    hold: RootHolding<FlatPermit>,
-    release: RootHolding<FlatPermit>,
+    hold: HoldingAccess<FlatPermit>,
+    release: HoldingAccess<FlatPermit>,
 }
 
 fn ordinary_grant(
     flat: &Flat,
     issuer: &FlatIssuer,
-    receiver: &'static RootSlot<FlatPermit>,
+    receiver: &'static DirectSlot<FlatPermit>,
     window: PageRange,
     right: FlatRight,
-) -> RootHolding<FlatPermit> {
+) -> HoldingAccess<FlatPermit> {
     issuer.issue(flat, receiver, window, right, Fast).unwrap().0
 }
 
@@ -127,7 +143,7 @@ fn hold(
     at: PageOffset,
     source: &'static CellConstruction,
     cell: CellId,
-    grant: RootHolding<FlatPermit>,
+    grant: HoldingAccess<FlatPermit>,
 ) -> Result<HeldAt, flat::Error> {
     let ticket = HOLDING_REQUEST
         .prepare(
@@ -151,8 +167,8 @@ fn transfer(
     source: HeldAt,
     target: &Flat,
     at: PageOffset,
-    grant: RootHolding<FlatPermit>,
-    hold: RootHolding<FlatPermit>,
+    grant: HoldingAccess<FlatPermit>,
+    hold: HoldingAccess<FlatPermit>,
 ) -> Result<HeldAt, flat::Error> {
     let ticket = HOLDING_REQUEST
         .prepare(
@@ -175,7 +191,7 @@ fn release(
     flat: &Flat,
     held: HeldAt,
     cell: CellId,
-    grant: RootHolding<FlatPermit>,
+    grant: HoldingAccess<FlatPermit>,
 ) -> Result<(), flat::Error> {
     let ticket = HOLDING_REQUEST
         .prepare(
@@ -217,7 +233,7 @@ unsafe fn publish_data(
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
     slot: &'static CellSlot,
-    space: &'static PendSpace,
+    space: &'static InitialSpend,
     construction: &'static AllocationConstruction,
     authority: &'static CellConstruction,
 ) -> (CellId, AllocationId) {
@@ -281,6 +297,7 @@ unsafe fn publish_data(
 #[inline(never)]
 pub(super) unsafe fn check(
     owner: &mut LocalNest<'_, '_>,
+    nest_issuer: &NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
     staging: PhysicalRange,
@@ -316,7 +333,15 @@ pub(super) unsafe fn check(
     limen_server::metal::platform::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
     let virtual_range = range(address, address + 2 * LENGTH);
-    let span = owner.reserve_span(virtual_range).unwrap();
+    let (parent_holding, revoker) = nest_issuer
+        .issue_reserve(&MAPPING_ROOT, virtual_range, Fast)
+        .unwrap();
+    let (authorization, _) = nest_issuer
+        .derive_reserve(parent_holding, &MAPPING_CHILD, virtual_range, Fast)
+        .unwrap();
+    let span = owner
+        .reserve_span_authorized(virtual_range, authorization, Fast)
+        .unwrap();
     let first = DATA_CONSTRUCTION
         .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
         .unwrap();
@@ -730,7 +755,45 @@ pub(super) unsafe fn check(
         owner.observe_mapping(replacement).unwrap().phase,
         MappingPhase::Active
     );
-    owner.begin_release_span(span).unwrap();
+    revoker.revoke().unwrap();
+    assert_eq!(
+        owner.begin_protect(
+            replacement,
+            before.revision,
+            Rights::READ_WRITE,
+            Some((&FIRST_ACCESS, late)),
+            Fast,
+        ),
+        Err(nest::Error::Pend(pend::Error::Revoked)),
+    );
+    assert_eq!(owner.observe_mapping(replacement), Ok(before));
+    // Successor retains only the original root position. Lose each dispatch
+    // hint, including the first handoff of the child.
+    for _ in 0..3 {
+        assert_eq!(
+            owner.advance_reservation_revoke(
+                &MAPPING_ROOT.resume_revocation().unwrap().unwrap(),
+                Fast
+            ),
+            Ok(RevocationProgress::Pending),
+        );
+    }
+    assert_eq!(
+        owner.observe_mapping(replacement).unwrap().phase,
+        MappingPhase::Removing
+    );
+    assert_eq!(
+        owner.advance_reservation_revoke(&MAPPING_ROOT.resume_revocation().unwrap().unwrap(), Fast),
+        Ok(RevocationProgress::Pending),
+    );
+    authorization.release().unwrap();
+    assert_eq!(
+        owner.advance_reservation_revoke(&MAPPING_ROOT.resume_revocation().unwrap().unwrap(), Fast),
+        Ok(RevocationProgress::Pending),
+    );
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS pend-revoke ancestor=1 span-handoff=1 mapping-handoff=1 retained=1\n",
+    );
     assert_eq!(owner.finish_release_span(span), Err(nest::Error::Busy));
     assert_eq!(
         unsafe { owner.map(span, other_address, &FIRST_ACCESS, late, Fast) },
@@ -747,6 +810,23 @@ pub(super) unsafe fn check(
         Ok(MappingProgress::Removed)
     );
     owner.finish_release_span(span).unwrap();
+    assert_eq!(
+        owner.advance_reservation_revoke(&MAPPING_ROOT.resume_revocation().unwrap().unwrap(), Fast),
+        Ok(RevocationProgress::Pending),
+    );
+    assert_eq!(
+        owner.advance_reservation_revoke(&MAPPING_ROOT.resume_revocation().unwrap().unwrap(), Fast),
+        Ok(RevocationProgress::Settled),
+    );
+    parent_holding.release().unwrap();
+    assert_eq!(
+        MAPPING_ROOT.reclaim(parent_holding.branch_id(), Fast),
+        Err(pend::Error::References)
+    );
+    assert_eq!(MAPPING_CHILD.advance_child_reclamation(Fast), Ok(true));
+    MAPPING_ROOT
+        .reclaim(parent_holding.branch_id(), Fast)
+        .unwrap();
     let next_span = owner.reserve_span(virtual_range).unwrap();
     assert_ne!(next_span, span);
     assert_eq!(
@@ -780,6 +860,7 @@ pub(super) unsafe fn check(
     unsafe {
         check_cell_closure(
             owner,
+            nest_issuer,
             allowance,
             physical,
             mapped,
@@ -797,6 +878,9 @@ pub(super) unsafe fn check(
     unsafe { flat_recoverable::check(owner, allowance, physical, mapped, address, &load, &store) };
     assert_eq!(allowance.balance(), Ok(balance));
     limen_server::metal::platform::boot::treaty::write(
+        "PASS pend-revoke native-retirement=1 deregistered=1 source-refunded=1 ancestor-settlement=1\n",
+    );
+    limen_server::metal::platform::boot::treaty::write(
         "PASS ordinary-mapping allocation=1 zero=1 joint=1 conflict=1 capacity=1 rw=1 remap=1 close=1 revoke=1 finish=1 refund=1 supply=1 leaves=2 partial=1 forest=1 cross-table=1 protect=1 protect-cancel=1 expand=1 expand-cancel=1 cell-close=1\n",
     );
 }
@@ -808,6 +892,7 @@ pub(super) unsafe fn check(
 #[inline(never)]
 unsafe fn check_cell_closure(
     owner: &mut LocalNest<'_, '_>,
+    nest_issuer: &NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -1088,6 +1173,7 @@ unsafe fn check_cell_closure(
     let (mapping, read, write) = unsafe {
         check_maintenance(
             owner,
+            nest_issuer,
             &left,
             &left_issuer,
             back,
@@ -1241,6 +1327,7 @@ unsafe fn check_cell_closure(
 #[inline(never)]
 unsafe fn check_maintenance(
     owner: &mut LocalNest<'_, '_>,
+    nest_issuer: &NestIssuer,
     flat: &Flat,
     issuer: &FlatIssuer,
     held: HeldAt,
@@ -1272,23 +1359,119 @@ unsafe fn check_maintenance(
             Fast,
         )
         .unwrap();
-    let ticket = flat
-        .prepare_maintenance(
+    let space = MAINTENANCE_SPACE.create().unwrap();
+    let receive = space.reserve().unwrap();
+    let handle = share_maintenance_to_cage(&issuer, flat, current, &space, receive, Fast).unwrap();
+    let nest_receive = space.reserve().unwrap();
+    let (nest_holding, nest_revoker) = nest_issuer
+        .issue_reserve(&MAINTENANCE_NEST, original.range, Fast)
+        .unwrap();
+    let nest_handle =
+        transfer_reserve_to_cage(nest_issuer, nest_holding, &space, nest_receive, Fast).unwrap();
+    assert_eq!(
+        CageSource::from_owner(&space).prepare_flat_maintenance(
+            nest_handle,
+            flat,
             held,
             MaintenanceMode::ReadWrite,
-            current,
+            successor.reference(),
+            &DATA_MAINTENANCE,
+            Fast,
+        ),
+        Err(ExecutionError::Cage(cage::Error::TypeMismatch)),
+    );
+    let next_receive = space.reserve().unwrap();
+    assert_eq!(
+        share_reserve_to_cage(
+            nest_issuer,
+            (CageSource::from_owner(&space), handle),
+            &space,
+            next_receive,
+            Fast
+        ),
+        Err(ExecutionError::Cage(cage::Error::TypeMismatch))
+    );
+    assert_eq!(space.receipts().result(next_receive), Ok(None));
+    let empty = space.reserve().unwrap();
+    let stale = ReserveDelivery::prepare(
+        nest_issuer,
+        (CageSource::from_owner(&space), nest_handle),
+        &space,
+        empty,
+    )
+    .unwrap();
+    let moved = transfer_reserve_to_cage(
+        nest_issuer,
+        (CageSource::from_owner(&space), nest_handle),
+        &space,
+        next_receive,
+        Fast,
+    )
+    .unwrap();
+    assert_eq!(
+        stale.transfer(Fast),
+        Err(ExecutionError::Cage(cage::Error::StaleHandle)),
+    );
+    assert_eq!(space.receipts().result(empty), Ok(None));
+    assert_eq!(space.receipts().result(nest_receive), Ok(Some(nest_handle)));
+    assert_eq!(space.receipts().result(next_receive), Ok(Some(moved)));
+    let releasing = ReserveDelivery::prepare(
+        nest_issuer,
+        (CageSource::from_owner(&space), moved),
+        &space,
+        empty,
+    )
+    .unwrap();
+    CageSource::from_owner(&space).release(moved, Fast).unwrap();
+    assert_eq!(
+        releasing.transfer(Fast),
+        Err(ExecutionError::Cage(cage::Error::StaleHandle))
+    );
+    assert_eq!(space.receipts().result(empty), Ok(None));
+    space.receipts().cancel(empty).unwrap();
+    space.receipts().forget(empty).unwrap();
+    space.receipts().forget(nest_receive).unwrap();
+    space.receipts().forget(next_receive).unwrap();
+    MAINTENANCE_NEST
+        .reclaim(nest_revoker.branch_id(), Fast)
+        .unwrap();
+    let source = (CageSource::from_owner(&space), handle);
+    assert_eq!(
+        source.0.prepare_flat_maintenance(
+            source.1,
+            flat,
+            held,
+            MaintenanceMode::ReadWrite,
+            current.reference(),
+            &DATA_MAINTENANCE,
+            Fast,
+        ),
+        Err(ExecutionError::Flat(flat::Error::Cell(cell::Error::Scope))),
+    );
+    let ticket = source
+        .0
+        .prepare_flat_maintenance(
+            source.1,
+            flat,
+            held,
+            MaintenanceMode::ReadWrite,
             successor.reference(),
             &DATA_MAINTENANCE,
             Fast,
         )
         .unwrap();
     assert_eq!(
-        flat.begin_maintenance(held, ticket, current, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
+        source
+            .0
+            .begin_flat_maintenance(source.1, flat, held, ticket, Fast),
+        Err(ExecutionError::Flat(flat::Error::Cell(cell::Error::Access)))
     );
     flat.accept_maintenance(held, ticket, successor, Fast)
         .unwrap();
-    let round = flat.begin_maintenance(held, ticket, current, Fast).unwrap();
+    let round = source
+        .0
+        .begin_flat_maintenance(source.1, flat, held, ticket, Fast)
+        .unwrap();
     assert_eq!(
         DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
         Err(cell::Error::Shut)
@@ -1305,17 +1488,21 @@ unsafe fn check_maintenance(
     );
     assert_eq!(owner.observe_mapping(mapping), Ok(original));
     assert_eq!(SECOND_ACCESS.observe(), Ok(Some(write)));
-    assert_eq!(
-        flat.open_maintained(held, round, None, ticket, current, Fast),
-        Err(flat::Error::Cell(cell::Error::Access))
-    );
-
     flat.takeover_maintenance(held, round, ticket, successor, Fast)
         .unwrap();
     assert_eq!(
         flat.takeover_maintenance(held, round, ticket, successor, Fast),
         Err(flat::Error::Cell(cell::Error::Scope))
     );
+    original_revoker.revoke().unwrap();
+    current.release().unwrap();
+    source.0.release(handle, Fast).unwrap();
+    space.receipts().forget(receive).unwrap();
+    space.begin_close().unwrap();
+    for _ in 0..8 {
+        assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Pending));
+    }
+    assert_eq!(space.advance_close(Fast), Ok(CloseProgress::Retired));
 
     // Both receivers refer to the one persisted drain cursor.
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
@@ -1378,11 +1565,6 @@ unsafe fn check_maintenance(
         Ok(MaintenancePhase::Quiescent { after: None })
     );
     assert_eq!(flat.inspect(held.start), Ok(Some(before)));
-    assert_eq!(
-        flat.open_maintained(held, round, None, ticket, current, Fast),
-        Err(flat::Error::Cell(cell::Error::Scope))
-    );
-    original_revoker.revoke().unwrap();
     let after = unsafe {
         check_copy_and_zero(
             flat,
@@ -1409,7 +1591,6 @@ unsafe fn check_maintenance(
     };
     assert_eq!(ticket.observe(), Ok(MaintenanceRequestState::Done(receipt)));
     ticket.acknowledge(receipt).unwrap();
-    current.release().unwrap();
     successor.release().unwrap();
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
     assert_eq!(resumed.advance(Fast), Err(cell::Error::Scope));
@@ -1453,7 +1634,7 @@ unsafe fn check_copy_and_zero(
     held: HeldAt,
     round: MaintenanceId,
     ticket: MaintenanceRequestId,
-    control: RootHolding<FlatPermit>,
+    control: HoldingAccess<FlatPermit>,
     bytes: ByteRange,
     staging_fixture: &StagingFlat,
     target_grants: OrdinaryGrants,
@@ -1857,7 +2038,7 @@ unsafe fn check_copy_and_zero(
 unsafe fn check_flat_reuse(
     original: &StagingFlat,
     old_held: HeldAt,
-    old_permit: RootHolding<FlatPermit>,
+    old_permit: HoldingAccess<FlatPermit>,
     old_cell: CellId,
     old_allocation: AllocationId,
     slot: &'static CellSlot,

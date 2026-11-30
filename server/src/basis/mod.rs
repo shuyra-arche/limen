@@ -1,3 +1,5 @@
+#[cfg(limen_cooperative)]
+pub mod cage;
 pub mod cell;
 #[cfg(limen_cooperative)]
 pub mod execution;

@@ -10,25 +10,40 @@ mod authority;
 mod mapping;
 mod retirement;
 mod span;
-pub use authority::{NestIssuer, NestReserve};
+pub use authority::{NestIssuer, NestReserve, RevocationProgress};
 pub use mapping::{MappingId, MappingObservation, MappingPhase, MappingProgress, MappingStorage};
 use mapping::{MappingIndex, Work};
 pub use retirement::{MappingRetired, MappingRetirement};
 use span::SpanIndex;
 pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 
-use super::table::{LocalRoot, TableError, TableId, TableProgress, TableStore};
+use super::{
+    pend::UseTarget,
+    table::{LocalRoot, TableError, TableId, TableProgress, TableStore},
+};
 
 use crate::metal::{
-    identity::treaty::Generation,
+    identity::treaty::{Generation, Key},
     memory::mmu::treaty::Context,
-    sync::treaty::{TurnAcquireError, TurnLock, TurnMode},
+    sync::treaty::{TurnAcquireError, TurnLock, TurnMode, TurnWorkspace},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NestId {
     scope: usize,
     generation: Generation,
+}
+
+impl NestId {
+    fn use_target<K: 'static>(key: Key<Self>) -> UseTarget {
+        let owner = key.scope();
+        UseTarget::new::<K>(owner.scope, owner.generation, key.slot(), key.generation())
+    }
+
+    fn use_identity<K: 'static>(self, target: UseTarget) -> Option<Key<Self>> {
+        let (slot, generation) = target.identity::<K>(self.scope, self.generation)?;
+        Some(Key::new(self, slot, generation))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -285,7 +300,7 @@ impl LocalNest<'_, '_> {
         })?
     }
 
-    fn check_span_reservation(&self, range: InternalRange) -> Result<(), Error> {
+    pub(super) fn check_span_reservation(&self, range: InternalRange) -> Result<(), Error> {
         check_span_alignment(range)?;
         self.binding.state().acquire(|state| {
             let record = state.record(self.id())?;
@@ -410,16 +425,38 @@ impl LocalNest<'_, '_> {
     }
 
     pub fn finish_release_span(&mut self, id: SpanId) -> Result<(), Error> {
-        self.binding.state().acquire(|state| {
+        let authorization = self.binding.state().acquire(|state| {
             state.record(self.id())?;
-            let range = state.spans.observe(id)?.range;
-            if state.mappings.overlaps(range)
+            state.spans.authorization(id)
+        })??;
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(self.binding.state()).expect("original Nest");
+        if let Some(original) = authorization {
+            original.plan_branch(&mut plan);
+        }
+        plan.acquire(TurnMode::Slow, |held| {
+            let state = held.access(self.binding.state()).expect("original Nest");
+            state.record(self.id())?;
+            let span = state.spans.observe(id)?;
+            if span.phase != SpanPhase::Shutting {
+                return Err(Error::State);
+            }
+            if state.mappings.overlaps(span.range)
                 || self.work.prepared.is_some()
                 || self.root.has_pending_edit()
             {
                 return Err(Error::Busy);
             }
-            state.spans.settle(id)
+            if let Some(original) = authorization {
+                original.unregister(held).map_err(Error::Pend)?;
+            }
+            held.access(self.binding.state())
+                .expect("original Nest")
+                .spans
+                .settle(id)
+                .expect("preflighted Span settlement");
+            Ok(())
         })?
     }
 
@@ -501,9 +538,13 @@ impl LocalNest<'_, '_> {
             if record.phase != Phase::Draining || record.recoverable_refs != 0 {
                 return Err(Error::Busy);
             }
-            Ok(state.spans.advance())
+            Ok(state.spans.first())
         })??;
-        if pending_span {
+        if let Some((id, phase)) = pending_span {
+            match phase {
+                SpanPhase::Open => self.begin_release_span(id)?,
+                SpanPhase::Shutting => self.finish_release_span(id)?,
+            }
             return Ok(Progress::Pending);
         }
         // Draining closes new admission. Never retain the Nest Turn across
@@ -527,7 +568,7 @@ impl LocalNest<'_, '_> {
     }
 }
 
-fn check_span_alignment(range: InternalRange) -> Result<(), Error> {
+pub(super) fn check_span_alignment(range: InternalRange) -> Result<(), Error> {
     if !range.start().get().is_multiple_of(4096) || !range.end().get().is_multiple_of(4096) {
         return Err(Error::Scope);
     }

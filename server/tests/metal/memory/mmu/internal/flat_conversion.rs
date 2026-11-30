@@ -15,7 +15,7 @@ use limen_server::{
             HoldingStorage, Phase,
         },
         nest::{LocalNest, MappingProgress},
-        pend::{PendSpace, RootHolding, RootSlot},
+        pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
     },
     metal::{
         memory::{
@@ -36,7 +36,7 @@ use super::{publish_data, range};
 const PAGE: u64 = 4096;
 const WITNESSES: [u64; 2] = [0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
 
-static SPENDING: PendSpace = PendSpace::for_cells();
+static SPENDING: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static CONSTRUCTION: CellConstruction = CellConstruction::new();
 static ACCESS: AccessPreparation = AccessPreparation::new();
@@ -45,24 +45,24 @@ static mut CELLS: [MaybeUninit<CellSlot>; 4] = [const { MaybeUninit::uninit() };
 static mut HOLDINGS: HoldingStorage<2> = HoldingStorage::new();
 static mut FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
 static RETIREMENT: FlatRetirement = FlatRetirement::new();
-static HOLD: RootSlot<FlatPermit> = RootSlot::new();
+static HOLD: DirectSlot<FlatPermit> = DirectSlot::new();
 static HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
-static SPLIT: RootSlot<FlatPermit> = RootSlot::new();
-static MERGE: RootSlot<FlatPermit> = RootSlot::new();
-static CONTROLS: [[RootSlot<FlatPermit>; 2]; 3] = [const { [const { RootSlot::new() }; 2] }; 3];
+static SPLIT: DirectSlot<FlatPermit> = DirectSlot::new();
+static MERGE: DirectSlot<FlatPermit> = DirectSlot::new();
+static CONTROLS: [[DirectSlot<FlatPermit>; 2]; 3] = [const { [const { DirectSlot::new() }; 2] }; 3];
 static MAINTENANCE: [MaintenanceRequest; 3] = [const { MaintenanceRequest::new() }; 3];
 static FIRST_SPLIT: FlatConversion = FlatConversion::new();
 static MERGED: FlatConversion = FlatConversion::new();
 static SECOND_SPLIT: FlatConversion = FlatConversion::new();
 
-type Control = RootHolding<FlatPermit>;
+type Control = HoldingAccess<FlatPermit>;
 
 fn grant(
     flat: &Flat,
     issuer: &FlatIssuer,
     window: PageRange,
     role: FlatRight,
-    slot: &'static RootSlot<FlatPermit>,
+    slot: &'static DirectSlot<FlatPermit>,
 ) -> Control {
     issuer.issue(flat, slot, window, role, Fast).unwrap().0
 }

@@ -33,7 +33,7 @@ guest::entry! {
     // Only the Arm owned-root scenario needs fourteen actual Turns for
     // joint publication of the Recoverable Flat and all its founding roles.
     major: (
-        if cfg!(target_arch = "aarch64") { 96 * 1024 } else if cfg!(target_os = "uefi") { 64 * 1024 } else { 32 * 1024 },
+        if cfg!(target_arch = "aarch64") { 128 * 1024 } else if cfg!(target_os = "uefi") { 64 * 1024 } else { 32 * 1024 },
         if cfg!(target_arch = "aarch64") { 14 } else { 5 }
     ),
     test: |boot| {

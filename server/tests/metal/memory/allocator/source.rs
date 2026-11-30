@@ -1,5 +1,8 @@
 use crate::{
-    basis::pend::{Error as PendError, Handle, Initial as InitialPend, PendSpace, Revoker},
+    basis::pend::{
+        Error as PendError,
+        initial::{Handle, Initial as InitialPend, InitialSpend, Revoker},
+    },
     metal::{
         memory::access::treaty::ram::MappedRange,
         memory::allocator::treaty::{
@@ -35,7 +38,7 @@ use crate::basis::{
         self, Flat, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt,
         HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage,
     },
-    pend::{RootHolding, RootRevoker, RootSlot},
+    pend::{BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess},
 };
 
 const PAGE: u64 = 4096;
@@ -81,7 +84,7 @@ fn place_cell(
     at: limen_treaty::model::PageOffset,
     construction: &'static CellConstruction,
     cell: CellId,
-    hold: RootHolding<FlatPermit>,
+    hold: HoldingAccess<FlatPermit>,
 ) -> Result<HeldAt, flat::Error> {
     let ticket = holding_request().prepare(
         HoldingOperation::Hold {
@@ -110,11 +113,11 @@ fn flat_grant(
     issuer: &FlatIssuer,
     range: PageRange,
     right: FlatRight,
-) -> (RootHolding<FlatPermit>, RootRevoker<FlatPermit>) {
+) -> (HoldingAccess<FlatPermit>, BranchRevoker) {
     issuer
         .issue(
             flat,
-            Box::leak(Box::new(RootSlot::new())),
+            Box::leak(Box::new(DirectSlot::new())),
             range,
             right,
             Fast,
@@ -122,12 +125,41 @@ fn flat_grant(
         .unwrap()
 }
 
+fn derive_flat_grant(
+    parent: HoldingAccess<FlatPermit>,
+) -> (HoldingAccess<FlatPermit>, BranchRevoker) {
+    let receiver = Box::leak(Box::new(DirectSlot::new()));
+    let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
+    let mut plan = work.plan();
+    parent.plan(&mut plan).unwrap();
+    receiver.plan(&mut plan);
+    plan.acquire(Fast, |held| {
+        let permit = parent.resolve(held)?;
+        receiver.derive(held, parent, permit)
+    })
+    .unwrap()
+    .unwrap()
+}
+
+fn move_flat_grant(grant: HoldingAccess<FlatPermit>) -> HoldingAccess<FlatPermit> {
+    let receiver = Box::leak(Box::new(DirectSlot::new()));
+    let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
+    let mut plan = work.plan();
+    grant.plan(&mut plan).unwrap();
+    receiver.plan(&mut plan);
+    plan.acquire(Fast, |held| {
+        grant.deliver(held, receiver, DeliveryMode::Transfer)
+    })
+    .unwrap()
+    .unwrap()
+}
+
 fn begin_flat_maintenance(
     flat: &Flat,
     at: HeldAt,
     mode: MaintenanceMode,
-    current: RootHolding<FlatPermit>,
-    successor: RootHolding<FlatPermit>,
+    current: HoldingAccess<FlatPermit>,
+    successor: HoldingAccess<FlatPermit>,
     request: &'static MaintenanceRequest,
 ) -> (MaintenanceRequestId, MaintenanceId) {
     let ticket = flat
@@ -336,7 +368,7 @@ fn only_the_original_source_can_resolve_region_and_allowance_slots() {
 }
 
 fn metadata_spending(allowance: &Allowance) -> (Handle, Revoker) {
-    let space = Box::leak(Box::new(PendSpace::new()));
+    let space = Box::leak(Box::new(InitialSpend::new()));
     let mut spending = None;
     let mut closing = None;
     unsafe {
@@ -390,8 +422,8 @@ fn initial_pend_limits_and_revalidates_the_original_spender() {
     let mut initial = None;
     let (allowance, before, issued_id) = {
         let (source, allowance) = source(&mut initial, 8 * PAGE);
-        let space = Box::leak(Box::new(PendSpace::new()));
-        let other = Box::leak(Box::new(PendSpace::new()));
+        let space = Box::leak(Box::new(InitialSpend::new()));
+        let other = Box::leak(Box::new(InitialSpend::new()));
         let mut spending = None;
         let mut closing = None;
         let mut different = None;
@@ -586,7 +618,7 @@ fn table_page_spending_retains_its_origin_and_bounds() {
     assert_eq!(initial.as_ref().unwrap().initial_access(), None);
     let (metadata, _) = metadata_spending(&allowance);
     let table_spending = || {
-        let space = Box::leak(Box::new(PendSpace::for_page_tables()));
+        let space = Box::leak(Box::new(InitialSpend::for_page_tables()));
         let mut spending = None;
         let mut closing = None;
         unsafe {
@@ -727,7 +759,7 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
 
     let mut original = None;
     let (source, allowance) = source(&mut original, 8 * PAGE);
-    let publish = |space: &'static PendSpace| {
+    let publish = |space: &'static InitialSpend| {
         let mut spending = None;
         let mut closing = None;
         unsafe {
@@ -745,9 +777,9 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
         .unwrap();
         (spending.unwrap(), closing.unwrap())
     };
-    let (spending, closing) = publish(Box::leak(Box::new(PendSpace::for_cells())));
+    let (spending, closing) = publish(Box::leak(Box::new(InitialSpend::for_cells())));
     let (table_spending, table_closing) =
-        publish(Box::leak(Box::new(PendSpace::for_page_tables())));
+        publish(Box::leak(Box::new(InitialSpend::for_page_tables())));
     let candidate = |purpose| {
         let request = Request::new(
             ByteLength::new(PAGE),
@@ -847,7 +879,8 @@ fn flat_transfers_original_disposition_and_preserves_preparations() {
 #[test]
 fn flat_maintenance_drains_reopens_and_releases_the_original_round() {
     std::thread::spawn(|| {
-        crate::metal::processor::executor::local::supply::<6>();
+        // Flat, Cell, request, and two unaliased depth-four installations.
+        crate::metal::processor::executor::local::supply::<{ 3 + 2 * HOLDING_TURNS }>();
         check_ordinary_cell_publication(true, true);
     })
     .join()
@@ -870,7 +903,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     let mut original = None;
     let (source, allowance) = source(&mut original, 8 * PAGE);
     let publish = || {
-        let space = Box::leak(Box::new(PendSpace::for_cells()));
+        let space = Box::leak(Box::new(InitialSpend::for_cells()));
         let mut spending = None;
         let mut closing = None;
         unsafe {
@@ -1022,10 +1055,10 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         let (outside_hold, _) = flat_grant(&right, &issuer, outside_window, FlatRight::Hold);
         let requests = holding_request();
         let prepare_movement = |source,
-                                transfer: RootHolding<FlatPermit>,
+                                transfer: HoldingAccess<FlatPermit>,
                                 target: &Flat,
                                 at,
-                                hold: RootHolding<FlatPermit>| {
+                                hold: HoldingAccess<FlatPermit>| {
             requests
                 .prepare(
                     HoldingOperation::Transfer {
@@ -1039,7 +1072,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 )
                 .unwrap()
         };
-        let prepare_release = |source, release: RootHolding<FlatPermit>| {
+        let prepare_release = |source, release: HoldingAccess<FlatPermit>| {
             requests
                 .prepare(
                     HoldingOperation::Release {
@@ -1131,11 +1164,19 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         if maintain {
             let window = PageRange::new(PageOffset::new(0), PageOffset::new(1)).unwrap();
             let outside_window = PageRange::new(PageOffset::new(1), PageOffset::new(2)).unwrap();
-            let (initial, revoke_initial) =
-                flat_grant(&right, &issuer, window, FlatRight::Maintain);
-            let (successor, revoke_successor) =
-                flat_grant(&right, &issuer, window, FlatRight::Maintain);
-            let (reserve, _) = flat_grant(&right, &issuer, window, FlatRight::Maintain);
+            // Initial and successor have disjoint depth-four chains, with
+            // distinct placement locks. Reserve and successor share ancestors.
+            let (initial_root, _) = flat_grant(&right, &issuer, window, FlatRight::Maintain);
+            let (initial_child, _) = derive_flat_grant(initial_root);
+            let (initial_parent, _) = derive_flat_grant(initial_child);
+            let (initial, revoke_initial) = derive_flat_grant(initial_parent);
+            let initial = move_flat_grant(initial);
+            let (shared_root, _) = flat_grant(&right, &issuer, window, FlatRight::Maintain);
+            let (shared_child, _) = derive_flat_grant(shared_root);
+            let (shared_parent, _) = derive_flat_grant(shared_child);
+            let (successor, revoke_successor) = derive_flat_grant(shared_parent);
+            let successor = move_flat_grant(successor);
+            let (reserve, _) = derive_flat_grant(shared_parent);
             let release = right_release;
             let (outside_control, _) =
                 flat_grant(&right, &issuer, outside_window, FlatRight::Maintain);
@@ -1162,6 +1203,31 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 ),
                 Err(flat::Error::Scope)
             );
+            let (retired, retire_successor) = derive_flat_grant(shared_parent);
+            let challenged = right
+                .prepare_maintenance(
+                    next,
+                    MaintenanceMode::ReadWrite,
+                    initial,
+                    retired.reference(),
+                    request,
+                    Fast,
+                )
+                .unwrap();
+            right
+                .accept_maintenance(next, challenged, retired, Fast)
+                .unwrap();
+            retire_successor.revoke().unwrap();
+            assert_eq!(
+                right.begin_maintenance(next, challenged, initial, Fast),
+                Err(flat::Error::Pend(PendError::Revoked))
+            );
+            assert_eq!(challenged.observe(), Ok(MaintenanceRequestState::Ready));
+            assert_eq!(first.observe(), Ok(Some(c)));
+            assert_eq!(second.observe(), Ok(Some(b)));
+            challenged.cancel_offer(initial).unwrap();
+            retired.release().unwrap();
+
             let ticket = right
                 .prepare_maintenance(
                     next,
@@ -1717,7 +1783,7 @@ fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocati
 
     let mut original = None;
     let (source, allowance) = source(&mut original, 8 * PAGE);
-    let space = Box::leak(Box::new(PendSpace::for_page_tables()));
+    let space = Box::leak(Box::new(InitialSpend::for_page_tables()));
     let mut spending = None;
     let mut closing = None;
     unsafe {
@@ -2958,7 +3024,7 @@ fn check_maintenance_copy<const N: usize>() {
     let balance = allowance.balance().unwrap();
 
     let publish = || {
-        let space = Box::leak(Box::new(PendSpace::for_cells()));
+        let space = Box::leak(Box::new(InitialSpend::for_cells()));
         let mut spending = None;
         let mut closing = None;
         unsafe {

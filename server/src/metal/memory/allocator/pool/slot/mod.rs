@@ -288,6 +288,34 @@ impl<'pool, 'storage, T> Occupied<'pool, 'storage, T> {
         unsafe { &*self.0.value() }
     }
 
+    #[cfg(limen_cooperative)]
+    pub(crate) fn get_mut(&mut self) -> &mut T {
+        // The unique occupied owner holds the initialized value. Issuing
+        // shared stable references requires consuming this owner.
+        unsafe { &mut *self.0.value() }
+    }
+
+    #[cfg(limen_cooperative)]
+    pub(crate) fn pool(&self) -> &'pool Pool<'storage, T> {
+        self.0.pool
+    }
+
+    /// Return a value that has no Rust destructor in the original Pool Turn.
+    /// The consumer must already have discharged every domain obligation.
+    #[cfg(limen_cooperative)]
+    pub(crate) fn release_trivial_held(
+        self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<(), (Self, Error)> {
+        const { assert!(!core::mem::needs_drop::<T>()) };
+        let Some(directory) = held.access(&self.0.pool.state) else {
+            return Err((self, SourceError::Protection.into()));
+        };
+        directory
+            .release(self.0.position, State::Occupied)
+            .map_err(|error| (self, error))
+    }
+
     pub fn destroy(self) -> Result<DestructionReceipt<'pool, 'storage, T>, (Self, Error)> {
         self.0
             .destroy(State::Occupied)

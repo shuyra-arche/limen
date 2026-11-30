@@ -11,7 +11,7 @@ use super::{
         MaintenanceMode, MaintenancePhase, MaintenanceReceiver, MaintenanceRequest,
         MaintenanceRequestId, MaintenanceSlice, ObservedSlice, Rights,
     },
-    pend::{self, RootHolding, RootRef, RootRevoker, RootSlot},
+    pend::{self, BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, HoldingLocator},
 };
 use crate::metal::{
     identity::treaty::{Entry, Generation, GenerationTable, Key, ReserveError},
@@ -24,6 +24,9 @@ mod content;
 mod content_operations;
 mod conversion;
 mod holding_request;
+mod maintenance;
+#[cfg(limen_cooperative)]
+pub(in crate::basis) use maintenance::PAIR_MAINTENANCE_TURNS;
 mod recoverable;
 mod recovery_cells;
 mod recovery_maintenance;
@@ -107,20 +110,23 @@ impl FlatIssuer {
     pub fn issue(
         &self,
         flat: &Flat,
-        receiver: &'static RootSlot<FlatPermit>,
+        receiver: &'static DirectSlot<FlatPermit>,
         range: PageRange,
         right: FlatRight,
         mode: TurnMode,
-    ) -> Result<(RootHolding<FlatPermit>, RootRevoker<FlatPermit>), Error> {
+    ) -> Result<(HoldingAccess<FlatPermit>, BranchRevoker), Error> {
         if self.flat != flat.id
             || range.end().get() > self.pages.get()
             || right == FlatRight::Delete
         {
             return Err(Error::Scope);
         }
-        let mut workspace = TurnWorkspace::<2>::new();
+        let mut workspace = TurnWorkspace::<3>::new();
         let mut plan = workspace.plan();
         plan.insert(&flat.slot.state).expect("original Flat issuer");
+        #[cfg(limen_cooperative)]
+        receiver.plan_publication(&mut plan);
+        #[cfg(not(limen_cooperative))]
         receiver.plan(&mut plan);
         let permit = FlatPermit {
             flat: self.flat,
@@ -545,7 +551,7 @@ impl Flat {
         at: PageOffset,
         source: &'static CellConstruction,
         id: CellId,
-        hold: RootHolding<FlatPermit>,
+        hold: HoldingAccess<FlatPermit>,
         ticket: HoldingRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
@@ -559,12 +565,12 @@ impl Flat {
         let result = holding_request(ticket, input, || {
             let cell = source.disposition(id)?;
             let range = self.range(at, cell)?;
-            let mut workspace = TurnWorkspace::<5>::new();
+            let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
             let mut plan = workspace.plan();
             plan.insert(&self.slot.state).expect("target Flat");
             source.plan_disposition(&mut plan);
             cell.slot().plan(&mut plan);
-            hold.plan(&mut plan);
+            hold.plan(&mut plan)?;
             ticket.plan(&mut plan);
             plan.acquire(mode, |held| {
                 if let Some(result) = ticket.check(held, input)? {
@@ -593,8 +599,8 @@ impl Flat {
         expected: HeldAt,
         target: &Self,
         at: PageOffset,
-        transfer: RootHolding<FlatPermit>,
-        hold: RootHolding<FlatPermit>,
+        transfer: HoldingAccess<FlatPermit>,
+        hold: HoldingAccess<FlatPermit>,
         ticket: HoldingRequestId,
         mode: TurnMode,
     ) -> Result<HeldAt, Error> {
@@ -614,13 +620,13 @@ impl Flat {
             }
             let cell = self.reference(expected)?;
             let range = target.range(at, cell)?;
-            let mut workspace = TurnWorkspace::<6>::new();
+            let mut workspace = TurnWorkspace::<{ 4 + 2 * HOLDING_TURNS }>::new();
             let mut plan = workspace.plan();
             plan.insert(&self.slot.state).expect("source Flat");
             plan.insert(&target.slot.state).expect("target Flat");
             cell.slot().plan(&mut plan);
-            transfer.plan(&mut plan);
-            hold.plan(&mut plan);
+            transfer.plan(&mut plan)?;
+            hold.plan(&mut plan)?;
             ticket.plan(&mut plan);
             plan.acquire(mode, |held| {
                 if let Some(result) = ticket.check(held, input)? {
@@ -662,7 +668,7 @@ impl Flat {
     pub fn select_access(
         &self,
         expected: HeldAt,
-        select: RootHolding<FlatPermit>,
+        select: HoldingAccess<FlatPermit>,
         authority: &'static CellConstruction,
         range: ByteRange,
         rights: Rights,
@@ -681,10 +687,10 @@ impl Flat {
         let first = logical_page(range.start().get() / self.granule.get())?;
         let end = logical_page(1 + (range.end().get() - 1) / self.granule.get())?;
         let pages = PageRange::new(first, end).ok_or(Error::Scope)?;
-        let mut workspace = TurnWorkspace::<5>::new();
+        let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.slot.state).expect("source Flat");
-        select.plan(&mut plan);
+        select.plan(&mut plan)?;
         authority.plan_access_preparation(&mut plan, cell, receiver);
         plan.acquire(mode, |held| {
             let state = self.locked(held)?;
@@ -707,7 +713,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         receiver: &'static CellReturn,
-        release: RootHolding<FlatPermit>,
+        release: HoldingAccess<FlatPermit>,
         ticket: HoldingRequestId,
         mode: TurnMode,
     ) -> Result<(), Error> {
@@ -720,13 +726,14 @@ impl Flat {
             return Err(Error::Scope);
         }
         holding_request(ticket, input, || {
-            self.with_holding_plan::<5, _>(
+            self.with_holding_plan::<{ 4 + HOLDING_TURNS }, _>(
                 expected,
                 mode,
                 |plan| {
                     receiver.plan(plan);
-                    release.plan(plan);
+                    release.plan(plan)?;
                     ticket.plan(plan);
+                    Ok(())
                 },
                 |held, cell| {
                     if let Some(result) = ticket.check(held, input)? {
@@ -767,27 +774,23 @@ impl Flat {
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.with_holding_plan::<2, R>(expected, mode, |_| {}, apply)
+        self.with_holding_plan::<2, R>(expected, mode, |_| Ok(()), apply)
     }
 
     fn with_holding_plan<'a, const N: usize, R>(
         &'a self,
         expected: HeldAt,
         mode: TurnMode,
-        extend: impl FnOnce(&mut TurnPlan<'a, '_>),
+        extend: impl FnOnce(&mut TurnPlan<'a, '_>) -> Result<(), Error>,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let cell = self.reference(expected)?;
+        let original = self.prepare_holding(expected)?;
         let mut workspace = TurnWorkspace::<N>::new();
         let mut plan = workspace.plan();
-        plan.insert(&self.slot.state).expect("original Flat");
-        cell.slot().plan(&mut plan);
-        extend(&mut plan);
+        original.plan(&mut plan);
+        extend(&mut plan)?;
         plan.acquire(mode, |held| {
-            let state = self.locked(held)?;
-            if state.original(expected)?.cell.id() != cell.id() {
-                return Err(Error::Scope);
-            }
+            let cell = original.cell(held)?;
             apply(held, cell)
         })?
     }
@@ -796,7 +799,7 @@ impl Flat {
         &self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
-        root: RootRef<FlatPermit>,
+        root: HoldingLocator<FlatPermit>,
         right: FlatRight,
         open: bool,
     ) -> Result<(), Error> {
@@ -807,128 +810,6 @@ impl Flat {
         }
         let range = state.original(at)?.range;
         root.resolve(held)?.verify(at, range, right)
-    }
-
-    /// Prepay one exact request with a separate live successor root.
-    /// The successor must accept this specific offer before freeze.
-    pub fn prepare_maintenance(
-        &self,
-        expected: HeldAt,
-        maintenance: MaintenanceMode,
-        current: RootHolding<FlatPermit>,
-        successor: RootRef<FlatPermit>,
-        request: &'static MaintenanceRequest,
-        mode: TurnMode,
-    ) -> Result<MaintenanceRequestId, Error> {
-        self.with_holding_plan::<5, _>(
-            expected,
-            mode,
-            |plan| {
-                current.plan(plan);
-                successor.plan(plan);
-                request.plan(plan);
-            },
-            |held, cell| {
-                self.check_right(
-                    held,
-                    expected,
-                    current.reference(),
-                    FlatRight::Maintain,
-                    true,
-                )?;
-                self.check_right(held, expected, successor, FlatRight::Maintain, true)?;
-                Ok(request.offer(held, expected, cell.id(), maintenance, current, successor)?)
-            },
-        )
-    }
-
-    pub fn accept_maintenance(
-        &self,
-        expected: HeldAt,
-        ticket: MaintenanceRequestId,
-        successor: RootHolding<FlatPermit>,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        self.with_holding_plan::<4, _>(
-            expected,
-            mode,
-            |plan| {
-                successor.plan(plan);
-                ticket.plan(plan);
-            },
-            |held, cell| {
-                self.check_right(
-                    held,
-                    expected,
-                    successor.reference(),
-                    FlatRight::Maintain,
-                    true,
-                )?;
-                Ok(ticket.accept(held, expected, cell.id(), successor)?)
-            },
-        )
-    }
-
-    /// Freeze one complete Holding only with its original accepted request
-    /// and both still-live roots. The Cell retains the drain independently.
-    pub fn begin_maintenance(
-        &self,
-        expected: HeldAt,
-        ticket: MaintenanceRequestId,
-        current: RootHolding<FlatPermit>,
-        mode: TurnMode,
-    ) -> Result<MaintenanceId, Error> {
-        let successor = ticket.successor()?;
-        self.with_holding_plan::<5, _>(
-            expected,
-            mode,
-            |plan| {
-                current.plan(plan);
-                successor.plan(plan);
-                ticket.plan(plan);
-            },
-            |held, cell| {
-                self.check_right(
-                    held,
-                    expected,
-                    current.reference(),
-                    FlatRight::Maintain,
-                    true,
-                )?;
-                self.check_right(held, expected, successor, FlatRight::Maintain, true)?;
-                Ok(cell.begin_maintenance(held, expected, ticket, current)?)
-            },
-        )
-    }
-
-    /// Consume the pre-accepted succession only when the original round
-    /// has no work in its exclusive access phase.
-    pub fn takeover_maintenance(
-        &self,
-        expected: HeldAt,
-        id: MaintenanceId,
-        ticket: MaintenanceRequestId,
-        successor: RootHolding<FlatPermit>,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        self.with_holding_plan::<4, _>(
-            expected,
-            mode,
-            |plan| {
-                successor.plan(plan);
-                ticket.plan(plan);
-            },
-            |held, cell| {
-                self.check_right(
-                    held,
-                    expected,
-                    successor.reference(),
-                    FlatRight::Maintain,
-                    false,
-                )?;
-                Ok(cell.takeover_maintenance(held, expected, id, ticket, successor)?)
-            },
-        )
     }
 
     pub fn maintenance_phase(
@@ -1065,15 +946,14 @@ impl Flat {
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        self.with_holding_plan::<5, _>(
+        self.with_holding_plan::<{ 4 + HOLDING_TURNS }, _>(
             expected,
             mode,
             |plan| {
-                control
-                    .plan(plan)
-                    .expect("prepaid maintenance authority Turn");
+                control.plan(plan)?;
                 authority.plan_disposition(plan);
                 receiver.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 self.check_maintenance_access_locked(held, expected, control)?;
@@ -1184,7 +1064,10 @@ impl Flat {
         self.with_holding_plan::<3, _>(
             expected,
             mode,
-            |plan| receiver.plan(plan),
+            |plan| {
+                receiver.plan(plan);
+                Ok(())
+            },
             |held, cell| Ok(cell.settle_zero(held, expected, id, access, receiver, cancel)?),
         )
     }
@@ -1207,7 +1090,7 @@ impl Flat {
         if source.id() == target.id() || source.physical().overlaps(target.physical()) {
             return Err(Error::Scope);
         }
-        let mut workspace = TurnWorkspace::<9>::new();
+        let mut workspace = TurnWorkspace::<{ 5 + 2 * HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.slot.state).expect("source Flat");
         plan.insert(&destination.slot.state)
@@ -1349,15 +1232,16 @@ impl Flat {
         id: MaintenanceId,
         after: Option<AccessId>,
         ticket: MaintenanceRequestId,
-        current: RootHolding<FlatPermit>,
+        current: HoldingAccess<FlatPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<4, _>(
+        self.with_holding_plan::<{ 3 + HOLDING_TURNS }, _>(
             expected,
             mode,
             |plan| {
                 ticket.plan(plan);
-                current.plan(plan);
+                current.plan(plan)?;
+                Ok(())
             },
             |held, cell| {
                 self.check_right(
@@ -1381,19 +1265,20 @@ impl Flat {
         id: MaintenanceId,
         after: Option<AccessId>,
         ticket: MaintenanceRequestId,
-        current: RootHolding<FlatPermit>,
-        release: RootHolding<FlatPermit>,
+        current: HoldingAccess<FlatPermit>,
+        release: HoldingAccess<FlatPermit>,
         receiver: &'static CellReturn,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        self.with_holding_plan::<6, _>(
+        self.with_holding_plan::<{ 4 + 2 * HOLDING_TURNS }, _>(
             expected,
             mode,
             |plan| {
                 ticket.plan(plan);
-                current.plan(plan);
-                release.plan(plan);
+                current.plan(plan)?;
+                release.plan(plan)?;
                 receiver.plan(plan);
+                Ok(())
             },
             |held, cell| {
                 self.check_right(

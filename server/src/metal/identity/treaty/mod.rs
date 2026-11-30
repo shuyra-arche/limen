@@ -23,6 +23,7 @@ pub(crate) struct Generation(NonZeroU32);
 
 impl Generation {
     pub(crate) const FIRST: Self = Self(NonZeroU32::MIN);
+    pub(crate) const LAST: Self = Self(NonZeroU32::MAX);
 
     pub(crate) fn next(previous: Option<Self>) -> Option<Self> {
         match previous {
@@ -32,7 +33,7 @@ impl Generation {
     }
 
     pub(crate) fn exhausted(self) -> bool {
-        self.0.get() == u32::MAX
+        self == Self::LAST
     }
 }
 
