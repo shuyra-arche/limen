@@ -17,16 +17,19 @@ use limen_server::{
         cage::{self, CageStorage, CloseProgress},
         cell::{
             self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
-            CellConstruction, CellId, CellReturn, CellSlot, MaintenanceAccess, MaintenanceCopy,
-            MaintenanceId, MaintenanceMode, MaintenanceOutcome, MaintenancePhase,
-            MaintenanceReceipt, MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId,
-            MaintenanceRequestState, MaintenanceResult, Rights,
+            CellConstruction, CellId, CellReturn, CellSlot, MaintenanceId, MaintenanceMode,
+            MaintenancePhase, Rights,
         },
         flat::MaintenanceSlice,
         flat::{
             self, Flat, FlatDelete, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot,
             HeldAt, HoldingOperation, HoldingRequest, HoldingRequestId, HoldingResult,
             HoldingStorage, Phase as FlatPhase,
+        },
+        flat::{
+            MaintenanceAccess, MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt,
+            MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
+            MaintenanceResult,
         },
         nest::table::{TableError, TableId, TableProgress, TableStore},
         nest::{

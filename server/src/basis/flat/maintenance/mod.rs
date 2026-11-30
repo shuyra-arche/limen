@@ -2,6 +2,22 @@
 
 use super::*;
 
+mod access;
+pub(super) mod control;
+use control::ControlObservation;
+mod copy;
+pub(super) mod request;
+use access::ObservedSlice;
+pub use access::{MaintenanceAccess, MaintenanceOutcome, MaintenanceReceiver};
+pub use copy::MaintenanceCopy;
+#[cfg(test)]
+pub(crate) use copy::while_copy_executing;
+use request::{Active, Control};
+pub use request::{
+    MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
+    MaintenanceResult,
+};
+
 /// An exact held boundary and independently authorized byte range.
 #[derive(Clone, Copy)]
 pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>> {
@@ -14,13 +30,13 @@ pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>> {
 }
 
 impl<C: Into<MaintenanceControl>> MaintenanceSlice<C> {
-    pub(super) fn observe_control(self) -> (ObservedSlice, MaintenanceControl) {
+    fn observe_control(self) -> (ObservedSlice, MaintenanceControl) {
         let control = self.control.into();
         let observed = ObservedSlice {
             held: self.held,
             round: self.round,
             after: self.after,
-            control: control.reference(),
+            control: control.reference().physical(),
             authority: self.authority,
             range: self.range,
         };
@@ -105,17 +121,180 @@ impl<'a> HoldingTurn<'a> {
         )?;
         self.flat
             .check_right(held, self.expected, successor, FlatRight::Maintain, true)?;
-        Ok(cell.begin_maintenance(
+        self.flat.begin_consented(
             held,
             self.expected,
+            cell,
             ticket,
             control::ordinary(current.reference()),
             control::ordinary(successor),
-        )?)
+        )
     }
 }
 
 impl Flat {
+    pub(super) fn check_unmaintained(
+        &self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+    ) -> Result<(), Error> {
+        if self.locked(held)?.original(at)?.maintenance.is_some() {
+            return Err(cell::Error::Access.into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn bind_request(
+        &self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        request: MaintenanceRequestId,
+    ) {
+        let original = self
+            .locked(held)
+            .expect("original Flat locked")
+            .original_mut(at)
+            .expect("preflighted Holding");
+        assert!(original.maintenance.is_none());
+        original.maintenance = Some(MaintenanceBinding {
+            request,
+            receiver: None,
+        });
+    }
+
+    pub(super) fn begin_consented(
+        &self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        cell: CellRef,
+        ticket: MaintenanceRequestId,
+        current: ControlObservation,
+        successor: ControlObservation,
+    ) -> Result<MaintenanceId, Error> {
+        let offer = ticket.ready(held, at, cell.id(), current, successor)?;
+        self.check_unmaintained(held, at)?;
+        let round = cell.begin_maintenance(held, offer.mode, current.physical())?;
+        self.bind_request(held, at, ticket);
+        ticket.start(held, offer, round);
+        Ok(round)
+    }
+
+    fn active_request(
+        &self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        cell: CellRef,
+        round: MaintenanceId,
+        ticket: MaintenanceRequestId,
+    ) -> Result<Active, Error> {
+        let state = self.locked(held)?;
+        let original = state.original(at)?;
+        if original.cell.id() != cell.id()
+            || original
+                .maintenance
+                .is_none_or(|binding| binding.request != ticket)
+        {
+            return Err(cell::Error::Scope.into());
+        }
+        Ok(ticket.active(held, at, cell.id(), round)?)
+    }
+
+    pub(super) fn takeover_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        cell: CellRef,
+        round: MaintenanceId,
+        ticket: MaintenanceRequestId,
+        proposed: ControlObservation,
+    ) -> Result<(), Error> {
+        let active = self.active_request(held, at, cell, round, ticket)?;
+        let Control::Consented { current, successor } = active.control else {
+            return Err(cell::Error::Scope.into());
+        };
+        if proposed != successor {
+            return Err(cell::Error::Scope.into());
+        }
+        cell.takeover_maintenance(held, round, current.physical(), successor.physical())?;
+        ticket.record_takeover(held, successor);
+        Ok(())
+    }
+
+    pub(super) fn check_exit(
+        &self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        cell: CellRef,
+        round: MaintenanceId,
+        after: Option<AccessId>,
+        ticket: MaintenanceRequestId,
+        control: Option<ControlObservation>,
+    ) -> Result<Active, Error> {
+        let active = self.active_request(held, at, cell, round, ticket)?;
+        if let Some(control) = control {
+            if active.control.current() != control {
+                return Err(cell::Error::Scope.into());
+            }
+            cell.check_maintenance_control(held, round, control.physical())?;
+        }
+        if self
+            .locked(held)?
+            .original(at)?
+            .maintenance
+            .expect("active binding")
+            .receiver
+            .is_some()
+        {
+            return Err(cell::Error::Access.into());
+        }
+        cell.check_maintenance_exit(held, round, after)?;
+        Ok(active)
+    }
+
+    pub(super) fn finish_request(
+        &self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        ticket: MaintenanceRequestId,
+        active: Active,
+        after: Option<AccessId>,
+        result: MaintenanceResult,
+    ) {
+        let original = self
+            .locked(held)
+            .expect("original Flat locked")
+            .original_mut(at)
+            .expect("preflighted Holding");
+        let binding = original
+            .maintenance
+            .take()
+            .expect("preflighted maintenance binding");
+        assert_eq!(binding.request, ticket);
+        assert!(binding.receiver.is_none());
+        ticket.finish(held, active, after, result);
+    }
+
+    pub(super) fn finish_maintenance_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        at: HeldAt,
+        cell: CellRef,
+        round: MaintenanceId,
+        after: Option<AccessId>,
+        ticket: MaintenanceRequestId,
+        control: Option<ControlObservation>,
+        result: MaintenanceResult,
+    ) -> Result<(), Error> {
+        let active = self.check_exit(held, at, cell, round, after, ticket, control)?;
+        let exit = match result {
+            MaintenanceResult::Opened => MaintenanceExit::Open,
+            MaintenanceResult::Released | MaintenanceResult::Converted => MaintenanceExit::Shut,
+        };
+        cell.commit_maintenance_exit(held, round, exit);
+        self.finish_request(held, at, ticket, active, after, result);
+        Ok(())
+    }
+
     pub(crate) fn prepare_holding(&self, expected: HeldAt) -> Result<HoldingTurn<'_>, Error> {
         Ok(HoldingTurn {
             flat: self,
@@ -228,13 +407,14 @@ impl Flat {
                     FlatRight::Maintain,
                     false,
                 )?;
-                Ok(cell.takeover_maintenance(
+                self.takeover_held(
                     held,
                     expected,
+                    cell,
                     id,
                     ticket,
                     control::ordinary(successor.reference()),
-                )?)
+                )
             },
         )
     }

@@ -1128,19 +1128,15 @@ pub(super) mod construction;
 pub(super) mod conversion;
 mod disposition;
 #[cfg(any(limen_cooperative, test))]
-mod maintenance;
+pub(super) mod maintenance;
 pub use closing::{AccessCursor, AccessDiscovery};
 #[cfg(any(limen_cooperative, test))]
 #[cfg(any(limen_cooperative, test))]
 pub use disposition::CellReturn;
 #[cfg(any(limen_cooperative, test))]
-pub(in crate::basis) use maintenance::{ControlRef, ObservedSlice};
+pub(in crate::basis) use maintenance::{ControlRef, MaintenanceExit};
 #[cfg(any(limen_cooperative, test))]
-pub use maintenance::{
-    MaintenanceAccess, MaintenanceCopy, MaintenanceId, MaintenanceMode, MaintenanceOutcome,
-    MaintenancePhase, MaintenanceReceipt, MaintenanceReceiver, MaintenanceRequest,
-    MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult, PreparedInitialMaintenance,
-};
+pub use maintenance::{MaintenanceId, MaintenanceMode, MaintenancePhase};
 
 #[cfg(limen_cooperative)]
 mod access;

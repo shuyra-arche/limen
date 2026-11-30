@@ -4,8 +4,9 @@ use limen_treaty::model::{PageCount, PageOffset, PageRange, PageSize};
 
 use super::{
     AccessCursor, CellId, CellRef, CellReturn, DirectSlot, Error, Flat, FlatId, FlatPermit,
-    FlatRight, FlatSlot, HeldAt, HoldingAccess, Phase, State, TurnAccess, TurnLock, TurnMode,
-    TurnPlan, TurnWorkspace, cell,
+    FlatRight, FlatSlot, HeldAt, Holding, HoldingAccess, Key, MaintenanceId, MaintenancePhase,
+    MaintenanceReceiver, Phase, State, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
+    cell,
     content::{ContentBoundary, ContentDisposition},
     recoverable::{
         DELETE_POSITION, Disposition, RecoveryConsent, RecoveryHolding, RecoveryOffer,
@@ -401,25 +402,36 @@ struct Candidate {
     recoverable: bool,
 }
 
+/// Maintenance still owed by the Holding at the accepted DELETE cursor.
+/// Observing an accepted receiver does not prove its effect has completed.
+pub struct RetirementMaintenance {
+    pub held: HeldAt,
+    pub round: MaintenanceId,
+    pub phase: MaintenancePhase,
+    pub receiver: Option<MaintenanceReceiver>,
+}
+
 impl State {
+    fn retirement_holding(&self) -> Option<(Key<FlatId>, &Holding)> {
+        let slot = self.tree.lower_bound(|slot| {
+            let (_, holding) = self
+                .entries
+                .published_at(slot.index())
+                .expect("indexed Holding");
+            self.next_retirement.cmp(&holding.range.start())
+        })?;
+        Some(
+            self.entries
+                .published_at(slot.index())
+                .expect("indexed Holding"),
+        )
+    }
+
     pub(super) fn check_retirement_cursor(&self, expected: HeldAt) -> Result<PageRange, Error> {
         if self.phase != Phase::Shutting {
             return Err(Error::Scope);
         }
-        let slot = self
-            .tree
-            .lower_bound(|slot| {
-                let (_, holding) = self
-                    .entries
-                    .published_at(slot.index())
-                    .expect("indexed Holding");
-                self.next_retirement.cmp(&holding.range.start())
-            })
-            .ok_or(Error::Gone)?;
-        let (key, holding) = self
-            .entries
-            .published_at(slot.index())
-            .expect("indexed Holding");
+        let (key, holding) = self.retirement_holding().ok_or(Error::Gone)?;
         if self.held_at(key, holding) != expected {
             return Err(Error::Scope);
         }
@@ -428,6 +440,70 @@ impl State {
 }
 
 impl Flat {
+    /// Rediscover maintenance from the accepted DELETE record without a
+    /// caller's request, controller or saved copy of either Holding.
+    pub fn retirement_maintenance(
+        &self,
+        delete: FlatDelete,
+        mode: TurnMode,
+    ) -> Result<Option<RetirementMaintenance>, Error> {
+        if delete.flat != self.id {
+            return Err(Error::Scope);
+        }
+        let expected = self.slot.state.acquire(|state| {
+            state.check_instance(self.id)?;
+            Ok::<_, Error>(
+                state
+                    .retirement_holding()
+                    .map(|(key, holding)| state.held_at(key, holding)),
+            )
+        })??;
+        let Some(expected) = expected else {
+            return delete.owner.record.acquire(|record| match *record {
+                Record::Shutting(binding) if binding.id == self.id => Ok(None),
+                Record::Retired(receipt) if receipt.flat == self.id => Ok(None),
+                _ => Err(Error::Scope),
+            })?;
+        };
+        self.with_holding_plan::<3, _>(
+            expected,
+            mode,
+            |plan| {
+                delete.plan(plan);
+                Ok(())
+            },
+            |held, cell| {
+                delete.check_accepted(held, self.id)?;
+                self.locked(held)?.check_retirement_cursor(expected)?;
+                let binding = self.locked(held)?.original(expected)?.maintenance;
+                let Some((round, phase)) = cell.current_maintenance(held)? else {
+                    return if binding.is_none() {
+                        Ok(None)
+                    } else {
+                        Err(Error::Conflict)
+                    };
+                };
+                let receiver = binding.ok_or(Error::Conflict)?.receiver;
+                if let MaintenancePhase::Accessing { access } = phase {
+                    cell.check_maintenance_receiver(
+                        held,
+                        round,
+                        access,
+                        receiver.ok_or(Error::Conflict)?.id(),
+                    )?;
+                } else if receiver.is_some() {
+                    return Err(Error::Conflict);
+                }
+                Ok(Some(RetirementMaintenance {
+                    held: expected,
+                    round,
+                    phase,
+                    receiver,
+                }))
+            },
+        )
+    }
+
     /// Accept DELETE under the resident, full-range original holding.
     /// The accepted record is sufficient to resume once that root ends.
     pub fn begin_delete(&self, delete: FlatDelete, mode: TurnMode) -> Result<(), Error> {
@@ -516,14 +592,7 @@ impl Flat {
                 return Err(Error::Scope);
             }
             let next = state.next_retirement;
-            let slot = state.tree.lower_bound(|slot| {
-                let (_, holding) = state
-                    .entries
-                    .published_at(slot.index())
-                    .expect("indexed Holding");
-                next.cmp(&holding.range.start())
-            });
-            let Some(slot) = slot else {
+            let Some((key, holding)) = state.retirement_holding() else {
                 assert!(
                     state.tree.is_empty(),
                     "nothing can be inserted behind the closure cursor"
@@ -537,10 +606,6 @@ impl Flat {
                     Record::Retired(receipt);
                 return Ok(None);
             };
-            let (key, holding) = state
-                .entries
-                .published_at(slot.index())
-                .expect("indexed Holding");
             let recoverable = state.check_ordinary().is_err();
             if recoverable && holding.content.as_ref().map(|content| content.disposition()) != Some(ContentDisposition::Candidate) {
                 // A Resident waits here for its exact approved Preserve or
@@ -560,7 +625,15 @@ impl Flat {
         };
 
         let maintenance = self.with_holding(candidate.at, mode, |held, cell| {
-            Ok(cell.maintenance_exit_for_delete(held, candidate.at)?)
+            let binding = self.locked(held)?.original(candidate.at)?.maintenance;
+            match (binding, cell.current_maintenance(held)?) {
+                (None, None) => Ok(None),
+                (Some(binding), Some((round, super::MaintenancePhase::Quiescent { after }))) => {
+                    Ok(Some((binding.request, round, after)))
+                }
+                (Some(_), Some(_)) => Err(crate::basis::cell::Error::Access.into()),
+                _ => Err(Error::Conflict),
+            }
         })?;
         let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
@@ -605,12 +678,15 @@ impl Flat {
             };
             returning.check_empty(held)?;
             if let Some((ticket, round, after)) = maintenance {
-                candidate.cell.finish_maintenance_for_delete(
+                self.finish_maintenance_held(
                     held,
                     candidate.at,
+                    candidate.cell,
                     round,
                     after,
                     ticket,
+                    None,
+                    super::MaintenanceResult::Released,
                 )?;
             } else {
                 candidate.cell.check_open(held)?;

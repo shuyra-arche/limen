@@ -7,14 +7,12 @@ use limen_treaty::model::{
 
 use crate::{
     basis::{
-        cell::{
-            AccessStorage, CellConstruction, CellSlot, MaintenanceAccess, MaintenanceMode,
-            MaintenanceRequest,
-        },
+        cell::{AccessStorage, CellConstruction, CellSlot, MaintenanceMode},
         flat::MaintenanceSlice,
         flat::{
             FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingStorage,
         },
+        flat::{MaintenanceAccess, MaintenanceRequest},
         pend::{
             DirectSlot,
             initial::{Initial as InitialPend, InitialSpend},

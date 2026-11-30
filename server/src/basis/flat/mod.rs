@@ -7,9 +7,8 @@ use limen_treaty::model::{ByteRange, PageCount, PageOffset, PageRange, PageSize,
 use super::{
     cell::{
         self, AccessCursor, AccessId, AccessPreparation, Cell, CellConstruction, CellId, CellRef,
-        CellReturn, MaintenanceAccess, MaintenanceCopy, MaintenanceId, MaintenanceMode,
-        MaintenancePhase, MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId,
-        ObservedSlice, Rights,
+        CellReturn, ControlRef, MaintenanceExit, MaintenanceId, MaintenanceMode, MaintenancePhase,
+        Rights,
     },
     pend::{self, BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, HoldingLocator},
 };
@@ -22,7 +21,6 @@ use crate::metal::{
 
 mod content;
 mod content_operations;
-mod control;
 mod conversion;
 mod holding_request;
 mod maintenance;
@@ -33,7 +31,6 @@ mod recovery_cells;
 mod recovery_maintenance;
 mod retirement;
 
-pub use super::holding_identity::{FlatId, HeldAt, HoldingId};
 pub use content::{
     ContentAction, ContentBoundary, ContentDecision, ContentDecisionId, ContentDisposition,
     ContentError, ContentEvidence, ContentEvidenceConsent, ContentEvidenceIssue,
@@ -48,7 +45,14 @@ pub use conversion::{ConversionReceipt, ConversionSource, FlatConversion};
 pub use holding_request::{
     HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
 };
-pub use maintenance::{MaintenanceSlice, cancel_maintenance_offer};
+use maintenance::control;
+#[cfg(test)]
+pub(crate) use maintenance::while_copy_executing;
+pub use maintenance::{
+    MaintenanceAccess, MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt,
+    MaintenanceReceiver, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
+    MaintenanceResult, MaintenanceSlice, cancel_maintenance_offer,
+};
 use recoverable::Disposition;
 pub use recoverable::{
     RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoveryConsent, RecoveryHolding, RecoveryIssue,
@@ -57,7 +61,25 @@ pub use recoverable::{
 pub use recovery_cells::RecoveryReference;
 pub use retirement::{
     DeleteReceipt, FlatDelete, FlatRetirement, FlatReturn, RecoveryDeleteReceiver,
+    RetirementMaintenance,
 };
+
+/// Exact logical space identity at one generation of its resident slot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FlatId {
+    slot: usize,
+    generation: Generation,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HoldingId(Key<FlatId>, Generation);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeldAt {
+    pub flat: FlatId,
+    pub start: PageOffset,
+    pub holding: HoldingId,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HoldingInfo {
@@ -183,10 +205,17 @@ fn reserve_error(error: ReserveError) -> Error {
     }
 }
 
+#[derive(Clone, Copy)]
+struct MaintenanceBinding {
+    request: MaintenanceRequestId,
+    receiver: Option<MaintenanceReceiver>,
+}
+
 struct Holding {
     serial: Generation,
     range: PageRange,
     cell: Cell,
+    maintenance: Option<MaintenanceBinding>,
     content: Option<content::ContentHolding>,
 }
 
@@ -307,6 +336,11 @@ impl State {
             .ok_or(Error::Gone)
     }
 
+    fn original_mut(&mut self, expected: HeldAt) -> Result<&mut Holding, Error> {
+        self.original(expected)?;
+        self.entries.get_mut(expected.holding.0).ok_or(Error::Gone)
+    }
+
     fn held_at(&self, key: Key<FlatId>, holding: &Holding) -> HeldAt {
         HeldAt {
             flat: self.id,
@@ -353,6 +387,7 @@ impl State {
             serial,
             range,
             cell,
+            maintenance: None,
             content: None,
         };
         let at = self.held_at(key, &holding);
@@ -363,6 +398,13 @@ impl State {
     }
 
     fn remove(&mut self, expected: HeldAt) -> Cell {
+        assert!(
+            self.original(expected)
+                .expect("original Holding")
+                .maintenance
+                .is_none(),
+            "settle original maintenance before removing its Holding",
+        );
         let key = expected.holding.0;
         self.tree.remove(key.slot());
         self.entries.detach(key).expect("original Holding");
@@ -808,7 +850,7 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<MaintenancePhase, Error> {
         self.with_holding(expected, mode, |held, cell| {
-            Ok(cell.maintenance_phase(held, expected, id)?)
+            Ok(cell.maintenance_phase(held, id)?)
         })
     }
 
@@ -821,7 +863,7 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<AccessCursor, Error> {
         self.with_holding(expected, mode, |held, cell| {
-            cell.maintenance_phase(held, expected, id)?;
+            cell.maintenance_phase(held, id)?;
             Ok(AccessCursor::maintaining(id, cell.slot(), held)?)
         })
     }
@@ -837,7 +879,14 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<MaintenanceReceiver, Error> {
         self.with_holding(expected, mode, |held, cell| {
-            Ok(cell.maintenance_receiver(held, expected, id, access)?)
+            let receiver = self
+                .locked(held)?
+                .original(expected)?
+                .maintenance
+                .and_then(|binding| binding.receiver)
+                .ok_or(cell::Error::Scope)?;
+            cell.check_maintenance_receiver(held, id, access, receiver.id())?;
+            Ok(receiver)
         })
     }
 
@@ -859,9 +908,9 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<MaintenancePhase, Error> {
         let (phase, synchronize) = self.with_holding(expected, mode, |held, cell| {
-            let phase = cell.maintenance_phase(held, expected, id)?;
+            let phase = cell.maintenance_phase(held, id)?;
             if matches!(phase, MaintenancePhase::Draining { .. }) {
-                return Ok((cell.advance_drain(held, expected, id)?, false));
+                return Ok((cell.advance_drain(held, id)?, false));
             }
             Ok((
                 phase,
@@ -876,354 +925,7 @@ impl Flat {
         };
         synchronize_coherent();
         self.with_holding(expected, mode, |held, cell| {
-            Ok(unsafe { cell.finish_synchronization(held, expected, id, after) }?)
-        })
-    }
-
-    /// Bind an actual grouped holder to this Flat's retained founding issue.
-    /// Preparing or accepting bytes still checks the exact round and window
-    /// under the joint Turn. An observer cannot obtain this actuator.
-    pub fn recovery_maintenance_control(
-        &self,
-        holder: RecoveryHolding,
-        mode: TurnMode,
-    ) -> Result<MaintenanceControl, Error> {
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.slot.state).expect("original Flat");
-        holder.plan(&mut plan)?;
-        plan.acquire(mode, |held| {
-            let issue = self.recovery_issue_locked(held)?;
-            let permit = holder.resolve(held, issue, self.id)?;
-            if !matches!(
-                permit.role(),
-                RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain
-            ) {
-                return Err(Error::Scope);
-            }
-            Ok(MaintenanceControl::recovery(holder, issue))
-        })?
-    }
-
-    fn check_maintenance_access_locked(
-        &self,
-        held: &mut TurnAccess<'_>,
-        expected: HeldAt,
-        control: MaintenanceControl,
-    ) -> Result<(), Error> {
-        if let Some(ordinary) = control.ordinary_holding() {
-            return self.check_right(
-                held,
-                expected,
-                ordinary.reference(),
-                FlatRight::Maintain,
-                true,
-            );
-        }
-        let (holding, issue) = control
-            .recovery_holding()
-            .expect("grouped maintenance role");
-        self.check_recovery_maintenance_access_locked(held, expected, &holding, issue)
-    }
-
-    fn with_maintenance_authority<R>(
-        &self,
-        expected: HeldAt,
-        control: MaintenanceControl,
-        authority: &CellConstruction,
-        receiver: &'static MaintenanceAccess,
-        mode: TurnMode,
-        apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,
-    ) -> Result<R, Error> {
-        self.with_holding_plan::<{ 4 + HOLDING_TURNS }, _>(
-            expected,
-            mode,
-            |plan| {
-                control.plan(plan)?;
-                authority.plan_disposition(plan);
-                receiver.plan(plan);
-                Ok(())
-            },
-            |held, cell| {
-                self.check_maintenance_access_locked(held, expected, control)?;
-                apply(held, cell)
-            },
-        )
-    }
-
-    /// Prepare one bounded zero operation under the real current direct
-    /// byte grant. It consumes the old stable boundary and reserves the
-    /// original exception slot, without exposing any storage.
-    pub fn prepare_zero(
-        &self,
-        slice: MaintenanceSlice<impl Into<MaintenanceControl>>,
-        receiver: &'static MaintenanceAccess,
-        mode: TurnMode,
-    ) -> Result<AccessId, Error> {
-        let (slice, control) = slice.observe_control();
-        self.with_maintenance_authority(
-            slice.held,
-            control,
-            slice.authority,
-            receiver,
-            mode,
-            |held, cell| {
-                let boundary = content::ContentBoundary {
-                    held: slice.held,
-                    maintenance: slice.round,
-                    after: slice.after,
-                };
-                let cancellation = self.plan_content_access_locked(held, boundary)?;
-                let access = cell.prepare_zero(held, slice, control.reference(), receiver)?;
-                self.publish_content_access_locked(held, boundary, cancellation);
-                Ok(access)
-            },
-        )
-    }
-
-    /// Accept the exact prepared zero only while the original direct
-    /// byte grant is still live. The receiver retains the actual mapping.
-    pub fn accept_zero(
-        &self,
-        expected: HeldAt,
-        id: MaintenanceId,
-        access: AccessId,
-        control: impl Into<MaintenanceControl>,
-        receiver: &'static MaintenanceAccess,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        let control = control.into();
-        let original = receiver.slice(access)?;
-        if original.held != expected
-            || original.round != id
-            || original.control != control.reference()
-        {
-            return Err(Error::Scope);
-        }
-        self.with_maintenance_authority(
-            expected,
-            control,
-            original.authority,
-            receiver,
-            mode,
-            |held, cell| {
-                Ok(cell.accept_zero(held, expected, id, access, control.reference(), receiver)?)
-            },
-        )
-    }
-
-    pub fn cancel_zero(
-        &self,
-        expected: HeldAt,
-        id: MaintenanceId,
-        access: AccessId,
-        receiver: &'static MaintenanceAccess,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        self.settle_zero(expected, id, access, receiver, true, mode)
-    }
-
-    /// Finish the original completed operation even when its grant or
-    /// Flat ordinary admission has closed. The next synchronization
-    /// must match this exact AccessId.
-    pub fn finish_zero(
-        &self,
-        expected: HeldAt,
-        id: MaintenanceId,
-        access: AccessId,
-        receiver: &'static MaintenanceAccess,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        self.settle_zero(expected, id, access, receiver, false, mode)
-    }
-
-    fn settle_zero(
-        &self,
-        expected: HeldAt,
-        id: MaintenanceId,
-        access: AccessId,
-        receiver: &'static MaintenanceAccess,
-        cancel: bool,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        if expected.flat != self.id {
-            return Err(Error::Scope);
-        }
-        if receiver.replay(expected, id, access, cancel)? {
-            return Ok(());
-        }
-        self.with_holding_plan::<3, _>(
-            expected,
-            mode,
-            |plan| {
-                receiver.plan(plan);
-                Ok(())
-            },
-            |held, cell| Ok(cell.settle_zero(held, expected, id, access, receiver, cancel)?),
-        )
-    }
-
-    /// Protect the two real Flat/Holding and Cell positions, and, when
-    /// admitting a new effect, both independently held physical grants.
-    /// A same-Flat operation uses the same actual Turn only once.
-    fn with_copy<R>(
-        &self,
-        destination: &Self,
-        slices: [ObservedSlice; 2],
-        receiver: &'static MaintenanceCopy,
-        controls: Option<[MaintenanceControl; 2]>,
-        mode: TurnMode,
-        apply: impl FnOnce(&mut TurnAccess<'_>, [CellRef; 2]) -> Result<R, Error>,
-    ) -> Result<R, Error> {
-        let [read, write] = slices;
-        let source = self.reference(read.held)?;
-        let target = destination.reference(write.held)?;
-        if source.id() == target.id() || source.physical().overlaps(target.physical()) {
-            return Err(Error::Scope);
-        }
-        let mut workspace = TurnWorkspace::<{ 5 + 2 * HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.slot.state).expect("source Flat");
-        plan.insert(&destination.slot.state)
-            .expect("destination Flat");
-        source.slot().plan(&mut plan);
-        target.slot().plan(&mut plan);
-        receiver.plan(&mut plan);
-        if let Some([read_control, write_control]) = controls {
-            read.authority.plan_disposition(&mut plan);
-            write.authority.plan_disposition(&mut plan);
-            read_control.plan(&mut plan)?;
-            write_control.plan(&mut plan)?;
-        }
-        plan.acquire(mode, |held| {
-            for (side, (flat, slice, original)) in
-                [(self, read, source), (destination, write, target)]
-                    .into_iter()
-                    .enumerate()
-            {
-                let state = flat.locked(held)?;
-                if state.original(slice.held)?.cell.id() != original.id() {
-                    return Err(Error::Scope);
-                }
-                if let Some(controls) = controls {
-                    flat.check_maintenance_access_locked(held, slice.held, controls[side])?;
-                }
-            }
-            apply(held, [source, target])
-        })?
-    }
-
-    /// Prepare one Read/Write copy between two exact, separately
-    /// quiescent maintained Cells. Neither side is published on rejection.
-    pub fn prepare_copy(
-        &self,
-        read: MaintenanceSlice<impl Into<MaintenanceControl>>,
-        destination: &Self,
-        write: MaintenanceSlice<impl Into<MaintenanceControl>>,
-        receiver: &'static MaintenanceCopy,
-        mode: TurnMode,
-    ) -> Result<[AccessId; 2], Error> {
-        let (read, read_control) = read.observe_control();
-        let (write, write_control) = write.observe_control();
-        let controls = [read_control, write_control];
-        self.with_copy(
-            destination,
-            [read, write],
-            receiver,
-            Some(controls),
-            mode,
-            |held, cells| {
-                let [read_boundary, write_boundary] =
-                    [read, write].map(|slice| content::ContentBoundary {
-                        held: slice.held,
-                        maintenance: slice.round,
-                        after: slice.after,
-                    });
-                let read_cancellation = self.plan_content_access_locked(held, read_boundary)?;
-                let write_cancellation =
-                    destination.plan_content_access_locked(held, write_boundary)?;
-                let accesses = receiver.prepare(
-                    held,
-                    cells,
-                    [read, write],
-                    controls.map(MaintenanceControl::reference),
-                )?;
-                self.publish_content_access_locked(held, read_boundary, read_cancellation);
-                destination.publish_content_access_locked(held, write_boundary, write_cancellation);
-                Ok(accesses)
-            },
-        )
-    }
-
-    /// Revalidate both actual direct grants and preparations before
-    /// transferring either original working mapping into the receiver.
-    pub fn accept_copy(
-        &self,
-        destination: &Self,
-        accesses: [AccessId; 2],
-        controls: [impl Into<MaintenanceControl>; 2],
-        receiver: &'static MaintenanceCopy,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        let controls = controls.map(Into::into);
-        let slices = receiver.slices(accesses)?;
-        if slices.map(|slice| slice.control) != controls.map(MaintenanceControl::reference) {
-            return Err(Error::Scope);
-        }
-        self.with_copy(
-            destination,
-            slices,
-            receiver,
-            Some(controls),
-            mode,
-            |held, cells| {
-                Ok(receiver.accept(
-                    held,
-                    cells,
-                    accesses,
-                    controls.map(MaintenanceControl::reference),
-                )?)
-            },
-        )
-    }
-
-    pub fn cancel_copy(
-        &self,
-        destination: &Self,
-        accesses: [AccessId; 2],
-        receiver: &'static MaintenanceCopy,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        self.settle_copy(destination, accesses, receiver, true, mode)
-    }
-
-    /// Settle both original accepted uses after actual copy completion.
-    /// Their independent next synchronization boundaries are retained in
-    /// the respective Cells, even after ordinary Flat or grant closure.
-    pub fn finish_copy(
-        &self,
-        destination: &Self,
-        accesses: [AccessId; 2],
-        receiver: &'static MaintenanceCopy,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        self.settle_copy(destination, accesses, receiver, false, mode)
-    }
-
-    fn settle_copy(
-        &self,
-        destination: &Self,
-        accesses: [AccessId; 2],
-        receiver: &'static MaintenanceCopy,
-        cancel: bool,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        if receiver.replay([self.id, destination.id], accesses, cancel)? {
-            return Ok(());
-        }
-        let slices = receiver.slices(accesses)?;
-        self.with_copy(destination, slices, receiver, None, mode, |held, cells| {
-            Ok(receiver.settle(held, cells, accesses, cancel)?)
+            Ok(unsafe { cell.finish_synchronization(held, id, after) }?)
         })
     }
 
@@ -1254,15 +956,16 @@ impl Flat {
                     FlatRight::Maintain,
                     true,
                 )?;
-                Ok(cell.finish_maintenance(
+                self.finish_maintenance_held(
                     held,
                     expected,
+                    cell,
                     id,
                     after,
                     ticket,
-                    control::ordinary(current.reference()),
-                    false,
-                )?)
+                    Some(control::ordinary(current.reference())),
+                    MaintenanceResult::Opened,
+                )
             },
         )
     }
@@ -1307,14 +1010,15 @@ impl Flat {
                     false,
                 )?;
                 receiver.check_empty(held)?;
-                cell.finish_maintenance(
+                self.finish_maintenance_held(
                     held,
                     expected,
+                    cell,
                     id,
                     after,
                     ticket,
-                    control::ordinary(current.reference()),
-                    true,
+                    Some(control::ordinary(current.reference())),
+                    MaintenanceResult::Released,
                 )?;
                 let state = self.locked(held)?;
                 let disposition = state.remove(expected);

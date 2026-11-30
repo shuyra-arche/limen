@@ -3,8 +3,11 @@
 use crate::{
     basis::{
         cage::{self, CageOwner, LocalHandle, LocalReceive},
-        cell::{MaintenanceId, MaintenanceMode, MaintenanceRequest, MaintenanceRequestId},
-        flat::{self, Flat, FlatIssuer, FlatPermit, HeldAt, PAIR_MAINTENANCE_TURNS},
+        cell::{MaintenanceId, MaintenanceMode},
+        flat::{
+            self, Flat, FlatIssuer, FlatPermit, HeldAt, MaintenanceRequest, MaintenanceRequestId,
+            PAIR_MAINTENANCE_TURNS,
+        },
         pend::{self, DeliveryMode, HoldingLocator},
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},

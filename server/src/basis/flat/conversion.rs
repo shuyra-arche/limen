@@ -4,14 +4,13 @@ use core::{array, ptr};
 
 use limen_treaty::model::{PageOffset, PageRange, PhysicalAddress};
 
+use super::MaintenanceRequestId;
 use super::{
     Error, Flat, FlatPermit, FlatRight, HOLDING_TURNS, HeldAt, HoldingAccess, HoldingInfo,
     HoldingLocator, State, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, control,
     reserve_error,
 };
-use crate::basis::cell::{
-    AccessId, Cell, CellSlot, MaintenanceId, MaintenanceRequestId, conversion,
-};
+use crate::basis::cell::{AccessId, Cell, CellSlot, MaintenanceId, conversion};
 use crate::metal::{
     identity::treaty::Generation,
     memory::allocator::treaty::{ConversionInput, MAX_CONVERSION_PARTS},
@@ -35,11 +34,9 @@ impl ConversionSource {
 
     fn physical(self) -> conversion::ConversionSource {
         conversion::ConversionSource {
-            held: self.held,
             round: self.round,
             after: self.after,
-            request: self.request,
-            control: control::ordinary(self.control.reference()),
+            control: control::ordinary(self.control.reference()).physical(),
         }
     }
 }
@@ -310,11 +307,28 @@ impl Flat {
                 return Err(Error::Scope);
             }
             state.check_replacement::<1, N>()?;
+            let active = self.check_exit(
+                held,
+                source.held,
+                cell,
+                source.round,
+                source.after,
+                source.request,
+                Some(control::ordinary(source.control.reference())),
+            )?;
             let physical_source = source.physical();
             let inputs = conversion::check_split_many(held, (cell, physical_source), physical)?;
             let output_slots = conversion::check_outputs(held, outputs)?;
             let ready = allocator.preflight(held, inputs)?;
 
+            self.finish_request(
+                held,
+                source.held,
+                source.request,
+                active,
+                source.after,
+                super::MaintenanceResult::Converted,
+            );
             let original = self
                 .locked(held)
                 .expect("original Flat")
@@ -449,12 +463,34 @@ impl Flat {
             }
             let range = PageRange::new(start, end).expect("ordered inputs");
             state.check_replacement::<N, 1>()?;
+            let mut active = [None; N];
+            for (index, source) in sources.iter().enumerate() {
+                active[index] = Some(self.check_exit(
+                    held,
+                    source.held,
+                    cells[index],
+                    source.round,
+                    source.after,
+                    source.request,
+                    Some(control::ordinary(source.control.reference())),
+                )?);
+            }
             let witnesses: [_; N] =
                 array::from_fn(|index| (cells[index], sources[index].physical()));
             let inputs = conversion::check_merge_many(held, witnesses, physical)?;
             let [slot] = conversion::check_outputs(held, [output])?;
             let ready = allocator.preflight(held, inputs)?;
 
+            for (source, active) in sources.iter().zip(active) {
+                self.finish_request(
+                    held,
+                    source.held,
+                    source.request,
+                    active.expect("preflighted exit"),
+                    source.after,
+                    super::MaintenanceResult::Converted,
+                );
+            }
             let state = self.locked(held).expect("original Flat");
             let originals = sources.map(|source| (state.remove(source.held), source.physical()));
             // The exact sources and output owner are preflighted and protected.

@@ -4,19 +4,9 @@ use super::{
     AccessId, Admission, CellId, CellRef, Error, Generation, Role, State, Storage, TurnAccess,
     conversion::ConversionSource,
 };
-pub(super) mod access;
+pub(in crate::basis) mod access;
 mod control;
-mod copy;
-mod request;
-use crate::basis::holding_identity::HeldAt;
-pub(in crate::basis) use access::ObservedSlice;
-pub use access::{MaintenanceAccess, MaintenanceOutcome, MaintenanceReceiver};
 pub(in crate::basis) use control::ControlRef;
-pub use copy::MaintenanceCopy;
-pub use request::{
-    MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState,
-    MaintenanceResult, PreparedInitialMaintenance,
-};
 
 /// Never reused within a Cell instance. A later Holding or maintenance
 /// round cannot consume an earlier drain or synchronization decision.
@@ -45,12 +35,9 @@ pub enum MaintenancePhase {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct Maintenance {
     pub(super) id: MaintenanceId,
-    at: HeldAt,
     mode: MaintenanceMode,
     pub(super) phase: MaintenancePhase,
-    request: MaintenanceRequestId,
     current: ControlRef,
-    successor: Option<ControlRef>,
 }
 
 fn phase(state: &State) -> MaintenancePhase {
@@ -70,58 +57,46 @@ fn set_phase(state: &mut State, phase: MaintenancePhase) {
     maintenance.phase = phase;
 }
 
+impl Maintenance {
+    pub(super) fn initial(cell: CellId, current: ControlRef) -> Self {
+        Self {
+            id: MaintenanceId {
+                cell,
+                round: Generation::FIRST,
+            },
+            mode: MaintenanceMode::ReadWrite,
+            phase: MaintenancePhase::Quiescent { after: None },
+            current,
+        }
+    }
+}
+
+/// The physical gate selected by the original owner of the disposition.
+pub(in crate::basis) enum MaintenanceExit {
+    Open,
+    Shut,
+}
+
 impl CellRef {
+    /// Freeze ordinary admission after the logical owner has preflighted
+    /// its original request and receiving position in this Turn.
     pub(in crate::basis) fn begin_maintenance(
         self,
         held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        request: MaintenanceRequestId,
+        mode: MaintenanceMode,
         current: ControlRef,
-        successor: ControlRef,
     ) -> Result<MaintenanceId, Error> {
-        let offer = request.ready(held, at, self.id, current, successor)?;
         let id = self.preflight_round(held)?;
         self.install_round(
             held,
             Maintenance {
                 id,
-                at,
-                mode: offer.mode,
+                mode,
                 phase: MaintenancePhase::Draining { next: 0 },
-                request,
                 current,
-                successor: offer.successor,
             },
         );
-        request.start(held, offer, id);
         Ok(id)
-    }
-
-    /// Freeze the original Resident for its already accepted close only.
-    /// The Flat has validated the current retirement cursor and DELETE
-    /// owner. A live grouped settlement MAINTAIN is additionally required.
-    pub(in crate::basis) fn begin_maintenance_for_delete(
-        self,
-        held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        request: &'static MaintenanceRequest,
-        actor: ControlRef,
-    ) -> Result<(MaintenanceRequestId, MaintenanceId), Error> {
-        let id = self.preflight_round(held)?;
-        let request = request.start_for_delete(held, at, id, actor)?;
-        self.install_round(
-            held,
-            Maintenance {
-                id,
-                at,
-                mode: MaintenanceMode::ReadOnly,
-                phase: MaintenancePhase::Draining { next: 0 },
-                request,
-                current: actor,
-                successor: None,
-            },
-        );
-        Ok((request, id))
     }
 
     fn preflight_round(self, held: &mut TurnAccess<'_>) -> Result<MaintenanceId, Error> {
@@ -155,11 +130,10 @@ impl CellRef {
     pub(in crate::basis) fn check_maintenance_control(
         self,
         held: &mut TurnAccess<'_>,
-        at: HeldAt,
         id: MaintenanceId,
         current: ControlRef,
     ) -> Result<(), Error> {
-        let state = self.maintained(held, at, id)?;
+        let state = self.maintained(held, id)?;
         let Admission::Maintaining(maintenance) = state.cell.as_ref().expect("live Cell").admission
         else {
             unreachable!("validated maintenance round");
@@ -173,34 +147,27 @@ impl CellRef {
     pub(in crate::basis) fn takeover_maintenance(
         self,
         held: &mut TurnAccess<'_>,
-        at: HeldAt,
         id: MaintenanceId,
-        request: MaintenanceRequestId,
+        current: ControlRef,
         successor: ControlRef,
     ) -> Result<(), Error> {
-        request.check_active(held, at, self.id, id)?;
-        let state = self.maintained(held, at, id)?;
+        self.check_maintenance_control(held, id, current)?;
+        let state = self.maintained(held, id)?;
         let Admission::Maintaining(maintenance) =
             &mut state.cell.as_mut().expect("live Cell").admission
         else {
             unreachable!("validated maintenance round");
         };
-        if maintenance.request != request || maintenance.successor != Some(successor) {
-            return Err(Error::Scope);
-        }
         if matches!(maintenance.phase, MaintenancePhase::Accessing { .. }) {
             return Err(Error::Access);
         }
         maintenance.current = successor;
-        maintenance.successor = None;
-        request.record_takeover(held);
         Ok(())
     }
 
     fn maintained<'a>(
         self,
         held: &'a mut TurnAccess<'_>,
-        at: HeldAt,
         id: MaintenanceId,
     ) -> Result<&'a mut State, Error> {
         let state = held.access(&self.slot.0).expect("original Cell");
@@ -212,9 +179,7 @@ impl CellRef {
             return Err(Error::Scope);
         }
         match record.admission {
-            Admission::Maintaining(maintenance) if maintenance.id == id && maintenance.at == at => {
-                Ok(state)
-            }
+            Admission::Maintaining(maintenance) if maintenance.id == id => Ok(state),
             _ => Err(Error::Scope),
         }
     }
@@ -222,10 +187,9 @@ impl CellRef {
     pub(in crate::basis) fn maintenance_phase(
         self,
         held: &mut TurnAccess<'_>,
-        at: HeldAt,
         id: MaintenanceId,
     ) -> Result<MaintenancePhase, Error> {
-        Ok(phase(self.maintained(held, at, id)?))
+        Ok(phase(self.maintained(held, id)?))
     }
 
     /// A pass to the end of the original slots does not establish drain.
@@ -233,10 +197,9 @@ impl CellRef {
     pub(in crate::basis) fn advance_drain(
         self,
         held: &mut TurnAccess<'_>,
-        at: HeldAt,
         id: MaintenanceId,
     ) -> Result<MaintenancePhase, Error> {
-        let state = self.maintained(held, at, id)?;
+        let state = self.maintained(held, id)?;
         if matches!(phase(state), MaintenancePhase::Draining { .. }) && state.accesses.is_empty() {
             set_phase(state, MaintenancePhase::Synchronizing { after: None });
         }
@@ -253,11 +216,10 @@ impl CellRef {
     pub(in crate::basis) unsafe fn finish_synchronization(
         self,
         held: &mut TurnAccess<'_>,
-        at: HeldAt,
         id: MaintenanceId,
         after: Option<AccessId>,
     ) -> Result<MaintenancePhase, Error> {
-        let state = self.maintained(held, at, id)?;
+        let state = self.maintained(held, id)?;
         if !state.accesses.is_empty() {
             return Err(Error::Access);
         }
@@ -273,119 +235,30 @@ impl CellRef {
         }
     }
 
-    /// Finish only the exact stable round. The Flat caller jointly
-    /// verifies its original Holding and the chosen disposition exit.
-    pub(in crate::basis) fn finish_maintenance(
+    /// Observe the local round under the original Cell Turn. The logical
+    /// owner must match it to its own request before committing an exit.
+    pub(in crate::basis) fn current_maintenance(
         self,
         held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        id: MaintenanceId,
-        after: Option<AccessId>,
-        request: MaintenanceRequestId,
-        current: ControlRef,
-        release: bool,
-    ) -> Result<(), Error> {
-        self.check_maintenance_control(held, at, id, current)?;
-        let result = if release {
-            MaintenanceResult::Released
-        } else {
-            MaintenanceResult::Opened
-        };
-        self.finish_maintenance_with_result(held, at, id, after, request, result)
-    }
-
-    /// Find the original maintenance exit for an independently accepted
-    /// Flat DELETE. A snapshot does not authorize or commit the exit.
-    pub(in crate::basis) fn maintenance_exit_for_delete(
-        self,
-        held: &mut TurnAccess<'_>,
-        at: HeldAt,
-    ) -> Result<Option<(MaintenanceRequestId, MaintenanceId, Option<AccessId>)>, Error> {
+    ) -> Result<Option<(MaintenanceId, MaintenancePhase)>, Error> {
         let state = held.access(&self.slot.0).expect("original Cell");
         let record = state.cell.as_ref().ok_or(Error::Scope)?;
         if state.generation != Some(self.id.generation) || record.role != Role::Ordinary {
             return Err(Error::Scope);
         }
         match record.admission {
+            Admission::Maintaining(maintenance) => Ok(Some((maintenance.id, maintenance.phase))),
             Admission::Open | Admission::Shut => Ok(None),
-            Admission::Maintaining(maintenance) => {
-                if maintenance.id.cell != self.id || maintenance.at != at {
-                    return Err(Error::Scope);
-                }
-                let MaintenancePhase::Quiescent { after } = maintenance.phase else {
-                    return Err(Error::Access);
-                };
-                Ok(Some((maintenance.request, maintenance.id, after)))
-            }
         }
     }
 
-    /// Settle the exact stable round for its original Flat's already
-    /// accepted DELETE. The Flat must revalidate its Shutting phase and
-    /// return receiver in the joint Turn that publishes this result.
-    pub(in crate::basis) fn finish_maintenance_for_delete(
+    pub(in crate::basis) fn check_maintenance_exit(
         self,
         held: &mut TurnAccess<'_>,
-        at: HeldAt,
         id: MaintenanceId,
         after: Option<AccessId>,
-        request: MaintenanceRequestId,
     ) -> Result<(), Error> {
-        self.finish_maintenance_with_result(
-            held,
-            at,
-            id,
-            after,
-            request,
-            MaintenanceResult::Released,
-        )
-    }
-
-    fn finish_maintenance_with_result(
-        self,
-        held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        id: MaintenanceId,
-        after: Option<AccessId>,
-        request: MaintenanceRequestId,
-        result: MaintenanceResult,
-    ) -> Result<(), Error> {
-        let taken_over = self.check_exit(held, at, id, after, request)?;
-        let state = held.access(&self.slot.0).expect("original Cell");
-        state.cell.as_mut().expect("live Cell").admission = match result {
-            MaintenanceResult::Opened => Admission::Open,
-            MaintenanceResult::Released | MaintenanceResult::Converted => Admission::Shut,
-        };
-        request.finish(
-            held,
-            MaintenanceReceipt {
-                held: at,
-                round: id,
-                after,
-                result,
-                taken_over,
-            },
-        );
-        Ok(())
-    }
-
-    fn check_exit(
-        self,
-        held: &mut TurnAccess<'_>,
-        at: HeldAt,
-        id: MaintenanceId,
-        after: Option<AccessId>,
-        request: MaintenanceRequestId,
-    ) -> Result<bool, Error> {
-        let taken_over = request.check_active(held, at, self.id, id)?;
-        let state = self.maintained(held, at, id)?;
-        let Admission::Maintaining(maintenance) = state.cell.as_ref().expect("live Cell").admission
-        else {
-            unreachable!("validated maintenance round");
-        };
-        if maintenance.request != request {
-            return Err(Error::Scope);
-        }
+        let state = self.maintained(held, id)?;
         if phase(state) != (MaintenancePhase::Quiescent { after })
             || !state.accesses.is_empty()
             || !matches!(
@@ -395,7 +268,23 @@ impl CellRef {
         {
             return Err(Error::Access);
         }
-        Ok(taken_over)
+        Ok(())
+    }
+
+    /// Consume an exit already preflighted in this same uninterrupted Turn.
+    pub(in crate::basis) fn commit_maintenance_exit(
+        self,
+        held: &mut TurnAccess<'_>,
+        id: MaintenanceId,
+        exit: MaintenanceExit,
+    ) {
+        let state = self
+            .maintained(held, id)
+            .expect("preflighted physical exit");
+        state.cell.as_mut().expect("original Cell").admission = match exit {
+            MaintenanceExit::Open => Admission::Open,
+            MaintenanceExit::Shut => Admission::Shut,
+        };
     }
 
     pub(super) fn check_conversion(
@@ -403,26 +292,11 @@ impl CellRef {
         held: &mut TurnAccess<'_>,
         source: ConversionSource,
     ) -> Result<(), Error> {
-        self.check_maintenance_control(held, source.held, source.round, source.control)?;
-        self.check_exit(
-            held,
-            source.held,
-            source.round,
-            source.after,
-            source.request,
-        )?;
-        Ok(())
+        self.check_maintenance_control(held, source.round, source.control)?;
+        self.check_maintenance_exit(held, source.round, source.after)
     }
 
     pub(super) fn finish_conversion(self, held: &mut TurnAccess<'_>, source: ConversionSource) {
-        self.finish_maintenance_with_result(
-            held,
-            source.held,
-            source.round,
-            source.after,
-            source.request,
-            MaintenanceResult::Converted,
-        )
-        .expect("preflighted original conversion exit");
+        self.commit_maintenance_exit(held, source.round, MaintenanceExit::Shut);
     }
 }

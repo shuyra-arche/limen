@@ -30,14 +30,12 @@ use limen_treaty::model::{Alignment, ByteLength, PageRange, PhysicalRange};
 use std::{boxed::Box, vec::Vec};
 
 use crate::basis::{
-    cell::{
-        CellConstruction, CellId, MaintenanceId, MaintenanceMode, MaintenanceRequest,
-        MaintenanceRequestId,
-    },
+    cell::{CellConstruction, CellId, MaintenanceId, MaintenanceMode},
     flat::{
         self, Flat, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt,
         HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage,
     },
+    flat::{MaintenanceRequest, MaintenanceRequestId},
     pend::{BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess},
 };
 
@@ -891,10 +889,13 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     use crate::{
         basis::cell::{
             AccessDiscovery, AccessPreparation, AccessStorage, CellConstruction, CellReturn,
-            CellSlot, Error as CellError, MaintenanceAccess, MaintenanceOutcome, MaintenancePhase,
-            MaintenanceReceiver, MaintenanceRequestState, MaintenanceResult, Rights,
+            CellSlot, Error as CellError, MaintenancePhase, Rights,
         },
         basis::flat::{self, MaintenanceSlice, Phase as FlatPhase},
+        basis::flat::{
+            MaintenanceAccess, MaintenanceOutcome, MaintenanceReceiver, MaintenanceRequestState,
+            MaintenanceResult,
+        },
         metal::memory::allocator::treaty::{AllocationConstruction, MappedStorage, RamPurpose},
     };
     use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize};
@@ -1098,6 +1099,24 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             Err(flat::Error::Scope)
         );
         let held = place_cell(&left, at, construction, published, left_hold).unwrap();
+        let pending_offer = maintain.then(|| {
+            let (current, _) = flat_grant(&left, &left_issuer, left_window, FlatRight::Maintain);
+            let (successor, _) = flat_grant(&left, &left_issuer, left_window, FlatRight::Maintain);
+            let request = Box::leak(Box::new(MaintenanceRequest::new()));
+            let ticket = left
+                .prepare_maintenance(
+                    held,
+                    MaintenanceMode::ReadOnly,
+                    current,
+                    successor.reference(),
+                    request,
+                    Fast,
+                )
+                .unwrap();
+            left.accept_maintenance(held, ticket, successor, Fast)
+                .unwrap();
+            (ticket, current, successor)
+        });
         assert_eq!(left.inspect(at).unwrap().unwrap().physical, physical);
         assert_eq!(left.inspect(PageOffset::new(0)), Ok(None));
         assert_eq!(construction.shut(published, Fast), Err(CellError::Access));
@@ -1154,6 +1173,22 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         );
         assert_eq!(first.observe(), Ok(Some(c)));
         assert_eq!(second.observe(), Ok(Some(b)));
+        if let Some((ticket, current, successor)) = pending_offer {
+            assert_eq!(
+                left.begin_maintenance(held, ticket, current, Fast),
+                Err(flat::Error::Gone)
+            );
+            let (new_current, _) = flat_grant(&right, &issuer, right_window, FlatRight::Maintain);
+            assert_eq!(
+                right.begin_maintenance(next, ticket, new_current, Fast),
+                Err(flat::Error::Scope)
+            );
+            assert_eq!(ticket.observe(), Ok(MaintenanceRequestState::Ready));
+            flat::cancel_maintenance_offer(ticket, current).unwrap();
+            current.release().unwrap();
+            successor.release().unwrap();
+            new_current.release().unwrap();
+        }
         let stale = prepare_release(held, left_release);
         assert_eq!(
             left.release(held, returning, left_release, stale, Fast),
@@ -1552,10 +1587,25 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 right.advance_retirement(delete, Fast),
                 Err(flat::Error::Cell(CellError::Access))
             );
-            let MaintenanceReceiver::Zero(resident) = right
-                .maintenance_receiver(next, revoked_round, revoked, Fast)
-                .unwrap()
-            else {
+            let recovery = right.retirement_maintenance(delete, Fast).unwrap().unwrap();
+            assert_eq!(recovery.held, next);
+            assert_eq!(recovery.round, revoked_round);
+            assert_eq!(
+                recovery.phase,
+                MaintenancePhase::Accessing { access: revoked }
+            );
+            let recovered = recovery.receiver.unwrap();
+            assert_eq!(
+                recovered.recover(revoked, Fast),
+                Ok(MaintenanceOutcome::Cancelled)
+            );
+            assert_eq!(
+                right.maintenance_phase(next, revoked_round, Fast),
+                Ok(MaintenancePhase::Synchronizing {
+                    after: Some(revoked)
+                })
+            );
+            let MaintenanceReceiver::Zero(resident) = recovered else {
                 panic!("exact resident zero receiver");
             };
             assert!(core::ptr::eq(resident, work));
@@ -2991,26 +3041,37 @@ fn region_address_index_preserves_identity_and_balances_real_admissions() {
 
 #[test]
 fn maintenance_copy_preflights_both_real_cells_and_settles_their_original_accesses() {
-    std::thread::spawn(check_maintenance_copy::<9>)
+    std::thread::spawn(check_maintenance_copy::<9, false>)
         .join()
         .unwrap();
 }
 
 #[test]
 fn maintenance_copy_preserves_both_quiescent_cells_when_nodes_are_insufficient() {
-    std::thread::spawn(check_maintenance_copy::<8>)
+    std::thread::spawn(check_maintenance_copy::<8, false>)
         .join()
         .unwrap();
 }
 
-fn check_maintenance_copy<const N: usize>() {
+#[test]
+fn maintenance_copy_counts_both_disjoint_maximum_holding_paths_and_byte_grants() {
+    std::thread::spawn(check_maintenance_copy::<{ 7 + 2 * HOLDING_TURNS }, true>)
+        .join()
+        .unwrap();
+    std::thread::spawn(check_maintenance_copy::<{ 6 + 2 * HOLDING_TURNS }, true>)
+        .join()
+        .unwrap();
+}
+
+fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     use crate::basis::{
         cell::{
             AccessStorage, CellConstruction, CellReturn, CellSlot, Error as CellError,
-            MaintenanceCopy, MaintenanceOutcome, MaintenancePhase, MaintenanceReceiver,
+            MaintenancePhase,
         },
         flat,
         flat::MaintenanceSlice,
+        flat::{MaintenanceCopy, MaintenanceOutcome, MaintenanceReceiver},
     };
     use crate::metal::memory::allocator::treaty::{
         AllocationConstruction, MappedStorage, RamPurpose,
@@ -3114,6 +3175,17 @@ fn check_maintenance_copy<const N: usize>() {
     let (source_control, revoke_source_control) =
         flat_grant(&source_flat, &source_issuer, window, FlatRight::Maintain);
     let (target_control, _) = flat_grant(&target_flat, &target_issuer, window, FlatRight::Maintain);
+    let deepen = |mut control| {
+        if DEEP {
+            for _ in 0..HOLDING_TURNS - 2 {
+                control = derive_flat_grant(control).0;
+            }
+            control = move_flat_grant(control);
+        }
+        control
+    };
+    let source_control = deepen(source_control);
+    let target_control = deepen(target_control);
     let (source_reserve, _) = flat_grant(&source_flat, &source_issuer, window, FlatRight::Maintain);
     let (target_reserve, _) = flat_grant(&target_flat, &target_issuer, window, FlatRight::Maintain);
     let (source_release, _) = flat_grant(&source_flat, &source_issuer, window, FlatRight::Release);
@@ -3183,7 +3255,9 @@ fn check_maintenance_copy<const N: usize>() {
         target_flat.maintenance_phase(to, write_round, Fast),
         Ok(MaintenancePhase::Quiescent { after: None })
     );
-    if N < 9 {
+    let mut history = None;
+    let required = if DEEP { 7 + 2 * HOLDING_TURNS } else { 9 };
+    if N < required {
         assert_eq!(
             source_flat.prepare_copy(read, &target_flat, write, copy, Fast),
             Err(flat::Error::Acquire(TurnAcquireError::Capacity))
@@ -3233,10 +3307,47 @@ fn check_maintenance_copy<const N: usize>() {
         };
         assert!(core::ptr::eq(resident, copy));
         assert_eq!(resident.original_pair(ids[1]), Ok(ids));
-        unsafe { resident.copy(ids) }.unwrap();
-        source_flat
-            .finish_copy(&target_flat, ids, resident, Fast)
-            .unwrap();
+        let recovery = MaintenanceReceiver::Copy(resident);
+        assert_eq!(
+            recovery.recover(ids[1], Fast),
+            Err(CellError::Acquire(TurnAcquireError::Busy))
+        );
+        if DEEP {
+            flat::while_copy_executing(resident, ids, || {
+                assert_eq!(
+                    recovery.recover(ids[1], Fast),
+                    Err(CellError::Acquire(TurnAcquireError::Busy))
+                );
+                assert_eq!(
+                    unsafe { resident.copy(ids) },
+                    Err(CellError::Acquire(TurnAcquireError::Busy))
+                );
+                assert_eq!(
+                    source_flat.finish_copy(&target_flat, ids, resident, Fast),
+                    Err(flat::Error::Cell(CellError::Access))
+                );
+                assert_eq!(
+                    target_flat.open_maintained(
+                        to,
+                        write_round,
+                        None,
+                        target_ticket,
+                        target_control,
+                        Fast
+                    ),
+                    Err(flat::Error::Cell(CellError::Access))
+                );
+            });
+            assert_eq!(
+                recovery.recover(ids[1], Fast),
+                Ok(MaintenanceOutcome::Completed)
+            );
+        } else {
+            assert_eq!(
+                unsafe { recovery.advance(ids[1], Fast) },
+                Ok(MaintenanceOutcome::Completed)
+            );
+        }
         assert_eq!(copy.receipt(ids), Ok(Some(MaintenanceOutcome::Completed)));
         source_flat
             .finish_copy(&target_flat, ids, copy, Fast)
@@ -3284,7 +3395,7 @@ fn check_maintenance_copy<const N: usize>() {
             source_flat.finish_copy(&target_flat, next, copy, Fast),
             Err(flat::Error::Cell(CellError::Access))
         );
-        copy.acknowledge(next).unwrap();
+        history = Some(next);
         read.after = Some(next[0]);
         write.after = Some(next[1]);
     }
@@ -3335,6 +3446,22 @@ fn check_maintenance_copy<const N: usize>() {
         assert_eq!(returned.allocation, allocation);
         assert_eq!(returned.physical, physical);
         receipt.acknowledge().unwrap();
+    }
+    if let Some(ids) = history {
+        assert_eq!(source_flat.inspect(from.start), Ok(None));
+        assert_eq!(target_flat.inspect(to.start), Ok(None));
+        source_flat
+            .cancel_copy(&target_flat, ids, copy, Fast)
+            .unwrap();
+        assert_eq!(
+            MaintenanceReceiver::Copy(copy).recover(ids[1], Fast),
+            Ok(MaintenanceOutcome::Cancelled)
+        );
+        copy.acknowledge(ids).unwrap();
+        assert_eq!(
+            MaintenanceReceiver::Copy(copy).recover(ids[1], Fast),
+            Err(CellError::Scope)
+        );
     }
     assert_eq!(allowance.balance(), Ok(balance));
 }

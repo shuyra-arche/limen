@@ -6,6 +6,7 @@
 | [Platform contracts](platforms.md) | What the OpenSBI and UEFI images supply and what each backend establishes |
 | [Early exceptions](exceptions.md) | Emergency stack ownership, saved CPU state and failure shutdown |
 | [Kernel Unit execution](execution.md) | Independent Unit, Room and dispatcher supply, handoff and settlement |
+| [Flat and Cell maintenance](memory-maintenance.md) | Logical consent, physical access, bounded Copy and DELETE recovery |
 | [Verification](../server/tests/README.md) | Host checks, QEMU guests and their expected observations |
 | [Source history](history.md) | Upstream checkpoints and notices |
 
@@ -20,10 +21,11 @@ Cage delivery and Flat maintenance. The Unit retains the original Nest and Cage
 binding. Room retains admission, participation and its Fund ledger. Metal
 retains the local comparator loan, running meter and machine departure receipts.
 
-Flat checks the exact maintenance grant or recovery role under the same Turn as
-the Cell transition. Cell retains the original round, consent identity, drain and
-physical use. A completed consumer settles its original Cell access and any
-persistent Pend registration at the same retirement commit.
+Flat holds maintenance consent, content decisions and operation receivers.
+It checks the exact maintenance grant or recovery role in the same Turn as
+the Cell transition. Cell retains the physical round, current control identity,
+drain and access registration. A completed Mapping settles its original Cell
+access and any persistent Pend registration in the retirement commit.
 
 The owned CPU translation tree is in `basis/nest/table`. Metal MMU interprets
 its descriptor layout, native reads and writes, installation and visibility

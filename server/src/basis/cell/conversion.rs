@@ -6,24 +6,19 @@ use limen_treaty::model::PhysicalRange;
 
 use super::{
     AccessId, AccessStore, Admission, Cell, CellId, CellRef, CellSlot, ControlRef, Error,
-    Generation, MaintenanceId, MaintenanceRequestId, Record, Role, State, Storage, TurnAccess,
+    Generation, MaintenanceId, Record, Role, State, Storage, TurnAccess,
 };
-use crate::{
-    basis::holding_identity::HeldAt,
-    metal::memory::{
-        access::treaty::ram::{RetainedRange, RetainedSnapshot},
-        allocator::treaty::{Allocation, ConversionInput, MAX_CONVERSION_PARTS, Retired},
-    },
+use crate::metal::memory::{
+    access::treaty::ram::{RetainedRange, RetainedSnapshot},
+    allocator::treaty::{Allocation, ConversionInput, MAX_CONVERSION_PARTS, Retired},
 };
 
 /// The exact maintenance boundary that makes an old Holding eligible for
 /// conversion. Flat independently checks the original disposition authority.
 #[derive(Clone, Copy)]
 pub(in crate::basis) struct ConversionSource {
-    pub held: HeldAt,
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
-    pub request: MaintenanceRequestId,
     pub control: ControlRef,
 }
 

@@ -28,7 +28,7 @@ use leaf::LeafSlot;
 use record::Admission;
 pub use record::{DirectSlot, Pend, PendId, RecordSlot};
 #[cfg(any(limen_cooperative, test))]
-pub(super) use reference::ErasedLocator;
+pub(super) use reference::HoldingIdentity;
 pub use reference::{HoldingLocator, RecordObservation, StorageBorrow};
 
 use crate::metal::{memory::allocator::treaty as allocator, sync::treaty::TurnAcquireError};

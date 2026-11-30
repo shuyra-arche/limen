@@ -8,13 +8,13 @@ use crate::{
     basis::{
         cell::{
             AccessPreparation, AccessStorage, CellConstruction, CellReturn, CellSlot,
-            Error as CellError, MaintenanceMode, MaintenancePhase, MaintenanceRequest,
-            MaintenanceRequestState, MaintenanceResult, Rights,
+            Error as CellError, MaintenanceMode, MaintenancePhase, Rights,
         },
         flat::ConversionSource,
         flat::{
             self, ConversionReceipt, Flat, FlatConversion, FlatRight, HeldAt, HoldingOperation,
         },
+        flat::{MaintenanceRequest, MaintenanceRequestState, MaintenanceResult},
         pend::HoldingAccess,
     },
     metal::{

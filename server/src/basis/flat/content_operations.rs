@@ -153,7 +153,7 @@ impl Flat {
             {
                 return Ok(original);
             }
-            let stable = cell.maintenance_phase(held, boundary.held, boundary.maintenance)?;
+            let stable = cell.maintenance_phase(held, boundary.maintenance)?;
             let state = self.locked(held)?;
             if state.original(boundary.held)?.cell.id() != cell.id() {
                 return Err(Error::Scope);

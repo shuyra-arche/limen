@@ -3,15 +3,14 @@
 use limen_treaty::model::PageRange;
 
 use crate::{
-    basis::cell::{
-        ControlRef, MaintenanceId, MaintenanceMode, MaintenanceRequest, MaintenanceRequestId,
-    },
+    basis::cell::{MaintenanceId, MaintenanceMode},
     metal::sync::treaty::{TurnAccess, TurnMode},
 };
 
 use super::{
-    Error, Flat, FlatDelete, HeldAt, MaintenanceControl, RecoveryHolding, RecoveryReference,
-    RecoveryRole, content::ContentDisposition, control,
+    Error, Flat, FlatDelete, HeldAt, MaintenanceControl, MaintenanceRequest, MaintenanceRequestId,
+    RecoveryHolding, RecoveryReference, RecoveryRole, content::ContentDisposition, control,
+    maintenance::request::Control,
 };
 
 impl Flat {
@@ -122,10 +121,9 @@ impl Flat {
         mode: TurnMode,
     ) -> Result<MaintenanceId, Error> {
         let original = ticket.control_successor()?;
-        let ControlRef::Recovery(reference, original_issue) = original else {
+        let control::ControlObservation::Recovery(successor, original_issue) = original else {
             return Err(Error::Scope);
         };
-        let successor: RecoveryReference = reference.typed().ok_or(Error::Scope)?;
         self.with_holding_plan::<5, _>(
             expected,
             mode,
@@ -152,13 +150,14 @@ impl Flat {
                     RecoveryRole::SettlementMaintain,
                     range,
                 )?;
-                Ok(cell.begin_maintenance(
+                self.begin_consented(
                     held,
                     expected,
+                    cell,
                     ticket,
                     MaintenanceControl::recovery(*current, issue).reference(),
                     original,
-                )?)
+                )
             },
         )
     }
@@ -189,13 +188,14 @@ impl Flat {
                     RecoveryRole::SettlementMaintain,
                     range,
                 )?;
-                Ok(cell.takeover_maintenance(
+                self.takeover_held(
                     held,
                     expected,
+                    cell,
                     round,
                     ticket,
                     MaintenanceControl::recovery(*successor, issue).reference(),
-                )?)
+                )
             },
         )
     }
@@ -230,12 +230,20 @@ impl Flat {
                     RecoveryRole::SettlementMaintain,
                     range,
                 )?;
-                Ok(cell.begin_maintenance_for_delete(
+                self.check_unmaintained(held, expected)?;
+                let ticket = request.preflight(held)?;
+                let current = MaintenanceControl::recovery(*settlement, issue).reference();
+                let round =
+                    cell.begin_maintenance(held, MaintenanceMode::ReadOnly, current.physical())?;
+                self.bind_request(held, expected, ticket);
+                ticket.start_independent(
                     held,
                     expected,
-                    request,
-                    MaintenanceControl::recovery(*settlement, issue).reference(),
-                )?)
+                    cell.id(),
+                    round,
+                    Control::Delete(current),
+                );
+                Ok((ticket, round))
             },
         )
     }

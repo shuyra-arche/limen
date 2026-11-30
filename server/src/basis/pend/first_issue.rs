@@ -1,6 +1,6 @@
 //! Grouped FirstIssue for trusted domain owners and resident kernel receivers.
 
-use core::{any::Any, ptr};
+use core::ptr;
 
 use crate::metal::{
     identity::treaty::Generation,
@@ -646,48 +646,9 @@ pub struct Reference<Source: 'static, Permit: 'static> {
     issued_by: IssueId,
 }
 
-/// Opaque reference to a grouped receipt. It carries no acting authority.
-#[derive(Clone, Copy)]
-pub(in crate::basis) struct ErasedReference {
-    // The receiver address is already the slot component of ReceiveId.
-    position: &'static (dyn Any + Sync),
-    generation: Generation,
-    issued_by: IssueId,
-}
-
-impl PartialEq for ErasedReference {
-    fn eq(&self, other: &Self) -> bool {
-        ptr::addr_eq(self.position, other.position)
-            && self.generation == other.generation
-            && self.issued_by == other.issued_by
-    }
-}
-
-impl Eq for ErasedReference {}
-
-impl ErasedReference {
-    pub(in crate::basis) fn typed<Source: Send, Permit: Send>(
-        self,
-    ) -> Option<Reference<Source, Permit>> {
-        let position = (self.position as &dyn Any).downcast_ref()?;
-        Some(Reference {
-            position,
-            id: ReceiveId {
-                slot: ptr::from_ref(position).addr(),
-                generation: self.generation,
-            },
-            issued_by: self.issued_by,
-        })
-    }
-}
-
-impl<Source: Send, Permit: Send> Reference<Source, Permit> {
-    pub(in crate::basis) fn erase(self) -> ErasedReference {
-        ErasedReference {
-            position: self.position,
-            generation: self.id.generation,
-            issued_by: self.issued_by,
-        }
+impl<Source, Permit> Reference<Source, Permit> {
+    pub(in crate::basis) fn identity(self) -> (ReceiveId, IssueId) {
+        (self.id, self.issued_by)
     }
 }
 

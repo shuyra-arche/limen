@@ -11,6 +11,7 @@ use super::{
         ContentEvidence, ContentExit, ContentHolding, ContentPublication,
     },
 };
+use super::{MaintenanceResult, maintenance::request::Control};
 use crate::{
     basis::{
         cell::{CellSlot, construction::ClearedCell},
@@ -137,14 +138,13 @@ impl Flat {
                     cleared.as_ref().expect("unpublished original bytes"),
                 )?;
                 let current = MaintenanceControl::recovery(*current, issue);
-                let prepared =
-                    request.preflight_initial(held, at, candidate.id(), current.reference())?;
-                let ticket = prepared.ticket();
+                let ticket = request.preflight(held)?;
+                let original_cell = candidate.id();
 
                 let (cell, round) = candidate.publish_candidate(
                     held,
                     cleared.take().expect("preflighted original bytes"),
-                    prepared,
+                    current.reference().physical(),
                 );
                 let state = self.locked(held).expect("preflighted original Flat");
                 let published = state.publish(placement, range, cell);
@@ -154,6 +154,14 @@ impl Flat {
                     .get_mut(key)
                     .expect("new Candidate Holding")
                     .content = Some(ContentHolding::candidate(at));
+                self.bind_request(held, at, ticket);
+                ticket.start_independent(
+                    held,
+                    at,
+                    original_cell,
+                    round,
+                    Control::Candidate(current.reference()),
+                );
                 Ok((at, round, ticket))
             })?
         })();
@@ -236,7 +244,7 @@ impl Flat {
             |held, cell| {
                 self.locked(held)?.check_open()?;
                 let control = self.recovery_control(held, boundary.held, current)?;
-                let phase = cell.maintenance_phase(held, boundary.held, boundary.maintenance)?;
+                let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let binding = self.locked(held)?.content_index()?.evidence(decision)?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
@@ -250,14 +258,15 @@ impl Flat {
                     ContentExit::Open,
                     evidence,
                 )?;
-                cell.finish_maintenance(
+                self.finish_maintenance_held(
                     held,
                     boundary.held,
+                    cell,
                     boundary.maintenance,
                     boundary.after,
                     ticket,
-                    control.reference(),
-                    false,
+                    Some(control.reference()),
+                    MaintenanceResult::Opened,
                 )?;
                 let state = self.locked(held).expect("preflighted original Flat");
                 let (content, holding) = state
@@ -311,7 +320,7 @@ impl Flat {
                 }
                 self.check_recovery_role_locked(held, release, role, extent)?;
                 returning.check_empty(held)?;
-                let phase = cell.maintenance_phase(held, boundary.held, boundary.maintenance)?;
+                let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let binding = self.locked(held)?.content_index()?.evidence(decision)?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
@@ -325,14 +334,15 @@ impl Flat {
                     ContentExit::Release,
                     evidence,
                 )?;
-                cell.finish_maintenance(
+                self.finish_maintenance_held(
                     held,
                     boundary.held,
+                    cell,
                     boundary.maintenance,
                     boundary.after,
                     ticket,
-                    control.reference(),
-                    true,
+                    Some(control.reference()),
+                    MaintenanceResult::Released,
                 )?;
                 let state = self.locked(held).expect("preflighted original Flat");
                 let (content, holding) = state
@@ -376,7 +386,7 @@ impl Flat {
                 delete.check_recovery_withdrawal(held, self.id, owner)?;
                 let extent = self.locked(held)?.check_retirement_cursor(boundary.held)?;
                 returning.check_empty(held)?;
-                let phase = cell.maintenance_phase(held, boundary.held, boundary.maintenance)?;
+                let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let binding = self.locked(held)?.content_index()?.evidence(decision)?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
@@ -393,12 +403,15 @@ impl Flat {
                     ContentExit::Release,
                     evidence,
                 )?;
-                cell.finish_maintenance_for_delete(
+                self.finish_maintenance_held(
                     held,
                     boundary.held,
+                    cell,
                     boundary.maintenance,
                     boundary.after,
                     ticket,
+                    None,
+                    MaintenanceResult::Released,
                 )?;
                 let state = self.locked(held).expect("preflighted original Flat");
                 let (content, holding) = state
@@ -443,12 +456,15 @@ impl Flat {
                     return Err(Error::Scope);
                 }
                 let cancellation = content.plan_cancel(holding, boundary)?;
-                cell.finish_maintenance_for_delete(
+                self.finish_maintenance_held(
                     held,
                     boundary.held,
+                    cell,
                     boundary.maintenance,
                     boundary.after,
                     ticket,
+                    None,
+                    MaintenanceResult::Released,
                 )?;
                 let state = self.locked(held).expect("preflighted original Flat");
                 if let Some(cancellation) = cancellation {

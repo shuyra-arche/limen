@@ -12,7 +12,7 @@ use super::{
 use crate::metal::memory::allocator::treaty::{InitialAccess, RamPurpose};
 
 #[cfg(any(limen_cooperative, test))]
-use super::{MaintenanceId, maintenance::PreparedInitialMaintenance};
+use super::{ControlRef, MaintenanceId, maintenance::Maintenance};
 
 /// The original allocation with its complete private mapping cleared. The
 /// actual bytes are initialized outside all ordinary Turns.
@@ -177,12 +177,11 @@ impl<'held> PreparedInitialCell<'held> {
         self,
         held: &mut TurnAccess<'held>,
         cleared: ClearedCell,
-        prepared: PreparedInitialMaintenance<'held>,
+        control: ControlRef,
     ) -> (Cell, MaintenanceId) {
         self.assert_material(&cleared);
-        let id = prepared.id();
-        assert_eq!(id.cell, self.id());
-        let maintenance = prepared.commit(held);
+        let maintenance = Maintenance::initial(self.id(), control);
+        let id = maintenance.id;
         let (cell, permit) =
             self.publish_material(held, cleared, Admission::Maintaining(maintenance));
         self.publish_construction(

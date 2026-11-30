@@ -13,8 +13,7 @@ use crate::{
     basis::{
         cell::{
             AccessPreparation, AccessStorage, CellConstruction, CellSlot, Error as CellError,
-            MaintenancePhase, MaintenanceRequest, MaintenanceRequestState, MaintenanceResult,
-            Rights,
+            MaintenancePhase, Rights,
         },
         flat::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
@@ -22,6 +21,7 @@ use crate::{
             ContentState, ContentStorage, Flat, FlatDelete, FlatRight, RECOVERY_ROLE_COUNT,
             RecoveryHolding, RecoveryIssue, RecoveryReceiver,
         },
+        flat::{MaintenanceRequest, MaintenanceRequestState, MaintenanceResult},
         pend::{
             self,
             initial::{Handle, Revoker},
