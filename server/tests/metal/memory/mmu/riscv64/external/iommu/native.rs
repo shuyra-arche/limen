@@ -300,10 +300,14 @@ pub fn check(boot: Boot<'_>) {
         unsafe { controller.begin_retirement(original) },
         Err(BindingRejection::Rejected(iommu::Error::Stale))
     );
+    assert_eq!(
+        unsafe { controller.begin_refresh(replacement, Refresh::FirstStageBacking) },
+        Err(iommu::Error::Mode)
+    );
+    assert_eq!(controller.unsettled_effect(), None);
     for binding in [replacement, diagnostic] {
         unsafe { binding::retire(&mut controller, binding, |_| {}) };
     }
-    unsafe { endpoints[0].source.enable() }.unwrap();
     nested::check(&mut controller, &mut endpoints[0]);
     endpoints[0].source.stop().unwrap();
     endpoints[1].source.stop().unwrap();

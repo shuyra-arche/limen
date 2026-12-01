@@ -3,13 +3,15 @@ use iommu::{
     Context, Refresh,
     translation::{Access, GuestPage, Roots},
 };
-use limen_server::metal::memory::mmu::treaty::BindingControl;
+use limen_server::metal::memory::mmu::treaty::{BindingControl, BindingProgress};
 
 #[repr(align(16384))]
 struct WideRoot([u64; 2048]);
 static mut ROOT: WideRoot = WideRoot([0; 2048]);
 static mut SECOND: [Page; 2] = [const { Page([0; 512]) }; 2];
 static mut FIRST: [Page; 3] = [const { Page([0; 512]) }; 3];
+static mut NEW_TABLE: Page = Page([0; 512]);
+static mut NEW_DATA: Page = Page([0; 512]);
 static mut DATA: Page = Page([0; 512]);
 
 fn guest(index: u64) -> GuestPage {
@@ -49,7 +51,9 @@ pub(super) fn check(controller: &mut Controller<'_>, endpoint: &mut pci::Edu) {
         },
         pscid: 1,
     };
+    endpoint.source.stop().unwrap();
     let original = unsafe { binding::bind(controller, context) };
+    unsafe { endpoint.source.enable() }.unwrap();
     let refresh = |controller: &mut Controller<'_>, scope| {
         let cmd = unsafe { BindingControl::begin_refresh(controller, original, scope) }.unwrap();
         binding::settle(controller, cmd);
@@ -63,9 +67,11 @@ pub(super) fn check(controller: &mut Controller<'_>, endpoint: &mut pci::Edu) {
     assert_eq!(unsafe { word.read_volatile() }, TAG);
 
     // Deny writes at the second stage while the first still allows them.
+    endpoint.source.stop().unwrap();
     unsafe { (&raw mut second[1].0[4]).write_volatile(stage_two_leaf(Access::Read)) };
     order();
     refresh(controller, Refresh::SecondStage);
+    unsafe { endpoint.source.enable() }.unwrap();
     unsafe { word.write_volatile(!TAG) };
     order();
     endpoint.transfer(IOVA, false);
@@ -76,38 +82,46 @@ pub(super) fn check(controller: &mut Controller<'_>, endpoint: &mut pci::Edu) {
 
     // Restore the second stage alone and verify the read performed under
     // its previous read-only permission actually reached the original word.
+    endpoint.source.stop().unwrap();
     unsafe { (&raw mut second[1].0[4]).write_volatile(stage_two_leaf(Access::ReadWrite)) };
     order();
     refresh(controller, Refresh::SecondStage);
+    unsafe { endpoint.source.enable() }.unwrap();
     endpoint.transfer(IOVA, true);
     assert_eq!(unsafe { word.read_volatile() }, !TAG);
 
     // The same write is independently gated by the first stage.
+    endpoint.source.stop().unwrap();
     unsafe {
         (&raw mut first[2].0[1]).write_volatile(guest(4).leaf(Access::Read));
         word.write_volatile(0);
     }
     order();
     refresh(controller, Refresh::FirstStage);
+    unsafe { endpoint.source.enable() }.unwrap();
     endpoint.transfer(IOVA, true);
     assert_eq!(unsafe { word.read_volatile() }, 0);
+    endpoint.source.stop().unwrap();
     unsafe { (&raw mut first[2].0[1]).write_volatile(guest(4).leaf(Access::ReadWrite)) };
     order();
     refresh(controller, Refresh::FirstStage);
+    unsafe { endpoint.source.enable() }.unwrap();
     endpoint.transfer(IOVA, true);
     assert_eq!(unsafe { word.read_volatile() }, !TAG);
 
     // A missing first-stage table backing must also deny access despite
     // both payload entries allowing writes. Flush cached translations.
+    endpoint.source.stop().unwrap();
     unsafe {
         word.write_volatile(0);
         (&raw mut second[1].0[3]).write_volatile(0);
     }
     order();
-    refresh(controller, Refresh::FirstStage);
-    refresh(controller, Refresh::SecondStage);
+    refresh(controller, Refresh::FirstStageBacking);
+    unsafe { endpoint.source.enable() }.unwrap();
     endpoint.transfer(IOVA, true);
     assert_eq!(unsafe { word.read_volatile() }, 0);
+    endpoint.source.stop().unwrap();
     unsafe {
         (&raw mut second[1].0[3]).write_volatile(
             profile
@@ -116,17 +130,65 @@ pub(super) fn check(controller: &mut Controller<'_>, endpoint: &mut pci::Edu) {
         )
     };
     order();
-    refresh(controller, Refresh::SecondStage);
-    refresh(controller, Refresh::FirstStage);
+    refresh(controller, Refresh::FirstStageBacking);
+    unsafe { endpoint.source.enable() }.unwrap();
     endpoint.transfer(IOVA, true);
     assert_eq!(unsafe { word.read_volatile() }, !TAG);
 
+    // Keep the IOVA, guest address of the table, root and both hardware
+    // tags unchanged. Replace the backing with a table naming a different
+    // guest data page. The previous table and both data pages stay pinned.
+    endpoint.source.stop().unwrap();
+    let new_table = unsafe { &mut *(&raw mut NEW_TABLE) };
+    let new_data = &raw mut NEW_DATA;
+    let new_word = new_data.cast::<u32>();
+    new_table.0[1] = guest(5).leaf(Access::ReadWrite);
+    unsafe {
+        (&raw mut second[1].0[5])
+            .write_volatile(profile.leaf(physical(new_data), Access::ReadWrite).unwrap());
+        (&raw mut second[1].0[3]).write_volatile(
+            profile
+                .leaf(physical(new_table), Access::ReadWrite)
+                .unwrap(),
+        );
+        new_word.write_volatile(0);
+        word.write_volatile(TAG);
+    }
+    order();
+    let change =
+        unsafe { BindingControl::begin_refresh(controller, original, Refresh::FirstStageBacking) }
+            .unwrap();
+    // The original maintenance command owns the queue across both fences.
+    assert!(matches!(
+        controller.observe_change(change),
+        BindingProgress::Pending
+    ));
+    assert_eq!(controller.unsettled_change(), Some(change));
+    assert!(matches!(
+        unsafe { controller.begin_refresh(original, Refresh::FirstStage) },
+        Err(iommu::Error::Busy)
+    ));
+    binding::settle(controller, change);
+    unsafe { endpoint.source.enable() }.unwrap();
+    endpoint.transfer(IOVA, true);
+    assert_eq!(unsafe { word.read_volatile() }, TAG);
+    assert_eq!(unsafe { new_word.read_volatile() }, !TAG);
+
+    endpoint.source.stop().unwrap();
     unsafe { binding::retire(controller, original, |_| {}) };
-    unsafe { word.write_volatile(0) };
+    unsafe {
+        word.write_volatile(0);
+        new_word.write_volatile(0);
+        endpoint.source.enable().unwrap();
+    }
     order();
     endpoint.transfer(IOVA, true);
     assert_eq!(unsafe { word.read_volatile() }, 0);
+    assert_eq!(unsafe { new_word.read_volatile() }, 0);
     boot_diagnostic::write(
         "PASS riscv-iommu nested=sv39-sv39x4 first-table-reads=3 independent-rights=2 withdrawn=1\n",
+    );
+    boot_diagnostic::write(
+        "PASS iommu-nested-backing same-iova=1 same-tags=1 old-untouched=1 new-written=1 withdrawn=2\n",
     );
 }

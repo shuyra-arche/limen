@@ -25,6 +25,9 @@ pub enum Refresh {
     Directory,
     FirstStage,
     SecondStage,
+    /// Refresh a first-stage table backing changed by the guest stage.
+    /// Confirm the guest-stage fence before flushing derived first-stage translations.
+    FirstStageBacking,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,7 +49,9 @@ impl Effect {
     fn first_step(self) -> Step {
         match self {
             Self::Refreshed(_, Refresh::FirstStage) => Step::FirstStage,
-            Self::Refreshed(_, Refresh::SecondStage) => Step::SecondStage,
+            Self::Refreshed(_, Refresh::SecondStage | Refresh::FirstStageBacking) => {
+                Step::SecondStage
+            }
             _ => Step::Directory,
         }
     }
@@ -57,8 +62,21 @@ impl Effect {
         }
     }
 
-    fn requires_first_stage(self) -> bool {
-        matches!(self, Self::Bound(_) | Self::Unbound(_))
+    /// Each step includes its own hardware completion fence. Keep the same
+    /// logical command live until the final dependent step completes.
+    fn next_step(self, completed: Step) -> Option<Step> {
+        match (self, completed) {
+            (Self::Refreshed(_, Refresh::FirstStageBacking), Step::SecondStage) => {
+                Some(Step::FirstStage)
+            }
+            (Self::Bound(_) | Self::Unbound(_), Step::Directory) => Some(Step::FirstStage),
+            (Self::Bound(binding) | Self::Unbound(binding), Step::FirstStage)
+                if binding.context.root.guest().is_some() =>
+            {
+                Some(Step::SecondStage)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -158,15 +176,8 @@ impl Commands {
         if self.queue.observe(window, order)? != expected {
             return Err(Error::Unconfirmed);
         }
-        if matches!(pending.step, Step::Directory) && pending.effect.requires_first_stage() {
-            pending.step = Step::FirstStage;
-            return Err(Error::Busy);
-        }
-        if matches!(pending.step, Step::FirstStage)
-            && pending.effect.requires_first_stage()
-            && pending.effect.binding().context.root.guest().is_some()
-        {
-            pending.step = Step::SecondStage;
+        if let Some(next) = pending.effect.next_step(pending.step) {
+            pending.step = next;
             return Err(Error::Busy);
         }
         let effect = pending.effect;

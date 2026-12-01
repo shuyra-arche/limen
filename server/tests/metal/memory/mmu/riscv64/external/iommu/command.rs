@@ -30,6 +30,15 @@ fn binding_publication_and_retirement_have_disjoint_ids() {
 
 #[test]
 fn a_faulted_second_fence_keeps_the_original_effect() {
+    check_second_fence(false);
+}
+
+#[test]
+fn a_faulted_table_backing_refresh_keeps_both_fences_under_one_command() {
+    check_second_fence(true);
+}
+
+fn check_second_fence(backing: bool) {
     use super::super::{DeviceOrder, DeviceWindow, Error};
     use super::{Commands, Page, Queue, Registers};
     use core::cell::UnsafeCell;
@@ -71,16 +80,30 @@ fn a_faulted_second_fence_keeps_the_original_effect() {
     commands.start(&mut registers).unwrap();
     device_update(STATUS, ENABLE | ACTIVE);
 
+    use super::super::translation::{GuestPage, Roots};
+    let root = if backing {
+        Roots::Nested {
+            first: GuestPage::new(0x1000).unwrap(),
+            second: PhysicalAddress::new(0x4000),
+            gscid: 9,
+        }
+    } else {
+        Roots::from(PhysicalAddress::new(0x3000))
+    };
     let binding = Binding::new(
         controller,
         sequence.next().unwrap(),
         Context {
             device: 7,
-            root: PhysicalAddress::new(0x3000),
+            root,
             pscid: 1,
         },
     );
-    let effect = Effect::Unbound(binding);
+    let effect = if backing {
+        Effect::Refreshed(binding, Refresh::FirstStageBacking)
+    } else {
+        Effect::Unbound(binding)
+    };
     let command = commands
         .slot()
         .unwrap()
@@ -90,12 +113,24 @@ fn a_faulted_second_fence_keeps_the_original_effect() {
     assert_eq!(commands.observe(command, &mut registers), Err(Error::Busy));
     assert_eq!(commands.observe(command, &mut registers), Err(Error::Busy));
     assert_eq!(device_word(TAIL), 2);
+    if backing {
+        assert_eq!(
+            commands.pending.as_ref().unwrap().operation(),
+            super::Invalidate::SecondStage(9)
+        );
+    }
 
     device_update(HEAD, 2);
     assert_eq!(commands.observe(command, &mut registers), Err(Error::Busy));
     assert_eq!(device_word(TAIL), 2);
     assert_eq!(commands.observe(command, &mut registers), Err(Error::Busy));
     assert_eq!(device_word(TAIL), 4);
+    if backing {
+        assert_eq!(
+            commands.pending.as_ref().unwrap().operation(),
+            super::Invalidate::GuestFirstStage(9)
+        );
+    }
 
     device_update(HEAD, 4);
     device_update(STATUS, ENABLE | ACTIVE | FAULT);
