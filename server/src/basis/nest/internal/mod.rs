@@ -10,7 +10,8 @@ mod authority;
 mod context;
 pub use context::{
     ContextId, ContextObservation, ContextPermit, ContextRights, ContextStorage, CpuContextSlot,
-    CpuProgress, CpuUse, MemberStorage,
+    CpuProgress, CpuUse, MemberStorage, RequesterAssociation, RequesterControl, RequesterProgress,
+    RequesterSlot, RequesterSlotId,
 };
 use context::{ContextIndex, Material};
 mod mapping;
@@ -87,6 +88,7 @@ pub enum Error {
     Acquire(TurnAcquireError),
     Table(TableError),
     Switch(SwitchError),
+    Iommu(crate::metal::memory::mmu::external::iommu::Error),
     Cell(cell::Error),
     Pend(pend::Error),
     Busy,

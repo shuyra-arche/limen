@@ -20,6 +20,9 @@ pub enum ContextRights {
     InspectProjectProtectBindAndShut,
     /// Inspect, Shut, BindUnit, Project, Protect and Unproject.
     ManageCpuContext,
+    BindRequester,
+    /// Inspect, Shut and admission of an independently controlled requester.
+    ManageDeviceContext,
 }
 
 impl ContextRights {
@@ -37,6 +40,8 @@ impl ContextRights {
                 ContextRights::InspectProjectProtectBindAndShut => 31,
                 ContextRights::Unproject => 32,
                 ContextRights::ManageCpuContext => 63,
+                ContextRights::BindRequester => 64,
+                ContextRights::ManageDeviceContext => 67,
             }
         }
         bits(self) & bits(required) == bits(required)

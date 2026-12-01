@@ -13,6 +13,7 @@ pub use internal::{
     CpuProgress, CpuUse, Error, LocalNest, MappingId, MappingObservation, MappingRetired,
     MappingRetirement, MappingStorage, MemberStorage, Nest, NestId, NestIssuer, NestReserve,
     Observation, Phase, Placement, Progress, ProjectRequest, ProjectionId, ProjectionObservation,
-    ProjectionPhase, ProjectionProgress, ProjectionStorage, ProtectRequest, RevocationProgress,
+    ProjectionPhase, ProjectionProgress, ProjectionStorage, ProtectRequest, RequesterAssociation,
+    RequesterControl, RequesterProgress, RequesterSlot, RequesterSlotId, RevocationProgress,
     SpanId, SpanObservation, SpanPhase, SpanStorage,
 };

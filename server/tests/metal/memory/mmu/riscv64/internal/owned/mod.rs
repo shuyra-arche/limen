@@ -314,7 +314,7 @@ fn prepare_working_tree(
     tree: &mut Tree<'_>,
     boot: &Boot<'_>,
     range: PhysicalRange,
-    control: Option<PhysicalRange>,
+    control: Option<device::Controls<'_>>,
 ) -> Node {
     let image = boot.image();
     let text = (&raw const limen_test_text_start).addr() as u64;
@@ -352,7 +352,8 @@ fn prepare_working_tree(
     assert!(extent(read_only, writable).covers(extent(witness, witness + PAGE)));
     tree.map(ALIAS, PhysicalAddress::new(witness), LeafAccess::ReadOnly);
     if let Some(control) = control {
-        device::map_registers(tree, control);
+        device::map_registers(tree, control.controller);
+        device::map_registers(tree, control.config);
     }
     tree.link();
     tree.find(2, text).unwrap()
@@ -863,7 +864,8 @@ pub fn check(boot: &mut Boot<'_>) {
     smp::check_pool(boot);
     limen_server::metal::platform::boot::treaty::write("BEGIN owned root construction\n");
     assert_eq!(Context::current(), Some(Context::BARE));
-    let device_registers = device::registers(boot);
+    let device_tree = boot.device_tree_description().unwrap();
+    let device_registers = device::registers(&device_tree);
     let cpu = boot.riscv_cpus().cpu(boot.processor() as u64).unwrap();
     let mmu = RiscvMmu::describe(&cpu).unwrap().unwrap();
     assert!(matches!(mmu.maximum(), MaximumMode::Paged(mode) if mode >= FORMAT));
@@ -991,8 +993,9 @@ pub fn check(boot: &mut Boot<'_>) {
     let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
     let issuer = unsafe { (&mut *(&raw mut ISSUER)).write(issuer) };
     distinct::check(&mut owner, &tree, boot, range);
-    device::with_controller(device_registers, |format| {
+    device::with_controller(&device_tree, device_registers, |format, source| {
         check_contexts(nest, &mut owner, &tree, format);
+        device::check_binding(nest, &mut owner, &tree, format, source);
     });
     check_processor_context(nest, &mut owner, &tree, boot, range, issuer);
     let other = retain_other_context(&mut owner, &tree);
