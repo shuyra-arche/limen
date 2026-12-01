@@ -18,6 +18,7 @@ use limen_treaty::model::ByteOffset;
 const END: u64 = BASE + PAGES as u64 * PAGE;
 const START: u64 = END - PAGE;
 const BYTE: u64 = START + 11;
+const NEIGHBOR: u64 = BYTE - 1;
 static DATA: CellConstruction = CellConstruction::new();
 static INPUT: AccessPreparation = AccessPreparation::new();
 static DIRECT: ByteRequest = ByteRequest::new();
@@ -393,10 +394,130 @@ fn retire(
     assert_eq!(Context::current(), Some(Context::BARE));
 }
 
+// Both bytes lie in one aligned four-byte PMP granule on QEMU virt.
+// The lower byte carries its own read-only Cell grant and mapping identity.
+#[inline(never)]
+fn map_neighbor(
+    fixed: Fixed,
+    cell: CellId,
+) -> (nest::MappingId, limen_server::basis::cell::AccessId) {
+    static ADMIT: AccessPreparation = AccessPreparation::new();
+    let bytes = ByteOffset::new(NEIGHBOR - START)
+        .range(ByteLength::new(1))
+        .unwrap();
+    let access = DATA
+        .prepare(
+            cell,
+            bytes,
+            AccessRequest::for_context(fixed.context, Rights::READ),
+            &ADMIT,
+            Fast,
+        )
+        .unwrap();
+    let mapping = unsafe {
+        fixed.nest.map_fixed(
+            fixed.management,
+            fixed.context,
+            fixed.permit,
+            InternalAddress::new(NEIGHBOR),
+            &ADMIT,
+            access,
+            Fast,
+        )
+    }
+    .unwrap();
+    assert_eq!(
+        fixed.nest.protect_fixed(
+            mapping.projection(),
+            1,
+            Rights::READ_WRITE,
+            fixed.permit,
+            Fast
+        ),
+        Err(nest::Error::Scope)
+    );
+    assert_eq!(
+        fixed
+            .nest
+            .protect_fixed(mapping.projection(), 1, Rights::READ, fixed.permit, Fast),
+        Ok(())
+    );
+    (mapping, access)
+}
+
+fn read_neighbor(current: &mut Current) -> u64 {
+    assert_eq!(current.processor(), smp::peer());
+    assert_eq!(Context::current(), Some(Context::BARE));
+    u64::from(unsafe { (NEIGHBOR as *const u8).read_volatile() })
+}
+
+// The old Unit's actual departure allowed its withdrawn view to retire.
+// The distinct original grant still authorizes its byte for a new Unit.
+#[inline(never)]
+fn settle_neighbor(
+    fixed: Fixed,
+    execution: &'static Resident,
+    mapping: nest::MappingId,
+    access: limen_server::basis::cell::AccessId,
+) {
+    static RECEIPT: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
+    let view = mapping.projection();
+    assert_eq!(fixed.nest.context_projection(fixed.context), Ok(Some(view)));
+    assert_eq!(
+        fixed.nest.advance_fixed(view, Fast),
+        Ok(nest::ProjectionProgress::Active)
+    );
+    let unit = unsafe {
+        handoff::create_with_context_permit(
+            &execution.units,
+            read_neighbor,
+            fixed.nest,
+            fixed.context,
+            fixed.permit,
+            None,
+        )
+    }
+    .unwrap();
+    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let occupied = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(occupied.unit(), unit);
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        occupied,
+    )
+    .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    // publish_data initialized the whole original Cell to zero. Only BYTE
+    // was granted to the old Unit for its single volatile write.
+    assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 0 }));
+    fixed
+        .nest
+        .unproject_fixed(view, 1, fixed.permit, &RECEIPT, Fast)
+        .unwrap();
+    assert_eq!(RECEIPT.observe(view), Ok(None));
+    assert_eq!(
+        fixed.nest.advance_fixed(view, Fast),
+        Ok(nest::ProjectionProgress::Removed)
+    );
+    let original = RECEIPT.observe(view).unwrap().unwrap();
+    assert_eq!(original.access, access);
+    RECEIPT.acknowledge(original).unwrap();
+}
+
 pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     let fixed = open(&input);
     let permit = seed_byte(fixed, input.cell);
     let (mapping, access, revoke) = map(fixed, input.cell);
+    let (neighbor, neighbor_access) = map_neighbor(fixed, input.cell);
     let read = prepare_byte(input.cell, Rights::READ);
     assert_eq!(
         DIRECT.submit(&BYTE_INPUT, read, permit, Operation::Read, Fast),
@@ -404,6 +525,13 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     );
     let unit = run(fixed, execution);
     let exclusion = withdraw(revoke, fixed, execution, mapping, unit, (read, permit));
+    // Direct ownership covers the entire original Cell. Its neighbor still
+    // has a retained grant after the first projection has retired.
+    assert_eq!(
+        DIRECT.submit(&BYTE_INPUT, read, permit, Operation::Read, Fast),
+        Err(cell::Error::Occupied)
+    );
+    settle_neighbor(fixed, execution, neighbor, neighbor_access);
     retire(fixed, input.cell, mapping, access, exclusion);
     DIRECT
         .submit(&BYTE_INPUT, read, permit, Operation::Read, Fast)
@@ -418,7 +546,7 @@ pub(super) fn on_peer(input: Input, execution: &'static Resident) {
 pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
-    static mut ACCESSES: AccessStorage<2> = AccessStorage::new();
+    static mut ACCESSES: AccessStorage<3> = AccessStorage::new();
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     let before = tree.allowance.balance().unwrap();
     let slot = unsafe {
@@ -466,6 +594,9 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
     receipt.acknowledge().unwrap();
     assert_eq!(tree.allowance.balance(), Ok(before));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS fixed-neighbor rw-narrowing-refused=1 read-expansion-refused=1 unit-stopped=1 original-read=1 exact-receipt=1\n",
+    );
     limen_server::metal::platform::boot::treaty::write(
         "PASS fixed-context bare=1 byte=1 unit=1 unmap=1 parent-close=1 direct-handoff=1 original-refund=1\n",
     );

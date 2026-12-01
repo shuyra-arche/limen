@@ -242,6 +242,44 @@ These tests exercise individual controller and translation backends.
 Delivery to a waiting Unit, system-wide retirement of mappings and physical
 boards require separate integration and verification.
 
+### Fixed DMA protection on the RV64 virt PCI bus
+
+QEMU 11.1.3 `virt,iommu-sys=on` exposes one system RISC-V IOMMU to
+the OpenSBI Supervisor guest. Its DDTP Off/Bare selector controls the
+whole routed GPEX bus with one hardware gate. Bare forwards incoming
+bus addresses directly. Off faults PCI memory requests from the group.
+There is one configuration and no address comparator, overlapping region
+priority or per-member mode. The guest checks all root-bus functions and
+the device-tree input routes. The pinned board supplies only the GPEX
+host and two exclusive EDU devices at 00:06.0 and 00:07.0.
+
+Before selecting Bare, the owner takes the original registers, bounded
+command drivers and coherent RAM for every possible EDU transfer. The
+trusted drivers can issue only their authorized four-byte commands.
+The fixture excludes hotplug, reset, ATS, peer traffic and other issuers.
+The host's fw_cfg DMA port and the IOMMU's own queue writes lie outside
+this gate. The guest leaves fw_cfg unused and all IOMMU queues inactive
+during both Bare epochs. This qualification covers the named PCI group.
+
+Closing stops new commands, drains both original EDU engines, disables
+both PCI bus masters and reads back the original complete Off word before
+returning either grant. A resident slot retains the group when its business
+caller returns. A second entry drives the original stop and observes its
+completion, including one deliberately withheld submission acknowledgement.
+The verification guest performs distinct reads
+and writes with both functions, holds one completion while the other
+settles, and checks neighboring RAM. A separately owned fault queue
+captures each original device ID, attempted address and disabled-DMA
+write fault in Off. The guest restores the queue's original configuration.
+
+CPU fixed projections on RV64 OpenSBI have no guest-owned PMP entries.
+Firmware reports a four-byte PMP granule. Two different one-byte views
+within that granule retain separate rights and retirement receipts.
+A local change that would require an independently programmable boundary
+is rejected. The AAVMF EL1 and OVMF profiles use their qualified
+translation facilities and have no independent fixed-region protection
+owner registered here.
+
 ## Early physical exclusions
 
 RV64 supplies the resident image extent from its linker. The UEFI loader
