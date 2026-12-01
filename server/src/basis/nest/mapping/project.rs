@@ -26,6 +26,23 @@ impl ProjectRequest {
 }
 
 impl LocalNest<'_, '_> {
+    /// Apply the same Project registration and native checks on the installed worker.
+    ///
+    /// # Safety
+    /// The caller holds the live CPU root exclusively and preserves its execution
+    /// and table-access paths for the entire native update.
+    pub unsafe fn project(
+        &mut self,
+        request: ProjectRequest,
+        receiver: &'static AccessPreparation,
+        access: AccessId,
+        mode: TurnMode,
+    ) -> Result<ProjectionId, Error> {
+        unsafe {
+            self.projection_editor()
+                .project(request, receiver, access, mode)
+        }
+    }
     /// Select the exact address relation, receiving Context and requested rights.
     /// The secondary owner must still pass the final joint authorization.
     pub fn prepare_project(

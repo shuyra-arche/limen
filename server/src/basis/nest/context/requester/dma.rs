@@ -104,7 +104,7 @@ impl LocalNest<'_, '_> {
         let admission = binding.projection_admission(projection)?;
         let grant = binding.state().acquire(|state| {
             state
-                .additional(original.context)?
+                .context_record(original.context)?
                 .requester
                 .and_then(|member| member.grant)
                 .ok_or(Error::Scope)
@@ -121,7 +121,7 @@ impl LocalNest<'_, '_> {
             }
             let state = held.access(binding.state()).expect("original Nest");
             let member = state
-                .additional(original.context)?
+                .context_record(original.context)?
                 .requester
                 .ok_or(Error::Gone)?;
             if member.source != source.id() || member.grant != Some(grant) || member.revoking {

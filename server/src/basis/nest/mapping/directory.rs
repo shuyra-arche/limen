@@ -287,7 +287,7 @@ impl State {
         *self.view_count(id.context()).expect("original Context") -= 1;
         self.views.reclaim(id);
     }
-    pub(super) fn next_context_view(
+    pub(in crate::basis::nest) fn next_context_view(
         &self,
         id: ProjectionId,
     ) -> Result<Option<ProjectionId>, Error> {

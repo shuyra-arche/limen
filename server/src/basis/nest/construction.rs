@@ -48,7 +48,7 @@ impl NestClose {
     pub fn shut(&self, nest: &Nest, id: NestId, mode: TurnMode) -> Result<(), Error> {
         self.with_original(nest, id, mode, |_, state| {
             let record = state.record(id)?;
-            if record.installed.is_none() {
+            if !record.worker_attached {
                 record.phase = Phase::Draining;
             } else if record.phase == Phase::Open {
                 record.phase = Phase::Shutting;
@@ -78,7 +78,7 @@ impl Default for NestClose {
 impl State {
     fn shut_empty(&mut self, id: NestId) -> Result<(), Error> {
         let record = self.record(id)?;
-        if record.installed.is_some() {
+        if record.worker_attached {
             return Err(Error::State);
         }
         record.phase = Phase::Draining;
@@ -95,17 +95,13 @@ impl State {
         })
     }
 
-    pub(super) fn publish_nest(
-        &mut self,
-        id: NestId,
-        domain: Option<InternalRange>,
-        installed: Option<(TableId, Context)>,
-    ) {
+    pub(super) fn publish_nest(&mut self, id: NestId, domain: Option<InternalRange>) {
         self.generation = Some(id.generation);
         self.record = Some(Record {
             id,
             domain,
-            installed,
+            owner_context: None,
+            worker_attached: false,
             phase: Phase::Open,
             recoverable_refs: 0,
         });
@@ -144,7 +140,7 @@ impl Nest {
                 .map_err(Error::Pend)?;
             held.access(&self.state)
                 .expect("original Nest")
-                .publish_nest(id, Some(domain), None);
+                .publish_nest(id, Some(domain));
             *held.access(&close.0).expect("preflighted close position") = Some(id);
             Ok((id, grant, revoker))
         })?
@@ -215,7 +211,7 @@ impl Nest {
     pub fn advance_empty_retirement(&self, id: NestId) -> Result<Progress, Error> {
         self.state.acquire(|state| {
             let record = state.record(id)?;
-            if record.installed.is_some() || record.phase != Phase::Draining {
+            if record.worker_attached || record.phase != Phase::Draining {
                 return Err(Error::State);
             }
             if state
@@ -257,15 +253,15 @@ impl Nest {
                 if record.phase != Phase::Open {
                     return Err(Error::Shut);
                 }
-                if record.installed.is_some() {
+                if record.worker_attached {
                     return Err(Error::Busy);
                 }
                 if !root.supports_window(record.domain.ok_or(Error::State)?) {
                     return Err(Error::Scope);
                 }
-                record.installed = Some(installed);
+                let context = state.attach_bootstrap(id, installed)?;
                 Ok((
-                    Binding::candidate(self, ContextId::local(id)),
+                    Binding::candidate(self, context),
                     state.contexts.as_mut().map(ContextIndex::take_materials),
                 ))
             })?
