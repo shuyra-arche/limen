@@ -41,3 +41,11 @@ impl ContextId {
 /// Names the original resident control slot for bounded worker discovery.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequesterSlotId(pub(super) NonZeroUsize);
+
+/// One prepaid future association of an exact physical source with a Context.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RequesterReservation {
+    pub(in crate::basis) context: ContextId,
+    pub(in crate::basis) source: RequesterSlotId,
+    pub(super) generation: Generation,
+}

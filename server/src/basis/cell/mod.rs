@@ -115,6 +115,36 @@ pub(in crate::basis) enum Audience {
         crate::basis::nest::identity::ContextId,
         crate::basis::nest::identity::RequesterSlotId,
     ),
+    Reserved(crate::basis::nest::identity::RequesterReservation),
+    Closed(
+        crate::basis::nest::identity::ContextId,
+        &'static [crate::basis::nest::identity::RequesterReservation],
+    ),
+    Qualified(crate::basis::nest::identity::ContextId),
+}
+
+#[cfg(limen_cooperative)]
+impl Audience {
+    fn covers(self, child: Self) -> bool {
+        use Audience::*;
+        match (self, child) {
+            (Qualified(parent), Qualified(id) | Requester(id, _) | Closed(id, _)) => parent == id,
+            (Qualified(parent), Reserved(id)) => parent == id.context,
+            (Requester(parent, source), Reserved(id)) => {
+                parent == id.context && source == id.source
+            }
+            (Closed(parent, members), Reserved(id)) => {
+                parent == id.context && members.contains(&id)
+            }
+            (Closed(parent, allowed), Closed(id, selected)) => {
+                parent == id && selected.iter().all(|member| allowed.contains(member))
+            }
+            (Requester(parent, source), Closed(id, selected)) => {
+                parent == id && selected.iter().all(|member| member.source == source)
+            }
+            _ => self == child,
+        }
+    }
 }
 
 /// Scope selected by the original physical access issuer. An explicit
@@ -150,6 +180,52 @@ impl AccessRequest {
         Self {
             rights,
             audience: Some(Audience::Requester(context, source)),
+        }
+    }
+
+    /// Permit future sources only after the device owner qualifies their entire
+    /// isolation group for the original Context's supported singleton profile.
+    pub fn for_qualified_requesters(
+        context: crate::basis::nest::identity::ContextId,
+        rights: Rights,
+    ) -> Self {
+        Self {
+            rights,
+            audience: Some(Audience::Qualified(context)),
+        }
+    }
+
+    pub const MAX_RESERVATIONS: usize = 8;
+
+    /// The immutable caller-paid list names exact, previously reserved associations.
+    pub fn for_reservations(
+        context: crate::basis::nest::identity::ContextId,
+        members: &'static [crate::basis::nest::identity::RequesterReservation],
+        rights: Rights,
+    ) -> Result<Self, Error> {
+        if members.is_empty()
+            || members.len() > Self::MAX_RESERVATIONS
+            || members.iter().any(|m| m.context != context)
+        {
+            return Err(Error::Scope);
+        }
+        Ok(Self {
+            rights,
+            audience: Some(Audience::Closed(context, members)),
+        })
+    }
+
+    pub fn narrow(self, child: Self) -> Result<Self, Error> {
+        if self.rights.covers(child.rights)
+            && match (self.audience, child.audience) {
+                (Some(parent), Some(child)) => parent.covers(child),
+                (_, None) => true,
+                _ => false,
+            }
+        {
+            Ok(child)
+        } else {
+            Err(Error::Scope)
         }
     }
 

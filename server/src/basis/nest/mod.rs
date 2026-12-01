@@ -10,7 +10,7 @@ mod authority;
 mod construction;
 pub use construction::{NestClose, NestManagement};
 pub(in crate::basis) mod identity;
-pub use identity::{ContextId, NestId, RequesterSlotId};
+pub use identity::{ContextId, NestId, RequesterReservation, RequesterSlotId};
 mod context;
 use context::{ContextIndex, Material};
 pub use context::{
@@ -681,10 +681,39 @@ impl LocalNest<'_, '_> {
             self.cancel_preparation(TurnMode::Slow)?;
             return Ok(Progress::Pending);
         }
-        let mapping = self.binding.state().acquire(|state| {
+        // Visit independently owned obligations even if a native owner is
+        // still waiting for a processor exit or a requester drain.
+        let contexts_pending = self.context_material.is_some() && self.drain_contexts()?;
+        let (mapping, span, indexed) = self.binding.state().acquire(|state| {
             state.record(self.id())?;
-            Ok::<_, Error>(state.mappings.first())
+            let mapping = state.mappings.next_retirement();
+            if let Some(id) = mapping {
+                state.mappings.close(id)?;
+            }
+            let span = state
+                .spans
+                .next_retirement()
+                .and_then(|(id, phase, range)| {
+                    (phase == SpanPhase::Open || !state.mappings.overlaps(range))
+                        .then_some((id, phase))
+                });
+            Ok::<_, Error>((
+                mapping,
+                span,
+                !state.mappings.is_empty() || !state.spans.is_empty(),
+            ))
         })??;
+        if let Some((span, phase)) = span {
+            match phase {
+                SpanPhase::Open => self.begin_release_span(span)?,
+                SpanPhase::Shutting
+                    if self.work.prepared.is_none() && self.work.active.is_none() =>
+                {
+                    self.finish_release_span(span)?
+                }
+                SpanPhase::Shutting => (),
+            }
+        }
         if let Some(mapping) = self
             .work
             .active
@@ -700,23 +729,8 @@ impl LocalNest<'_, '_> {
             {
                 unsafe { self.advance_projection(mapping.projection(), TurnMode::Slow) }?;
             }
-            return Ok(Progress::Pending);
         }
-        let pending_span = self.binding.state().acquire(|state| {
-            let record = state.record(self.id())?;
-            if record.phase != Phase::Draining || record.recoverable_refs != 0 {
-                return Err(Error::Busy);
-            }
-            Ok(state.spans.first())
-        })??;
-        if let Some((id, phase)) = pending_span {
-            match phase {
-                SpanPhase::Open => self.begin_release_span(id)?,
-                SpanPhase::Shutting => self.finish_release_span(id)?,
-            }
-            return Ok(Progress::Pending);
-        }
-        if self.context_material.is_some() && self.drain_contexts()? {
+        if contexts_pending || indexed {
             return Ok(Progress::Pending);
         }
         // Draining closes new admission. Never retain the Nest Turn across

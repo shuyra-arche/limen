@@ -116,7 +116,7 @@ impl LocalNest<'_, '_> {
         grant.plan_admission(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             grant.check_admission(held).map_err(Error::Pend)?;
-            if !admission.device_active(binding, held, source.id())? {
+            if !admission.device_active(binding, held, source.id(), run.reservation)? {
                 return Err(Error::Shut);
             }
             let state = held.access(binding.state()).expect("original Nest");

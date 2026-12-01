@@ -2,7 +2,7 @@
 
 use core::{cmp::Ordering, ptr};
 
-use limen_treaty::model::InternalRange;
+use limen_treaty::model::{InternalAddress, InternalRange};
 
 use crate::{
     basis::pend::{LeafAuthorization, Registration},
@@ -30,6 +30,7 @@ pub struct SpanObservation {
 }
 
 struct Span {
+    mapping_cursor: usize,
     id: SpanId,
     range: InternalRange,
     phase: SpanPhase,
@@ -58,6 +59,7 @@ impl<const CAPACITY: usize> Default for SpanStorage<CAPACITY> {
 }
 
 pub(super) struct SpanIndex {
+    retirement_after: InternalAddress,
     scope: usize,
     entries: GenerationTable<'static, usize, Span>,
     tree: Tree,
@@ -74,6 +76,7 @@ impl SpanIndex {
         let entries =
             GenerationTable::new(scope, &mut storage.entries).map_err(|_| Error::Capacity)?;
         Ok(Self {
+            retirement_after: InternalAddress::new(0),
             scope,
             entries,
             tree: Tree::new(&mut storage.links),
@@ -128,6 +131,7 @@ impl SpanIndex {
         assert_eq!(id.0.slot(), key.slot());
         assert_eq!(id.0.generation(), key.generation());
         let span = Span {
+            mapping_cursor: 0,
             id,
             range,
             phase: SpanPhase::Open,
@@ -204,13 +208,33 @@ impl SpanIndex {
         Ok(())
     }
 
-    /// Select one actual address-index member, never a full scan.
-    pub(super) fn first(&self) -> Option<(SpanId, SpanPhase)> {
-        let slot = self.tree.first()?;
+    pub(super) fn next_mapping_slot(
+        &mut self,
+        id: SpanId,
+        capacity: usize,
+    ) -> Result<usize, Error> {
+        let span = self.original(id)?;
+        let slot = span.mapping_cursor;
+        span.mapping_cursor = (slot + 1) % capacity;
+        Ok(slot)
+    }
+
+    pub(super) fn next_retirement(&mut self) -> Option<(SpanId, SpanPhase, InternalRange)> {
+        let slot = self
+            .tree
+            .lower_bound(|slot| {
+                let (_, span) = self
+                    .entries
+                    .published_at(slot.index())
+                    .expect("indexed Span");
+                self.retirement_after.cmp(&span.range.start())
+            })
+            .or_else(|| self.tree.first())?;
         let (_, span) = self
             .entries
             .published_at(slot.index())
             .expect("indexed Span");
-        Some((span.id, span.phase))
+        self.retirement_after = span.range.end();
+        Some((span.id, span.phase, span.range))
     }
 }
