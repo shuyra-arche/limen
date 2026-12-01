@@ -37,7 +37,7 @@ impl<Permit: Copy> LeafAuthorization<Permit> {
         self.admission = Admission::Shut;
     }
 
-    pub(super) fn is_shut(&self) -> bool {
+    pub(in crate::basis) fn is_shut(&self) -> bool {
         self.admission.check_open() == Err(Error::Revoked)
     }
 }
