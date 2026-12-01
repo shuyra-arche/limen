@@ -112,13 +112,93 @@ static mut CONTROL: MaybeUninit<limen_server::metal::memory::mmu::treaty::LocalC
     MaybeUninit::uninit();
 static mut OWNER: MaybeUninit<LocalNest<'static, 'static>> = MaybeUninit::uninit();
 
-pub(super) fn start(root: RetainedRoot<CellPage>, firmware: core::ops::Range<usize>) {
-    use limen_server::metal::{
-        platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus,
-    };
+pub(super) struct Domain {
+    nest: &'static Nest,
+    id: nest::NestId,
+    management: pend::HoldingAccess<nest::NestManagement>,
+}
+
+#[inline(never)]
+pub(super) fn check_empty_domain() -> Domain {
     static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
+    static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
+    static MANAGEMENT: DirectSlot<nest::NestManagement> = DirectSlot::new();
+    static NEXT: DirectSlot<nest::NestManagement> = DirectSlot::new();
+    static CONTROLS: [DirectSlot<nest::ContextPermit>; 4] = [const { DirectSlot::new() }; 4];
+    let nest = unsafe {
+        (&mut *(&raw mut NEST)).write(
+            Nest::new_with_contexts(
+                &mut *(&raw mut SPANS),
+                &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut CONTEXTS),
+            )
+            .unwrap(),
+        )
+    };
+    let window = InternalAddress::new(ADDRESS)
+        .range(limen_treaty::model::ByteLength::new(PAGE))
+        .unwrap();
+    let (id, grant, _, closer) = nest.publish_empty(window, &MANAGEMENT, Fast).unwrap();
+    assert_eq!(nest.observe(id).unwrap().root, None);
+    assert_eq!(nest.observe(id).unwrap().domain, Some(window));
+    let ids = [0, 1, 2].map(|i| {
+        let (context, admin, _) = nest
+            .create_empty_context(grant, &CONTROLS[i], Fast)
+            .unwrap();
+        assert_eq!(nest.inspect_context(admin, Fast).unwrap().root, None);
+        assert_eq!(nest.context_cpu_use(context), Ok(None));
+        (context, admin)
+    });
+    assert!(matches!(
+        nest.create_empty_context(grant, &CONTROLS[3], Fast),
+        Err(nest::Error::Capacity)
+    ));
+    nest.shut_context_authorized(ids[1].1, Fast).unwrap();
+    nest.retire_empty_context(ids[1].0).unwrap();
+    let (reused, admin, _) = nest
+        .create_empty_context(grant, &CONTROLS[3], Fast)
+        .unwrap();
+    assert_ne!(reused, ids[1].0);
+    assert_eq!(nest.inspect_context(ids[1].1, Fast), Err(nest::Error::Gone));
+    assert!(nest.inspect_context(ids[0].1, Fast).is_ok());
+    grant.release().unwrap();
+    closer.shut().unwrap();
+    for _ in 0..4 {
+        if nest.advance_empty_retirement(id).unwrap() == nest::Progress::Retired {
+            break;
+        }
+    }
+    assert_eq!(nest.observe(id), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_context(reused), Err(nest::Error::Gone));
+    admin.release().unwrap();
+    for (_, admin) in ids {
+        admin.release().unwrap();
+    }
+    let (next, management, _, _) = nest.publish_empty(window, &NEXT, Fast).unwrap();
+    assert_ne!(next, id);
+    assert_eq!(closer.shut(), Err(nest::Error::Gone));
+    Domain {
+        nest,
+        id: next,
+        management,
+    }
+}
+
+pub(super) fn start(
+    root: RetainedRoot<CellPage>,
+    firmware: core::ops::Range<usize>,
+    domain: Domain,
+) {
+    use limen_server::metal::{
+        platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus,
+    };
+    let Domain {
+        nest,
+        id: next,
+        management,
+    } = domain;
     // Both working trees map the firmware bytes throughout this handshake.
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
     let tree = DeviceTree::new(bytes).unwrap();
@@ -129,11 +209,21 @@ pub(super) fn start(root: RetainedRoot<CellPage>, firmware: core::ops::Range<usi
     let control = unsafe { (&mut *(&raw mut CONTROL)).write(admit_context(mmu).unwrap()) };
     let mut bound = unsafe { root.bind(control, Fast) }.ok().unwrap();
     unsafe { bound.install() }.unwrap();
-    let nest = unsafe {
-        (&mut *(&raw mut NEST))
-            .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap())
+    let owner = unsafe {
+        (&mut *(&raw mut OWNER)).write(
+            nest.attach_local_root(management, bound, Fast)
+                .ok()
+                .unwrap()
+                .0,
+        )
     };
-    unsafe { (&mut *(&raw mut OWNER)).write(nest.publish(bound).ok().unwrap()) };
+    assert_eq!(owner.id(), next);
+    assert!(nest.observe(next).unwrap().root.is_some());
+    let outside = InternalAddress::new(ADDRESS + PAGE)
+        .range(limen_treaty::model::ByteLength::new(PAGE))
+        .unwrap();
+    assert_eq!(owner.reserve_span(outside), Err(nest::Error::Scope));
+    management.release().unwrap();
 }
 
 pub(super) fn map_peer(test: Peer) {

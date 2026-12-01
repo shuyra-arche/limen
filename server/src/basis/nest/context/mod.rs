@@ -30,7 +30,7 @@ use crate::metal::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContextObservation {
-    pub root: TableId,
+    pub root: Option<TableId>,
     pub phase: Phase,
 }
 
@@ -104,6 +104,68 @@ impl ContextIndex {
         })
     }
 
+    pub(super) fn next_id(&self, nest: NestId) -> Result<ContextId, Error> {
+        let key = self.records.next_key().map_err(|error| match error {
+            ReserveError::IdentityExhausted => Error::Exhausted,
+            _ => Error::Capacity,
+        })?;
+        Ok(ContextId::at(
+            nest,
+            Key::new((), key.slot(), key.generation()),
+        ))
+    }
+
+    pub(super) fn publish(&mut self, id: ContextId, root: Option<TableId>) {
+        let key = self.key(id).expect("directory Context");
+        let reservation = self.records.reserve().expect("preflighted Context");
+        assert_eq!(reservation.key(), key);
+        let record = ContextRecord {
+            view: ContextObservation {
+                root,
+                phase: Phase::Open,
+            },
+            cpu: None,
+            requester: None,
+            units: 0,
+            projection: None,
+            transfer: None,
+        };
+        assert!(self.records.publish(reservation, record).is_ok());
+        self.live += 1;
+    }
+
+    fn settle(&mut self, key: Key<usize>) {
+        self.records
+            .detach(key)
+            .expect("original withdrawn Context");
+        let (done, _) = self.records.reclaim(key).expect("detached Context");
+        self.records.release(done).expect("original Context slot");
+        self.live -= 1;
+    }
+
+    pub(super) fn settle_empty(&mut self, id: ContextId) -> Result<(), Error> {
+        let key = self.key(id)?;
+        let record = self.records.get(key).ok_or(Error::Gone)?;
+        if record.view.phase == Phase::Open || record.view.root.is_some() {
+            return Err(Error::State);
+        }
+        self.settle(key);
+        Ok(())
+    }
+
+    pub(super) fn drain_empty(&mut self) -> bool {
+        if self.live == 0 {
+            return false;
+        }
+        let cursor = self.cursor;
+        self.cursor = (cursor + 1) % self.records.capacity();
+        if let Some((key, record)) = self.records.published_at(cursor) {
+            assert!(record.view.root.is_none());
+            self.settle(key);
+        }
+        true
+    }
+
     pub(super) fn take_materials(&mut self) -> Materials {
         self.cursor = 0;
         self.materials.take().expect("unpublished Context storage")
@@ -138,7 +200,7 @@ impl super::State {
     ) -> Result<(Phase, crate::metal::memory::mmu::treaty::Context), Error> {
         if id.is_local() {
             let r = self.record(id.nest())?;
-            return Ok((r.phase, r.context));
+            return Ok((r.phase, r.installed.ok_or(Error::Gone)?.1));
         }
         let r = self.additional(id)?;
         let Some(ProcessorState::Installed(native)) = r.cpu else {
@@ -206,7 +268,7 @@ impl Nest {
             let parent = state.record(id.nest())?;
             if id.is_local() {
                 return Ok(ContextObservation {
-                    root: parent.root,
+                    root: Some(parent.installed.ok_or(Error::Gone)?.0),
                     phase: parent.phase,
                 });
             }
@@ -399,12 +461,11 @@ impl LocalNest<'_, '_> {
                 if state.record(binding.id())?.phase != Phase::Open {
                     return Err(Error::Shut);
                 }
-                let index = state.contexts.as_ref().ok_or(Error::Capacity)?;
-                let key = index.records.next_key().map_err(|e| match e {
-                    ReserveError::IdentityExhausted => Error::Exhausted,
-                    _ => Error::Capacity,
-                })?;
-                let id = ContextId::at(binding.id(), Key::new((), key.slot(), key.generation()));
+                let id = state
+                    .contexts
+                    .as_ref()
+                    .ok_or(Error::Capacity)?
+                    .next_id(binding.id())?;
                 let (holding, revoker) = receiver
                     .publish(held, ContextPermit { id, rights })
                     .map_err(Error::Pend)?;
@@ -414,38 +475,17 @@ impl LocalNest<'_, '_> {
                     .contexts
                     .as_mut()
                     .expect("preflighted directory");
-                let reservation = index
-                    .records
-                    .reserve()
-                    .expect("preflighted Context identity");
-                assert_eq!(key, reservation.key());
                 let (root, material) = retain(original.take().expect("unconsumed Context root"));
-                let observation = ContextObservation {
-                    root,
-                    phase: Phase::Open,
-                };
                 let slot = &mut self
                     .context_material
                     .as_mut()
-                    .expect("published Context storage")[key.slot().index()];
+                    .expect("published Context storage")[id
+                    .directory_position()
+                    .expect("directory Context")
+                    .slot()
+                    .index()];
                 assert!(slot.replace(material).is_none());
-                assert!(
-                    index
-                        .records
-                        .publish(
-                            reservation,
-                            ContextRecord {
-                                view: observation,
-                                cpu: None,
-                                requester: None,
-                                units: 0,
-                                projection: None,
-                                transfer: None
-                            }
-                        )
-                        .is_ok()
-                );
-                index.live += 1;
+                index.publish(id, Some(root));
                 Ok((id, holding, revoker))
             })
             .map_err(Error::from)
@@ -475,7 +515,7 @@ impl LocalNest<'_, '_> {
         if id.nest() != binding.id() {
             return Err(Error::Scope);
         }
-        let key = binding.state().acquire(|state| {
+        let step = binding.state().acquire(|state| {
             state.record(id.nest())?;
             let index = state.contexts.as_mut().ok_or(Error::Gone)?;
             let key = index.key(id)?;
@@ -484,13 +524,18 @@ impl LocalNest<'_, '_> {
                 return Err(Error::State);
             }
             if record.units != 0 {
-                return Ok(None);
+                return Ok(Err(Progress::Pending));
             }
             record.view.phase = Phase::Draining;
-            Ok(Some(key))
+            if record.view.root.is_none() {
+                index.settle(key);
+                return Ok(Err(Progress::Retired));
+            }
+            Ok(Ok(key))
         })??;
-        let Some(key) = key else {
-            return Ok(Progress::Pending);
+        let key = match step {
+            Ok(key) => key,
+            Err(progress) => return Ok(progress),
         };
         // Material is accessed only through the exclusive LocalNest. No Nest
         // Turn is held while the original table and allocator Turns are acquired.
@@ -498,7 +543,7 @@ impl LocalNest<'_, '_> {
             .context_material
             .as_mut()
             .expect("published Context storage")[key.slot().index()];
-        match slot.as_mut().expect("retained Context material") {
+        match slot.as_mut().expect("retained native Context material") {
             Material::Processor => {
                 binding.state().acquire(|state| {
                     let record = state.additional(id)?;
@@ -561,13 +606,7 @@ impl LocalNest<'_, '_> {
         binding.state().acquire(|state| {
             state.record(id.nest())?;
             let index = state.contexts.as_mut().ok_or(Error::Gone)?;
-            index
-                .records
-                .detach(key)
-                .expect("original withdrawn Context");
-            let (done, _) = index.records.reclaim(key).expect("detached Context");
-            index.records.release(done).expect("original Context slot");
-            index.live -= 1;
+            index.settle(key);
             *slot = None;
             Ok::<_, Error>(Progress::Retired)
         })?
@@ -589,17 +628,23 @@ impl LocalNest<'_, '_> {
                         record.view.phase,
                     )
                 });
-            if step.is_none() {
-                index.cursor += 1;
-            }
+            index.cursor = (index.cursor + 1) % index.records.capacity();
             Ok::<_, Error>(Some(step))
         })??;
         match step {
             None => return Ok(false),
             Some(None) => (),
-            Some(Some((id, Phase::Open))) => self.shut_context(id)?,
-            Some(Some((id, _))) => {
-                self.advance_context_retirement(id, TurnMode::Slow)?;
+            Some(Some((id, phase))) => {
+                let step = if phase == Phase::Open {
+                    self.shut_context(id)
+                } else {
+                    self.advance_context_retirement(id, TurnMode::Slow)
+                        .map(|_| ())
+                };
+                match step {
+                    Ok(()) | Err(Error::Gone) => (),
+                    Err(error) => return Err(error),
+                }
             }
         }
         Ok(true)
