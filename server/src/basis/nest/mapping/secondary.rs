@@ -303,6 +303,7 @@ impl State {
             // This native device owner has paid for one idle leaf position.
             return Err(Error::Capacity);
         }
+        self.allows_new_effect(relation.range)?;
         relation
             .placement
             .check(self, context.nest(), relation.range)?;

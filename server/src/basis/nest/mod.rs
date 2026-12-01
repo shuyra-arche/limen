@@ -8,7 +8,9 @@ use limen_treaty::model::{ByteLength, InternalAddress, InternalRange};
 
 mod authority;
 mod construction;
+mod exclusion;
 pub use construction::{NestClose, NestManagement};
+pub use exclusion::{Exclusion, ExclusionStorage};
 pub(in crate::basis) mod identity;
 pub use identity::{ContextId, NestId, RequesterReservation, RequesterSlotId};
 mod context;
@@ -128,6 +130,7 @@ pub struct Nest {
 }
 
 pub(crate) struct State {
+    exclusions: &'static mut [Option<Exclusion>],
     generation: Option<Generation>,
     record: Option<Record>,
     contexts: Option<ContextIndex>,
@@ -157,6 +160,7 @@ impl State {
         {
             return Err(Error::Scope);
         }
+        self.allows_new_effect(range)?;
         if self.mappings.overlaps(range) {
             return Err(Error::Conflict);
         }
@@ -332,6 +336,7 @@ impl Nest {
     ) -> Result<Self, Error> {
         Ok(Self {
             state: TurnLock::new(State {
+                exclusions: &mut [],
                 generation: None,
                 record: None,
                 contexts,
@@ -749,6 +754,9 @@ impl LocalNest<'_, '_> {
             return Ok(Progress::Pending);
         }
         self.binding.state().acquire(|state| {
+            if state.has_exclusions() {
+                return Ok(Progress::Pending);
+            }
             let record = state.record(self.id())?;
             assert_eq!(record.phase, Phase::Draining);
             assert_eq!(record.recoverable_refs, 0);
@@ -762,10 +770,9 @@ impl LocalNest<'_, '_> {
                     .return_materials(material);
             }
             state.record = None;
-            Ok::<(), Error>(())
-        })??;
-        self.retired = true;
-        Ok(Progress::Retired)
+            self.retired = true;
+            Ok::<_, Error>(Progress::Retired)
+        })?
     }
 }
 
