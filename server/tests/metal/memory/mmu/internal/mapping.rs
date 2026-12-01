@@ -2655,6 +2655,7 @@ unsafe fn check_expansion_retirement(
     tables: [Table; 2],
     address: u64,
 ) -> MappingId {
+    static PROJECTION: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
     static RECEIPT: nest::MappingRetirement = nest::MappingRetirement::new();
     let mut retired = None;
     let mut earlier = None;
@@ -2662,10 +2663,12 @@ unsafe fn check_expansion_retirement(
         let projection = mapping.projection();
         let original = mapping;
         let before = owner.observe_projection(projection).unwrap();
-        owner
-            .observe_retirement(original, before.revision, &RECEIPT, Fast)
-            .unwrap();
+        owner.observe_retirement(original, &RECEIPT, Fast).unwrap();
         assert_eq!(RECEIPT.observe(original), Ok(None));
+        owner
+            .observe_projection_retirement(projection, before.revision, &PROJECTION, Fast)
+            .unwrap();
+        assert_eq!(PROJECTION.observe(projection), Ok(None));
         if let Some(earlier) = earlier {
             assert_eq!(RECEIPT.acknowledge(earlier), Err(nest::Error::Gone));
         }
@@ -2716,6 +2719,9 @@ unsafe fn check_expansion_retirement(
             mapping: original,
             placement: nest::Placement::Reserved(span),
             range: before.range,
+        };
+        let view_result = nest::ProjectionRetired {
+            projection,
             observed_revision: before.revision,
             revision: before.revision,
             target_revision: Some(before.revision + 1),
@@ -2755,7 +2761,14 @@ unsafe fn check_expansion_retirement(
         assert_ne!(mapping, original);
         assert_eq!(RECEIPT.observe(original), Ok(Some(result)));
         assert_eq!(RECEIPT.observe(mapping), Err(nest::Error::Gone));
+        assert_eq!(PROJECTION.observe(projection), Ok(Some(view_result)));
+        assert_eq!(
+            PROJECTION.observe(mapping.projection()),
+            Err(nest::Error::Gone)
+        );
         RECEIPT.acknowledge(result).unwrap();
+        assert_eq!(PROJECTION.observe(projection), Ok(Some(view_result)));
+        PROJECTION.acknowledge(view_result).unwrap();
         assert_eq!(RECEIPT.observe(original), Err(nest::Error::Gone));
         earlier = Some(result);
     }

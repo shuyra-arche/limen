@@ -2,7 +2,7 @@
 
 use super::super::{Binding, ContextId, Error, LocalNest, NestId, Phase};
 use super::super::{ContextPermit, State};
-use super::{ActiveWork, Inline, Mapping, MappingId, Placement};
+use super::{ActiveWork, Inline, MappingId, Placement};
 use crate::{
     basis::{
         cell::{
@@ -164,6 +164,7 @@ pub(in super::super) struct Projection {
     pub(super) access: AcceptedAccess,
     pub(super) revision: u64,
     target: Option<Protection>,
+    pub(super) retirement: Option<&'static super::ProjectionRetirement>,
     pub(super) phase: ProjectionPhase,
     pub(super) authorization: Option<Registration>,
     // Taken only by the exclusive local owner into its persistent work
@@ -185,6 +186,7 @@ impl Projection {
             translation: translation.into(),
             revision: 1,
             target: None,
+            retirement: None,
             phase: ProjectionPhase::Installing,
         }
     }
@@ -221,15 +223,6 @@ pub(super) struct View<'a> {
     pub(super) placement: Placement,
     pub(super) range: InternalRange,
     pub(super) projection: &'a mut Projection,
-}
-
-impl Mapping {
-    pub(super) fn primary_observation(&self) -> ProjectionObservation {
-        match &self.primary {
-            Inline::Live(projection) => projection.observation(self.placement, self.range),
-            Inline::Settled(observation) => *observation,
-        }
-    }
 }
 
 impl Projection {
@@ -273,7 +266,7 @@ impl State {
         let projection = match id.secondary {
             None => match &mut mapping.primary {
                 Inline::Live(projection) => projection,
-                Inline::Settled(_) => return Err(Error::Gone),
+                Inline::Settled => return Err(Error::Gone),
             },
             Some(_) if mapping.secondary == Some(id) => {
                 &mut self
