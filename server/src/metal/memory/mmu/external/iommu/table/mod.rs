@@ -133,3 +133,8 @@ pub unsafe fn map_leaf<M: TableMaterial>(
 mod root;
 #[cfg(limen_cooperative)]
 pub use root::{FrozenTree, TreeRetirement};
+
+#[cfg(limen_cooperative)]
+mod binding;
+#[cfg(limen_cooperative)]
+pub use binding::{TreeUse, TreeUsePhase};

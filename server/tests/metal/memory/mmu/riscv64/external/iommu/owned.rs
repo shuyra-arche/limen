@@ -1,5 +1,5 @@
 //! Real Cell-backed Sv39 tables for the retained PCI EDU requester.
-use super::{Page, binding, iommu, order, pci};
+use super::{Page, iommu, order, pci};
 use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
@@ -18,11 +18,10 @@ use limen_server::{
             },
             mmu::{
                 external::iommu::{
-                    table::{FrozenTree, map_leaf},
+                    table::{FrozenTree, TreeUsePhase, map_leaf},
                     translation::{Access, Sv39},
                 },
                 table::{TableBranch, TableError, TableId, TableProgress, TableStore},
-                treaty::{BindingControl, BindingEffect},
             },
         },
         sync::treaty::TurnMode::Fast,
@@ -180,12 +179,26 @@ pub(super) fn check(
     let charged = allowance.balance().unwrap();
     assert_ne!(charged, original);
     order();
-    let context = iommu::Context {
-        device: endpoint.input(),
-        root: tree.physical(),
-        pscid: 9,
-    };
-    let bound = unsafe { binding::bind(controller, context.into()) };
+    let (tree, error) = unsafe { tree.begin_binding(controller, u32::MAX, 9) }
+        .err()
+        .unwrap();
+    assert_eq!(tree.id(), r);
+    assert_eq!(error, iommu::Error::Address);
+    let mut usage = unsafe { tree.begin_binding(controller, endpoint.input(), 9) }
+        .ok()
+        .unwrap();
+    assert!(matches!(usage.phase(), TreeUsePhase::Publishing(_)));
+    assert_eq!(
+        unsafe { usage.begin_withdrawal(controller) },
+        Err(iommu::Error::Busy)
+    );
+    let mut usage = usage.into_withdrawn_tree().err().unwrap();
+    assert_eq!(
+        super::retry(|| usage.observe(controller)),
+        TreeUsePhase::Active
+    );
+    assert_eq!(controller.binding(endpoint.input()), Some(usage.binding()));
+    assert_eq!(usage.tree_id(), r);
     unsafe { endpoint.source.enable() }.unwrap();
     unsafe { word.write_volatile(TAG) };
     order();
@@ -197,15 +210,19 @@ pub(super) fn check(
     endpoint.transfer(IOVA, true);
     assert_eq!(unsafe { word.read_volatile() }, TAG);
     endpoint.source.stop().unwrap();
-    let command = unsafe { controller.begin_retirement(bound) }.unwrap();
+    unsafe { usage.begin_withdrawal(controller) }.unwrap();
+    assert!(matches!(usage.phase(), TreeUsePhase::Withdrawing(_)));
+    let mut usage = usage.into_withdrawn_tree().err().unwrap();
     assert_eq!(allowance.balance(), Ok(charged));
     for (store, id, allocation) in pages {
         assert_eq!(store.locate(allocation), Ok(Some(id)));
     }
     assert_eq!(
-        binding::settle(controller, command),
-        BindingEffect::Unbound(bound)
+        super::retry(|| usage.observe(controller)),
+        TreeUsePhase::Withdrawn
     );
+    let tree = usage.into_withdrawn_tree().ok().unwrap();
+    assert_eq!(tree.id(), r);
     assert!(!endpoint.source.enabled().unwrap());
     // The retired device directory must deny the same IOVA even with BME set.
     unsafe { word.write_volatile(!TAG) };
@@ -221,6 +238,9 @@ pub(super) fn check(
     for (store, _, allocation) in pages {
         assert_eq!(store.locate(allocation), Ok(None));
     }
+    super::boot_diagnostic::write(
+        "PASS iommu-tree-binding rejected-return=1 publish-held=1 withdrawal-held=1 original-tree=1\n",
+    );
     super::boot_diagnostic::write(
         "PASS iommu-owned-tree cells=3 frozen=1 dma-rw=1 read-only=1 retained-to-unbind=1 old-iova-blocked=1 exact-refund=3\n",
     );
