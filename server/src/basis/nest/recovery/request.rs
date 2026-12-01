@@ -49,6 +49,8 @@ pub enum RecoveryDecision {
 pub(in crate::basis::nest) struct Request {
     pub(in crate::basis::nest) attempt: RecoveryAttempt,
     pub(in crate::basis::nest) terms: RecoveryAddress,
+    #[cfg(target_arch = "riscv64")]
+    pub(in crate::basis::nest) delivered: bool,
     pub(in crate::basis::nest) decision: RecoveryDecision,
     pub(in crate::basis::nest) grant: Option<Registration>,
 }
@@ -187,6 +189,27 @@ impl Nest {
         })?
     }
 
+    /// Close any undecided trusted attempt in the same Turn as the Unit's End.
+    /// The continuous grant remains discoverable until finish_end releases it.
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn close_fault_attempt(
+        &self,
+        id: RecoveryRequestId,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+    ) {
+        let state = held.access(&self.state).expect("original Nest");
+        if let Some(r) = state
+            .requests
+            .get_mut(id.0.slot().index())
+            .and_then(|s| s.current.as_mut())
+            && r.attempt.request == id
+            && r.delivered
+            && r.decision == RecoveryDecision::Waiting
+        {
+            r.decision = RecoveryDecision::Cancelled;
+        }
+    }
+
     #[cfg(target_arch = "riscv64")]
     pub(crate) fn cancel_original_request(&self, id: RecoveryRequestId) -> Result<(), Error> {
         let attempt = self.state.acquire(|s| {
@@ -217,37 +240,32 @@ impl Nest {
         attempt: RecoveryAttempt,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
-        let (original, source, reservation) = self.state.acquire(|state| {
+        let retry = self.prepare_retry(attempt)?;
+        #[cfg(target_arch = "riscv64")]
+        if retry.original.delivered {
+            // A trusted Copy successor must also update the Unit and deliver
+            // its new descriptor in the same commit as this generation.
+            return Err(Error::Scope);
+        }
+        let mut space = TurnWorkspace::<{ 4 + 2 * pend::MAX_DEPTH }>::new();
+        let mut plan = space.plan();
+        retry.plan(&mut plan)?;
+        plan.acquire(mode, |held| retry.commit(held))?
+    }
+
+    pub(super) fn prepare_retry(&self, attempt: RecoveryAttempt) -> Result<Retry<'_>, Error> {
+        self.state.acquire(|state| {
             let original = *state.request(attempt)?;
-            Ok::<_, Error>((
+            Ok(Retry {
+                nest: self,
                 original,
-                state.check_recovery_address(original.terms)?.source,
-                state
+                source: state.check_recovery_address(original.terms)?.source,
+                reservation: state
                     .spans
                     .authorization(original.terms.span)?
                     .ok_or(Error::State)?,
-            ))
-        })??;
-        let grant = original.grant.ok_or(Error::Shut)?;
-        let mut space = TurnWorkspace::<{ 4 + 2 * pend::MAX_DEPTH }>::new();
-        let mut plan = space.plan();
-        plan.insert(&self.state).expect("original Nest");
-        source.plan(&mut plan).map_err(Error::Flat)?;
-        grant.plan_admission(&mut plan).map_err(Error::Pend)?;
-        reservation.plan_admission(&mut plan).map_err(Error::Pend)?;
-        plan.acquire(mode, |held| {
-            source.validate(held).map_err(Error::Flat)?;
-            grant.check_admission(held).map_err(Error::Pend)?;
-            reservation.check_admission(held).map_err(Error::Pend)?;
-            let state = held.access(&self.state).expect("original Nest");
-            state.check_recovery_address(original.terms)?;
-            let r = state.request(attempt)?;
-            if r.decision != RecoveryDecision::Waiting || r.grant != Some(grant) {
-                return Err(Error::State);
-            }
-            r.attempt.generation =
-                Generation::next(Some(attempt.generation)).ok_or(Error::Exhausted)?;
-            Ok(r.attempt)
+                grant: original.grant.ok_or(Error::Shut)?,
+            })
         })?
     }
 
@@ -386,7 +404,48 @@ impl<'nest> RequestAdmission<'nest> {
             terms,
             decision: RecoveryDecision::Waiting,
             grant: Some(grant),
+            #[cfg(target_arch = "riscv64")]
+            delivered: false,
         });
         Ok(attempt)
+    }
+}
+
+pub(super) struct Retry<'a> {
+    nest: &'a Nest,
+    pub(super) original: Request,
+    source: BoundSource,
+    reservation: Registration,
+    grant: Registration,
+}
+impl<'a> Retry<'a> {
+    pub(super) fn plan(
+        &self,
+        plan: &mut crate::metal::sync::treaty::TurnPlan<'a, '_>,
+    ) -> Result<(), Error> {
+        plan.insert(&self.nest.state).expect("original Nest");
+        self.source.plan(plan).map_err(Error::Flat)?;
+        self.grant.plan_admission(plan).map_err(Error::Pend)?;
+        self.reservation.plan_admission(plan).map_err(Error::Pend)
+    }
+
+    pub(super) fn commit(
+        &self,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+    ) -> Result<RecoveryAttempt, Error> {
+        self.source.validate(held).map_err(Error::Flat)?;
+        self.grant.check_admission(held).map_err(Error::Pend)?;
+        self.reservation
+            .check_admission(held)
+            .map_err(Error::Pend)?;
+        let state = held.access(&self.nest.state).expect("original Nest");
+        state.check_recovery_address(self.original.terms)?;
+        let r = state.request(self.original.attempt)?;
+        if r.decision != RecoveryDecision::Waiting || r.grant != Some(self.grant) {
+            return Err(Error::State);
+        }
+        r.attempt.generation =
+            Generation::next(Some(r.attempt.generation)).ok_or(Error::Exhausted)?;
+        Ok(r.attempt)
     }
 }

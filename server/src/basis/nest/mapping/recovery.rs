@@ -73,6 +73,20 @@ impl Nest {
         attempt: RecoveryAttempt,
         mode: TurnMode,
     ) -> Result<bool, Error> {
+        Ok(self
+            .with_recovery_ready::<{ 5 + 3 * MAX_DEPTH }, _>(attempt, mode, |_| (), |_| ())?
+            .is_some())
+    }
+
+    /// Commit a dependent admission while the exact projection, source and
+    /// request grants are still protected by their original owners.
+    pub(crate) fn with_recovery_ready<'object, const N: usize, R>(
+        &'static self,
+        attempt: RecoveryAttempt,
+        mode: TurnMode,
+        join: impl FnOnce(&mut crate::metal::sync::treaty::TurnPlan<'object, '_>),
+        commit: impl FnOnce(&mut crate::metal::sync::treaty::TurnAccess<'_>) -> R,
+    ) -> Result<Option<R>, Error> {
         let r = self.state.acquire(|s| s.request(attempt).copied())??;
         let RecoveryDecision::Published {
             input,
@@ -80,38 +94,39 @@ impl Nest {
             revision,
         } = r.decision
         else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(grant) = r.grant else {
-            return Ok(false);
+            return Ok(None);
         };
         let binding = Binding::candidate(self, r.terms.context);
         let mapping = id.mapping();
         let admission = match binding.projection_admission(id) {
             Ok(a) => a,
-            Err(Error::Gone) => return Ok(false),
+            Err(Error::Gone) => return Ok(None),
             Err(e) => return Err(e),
         };
-        let mut space = TurnWorkspace::<{ 5 + 3 * MAX_DEPTH }>::new();
+        let mut space = TurnWorkspace::<{ N }>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
+        join(&mut plan);
         admission.plan(&mut plan)?;
         grant.plan_admission(&mut plan).map_err(Error::Pend)?;
         let result = plan.acquire(mode, |held| {
             match grant.check_admission(held) {
                 Ok(()) => {}
-                Err(crate::basis::pend::Error::Revoked) => return Ok(false),
+                Err(crate::basis::pend::Error::Revoked) => return Ok(None),
                 Err(e) => return Err(Error::Pend(e)),
             }
             let state = held.access(binding.state()).expect("original Nest");
             let current = state.request(attempt)?;
             if current.decision != r.decision || current.grant != Some(grant) {
-                return Ok(false);
+                return Ok(None);
             }
             let source = state.check_recovery_address(r.terms)?;
             let m = state.mappings.original(mapping)?;
             if !m.admits_project() || m.placement != Placement::Reserved(r.terms.span) {
-                return Ok(false);
+                return Ok(None);
             }
             let (range, target) = (m.range, m.target);
             let span = state.spans.observe(r.terms.span)?.range;
@@ -119,11 +134,12 @@ impl Nest {
                 .source
                 .check_resident(held, span, range, target, input.held, input.publication)
                 .map_err(Error::Flat)?;
-            admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
+            let ready = admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
                 Ok(view.projection.revision == revision
                     && view.projection.phase == ProjectionPhase::Active
                     && view.projection.rights.covers(r.terms.access))
-            })
+            })?;
+            Ok(ready.then(|| commit(held)))
         })?;
         match result {
             Err(
@@ -137,7 +153,7 @@ impl Nest {
                         crate::basis::pend::Error::Revoked | crate::basis::pend::Error::Exhausted,
                     ),
                 ),
-            ) => Ok(false),
+            ) => Ok(None),
             other => other,
         }
     }

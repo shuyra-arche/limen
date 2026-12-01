@@ -152,6 +152,16 @@ use limen_server::basis::nest::{ContextId, CpuContextSlot, CpuProgress, Nest};
 use limen_server::metal::memory::mmu::treaty::LocalContext;
 use limen_treaty::model::PhysicalAddress;
 
+type PeerCounter = limen_server::metal::chrono::riscv64::counter::Counter<'static>;
+type FaultSign = limen_server::basis::sign::Sign<'static, 1, Occupancy>;
+static mut COUNTER: MaybeUninit<PeerCounter> = MaybeUninit::uninit();
+static mut SIGN: MaybeUninit<FaultSign> = MaybeUninit::uninit();
+pub(super) fn fault_clock() -> &'static limen_server::metal::chrono::treaty::Clock {
+    unsafe { (&*(&raw const COUNTER)).assume_init_ref() }.clock()
+}
+pub(super) fn fault_sign() -> &'static FaultSign {
+    unsafe { (&*(&raw const SIGN)).assume_init_ref() }
+}
 static mut PEER_CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
 static mut PEER_CONTEXT: MaybeUninit<CpuContextSlot> = MaybeUninit::uninit();
 
@@ -232,6 +242,12 @@ fn install_context(
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
     let tree = DeviceTree::new(bytes).unwrap();
     let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
+    let source = RiscvTimebase::describe(&tree).unwrap().unwrap();
+    let counter = unsafe { PeerCounter::admit(source, peer() as u64) }.unwrap();
+    unsafe {
+        (&mut *(&raw mut COUNTER)).write(counter);
+        (&mut *(&raw mut SIGN)).write(FaultSign::new(fault_clock()));
+    }
     let cpu = cpus.cpu(peer() as u64).unwrap();
     let control = unsafe { admit_context(RiscvMmu::describe(&cpu).unwrap().unwrap()) }.unwrap();
     let control = unsafe { (&mut *(&raw mut PEER_CONTROL)).write(control) };

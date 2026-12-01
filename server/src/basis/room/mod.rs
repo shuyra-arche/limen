@@ -580,6 +580,40 @@ impl RoomState {
         Ok(())
     }
 
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn ready_after(&self, original: Occupancy) -> bool {
+        self.units.iter().flatten().any(|entry| {
+            entry.unit == original.unit
+                && entry.admission == original.admission
+                && matches!(entry.placement, Placement::Ready(next) if Some(next.0) == original.id.0.checked_add(1))
+        })
+    }
+
+    /// A previously woken fault lost its eligibility before the next entry.
+    /// Its same prepaid admission can return to Waiting with a fresh Tock.
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn rearm_after(&mut self, original: Occupancy, tock: TockId) -> Result<(), Error> {
+        let index = self.ready[..self.ready_len].iter().position(|&slot| {
+            self.units[slot].as_ref().is_some_and(|entry| entry.unit == original.unit
+                && entry.admission == original.admission
+                && matches!(entry.placement, Placement::Ready(next) if Some(next.0) == original.id.0.checked_add(1)))
+        }).ok_or(Error::Gone)?;
+        let entry = self.units[self.ready[index]]
+            .as_mut()
+            .expect("ready admission");
+        let Placement::Ready(next) = entry.placement else {
+            unreachable!("matched Ready");
+        };
+        entry.placement = Placement::Waiting {
+            occupancy: original,
+            tock,
+            next,
+        };
+        self.ready.copy_within(index + 1..self.ready_len, index);
+        self.ready_len -= 1;
+        Ok(())
+    }
+
     pub(crate) fn settle_timeout(
         &mut self,
         occupancy: Occupancy,

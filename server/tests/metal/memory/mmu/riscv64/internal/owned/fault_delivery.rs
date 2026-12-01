@@ -19,11 +19,19 @@ static INPUT: TurnLock<Option<(Permit, nest::SpanId, u64)>> = TurnLock::new(None
 static LEAVE: TurnLock<Option<Occupancy>> = TurnLock::new(None);
 static RESULT: TurnLock<Option<Result<nest::RecoveryAttempt, handoff::Error>>> =
     TurnLock::new(None);
-const LIMIT: u64 = u64::MAX - 1;
+static SHORT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static LIMIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 #[derive(Clone, Copy)]
 pub(super) enum Step {
     Start(&'static Nest, nest::ContextId, Permit, nest::SpanId, u64),
     Deliver,
+    Park,
+    Redeliver,
+    Expire,
+    Wake(bool),
+    Resume(Option<u64>),
+    Cancel,
+    ParkAndCancel,
     End,
 }
 unsafe extern "C" {
@@ -41,8 +49,22 @@ unsafe extern "C" fn read(address: u64) -> u64 {
 }
 fn run(current: &mut Current) -> u64 {
     let (permit, span, address) = INPUT.acquire(|s| s.take().unwrap()).unwrap();
+    let clock = smp::fault_clock();
+    let ticks = if SHORT.load(core::sync::atomic::Ordering::Relaxed) {
+        clock.frequency().get() / 4
+    } else {
+        4 * clock.frequency().get()
+    };
+    let count = clock.sample().unwrap().count() + ticks;
+    LIMIT.store(count, core::sync::atomic::Ordering::Relaxed);
     current
-        .bind_fault_source(&ORIGINAL, span, permit, LIMIT)
+        .bind_fault_source(
+            &ORIGINAL,
+            span,
+            permit,
+            smp::fault_sign(),
+            clock.deadline(count),
+        )
         .unwrap();
     unsafe {
         current
@@ -76,8 +98,110 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &nest::CpuContextSlot, step
             let leave = LEAVE.acquire(|s| s.unwrap()).unwrap();
             let r = Stopped::discover(&exec.units, &exec.room, &exec.dispatchers, leave)
                 .unwrap()
-                .deliver_peer(slot, Fast);
+                .deliver_peer(slot, smp::fault_sign(), Fast);
             RESULT.acquire(|s| assert!(s.replace(r).is_none())).unwrap();
+        }
+        Step::Park => {
+            let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
+            let stopped =
+                Stopped::discover(&exec.units, &exec.room, &exec.dispatchers, original).unwrap();
+            stopped.arm(smp::fault_sign()).unwrap();
+        }
+        Step::Redeliver => {
+            let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
+            let parked =
+                handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+            let next = parked.redeliver(smp::fault_sign(), Fast);
+            RESULT
+                .acquire(|s| assert!(s.replace(next).is_none()))
+                .unwrap();
+        }
+        Step::Expire => {
+            let original = LEAVE.acquire(|s| s.take().unwrap()).unwrap();
+            let parked =
+                handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+            let clock = smp::fault_clock();
+            let deadline = LIMIT.load(core::sync::atomic::Ordering::Relaxed);
+            while clock.sample().unwrap().count() < deadline {
+                core::hint::spin_loop();
+            }
+            assert_eq!(
+                parked.redeliver(smp::fault_sign(), Fast),
+                Err(handoff::Error::Timing)
+            );
+            parked.expire(smp::fault_sign()).unwrap();
+            handoff::finish_end(&exec.units, &exec.room, original.unit()).unwrap();
+            assert!(matches!(
+                exec.units.reap(original.unit()),
+                Ok(End::Faulted(_))
+            ));
+        }
+        Step::Wake(expected) => {
+            let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
+            let parked =
+                handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+            assert_eq!(parked.wake(smp::fault_sign()), Ok(expected));
+        }
+        Step::Resume(expected) => {
+            let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
+            let parked =
+                handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+            let next = parked.resume(&exec.dispatchers, smp::fault_sign()).unwrap();
+            if let Some(value) = expected {
+                let next = next.expect("original frame re-entered");
+                assert_eq!(next.unit(), original.unit());
+                assert_ne!(next, original);
+                handoff::vacate(&exec.units, &exec.room, &exec.dispatchers, next).unwrap();
+                handoff::finish_end(&exec.units, &exec.room, next.unit()).unwrap();
+                assert_eq!(exec.units.reap(next.unit()), Ok(End::Returned { value }));
+                LEAVE.acquire(|s| s.take().unwrap()).unwrap();
+            } else {
+                assert!(next.is_none());
+            }
+        }
+        Step::Cancel => {
+            let original = LEAVE.acquire(|s| s.take().unwrap()).unwrap();
+            let parked =
+                handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+            parked.cancel(smp::fault_sign()).unwrap();
+            handoff::finish_end(&exec.units, &exec.room, original.unit()).unwrap();
+            assert!(matches!(
+                exec.units.reap(original.unit()),
+                Ok(End::Faulted(_))
+            ));
+        }
+        Step::ParkAndCancel => {
+            let original = LEAVE.acquire(|s| s.take().unwrap()).unwrap();
+            let stopped =
+                Stopped::discover(&exec.units, &exec.room, &exec.dispatchers, original).unwrap();
+            let report = exec
+                .dispatchers
+                .pending_page_fault(original)
+                .unwrap()
+                .unwrap();
+            let sign = smp::fault_sign();
+            let foreign = limen_server::basis::sign::Sign::<1, Occupancy>::new(smp::fault_clock());
+            assert_eq!(stopped.arm(&foreign), Err(handoff::Error::Timing));
+            stopped.arm(sign).unwrap();
+            assert_eq!(stopped.arm(sign), Err(handoff::Error::Gone));
+            assert!(
+                exec.dispatchers
+                    .pending_page_fault(original)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+                    .unwrap()
+                    .is_none()
+            );
+            let parked =
+                handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+            assert_eq!(parked.expire(sign), Err(handoff::Error::Timing));
+            parked.cancel(sign).unwrap();
+            handoff::finish_end(&exec.units, &exec.room, original.unit()).unwrap();
+            assert_eq!(exec.units.reap(original.unit()), Ok(End::Faulted(report)));
+            assert_eq!(ORIGINAL.request(), Ok(None));
         }
         Step::End => {
             let leave = LEAVE.acquire(|s| s.take().unwrap()).unwrap();
@@ -101,7 +225,8 @@ pub(super) fn check(
     source: pend::HoldingAccess<NestReserve>,
     peer: (nest::ContextId, Permit),
     page: u64,
-    while_mapped: impl FnOnce(&mut dyn FnMut()),
+    mut publication: impl FnMut(Option<nest::RecoveryAttempt>, &mut dyn FnMut(bool)),
+    expected: u64,
 ) {
     static mut STORAGE: copy::Storage<1, 1> = copy::Storage::new();
     static mut QUEUE: MaybeUninit<copy::FaultCopy> = MaybeUninit::uninit();
@@ -119,13 +244,14 @@ pub(super) fn check(
     assert!(queue.claim(pull, Fast).unwrap().is_none());
     nest.configure_fault_route(span, source, push, Fast)
         .unwrap();
-    while_mapped(&mut || {
+    publication(None, &mut |_| {
         assert_eq!(deliver(), Err(handoff::Error::Nest(nest::Error::Scope)));
         assert!(queue.claim(pull, Fast).unwrap().is_none());
     });
     let first = deliver().unwrap();
     assert_eq!(deliver(), Ok(first));
-    smp::fault_work(Step::End);
+    let first_deadline = LIMIT.load(core::sync::atomic::Ordering::Relaxed);
+    smp::fault_work(Step::ParkAndCancel);
     assert_eq!(
         nest.recovery_decision(first),
         Ok(nest::RecoveryDecision::Cancelled)
@@ -142,14 +268,17 @@ pub(super) fn check(
     assert_eq!(old.target.context, peer.0);
     assert_eq!(old.pc.get(), (&raw const n14_delivery_load).addr() as u64);
     assert_eq!(old.target.address.get(), page + 8);
-    assert_eq!(old.deadline, LIMIT);
+    assert_eq!(old.deadline, first_deadline);
     let bytes = queue.descriptor(claim).unwrap();
     assert_eq!(&bytes[..8], &[1, 13, 0, 0, 0, 0, 0, 0]);
     assert_eq!(
         u64::from_le_bytes(bytes[24..32].try_into().unwrap()),
         page + 8
     );
-    assert_eq!(u64::from_le_bytes(bytes[32..].try_into().unwrap()), LIMIT);
+    assert_eq!(
+        u64::from_le_bytes(bytes[32..].try_into().unwrap()),
+        first_deadline
+    );
     assert_eq!(owner.claim_at(0), Ok(Some(claim)));
     queue.release_claim(claim).unwrap();
     let (next, same) = queue.claim(pull, Fast).unwrap().unwrap();
@@ -167,6 +296,74 @@ pub(super) fn check(
         nest.acknowledge_recovery(r, nest::RecoveryDecision::Cancelled)
             .unwrap();
     }
+    SHORT.store(true, core::sync::atomic::Ordering::Relaxed);
+    smp::fault_work(start);
+    let expired = deliver().unwrap();
+    smp::fault_work(Step::Park);
+    smp::fault_work(Step::Redeliver);
+    assert_eq!(
+        RESULT.acquire(|s| s.take().unwrap()).unwrap(),
+        Err(handoff::Error::Nest(nest::Error::Copy(
+            copy::Error::Capacity
+        )))
+    );
+    assert_eq!(ORIGINAL.request(), Ok(Some(expired)));
+    let (claim, expired_notice) = queue.claim(pull, Fast).unwrap().unwrap();
+    assert_eq!(queue.receive(claim), Ok(expired_notice));
+    smp::fault_work(Step::Expire);
+    nest.acknowledge_recovery(expired, nest::RecoveryDecision::Cancelled)
+        .unwrap();
+    SHORT.store(false, core::sync::atomic::Ordering::Relaxed);
+    // A Pager may publish before the fault dispatcher has armed its Tock.
+    smp::fault_work(start);
+    let early = deliver().unwrap();
+    let (claim, early_notice) = queue.claim(pull, Fast).unwrap().unwrap();
+    assert_eq!(queue.receive(claim), Ok(early_notice));
+    publication(Some(early), &mut |active| {
+        if active {
+            smp::fault_work(Step::Park);
+            smp::fault_work(Step::Wake(true));
+            smp::fault_work(Step::Resume(Some(expected)));
+        }
+    });
+    for withdraw_after_wake in [true, false] {
+        smp::fault_work(start);
+        let request = deliver().unwrap();
+        let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
+        assert_eq!(queue.receive(claim), Ok(notice));
+        assert_eq!(notice.attempt, request);
+        smp::fault_work(Step::Park);
+        smp::fault_work(Step::Wake(false));
+        assert_eq!(nest.retry_recovery(request, Fast), Err(nest::Error::Scope));
+        smp::fault_work(Step::Redeliver);
+        let successor = RESULT.acquire(|s| s.take().unwrap().unwrap()).unwrap();
+        assert_eq!(successor.request, request.request);
+        assert_ne!(successor, request);
+        assert_eq!(nest.recovery_decision(request), Err(nest::Error::Gone));
+        let (claim, updated) = queue.claim(pull, Fast).unwrap().unwrap();
+        assert_eq!(
+            updated,
+            copy::FaultNotice {
+                attempt: successor,
+                ..notice
+            }
+        );
+        assert_eq!(queue.receive(claim), Ok(updated));
+        publication(Some(successor), &mut |active| {
+            if active {
+                smp::fault_work(Step::Wake(true));
+                if !withdraw_after_wake {
+                    smp::fault_work(Step::Resume(Some(expected)));
+                }
+            } else if withdraw_after_wake {
+                smp::fault_work(Step::Resume(None));
+                smp::fault_work(Step::Cancel);
+            }
+        });
+    }
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS fault-continuation original-leave=1 wait=1 early-expiry-denied=1 cancellation=1 stale-wake-denied=1 original-instruction=1 deadline=1 retry=1 full-preserves-attempt=1 publish-before-arm=1 foreign-sign-denied=1\n",
+    );
     smp::fault_work(Step::Start(nest, peer.0, peer.1, previous, page + 8));
     assert_eq!(deliver(), Err(handoff::Error::Gone));
     assert_eq!(ORIGINAL.request(), Ok(None));

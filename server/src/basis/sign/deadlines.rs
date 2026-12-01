@@ -170,6 +170,14 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         Ok(())
     }
 
+    #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+    pub(crate) fn withdraw(&mut self, id: TockId, target: Target) -> Result<(), Failure> {
+        match self.original(id, target)? {
+            Position::Scheduled(_) => self.unarm(id, target),
+            Position::Due { .. } => self.retire_due(id, target),
+        }
+    }
+
     fn recycle(&mut self, id: TockId) {
         self.slots[id.slot] = match id.generation.checked_add(1) {
             Some(generation) => {

@@ -615,6 +615,54 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         unsafe { context.permits_recovery(executor.identity(), span) }
     }
 
+    /// Qualify the retained integer frame at its exact faulting PC under the
+    /// original installed translation controls on this dispatcher.
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) unsafe fn permits_fault_resume(
+        &self,
+        continuation: &Continuation,
+        report: crate::metal::processor::treaty::PageFaultReport,
+        native: crate::metal::memory::mmu::treaty::Context,
+    ) -> bool {
+        let pc = report.pc.get() as usize;
+        let Some(end) = pc.checked_add(1) else {
+            return false;
+        };
+        self.on_dispatcher_stack()
+            && cooperative_ready_in(Some(native))
+            && crate::metal::memory::mmu::internal::riscv64::context::Context::current()
+                .is_some_and(|root| root.bits() == report.satp)
+            && local::ordinary_local()
+                .is_some_and(|p| p.identity() == report.processor && p.runtime().is_some())
+            && matches!(self.record.state.get(), State::Idle)
+            && matches!(self.record.stop.get(), Stop::Closed)
+            && unsafe {
+                continuation.suspended()
+                    && continuation.permits_recovery(report.processor, &(pc..end))
+            }
+    }
+
+    /// The Room and original recovery owners have admitted this saved frame
+    /// and the dispatcher exclusively owns its new occupancy.
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) unsafe fn resume_page_fault(
+        &self,
+        occupancy: Occupancy,
+        continuation: &'static Continuation,
+        report: crate::metal::processor::treaty::PageFaultReport,
+        native: crate::metal::memory::mmu::treaty::Context,
+    ) {
+        assert!(can_switch() && unsafe { self.permits_fault_resume(continuation, report, native) });
+        let frame = unsafe { continuation.take_suspension() }.expect("original fault");
+        let pc = report.pc.get() as usize;
+        self.record.stop.set(Stop::FaultWindow {
+            start: pc,
+            end: pc + 1,
+            continuation,
+        });
+        self.transfer(occupancy, |dispatcher| unsafe { frame.resume(dispatcher) });
+    }
+
     /// Enter this fixed-processor Unit with an admitted recoverable IRQ span.
     ///
     /// The caller owns the exact occupancy and Unit continuation and has
