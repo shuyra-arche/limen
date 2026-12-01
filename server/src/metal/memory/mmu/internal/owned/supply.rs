@@ -179,6 +179,9 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         roots: &[(&'static TableStore<M>, TableId)],
         mode: TurnMode,
     ) -> Result<(), TableError<M::Error>> {
+        if self.has_live_peer() {
+            return Err(TableError::State);
+        }
         let length = range.length().get();
         if !range.start().get().is_multiple_of(PAGE_BYTES) || !length.is_multiple_of(PAGE_BYTES) {
             return Err(TableError::Layout);

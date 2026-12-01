@@ -265,6 +265,26 @@ impl Projection {
 }
 
 impl State {
+    /// A cooperative Unit may enter either shared installation only while all
+    /// original views are stable. Walk the paid Context list under the same Nest
+    /// Turn as Unit publication/dispatch, without searching unrelated Mappings.
+    #[cfg(target_arch = "riscv64")]
+    pub(in crate::basis::nest) fn check_shared_dispatch(
+        &mut self,
+        context: super::super::ContextId,
+    ) -> Result<(), Error> {
+        let mut cursor = self.context_projection(context)?;
+        while let Some(id) = cursor {
+            let view = self.views.original(id)?;
+            if view.projection.phase != ProjectionPhase::Active
+                || !self.mappings.original(id.mapping())?.admits_project()
+            {
+                return Err(Error::Busy);
+            }
+            cursor = self.next_context_view(id)?;
+        }
+        Ok(())
+    }
     fn close_revision(&mut self, id: ProjectionId, revision: u64) -> Result<(), Error> {
         let mut view = self.view(id)?;
         if view.projection.revision != revision {

@@ -319,6 +319,10 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
                     }
                     leaf.phase = TranslationPhase::Installing;
                     unsafe { word.write(leaf.descriptor) };
+                    #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+                    if let Some(peer) = self.peer {
+                        peer.changed();
+                    }
                     Ok(())
                 })?;
             }
@@ -347,6 +351,10 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             }
             Ok(())
         })?;
+        #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+        if self.peer.is_some_and(|peer| !peer.synchronized()) {
+            return Ok(false);
+        }
         leaf.phase = TranslationPhase::Active;
         Ok(translation
             .leaves
@@ -386,7 +394,9 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
                 .ok_or(TableError::State)?;
             let address = translation.address(offset);
             let leaf = translation.leaves[offset].as_mut().expect("original leaf");
-            unsafe { self.break_leaf(leaf, address, mode) }?;
+            if !unsafe { self.break_leaf(leaf, address, mode) }? {
+                return Ok(());
+            }
             // The old descriptor cannot grant access any more. Keep the
             // exact same claim rather than releasing and reserving a hole.
             leaf.phase = TranslationPhase::Prepared;
@@ -421,7 +431,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         leaf: &mut Leaf<M>,
         address: InternalAddress,
         mode: TurnMode,
-    ) -> Result<(), LocalTableError<M::Error>> {
+    ) -> Result<bool, LocalTableError<M::Error>> {
         let position = leaf.position;
         if matches!(
             leaf.phase,
@@ -441,6 +451,10 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
                 }
                 leaf.phase = TranslationPhase::Removing;
                 unsafe { word.write(0) };
+                #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+                if let Some(peer) = self.peer {
+                    peer.changed();
+                }
                 Ok(())
             })?;
         }
@@ -457,7 +471,11 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             }
             Ok(())
         })?;
-        Ok(())
+        #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+        if self.peer.is_some_and(|peer| !peer.synchronized()) {
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     /// Advance one original leaf removal. A never-written leaf releases
@@ -493,7 +511,9 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         let address = translation.address(offset);
         let leaf = translation.leaves[offset].as_mut().expect("original leaf");
         let position = leaf.position;
-        unsafe { self.break_leaf(leaf, address, mode) }?;
+        if !unsafe { self.break_leaf(leaf, address, mode) }? {
+            return Ok(());
+        }
         position.store.with_node(position.id, mode, |node, held| {
             let page = position.page(node)?;
             let word = live_entry(page, held, leaf.index)?;

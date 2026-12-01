@@ -188,7 +188,7 @@ impl State {
             .recoverable_refs
             .checked_add(1)
             .ok_or(Error::Exhausted)?;
-        let (phase, native) = self.active_context(binding.context())?;
+        let (phase, native) = self.execution_context(binding.context(), true)?;
         if phase != Phase::Open {
             return Err(Error::Shut);
         }
@@ -285,7 +285,7 @@ impl Binding {
 
     pub(crate) fn native(self) -> Result<Context, Error> {
         self.state()
-            .acquire(|state| Ok(state.active_context(self.context)?.1))?
+            .acquire(|state| Ok(state.execution_context(self.context, false)?.1))?
     }
 
     pub(crate) fn check_current(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -293,7 +293,7 @@ impl Binding {
         if state.record(self.id())?.phase == Phase::Draining {
             return Err(Error::Shut);
         }
-        let (phase, native) = state.active_context(self.context)?;
+        let (phase, native) = state.execution_context(self.context, false)?;
         if phase == Phase::Draining {
             return Err(Error::Shut);
         }
@@ -644,6 +644,10 @@ impl LocalNest<'_, '_> {
                 Phase::Open => record.phase = Phase::Shutting,
                 Phase::Shutting => {}
                 Phase::Draining => return Err(Error::State),
+            }
+            #[cfg(target_arch = "riscv64")]
+            if let Some(id) = record.owner_context {
+                state.close_shared_hart(id)?;
             }
             Ok(())
         })?

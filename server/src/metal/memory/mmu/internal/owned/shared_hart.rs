@@ -1,0 +1,193 @@
+//! One cooperative second hart using the original ASID-zero tree.
+//! The root remains the only editor and keeps the entire tree through withdrawal.
+use super::{LocalRoot, TableMaterial};
+use crate::metal::memory::mmu::{
+    internal::{InternalFormat, Native, native_installation::NativeInstallation},
+    treaty::{Context, LocalContext, SwitchError},
+};
+use core::{
+    mem::MaybeUninit,
+    sync::atomic::{
+        AtomicBool, AtomicU8,
+        Ordering::{AcqRel, Acquire, Release},
+    },
+};
+
+const OFFERED: u8 = 0;
+const CLAIMED: u8 = 1;
+const INSTALLED: u8 = 2;
+const RETURNED: u8 = 3;
+
+const CLEAN: u8 = 0;
+const DIRTY: u8 = 1;
+const FENCING: u8 = 2;
+
+/// Original, single-use installation and completion position for one remote hart.
+pub struct SharedHart {
+    native: Context,
+    format: InternalFormat,
+    stage: AtomicU8,
+    fence: AtomicU8,
+    closing: AtomicBool,
+}
+
+impl SharedHart {
+    pub(crate) fn native_here(&self) -> Option<Context> {
+        (self.stage.load(Acquire) == INSTALLED && self.native.is_current()).then_some(self.native)
+    }
+
+    /// Close the offer and ask an installed peer to leave its original root.
+    pub fn close(&self) {
+        self.closing.store(true, Release);
+        let _ = self
+            .stage
+            .compare_exchange(OFFERED, RETURNED, AcqRel, Acquire);
+    }
+
+    pub fn closing(&self) -> bool {
+        self.closing.load(Acquire)
+    }
+    pub fn returned(&self) -> bool {
+        self.stage.load(Acquire) == RETURNED
+    }
+
+    pub(super) fn changed(&self) {
+        self.fence.store(DIRTY, Release);
+    }
+    pub(super) fn synchronized(&self) -> bool {
+        self.returned() || self.fence.load(Acquire) == CLEAN
+    }
+
+    /// Bind the sole target's actual SATP control before the first native write.
+    ///
+    /// # Safety
+    /// The platform retains both working environments, excludes other users
+    /// of this control and can independently drive fences and eventual exit.
+    pub unsafe fn bind<'a, 'scope>(
+        &self,
+        control: &'a mut LocalContext<'scope>,
+    ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
+        let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
+        let candidate = unsafe {
+            control.prepare_table(self.format, self.native.root().ok_or(SwitchError::Scope)?)
+        }?;
+        if !previous.is_current() || candidate != self.native || self.closing() {
+            return Err(SwitchError::Scope);
+        }
+        self.stage
+            .compare_exchange(OFFERED, CLAIMED, AcqRel, Acquire)
+            .map_err(|_| SwitchError::Current)?;
+        Ok(SharedInstallation {
+            peer: self,
+            control,
+            previous,
+            installed: false,
+        })
+    }
+}
+
+/// Linear control of the original secondary installation. A dropped worker
+/// leaves its root pinned. The platform retains this position until withdrawal.
+#[must_use]
+pub struct SharedInstallation<'peer, 'a, 'scope> {
+    peer: &'peer SharedHart,
+    control: &'a mut LocalContext<'scope>,
+    previous: Context,
+    installed: bool,
+}
+
+impl SharedInstallation<'_, '_, '_> {
+    /// # Safety
+    /// Maintain the continuity and stop guarantees from bind across retries.
+    pub unsafe fn install(&mut self) -> Result<(), SwitchError> {
+        if self.peer.stage.load(Acquire) != CLAIMED || self.peer.closing() {
+            return Err(SwitchError::Current);
+        }
+        unsafe { self.switch(self.previous, self.peer.native) }?;
+        unsafe { Native::synchronize_instructions() };
+        self.installed = true;
+        self.peer.stage.store(INSTALLED, Release);
+        Ok(())
+    }
+
+    /// Service edits on this actual hart. A concurrent new PTE write dirties
+    /// the slot again, so an earlier fence cannot confirm the newer write.
+    pub fn synchronize(&mut self) -> Result<bool, SwitchError> {
+        if !self.installed || self.peer.native_here().is_none() {
+            return Err(SwitchError::Current);
+        }
+        if self.peer.fence.load(Acquire) == CLEAN {
+            return Ok(true);
+        }
+        // Acquire the publisher's descriptor writes. A later publication
+        // sets DIRTY again and defeats the acknowledgment below.
+        self.peer.fence.swap(FENCING, AcqRel);
+        unsafe {
+            self.control.synchronize_tree(self.peer.native)?;
+            Native::synchronize_instructions();
+        }
+        Ok(self
+            .peer
+            .fence
+            .compare_exchange(FENCING, CLEAN, AcqRel, Acquire)
+            .is_ok())
+    }
+
+    /// # Safety
+    /// Stop or finish all Units retained on this hart, exclude re-entry, and
+    /// preserve both roots through the native switch and final readback.
+    pub unsafe fn withdraw(&mut self) -> Result<(), SwitchError> {
+        if self.peer.returned() {
+            return Ok(());
+        }
+        self.peer.close();
+        if !self.installed && self.control.pending().is_some() {
+            unsafe { self.switch(self.previous, self.peer.native) }?;
+            self.installed = true;
+        }
+        if self.installed {
+            unsafe { self.switch(self.peer.native, self.previous) }?;
+            self.installed = false;
+        }
+        // Drain the previous root's accesses and table walks on this hart
+        // before allowing its owner to reclaim storage. Retry on uncertainty.
+        unsafe { self.control.synchronize_tree(self.previous) }?;
+        self.peer.stage.store(RETURNED, Release);
+        Ok(())
+    }
+
+    unsafe fn switch(&mut self, from: Context, to: Context) -> Result<(), SwitchError> {
+        match self.control.pending() {
+            Some(pair) if pair == (from, to) => unsafe {
+                self.control.retry()?;
+            },
+            Some(_) => return Err(SwitchError::Unconfirmed),
+            None => unsafe {
+                self.control.install(from, to)?;
+            },
+        }
+        Ok(())
+    }
+}
+
+impl<M: TableMaterial> LocalRoot<'_, '_, M> {
+    pub(crate) fn share(
+        &mut self,
+        processor: usize,
+        slot: &'static mut MaybeUninit<SharedHart>,
+    ) -> Result<&'static SharedHart, SwitchError> {
+        let (_, local) = self.installed().ok_or(SwitchError::Current)?;
+        if processor == local.processor() || self.has_live_peer() || self.has_pending_edit() {
+            return Err(SwitchError::Scope);
+        }
+        let peer = slot.write(SharedHart {
+            native: local.on_processor(processor),
+            format: self.table.format,
+            stage: AtomicU8::new(OFFERED),
+            fence: AtomicU8::new(CLEAN),
+            closing: AtomicBool::new(false),
+        });
+        self.peer = Some(peer);
+        Ok(peer)
+    }
+}

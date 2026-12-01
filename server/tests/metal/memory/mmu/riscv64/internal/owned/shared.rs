@@ -1,0 +1,288 @@
+//! One installed root, one ordinary Projection, two harts and an actual Unit.
+use super::*;
+use core::sync::atomic::{
+    AtomicUsize,
+    Ordering::{Acquire, Release},
+};
+use guest::execution::Resident;
+use limen_server::{
+    basis::{
+        cell::{self, AccessPreparation, AccessStorage, CellConstruction, Rights},
+        unit::End,
+    },
+    cross::execution::{self as handoff, Current},
+    metal::{
+        memory::mmu::internal::SharedHart, platform::description::treaty::devicetree::DeviceTree,
+        processor::treaty::RiscvCpus,
+    },
+};
+use limen_treaty::model::{ByteOffset, ByteRange};
+
+const VA: u64 = ALIAS + PAGE;
+const WORD: u64 = 0xbb42;
+#[repr(usize)]
+#[derive(Clone, Copy)]
+enum Step {
+    PeerYielded = 1,
+    CheckBreak,
+    BreakFenced,
+    CheckMake,
+    MakeFenced,
+    ResumeUnit,
+    UnitEnded,
+    CheckUnmap,
+    UnmapFenced,
+    Leave,
+}
+
+static STEP: AtomicUsize = AtomicUsize::new(0);
+fn wait(step: Step) {
+    smp::await_condition(
+        || STEP.load(Acquire) == step as usize,
+        "shared-root rendezvous",
+    );
+}
+fn signal(step: Step) {
+    STEP.store(step as usize, Release);
+}
+
+type Grant = pend::HoldingAccess<nest::ContextPermit>;
+pub(super) struct Peer {
+    original: &'static SharedHart,
+    firmware: core::ops::Range<usize>,
+    nest: &'static Nest,
+    id: nest::ContextId,
+    permit: Grant,
+    satp: Context,
+}
+
+fn read_only() {
+    assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);
+    unsafe { mapping::image::expect_store_fault(VA) };
+    assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);
+}
+
+fn run_unit(current: &mut Current) -> u64 {
+    assert_eq!(current.processor(), smp::peer());
+    assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD - 1);
+    unsafe { (VA as *mut u64).write_volatile(WORD) };
+    current.yield_now().unwrap();
+    assert_eq!(current.processor(), smp::peer());
+    read_only();
+    WORD
+}
+
+pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
+    let bytes = unsafe {
+        core::slice::from_raw_parts(input.firmware.start as *const u8, input.firmware.len())
+    };
+    let tree = DeviceTree::new(bytes).unwrap();
+    let cpus = RiscvCpus::read(&tree).unwrap().unwrap();
+    let cpu = cpus.cpu(smp::peer() as u64).unwrap();
+    let mut control = unsafe { admit_context(RiscvMmu::describe(&cpu).unwrap().unwrap()) }.unwrap();
+    assert_eq!(Context::current(), Some(Context::BARE));
+    let mut installation = unsafe { input.original.bind(&mut control) }.unwrap();
+    unsafe { installation.install() }.unwrap();
+    assert_eq!(Context::current(), Some(input.satp));
+    let unit = unsafe {
+        handoff::create_with_context_permit(
+            &execution.units,
+            run_unit,
+            input.nest,
+            input.id,
+            input.permit,
+            None,
+        )
+    }
+    .unwrap();
+    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let dispatch = |phase| {
+        let occupied = handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(occupied.unit(), unit);
+        assert_eq!(execution.units.lifecycle(unit), Ok(phase));
+        handoff::vacate(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            occupied,
+        )
+        .unwrap();
+    };
+    dispatch(limen_server::basis::unit::Lifecycle::Live);
+    signal(Step::PeerYielded);
+
+    wait(Step::CheckBreak);
+    assert!(matches!(
+        handoff::enter(
+            &execution.units,
+            &execution.room,
+            &execution.dispatchers,
+            execution.terminal
+        ),
+        Err(handoff::Error::Nest(nest::Error::Busy))
+    ));
+    assert!(installation.synchronize().unwrap());
+    signal(Step::BreakFenced);
+    wait(Step::CheckMake);
+    assert!(installation.synchronize().unwrap());
+    signal(Step::MakeFenced);
+    wait(Step::ResumeUnit);
+    read_only();
+    dispatch(limen_server::basis::unit::Lifecycle::Ending);
+    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(
+        execution.units.reap(unit),
+        Ok(End::Returned { value: WORD })
+    );
+    signal(Step::UnitEnded);
+    wait(Step::CheckUnmap);
+    assert!(installation.synchronize().unwrap());
+    signal(Step::UnmapFenced);
+    wait(Step::Leave);
+    assert!(input.original.closing());
+    unsafe { installation.withdraw() }.unwrap();
+    assert_eq!(Context::current(), Some(Context::BARE));
+}
+
+#[inline(never)]
+pub(super) fn check(
+    nest: &'static Nest,
+    owner: &mut LocalNest<'_, '_>,
+    tree: &Tree<'_>,
+    boot: &Boot<'_>,
+    permit: Grant,
+) {
+    use nest::{
+        Placement,
+        ProjectionProgress::{Active, Pending, Removed},
+    };
+    static SOURCE: CellConstruction = CellConstruction::new();
+    static ALLOC: AllocationConstruction = AllocationConstruction::new();
+    static SPEND: InitialSpend = InitialSpend::for_cells();
+    static ACCESS: AccessPreparation = AccessPreparation::new();
+    static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
+    static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+    static mut PEER: MaybeUninit<SharedHart> = MaybeUninit::uninit();
+    static PROTECT: nest::ProtectCompletion = nest::ProtectCompletion::new();
+    static RETIRE: nest::MappingRetirement = nest::MappingRetirement::new();
+    let start = BASE + (PAGES as u64 - 2) * PAGE;
+    let balance = tree.allowance.balance().unwrap();
+    let slot = unsafe {
+        (&mut *(&raw mut SLOT)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+    };
+    let (cell, allocation) = unsafe {
+        mapping::publish_data(
+            tree.allowance,
+            extent(start, start + 2 * PAGE),
+            mapped,
+            slot,
+            &SPEND,
+            &ALLOC,
+            &SOURCE,
+        )
+    };
+    let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
+    let access = SOURCE
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            &ACCESS,
+            Fast,
+        )
+        .unwrap();
+    let addr = InternalAddress::new(VA);
+    let mapping = unsafe { owner.map(Placement::Standalone, addr, &ACCESS, access, Fast) }.unwrap();
+    let view = mapping.projection();
+    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Active));
+    owner.observe_retirement(mapping, &RETIRE, Fast).unwrap();
+    unsafe { (VA as *mut u64).write_volatile(WORD - 1) };
+    let original =
+        unsafe { owner.share_installed_context(smp::peer(), &mut *(&raw mut PEER)) }.unwrap();
+    static mut DUPLICATE: MaybeUninit<SharedHart> = MaybeUninit::uninit();
+    assert!(matches!(
+        unsafe { owner.share_installed_context(smp::peer(), &mut *(&raw mut DUPLICATE)) },
+        Err(nest::Error::Switch(_))
+    ));
+    assert_eq!(
+        unsafe { owner.begin_prune(addr, Fast) },
+        Err(nest::Error::Table(TableError::State))
+    );
+    let charged = tree.allowance.balance().unwrap();
+    smp::start_shared(Peer {
+        original,
+        firmware: boot.device_tree().unwrap(),
+        nest,
+        id: owner.context(),
+        permit,
+        satp: Context::current().unwrap(),
+    });
+    wait(Step::PeerYielded);
+    assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);
+    let ticket = owner
+        .begin_protect_observed(view, 1, Rights::READ, None, &PROTECT, Fast)
+        .unwrap();
+    for _ in 0..3 {
+        assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+        assert_eq!(
+            owner.observe_projection(view).unwrap().rights,
+            Rights::READ_WRITE
+        );
+        assert_eq!(PROTECT.observe(ticket), Ok(None));
+        assert_eq!(tree.allowance.balance(), Ok(charged));
+    }
+    signal(Step::CheckBreak);
+    wait(Step::BreakFenced);
+    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    assert_eq!(PROTECT.observe(ticket), Ok(None));
+    signal(Step::CheckMake);
+    wait(Step::MakeFenced);
+    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Active));
+    let result = PROTECT.observe(ticket).unwrap().unwrap();
+    assert_eq!(result, nest::ProtectOutcome::Applied(ticket));
+    PROTECT.acknowledge(result).unwrap();
+    read_only();
+    signal(Step::ResumeUnit);
+    wait(Step::UnitEnded);
+    owner.begin_unmap(mapping).unwrap();
+    for _ in 0..2 {
+        assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+        assert_eq!(RETIRE.observe(mapping), Ok(None));
+        assert!(owner.mapping_at(addr).unwrap().is_some());
+        assert_eq!(tree.allowance.balance(), Ok(charged));
+    }
+    signal(Step::CheckUnmap);
+    wait(Step::UnmapFenced);
+    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Removed));
+    RETIRE
+        .acknowledge(RETIRE.observe(mapping).unwrap().unwrap())
+        .unwrap();
+    original.close();
+    assert!(!original.returned());
+    signal(Step::Leave);
+    smp::finish_shared();
+    assert!(original.returned());
+    SOURCE.shut(cell, Fast).unwrap();
+    SOURCE.release(cell).unwrap();
+    let mut material = None;
+    unsafe { SOURCE.retire(cell, &mut material, Fast) }.unwrap();
+    let mut receipt = None;
+    unsafe { material.unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
+    let receipt = receipt.unwrap();
+    assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
+    receipt.acknowledge().unwrap();
+    assert_eq!(tree.allowance.balance(), Ok(balance));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS shared-root harts=2 delayed-break=1 delayed-make=1 remote-write-fault=1 unit-resume=1 delayed-unmap=1 refund=1\n",
+    );
+}
