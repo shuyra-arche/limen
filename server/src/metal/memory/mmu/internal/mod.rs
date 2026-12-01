@@ -20,7 +20,7 @@ mod owned;
 pub use owned::{LocalRoot, LocalTableError, RetainedRoot};
 #[cfg(limen_cooperative)]
 pub use owned::{LocalTranslation, RootRetirement, TranslationPhase};
-#[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+#[cfg(limen_cooperative)]
 pub use owned::{SharedHart, SharedInstallation};
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]

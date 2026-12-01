@@ -347,7 +347,7 @@ impl Nest {
         &'static self,
         root: LocalRoot<'control, 'scope, CellPage>,
     ) -> Result<LocalNest<'control, 'scope>, (LocalRoot<'control, 'scope, CellPage>, Error)> {
-        if root.has_translations() || root.has_pending_edit() {
+        if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
             return Err((root, Error::Busy));
         }
         let Some((table, context)) = root.installed() else {
@@ -645,7 +645,7 @@ impl LocalNest<'_, '_> {
                 Phase::Shutting => {}
                 Phase::Draining => return Err(Error::State),
             }
-            #[cfg(target_arch = "riscv64")]
+
             if let Some(id) = record.owner_context {
                 state.close_shared_hart(id)?;
             }

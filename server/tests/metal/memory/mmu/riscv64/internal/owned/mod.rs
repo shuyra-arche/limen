@@ -66,6 +66,8 @@ mod device_projection;
 mod distinct;
 mod projections;
 mod shared;
+mod shared_stop;
+mod shared_third;
 mod smp;
 
 #[path = "../../../internal/mapping.rs"]

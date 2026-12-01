@@ -63,10 +63,26 @@ pub(in crate::metal::processor) fn request_return(
     retain: Option<&'static Continuation>,
 ) -> bool {
     let interrupt = receipt.into_interrupt();
-    if interrupt.cause() != Cause::Timer
-        || !span.contains(&interrupt._native.frame.pc)
-        || interrupt._native.returning.is_some()
-    {
+    interrupt.cause() == Cause::Timer && select_return(interrupt, span, dispatcher, retain)
+}
+
+/// Only the software-line receiver can acknowledge the original capture.
+/// The dispatcher independently verifies the exact running occupancy.
+pub(in crate::metal::processor::execution) fn request_ipi_return(
+    interrupt: Interrupt<'_>,
+    span: &Range<usize>,
+    dispatcher: &'static Continuation,
+) -> bool {
+    interrupt.cause() == Cause::Software && select_return(interrupt, span, dispatcher, None)
+}
+
+fn select_return(
+    interrupt: Interrupt<'_>,
+    span: &Range<usize>,
+    dispatcher: &'static Continuation,
+    retain: Option<&'static Continuation>,
+) -> bool {
+    if !span.contains(&interrupt._native.frame.pc) || interrupt._native.returning.is_some() {
         return false;
     }
     *interrupt._native.returning = Some(Return::new(dispatcher, retain));

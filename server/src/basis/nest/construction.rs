@@ -53,7 +53,7 @@ impl NestClose {
             } else if record.phase == Phase::Open {
                 record.phase = Phase::Shutting;
             }
-            #[cfg(target_arch = "riscv64")]
+
             if let Some(id) = record.owner_context {
                 state.close_shared_hart(id)?;
             }
@@ -243,7 +243,7 @@ impl Nest {
     > {
         let accepted = (|| {
             let installed = root.installed().ok_or(Error::State)?;
-            if root.has_translations() || root.has_pending_edit() {
+            if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
                 return Err(Error::Busy);
             }
             let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();

@@ -12,7 +12,7 @@ mod native;
 guest::entry! {
     platform: platform::Platform {
         iommu: platform::Iommu::Riscv,
-        ..platform::Platform::native(2)
+        ..platform::Platform::native(3)
     }.device(platform::Device::Edu { slot: 6, function: 0, dma_mask: platform::DmaMask::Full32 }),
     // The Debug owned-root scenario now includes a second Cell and a
     // nested maintenance-copy fixture. Its previous 64 KiB image stack

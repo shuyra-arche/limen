@@ -319,8 +319,8 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
                     }
                     leaf.phase = TranslationPhase::Installing;
                     unsafe { word.write(leaf.descriptor) };
-                    #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
-                    if let Some(peer) = self.peer {
+                    #[cfg(limen_cooperative)]
+                    for peer in self.peers.iter().flatten() {
                         peer.changed();
                     }
                     Ok(())
@@ -351,8 +351,8 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             }
             Ok(())
         })?;
-        #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
-        if self.peer.is_some_and(|peer| !peer.synchronized()) {
+        #[cfg(limen_cooperative)]
+        if self.peers.iter().flatten().any(|peer| !peer.synchronized()) {
             return Ok(false);
         }
         leaf.phase = TranslationPhase::Active;
@@ -451,8 +451,8 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
                 }
                 leaf.phase = TranslationPhase::Removing;
                 unsafe { word.write(0) };
-                #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
-                if let Some(peer) = self.peer {
+                #[cfg(limen_cooperative)]
+                for peer in self.peers.iter().flatten() {
                     peer.changed();
                 }
                 Ok(())
@@ -471,8 +471,8 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             }
             Ok(())
         })?;
-        #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
-        if self.peer.is_some_and(|peer| !peer.synchronized()) {
+        #[cfg(limen_cooperative)]
+        if self.peers.iter().flatten().any(|peer| !peer.synchronized()) {
             return Ok(false);
         }
         Ok(true)

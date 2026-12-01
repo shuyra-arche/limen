@@ -268,7 +268,7 @@ impl State {
     /// A cooperative Unit may enter either shared installation only while all
     /// original views are stable. Walk the paid Context list under the same Nest
     /// Turn as Unit publication/dispatch, without searching unrelated Mappings.
-    #[cfg(target_arch = "riscv64")]
+
     pub(in crate::basis::nest) fn check_shared_dispatch(
         &mut self,
         context: super::super::ContextId,

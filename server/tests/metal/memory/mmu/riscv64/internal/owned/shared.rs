@@ -18,8 +18,8 @@ use limen_server::{
 };
 use limen_treaty::model::{ByteOffset, ByteRange};
 
-const VA: u64 = ALIAS + PAGE;
-const WORD: u64 = 0xbb42;
+pub(super) const VA: u64 = ALIAS + PAGE;
+pub(super) const WORD: u64 = 0xbb42;
 #[repr(usize)]
 #[derive(Clone, Copy)]
 enum Step {
@@ -48,15 +48,15 @@ fn signal(step: Step) {
 
 type Grant = pend::HoldingAccess<nest::ContextPermit>;
 pub(super) struct Peer {
-    original: &'static SharedHart,
+    pub(super) original: &'static SharedHart,
     firmware: core::ops::Range<usize>,
-    nest: &'static Nest,
-    id: nest::ContextId,
-    permit: Grant,
+    pub(super) nest: &'static Nest,
+    pub(super) id: nest::ContextId,
+    pub(super) permit: Grant,
     satp: Context,
 }
 
-fn read_only() {
+pub(super) fn read_only() {
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);
     unsafe { mapping::image::expect_store_fault(VA) };
     assert_eq!(unsafe { (VA as *const u64).read_volatile() }, WORD);
@@ -141,6 +141,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
         execution.units.reap(unit),
         Ok(End::Returned { value: WORD })
     );
+    shared_stop::dispatch(execution, &input);
     signal(Step::UnitEnded);
     wait(Step::CheckUnmap);
     assert!(installation.synchronize().unwrap());
@@ -216,6 +217,7 @@ pub(super) fn check(
         Err(nest::Error::Table(TableError::State))
     );
     let charged = tree.allowance.balance().unwrap();
+    let third = shared_third::start(owner, boot);
     smp::start_shared(Peer {
         original,
         firmware: boot.device_tree().unwrap(),
@@ -241,16 +243,23 @@ pub(super) fn check(
     signal(Step::CheckBreak);
     wait(Step::BreakFenced);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    assert_eq!(PROTECT.observe(ticket), Ok(None));
+    shared_third::advance(2);
+    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
     assert_eq!(PROTECT.observe(ticket), Ok(None));
     signal(Step::CheckMake);
     wait(Step::MakeFenced);
+    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    assert_eq!(PROTECT.observe(ticket), Ok(None));
+    shared_third::advance(3);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Active));
     let result = PROTECT.observe(ticket).unwrap().unwrap();
     assert_eq!(result, nest::ProtectOutcome::Applied(ticket));
     PROTECT.acknowledge(result).unwrap();
     read_only();
     signal(Step::ResumeUnit);
+    shared_stop::stop(boot, original);
     wait(Step::UnitEnded);
     owner.begin_unmap(mapping).unwrap();
     for _ in 0..2 {
@@ -261,6 +270,9 @@ pub(super) fn check(
     }
     signal(Step::CheckUnmap);
     wait(Step::UnmapFenced);
+    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
+    assert_eq!(RETIRE.observe(mapping), Ok(None));
+    shared_third::advance(4);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Removed));
     RETIRE
         .acknowledge(RETIRE.observe(mapping).unwrap().unwrap())
@@ -270,6 +282,14 @@ pub(super) fn check(
     signal(Step::Leave);
     smp::finish_shared();
     assert!(original.returned());
+    assert!(!third.returned());
+    assert_eq!(
+        unsafe { owner.begin_prune(addr, Fast) },
+        Err(nest::Error::Table(TableError::State))
+    );
+    third.close();
+    shared_third::advance(5);
+    assert!(third.returned());
     SOURCE.shut(cell, Fast).unwrap();
     SOURCE.release(cell).unwrap();
     let mut material = None;
@@ -283,6 +303,6 @@ pub(super) fn check(
     receipt.acknowledge().unwrap();
     assert_eq!(tree.allowance.balance(), Ok(balance));
     limen_server::metal::platform::boot::treaty::write(
-        "PASS shared-root harts=2 delayed-break=1 delayed-make=1 remote-write-fault=1 unit-resume=1 delayed-unmap=1 refund=1\n",
+        "PASS shared-root harts=3 delayed-break=1 delayed-make=1 remote-write-fault=1 unit-resume=1 ipi-stop=1 delayed-unmap=1 refund=1\n",
     );
 }

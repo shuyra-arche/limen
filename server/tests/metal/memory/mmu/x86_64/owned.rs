@@ -164,6 +164,12 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         asm!("mov {}, [{}]", out(reg) value, in(reg) address.get(), options(nostack, readonly))
     };
     assert_eq!(value, WITNESS.0[0]);
+    use super::super::shared_root;
+    let peer = shared_root::start(&mut active, address.get(), WITNESS.0[0], REPLACEMENT.0[0]);
+    unsafe { active.remove_translation(&mut edit, Fast) }.unwrap();
+    assert_ne!(edit.phase(), TranslationPhase::Removed);
+    assert_eq!(unsafe { active.restore() }, Err(SwitchError::Current));
+    shared_root::advance(2);
     unsafe { active.remove_translation(&mut edit, Fast) }.unwrap();
     assert_eq!(edit.phase(), TranslationPhase::Removed);
     let replacement_physical = ptr::from_ref(&REPLACEMENT).addr() as u64;
@@ -184,6 +190,13 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     // Repeated retirement of the original cannot cancel the replacement.
     unsafe { active.remove_translation(&mut edit, Fast) }.unwrap();
     unsafe { active.install_translation(&mut replacement, Fast) }.unwrap();
+    assert_ne!(replacement.phase(), TranslationPhase::Active);
+    shared_root::advance(3);
+    unsafe { active.install_translation(&mut replacement, Fast) }.unwrap();
+    assert_eq!(replacement.phase(), TranslationPhase::Active);
+    peer.close();
+    shared_root::advance(4);
+    assert!(peer.returned());
     let value: u64;
     unsafe {
         asm!("mov {}, [{}]", out(reg) value, in(reg) address.get(), options(nostack, readonly))
