@@ -82,6 +82,9 @@ pub(super) fn publish(
 pub(super) fn advance(id: ProjectionId, progress: ProjectionProgress) {
     issue(Command::Advance(id, progress));
 }
+pub(super) fn narrow(request: nest::ProtectRequest, next_revision: u64) {
+    issue(Command::Protect(request, None, Ok(next_revision)));
+}
 pub(super) fn read_word(address: u64, value: u64) {
     issue(Command::ReadWord(address, value));
 }
