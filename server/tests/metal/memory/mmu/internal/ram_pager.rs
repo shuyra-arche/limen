@@ -1,0 +1,428 @@
+//! Two real Units on the peer hart exchange a fault through the prepaid Copy queue.
+use super::super::super::{
+    fault_delivery::{self, Step},
+    projections, smp,
+};
+use super::*;
+use core::{
+    ptr,
+    sync::atomic::{AtomicPtr, Ordering},
+};
+use guest::execution::Resident;
+use limen_server::{
+    basis::{
+        copy,
+        nest::{
+            self, ContextId, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryAttempt,
+            RecoveryDecision, RecoveryInput,
+        },
+    },
+    cross::execution::{self, Current},
+    metal::sync::treaty::TurnLock,
+};
+use limen_treaty::model::InternalRange;
+
+type Permit = pend::HoldingAccess<ContextPermit>;
+static PRIMARY: AccessPreparation = AccessPreparation::new();
+static PEER: AccessPreparation = AccessPreparation::new();
+static RESTORED: AccessPreparation = AccessPreparation::new();
+static PUSH: DirectSlot<copy::Push> = DirectSlot::new();
+static PULL: DirectSlot<copy::Pull> = DirectSlot::new();
+pub(super) const CLIENT_TAIL: u64 = 0x4a82_5916_e078_d3bc;
+
+#[derive(Clone, Copy)]
+struct Route {
+    nest: &'static Nest,
+    queue: &'static copy::FaultCopy,
+    pull: pend::HoldingAccess<copy::Pull>,
+    context: ContextId,
+    permit: Permit,
+    span: SpanId,
+    address: u64,
+}
+pub(super) struct Eviction {
+    route: Route,
+    owner: copy::Owner,
+    push: pend::HoldingAccess<copy::Push>,
+    second: nest::ProjectionId,
+    original: RecoveryAttempt,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn start(
+    nest: &'static Nest,
+    owner: &mut LocalNest<'_, '_>,
+    pager: Permit,
+    peer: (ContextId, Permit),
+    reserve: pend::HoldingAccess<NestReserve>,
+    window: &flat::RecoveryWindow<'_>,
+    fill: &recovery_fill::Fill<'_>,
+    held: HeldAt,
+    publication: ContentPublication,
+    domain: InternalRange,
+    address: u64,
+) -> (Eviction, NativeView) {
+    static mut STORAGE: copy::Storage<1, 1> = copy::Storage::new();
+    static mut QUEUE: MaybeUninit<copy::FaultCopy> = MaybeUninit::uninit();
+    let (queue, queue_owner) = unsafe {
+        (&mut *(&raw mut QUEUE))
+            .write(copy::FaultCopy::new(&mut *(&raw mut STORAGE)).unwrap())
+            .split()
+    };
+    let (push, _) = queue_owner.issue_push(&PUSH, Fast).unwrap();
+    let (pull, _) = queue_owner.issue_pull(&PULL, Fast).unwrap();
+    let previous = owner
+        .reserve_recoverable_span(domain, reserve, window, Rights::READ_WRITE, Fast)
+        .unwrap();
+    nest.configure_fault_route(previous, reserve, push, Fast)
+        .unwrap();
+    smp::fault_work(Step::Start(nest, peer.0, peer.1, previous, address + 8));
+    owner.begin_release_span(previous).unwrap();
+    // The first pass detaches the Copy PUSH. The second returns the source.
+    assert_eq!(owner.finish_release_span(previous), Err(nest::Error::Busy));
+    owner.finish_release_span(previous).unwrap();
+    let span = owner
+        .reserve_recoverable_span(domain, reserve, window, Rights::READ_WRITE, Fast)
+        .unwrap();
+    nest.configure_fault_route(span, reserve, push, Fast)
+        .unwrap();
+    assert_ne!(previous, span);
+    assert_eq!(fault_delivery::deliver(), Err(execution::Error::Gone));
+    assert!(queue.claim(pull, Fast).unwrap().is_none());
+    smp::fault_work(Step::End);
+    let select = |context, receiver| {
+        fill.flat
+            .select_recoverable(
+                held,
+                publication,
+                &fill.select,
+                &RECOVERED_CELL,
+                fill.bytes,
+                cell::AccessRequest::for_context(context, Rights::READ_WRITE),
+                receiver,
+                Fast,
+            )
+            .unwrap()
+    };
+    let access = select(owner.context(), &PRIMARY);
+    let original = nest
+        .request_recovery(
+            RecoveryAddress {
+                context: owner.context(),
+                span,
+                address: InternalAddress::new(address + 8),
+                access: Rights::READ,
+            },
+            pager,
+            Fast,
+        )
+        .unwrap();
+    let mapping = unsafe {
+        owner.publish_recovery(
+            original,
+            RecoveryInput {
+                held,
+                publication,
+                access,
+            },
+            &PRIMARY,
+            pager,
+            Fast,
+        )
+    }
+    .unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        Ok(ProjectionProgress::Active)
+    );
+    let route = Route {
+        nest,
+        queue,
+        pull,
+        context: peer.0,
+        permit: peer.1,
+        span,
+        address,
+    };
+    check_cancelled_wait(route);
+    assert_material_busy(fill);
+    let project = owner
+        .prepare_project(mapping, peer.0, peer.1, Rights::READ_WRITE)
+        .unwrap();
+    let second = projections::project_from(project, select(peer.0, &PEER), &PEER).unwrap();
+    projections::advance(second, ProjectionProgress::Active);
+    smp::fault_work(Step::StartWriter(
+        nest,
+        peer.0,
+        peer.1,
+        span,
+        address + 8,
+        UPDATED_WORD,
+        CLIENT_TAIL,
+    ));
+    assert_eq!(
+        unsafe { ((address + 8) as *const u64).read_volatile() },
+        UPDATED_WORD
+    );
+    assert_eq!(
+        unsafe { ((address + PAGE - 8) as *const u64).read_volatile() },
+        CLIENT_TAIL
+    );
+    (
+        Eviction {
+            route,
+            owner: queue_owner,
+            push,
+            second,
+            original,
+        },
+        NativeView {
+            span,
+            mapping,
+            access,
+        },
+    )
+}
+#[inline(never)]
+fn check_cancelled_wait(route: Route) {
+    smp::fault_work(Step::Start(
+        route.nest,
+        route.context,
+        route.permit,
+        route.span,
+        route.address + 8,
+    ));
+    let attempt = fault_delivery::deliver().unwrap();
+    smp::fault_work(Step::Park);
+    smp::fault_work(Step::Cancel);
+    let (claim, notice) = route.queue.claim(route.pull, Fast).unwrap().unwrap();
+    assert_eq!(notice.attempt, attempt);
+    assert_eq!(route.queue.receive(claim), Ok(notice));
+    route
+        .nest
+        .acknowledge_recovery(attempt, RecoveryDecision::Cancelled)
+        .unwrap();
+}
+
+#[inline(never)]
+fn assert_material_busy(fill: &recovery_fill::Fill<'_>) {
+    let original = fill.flat.inspect(fill.page).unwrap().unwrap();
+    let request = Request::new(
+        ByteLength::new(PAGE),
+        Alignment::new(PAGE).unwrap(),
+        fill.candidate_ram,
+        None,
+        RamPurpose::Cell,
+    )
+    .unwrap();
+    let mut observed = [LookupObservation::EMPTY; 1];
+    let mut search = fill
+        .allowance
+        .source()
+        .lookup(request, None, &mut observed)
+        .unwrap();
+    loop {
+        match search.step().unwrap() {
+            Search::NoRange => break,
+            Search::Pending => (),
+            Search::Candidate(_) => panic!("original resident allocation is still owned"),
+        }
+    }
+    assert_eq!(
+        fill.flat.inspect(fill.page).unwrap().unwrap().held,
+        original.held
+    );
+}
+
+impl Eviction {
+    pub(super) fn retire_peer(&self, owner: &mut LocalNest<'_, '_>) {
+        owner.unproject(self.second, 1).unwrap();
+        projections::advance(self.second, ProjectionProgress::Removed);
+    }
+}
+
+static ROUTE: TurnLock<Option<Route>> = TurnLock::new(None);
+static OUTPUT: TurnLock<Option<(RecoveryAttempt, MappingId, recovery_fill::Restored)>> =
+    TurnLock::new(None);
+// One synchronously lent, immutable offer. The major retains this value and
+// every reference in it until the peer has returned and reaped the Pager.
+static OFFER: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
+
+fn run(current: &mut Current) -> u64 {
+    let route = ROUTE.acquire(|r| r.unwrap()).unwrap();
+    let attempt = claim(current, route);
+    let offer = OFFER.swap(ptr::null_mut(), Ordering::Acquire);
+    assert!(!offer.is_null());
+    let fill = unsafe { &*offer.cast::<recovery_fill::Fill<'_>>() };
+    let page = unsafe { fill.restore(1) };
+    let mapping = publish(route, attempt, fill, &page);
+    OUTPUT
+        .acquire(|s| assert!(s.replace((attempt, mapping, page)).is_none()))
+        .unwrap();
+    1
+}
+
+#[inline(never)]
+fn claim(current: &Current, route: Route) -> RecoveryAttempt {
+    let (claim, notice) = route
+        .queue
+        .claim(route.pull, Fast)
+        .unwrap()
+        .expect("original fault");
+    let incoming = route.queue.receive(claim).unwrap();
+    assert_eq!(incoming, notice);
+    assert_ne!(notice.occupancy.unit(), current.occupancy().unwrap().unit());
+    assert_eq!(
+        notice.target,
+        RecoveryAddress {
+            context: route.context,
+            span: route.span,
+            address: InternalAddress::new(route.address + 8),
+            access: Rights::READ
+        }
+    );
+    assert_eq!(
+        route.nest.recovery_decision(notice.attempt),
+        Ok(RecoveryDecision::Waiting)
+    );
+    notice.attempt
+}
+
+#[inline(never)]
+fn publish(
+    route: Route,
+    attempt: RecoveryAttempt,
+    fill: &recovery_fill::Fill<'_>,
+    page: &recovery_fill::Restored,
+) -> MappingId {
+    let access = fill
+        .flat
+        .select_recoverable(
+            page.input.held,
+            page.publication,
+            &fill.select,
+            &RECOVERED_CELL,
+            fill.bytes,
+            cell::AccessRequest::for_context(route.context, Rights::READ),
+            &RESTORED,
+            Fast,
+        )
+        .unwrap();
+    let input = RecoveryInput {
+        held: page.input.held,
+        publication: page.publication,
+        access,
+    };
+    let slot = smp::resident_context();
+    let mapping = unsafe {
+        slot.publish_recovery(route.context, attempt, input, &RESTORED, route.permit, Fast)
+    }
+    .unwrap();
+    assert_eq!(
+        unsafe {
+            slot.publish_recovery(route.context, attempt, input, &RESTORED, route.permit, Fast)
+        },
+        Ok(mapping)
+    );
+    mapping
+}
+
+fn claim_and_exit(current: &mut Current) -> u64 {
+    let route = ROUTE.acquire(|r| r.unwrap()).unwrap();
+    let (_, n) = route.queue.claim(route.pull, Fast).unwrap().unwrap();
+    assert_ne!(current.occupancy().unwrap().unit(), n.occupancy.unit());
+    0
+}
+pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
+    let route = ROUTE.acquire(|r| r.unwrap()).unwrap();
+    let pager = unsafe {
+        execution::create_with_context_permit(
+            &exec.units,
+            if abandon { claim_and_exit } else { run },
+            route.nest,
+            route.context,
+            route.permit,
+            None,
+        )
+    }
+    .unwrap();
+    execution::submit(&exec.units, &exec.room, pager).unwrap();
+    let leave = execution::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+        .unwrap()
+        .unwrap();
+    assert_eq!(leave.unit(), pager);
+    execution::vacate(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
+    execution::finish_end(&exec.units, &exec.room, pager).unwrap();
+    assert_eq!(
+        exec.units.reap(pager),
+        Ok(limen_server::basis::unit::End::Returned {
+            value: if abandon { 0 } else { 1 }
+        })
+    );
+}
+pub(super) fn restore(
+    evicted: Eviction,
+    owner: &mut LocalNest<'_, '_>,
+    fill: &recovery_fill::Fill<'_>,
+) -> recovery_fill::Restored {
+    fn share<T: Sync>(input: &T) -> *mut () {
+        ptr::from_ref(input).cast_mut().cast()
+    }
+    let r = evicted.route;
+    assert_eq!(fill.flat.inspect(fill.page), Ok(None));
+    assert_eq!(owner.mapping_at(InternalAddress::new(r.address)), Ok(None));
+    let old = r.nest.recovery_decision(evicted.original).unwrap();
+    r.nest.acknowledge_recovery(evicted.original, old).unwrap();
+    smp::fault_work(Step::Refault);
+    let request = fault_delivery::deliver().unwrap();
+    smp::fault_work(Step::Park);
+    ROUTE.acquire(|s| assert!(s.replace(r).is_none())).unwrap();
+    assert!(OFFER.swap(share(fill), Ordering::Release).is_null());
+    smp::run_pager(true);
+    let claimed = evicted
+        .owner
+        .claim_at(0)
+        .unwrap()
+        .expect("departed Pager's claim");
+    r.queue.release_claim(claimed).unwrap();
+    assert_eq!(r.queue.receive(claimed), Err(copy::Error::Gone));
+    assert_eq!(
+        r.nest.recovery_decision(request),
+        Ok(RecoveryDecision::Waiting)
+    );
+    smp::run_pager(false);
+    ROUTE.acquire(|r| r.take().unwrap()).unwrap();
+    let (attempt, mapping, page) = OUTPUT.acquire(|r| r.take().unwrap()).unwrap();
+    assert_eq!(attempt, request);
+    assert!(!r.nest.recovery_ready(attempt, Fast).unwrap());
+    projections::advance(mapping.projection(), ProjectionProgress::Active);
+    smp::fault_work(Step::Wake(true));
+    smp::fault_work(Step::Resume(Some(UPDATED_WORD)));
+    let decision = r.nest.recovery_decision(attempt).unwrap();
+    owner.retract_recovery(attempt, mapping).unwrap();
+    projections::advance(mapping.projection(), ProjectionProgress::Removed);
+    let RecoveryDecision::Published { input, .. } = decision else {
+        panic!("accepted restore");
+    };
+    assert_eq!(
+        projections::publish(r.context, attempt, input, &RESTORED, r.permit),
+        Ok(mapping)
+    );
+    assert_eq!(owner.mapping_at(InternalAddress::new(r.address)), Ok(None));
+    r.nest.acknowledge_recovery(attempt, decision).unwrap();
+    assert_eq!(
+        projections::publish(r.context, attempt, input, &RESTORED, r.permit),
+        Err(nest::Error::Gone)
+    );
+    evicted.owner.shut().unwrap();
+    evicted.owner.close_route_at(0, Fast).unwrap();
+    assert_eq!(evicted.owner.drain_at(0), Ok(None));
+    owner.begin_release_span(r.span).unwrap();
+    owner.finish_release_span(r.span).unwrap();
+    evicted.push.release().unwrap();
+    r.pull.release().unwrap();
+    write(
+        "PASS ram-pager original-writer=1 two-retirements=1 independent-receive=1 candidate-fill=1 restore=1 original-instruction=1 sentinel=1 replay=1 claim-takeover=1 cancelled-wait=1 source-closed=1 material-busy=1 failed-save-fill=1\n",
+    );
+    page
+}

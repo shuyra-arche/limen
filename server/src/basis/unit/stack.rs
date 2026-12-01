@@ -13,6 +13,7 @@ struct Stack(UnsafeCell<[MaybeUninit<u8>; STACK_BYTES]>);
 pub(super) struct Storage {
     stack: Stack,
     context: Continuation,
+    supplied_top: Option<core::num::NonZeroUsize>,
 }
 
 // Only the Unit holding the stack lease can use these bytes. Its actual
@@ -24,10 +25,14 @@ impl Storage {
         Self {
             stack: Stack(UnsafeCell::new([MaybeUninit::uninit(); STACK_BYTES])),
             context: Continuation::new(),
+            supplied_top: None,
         }
     }
 
     fn stack_top(&self) -> usize {
+        if let Some(top) = self.supplied_top {
+            return top.get();
+        }
         self.stack
             .0
             .get()
@@ -41,11 +46,30 @@ impl Storage {
     }
 }
 
-/// Storage for two trusted Kernel Units, each with a private 16 KiB stack.
+/// Storage for two trusted Kernel Units, each with a private 16 KiB default stack.
 /// The platform places this storage in the resident Kernel image.
 pub struct Stacks([Storage; STACK_CAPACITY]);
 
 impl Stacks {
+    /// Pay for a larger resident stack at a specific Unit pool position before
+    /// establishment. Its exclusive storage then follows the ordinary stack
+    /// lease through departure, retirement and reuse.
+    pub fn supply<const BYTES: usize>(
+        &mut self,
+        index: usize,
+        storage: &'static mut crate::metal::processor::treaty::Stack<BYTES>,
+    ) -> Result<(), &'static mut crate::metal::processor::treaty::Stack<BYTES>> {
+        let Some(slot) = self.0.get_mut(index) else {
+            return Err(storage);
+        };
+        if BYTES < STACK_BYTES || slot.supplied_top.is_some() {
+            return Err(storage);
+        }
+        slot.supplied_top =
+            Some(core::num::NonZeroUsize::new(storage.range().end).expect("resident stack end"));
+        Ok(())
+    }
+
     pub const fn new() -> Self {
         Self([const { Storage::new() }; STACK_CAPACITY])
     }

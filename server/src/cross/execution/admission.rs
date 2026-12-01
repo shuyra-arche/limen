@@ -109,8 +109,9 @@ pub fn attach(room: &Room, dispatchers: &DispatchSet<Occupancy>) -> Result<(), E
 /// # Safety
 ///
 /// The caller supplies a trusted supervisor entry whose compiler and
-/// callees fit the 16 KiB stack, preserve the established translation and trap
-/// configuration, processor-local registers, and the selected backend's
+/// callees fit the eligible prepaid Unit stack (16 KiB by default). They
+/// preserve the established translation and trap configuration,
+/// processor-local registers, and the selected backend's
 /// interrupt and extension restrictions. Any local borrow must allow suspension at
 /// `yield_now`. The Unit stays on the constructing processor.
 pub unsafe fn create(units: &UnitPool, entry: Entry) -> Result<UnitId, Error> {
