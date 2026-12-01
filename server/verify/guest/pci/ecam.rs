@@ -6,7 +6,7 @@ use limen_server::metal::{
 use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 
 #[path = "edu.rs"]
-mod edu;
+pub(crate) mod edu;
 use edu::Direction;
 
 pub const RID: u16 = 6 << 3;
@@ -14,9 +14,9 @@ pub const RID: u16 = 6 << 3;
 mod aperture;
 
 pub struct Edu {
-    device: edu::Edu,
+    pub(crate) device: edu::Edu,
     pub source: EcamBusMaster<'static>,
-    input: u32,
+    pub(crate) input: u32,
 }
 
 impl Edu {
