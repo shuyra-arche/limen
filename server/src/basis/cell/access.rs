@@ -117,7 +117,7 @@ impl PreparedAccess {
             .ok_or(Error::Scope)?;
         let audience = original
             .audience
-            .filter(|allowed| *allowed == target)
+            .filter(|allowed| allowed.covers(target))
             .ok_or(Error::Scope)?;
         if !ptr::eq(original.slot, self.slot) || !ptr::eq(original.source, self.source) {
             return Err(Error::Scope);
@@ -150,6 +150,7 @@ impl PreparedAccess {
             slot: self.slot,
             access: original.access,
             audience,
+            target,
         })
     }
 }
@@ -161,6 +162,7 @@ pub(in crate::basis) struct AcceptedAccess {
     access: CellAccess,
     // Selected by the physical issuer and checked at the joint commit.
     audience: Audience,
+    target: Audience,
 }
 
 impl AcceptedAccess {
@@ -168,10 +170,25 @@ impl AcceptedAccess {
         &self,
         context: crate::basis::nest::identity::ContextId,
     ) -> Option<crate::basis::nest::identity::RequesterSlotId> {
-        match self.audience {
+        match self.target {
+            Audience::Reserved(id) if id.context == context => Some(id.source),
             Audience::Requester(original, source) if original == context => Some(source),
             _ => None,
         }
+    }
+
+    pub(in crate::basis) fn admits_requester(
+        &self,
+        context: crate::basis::nest::identity::ContextId,
+        source: crate::basis::nest::identity::RequesterSlotId,
+        reservation: Option<crate::basis::nest::identity::RequesterReservation>,
+    ) -> bool {
+        let member = match reservation {
+            Some(id) if id.context == context && id.source == source => Audience::Reserved(id),
+            Some(_) => return false,
+            None => Audience::Requester(context, source),
+        };
+        self.audience.covers(member) && self.target.covers(member)
     }
 
     pub(in crate::basis) fn id(&self) -> AccessId {

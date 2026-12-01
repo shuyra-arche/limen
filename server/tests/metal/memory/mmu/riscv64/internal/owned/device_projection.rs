@@ -307,7 +307,41 @@ pub(super) fn check(
     }
     assert_eq!(nest.observe_context(other), Err(nest::Error::Gone));
     other_admin.release().unwrap();
-    let second = project(owner, admin, Rights::READ_WRITE);
+    let stale = source.reserve(context).unwrap();
+    source.cancel_reservation(stale).unwrap();
+    let reserved = source.reserve(context).unwrap();
+    assert_ne!(stale, reserved);
+    static mut MEMBERS: core::mem::MaybeUninit<[nest::RequesterReservation; 2]> =
+        core::mem::MaybeUninit::uninit();
+    // Exclusive, once-run guest owns and freezes this storage before issuance.
+    let members = unsafe { (&mut *(&raw mut MEMBERS)).write([stale, reserved]) };
+    let closed = AccessRequest::for_reservations(context, members, Rights::READ_WRITE).unwrap();
+    let selected =
+        AccessRequest::for_reservations(context, &members[1..], Rights::READ_WRITE).unwrap();
+    let qualified = AccessRequest::for_qualified_requesters(context, Rights::READ_WRITE);
+    assert!(selected.narrow(closed).is_err());
+    assert!(closed.narrow(qualified).is_err());
+    let access = prepare(
+        bytes,
+        qualified.narrow(closed).unwrap().narrow(selected).unwrap(),
+    );
+    assert_eq!(
+        owner.project_reserved_device(
+            mapping, context, admin, source, stale, &DEVICE, access, Fast
+        ),
+        Err(nest::Error::Gone)
+    );
+    assert_eq!(
+        owner.project_device(mapping, context, admin, source.id(), &DEVICE, access, Fast),
+        Err(wrong_audience)
+    );
+    assert_eq!(DEVICE.observe(), Ok(Some(access)));
+    assert_eq!(unsafe { pte.read_volatile() }, 0);
+    let second = owner
+        .project_reserved_device(
+            mapping, context, admin, source, reserved, &DEVICE, access, Fast,
+        )
+        .unwrap();
     assert_ne!(first, second);
     assert_eq!(
         owner.advance_device_projection(first, Fast),
@@ -315,7 +349,14 @@ pub(super) fn check(
     );
     owner.observe_retirement(mapping, &RECEIPT, Fast).unwrap();
     unsafe { word.write_volatile(0) };
-    let write = arm(owner, second, admin, source);
+    assert_eq!(
+        owner.bind_reserved_requester(second, admin, source, stale, 3, Fast),
+        Err(nest::Error::Gone)
+    );
+    let binding = owner
+        .bind_reserved_requester(second, admin, source, reserved, 3, Fast)
+        .unwrap();
+    let write = installed(owner, binding, source);
     assert_eq!(
         unsafe { owner.submit_requester_dma(read, source, size, WriteMemory, Fast) },
         Err(nest::Error::Gone)
@@ -332,6 +373,8 @@ pub(super) fn check(
         unsafe { owner.submit_requester_dma(write, source, size, WriteMemory, Fast) },
         Err(nest::Error::Shut)
     );
+    source.withdraw_qualification().unwrap();
+    assert_eq!(source.reserve(context), Err(nest::Error::Shut));
     owner.unproject(inline, 1).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(inline, Fast) },
@@ -404,6 +447,14 @@ fn arm(
     let binding = owner
         .bind_projected_requester(projection, grant, source, 3, Fast)
         .unwrap();
+    installed(owner, binding, source)
+}
+
+fn installed(
+    owner: &mut LocalNest<'_, '_>,
+    binding: nest::RequesterAssociation,
+    source: &'static nest::RequesterSlot,
+) -> nest::RequesterAssociation {
     for _ in 0..100_000 {
         if owner.advance_requester(binding, source, Fast).unwrap()
             == nest::RequesterProgress::Installed

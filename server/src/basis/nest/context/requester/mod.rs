@@ -1,10 +1,11 @@
 //! Exclusive admission, bounded DMA and original withdrawal of a PCI source.
 mod dma;
-use super::super::ProjectionId;
+use super::super::{ProjectionId, RequesterReservation};
 use super::{
     ContextId, ContextPermit, ContextRights, Error, LocalNest, Material, Nest, NestId, Phase,
     RequesterSlotId, TurnMode,
 };
+use crate::metal::identity::treaty::Generation;
 use crate::{
     basis::pend::{self, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
     metal::{
@@ -42,6 +43,7 @@ pub enum RequesterProgress {
 
 #[derive(Clone, Copy)]
 struct Association {
+    reservation: Option<RequesterReservation>,
     original: RequesterAssociation,
     projection: Option<ProjectionId>,
     withdrawing: bool,
@@ -82,6 +84,9 @@ impl super::super::State {
 }
 
 struct Resident {
+    generation: Option<Generation>,
+    reservation: Option<RequesterReservation>,
+    qualified: bool,
     control: RequesterControl,
     dma: Option<&'static mut dyn RequesterDma>,
     input: u32,
@@ -128,6 +133,9 @@ impl RequesterSlot {
         };
         match validate() {
             Ok(input) => Ok(Self(RefCell::new(Some(Resident {
+                generation: None,
+                reservation: None,
+                qualified: true,
                 control,
                 dma: None,
                 input,
@@ -139,6 +147,63 @@ impl RequesterSlot {
 
     pub fn id(&'static self) -> RequesterSlotId {
         RequesterSlotId(NonZeroUsize::new(ptr::from_ref(self).addr()).expect("resident source"))
+    }
+
+    /// Reserve one original future association without enabling a native source.
+    pub fn reserve(&'static self, context: ContextId) -> Result<RequesterReservation, Error> {
+        let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
+        let local = inner.as_mut().ok_or(Error::Gone)?;
+        if !local.qualified {
+            return Err(Error::Shut);
+        }
+        if local.current.is_some() || local.reservation.is_some() {
+            return Err(Error::Busy);
+        }
+        let generation = Generation::next(local.generation).ok_or(Error::Exhausted)?;
+        let id = RequesterReservation {
+            context,
+            source: self.id(),
+            generation,
+        };
+        local.generation = Some(generation);
+        local.reservation = Some(id);
+        Ok(id)
+    }
+
+    pub(in crate::basis::nest) fn while_reserved<R>(
+        &self,
+        id: RequesterReservation,
+        action: impl FnOnce() -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let inner = self.0.try_borrow().map_err(|_| Error::Busy)?;
+        let original = inner.as_ref().ok_or(Error::Gone)?;
+        if !original.qualified || original.reservation != Some(id) {
+            return Err(Error::Gone);
+        }
+        action()
+    }
+
+    pub fn cancel_reservation(&self, id: RequesterReservation) -> Result<(), Error> {
+        let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
+        let local = inner.as_mut().ok_or(Error::Gone)?;
+        if local.reservation != Some(id) {
+            return Err(Error::Gone);
+        }
+        local.reservation = None;
+        Ok(())
+    }
+
+    /// Close qualification before any topology change, keeping the original
+    /// routes stopped and exclusively controlled until withdrawal and reclaim.
+    pub fn withdraw_qualification(&self) -> Result<(), Error> {
+        let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
+        let local = inner.as_mut().ok_or(Error::Gone)?;
+        local.qualified = false;
+        local.reservation = None;
+        if let Some(active) = local.current.as_mut() {
+            active.withdrawing = true;
+        }
+        Ok(())
     }
 
     pub fn association(&self) -> Result<Option<RequesterAssociation>, Error> {
@@ -170,7 +235,7 @@ impl RequesterSlot {
     pub fn reclaim(&self) -> Result<RequesterControl, Error> {
         let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let resident = local.as_ref().ok_or(Error::Gone)?;
-        if resident.current.is_some() || resident.dma.is_some() {
+        if resident.current.is_some() || resident.dma.is_some() || resident.reservation.is_some() {
             return Err(Error::Busy);
         }
         Ok(local.take().expect("checked controls").control)
@@ -200,7 +265,7 @@ impl LocalNest<'_, '_> {
         pscid: u32,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
-        self.bind_stopped(context, permit, source, pscid, false, None, mode)
+        self.bind_stopped(context, permit, source, pscid, false, None, None, mode)
     }
 
     /// Keep the original BindRequester grant registered through native
@@ -213,7 +278,7 @@ impl LocalNest<'_, '_> {
         pscid: u32,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
-        self.bind_stopped(context, permit, source, pscid, true, None, mode)
+        self.bind_stopped(context, permit, source, pscid, true, None, None, mode)
     }
 
     /// Bind the exact projected view to its closed source. Physical and
@@ -226,10 +291,40 @@ impl LocalNest<'_, '_> {
         pscid: u32,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
-        if self.device_projection_requester(id)? != source.id() {
+        self.bind_stopped(
+            id.context(),
+            permit,
+            source,
+            pscid,
+            true,
+            Some(id),
+            None,
+            mode,
+        )
+    }
+
+    pub fn bind_reserved_requester(
+        &mut self,
+        projection: ProjectionId,
+        permit: HoldingAccess<ContextPermit>,
+        source: &'static RequesterSlot,
+        reservation: RequesterReservation,
+        pscid: u32,
+        mode: TurnMode,
+    ) -> Result<RequesterAssociation, Error> {
+        if reservation.context != projection.context() || reservation.source != source.id() {
             return Err(Error::Scope);
         }
-        self.bind_stopped(id.context(), permit, source, pscid, true, Some(id), mode)
+        self.bind_stopped(
+            projection.context(),
+            permit,
+            source,
+            pscid,
+            true,
+            Some(projection),
+            Some(reservation),
+            mode,
+        )
     }
 
     fn bind_stopped(
@@ -240,6 +335,7 @@ impl LocalNest<'_, '_> {
         pscid: u32,
         continuous: bool,
         projection: Option<ProjectionId>,
+        reservation: Option<RequesterReservation>,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
         if context.nest() != self.id() {
@@ -247,6 +343,12 @@ impl LocalNest<'_, '_> {
         }
         let mut inner = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
+        if !local.qualified {
+            return Err(Error::Shut);
+        }
+        if local.reservation != reservation {
+            return Err(Error::Gone);
+        }
         if local.current.is_some() {
             return Err(Error::Busy);
         }
@@ -269,7 +371,7 @@ impl LocalNest<'_, '_> {
             if grant.id != context || !grant.rights.covers(ContextRights::BindRequester) {
                 return Err(Error::Scope);
             }
-            if let Some(original) = &admission && !original.device_active(nesting, held, source.id())? { return Err(Error::Shut); }
+            if let Some(original) = &admission && !original.device_active(nesting, held, source.id(), reservation)? { return Err(Error::Shut); }
             let state = held.access(nesting.state()).expect("original Nest");
             if state.record(context.nest())?.phase != Phase::Open {
                 return Err(Error::Shut);
@@ -317,6 +419,7 @@ impl LocalNest<'_, '_> {
                         revoking: false,
                     });
                     local.current = Some(Association {
+                        reservation: local.reservation.take(),
                         original,
                         projection,
                         withdrawing: false,
@@ -399,7 +502,14 @@ impl LocalNest<'_, '_> {
         plan.acquire(mode, |held| {
             let projected = admission
                 .as_ref()
-                .map(|original| original.device_active(nesting, held, source.id()))
+                .map(|original| {
+                    original.device_active(
+                        nesting,
+                        held,
+                        source.id(),
+                        local.current.expect("original association").reservation,
+                    )
+                })
                 .transpose()?
                 .unwrap_or(true);
             let open = match grant
