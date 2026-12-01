@@ -1,4 +1,4 @@
-//! Independently retained completion of one original local Mapping.
+//! Prepaid completion positions for original address relations and projections.
 
 use limen_treaty::model::InternalRange;
 
@@ -7,16 +7,20 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
-use super::{Error, MappingId, Placement};
+use super::{Error, MappingId, Placement, ProjectionId};
 
-/// The original local translation ended and all accepted physical uses of
-/// these revisions settled. The old native leaf claims are reusable; another
-/// Mapping, Span or Cell may already own the corresponding positions.
+/// All projections of this original address relation have settled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MappingRetired {
     pub mapping: MappingId,
     pub placement: Placement,
     pub range: InternalRange,
+}
+
+/// Native effects and original/target Cell accesses of this projection settled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectionRetired {
+    pub projection: ProjectionId,
     pub observed_revision: u64,
     pub revision: u64,
     pub target_revision: Option<u64>,
@@ -24,18 +28,21 @@ pub struct MappingRetired {
     pub target_access: Option<AccessId>,
 }
 
+pub type MappingRetirement = Retirement<MappingId, (), MappingRetired>;
+pub type ProjectionRetirement = Retirement<ProjectionId, u64, ProjectionRetired>;
+
 #[derive(Clone, Copy)]
-enum State {
+enum State<I, V, R> {
     Empty,
-    Pending { mapping: MappingId, revision: u64 },
-    Done(MappingRetired),
+    Pending(I, V),
+    Done(I, R),
 }
 
-/// One prepaid observation position. A registered observer retains only the
-/// original identities and result; it does not hold the Mapping or its RAM.
-pub struct MappingRetirement(TurnLock<State>);
+/// A single externally owned result position, reserved before closure.
+/// The caller can retain a result across reuse of the original object slot.
+pub struct Retirement<I, V, R>(TurnLock<State<I, V, R>>);
 
-impl MappingRetirement {
+impl<I: Copy + Eq, V: Copy + Eq, R: Copy + Eq> Retirement<I, V, R> {
     pub const fn new() -> Self {
         Self(TurnLock::new(State::Empty))
     }
@@ -44,57 +51,42 @@ impl MappingRetirement {
         plan.insert(&self.0).expect("original retirement observer");
     }
 
-    fn position<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut State {
+    fn position<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut State<I, V, R> {
         held.access(&self.0).expect("original retirement observer")
     }
 
-    pub(super) fn attach(
-        &self,
-        held: &mut TurnAccess<'_>,
-        mapping: MappingId,
-        revision: u64,
-    ) -> Result<(), Error> {
+    pub(super) fn attach(&self, held: &mut TurnAccess<'_>, id: I, version: V) -> Result<(), Error> {
         let state = self.position(held);
         match *state {
-            State::Empty => *state = State::Pending { mapping, revision },
-            State::Pending {
-                mapping: original,
-                revision: original_revision,
-            } if original == mapping && original_revision == revision => {}
+            State::Empty => *state = State::Pending(id, version),
+            State::Pending(original, observed) if original == id && observed == version => {}
             _ => return Err(Error::Busy),
         }
         Ok(())
     }
 
-    pub(super) fn pending_revision(
-        &self,
-        held: &mut TurnAccess<'_>,
-        id: MappingId,
-    ) -> Result<u64, Error> {
+    pub(super) fn pending(&self, held: &mut TurnAccess<'_>, id: I) -> Result<V, Error> {
         match *self.position(held) {
-            State::Pending { mapping, revision } if mapping == id => Ok(revision),
+            State::Pending(original, version) if original == id => Ok(version),
             _ => Err(Error::State),
         }
     }
 
-    pub(super) fn complete(&self, held: &mut TurnAccess<'_>, result: MappingRetired) {
-        *self.position(held) = State::Done(result);
+    pub(super) fn complete(&self, held: &mut TurnAccess<'_>, id: I, result: R) {
+        *self.position(held) = State::Done(id, result);
     }
 
-    /// Read the original completion even after the Mapping, Nest or Cell
-    /// slots have been reused. None means this exact Mapping is still pending.
-    pub fn observe(&self, id: MappingId) -> Result<Option<MappingRetired>, Error> {
+    pub fn observe(&self, id: I) -> Result<Option<R>, Error> {
         self.0.acquire(|state| match *state {
-            State::Pending { mapping, .. } if mapping == id => Ok(None),
-            State::Done(result) if result.mapping == id => Ok(Some(result)),
+            State::Pending(original, _) if original == id => Ok(None),
+            State::Done(original, result) if original == id => Ok(Some(result)),
             _ => Err(Error::Gone),
         })?
     }
 
-    /// Recover capacity only for this exact completed observation.
-    pub fn acknowledge(&self, result: MappingRetired) -> Result<(), Error> {
+    pub fn acknowledge(&self, result: R) -> Result<(), Error> {
         self.0.acquire(|state| match *state {
-            State::Done(original) if original == result => {
+            State::Done(_, original) if original == result => {
                 *state = State::Empty;
                 Ok(())
             }
@@ -103,7 +95,7 @@ impl MappingRetirement {
     }
 }
 
-impl Default for MappingRetirement {
+impl<I: Copy + Eq, V: Copy + Eq, R: Copy + Eq> Default for Retirement<I, V, R> {
     fn default() -> Self {
         Self::new()
     }
