@@ -34,6 +34,8 @@ pub use content::{
     RecoveryIssuer, RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference,
     RecoveryRole,
 };
+#[cfg(limen_cooperative)]
+pub use content::{RecoveryWindow, ResidentPage};
 #[cfg(test)]
 pub(crate) use conversion::tests::{interleave_merge, interleave_split};
 pub use conversion::{ConversionReceipt, ConversionSource, FlatConversion};
