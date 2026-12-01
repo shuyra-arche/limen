@@ -27,11 +27,11 @@ impl Data {
         }
     }
 
-    fn publish(
+    fn publish<const N: usize>(
         &'static self,
         tree: &Tree<'_>,
         slot: &'static mut MaybeUninit<CellSlot>,
-        accesses: &'static mut AccessStorage<1>,
+        accesses: &'static mut AccessStorage<N>,
         start: u64,
     ) -> (CellId, AllocationId) {
         let slot = slot.write(CellSlot::for_cells(accesses).unwrap());
@@ -48,7 +48,7 @@ impl Data {
         }
     }
 
-    fn map(&'static self, owner: &mut LocalNest<'_, '_>, cell: CellId) -> MappingId {
+    fn map(&'static self, owner: &mut LocalNest<'_, '_>, cell: CellId, address: u64) -> MappingId {
         let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
         let input = self
             .cell
@@ -60,7 +60,7 @@ impl Data {
                 Fast,
             )
             .unwrap();
-        let address = InternalAddress::new(ADDRESS);
+        let address = InternalAddress::new(address);
         let id =
             unsafe { owner.map(Placement::Standalone, address, &self.input, input, Fast) }.unwrap();
         assert_eq!(
@@ -122,7 +122,7 @@ pub(super) struct Domain {
 pub(super) fn check_empty_domain() -> Domain {
     static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
-    static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
+    static mut MAPPINGS: MappingStorage<3> = MappingStorage::new();
     static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
     static CLOSE: nest::NestClose = nest::NestClose::new();
     static MANAGEMENT: DirectSlot<nest::NestManagement> = DirectSlot::new();
@@ -139,7 +139,7 @@ pub(super) fn check_empty_domain() -> Domain {
         )
     };
     let window = InternalAddress::new(ADDRESS)
-        .range(limen_treaty::model::ByteLength::new(PAGE))
+        .range(limen_treaty::model::ByteLength::new(3 * PAGE))
         .unwrap();
     let (id, grant, _) = nest
         .publish_empty(window, &MANAGEMENT, &CLOSE, Fast)
@@ -229,7 +229,7 @@ pub(super) fn start(
     };
     assert_eq!(owner.id(), next);
     assert!(nest.observe(next).unwrap().root.is_some());
-    let outside = InternalAddress::new(ADDRESS + PAGE)
+    let outside = InternalAddress::new(ADDRESS + 3 * PAGE)
         .range(limen_treaty::model::ByteLength::new(PAGE))
         .unwrap();
     assert_eq!(owner.reserve_span(outside), Err(nest::Error::Scope));
@@ -239,7 +239,19 @@ pub(super) fn start(
 pub(super) fn map_peer(test: Peer) {
     let owner = unsafe { (&mut *(&raw mut OWNER)).assume_init_mut() };
     assert_ne!(owner.id(), test.major.nest());
-    PEER.map(owner, test.cell);
+    let ids = [0, 1, 2].map(|i| PEER.map(owner, test.cell, ADDRESS + i * PAGE));
+    for (i, id) in ids.iter().enumerate() {
+        let at = InternalAddress::new(ADDRESS + i as u64 * PAGE);
+        assert_eq!(owner.mapping_at(at).unwrap().unwrap().id, *id);
+        assert_eq!(owner.mapping_projection_counts(*id), Ok((1, 1)));
+    }
+    for id in [ids[1], ids[2]] {
+        owner.begin_unmap(id).unwrap();
+        assert_eq!(
+            unsafe { owner.advance_projection(id.projection(), Fast) },
+            Ok(ProjectionProgress::Removed)
+        );
+    }
     assert_eq!(owner.observe_mapping(test.major), Err(nest::Error::Gone));
     assert!(matches!(
         owner.mapping_projections(test.major),
@@ -284,7 +296,7 @@ pub(super) fn check(
     static mut MAJOR_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     static mut PEER_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     static mut MAJOR_ACCESS: AccessStorage<1> = AccessStorage::new();
-    static mut PEER_ACCESS: AccessStorage<1> = AccessStorage::new();
+    static mut PEER_ACCESS: AccessStorage<3> = AccessStorage::new();
     let before = primary.allowance.balance().unwrap();
     let mut peer = Tree {
         first_slot: 2 * CAPACITY,
@@ -314,7 +326,7 @@ pub(super) fn check(
     };
     assert_ne!(first, second);
     assert_ne!(left, right);
-    let major = MAJOR.map(owner, first);
+    let major = MAJOR.map(owner, first, ADDRESS);
     let word = ADDRESS as *mut u64;
     unsafe { word.write_volatile(MAJOR_WORD) };
     smp::distinct_nest(

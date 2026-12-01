@@ -114,7 +114,11 @@ struct Original {
 impl Original {
     /// Check the complete admission gate and publish the discovered use under
     /// the same Nest Turn. Close can always see an earlier incomplete claim.
-    fn gate(&self, installed: Option<Context>) -> Result<Gate, Error> {
+    fn gate(
+        &self,
+        installed: Option<Context>,
+        editing: Option<super::super::ProjectionId>,
+    ) -> Result<Gate, Error> {
         self.nest.state.acquire(|state| {
             let parent = state.record(self.id.nest())?.phase;
             let record = state.additional(self.id)?;
@@ -130,7 +134,7 @@ impl Original {
                 // through the joint original Ended commit.
                 return Ok(Gate::Retained);
             }
-            if let Some(id) = record.projection {
+            if let Some(id) = editing.or(record.projection) {
                 state.remove_cpu_projection(id)?;
                 return Ok(Gate::DrainProjection(id));
             }
@@ -349,7 +353,10 @@ impl CpuContextSlot {
                 editor.cancel_preparation(mode)?;
                 return Ok(CpuProgress::Pending);
             }
-            match original.gate(Some(current))? {
+            match original.gate(
+                Some(current),
+                editor.work.active.as_ref().map(|work| work.id),
+            )? {
                 Gate::DrainProjection(projection) => {
                     unsafe { editor.advance_projection(projection, mode) }?;
                     return Ok(CpuProgress::Pending);
@@ -376,7 +383,7 @@ impl CpuContextSlot {
         let id = original.id;
         match native.as_mut().expect("claimed CPU use") {
             Native::Frozen(_) => {
-                let open = matches!(original.gate(None)?, Gate::Open);
+                let open = matches!(original.gate(None, None)?, Gate::Open);
                 let Some(Native::Frozen(tree)) = native.take() else {
                     unreachable!()
                 };
@@ -396,7 +403,8 @@ impl CpuContextSlot {
             }
             Native::Bound(root, step) => match step {
                 Step::Prepared | Step::Installing => {
-                    if matches!(step, Step::Prepared) && !matches!(original.gate(None)?, Gate::Open)
+                    if matches!(step, Step::Prepared)
+                        && !matches!(original.gate(None, None)?, Gate::Open)
                     {
                         *step = Step::Restored;
                     } else {

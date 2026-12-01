@@ -8,6 +8,8 @@ use crate::{
 
 pub(super) struct Secondary {
     span_grant: Option<crate::basis::pend::Registration>,
+    context_previous: Option<ProjectionId>,
+    context_next: Option<ProjectionId>,
     previous: Option<ProjectionId>,
     pub(super) next: Option<ProjectionId>,
     id: ProjectionId,
@@ -59,6 +61,7 @@ impl Secondaries {
         id: ProjectionId,
         projection: Projection,
         next: Option<ProjectionId>,
+        context_next: Option<ProjectionId>,
         span_grant: Option<crate::basis::pend::Registration>,
     ) {
         let reservation = self
@@ -78,12 +81,19 @@ impl Secondaries {
                         id,
                         projection,
                         span_grant,
+                        context_previous: None,
+                        context_next,
                         previous: None,
                         next,
                     }
                 )
                 .is_ok()
         );
+        if let Some(next) = context_next {
+            self.original(next)
+                .expect("original Context list")
+                .context_previous = Some(id);
+        }
         if let Some(next) = next {
             self.original(next).expect("original Mapping list").previous = Some(id);
         }
@@ -97,9 +107,23 @@ impl Secondaries {
             .ok_or(Error::Gone)
     }
 
-    pub(super) fn reclaim(&mut self, id: ProjectionId) -> Option<ProjectionId> {
+    pub(super) fn reclaim(
+        &mut self,
+        id: ProjectionId,
+    ) -> (Option<ProjectionId>, Option<ProjectionId>) {
         let record = self.original(id).expect("settled Projection");
         let (previous, next) = (record.previous, record.next);
+        let (context_previous, context_next) = (record.context_previous, record.context_next);
+        if let Some(previous) = context_previous {
+            self.original(previous)
+                .expect("Context predecessor")
+                .context_next = context_next;
+        }
+        if let Some(next) = context_next {
+            self.original(next)
+                .expect("Context successor")
+                .context_previous = context_previous;
+        }
         if let Some(previous) = previous {
             self.original(previous).expect("original predecessor").next = next;
         }
@@ -119,7 +143,7 @@ impl Secondaries {
         self.records
             .release(reclaim)
             .expect("settled additional Projection");
-        next
+        (next, context_next)
     }
 }
 
@@ -262,12 +286,22 @@ impl State {
         if mapping.accepting == 0 {
             return Err(Error::Shut);
         }
-        if let Some(current) = self.context_projection(context)? {
-            return Err(if current.mapping() == request.mapping {
-                Error::Conflict
-            } else {
-                Error::Capacity
-            });
+        let mut peer = mapping.first_peer;
+        while let Some(id) = peer {
+            if id.context() == context {
+                return Err(Error::Conflict);
+            }
+            peer = self
+                .secondaries
+                .as_mut()
+                .expect("retained peer directory")
+                .original(id)?
+                .next;
+        }
+        if matches!(backend, super::Backend::Device) && self.context_projection(context)?.is_some()
+        {
+            // This native device owner has paid for one idle leaf position.
+            return Err(Error::Capacity);
         }
         relation
             .placement
@@ -425,10 +459,10 @@ impl State {
         let next = mapping.first_peer.replace(id);
         mapping.accepting += 1;
         mapping.retained += 1;
+        let context_next = self.context_head(id.context()).replace(id);
         self.secondaries
             .as_mut()
             .expect("original directory")
-            .publish(id, projection, next, span);
-        self.set_context_projection(id);
+            .publish(id, projection, next, context_next, span);
     }
 }
