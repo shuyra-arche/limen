@@ -3,7 +3,11 @@ use super::*;
 use guest::execution::Resident;
 use limen_server::{
     basis::{
-        cell::{AccessPreparation, AccessRequest, AccessStorage, CellConstruction, CellId, Rights},
+        cell::{
+            self, AccessId, AccessPreparation, AccessRequest, AccessStorage, CellConstruction,
+            CellId, Rights,
+            direct::{ByteRequest, Operation, Outcome, Permit},
+        },
         unit::End,
     },
     cross::execution::{self as handoff, Current},
@@ -16,6 +20,9 @@ const START: u64 = END - PAGE;
 const BYTE: u64 = START + 11;
 static DATA: CellConstruction = CellConstruction::new();
 static INPUT: AccessPreparation = AccessPreparation::new();
+static DIRECT: ByteRequest = ByteRequest::new();
+static BYTE_INPUT: AccessPreparation = AccessPreparation::new();
+type BytePermit = pend::HoldingAccess<Permit>;
 pub(super) struct Input {
     nest: &'static Nest,
     cell: CellId,
@@ -25,6 +32,7 @@ pub(super) struct Input {
 fn use_byte(current: &mut Current) -> u64 {
     assert_eq!(Context::current(), Some(Context::BARE));
     assert_eq!(current.processor(), smp::peer());
+    assert_eq!(unsafe { (BYTE as *const u8).read_volatile() }, 0x16);
     unsafe { (BYTE as *mut u8).write_volatile(0x4a) };
     current.yield_now().unwrap();
     panic!("closed Fixed Unit resumed")
@@ -68,6 +76,47 @@ fn open(input: &Input) -> Fixed {
         permit,
     }
 }
+fn prepare_byte(cell: CellId, rights: Rights) -> AccessId {
+    let region = ByteOffset::new(BYTE - START)
+        .range(ByteLength::new(1))
+        .unwrap();
+    DATA.prepare(
+        cell,
+        region,
+        AccessRequest::for_direct_bytes(&DIRECT, rights),
+        &BYTE_INPUT,
+        Fast,
+    )
+    .unwrap()
+}
+
+#[inline(never)]
+fn seed_byte(fixed: Fixed, cell: CellId) -> BytePermit {
+    static CONTROL: DirectSlot<Permit> = DirectSlot::new();
+    let (permit, _) = unsafe { DIRECT.issue(&CONTROL, Fast) }.unwrap();
+    let write = prepare_byte(cell, Rights::READ_WRITE);
+    DIRECT
+        .submit(&BYTE_INPUT, write, permit, Operation::Write(0x16), Fast)
+        .unwrap();
+    let region = ByteOffset::new(BYTE - START)
+        .range(ByteLength::new(1))
+        .unwrap();
+    assert_eq!(
+        DATA.prepare(
+            cell,
+            region,
+            AccessRequest::for_context(fixed.context, Rights::READ_WRITE),
+            &INPUT,
+            Fast
+        ),
+        Err(cell::Error::Occupied)
+    );
+    assert_eq!(INPUT.observe(), Ok(None));
+    assert_eq!(DIRECT.advance(write, Fast), Ok(Outcome::Written));
+    DIRECT.forget(write).unwrap();
+    permit
+}
+
 #[inline(never)]
 fn map(
     fixed: Fixed,
@@ -192,6 +241,7 @@ fn withdraw(
     execution: &'static Resident,
     mapping: nest::MappingId,
     unit: limen_server::basis::unit::UnitId,
+    (read, byte_permit): (AccessId, BytePermit),
 ) -> nest::FixedExclusion {
     let Fixed {
         nest,
@@ -240,6 +290,11 @@ fn withdraw(
         Ok(nest::ProjectionProgress::Pending)
     );
     assert_eq!(RETIRE.observe(mapping), Ok(None));
+    assert_eq!(
+        DIRECT.submit(&BYTE_INPUT, read, byte_permit, Operation::Read, Fast),
+        Err(cell::Error::Occupied)
+    );
+    assert_eq!(BYTE_INPUT.observe(), Ok(Some(read)));
     unsafe { handoff::stop_ready_fixed(&execution.units, &execution.room, nest, context, unit) }
         .unwrap();
     assert_eq!(RETIRE.observe(mapping), Ok(None));
@@ -340,17 +395,30 @@ fn retire(
 
 pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     let fixed = open(&input);
+    let permit = seed_byte(fixed, input.cell);
     let (mapping, access, revoke) = map(fixed, input.cell);
+    let read = prepare_byte(input.cell, Rights::READ);
+    assert_eq!(
+        DIRECT.submit(&BYTE_INPUT, read, permit, Operation::Read, Fast),
+        Err(cell::Error::Occupied)
+    );
     let unit = run(fixed, execution);
-    let exclusion = withdraw(revoke, fixed, execution, mapping, unit);
+    let exclusion = withdraw(revoke, fixed, execution, mapping, unit, (read, permit));
     retire(fixed, input.cell, mapping, access, exclusion);
+    DIRECT
+        .submit(&BYTE_INPUT, read, permit, Operation::Read, Fast)
+        .unwrap();
+    assert_eq!(DIRECT.advance(read, Fast), Ok(Outcome::Read(0x4a)));
+    DIRECT.forget(read).unwrap();
+    permit.release().unwrap();
+    DIRECT.shut().unwrap();
 }
 
 #[inline(never)]
 pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
-    static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
+    static mut ACCESSES: AccessStorage<2> = AccessStorage::new();
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     let before = tree.allowance.balance().unwrap();
     let slot = unsafe {
@@ -399,6 +467,6 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     receipt.acknowledge().unwrap();
     assert_eq!(tree.allowance.balance(), Ok(before));
     limen_server::metal::platform::boot::treaty::write(
-        "PASS fixed-context bare=1 byte=1 unit=1 unmap=1 parent-close=1 original-refund=1\n",
+        "PASS fixed-context bare=1 byte=1 unit=1 unmap=1 parent-close=1 direct-handoff=1 original-refund=1\n",
     );
 }
