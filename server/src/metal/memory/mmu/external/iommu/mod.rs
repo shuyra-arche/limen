@@ -7,6 +7,8 @@ mod binding;
 mod command;
 mod description;
 pub mod directory;
+#[cfg(limen_cooperative)]
+pub(crate) mod fixed;
 pub mod queue;
 mod registers;
 pub mod table;

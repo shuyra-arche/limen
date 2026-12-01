@@ -102,23 +102,44 @@ impl<'a> Registers<'a> {
         window: &'a mut DeviceWindow<'_>,
         order: DeviceOrder,
     ) -> Result<(Self, DirectoryWord), Error> {
-        let caps =
-            u64::from_le(unsafe { window.read_u64(CAPABILITIES) }.map_err(|_| Error::Window)?);
-        // Preserve the original version rejection before accessing control.
-        if !Description::version_supported(caps) {
-            return Err(Error::Version);
+        unsafe { Self::from_owned(window.reborrow(), order) }.map_err(|(_, error)| error)
+    }
+
+    /// Take the original exclusive window so an independent owner can hold it
+    /// across calls and return it only after the selected configuration exits.
+    pub(super) unsafe fn from_owned(
+        mut window: DeviceWindow<'a>,
+        order: DeviceOrder,
+    ) -> Result<(Self, DirectoryWord), (DeviceWindow<'a>, Error)> {
+        let checked = (|| {
+            let caps =
+                u64::from_le(unsafe { window.read_u64(CAPABILITIES) }.map_err(|_| Error::Window)?);
+            // Preserve the original version rejection before accessing control.
+            if !Description::version_supported(caps) {
+                return Err(Error::Version);
+            }
+            let control =
+                u32::from_le(unsafe { window.read_u32(CONTROL) }.map_err(|_| Error::Window)?);
+            let description = Description::describe(caps, control)?;
+            let initial = unsafe { read_directory(&mut window)? };
+            Ok((description, initial))
+        })();
+        match checked {
+            Ok((description, initial)) => Ok((
+                Self {
+                    window,
+                    order,
+                    description,
+                },
+                initial,
+            )),
+            Err(error) => Err((window, error)),
         }
-        let control = u32::from_le(unsafe { window.read_u32(CONTROL) }.map_err(|_| Error::Window)?);
-        let description = Description::describe(caps, control)?;
-        let initial = unsafe { read_directory(window)? };
-        Ok((
-            Self {
-                window: window.reborrow(),
-                order,
-                description,
-            },
-            initial,
-        ))
+    }
+
+    #[cfg(limen_cooperative)]
+    pub(super) fn release(self) -> DeviceWindow<'a> {
+        self.window
     }
 
     pub(super) fn profile(&self, directory: Directory) -> Profile {

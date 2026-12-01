@@ -1414,6 +1414,8 @@ pub mod direct;
 #[cfg(limen_cooperative)]
 pub mod dma;
 #[cfg(limen_cooperative)]
+pub mod fixed_dma;
+#[cfg(limen_cooperative)]
 pub(super) use access::{AcceptedAccess, PreparedAccess};
 
 #[cfg(test)]

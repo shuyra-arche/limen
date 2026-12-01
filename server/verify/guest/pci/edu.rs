@@ -7,7 +7,7 @@ mod request;
 use request::BYTES;
 pub(super) use request::Direction;
 
-pub(super) struct Edu {
+pub(crate) struct Edu {
     registers: DeviceWindow<'static>,
     order: fn(),
     now: fn() -> u64,
@@ -48,6 +48,49 @@ impl Edu {
                 core::hint::spin_loop();
             }
             (self.order)();
+        }
+    }
+}
+
+#[cfg(target_arch = "riscv64")]
+mod dma {
+    use super::{BYTES, Direction, Edu, request};
+    use limen_server::basis::nest::{DmaDirection, RequesterDma};
+    use limen_treaty::model::{ByteLength, ExternalAddress};
+
+    // A single bounded EDU command. The QEMU timer completes its PCI memory
+    // operation before clearing START. The fixture excludes other issuers.
+    unsafe impl RequesterDma for Edu {
+        fn supports(&self, start: ExternalAddress, bytes: ByteLength, _: DmaDirection) -> bool {
+            bytes.get() == u64::from(BYTES) && start.get() <= u64::from(self.mask - (BYTES - 1))
+        }
+
+        unsafe fn submit(
+            &mut self,
+            start: ExternalAddress,
+            bytes: ByteLength,
+            direction: DmaDirection,
+        ) -> bool {
+            if !self.supports(start, bytes, direction) {
+                return false;
+            }
+            let direction = match direction {
+                DmaDirection::WriteMemory => Direction::ToRam,
+                DmaDirection::ReadMemory => Direction::FromRam,
+            };
+            unsafe {
+                request::start(
+                    &mut self.registers,
+                    self.order,
+                    start.get() as u32,
+                    direction,
+                )
+            };
+            true
+        }
+
+        fn drained(&mut self) -> bool {
+            request::drained(&mut self.registers, self.order)
         }
     }
 }
