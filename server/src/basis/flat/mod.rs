@@ -32,7 +32,7 @@ pub use content::{
     ContentHistoryDiscovery, ContentPublication, ContentSpec, ContentState, ContentStorage,
     RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoveryConsent, RecoveryHolding, RecoveryIssue,
     RecoveryIssuer, RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference,
-    RecoveryRole,
+    RecoveryRole, RecoveryWindow, ResidentPage,
 };
 #[cfg(test)]
 pub(crate) use conversion::tests::{interleave_merge, interleave_split};

@@ -19,6 +19,7 @@ use super::{
 use crate::{
     basis::{
         cell::{self, AccessId, AccessPreparation, table::CellPage},
+        flat::ResidentPage,
         pend::MAX_DEPTH,
     },
     metal::{
@@ -363,13 +364,60 @@ impl LocalNest<'_, '_> {
         access: AccessId,
         mode: TurnMode,
     ) -> Result<MappingId, Error> {
+        unsafe {
+            self.map_checked::<{ 4 + MAX_DEPTH }>(
+                placement.into(),
+                address,
+                receiver,
+                access,
+                None,
+                mode,
+            )
+        }
+    }
+
+    /// Map one original Resident source page into an ordinary reserved CPU span.
+    /// Both original roles, the publication and the Cell are checked in the
+    /// same Turn that accepts the access. This is a one-shot source selection.
+    ///
+    /// # Safety
+    /// The local native mapping requirements of [Self::map] apply.
+    pub unsafe fn map_resident(
+        &mut self,
+        span: SpanId,
+        address: InternalAddress,
+        receiver: &'static AccessPreparation,
+        access: AccessId,
+        page: &ResidentPage<'_>,
+        mode: TurnMode,
+    ) -> Result<MappingId, Error> {
+        unsafe {
+            self.map_checked::<{ 7 + MAX_DEPTH }>(
+                Placement::Reserved(span),
+                address,
+                receiver,
+                access,
+                Some(page),
+                mode,
+            )
+        }
+    }
+
+    unsafe fn map_checked<const TURNS: usize>(
+        &mut self,
+        placement: Placement,
+        address: InternalAddress,
+        receiver: &'static AccessPreparation,
+        access: AccessId,
+        resident: Option<&ResidentPage<'_>>,
+        mode: TurnMode,
+    ) -> Result<MappingId, Error> {
         if self.work.prepared.is_some() {
             return Err(Error::Busy);
         }
         let (input, leaf) = projection_input(receiver, access).map_err(Error::Cell)?;
         let physical = input.physical();
         let range = address.range(physical.length()).ok_or(Error::Scope)?;
-        let placement = placement.into();
         let binding = self.binding;
         let authorization = binding.state().acquire(|state| {
             if state.record(binding.id())?.phase == Phase::Draining {
@@ -383,10 +431,13 @@ impl LocalNest<'_, '_> {
             }
         })??;
         self.check_layout(placement, range, mode)?;
-        let mut workspace = TurnWorkspace::<{ 4 + MAX_DEPTH }>::new();
+        let mut workspace = TurnWorkspace::<TURNS>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         input.plan(&mut plan);
+        if let Some(page) = resident {
+            page.plan(&mut plan).map_err(Error::Flat)?;
+        }
         if let Some(authorization) = authorization {
             authorization
                 .plan_admission(&mut plan)
@@ -406,6 +457,14 @@ impl LocalNest<'_, '_> {
                 }
                 placement.check(state, binding.id(), range)?;
                 let (position, id) = state.mappings.prepare(binding.id(), range)?;
+                if let Some(page) = resident {
+                    let Placement::Reserved(span) = placement else {
+                        return Err(Error::Scope);
+                    };
+                    let interval = state.spans.observe(span)?.range;
+                    page.validate(held, interval, range, input.region())
+                        .map_err(Error::Flat)?;
+                }
                 let projection = id.projection();
                 let prepared_authorization = authorization
                     .map(|source| source.prepare_use(held, projection.target()))

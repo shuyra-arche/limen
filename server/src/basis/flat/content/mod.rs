@@ -25,6 +25,9 @@ mod confirmation;
 mod disposition;
 mod index;
 mod recoverable;
+mod source;
+
+pub use source::{RecoveryWindow, ResidentPage};
 
 pub use confirmation::{ContentConfirmation, ContentConfirmationReceipt};
 pub use index::{ContentHistoryCursor, ContentHistoryDiscovery, ContentStorage};

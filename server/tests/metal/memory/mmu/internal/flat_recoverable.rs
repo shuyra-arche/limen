@@ -426,8 +426,13 @@ pub(super) unsafe fn check(
         range: bytes,
     };
 
+    let recovery_pages = PageCount::new(2);
+    let page = PageOffset::new(1);
+    let source_range = PageOffset::new(0).range(recovery_pages).unwrap();
     let pending = recovery_slot
-        .prepare_recoverable(pages, granule, false, unsafe { &mut *(&raw mut CONTENT) })
+        .prepare_recoverable(recovery_pages, granule, false, unsafe {
+            &mut *(&raw mut CONTENT)
+        })
         .unwrap_or_else(|(error, _)| panic!("Recoverable metadata: {error:?}"));
     let issuer = RECOVERY_ISSUE.claim().unwrap();
     let recipients = RECOVERY_ROLES.each_ref().map(|slot| slot.claim().unwrap());
@@ -455,7 +460,7 @@ pub(super) unsafe fn check(
     });
     let [
         authority,
-        _source,
+        source,
         current,
         release,
         settlement_maintain,
@@ -587,12 +592,120 @@ pub(super) unsafe fn check(
         )
         .unwrap();
     let resident_address = address + PAGE;
-    let resident_view = unsafe { map(owner, resident_address, resident_access) };
+    assert!(
+        flat.recovery_window(source_range, select, source, Fast)
+            .is_err()
+    );
+    assert!(
+        flat.recovery_window(page.range(recovery_pages).unwrap(), source, select, Fast)
+            .is_err()
+    );
+    let window = flat
+        .recovery_window(source_range, source, select, Fast)
+        .unwrap();
+    let resident = window.page(held, publication);
+    let obsolete = window.page(
+        held,
+        ContentPublication {
+            version: NonZeroU64::new(2).unwrap(),
+            ..publication
+        },
+    );
+    let span = owner
+        .reserve_span(range(address, address + 2 * PAGE))
+        .unwrap();
+    for (destination, proposed) in [(address, &resident), (resident_address, &obsolete)] {
+        assert_eq!(
+            unsafe {
+                owner.map_resident(
+                    span,
+                    InternalAddress::new(destination),
+                    &NATIVE_ACCESS,
+                    resident_access,
+                    proposed,
+                    Fast,
+                )
+            },
+            Err(limen_server::basis::nest::Error::Flat(flat::Error::Scope))
+        );
+        assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
+        assert_eq!(
+            owner.mapping_at(InternalAddress::new(destination)),
+            Ok(None)
+        );
+    }
+    let mapping = unsafe {
+        owner.map_resident(
+            span,
+            InternalAddress::new(resident_address),
+            &NATIVE_ACCESS,
+            resident_access,
+            &resident,
+            Fast,
+        )
+    }
+    .unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        Ok(ProjectionProgress::Active)
+    );
+    let first_view = NativeView {
+        span,
+        mapping,
+        access: resident_access,
+    };
     assert_eq!(load(resident_address + 8), INITIAL_WORD);
     assert_eq!(load(resident_address + PAGE - 8), FAR_WORD);
     store(resident_address + 8, UPDATED_WORD);
     assert_eq!(load(resident_address + 8), UPDATED_WORD);
 
+    owner.begin_unmap(mapping).unwrap();
+    unsafe { finish_unmap(owner, first_view) };
+    let next = flat
+        .select_recoverable(
+            held,
+            publication,
+            &select,
+            &RECOVERED_CELL,
+            bytes,
+            Rights::READ_WRITE,
+            &NATIVE_ACCESS,
+            Fast,
+        )
+        .unwrap();
+    let span = owner
+        .reserve_span(range(address, address + 2 * PAGE))
+        .unwrap();
+    recipients[1]
+        .read(receipts[1])
+        .unwrap()
+        .unwrap()
+        .1
+        .revoke()
+        .unwrap();
+    assert!(matches!(
+        unsafe {
+            owner.map_resident(
+                span,
+                InternalAddress::new(resident_address),
+                &NATIVE_ACCESS,
+                next,
+                &resident,
+                Fast,
+            )
+        },
+        Err(limen_server::basis::nest::Error::Flat(flat::Error::Pend(_)))
+    ));
+    assert_eq!(
+        owner.mapping_at(InternalAddress::new(resident_address)),
+        Ok(None)
+    );
+    assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(next)));
+    owner.begin_release_span(span).unwrap();
+    owner.finish_release_span(span).unwrap();
+    // The preparation still belongs to its caller. Exercise the preexisting
+    // ordinary mapping and maintenance path with that independent Cell grant.
+    let resident_view = unsafe { map(owner, resident_address, next) };
     let residency = flat
         .prepare_resident_maintenance(
             held,
@@ -730,6 +843,7 @@ pub(super) unsafe fn check(
         .acknowledge(stage_delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();
     assert_eq!(allowance.balance(), Ok(before));
+    write("PASS resident-source offset=1 version=1 revoked-reentry=1 preparation-retained=1\n");
     write(
         "PASS recoverable-flat candidate-closed=1 restore=1 resident=1 preserve=1 native-copy=2 return=2\n",
     );

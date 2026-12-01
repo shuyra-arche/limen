@@ -90,6 +90,7 @@ pub enum Error {
     Switch(SwitchError),
     Iommu(crate::metal::memory::mmu::external::iommu::Error),
     Cell(cell::Error),
+    Flat(crate::basis::flat::Error),
     Pend(pend::Error),
     Busy,
     Capacity,
