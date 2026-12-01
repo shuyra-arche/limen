@@ -1,0 +1,330 @@
+//! Prepaid requests and exact attempts. A publication result has its own
+//! lifetime, independent of the Mapping, native leaf and source reservation.
+use super::*;
+use crate::basis::{
+    cell::AccessId,
+    flat::{ContentPublication, HeldAt},
+    nest::{ContextId, ContextPermit, MappingId},
+    pend::{Registration, UseTarget},
+};
+use crate::metal::identity::treaty::{Generation, Key, Slot};
+use limen_treaty::model::InternalAddress;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecoveryRequestId(Key<NestId>);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecoveryAttempt {
+    pub request: RecoveryRequestId,
+    generation: Generation,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecoveryAddress {
+    pub context: ContextId,
+    pub span: SpanId,
+    pub address: InternalAddress,
+    pub access: Rights,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecoveryInput {
+    pub held: HeldAt,
+    pub publication: ContentPublication,
+    pub access: AccessId,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecoveryDecision {
+    Waiting,
+    Cancelled,
+    Published {
+        input: RecoveryInput,
+        mapping: MappingId,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::basis::nest) struct Request {
+    pub(in crate::basis::nest) attempt: RecoveryAttempt,
+    pub(in crate::basis::nest) terms: RecoveryAddress,
+    pub(in crate::basis::nest) decision: RecoveryDecision,
+    pub(in crate::basis::nest) grant: Option<Registration>,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::basis::nest) struct Entry {
+    generation: Option<Generation>,
+    current: Option<Request>,
+    pub(in crate::basis::nest) origin: Option<(MappingId, HeldAt, ContentPublication)>,
+}
+pub struct RecoveryRequests<const N: usize>([Entry; N]);
+
+impl<const N: usize> RecoveryRequests<N> {
+    pub const fn new() -> Self {
+        Self(
+            [Entry {
+                generation: None,
+                current: None,
+                origin: None,
+            }; N],
+        )
+    }
+}
+impl<const N: usize> Default for RecoveryRequests<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl super::super::State {
+    pub(in crate::basis::nest) fn request(
+        &mut self,
+        attempt: RecoveryAttempt,
+    ) -> Result<&mut Request, Error> {
+        self.requests
+            .get_mut(attempt.request.0.slot().index())
+            .and_then(|s| s.current.as_mut())
+            .filter(|r| r.attempt == attempt)
+            .ok_or(Error::Gone)
+    }
+    pub(super) fn waiting_on(&self, span: SpanId) -> Option<RecoveryAttempt> {
+        self.requests
+            .iter()
+            .filter_map(|e| e.current)
+            .find(|r| r.terms.span == span && r.grant.is_some())
+            .map(|r| r.attempt)
+    }
+    pub(in crate::basis::nest) fn revoke_recovery(
+        &mut self,
+        nest: NestId,
+        target: UseTarget,
+        grant: Registration,
+    ) -> Result<bool, Error> {
+        let Some(key) = nest.use_identity::<RecoveryRequestId>(target) else {
+            return Ok(false);
+        };
+        let original = self
+            .requests
+            .get_mut(key.slot().index())
+            .and_then(|s| s.current.as_mut())
+            .filter(|r| r.attempt.request.0 == key && r.grant == Some(grant))
+            .ok_or(Error::Scope)?;
+        if original.decision == RecoveryDecision::Waiting {
+            original.decision = RecoveryDecision::Cancelled;
+        }
+        Ok(true)
+    }
+}
+
+impl Nest {
+    pub fn track_recovery_requests<const N: usize>(
+        &mut self,
+        storage: &'static mut RecoveryRequests<N>,
+    ) -> Result<(), Error> {
+        if N == 0 || Slot::new(N - 1).is_none() {
+            return Err(Error::Capacity);
+        }
+        let state = self.state.get_mut();
+        if state.generation.is_some() || !state.requests.is_empty() {
+            return Err(Error::State);
+        }
+        state.requests = &mut storage.0;
+        Ok(())
+    }
+
+    /// Reserve a fresh original operation and a continuous recovery grant.
+    /// Establishing a request does not grant any access to a Cell.
+    pub fn request_recovery(
+        &self,
+        terms: RecoveryAddress,
+        permit: HoldingAccess<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<RecoveryAttempt, Error> {
+        if !matches!(terms.access, Rights::READ | Rights::WRITE | Rights::EXECUTE) {
+            return Err(Error::Scope);
+        }
+        let (source, reservation) = self.state.acquire(|state| {
+            Ok::<_, Error>((
+                state.check_recovery_address(terms)?.source,
+                state.spans.authorization(terms.span)?.ok_or(Error::State)?,
+            ))
+        })??;
+        let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS + pend::MAX_DEPTH }>::new();
+        let mut plan = space.plan();
+        plan.insert(&self.state).expect("original Nest");
+        source.plan(&mut plan).map_err(Error::Flat)?;
+        reservation.plan_admission(&mut plan).map_err(Error::Pend)?;
+        permit.plan(&mut plan).map_err(Error::Pend)?;
+        plan.acquire(mode, |held| {
+            if !permit
+                .resolve(held)
+                .map_err(Error::Pend)?
+                .admits_recovery(terms.context)
+            {
+                return Err(Error::Scope);
+            }
+            source.validate(held).map_err(Error::Flat)?;
+            reservation.check_admission(held).map_err(Error::Pend)?;
+            let state = held.access(&self.state).expect("original Nest");
+            state.check_recovery_address(terms)?;
+            let (at, cell) = state
+                .requests
+                .iter()
+                .enumerate()
+                .find(|(_, e)| e.current.is_none() && e.generation.is_none_or(|g| !g.exhausted()))
+                .ok_or(Error::Capacity)?;
+            let generation = Generation::next(cell.generation).ok_or(Error::Exhausted)?;
+            let key = Key::new(
+                terms.context.nest(),
+                Slot::new(at).expect("paid request"),
+                generation,
+            );
+            let grant = permit
+                .register_use(held, NestId::use_target::<RecoveryRequestId>(key))
+                .map_err(Error::Pend)?;
+            let attempt = RecoveryAttempt {
+                request: RecoveryRequestId(key),
+                generation: Generation::FIRST,
+            };
+            let slot = &mut held.access(&self.state).expect("original Nest").requests[at];
+            slot.generation = Some(generation);
+            slot.current = Some(Request {
+                attempt,
+                terms,
+                decision: RecoveryDecision::Waiting,
+                grant: Some(grant),
+            });
+            Ok(attempt)
+        })?
+    }
+
+    pub fn recovery_request_at(
+        &self,
+        nest: NestId,
+        index: usize,
+    ) -> Result<Option<(RecoveryAttempt, RecoveryAddress, RecoveryDecision)>, Error> {
+        self.state.acquire(|state| {
+            Ok(state
+                .requests
+                .get(index)
+                .ok_or(Error::Capacity)?
+                .current
+                .filter(|r| r.attempt.request.0.scope() == nest)
+                .map(|r| (r.attempt, r.terms, r.decision)))
+        })?
+    }
+
+    pub fn recovery_decision(&self, attempt: RecoveryAttempt) -> Result<RecoveryDecision, Error> {
+        self.state
+            .acquire(|state| Ok(state.request(attempt)?.decision))?
+    }
+
+    /// An independent handler may replace only an undecided attempt.
+    pub fn retry_recovery(
+        &self,
+        attempt: RecoveryAttempt,
+        mode: TurnMode,
+    ) -> Result<RecoveryAttempt, Error> {
+        let (original, source, reservation) = self.state.acquire(|state| {
+            let original = *state.request(attempt)?;
+            Ok::<_, Error>((
+                original,
+                state.check_recovery_address(original.terms)?.source,
+                state
+                    .spans
+                    .authorization(original.terms.span)?
+                    .ok_or(Error::State)?,
+            ))
+        })??;
+        let grant = original.grant.ok_or(Error::Shut)?;
+        let mut space = TurnWorkspace::<{ 4 + 2 * pend::MAX_DEPTH }>::new();
+        let mut plan = space.plan();
+        plan.insert(&self.state).expect("original Nest");
+        source.plan(&mut plan).map_err(Error::Flat)?;
+        grant.plan_admission(&mut plan).map_err(Error::Pend)?;
+        reservation.plan_admission(&mut plan).map_err(Error::Pend)?;
+        plan.acquire(mode, |held| {
+            source.validate(held).map_err(Error::Flat)?;
+            grant.check_admission(held).map_err(Error::Pend)?;
+            reservation.check_admission(held).map_err(Error::Pend)?;
+            let state = held.access(&self.state).expect("original Nest");
+            state.check_recovery_address(original.terms)?;
+            let r = state.request(attempt)?;
+            if r.decision != RecoveryDecision::Waiting || r.grant != Some(grant) {
+                return Err(Error::State);
+            }
+            r.attempt.generation =
+                Generation::next(Some(attempt.generation)).ok_or(Error::Exhausted)?;
+            Ok(r.attempt)
+        })?
+    }
+
+    pub fn cancel_recovery(
+        &self,
+        attempt: RecoveryAttempt,
+        mode: TurnMode,
+    ) -> Result<RecoveryDecision, Error> {
+        let grant = self
+            .state
+            .acquire(|state| Ok::<_, Error>(state.request(attempt)?.grant))??;
+        let mut space = TurnWorkspace::<2>::new();
+        let mut plan = space.plan();
+        plan.insert(&self.state).expect("request");
+        if let Some(g) = grant {
+            g.plan_branch(&mut plan);
+        }
+        plan.acquire(mode, |held| {
+            let r = held
+                .access(&self.state)
+                .expect("request")
+                .request(attempt)?;
+            if r.grant != grant {
+                return Err(Error::Busy);
+            }
+            if let Some(g) = grant {
+                g.unregister(held).map_err(Error::Pend)?;
+            }
+            let r = held
+                .access(&self.state)
+                .expect("request")
+                .request(attempt)?;
+            r.grant = None;
+            if r.decision == RecoveryDecision::Waiting {
+                r.decision = RecoveryDecision::Cancelled;
+            }
+            Ok(r.decision)
+        })?
+    }
+
+    pub fn acknowledge_recovery(
+        &self,
+        attempt: RecoveryAttempt,
+        original: RecoveryDecision,
+    ) -> Result<(), Error> {
+        let grant = self
+            .state
+            .acquire(|state| Ok::<_, Error>(state.request(attempt)?.grant))??;
+        let mut space = TurnWorkspace::<2>::new();
+        let mut plan = space.plan();
+        plan.insert(&self.state).expect("request");
+        if let Some(g) = grant {
+            g.plan_branch(&mut plan);
+        }
+        plan.acquire(TurnMode::Slow, |held| {
+            let r = held
+                .access(&self.state)
+                .expect("request")
+                .request(attempt)?;
+            if original == RecoveryDecision::Waiting || r.decision != original || r.grant != grant {
+                return Err(Error::State);
+            }
+            if let Some(g) = grant {
+                g.unregister(held).map_err(Error::Pend)?;
+            }
+            held.access(&self.state).expect("request").requests[attempt.request.0.slot().index()]
+                .current = None;
+            Ok(())
+        })?
+    }
+}

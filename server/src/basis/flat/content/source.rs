@@ -268,3 +268,37 @@ impl BoundSource {
         self.pages
     }
 }
+
+impl BoundSource {
+    pub(in crate::basis) fn check_resident(
+        &self,
+        held: &mut TurnAccess<'_>,
+        span: InternalRange,
+        target: InternalRange,
+        region: CellRegion,
+        at: HeldAt,
+        publication: ContentPublication,
+    ) -> Result<(), Error> {
+        let flat = self.flat();
+        RecoveryWindow {
+            flat: &flat,
+            pages: self.pages,
+            source: self.source,
+            select: self.select,
+        }
+        .page(at, publication)
+        .validate(held, span, target, region)
+    }
+    pub(in crate::basis) fn open(&self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
+        match self.validate(held) {
+            Ok(()) => Ok(true),
+            Err(
+                Error::Shut
+                | Error::Pend(
+                    crate::basis::pend::Error::Revoked | crate::basis::pend::Error::Exhausted,
+                ),
+            ) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+}

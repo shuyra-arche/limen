@@ -113,15 +113,11 @@ impl PreparedAccess {
             .expect("original access receiver");
     }
 
-    /// Accept the exact discovered preparation under the complete plan.
-    /// The caller must first check the target descriptor plan, exact
-    /// original consumer and extent under this same protection.
-    pub(in crate::basis) fn accept(
+    pub(in crate::basis) fn check_prepared(
         &self,
         held: &mut TurnAccess<'_>,
-        owner: AccessConsumer,
         target: Audience,
-    ) -> Result<AcceptedAccess, Error> {
+    ) -> Result<Audience, Error> {
         let cell_id = self.id.0.scope();
         let source = held.access(&self.source.0).expect("original Cell holding");
         let original = CellConstruction::original(source, cell_id)?;
@@ -161,14 +157,29 @@ impl PreparedAccess {
             return Err(Error::Scope);
         }
         let record = state.accesses.ordinary()?.original(self.id)?;
-        record.accept_ordinary(
+        record.check_prepared_ordinary(
             &original.access,
             self.receiver,
             self.source,
             self.range,
             self.rights,
-            owner,
         )?;
+        Ok(audience)
+    }
+
+    /// Accept the exact discovered preparation under the complete plan.
+    /// The caller must first check the target descriptor plan, exact
+    /// original consumer and extent under this same protection.
+    pub(in crate::basis) fn accept(
+        &self,
+        held: &mut TurnAccess<'_>,
+        owner: AccessConsumer,
+        target: Audience,
+    ) -> Result<AcceptedAccess, Error> {
+        let audience = self.check_prepared(held, target)?;
+        let (receiver, locked) = self.slot.together(held, &self.receiver.0);
+        let record = locked.state.accesses.ordinary()?.original(self.id)?;
+        record.state = AccessState::Accepted(owner);
         let original = receiver.take().expect("validated prepared access");
         Ok(AcceptedAccess {
             slot: self.slot,

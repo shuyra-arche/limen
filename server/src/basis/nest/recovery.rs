@@ -1,20 +1,26 @@
 //! Fixed recovery sources. Ordinary address reservations need no source slot.
+pub(super) mod publication;
+pub(super) mod request;
 use super::{Error, LocalNest, Nest, NestId, NestReserve, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
         cell::Rights,
-        flat::{self, BoundSource, FlatId, RecoveryWindow},
+        flat::{BoundSource, FlatId, RecoveryWindow},
         pend::{self, HOLDING_TURNS, HoldingAccess},
     },
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
 use limen_treaty::model::{InternalRange, PageRange};
+pub use request::{
+    RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryRequestId,
+    RecoveryRequests,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct Recovery {
     pub(super) id: SpanId,
-    source: BoundSource,
-    ceiling: Rights,
+    pub(super) source: BoundSource,
+    pub(super) ceiling: Rights,
 }
 
 pub struct RecoveryStorage<const N: usize>([Option<Recovery>; N]);
@@ -138,7 +144,7 @@ impl LocalNest<'_, '_> {
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
         original.plan(&mut plan).map_err(Error::Flat)?;
-        plan.acquire(mode, |held| {
+        let pending = plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
             if state.recovery[at].is_none_or(|r| r.id != id) {
                 return Err(Error::Gone);
@@ -146,18 +152,15 @@ impl LocalNest<'_, '_> {
             let span = state.spans.observe(id)?;
             let open =
                 span.phase == SpanPhase::Open && state.record(binding.id())?.phase == Phase::Open;
-            if open {
-                match original.validate(held) {
-                    Ok(()) => return Err(Error::Busy),
-                    Err(
-                        flat::Error::Shut
-                        | flat::Error::Pend(pend::Error::Revoked | pend::Error::Exhausted),
-                    ) => {}
-                    Err(e) => return Err(Error::Flat(e)),
-                }
+            if open && original.open(held).map_err(Error::Flat)? {
+                return Err(Error::Busy);
             }
             let state = held.access(binding.state()).expect("original Nest");
+            if let Some(attempt) = state.waiting_on(id) {
+                return Ok(Some(attempt));
+            }
             if state.mappings.overlaps(span.range) {
+                state.close_next_source_mapping(id)?;
                 return Err(Error::Busy);
             }
             original
@@ -166,7 +169,63 @@ impl LocalNest<'_, '_> {
             held.access(binding.state())
                 .expect("original Nest")
                 .recovery[at] = None;
-            Ok(())
-        })?
+            Ok(None)
+        })??;
+        if let Some(attempt) = pending {
+            binding.nest.cancel_recovery(attempt, mode)?;
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
+}
+
+impl super::State {
+    pub(super) fn placement_source(
+        &mut self,
+        placement: super::Placement,
+    ) -> Result<Option<Recovery>, Error> {
+        match placement {
+            super::Placement::Reserved(span) if self.spans.is_recoverable(span)? => {
+                self.recovery_for(span).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+    pub(super) fn recovery_for(&self, id: SpanId) -> Result<Recovery, Error> {
+        self.recovery
+            .iter()
+            .flatten()
+            .find(|r| r.id == id)
+            .copied()
+            .ok_or(Error::Shut)
+    }
+    pub(super) fn check_recovery_address(
+        &mut self,
+        terms: RecoveryAddress,
+    ) -> Result<Recovery, Error> {
+        let nest = terms.context.nest();
+        if terms.span.0.scope() != nest {
+            return Err(Error::Scope);
+        }
+        if self.record(nest)?.phase != Phase::Open
+            || self.context_phase(terms.context)? != Phase::Open
+        {
+            return Err(Error::Shut);
+        }
+        let span = self.spans.observe(terms.span)?;
+        if span.phase != SpanPhase::Open {
+            return Err(Error::Shut);
+        }
+        let source = self.recovery_for(terms.span)?;
+        if !span.range.covers(
+            terms
+                .address
+                .range(limen_treaty::model::ByteLength::new(1))
+                .ok_or(Error::Scope)?,
+        ) || !source.ceiling.covers(terms.access)
+        {
+            return Err(Error::Scope);
+        }
+        Ok(source)
     }
 }

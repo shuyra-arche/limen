@@ -24,7 +24,10 @@ pub use context::{
 mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
 mod recovery;
-pub use recovery::{RecoveryObservation, RecoveryStorage};
+pub use recovery::{
+    RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryObservation,
+    RecoveryRequestId, RecoveryRequests, RecoveryStorage,
+};
 mod retirement;
 mod span;
 pub use authority::{NestIssuer, NestReserve, RevocationProgress};
@@ -142,6 +145,7 @@ pub(crate) struct State {
     fixed_exclusion: Option<FixedExclusion>,
     exclusions: &'static mut [Option<Exclusion>],
     recovery: &'static mut [Option<recovery::Recovery>],
+    requests: &'static mut [recovery::request::Entry],
     generation: Option<Generation>,
     record: Option<Record>,
     contexts: Option<ContextIndex>,
@@ -343,6 +347,7 @@ impl Nest {
                 fixed_exclusion: None,
                 exclusions: &mut [],
                 recovery: &mut [],
+                requests: &mut [],
                 generation: None,
                 record: None,
                 contexts,

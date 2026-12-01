@@ -249,7 +249,9 @@ impl super::Nest {
                 state.spans.close(id)?;
             } else if let Some(id) = state.projection_target(id_nest, target) {
                 state.revoke_projection(id, use_record)?;
-            } else if !state.revoke_requester(id_nest, target, use_record)? {
+            } else if !state.revoke_recovery(id_nest, target, use_record)?
+                && !state.revoke_requester(id_nest, target, use_record)?
+            {
                 return Err(Error::Scope);
             }
             use_record.acknowledge_handoff(held);

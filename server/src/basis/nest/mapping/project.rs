@@ -104,6 +104,11 @@ impl State {
         if self.at_endpoints(request.mapping, context)?.is_some() {
             return Err(Error::Conflict);
         }
+        if matches!(backend, super::Backend::Device)
+            && self.placement_source(relation.placement)?.is_some()
+        {
+            return Err(Error::Scope);
+        }
         if matches!(backend, super::Backend::Device) && self.context_projection(context)?.is_some()
         {
             // This native device owner has paid for one idle leaf position.
@@ -157,13 +162,19 @@ impl Editor<'_, '_, '_> {
         {
             return Err(Error::Scope);
         }
+        let recovery = binding
+            .state()
+            .acquire(|s| s.placement_source(relation.placement))??;
         let physical = input.physical();
         let mut space =
-            TurnWorkspace::<{ 4 + HOLDING_TURNS + crate::basis::pend::MAX_DEPTH }>::new();
+            TurnWorkspace::<{ 7 + HOLDING_TURNS + crate::basis::pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
         request.permit.plan(&mut plan).map_err(Error::Pend)?;
         input.plan(&mut plan);
+        if let Some(r) = recovery {
+            r.source.plan(&mut plan).map_err(Error::Flat)?;
+        }
         if let Some(span) = span {
             span.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
@@ -187,6 +198,20 @@ impl Editor<'_, '_, '_> {
                     .admits_project(request.context)
                 {
                     return Err(Error::Scope);
+                }
+                if let Some(r) = recovery {
+                    if !binding.recovery_content(request.mapping, r.source, held)? {
+                        return Err(Error::Shut);
+                    }
+                    if !r.ceiling.covers(request.rights)
+                        || !request
+                            .permit
+                            .resolve(held)
+                            .map_err(Error::Pend)?
+                            .admits_recovery(request.context)
+                    {
+                        return Err(Error::Scope);
+                    }
                 }
                 let state = held.access(binding.state()).expect("original Nest");
                 let (current, id, current_span) =

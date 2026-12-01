@@ -229,6 +229,10 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         (&mut *(&raw mut NEST))
             .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap())
     };
+    static mut REQUESTS: limen_server::basis::nest::RecoveryRequests<3> =
+        limen_server::basis::nest::RecoveryRequests::new();
+    nest.track_recovery_requests(unsafe { &mut *(&raw mut REQUESTS) })
+        .unwrap();
     static mut RECOVERY_SOURCES: limen_server::basis::nest::RecoveryStorage<1> =
         limen_server::basis::nest::RecoveryStorage::new();
     nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) })
@@ -256,9 +260,21 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     );
     let dynamic_address = UPPER + (1 << 30) + (1 << 21) - PAGE;
     let head = (middle.store, middle.id);
+    static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
+        limen_server::basis::pend::DirectSlot::new();
+    let pager = owner
+        .initial_context_grant(
+            owner.context(),
+            &PAGER,
+            limen_server::metal::sync::treaty::TurnMode::Fast,
+        )
+        .unwrap()
+        .0;
     unsafe {
         mapping::check(
             &mut owner,
+            nest,
+            pager,
             None,
             &issuer,
             tree.allowance,

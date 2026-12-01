@@ -279,6 +279,8 @@ unsafe fn check_denied_audience(
 #[inline(never)]
 pub(super) unsafe fn check(
     owner: &mut LocalNest<'_, '_>,
+    nest: &'static nest::Nest,
+    pager: limen_server::basis::pend::HoldingAccess<nest::ContextPermit>,
     other_context: Option<nest::ContextId>,
     nest_issuer: &NestIssuer,
     allowance: &Allowance,
@@ -331,6 +333,8 @@ pub(super) unsafe fn check(
     unsafe {
         flat_recoverable::check(
             owner,
+            nest,
+            pager,
             nest_issuer,
             allowance,
             physical,

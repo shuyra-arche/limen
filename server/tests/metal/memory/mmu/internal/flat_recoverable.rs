@@ -45,6 +45,8 @@ use limen_treaty::model::{
 };
 
 use super::{publish_data, range};
+#[path = "recovery_publish.rs"]
+mod recovery_publish;
 #[path = "recovery_source.rs"]
 mod recovery_source;
 
@@ -61,7 +63,7 @@ static STAGE_RETURN: FlatRetirement = FlatRetirement::new();
 static mut HOLDINGS: [HoldingStorage<1>; 2] = [const { HoldingStorage::new() }; 2];
 static mut FLATS: [MaybeUninit<FlatSlot>; 2] = [const { MaybeUninit::uninit() }; 2];
 static mut CONTENT: ContentStorage<2> = ContentStorage::new();
-static mut ACCESSES: [AccessStorage<1>; 2] = [const { AccessStorage::new() }; 2];
+static mut ACCESSES: [AccessStorage<3>; 2] = [const { AccessStorage::new() }; 2];
 static mut CELLS: [MaybeUninit<CellSlot>; 2] = [const { MaybeUninit::uninit() }; 2];
 static STAGE_SPENDING: InitialSpend = InitialSpend::for_cells();
 static STAGE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
@@ -171,8 +173,17 @@ unsafe fn drain(
     view: NativeView,
 ) {
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
+    let next = |cursor: &mut cell::AccessCursor| {
+        for _ in 0..=3 {
+            let result = cursor.advance(Fast);
+            if result != Ok(AccessDiscovery::More) {
+                return result;
+            }
+        }
+        panic!("access scan exceeded paid positions");
+    };
     assert_eq!(
-        cursor.advance(Fast),
+        next(&mut cursor),
         Ok(AccessDiscovery::Accepted {
             consumer: view.mapping.projection().consumer(),
             access: view.access
@@ -186,7 +197,7 @@ unsafe fn drain(
             Fast,
         )
         .unwrap();
-    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
+    assert_eq!(next(&mut cursor), Ok(AccessDiscovery::End));
     unsafe { finish_unmap(owner, view) };
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
@@ -320,6 +331,8 @@ unsafe fn refund(
 #[inline(never)]
 pub(super) unsafe fn check(
     owner: &mut LocalNest<'_, '_>,
+    nest: &'static limen_server::basis::nest::Nest,
+    pager: pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
     issuer: &limen_server::basis::nest::NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
@@ -627,6 +640,23 @@ pub(super) unsafe fn check(
             .unwrap();
         assert_eq!(restored_decision.state, ContentState::Restored(publication));
         restore.release();
+        if cycle == 0 {
+            recovery_publish::check(
+                nest,
+                owner,
+                pager,
+                reserve,
+                &window,
+                &flat,
+                held,
+                publication,
+                select,
+                bytes,
+                address,
+                wrong_version,
+                load,
+            );
+        }
         let resident_access = flat
             .select_recoverable(
                 held,
@@ -954,6 +984,7 @@ pub(super) unsafe fn check(
         previous = Some((held, publication, cell, allocation));
     }
     reserve.release().unwrap();
+    pager.release().unwrap();
     write(
         "PASS recoverable-span fixed-window=1 capacity=1 source-before-span=1 stale=1 ordinary-map-denied=1\n",
     );

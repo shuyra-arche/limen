@@ -1,0 +1,183 @@
+//! Observation rechecks the surviving native view. The incoming Cell
+//! preparation stays with its original owner when no new view is installed.
+use super::super::{
+    Binding, Error, Nest, RecoveryAttempt, RecoveryDecision, recovery::publication::Publish,
+};
+use super::{Backend, LocalNest, MappingId, MappingSource, Placement, ProjectionPhase};
+use crate::basis::{
+    cell::PreparedAccess,
+    pend::{HOLDING_TURNS, MAX_DEPTH},
+};
+use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
+
+impl LocalNest<'_, '_> {
+    pub(in crate::basis::nest) fn observe_recovery_mapping(
+        &self,
+        mapping: MappingId,
+        publish: &Publish,
+        input: &PreparedAccess,
+        mode: TurnMode,
+    ) -> Result<MappingId, Error> {
+        let binding = self.binding;
+        let id = binding
+            .state()
+            .acquire(|s| s.at_endpoints(mapping, self.context()))??
+            .ok_or(Error::Scope)?;
+        let admission = binding.projection_admission(id)?;
+        let mut workspace = TurnWorkspace::<{ 12 + HOLDING_TURNS + 3 * MAX_DEPTH }>::new();
+        let mut plan = workspace.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        input.plan(&mut plan);
+        admission.plan(&mut plan)?;
+        publish.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            let state = held.access(binding.state()).expect("original Nest");
+            let m = state.mappings.original(mapping)?;
+            let (target, range) = (m.target, m.range);
+            if !m.admits_project()
+                || m.placement != Placement::Reserved(publish.original.terms.span)
+                || target != input.region()
+            {
+                return Err(Error::Conflict);
+            }
+            state.allows_new_effect(range)?;
+            let span = state.spans.observe(publish.original.terms.span)?.range;
+            let audience = state.cpu_audience(self.context(), input.audience)?;
+            input.check_prepared(held, audience).map_err(Error::Cell)?;
+            publish.validate(held, span, range, target)?;
+            admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
+                if view.projection.phase != ProjectionPhase::Active
+                    || !view.projection.rights.covers(publish.rights)
+                {
+                    return Err(Error::Shut);
+                }
+                Ok(())
+            })?;
+            publish.record(held, mapping);
+            Ok(mapping)
+        })?
+    }
+}
+
+impl Nest {
+    /// Ready is a current joint observation of the original installed view.
+    /// An old successful publication can still be read after Ready is lost.
+    pub fn recovery_ready(
+        &'static self,
+        attempt: RecoveryAttempt,
+        mode: TurnMode,
+    ) -> Result<bool, Error> {
+        let r = self.state.acquire(|s| s.request(attempt).copied())??;
+        let RecoveryDecision::Published { input, mapping } = r.decision else {
+            return Ok(false);
+        };
+        let Some(grant) = r.grant else {
+            return Ok(false);
+        };
+        let binding = Binding::candidate(self, r.terms.context);
+        let candidate = binding
+            .state()
+            .acquire(|state| state.at_endpoints(mapping, r.terms.context))?;
+        let id = match candidate {
+            Ok(Some(id)) => id,
+            Ok(None) | Err(Error::Gone) => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        let admission = match binding.projection_admission(id) {
+            Ok(a) => a,
+            Err(Error::Gone) => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        let mut space = TurnWorkspace::<{ 5 + 3 * MAX_DEPTH }>::new();
+        let mut plan = space.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        admission.plan(&mut plan)?;
+        grant.plan_admission(&mut plan).map_err(Error::Pend)?;
+        let result = plan.acquire(mode, |held| {
+            match grant.check_admission(held) {
+                Ok(()) => {}
+                Err(crate::basis::pend::Error::Revoked) => return Ok(false),
+                Err(e) => return Err(Error::Pend(e)),
+            }
+            let state = held.access(binding.state()).expect("original Nest");
+            let current = state.request(attempt)?;
+            if current.decision != r.decision || current.grant != Some(grant) {
+                return Ok(false);
+            }
+            let source = state.check_recovery_address(r.terms)?;
+            let m = state.mappings.original(mapping)?;
+            if !m.admits_project() || m.placement != Placement::Reserved(r.terms.span) {
+                return Ok(false);
+            }
+            let (range, target) = (m.range, m.target);
+            let span = state.spans.observe(r.terms.span)?.range;
+            source
+                .source
+                .check_resident(held, span, range, target, input.held, input.publication)
+                .map_err(Error::Flat)?;
+            admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
+                Ok(view.projection.phase == ProjectionPhase::Active
+                    && view.projection.rights.covers(r.terms.access))
+            })
+        })?;
+        match result {
+            Err(
+                Error::Shut
+                | Error::Gone
+                | Error::Flat(
+                    crate::basis::flat::Error::Scope
+                    | crate::basis::flat::Error::Shut
+                    | crate::basis::flat::Error::Gone
+                    | crate::basis::flat::Error::Pend(
+                        crate::basis::pend::Error::Revoked | crate::basis::pend::Error::Exhausted,
+                    ),
+                ),
+            ) => Ok(false),
+            other => other,
+        }
+    }
+}
+
+impl super::super::State {
+    pub(in crate::basis::nest) fn content_origin(
+        &self,
+        mapping: MappingId,
+    ) -> Option<(
+        crate::basis::flat::HeldAt,
+        crate::basis::flat::ContentPublication,
+    )> {
+        self.requests.iter().find_map(|e| {
+            e.origin
+                .filter(|v| v.0 == mapping)
+                .map(|(_, at, publication)| (at, publication))
+        })
+    }
+}
+impl Binding {
+    pub(super) fn recovery_content(
+        self,
+        id: MappingId,
+        source: crate::basis::flat::BoundSource,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+    ) -> Result<bool, Error> {
+        let state = held.access(self.state()).expect("original Nest");
+        let (at, publication) = state.content_origin(id).ok_or(Error::State)?;
+        let map = state.mappings.original(id)?;
+        let Placement::Reserved(span) = map.placement else {
+            return Err(Error::State);
+        };
+        let (range, target) = (map.range, map.target);
+        let interval = state.spans.observe(span)?.range;
+        use crate::basis::{flat, pend};
+        match source.check_resident(held, interval, range, target, at, publication) {
+            Ok(()) => Ok(true),
+            Err(
+                flat::Error::Scope
+                | flat::Error::Gone
+                | flat::Error::Shut
+                | flat::Error::Pend(pend::Error::Revoked | pend::Error::Exhausted),
+            ) => Ok(false),
+            Err(e) => Err(Error::Flat(e)),
+        }
+    }
+}

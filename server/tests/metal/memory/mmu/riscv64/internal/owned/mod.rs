@@ -681,11 +681,21 @@ fn check_processor_context(
     boot: &Boot<'_>,
     range: PhysicalRange,
     issuer: &'static NestIssuer,
-) {
+) -> limen_server::basis::pend::HoldingAccess<nest::ContextPermit> {
     static BOOTSTRAP: limen_server::basis::pend::DirectSlot<nest::ContextPermit> =
         limen_server::basis::pend::DirectSlot::new();
     let bootstrap = owner
         .initial_context_grant(owner.context(), &BOOTSTRAP, Fast)
+        .unwrap()
+        .0;
+    static PAGER: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let pager = owner
+        .derive_context(
+            bootstrap,
+            &PAGER,
+            nest::ContextRights::ProjectAndRecover,
+            Fast,
+        )
         .unwrap()
         .0;
     shared::check(nest, owner, primary, boot, bootstrap);
@@ -842,6 +852,7 @@ fn check_processor_context(
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-cpu contexts=2 harts=2 concurrent-roots=1 delayed-refund=1 peer-withdrawn=1 primary-retained=1\n",
     );
+    pager
 }
 
 #[inline(never)]
@@ -1026,6 +1037,10 @@ pub fn check(boot: &mut Boot<'_>) {
     };
     static mut PROJECTIONS: nest::ProjectionStorage<2> = nest::ProjectionStorage::new();
     static mut EXCLUSIONS: nest::ExclusionStorage<2> = nest::ExclusionStorage::new();
+    static mut REQUESTS: limen_server::basis::nest::RecoveryRequests<3> =
+        limen_server::basis::nest::RecoveryRequests::new();
+    nest.track_recovery_requests(unsafe { &mut *(&raw mut REQUESTS) })
+        .unwrap();
     static mut RECOVERY_SOURCES: limen_server::basis::nest::RecoveryStorage<1> =
         limen_server::basis::nest::RecoveryStorage::new();
     nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) })
@@ -1046,7 +1061,7 @@ pub fn check(boot: &mut Boot<'_>) {
             device::check_group_expansion(&device_tree, device_registers, source);
         });
     });
-    check_processor_context(nest, &mut owner, &tree, boot, range, issuer);
+    let pager = check_processor_context(nest, &mut owner, &tree, boot, range, issuer);
     let other = retain_other_context(&mut owner, &tree);
     let charged = allowance.balance().unwrap();
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
@@ -1090,6 +1105,8 @@ pub fn check(boot: &mut Boot<'_>) {
     unsafe {
         mapping::check(
             &mut owner,
+            nest,
+            pager,
             Some(other.1),
             issuer,
             allowance,
