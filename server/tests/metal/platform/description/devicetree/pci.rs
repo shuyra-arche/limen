@@ -120,3 +120,102 @@ fn rejects_self_routes_and_disabled_host_paths() {
         assert_eq!(host.pci_iommu_route(0), Err(expected));
     }
 }
+
+#[test]
+fn singleton_rejects_mask_and_output_aliases() {
+    for (map, mask, expected) in [
+        (
+            &[0x10, 1, 30, 2][..],
+            Some(&[0xff][..]),
+            Err(Error::Conflict),
+        ),
+        (
+            &[0x10, 1, 30, 2, 0x20, 1, 31, 1],
+            None,
+            Err(Error::Conflict),
+        ),
+        (&[0x10, 1, 30, 2, 0x20, 2, 31, 1], None, Ok(Some(31))),
+        (&[0x10, 1, 30, 1], None, Ok(None)),
+    ] {
+        let bytes = firmware(Some(map), mask, 1, b"okay\0");
+        let tree = DeviceTree::new(&bytes).unwrap();
+        let host = tree.find_path(b"/pci").unwrap().unwrap();
+        assert_eq!(
+            host.pci_singleton_iommu_route(0x11)
+                .map(|r| r.map(|r| r.input)),
+            expected
+        );
+    }
+}
+
+#[test]
+fn singleton_checks_routes_in_other_enabled_hosts() {
+    for (map, mask, status, expected) in [
+        (
+            Some([9, 1, 30, 2]),
+            0xffff,
+            b"okay\0".as_slice(),
+            Err(Error::Conflict),
+        ),
+        (None, 0xffff, b"okay\0", Err(Error::Missing)),
+        (None, 0xffff, b"disabled\0", Ok(Some(31))),
+        (Some([8, 1, 30, 2]), 0xfffe, b"okay\0", Ok(Some(31))),
+        (Some([8, 1, 31, 2]), 0xfffe, b"okay\0", Err(Error::Conflict)),
+    ] {
+        let mut f = Fixture::root();
+        f.node(b"first");
+        f.property(b"device_type", b"pci\0");
+        f.cells(b"iommu-map", &[10, 1, 30, 2]);
+        f.end();
+        f.node(b"bus");
+        f.property(b"status", status);
+        f.node(b"second");
+        f.property(b"device_type", b"pci\0");
+        if let Some(map) = map {
+            f.cells(b"iommu-map", &map);
+            f.cells(b"iommu-map-mask", &[mask]);
+        }
+        f.end();
+        f.end();
+        f.node(b"iommu");
+        f.cells(b"phandle", &[1]);
+        f.cells(b"#iommu-cells", &[1]);
+        f.end();
+        let bytes = f.finish();
+        let tree = DeviceTree::new(&bytes).unwrap();
+        let first = tree.find_path(b"/first").unwrap().unwrap();
+        assert_eq!(
+            first
+                .pci_singleton_iommu_route(11)
+                .map(|r| r.map(|r| r.input)),
+            expected
+        );
+    }
+}
+
+#[test]
+fn ecam_addresses_are_relative_to_the_first_bus_and_within_the_aperture() {
+    let resolve = |buses: &[u32], size, requester| {
+        let mut f = Fixture::root();
+        f.node(b"pci");
+        f.property(b"device_type", b"pci\0");
+        f.property(b"compatible", b"pci-host-ecam-generic\0");
+        f.cells(b"bus-range", buses);
+        f.cells(b"reg", &[0x8000_0000, size]);
+        f.end();
+        let bytes = f.finish();
+        let tree = DeviceTree::new(&bytes).unwrap();
+        tree.find_path(b"/pci")
+            .unwrap()
+            .unwrap()
+            .pci_ecam_function(requester)
+            .map(|range| (range.start().get(), range.length().get()))
+    };
+    assert_eq!(resolve(&[4, 5], 0x200000, 0x417), Ok((0x80017000, 4096)));
+    assert_eq!(resolve(&[4, 5], 0x200000, 0x5ff), Ok((0x801ff000, 4096)));
+    assert_eq!(resolve(&[4, 5], 0x1fffff, 0x5ff), Err(Error::Range));
+    for buses in [&[4, 4][..], &[7, 3], &[4, 256]] {
+        assert_eq!(resolve(buses, 0x200000, 0x500), Err(Error::Range));
+    }
+    assert_eq!(resolve(&[4], 0x200000, 0x400), Err(Error::Format));
+}
