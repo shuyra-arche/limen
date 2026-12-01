@@ -91,6 +91,13 @@ impl Placement {
                 if state.record(nest)?.phase != Phase::Open {
                     return Err(Error::Shut);
                 }
+                if state
+                    .record(nest)?
+                    .domain
+                    .is_some_and(|domain| !domain.covers(range))
+                {
+                    return Err(Error::Scope);
+                }
                 state.spans.position(range).map(|_| ())
             }
         }

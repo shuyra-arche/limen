@@ -106,7 +106,10 @@ pub(super) fn distinct_nest(
     test: super::distinct::Peer,
     inspect: impl FnOnce(),
 ) {
-    issue(Work::DistinctStart(root, firmware));
+    // Build and exercise the logical directory on the major before handing the
+    // installed profile to the peer's bounded dispatcher stack.
+    let domain = super::distinct::check_empty_domain();
+    issue(Work::DistinctStart(root, firmware, domain));
     await_flag(&DONE, "peer published its Nest");
     issue(Work::DistinctMap(test));
     await_flag(&DONE, "peer Nest owns a Mapping at the common address");
@@ -369,7 +372,7 @@ fn return_context(id: ContextId) {
 }
 
 enum Work {
-    DistinctStart(FrozenRoot, core::ops::Range<usize>),
+    DistinctStart(FrozenRoot, core::ops::Range<usize>, super::distinct::Domain),
     DistinctMap(super::distinct::Peer),
     DistinctClose,
     Projection,
@@ -514,7 +517,9 @@ fn dispatch(_: &'static ()) -> ! {
             Work::WithdrawContext(id) => return_context(id),
             Work::EndContextUnit(id) => end_context_unit(id),
             Work::UseRoot(root, firmware) => use_root(root, firmware),
-            Work::DistinctStart(root, firmware) => super::distinct::start(root, firmware),
+            Work::DistinctStart(root, firmware, domain) => {
+                super::distinct::start(root, firmware, domain)
+            }
             Work::DistinctMap(test) => super::distinct::map_peer(test),
             Work::DistinctClose => super::distinct::close(),
             Work::HoldPool(pool) => hold_pool(pool),

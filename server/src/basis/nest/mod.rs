@@ -7,6 +7,8 @@ use core::ptr;
 use limen_treaty::model::{ByteLength, InternalAddress, InternalRange};
 
 mod authority;
+mod construction;
+pub use construction::{NestClose, NestManagement};
 pub(in crate::basis) mod identity;
 pub use identity::{ContextId, NestId, RequesterSlotId};
 mod context;
@@ -77,7 +79,9 @@ pub enum Progress {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Observation {
-    pub root: TableId,
+    pub root: Option<TableId>,
+    /// Explicit Internal address window when supplied at construction.
+    pub domain: Option<InternalRange>,
     pub phase: Phase,
     pub recoverable_refs: usize,
 }
@@ -134,14 +138,22 @@ pub(crate) struct State {
 
 struct Record {
     id: NestId,
-    root: TableId,
-    context: Context,
+    installed: Option<(TableId, Context)>,
+    domain: Option<InternalRange>,
     phase: Phase,
     recoverable_refs: usize,
 }
 
 impl State {
     fn check_reservation(&self, range: InternalRange) -> Result<(), Error> {
+        if self
+            .record
+            .as_ref()
+            .and_then(|r| r.domain)
+            .is_some_and(|domain| !domain.covers(range))
+        {
+            return Err(Error::Scope);
+        }
         if self.mappings.overlaps(range) {
             return Err(Error::Conflict);
         }
@@ -339,22 +351,8 @@ impl Nest {
         let published = self
             .state
             .acquire(|state| {
-                if state.record.is_some() || !state.spans.is_empty() || !state.mappings.is_empty() {
-                    return Err(Error::Busy);
-                }
-                let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
-                let id = NestId {
-                    scope: ptr::from_ref(self).addr(),
-                    generation,
-                };
-                state.generation = Some(generation);
-                state.record = Some(Record {
-                    id,
-                    root: table,
-                    context,
-                    phase: Phase::Open,
-                    recoverable_refs: 0,
-                });
+                let id = state.next_nest(self)?;
+                state.publish_nest(id, None, Some((table, context)));
                 Ok((
                     id,
                     state.contexts.as_mut().map(ContextIndex::take_materials),
@@ -381,7 +379,8 @@ impl Nest {
         self.state.acquire(|state| {
             let record = state.record(id)?;
             Ok(Observation {
-                root: record.root,
+                root: record.installed.map(|(root, _)| root),
+                domain: record.domain,
                 phase: record.phase,
                 recoverable_refs: record.recoverable_refs,
             })

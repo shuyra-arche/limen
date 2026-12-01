@@ -58,6 +58,13 @@ pub struct ContextPermit {
 }
 
 impl ContextPermit {
+    pub(in crate::basis::nest) fn empty_management(id: ContextId) -> Self {
+        Self {
+            id,
+            rights: ContextRights::InspectAndShut,
+        }
+    }
+
     pub(in crate::basis::nest) fn admits_project(self, context: ContextId) -> bool {
         self.id == context && self.rights.covers(ContextRights::Project)
     }

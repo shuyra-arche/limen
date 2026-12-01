@@ -435,7 +435,7 @@ impl CpuContextSlot {
                     let Some(Native::Returning(tree)) = native.take() else {
                         unreachable!()
                     };
-                    assert_eq!(tree.id(), record.view.root);
+                    assert_eq!(Some(tree.id()), record.view.root);
                     assert!(record.transfer.replace(tree).is_none());
                     record.cpu = None;
                     Ok::<_, Error>(())

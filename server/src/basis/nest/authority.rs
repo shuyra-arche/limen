@@ -59,7 +59,10 @@ impl Binding {
         if record.phase != Phase::Open {
             return Err(Error::Shut);
         }
-        if !record.context.is_current() {
+        if !record
+            .installed
+            .is_some_and(|(_, context)| context.is_current())
+        {
             return Err(Error::Scope);
         }
         Ok(())
@@ -67,6 +70,10 @@ impl Binding {
 }
 
 impl NestIssuer {
+    pub(super) fn for_binding(binding: Binding) -> Self {
+        Self(binding)
+    }
+
     /// Install an independent, revocable RESERVE root in the supplied actual
     /// receiver. Every reservation still validates its exact native layout.
     pub fn issue_reserve(
