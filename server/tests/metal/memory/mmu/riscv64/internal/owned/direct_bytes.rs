@@ -77,6 +77,28 @@ pub(super) fn check(tree: &Tree<'_>) {
     assert_eq!(OWNER.advance(write, Fast), Err(Error::Scope));
     assert_eq!(OWNER.advance(read, Fast), Ok(Outcome::Read(0x6e)));
     OWNER.forget(read).unwrap();
+    // Close a different consumer after it has accepted a real write. Repeated
+    // settlement must preserve cancellation and leave the original byte intact.
+    static CLOSING: ByteRequest = ByteRequest::new();
+    static CLOSING_CONTROL: DirectSlot<Permit> = DirectSlot::new();
+    let (closing, _) = unsafe { CLOSING.issue(&CLOSING_CONTROL, Fast) }.unwrap();
+    let close_write = DATA
+        .prepare(
+            cell,
+            byte,
+            AccessRequest::for_direct_bytes(&CLOSING, Rights::READ_WRITE),
+            &INPUT,
+            Fast,
+        )
+        .unwrap();
+    CLOSING
+        .submit(&INPUT, close_write, closing, Operation::Write(0xee), Fast)
+        .unwrap();
+    CLOSING.shut().unwrap();
+    assert_eq!(CLOSING.advance(close_write, Fast), Ok(Outcome::Cancelled));
+    assert_eq!(CLOSING.advance(close_write, Fast), Ok(Outcome::Cancelled));
+    CLOSING.forget(close_write).unwrap();
+    closing.release().unwrap();
     let cancelled = prepare();
     OWNER
         .submit(&INPUT, cancelled, permit, Operation::Write(0x99), Fast)
@@ -130,6 +152,6 @@ pub(super) fn check(tree: &Tree<'_>) {
     receipt.acknowledge().unwrap();
     assert_eq!(tree.allowance.balance(), Ok(before));
     limen_server::metal::platform::boot::treaty::write(
-        "PASS bare-direct-byte read=1 write=1 revoke=1 cell-close=1 caller-exit=1 original-refund=1\n",
+        "PASS bare-direct-byte read=1 write=1 revoke=1 consumer-close=1 cell-close=1 caller-exit=1 original-refund=1\n",
     );
 }
