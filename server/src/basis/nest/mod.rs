@@ -143,6 +143,7 @@ pub(crate) struct State {
 }
 
 struct Record {
+    original: &'static Nest,
     id: NestId,
     owner_context: Option<ContextId>,
     worker_attached: bool,
@@ -360,7 +361,7 @@ impl Nest {
             .acquire(|state| {
                 let id = state.next_nest(self)?;
                 state.bootstrap.next_id(id)?;
-                state.publish_nest(id, None);
+                state.publish_nest(self, id, None);
                 let context = state
                     .attach_bootstrap(id, (table, context))
                     .expect("preflighted Context");

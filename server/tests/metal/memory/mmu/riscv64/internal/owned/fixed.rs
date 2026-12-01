@@ -69,13 +69,30 @@ fn open(input: &Input) -> Fixed {
     }
 }
 #[inline(never)]
-fn map(fixed: Fixed, cell: CellId) -> (nest::MappingId, limen_server::basis::cell::AccessId) {
+fn map(
+    fixed: Fixed,
+    cell: CellId,
+) -> (
+    nest::MappingId,
+    limen_server::basis::cell::AccessId,
+    pend::BranchRevoker,
+) {
     let Fixed {
         nest,
         context,
         permit,
         ..
     } = fixed;
+    static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let (project, revoke) = nest
+        .derive_context(
+            fixed.owner,
+            permit,
+            &PROJECT,
+            nest::ContextRights::Project,
+            Fast,
+        )
+        .unwrap();
     let region = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
     let access = DATA
         .prepare(
@@ -89,8 +106,9 @@ fn map(fixed: Fixed, cell: CellId) -> (nest::MappingId, limen_server::basis::cel
     assert_eq!(
         unsafe {
             nest.map_fixed(
+                fixed.management,
                 context,
-                permit,
+                project,
                 InternalAddress::new(BYTE + 1),
                 &INPUT,
                 access,
@@ -101,8 +119,9 @@ fn map(fixed: Fixed, cell: CellId) -> (nest::MappingId, limen_server::basis::cel
     );
     let mapping = unsafe {
         nest.map_fixed(
+            fixed.management,
             context,
-            permit,
+            project,
             InternalAddress::new(BYTE),
             &INPUT,
             access,
@@ -123,7 +142,8 @@ fn map(fixed: Fixed, cell: CellId) -> (nest::MappingId, limen_server::basis::cel
         nest.protect_fixed(view, 1, Rights::READ_WRITE, permit, Fast),
         Ok(())
     );
-    (mapping, access)
+    project.release().unwrap();
+    (mapping, access, revoke)
 }
 #[inline(never)]
 fn run(fixed: Fixed, execution: &'static Resident) -> limen_server::basis::unit::UnitId {
@@ -167,6 +187,7 @@ fn run(fixed: Fixed, execution: &'static Resident) -> limen_server::basis::unit:
 }
 #[inline(never)]
 fn withdraw(
+    revoke: pend::BranchRevoker,
     fixed: Fixed,
     execution: &'static Resident,
     mapping: nest::MappingId,
@@ -199,13 +220,19 @@ fn withdraw(
         nest.settle_fixed_exclusion(exclusion),
         Err(nest::Error::Busy)
     );
+    let sweep = revoke.revoke().unwrap();
+    assert!(matches!(
+        enter(),
+        Err(handoff::Error::Nest(nest::Error::Shut))
+    ));
     assert_eq!(
         nest.unproject_fixed(view, 2, permit, &WITHDRAW, Fast),
         Err(nest::Error::State)
     );
     nest.unproject_fixed(view, 1, permit, &WITHDRAW, Fast)
         .unwrap();
-    nest.unmap_fixed(permit, mapping, &RETIRE, Fast).unwrap();
+    nest.unmap_fixed(fixed.management, mapping, &RETIRE, Fast)
+        .unwrap();
     assert!(bind().is_err());
     assert!(enter().is_err());
     assert_eq!(
@@ -221,6 +248,10 @@ fn withdraw(
     assert_eq!(
         nest.advance_fixed(view, Fast),
         Ok(nest::ProjectionProgress::Removed)
+    );
+    assert!(
+        (0..32).any(|_| nest.advance_revoke(fixed.owner, &sweep, Fast).unwrap()
+            == nest::RevocationProgress::Settled)
     );
     exclusion
 }
@@ -254,6 +285,7 @@ fn retire(
     assert_eq!(
         unsafe {
             nest.map_fixed(
+                fixed.management,
                 context,
                 permit,
                 InternalAddress::new(BYTE),
@@ -271,6 +303,7 @@ fn retire(
     );
     let next = unsafe {
         nest.map_fixed(
+            fixed.management,
             context,
             permit,
             InternalAddress::new(BYTE),
@@ -307,9 +340,9 @@ fn retire(
 
 pub(super) fn on_peer(input: Input, execution: &'static Resident) {
     let fixed = open(&input);
-    let (mapping, access) = map(fixed, input.cell);
+    let (mapping, access, revoke) = map(fixed, input.cell);
     let unit = run(fixed, execution);
-    let exclusion = withdraw(fixed, execution, mapping, unit);
+    let exclusion = withdraw(revoke, fixed, execution, mapping, unit);
     retire(fixed, input.cell, mapping, access, exclusion);
 }
 

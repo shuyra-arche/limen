@@ -209,40 +209,56 @@ impl LocalNest<'_, '_> {
         revocation: &Sweep,
         mode: TurnMode,
     ) -> Result<RevocationProgress, Error> {
+        self.binding
+            .nest
+            .advance_revoke(self.id(), revocation, mode)
+    }
+}
+
+impl super::Nest {
+    /// Hand an exact registered use to its original address owner, including
+    /// an owner with only a Fixed Context and no translated worker.
+    pub fn advance_revoke(
+        &self,
+        id_nest: super::NestId,
+        revocation: &Sweep,
+        mode: TurnMode,
+    ) -> Result<RevocationProgress, Error> {
         let use_record = match revocation.discover(mode).map_err(Error::Pend)? {
             Discovery::Progress => return Ok(RevocationProgress::Pending),
             Discovery::Scanned => return Ok(RevocationProgress::Discovered),
             Discovery::Settled => return Ok(RevocationProgress::Settled),
             Discovery::Use(original) => original,
         };
-        let binding = self.binding();
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
+        plan.insert(&self.state).expect("original Nest");
         use_record.plan_branch(&mut plan);
         plan.acquire(mode, |held| {
             if !use_record.check_handoff(held).map_err(Error::Pend)? {
                 return Ok(RevocationProgress::Pending);
             }
-            let state = held.access(binding.state()).expect("original Nest");
-            state.record(binding.id())?;
+            let state = held.access(&self.state).expect("original Nest");
+            state.record(id_nest)?;
             let target = use_record.target();
-            if let Some(key) = binding.id().use_identity::<SpanId>(target) {
+            if let Some(key) = id_nest.use_identity::<SpanId>(target) {
                 let id = SpanId(key);
                 if state.spans.authorization(id)? != Some(use_record) {
                     return Err(Error::Scope);
                 }
                 state.spans.close(id)?;
-            } else if let Some(id) = state.projection_target(binding.id(), target) {
+            } else if let Some(id) = state.projection_target(id_nest, target) {
                 state.revoke_projection(id, use_record)?;
-            } else if !state.revoke_requester(binding.id(), target, use_record)? {
+            } else if !state.revoke_requester(id_nest, target, use_record)? {
                 return Err(Error::Scope);
             }
             use_record.acknowledge_handoff(held);
             Ok(RevocationProgress::Pending)
         })?
     }
+}
 
+impl LocalNest<'_, '_> {
     /// Reserve an ordinary span in the exact authorized window. Completion
     /// keeps the original Span's independent lifecycle and address ownership.
     pub fn reserve_span_authorized(

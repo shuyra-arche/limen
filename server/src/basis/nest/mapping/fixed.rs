@@ -2,7 +2,7 @@
 use super::*;
 use crate::basis::{
     cell::Rights,
-    nest::{Binding, ContextId, ContextPermit, FixedExclusion, Nest},
+    nest::{Binding, ContextId, ContextPermit, FixedExclusion, Nest, NestManagement},
     pend::{HOLDING_TURNS, HoldingAccess},
 };
 use limen_treaty::model::{ByteLength, PhysicalAddress};
@@ -65,6 +65,7 @@ impl Nest {
     /// admitted supervisor entries must honor the complete physical grant.
     pub unsafe fn map_fixed(
         &'static self,
+        management: HoldingAccess<NestManagement>,
         context: ContextId,
         permit: HoldingAccess<ContextPermit>,
         address: InternalAddress,
@@ -80,12 +81,20 @@ impl Nest {
             return Err(Error::Scope);
         }
         let range = address.range(physical.length()).ok_or(Error::Scope)?;
-        let mut ws = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
+        let mut ws = TurnWorkspace::<{ 4 + 2 * HOLDING_TURNS }>::new();
         let mut plan = ws.plan();
         plan.insert(&self.state).expect("Nest");
         input.plan(&mut plan);
+        management.plan(&mut plan).map_err(Error::Pend)?;
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
+            if !management
+                .resolve(held)
+                .map_err(Error::Pend)?
+                .owns(context.nest())
+            {
+                return Err(Error::Scope);
+            }
             if !permit
                 .resolve(held)
                 .map_err(Error::Pend)?
@@ -233,7 +242,7 @@ impl Nest {
     /// Close the original view and attach its one-shot retirement receiver.
     pub fn unmap_fixed(
         &self,
-        permit: HoldingAccess<ContextPermit>,
+        management: HoldingAccess<NestManagement>,
         id: MappingId,
         receipt: &'static MappingRetirement,
         mode: TurnMode,
@@ -242,13 +251,13 @@ impl Nest {
         let mut plan = ws.plan();
         plan.insert(&self.state).expect("Nest");
         receipt.plan(&mut plan);
-        permit.plan(&mut plan).map_err(Error::Pend)?;
+        management.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             let context = id.projection().context();
-            if !permit
+            if !management
                 .resolve(held)
                 .map_err(Error::Pend)?
-                .admits_unproject(context)
+                .owns(context.nest())
             {
                 return Err(Error::Scope);
             }

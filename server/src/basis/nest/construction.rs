@@ -7,6 +7,12 @@ use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess
 #[derive(Clone, Copy)]
 pub struct NestManagement(NestId);
 
+impl NestManagement {
+    pub(super) fn owns(self, nest: NestId) -> bool {
+        self.0 == nest
+    }
+}
+
 /// A stable, prepaid successor position. Publication installs the original
 /// close duty here before any ordinary rights can be exercised.
 pub struct NestClose(TurnLock<Option<NestId>>);
@@ -99,9 +105,15 @@ impl State {
         })
     }
 
-    pub(super) fn publish_nest(&mut self, id: NestId, domain: Option<InternalRange>) {
+    pub(super) fn publish_nest(
+        &mut self,
+        original: &'static Nest,
+        id: NestId,
+        domain: Option<InternalRange>,
+    ) {
         self.generation = Some(id.generation);
         self.record = Some(Record {
+            original,
             id,
             domain,
             owner_context: None,
@@ -144,7 +156,7 @@ impl Nest {
                 .map_err(Error::Pend)?;
             held.access(&self.state)
                 .expect("original Nest")
-                .publish_nest(id, Some(domain));
+                .publish_nest(self, id, Some(domain));
             *held.access(&close.0).expect("preflighted close position") = Some(id);
             Ok((id, grant, revoker))
         })?
@@ -275,52 +287,45 @@ impl Nest {
     }
 
     /// Inspect one prepaid position per step. Closing survives loss of its initiator.
-    pub fn advance_empty_retirement(&'static self, id: NestId) -> Result<Progress, Error> {
-        let fixed = self.state.acquire(|state| {
+    pub fn advance_empty_retirement(&self, id: NestId) -> Result<Progress, Error> {
+        let (progress, next) = self.state.acquire(|state| {
             let record = state.record(id)?;
             if record.worker_attached || record.phase != Phase::Draining {
                 return Err(Error::State);
             }
+            let original = record.original;
             if let Some(context) = record.owner_context {
                 state.close_context(context)?;
-                let head = state.context_projection(context)?;
-                if head.is_none()
-                    && *state.context_unit_count(context)? == 0
-                    && !state.has_exclusions()
-                {
-                    state
-                        .contexts
-                        .as_mut()
-                        .expect("original Context")
-                        .settle_empty(context)?;
-                    state.record(id)?.owner_context = None;
-                } else {
-                    return Ok(Some(head));
+                if let Some(view) = state.context_projection(context)? {
+                    return Ok((Progress::Pending, Some((original, view))));
                 }
-            }
-            Ok(None)
-        })??;
-        if let Some(head) = fixed {
-            if let Some(view) = head {
-                self.advance_fixed(view, TurnMode::Fast)?;
-            }
-            return Ok(Progress::Pending);
-        }
-        self.state.acquire(|state| {
-            let record = state.record(id)?;
-            if record.worker_attached || record.phase != Phase::Draining {
-                return Err(Error::State);
+                if *state.context_unit_count(context)? != 0 || state.has_exclusions() {
+                    return Ok((Progress::Pending, None));
+                }
+                state
+                    .contexts
+                    .as_mut()
+                    .expect("original Context")
+                    .settle_empty(context)?;
+                state.record(id)?.owner_context = None;
             }
             if state
                 .contexts
                 .as_mut()
                 .is_some_and(ContextIndex::drain_empty)
             {
-                return Ok(Progress::Pending);
+                return Ok((Progress::Pending, None));
             }
             state.record = None;
-            Ok(Progress::Retired)
-        })?
+            Ok((Progress::Retired, None))
+        })??;
+        if let Some((original, view)) = next {
+            match original.advance_fixed(view, TurnMode::Fast) {
+                Ok(_) | Err(Error::Gone) => (),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(progress)
     }
 
     /// Add a real installed root to the published domain. Existing exact Context

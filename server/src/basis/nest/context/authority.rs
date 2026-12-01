@@ -142,19 +142,35 @@ impl LocalNest<'_, '_> {
         rights: ContextRights,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
-        let binding = self.binding;
+        self.binding
+            .nest
+            .derive_context(self.binding.id(), source, receiver, rights, mode)
+    }
+}
+
+impl Nest {
+    /// Derive a restricted grant for the exact managed Context, including
+    /// a rootless Fixed Context with no LocalNest worker.
+    pub fn derive_context(
+        &self,
+        nest: super::NestId,
+        source: HoldingAccess<ContextPermit>,
+        receiver: &'static DirectSlot<ContextPermit>,
+        rights: ContextRights,
+        mode: TurnMode,
+    ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
         let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
+        plan.insert(&self.state).expect("original Nest");
         source.plan(&mut plan).map_err(Error::Pend)?;
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             let parent = source.resolve(held).map_err(Error::Pend)?;
-            if parent.id.nest() != binding.id() || !parent.rights.covers(rights) {
+            if parent.id.nest() != nest || !parent.rights.covers(rights) {
                 return Err(Error::Scope);
             }
-            let state = held.access(binding.state()).expect("original Nest");
-            if state.record(binding.id())?.phase != Phase::Open
+            let state = held.access(&self.state).expect("original Nest");
+            if state.record(nest)?.phase != Phase::Open
                 || state.context_record(parent.id)?.view.phase != Phase::Open
             {
                 return Err(Error::Shut);
@@ -164,9 +180,7 @@ impl LocalNest<'_, '_> {
                 .map_err(Error::Pend)
         })?
     }
-}
 
-impl Nest {
     /// Observe through the actual original holding and all its ancestors.
     pub fn inspect_context(
         &self,
