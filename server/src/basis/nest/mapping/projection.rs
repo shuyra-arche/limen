@@ -2,7 +2,7 @@
 
 use super::super::{Binding, ContextId, Error, LocalNest, NestId, Phase};
 use super::super::{ContextPermit, ProtectCompletion, ProtectId, ProtectOutcome, State};
-use super::{ActiveWork, Inline, MappingId, Placement};
+use super::{ActiveWork, MappingId, Placement};
 use crate::{
     basis::{
         cell::{
@@ -53,45 +53,26 @@ impl ProtectRequest {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectionId {
     pub(super) mapping: MappingId,
-    // Both positions belong to the original Mapping's Nest generation.
-    pub(super) secondary: Option<(Key<()>, Key<()>)>,
+    pub(super) context: ContextId,
+    pub(super) position: Key<()>,
 }
 
 impl ProjectionId {
-    pub(super) fn primary(mapping: MappingId) -> Self {
-        Self {
-            mapping,
-            secondary: None,
-        }
-    }
-
     pub fn mapping(self) -> MappingId {
         self.mapping
     }
-
     pub fn context(self) -> ContextId {
-        self.secondary.map_or_else(
-            || ContextId::local(self.mapping.nest()),
-            |(context, _)| ContextId::at(self.mapping.nest(), context),
-        )
+        self.context
     }
-
     fn accepts_target(nest: NestId, target: UseTarget) -> bool {
         nest.use_identity::<Self>(target).is_some()
-            || nest
-                .use_identity::<super::secondary::Secondary>(target)
-                .is_some()
     }
-
     pub(super) fn target(self) -> UseTarget {
-        match self.secondary {
-            None => NestId::use_target::<Self>(self.mapping.0),
-            Some((_, key)) => NestId::use_target::<super::secondary::Secondary>(Key::new(
-                self.mapping.nest(),
-                key.slot(),
-                key.generation(),
-            )),
-        }
+        NestId::use_target::<Self>(Key::new(
+            self.mapping.nest(),
+            self.position.slot(),
+            self.position.generation(),
+        ))
     }
 
     pub fn consumer(self) -> AccessConsumer {
@@ -296,20 +277,7 @@ impl State {
     pub(super) fn view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
         let mapping = self.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
-        let projection = match id.secondary {
-            None => match &mut mapping.primary {
-                Inline::Live(projection) => projection,
-                Inline::Settled => return Err(Error::Gone),
-            },
-            Some(_) => {
-                &mut self
-                    .secondaries
-                    .as_mut()
-                    .ok_or(Error::Gone)?
-                    .original(id)?
-                    .projection
-            }
-        };
+        let projection = &mut self.views.original_mut(id)?.projection;
         if mapping.accepting == 0 {
             projection.phase = ProjectionPhase::Removing;
         }
@@ -549,25 +517,15 @@ impl LocalNest<'_, '_> {
         let views = self.binding.state().acquire(|state| {
             state.record(self.id())?;
             let mapping = state.mappings.original(id)?;
-            let primary = matches!(mapping.primary, Inline::Live(_)).then(|| id.projection());
             if mapping.retained > 2 {
                 return Err(Error::Capacity);
             }
-            let first = mapping.first_peer;
-            let second = if let (None, Some(id)) = (primary, first) {
-                state
-                    .secondaries
-                    .as_mut()
-                    .expect("original directory")
-                    .original(id)?
-                    .next
-            } else {
-                None
-            };
-            Ok::<_, Error>([
-                primary.or(first),
-                if primary.is_some() { first } else { second },
-            ])
+            let head = mapping.first_view;
+            let next = head
+                .map(|id| state.views.original(id).map(|r| r.next))
+                .transpose()?
+                .flatten();
+            Ok::<_, Error>([head, next])
         })??;
         Ok(views.into_iter().flatten())
     }
@@ -593,27 +551,12 @@ impl LocalNest<'_, '_> {
             state.record(self.id())?;
             let mapping = state.mappings.original(id)?;
             let Some(cursor) = after else {
-                return Ok(if matches!(mapping.primary, Inline::Live(_)) {
-                    Some(id.projection())
-                } else {
-                    mapping.first_peer
-                });
+                return Ok(mapping.first_view);
             };
             if cursor.mapping() != id {
                 return Err(Error::Scope);
             }
-            if cursor.secondary.is_none() {
-                if matches!(mapping.primary, Inline::Settled) {
-                    return Err(Error::Gone);
-                }
-                return Ok(mapping.first_peer);
-            }
-            Ok(state
-                .secondaries
-                .as_mut()
-                .ok_or(Error::Gone)?
-                .original(cursor)?
-                .next)
+            Ok(state.views.original(cursor)?.next)
         })?
     }
 
@@ -1183,53 +1126,27 @@ pub(crate) struct UnitViews([Option<ProjectionAdmission>; UNIT_VIEW_LIMIT]);
 
 impl Binding {
     pub(crate) fn unit_views(self) -> Result<UnitViews, Error> {
-        let (count, capacity) = self.state().acquire(|state| {
-            let count = *state.view_count(self.context())?;
-            let capacity = if self.context().is_local() {
-                state.mappings.entries.capacity()
-            } else {
-                state
-                    .secondaries
-                    .as_ref()
-                    .map_or(0, |directory| directory.records.capacity())
-            };
-            Ok::<_, Error>((count, capacity))
+        let (count, mut next) = self.state().acquire(|state| {
+            Ok::<_, Error>((
+                *state.view_count(self.context())?,
+                state.context_projection(self.context())?,
+            ))
         })??;
         if count > UNIT_VIEW_LIMIT {
             return Err(Error::Capacity);
         }
         let mut views = UnitViews([None; UNIT_VIEW_LIMIT]);
-        if count == 0 {
-            return Ok(views);
+        for entry in &mut views.0 {
+            let Some(id) = next else {
+                break;
+            };
+            *entry = Some(self.projection_admission(id)?);
+            next = self
+                .state()
+                .acquire(|state| state.next_context_view(id))??;
         }
-        let mut found = 0;
-        for slot in 0..capacity {
-            let id = self.state().acquire(|state| {
-                if self.context().is_local() {
-                    state
-                        .mappings
-                        .entries
-                        .published_at(slot)
-                        .and_then(|(_, m)| {
-                            matches!(m.primary, Inline::Live(_)).then_some(m.id.projection())
-                        })
-                } else {
-                    state
-                        .secondaries
-                        .as_ref()?
-                        .records
-                        .published_at(slot)
-                        .map(|(_, v)| v.id)
-                        .filter(|id| id.context() == self.context())
-                }
-            })?;
-            if let Some(id) = id {
-                views.0[found] = Some(self.projection_admission(id)?);
-                found += 1;
-                if found == count {
-                    break;
-                }
-            }
+        if next.is_some() {
+            return Err(Error::Capacity);
         }
         Ok(views)
     }
@@ -1307,18 +1224,9 @@ impl State {
         if mapping.accepting == 0 {
             return Err(Error::Shut);
         }
-        if let Inline::Live(view) = &mapping.primary
-            && view.phase != ProjectionPhase::Active
-        {
-            return Err(Error::Busy);
-        }
-        let mut next = mapping.first_peer;
+        let mut next = mapping.first_view;
         while let Some(id) = next {
-            let view = self
-                .secondaries
-                .as_mut()
-                .expect("retained peer directory")
-                .original(id)?;
+            let view = self.views.original(id)?;
             if view.projection.phase != ProjectionPhase::Active {
                 return Err(Error::Busy);
             }

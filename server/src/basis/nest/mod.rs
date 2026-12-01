@@ -29,7 +29,7 @@ pub use mapping::{
     MappingId, MappingObservation, MappingStorage, Placement, ProjectRequest, ProjectionId,
     ProjectionObservation, ProjectionPhase, ProjectionProgress, ProjectionStorage, ProtectRequest,
 };
-use mapping::{MappingIndex, Secondaries, Work};
+use mapping::{MappingIndex, Views, Work};
 pub use retirement::{
     MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
     ProtectId, ProtectOutcome,
@@ -135,7 +135,8 @@ pub(crate) struct State {
     record: Option<Record>,
     contexts: Option<ContextIndex>,
     members: Option<context::members::Members>,
-    secondaries: Option<Secondaries>,
+    views: Views,
+    local_head: Option<ProjectionId>,
     inline_projections: usize,
     inline_units: usize,
     spans: SpanIndex,
@@ -334,6 +335,7 @@ impl Nest {
         mappings: &'static mut MappingStorage<MAPPINGS>,
         contexts: Option<ContextIndex>,
     ) -> Result<Self, Error> {
+        let (mappings, views) = MappingIndex::new(mappings)?;
         Ok(Self {
             state: TurnLock::new(State {
                 exclusions: &mut [],
@@ -341,11 +343,12 @@ impl Nest {
                 record: None,
                 contexts,
                 members: None,
-                secondaries: None,
+                views,
+                local_head: None,
                 inline_projections: 0,
                 inline_units: 0,
                 spans: SpanIndex::new(spans)?,
-                mappings: MappingIndex::new(mappings)?,
+                mappings,
             }),
         })
     }
@@ -735,12 +738,12 @@ impl LocalNest<'_, '_> {
             .or(mapping)
         {
             self.begin_unmap(mapping)?;
-            if self
+            if let Some(id) = self
                 .binding
                 .state()
-                .acquire(|state| state.mappings.has_primary(mapping))??
+                .acquire(|state| state.at_endpoints(mapping, self.context()))??
             {
-                unsafe { self.advance_projection(mapping.projection(), TurnMode::Slow) }?;
+                unsafe { self.advance_projection(id, TurnMode::Slow) }?;
             }
         }
         if contexts_pending || indexed {
