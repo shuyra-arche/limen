@@ -15,19 +15,20 @@ use limen_treaty::model::{ByteOffset, ByteRange};
 const ADDRESS: u64 = PEND_BASE + 3 * PAGE;
 type Table = TableStore<CellPage, Sv39>;
 type Link = TableBranch<CellPage, Sv39>;
-static mut NODES: [MaybeUninit<Table>; 3] = [const { MaybeUninit::uninit() }; 3];
-static mut LINKS: [[Link; 1]; 3] = [const { [Link::EMPTY] }; 3];
-static BUILD: [AllocationConstruction; 3] = [const { AllocationConstruction::new() }; 3];
-static CELLS: [CellSlot; 3] = [const { CellSlot::new() }; 3];
+static mut NODES: [MaybeUninit<Table>; 6] = [const { MaybeUninit::uninit() }; 6];
+static mut LINKS: [[Link; 1]; 6] = [const { [Link::EMPTY] }; 6];
+static BUILD: [AllocationConstruction; 6] = [const { AllocationConstruction::new() }; 6];
+static CELLS: [CellSlot; 6] = [const { CellSlot::new() }; 6];
 
-fn empty_path(tree: &Tree<'_>, format: Sv39) -> (FrozenTree<CellPage>, *const u64) {
+fn empty_path(tree: &Tree<'_>, format: Sv39, offset: usize) -> (FrozenTree<CellPage>, *const u64) {
     let pages = [0, 1, 2].map(|level| {
-        let page = tree.table_page(TABLE_SLOTS + level, &BUILD[level]);
-        let storage = unsafe { &mut *(&raw mut NODES).cast::<MaybeUninit<Table>>().add(level) };
-        let links = unsafe { &mut *(&raw mut LINKS).cast::<[Link; 1]>().add(level) };
+        let slot = offset + level;
+        let page = tree.table_page(TABLE_SLOTS + slot, &BUILD[slot]);
+        let storage = unsafe { &mut *(&raw mut NODES).cast::<MaybeUninit<Table>>().add(slot) };
+        let links = unsafe { &mut *(&raw mut LINKS).cast::<[Link; 1]>().add(slot) };
         let store = storage
             .write(Table::for_level(format, level, &mut links[..usize::from(level != 0)]).unwrap());
-        let id = publish_table_cell(store, &CELLS[level], tree.handle, page, Fast)
+        let id = publish_table_cell(store, &CELLS[slot], tree.handle, page, Fast)
             .ok()
             .unwrap();
         store.prepare(id, Fast).unwrap();
@@ -41,6 +42,48 @@ fn empty_path(tree: &Tree<'_>, format: Sv39) -> (FrozenTree<CellPage>, *const u6
     root.link_child(r, index(30), middle, m, Fast).unwrap();
     let pte = (leaf.material(l).unwrap().1.start().get() as *const u64).wrapping_add(index(12));
     (FrozenTree::prepare(root, r, Fast).unwrap(), pte)
+}
+
+#[inline(never)]
+fn third_view(
+    owner: &mut LocalNest<'_, '_>,
+    tree: &Tree<'_>,
+    format: Sv39,
+    mapping: nest::MappingId,
+    construction: &'static CellConstruction,
+    bytes: ByteRange,
+    cell: cell::CellId,
+    source: nest::RequesterSlotId,
+) -> (
+    nest::ContextId,
+    pend::HoldingAccess<nest::ContextPermit>,
+    nest::ProjectionId,
+    *const u64,
+) {
+    static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static ACCESS: AccessPreparation = AccessPreparation::new();
+    let (root, pte) = empty_path(tree, format, 3);
+    let (context, admin, _) =
+        unsafe { owner.create_projectable_device_context(root, &ADMIN, Fast) }
+            .ok()
+            .unwrap();
+    let access = construction
+        .prepare(
+            cell,
+            bytes,
+            AccessRequest::for_requester(context, source, Rights::READ),
+            &ACCESS,
+            Fast,
+        )
+        .unwrap();
+    let id = owner
+        .project_device(mapping, context, admin, source, &ACCESS, access, Fast)
+        .unwrap();
+    assert_eq!(
+        owner.advance_device_projection(id, Fast),
+        Ok(ProjectionProgress::Active)
+    );
+    (context, admin, id, pte)
 }
 
 pub(super) fn check(
@@ -58,11 +101,11 @@ pub(super) fn check(
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static PRIMARY: AccessPreparation = AccessPreparation::new();
     static DEVICE: AccessPreparation = AccessPreparation::new();
-    static mut ACCESSES: AccessStorage<3> = AccessStorage::new();
+    static mut ACCESSES: AccessStorage<4> = AccessStorage::new();
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     static RECEIPT: MappingRetirement = MappingRetirement::new();
     let before = tree.allowance.balance().unwrap();
-    let (root, pte) = empty_path(tree, format);
+    let (root, pte) = empty_path(tree, format, 0);
     let (context, admin, _) =
         unsafe { owner.create_projectable_device_context(root, &ADMIN, Fast) }
             .ok()
@@ -154,6 +197,37 @@ pub(super) fn check(
             .unwrap()
             .eq([inline, first])
     );
+    let (other, other_admin, third, other_pte) = third_view(
+        owner,
+        tree,
+        format,
+        mapping,
+        &SOURCE,
+        bytes,
+        cell,
+        source.id(),
+    );
+    assert_eq!(owner.mapping_projection_counts(mapping), Ok((3, 3)));
+    assert!(matches!(
+        owner.mapping_projections(mapping),
+        Err(nest::Error::Capacity)
+    ));
+    assert_eq!(
+        owner.next_mapping_projection(mapping, None),
+        Ok(Some(inline))
+    );
+    assert_eq!(
+        owner.next_mapping_projection(mapping, Some(inline)),
+        Ok(Some(third))
+    );
+    assert_eq!(
+        owner.next_mapping_projection(mapping, Some(third)),
+        Ok(Some(first))
+    );
+    assert_eq!(
+        owner.next_mapping_projection(mapping, Some(first)),
+        Ok(None)
+    );
     let entry = unsafe { pte.read_volatile() };
     assert_eq!((entry >> 10) << 12, start + PAGE);
     assert_eq!(entry & 15, 3);
@@ -204,6 +278,31 @@ pub(super) fn check(
         unsafe { ((start + PAGE) as *const u64).read_volatile() },
         0xfedc
     );
+    assert_eq!(
+        owner.next_mapping_projection(mapping, Some(first)),
+        Err(nest::Error::Gone)
+    );
+    assert_eq!(
+        owner.next_mapping_projection(mapping, Some(third)),
+        Ok(None)
+    );
+    assert_eq!(unsafe { other_pte.read_volatile() }, entry);
+    assert_eq!(owner.mapping_projection_counts(mapping), Ok((2, 2)));
+    owner.unproject(third, 1).unwrap();
+    assert_eq!(owner.mapping_projection_counts(mapping), Ok((1, 2)));
+    assert_eq!(
+        owner.advance_device_projection(third, Fast),
+        Ok(ProjectionProgress::Removed)
+    );
+    assert_eq!(unsafe { other_pte.read_volatile() }, 0);
+    owner.shut_context(other).unwrap();
+    for _ in 0..64 {
+        if owner.advance_context_retirement(other, Fast).unwrap() == Progress::Retired {
+            break;
+        }
+    }
+    assert_eq!(nest.observe_context(other), Err(nest::Error::Gone));
+    other_admin.release().unwrap();
     let second = project(owner, admin, Rights::READ_WRITE);
     assert_ne!(first, second);
     assert_eq!(

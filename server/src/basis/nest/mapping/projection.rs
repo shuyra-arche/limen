@@ -220,9 +220,19 @@ impl Projection {
 }
 
 pub(super) struct View<'a> {
+    accepting: &'a mut usize,
     pub(super) placement: Placement,
     pub(super) range: InternalRange,
     pub(super) projection: &'a mut Projection,
+}
+
+impl View<'_> {
+    pub(super) fn remove(&mut self) {
+        if self.projection.phase != ProjectionPhase::Removing {
+            self.projection.phase = ProjectionPhase::Removing;
+            *self.accepting -= 1;
+        }
+    }
 }
 
 impl Projection {
@@ -252,11 +262,11 @@ impl Projection {
 
 impl State {
     fn close_revision(&mut self, id: ProjectionId, revision: u64) -> Result<(), Error> {
-        let view = self.view(id)?.projection;
-        if view.revision != revision {
+        let mut view = self.view(id)?;
+        if view.projection.revision != revision {
             return Err(Error::State);
         }
-        view.phase = ProjectionPhase::Removing;
+        view.remove();
         Ok(())
     }
 
@@ -268,7 +278,7 @@ impl State {
                 Inline::Live(projection) => projection,
                 Inline::Settled => return Err(Error::Gone),
             },
-            Some(_) if mapping.secondary == Some(id) => {
+            Some(_) => {
                 &mut self
                     .secondaries
                     .as_mut()
@@ -276,9 +286,12 @@ impl State {
                     .original(id)?
                     .projection
             }
-            Some(_) => return Err(Error::Gone),
         };
+        if mapping.accepting == 0 {
+            projection.phase = ProjectionPhase::Removing;
+        }
         Ok(View {
+            accepting: &mut mapping.accepting,
             placement,
             range,
             projection,
@@ -293,7 +306,7 @@ impl State {
         if !self.projection_grants(id)?.contains(&Some(authorization)) {
             return Err(Error::Scope);
         }
-        self.view(id)?.projection.phase = ProjectionPhase::Removing;
+        self.view(id)?.remove();
         Ok(())
     }
 }
@@ -409,7 +422,7 @@ impl ProjectionAdmission {
         };
         let context_open =
             id.context().is_local() || backend.context_phase(state, id.context())? == Phase::Open;
-        let mapping = state.view(id)?;
+        let mut mapping = state.view(id)?;
         if !context_open
             || !grant_open
             || !nest_open
@@ -420,7 +433,7 @@ impl ProjectionAdmission {
                 .admission_open(&cell)
                 .map_err(Error::Cell)?
         {
-            mapping.projection.phase = ProjectionPhase::Removing;
+            mapping.remove();
         }
         operation(mapping, &mut cell)
     }
@@ -461,7 +474,8 @@ impl LocalNest<'_, '_> {
         })?
     }
 
-    /// Return a bounded snapshot of the original projection identities still
+    /// Return the two-position compatibility snapshot. For larger fanout, use
+    /// [Self::next_mapping_projection]. Includes original projection identities still
     /// held by this Mapping, including native effects awaiting withdrawal.
     /// Revalidate each identity before acting on it after this observation.
     pub fn mapping_projections(
@@ -472,9 +486,71 @@ impl LocalNest<'_, '_> {
             state.record(self.id())?;
             let mapping = state.mappings.original(id)?;
             let primary = matches!(mapping.primary, Inline::Live(_)).then(|| id.projection());
-            Ok::<_, Error>([primary, mapping.secondary])
+            if mapping.retained > 2 {
+                return Err(Error::Capacity);
+            }
+            let first = mapping.first_peer;
+            let second = if let (None, Some(id)) = (primary, first) {
+                state
+                    .secondaries
+                    .as_mut()
+                    .expect("original directory")
+                    .original(id)?
+                    .next
+            } else {
+                None
+            };
+            Ok::<_, Error>([
+                primary.or(first),
+                if primary.is_some() { first } else { second },
+            ])
         })??;
         Ok(views.into_iter().flatten())
+    }
+
+    /// Return K (admitting projections) and R (all unsettled projections)
+    /// from one observation of the original address relation.
+    pub fn mapping_projection_counts(&self, id: MappingId) -> Result<(usize, usize), Error> {
+        self.binding.state().acquire(|state| {
+            state.record(self.id())?;
+            let mapping = state.mappings.original(id)?;
+            Ok((mapping.accepting, mapping.retained))
+        })?
+    }
+
+    /// Read one live or withdrawing identity from the original Mapping. Start
+    /// with None. If a previously returned position retires, restart at the head.
+    pub fn next_mapping_projection(
+        &self,
+        id: MappingId,
+        after: Option<ProjectionId>,
+    ) -> Result<Option<ProjectionId>, Error> {
+        self.binding.state().acquire(|state| {
+            state.record(self.id())?;
+            let mapping = state.mappings.original(id)?;
+            let Some(cursor) = after else {
+                return Ok(if matches!(mapping.primary, Inline::Live(_)) {
+                    Some(id.projection())
+                } else {
+                    mapping.first_peer
+                });
+            };
+            if cursor.mapping() != id {
+                return Err(Error::Scope);
+            }
+            if cursor.secondary.is_none() {
+                if matches!(mapping.primary, Inline::Settled) {
+                    return Err(Error::Gone);
+                }
+                return Ok(mapping.first_peer);
+            }
+            Ok(state
+                .secondaries
+                .as_mut()
+                .ok_or(Error::Gone)?
+                .original(cursor)?
+                .next)
+        })?
     }
 
     /// Close this exact projection while its committed revision still matches.
@@ -595,7 +671,7 @@ impl LocalNest<'_, '_> {
                 let projection = state
                     .projection_target(binding.id(), consumer.0)
                     .ok_or(Error::Scope)?;
-                let original = state.view(projection).map_err(|_| Error::State)?;
+                let mut original = state.view(projection).map_err(|_| Error::State)?;
                 let owns = |original: &AcceptedAccess| {
                     original.id() == access && ptr::eq(original.slot(), slot)
                 };
@@ -609,7 +685,7 @@ impl LocalNest<'_, '_> {
                 {
                     return Err(Error::State);
                 }
-                original.projection.phase = ProjectionPhase::Removing;
+                original.remove();
             }
             // The exact owner has accepted retirement or the original
             // record has gone. Only now may the discovery pass advance.
@@ -839,14 +915,14 @@ impl Editor<'_, '_, '_> {
         if self.work.active.as_ref().is_some_and(|work| work.id != id) {
             return Err(Error::Busy);
         }
-        let phase = binding.with_projection(id, mode, |original, _| {
+        let phase = binding.with_projection(id, mode, |mut original, _| {
             if self
                 .work
                 .active
                 .as_ref()
                 .is_some_and(|work| work.failed_install)
             {
-                original.projection.phase = ProjectionPhase::Removing;
+                original.remove();
             }
             if original.projection.phase == ProjectionPhase::Active {
                 let effect = original

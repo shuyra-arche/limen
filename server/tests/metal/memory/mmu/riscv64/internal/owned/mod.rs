@@ -102,7 +102,7 @@ static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static SUCCESSOR_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static LAST_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static mut MEMBERS: nest::MemberStorage<2> = nest::MemberStorage::new();
-static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
+static mut CONTEXTS: ContextStorage<2> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static RESERVE_AUTHORITY: DirectSlot<NestReserve> = DirectSlot::new();
@@ -519,6 +519,9 @@ fn check_contexts(
         owner.advance_context_retirement(id, Fast),
         Err(nest::Error::State)
     );
+    static FILL: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let (_, other_root) = retained_node(tree, CAPACITY - 5);
+    let (other, other_admin, _) = owner.create_context(other_root, &FILL, Fast).ok().unwrap();
     let device = device::Fixture::prepare(tree, format);
     let device = device.reject_full(owner);
     let (second, root) = retained_node(tree, CAPACITY - 3);
@@ -602,6 +605,14 @@ fn check_contexts(
         Err(nest::Error::Gone)
     );
     next_admin.release().unwrap();
+    owner.shut_context(other).unwrap();
+    for _ in 0..16 {
+        if owner.advance_context_retirement(other, Fast).unwrap() == Progress::Retired {
+            break;
+        }
+    }
+    assert_eq!(nest.observe_context(other), Err(nest::Error::Gone));
+    other_admin.release().unwrap();
     assert_eq!(tree.allowance.balance(), Ok(balance));
     assert_eq!(nest.observe_context(primary), Ok(primary_view));
     limen_server::metal::platform::boot::treaty::write(
@@ -911,12 +922,12 @@ pub fn check(boot: &mut Boot<'_>) {
                 regions: 1,
                 grains: PAGES,
                 roots: 8,
-                allocations: TABLE_SLOTS + 3,
-                returns: TABLE_SLOTS + 3,
+                allocations: TABLE_SLOTS + 6,
+                returns: TABLE_SLOTS + 6,
                 allowances: 1,
                 edits: 128,
             },
-            (TABLE_SLOTS as u64 + 3) * PAGE,
+            (TABLE_SLOTS as u64 + 6) * PAGE,
             &mut allowance,
             &mut [],
         )
@@ -989,7 +1000,7 @@ pub fn check(boot: &mut Boot<'_>) {
             .unwrap(),
         )
     };
-    static mut PROJECTIONS: nest::ProjectionStorage<1> = nest::ProjectionStorage::new();
+    static mut PROJECTIONS: nest::ProjectionStorage<2> = nest::ProjectionStorage::new();
     nest.track_projections(unsafe { &mut *(&raw mut PROJECTIONS) })
         .unwrap();
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
