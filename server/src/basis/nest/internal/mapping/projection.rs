@@ -325,6 +325,20 @@ impl Binding {
         backend: super::Backend,
         operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
+        let original = self.projection_admission(id)?;
+        let mut workspace = TurnWorkspace::<{ 2 + 2 * MAX_DEPTH }>::new();
+        let mut plan = workspace.plan();
+        plan.insert(self.state()).expect("original Nest");
+        original.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            original.with_view(self, backend, held, operation)
+        })?
+    }
+
+    pub(in crate::basis::nest::internal) fn projection_admission(
+        self,
+        id: ProjectionId,
+    ) -> Result<ProjectionAdmission, Error> {
         let (slot, grants) = self.state().acquire(|state| {
             let projection = state.view(id)?.projection;
             let slot = projection.access.slot();
@@ -335,50 +349,83 @@ impl Binding {
             };
             Ok::<_, Error>((slot, grants))
         })??;
-        let mut workspace = TurnWorkspace::<{ 2 + 2 * MAX_DEPTH }>::new();
-        let mut plan = workspace.plan();
-        plan.insert(self.state()).expect("original Nest");
-        slot.plan(&mut plan);
-        for grant in grants.into_iter().flatten() {
-            grant.plan_admission(&mut plan).map_err(Error::Pend)?;
+        Ok(ProjectionAdmission { id, slot, grants })
+    }
+}
+
+/// Discover the original physical and grant Turns once; revalidate their
+/// authority together with the caller's other admission and hardware state.
+pub(in crate::basis::nest::internal) struct ProjectionAdmission {
+    id: ProjectionId,
+    slot: &'static cell::CellSlot,
+    grants: [Option<Registration>; 2],
+}
+
+impl ProjectionAdmission {
+    pub(in crate::basis::nest::internal) fn plan(
+        &self,
+        plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
+    ) -> Result<(), Error> {
+        self.slot.plan(plan);
+        for grant in self.grants.into_iter().flatten() {
+            grant.plan_admission(plan).map_err(Error::Pend)?;
         }
-        plan.acquire(mode, |held| {
-            let mut grant_open = true;
-            for grant in grants.into_iter().flatten() {
-                match grant.check_admission(held) {
-                    Ok(()) => (),
-                    Err(crate::basis::pend::Error::Revoked) => grant_open = false,
-                    Err(error) => return Err(Error::Pend(error)),
-                }
+        Ok(())
+    }
+
+    pub(in crate::basis::nest::internal) fn device_active(
+        &self,
+        binding: Binding,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+    ) -> Result<bool, Error> {
+        self.with_view(binding, super::Backend::Device, held, |view, _| {
+            Ok(view.projection.phase == ProjectionPhase::Active)
+        })
+    }
+
+    fn with_view<R>(
+        &self,
+        binding: Binding,
+        backend: super::Backend,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let Self { id, slot, grants } = *self;
+        let mut grant_open = true;
+        for grant in grants.into_iter().flatten() {
+            match grant.check_admission(held) {
+                Ok(()) => (),
+                Err(crate::basis::pend::Error::Revoked) => grant_open = false,
+                Err(error) => return Err(Error::Pend(error)),
             }
-            let (state, mut cell) = slot.together(held, self.state());
-            let parent = state.record(self.id())?.phase;
-            let nest_open =
-                parent == Phase::Open || (id.context().is_local() && parent == Phase::Shutting);
-            let mapping = state.mappings.original(id.mapping())?;
-            let (placement, range) = (mapping.placement, mapping.range);
-            let placement_open = match placement.check(state, self.id(), range) {
-                Ok(()) => true,
-                Err(Error::Shut) => false,
-                Err(error) => return Err(error),
-            };
-            let context_open = id.context().is_local()
-                || backend.context_phase(state, id.context())? == Phase::Open;
-            let mapping = state.view(id)?;
-            if !context_open
-                || !grant_open
-                || !nest_open
-                || !placement_open
-                || !mapping
-                    .projection
-                    .access
-                    .admission_open(&cell)
-                    .map_err(Error::Cell)?
-            {
-                mapping.projection.phase = ProjectionPhase::Removing;
-            }
-            operation(mapping, &mut cell)
-        })?
+        }
+        let (state, mut cell) = slot.together(held, binding.state());
+        let parent = state.record(binding.id())?.phase;
+        let nest_open =
+            parent == Phase::Open || (id.context().is_local() && parent == Phase::Shutting);
+        let mapping = state.mappings.original(id.mapping())?;
+        let (placement, range) = (mapping.placement, mapping.range);
+        let placement_open = match placement.check(state, binding.id(), range) {
+            Ok(()) => true,
+            Err(Error::Shut) => false,
+            Err(error) => return Err(error),
+        };
+        let context_open =
+            id.context().is_local() || backend.context_phase(state, id.context())? == Phase::Open;
+        let mapping = state.view(id)?;
+        if !context_open
+            || !grant_open
+            || !nest_open
+            || !placement_open
+            || !mapping
+                .projection
+                .access
+                .admission_open(&cell)
+                .map_err(Error::Cell)?
+        {
+            mapping.projection.phase = ProjectionPhase::Removing;
+        }
+        operation(mapping, &mut cell)
     }
 }
 

@@ -75,7 +75,9 @@ const BASE: u64 = 0x8460_0000;
 const PEND_BASE: u64 = 0x8430_0000;
 const PAGES: usize = 128;
 const BACKING: usize = 16;
-const CAPACITY: usize = 21;
+// Two more primary path slots keep the independently retained PCI BAR
+// separate from the four dynamic leaves and reserved retirement positions.
+const CAPACITY: usize = 23;
 // Each independently constructed root has its own stable receiving slots.
 const TABLE_SLOTS: usize = 3 * CAPACITY;
 const FORMAT: Format = Format::Sv39;
@@ -355,6 +357,7 @@ fn prepare_working_tree(
     if let Some(control) = control {
         device::map_registers(tree, control.controller);
         device::map_registers(tree, control.config);
+        device::map_registers(tree, control.bar);
     }
     tree.link();
     tree.find(2, text).unwrap()

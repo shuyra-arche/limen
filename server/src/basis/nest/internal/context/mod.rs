@@ -6,7 +6,8 @@ mod requester;
 use processor::ProcessorState;
 pub use processor::{CpuContextSlot, CpuProgress, CpuUse};
 pub use requester::{
-    RequesterAssociation, RequesterControl, RequesterProgress, RequesterSlot, RequesterSlotId,
+    DmaDirection, RequesterAssociation, RequesterControl, RequesterDma, RequesterProgress,
+    RequesterSlot, RequesterSlotId,
 };
 pub(super) mod members;
 pub use authority::{ContextPermit, ContextRights};
@@ -87,7 +88,10 @@ pub(super) enum Material {
     Retiring(RootRetirement<CellPage>),
     Device(FrozenTree<CellPage>, Option<super::mapping::DeviceWork>),
     DeviceRetiring(TreeRetirement<CellPage>),
-    DeviceBound(crate::metal::memory::mmu::external::iommu::table::TreeUse<CellPage>),
+    DeviceBound(
+        crate::metal::memory::mmu::external::iommu::table::TreeUse<CellPage>,
+        Option<super::mapping::DeviceWork>,
+    ),
 }
 
 type Materials = &'static mut [Option<Material>];
@@ -567,7 +571,7 @@ impl LocalNest<'_, '_> {
                 }
                 return Ok(Progress::Pending);
             }
-            Material::DeviceBound(_) => return Ok(Progress::Pending),
+            Material::DeviceBound(..) => return Ok(Progress::Pending),
             Material::Device(_, Some(work)) => {
                 let projection = work.id;
                 self.advance_device_projection(projection, mode)?;

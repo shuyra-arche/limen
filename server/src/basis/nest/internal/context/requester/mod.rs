@@ -1,4 +1,6 @@
-//! Exclusive admission of a stopped PCI function into an empty device Context.
+//! Exclusive admission, bounded DMA and original withdrawal of a PCI source.
+mod dma;
+use super::super::ProjectionId;
 use super::{
     ContextId, ContextPermit, ContextRights, Error, Identity, LocalNest, Material, Nest, NestId,
     Phase, TurnMode,
@@ -16,6 +18,7 @@ use crate::{
     },
 };
 use core::{cell::RefCell, num::NonZeroUsize, ptr};
+pub use dma::{DmaDirection, RequesterDma};
 
 /// The source owner retains both independent controls. The first supported
 /// profile dedicates this controller to the slot until it is reclaimed.
@@ -44,7 +47,9 @@ pub struct RequesterSlotId(NonZeroUsize);
 #[derive(Clone, Copy)]
 struct Association {
     original: RequesterAssociation,
+    projection: Option<ProjectionId>,
     withdrawing: bool,
+    dma_pending: bool,
 }
 
 /// The Nest side of the exact stopped association. At most one source
@@ -79,6 +84,7 @@ impl super::super::State {
 
 struct Resident {
     control: RequesterControl,
+    dma: Option<&'static mut dyn RequesterDma>,
     input: u32,
     current: Option<Association>,
 }
@@ -92,7 +98,7 @@ impl RequesterSlot {
     /// Own this complete physical isolation group. Exclude hotplug, reset,
     /// alternate routing, source spoofing, peer paths, ATS and passthrough.
     /// Settle all earlier requests, caches and fabric transactions. Preserve
-    /// these guarantees until reclaim. The slot keeps the source stopped.
+    /// these guarantees until reclaim. Only an admitted, retained DMA worker may reopen the source.
     pub unsafe fn admit(
         tree: &DeviceTree<'_>,
         host: NodeId<'_>,
@@ -124,6 +130,7 @@ impl RequesterSlot {
         match validate() {
             Ok(input) => Ok(Self(RefCell::new(Some(Resident {
                 control,
+                dma: None,
                 input,
                 current: None,
             })))),
@@ -163,7 +170,8 @@ impl RequesterSlot {
     /// has returned its exact tree. Reclamation permanently closes this slot.
     pub fn reclaim(&self) -> Result<RequesterControl, Error> {
         let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
-        if local.as_ref().ok_or(Error::Gone)?.current.is_some() {
+        let resident = local.as_ref().ok_or(Error::Gone)?;
+        if resident.current.is_some() || resident.dma.is_some() {
             return Err(Error::Busy);
         }
         Ok(local.take().expect("checked controls").control)
@@ -193,7 +201,7 @@ impl LocalNest<'_, '_> {
         pscid: u32,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
-        self.bind_stopped(context, permit, source, pscid, false, mode)
+        self.bind_stopped(context, permit, source, pscid, false, None, mode)
     }
 
     /// Keep the original BindRequester grant registered through native
@@ -206,7 +214,23 @@ impl LocalNest<'_, '_> {
         pscid: u32,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
-        self.bind_stopped(context, permit, source, pscid, true, mode)
+        self.bind_stopped(context, permit, source, pscid, true, None, mode)
+    }
+
+    /// Bind the exact projected view to its closed source. Physical and
+    /// logical gates remain continuous through withdrawal.
+    pub fn bind_projected_requester(
+        &mut self,
+        id: ProjectionId,
+        permit: HoldingAccess<ContextPermit>,
+        source: &'static RequesterSlot,
+        pscid: u32,
+        mode: TurnMode,
+    ) -> Result<RequesterAssociation, Error> {
+        if self.device_projection_requester(id)? != source.id() {
+            return Err(Error::Scope);
+        }
+        self.bind_stopped(id.context(), permit, source, pscid, true, Some(id), mode)
     }
 
     fn bind_stopped(
@@ -216,6 +240,7 @@ impl LocalNest<'_, '_> {
         source: &'static RequesterSlot,
         pscid: u32,
         continuous: bool,
+        projection: Option<ProjectionId>,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
         if context.nest() != self.id() {
@@ -230,15 +255,22 @@ impl LocalNest<'_, '_> {
             return Err(Error::Busy);
         }
         let nesting = self.binding;
-        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
+        let admission = projection
+            .map(|id| nesting.projection_admission(id))
+            .transpose()?;
+        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 2 + 2 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(nesting.state()).expect("original Nest");
         permit.plan(&mut plan).map_err(Error::Pend)?;
+        if let Some(original) = &admission {
+            original.plan(&mut plan)?;
+        }
         plan.acquire(mode, |held| {
             let grant = permit.resolve(held).map_err(Error::Pend)?;
             if grant.id != context || !grant.rights.covers(ContextRights::BindRequester) {
                 return Err(Error::Scope);
             }
+            if let Some(original) = &admission && !original.device_active(nesting, held)? { return Err(Error::Shut); }
             let state = held.access(nesting.state()).expect("original Nest");
             if state.record(context.nest())?.phase != Phase::Open {
                 return Err(Error::Shut);
@@ -260,13 +292,13 @@ impl LocalNest<'_, '_> {
             };
             let slot = &mut self.context_material.as_mut().expect("published Contexts")
                 [key.slot().index()];
-            if !matches!(slot, Some(Material::Device(_, None))) {
+            if !matches!(slot, Some(Material::Device(_, work)) if work.as_ref().map(|w| w.id) == projection) {
                 return Err(Error::State);
             }
-            let Some(Material::Device(tree, None)) = slot.take() else {
+            let Some(Material::Device(tree, work)) = slot.take() else {
                 unreachable!()
             };
-            // Every tree in this state is empty and idle. The native owner
+            // The exact idle tree and its paid data view remain retained. The native owner
             // reserves its exact command and directory position before writing.
             match unsafe { tree.begin_binding(&mut local.control.controller, local.input, pscid) } {
                 Ok(usage) => {
@@ -274,7 +306,7 @@ impl LocalNest<'_, '_> {
                         context,
                         binding: usage.binding(),
                     };
-                    *slot = Some(Material::DeviceBound(usage));
+                    *slot = Some(Material::DeviceBound(usage, work));
                     let grant = edge.map(|prepared| prepared.publish(held));
                     let state = held.access(nesting.state()).expect("original Nest");
                     state
@@ -287,12 +319,14 @@ impl LocalNest<'_, '_> {
                     });
                     local.current = Some(Association {
                         original,
+                        projection,
                         withdrawing: false,
+                        dma_pending: false,
                     });
                     Ok(original)
                 }
                 Err((tree, e)) => {
-                    *slot = Some(Material::Device(tree, None));
+                    *slot = Some(Material::Device(tree, work));
                     Err(Error::Iommu(e))
                 }
             }
@@ -317,7 +351,30 @@ impl LocalNest<'_, '_> {
         }
         let context = original.context;
         let nesting = self.binding;
-        if local.control.function.enabled().map_err(|_| Error::State)? {
+        // An accepted aperture belongs to exactly one preclaimed device
+        // request. Keep its driver, tree and data exposure until all effects
+        // settle, including an uncertain enable or a partial submission.
+        if local
+            .current
+            .as_ref()
+            .expect("checked association")
+            .dma_pending
+        {
+            if !local
+                .dma
+                .as_mut()
+                .expect("retained device worker")
+                .drained()
+            {
+                return Ok(RequesterProgress::Pending);
+            }
+            local.control.function.stop().map_err(|_| Error::State)?;
+            local
+                .current
+                .as_mut()
+                .expect("original DMA use")
+                .dma_pending = false;
+        } else if local.control.function.enabled().map_err(|_| Error::State)? {
             return Err(Error::Busy);
         }
         let grant = nesting.state().acquire(|state| {
@@ -327,13 +384,25 @@ impl LocalNest<'_, '_> {
             }
             Ok(member.grant)
         })??;
-        let mut space = TurnWorkspace::<{ 1 + pend::MAX_DEPTH }>::new();
+        let projection = local.current.expect("checked association").projection;
+        let admission = projection
+            .map(|id| nesting.projection_admission(id))
+            .transpose()?;
+        let mut space = TurnWorkspace::<{ 2 + 3 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(nesting.state()).expect("original Nest");
         if let Some(grant) = grant {
             grant.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
+        if let Some(original) = &admission {
+            original.plan(&mut plan)?;
+        }
         plan.acquire(mode, |held| {
+            let projected = admission
+                .as_ref()
+                .map(|original| original.device_active(nesting, held))
+                .transpose()?
+                .unwrap_or(true);
             let open = match grant
                 .map(|original| original.check_admission(held))
                 .transpose()
@@ -352,12 +421,16 @@ impl LocalNest<'_, '_> {
             let key = context.directory_position().ok_or(Error::Scope)?;
             let slot = &mut self.context_material.as_mut().expect("published Contexts")
                 [key.slot().index()];
-            let Some(Material::DeviceBound(usage)) = slot.as_mut() else {
+            let Some(Material::DeviceBound(usage, work)) = slot.as_mut() else {
                 return Err(Error::State);
             };
+            if work.as_ref().map(|w| w.id) != projection {
+                return Err(Error::Scope);
+            }
             assert_eq!(usage.binding(), original.binding);
             let association = local.current.as_mut().expect("checked source association");
-            association.withdrawing |= !open
+            association.withdrawing |= !projected
+                || !open
                 || member.revoking
                 || parent != Phase::Open
                 || record.view.phase != Phase::Open;
@@ -369,14 +442,14 @@ impl LocalNest<'_, '_> {
             };
             match phase {
                 TreeUsePhase::Active if association.withdrawing => {
-                    // Since admission nobody could enable this function. The
-                    // original source owner had already settled its prior work.
+                    // The original source is stopped. Any accepted request
+                    // has passed its independent retained drain above.
                     unsafe { usage.begin_withdrawal(controller) }.map_err(Error::Iommu)?;
                     Ok(RequesterProgress::Pending)
                 }
                 TreeUsePhase::Active => Ok(RequesterProgress::Installed),
                 TreeUsePhase::Withdrawn => {
-                    let Some(Material::DeviceBound(usage)) = slot.take() else {
+                    let Some(Material::DeviceBound(usage, work)) = slot.take() else {
                         unreachable!()
                     };
                     *slot = Some(Material::Device(
@@ -384,7 +457,7 @@ impl LocalNest<'_, '_> {
                             .into_withdrawn_tree()
                             .ok()
                             .expect("confirmed withdrawal"),
-                        None,
+                        work,
                     ));
                     record.requester = None;
                     if let Some(grant) = grant {

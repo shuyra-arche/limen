@@ -47,7 +47,7 @@ impl MappingId {
 #[derive(Clone, Copy)]
 enum Backend {
     InstalledCpu,
-    IdleDevice,
+    Device,
 }
 
 impl Backend {
@@ -58,7 +58,7 @@ impl Backend {
     ) -> Result<Phase, Error> {
         match self {
             Self::InstalledCpu => state.active_context(context).map(|(phase, _)| phase),
-            Self::IdleDevice => state.additional_phase(context),
+            Self::Device => state.additional_phase(context),
         }
     }
 }

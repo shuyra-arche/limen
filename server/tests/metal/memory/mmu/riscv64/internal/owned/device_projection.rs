@@ -1,4 +1,4 @@
-//! An ordinary Mapping with one CPU view and one offline device descriptor.
+//! A shared ordinary Mapping with independently authorized CPU and PCI EDU accesses.
 use super::*;
 use limen_server::{
     basis::{
@@ -131,13 +131,16 @@ pub(super) fn check(
         DEVICE.cancel(access, Fast).unwrap();
         assert_eq!(unsafe { pte.read_volatile() }, 0);
     }
-    let project = |owner: &mut LocalNest<'_, '_>, permit| {
-        let access = prepare(bytes, device_access(source.id()));
+    let project = |owner: &mut LocalNest<'_, '_>, permit, rights| {
+        let access = prepare(
+            bytes,
+            AccessRequest::for_requester(context, source.id(), rights),
+        );
         owner
             .project_device(mapping, context, permit, source.id(), &DEVICE, access, Fast)
             .unwrap()
     };
-    let first = project(owner, grant);
+    let first = project(owner, grant, Rights::READ);
     assert_eq!(owner.device_projection_requester(first), Ok(source.id()));
     assert_eq!(
         owner.advance_device_projection(first, Fast),
@@ -156,8 +159,35 @@ pub(super) fn check(
         owner.bind_requester(context, admin, source, 3, Fast),
         Err(nest::Error::State)
     );
+    const TAG: u32 = 0x1cfe_a941;
+    let word = ADDRESS as *mut u32;
+    unsafe { word.write_volatile(TAG) };
+    let read = arm(owner, first, admin, source);
+    let size = ByteLength::new(4);
+    use nest::DmaDirection::{ReadMemory, WriteMemory};
+    assert_eq!(
+        unsafe { owner.submit_requester_dma(read, source, size, WriteMemory, Fast) },
+        Err(nest::Error::Scope)
+    );
+    assert_eq!(
+        unsafe {
+            owner.submit_requester_dma(read, source, ByteLength::new(PAGE + 1), ReadMemory, Fast)
+        },
+        Err(nest::Error::Scope)
+    );
+    unsafe { owner.submit_requester_dma(read, source, size, ReadMemory, Fast) }.unwrap();
+    assert_eq!(
+        unsafe { owner.submit_requester_dma(read, source, size, ReadMemory, Fast) },
+        Err(nest::Error::Shut)
+    );
     let _sweep = revoke.revoke().unwrap();
     grant.release().unwrap();
+    assert_eq!(
+        owner.advance_device_projection(first, Fast),
+        Ok(ProjectionProgress::Pending)
+    );
+    assert_eq!(unsafe { pte.read_volatile() }, entry);
+    returned(owner, read, source);
     assert_eq!(
         owner.advance_device_projection(first, Fast),
         Ok(ProjectionProgress::Removed)
@@ -170,7 +200,7 @@ pub(super) fn check(
         unsafe { ((start + PAGE) as *const u64).read_volatile() },
         0xfedc
     );
-    let second = project(owner, admin);
+    let second = project(owner, admin, Rights::READ_WRITE);
     assert_ne!(first, second);
     assert_eq!(
         owner.advance_device_projection(first, Fast),
@@ -179,6 +209,24 @@ pub(super) fn check(
     owner
         .observe_retirement(mapping, 1, &RECEIPT, Fast)
         .unwrap();
+    unsafe { word.write_volatile(0) };
+    let write = arm(owner, second, admin, source);
+    assert_eq!(
+        unsafe { owner.submit_requester_dma(read, source, size, WriteMemory, Fast) },
+        Err(nest::Error::Gone)
+    );
+    use core::sync::atomic::Ordering;
+    device::LOSE_SUBMIT_ACK.store(true, Ordering::Release);
+    device::HOLD_DRAIN.store(true, Ordering::Release);
+    assert_eq!(
+        unsafe { owner.submit_requester_dma(write, source, size, WriteMemory, Fast) },
+        Err(nest::Error::State)
+    );
+    assert_eq!(source.association(), Ok(Some(write)));
+    assert_eq!(
+        unsafe { owner.submit_requester_dma(write, source, size, WriteMemory, Fast) },
+        Err(nest::Error::Shut)
+    );
     owner.unproject(inline, 1).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(inline, Fast) },
@@ -188,6 +236,30 @@ pub(super) fn check(
     assert_ne!(unsafe { pte.read_volatile() }, 0);
     nest.shut_context_authorized(admin, Fast).unwrap();
     admin.release().unwrap();
+    assert_eq!(
+        owner.advance_context_retirement(context, Fast),
+        Ok(Progress::Pending)
+    );
+    assert_eq!(RECEIPT.observe(mapping), Ok(None));
+    for _ in 0..3 {
+        assert_eq!(
+            owner.advance_requester(write, source, Fast),
+            Ok(nest::RequesterProgress::Pending)
+        );
+        assert_eq!(
+            owner.advance_device_projection(second, Fast),
+            Ok(ProjectionProgress::Pending)
+        );
+        assert_eq!(RECEIPT.observe(mapping), Ok(None));
+        assert_ne!(unsafe { pte.read_volatile() }, 0);
+    }
+    device::HOLD_DRAIN.store(false, Ordering::Release);
+    returned(owner, write, source);
+    assert_eq!(
+        unsafe { ((start + PAGE) as *const u32).read_volatile() },
+        TAG
+    );
+
     for _ in 0..32 {
         if owner.advance_context_retirement(context, Fast).unwrap() == Progress::Retired {
             break;
@@ -211,6 +283,47 @@ pub(super) fn check(
     receipt.acknowledge().unwrap();
     assert_eq!(tree.allowance.balance(), Ok(before));
     limen_server::metal::platform::boot::treaty::write(
-        "PASS nest-device-projection same-mapping=1 closed-source=1 distinct-rights=1 retained-address=1 revoked=1 last-refund=1 offline=1\n",
+        "PASS nest-device-projection same-mapping=1 closed-source=1 distinct-rights=1 retained-address=1 revoked=1 last-refund=1\n",
     );
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS nest-projected-dma cpu-va-equals-iova=1 edu-read=1 read-only-denied=1 edu-write=1 revoke-before-observe=1 drain-held=1 partial-submit=1 original-refund=1\n",
+    );
+}
+
+fn arm(
+    owner: &mut LocalNest<'_, '_>,
+    projection: nest::ProjectionId,
+    grant: pend::HoldingAccess<nest::ContextPermit>,
+    source: &'static nest::RequesterSlot,
+) -> nest::RequesterAssociation {
+    let binding = owner
+        .bind_projected_requester(projection, grant, source, 3, Fast)
+        .unwrap();
+    for _ in 0..100_000 {
+        if owner.advance_requester(binding, source, Fast).unwrap()
+            == nest::RequesterProgress::Installed
+        {
+            return binding;
+        }
+    }
+    panic!("projected binding did not install")
+}
+
+fn returned(
+    owner: &mut LocalNest<'_, '_>,
+    binding: nest::RequesterAssociation,
+    source: &'static nest::RequesterSlot,
+) {
+    assert!(matches!(source.detach_dma(), Err(nest::Error::Busy)));
+    for _ in 0..100_000 {
+        match owner.advance_requester(binding, source, Fast).unwrap() {
+            nest::RequesterProgress::Pending => core::hint::spin_loop(),
+            nest::RequesterProgress::Installed => panic!("accepted request reopened"),
+            nest::RequesterProgress::Returned => {
+                assert_eq!(source.association(), Ok(None));
+                return;
+            }
+        }
+    }
+    panic!("original job did not drain");
 }
