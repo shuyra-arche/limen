@@ -187,7 +187,10 @@ impl RequesterSlot {
         if !local.qualified {
             return Err(Error::Shut);
         }
-        let peer = local.peer.as_ref().ok_or(Error::Scope)?;
+        let Some(peer) = local.peer.as_ref() else {
+            local.withdraw_qualification();
+            return Err(Error::Scope);
+        };
         if local.control.singleton_input(tree, host, requesters[0]) == Ok(local.input)
             && local
                 .control

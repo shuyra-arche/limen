@@ -266,6 +266,14 @@ pub(super) fn with_controller(
                 .unwrap(),
         )
     };
+    assert_eq!(
+        prior.recheck_pair(tree, controls.host, [RID, PEER_RID]),
+        Err(nest::Error::Scope)
+    );
+    assert_eq!(
+        prior.recheck_topology(tree, controls.host, RID),
+        Err(nest::Error::Shut)
+    );
     let original = prior.reclaim().unwrap();
     let primary = unsafe { nest::RequesterSlot::admit(tree, controls.host, RID, original) }
         .ok()
