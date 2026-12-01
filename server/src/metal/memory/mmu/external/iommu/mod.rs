@@ -201,8 +201,8 @@ impl<'a> Controller<'a> {
     /// resources remain pinned through settlement. Stop every requester
     /// affected by this edit, including aliases of a shared second-stage
     /// root. Cover separate endpoint caches and transaction obligations.
-    /// When editing first-stage table backing, synchronize the second-stage
-    /// change and invalidate any affected first-stage translations.
+    /// For a change to first-stage table backing, FirstStageBacking retains
+    /// both dependent invalidations under one recoverable command.
     pub unsafe fn begin_refresh(
         &mut self,
         binding: Binding,
@@ -211,7 +211,9 @@ impl<'a> Controller<'a> {
         if self.directory.binding(binding.context.device) != Some(binding) {
             return Err(Error::Stale);
         }
-        if refresh == Refresh::SecondStage && binding.context.root.guest().is_none() {
+        if matches!(refresh, Refresh::SecondStage | Refresh::FirstStageBacking)
+            && binding.context.root.guest().is_none()
+        {
             return Err(Error::Mode);
         }
         self.installed()?;
