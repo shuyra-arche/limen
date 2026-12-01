@@ -1,7 +1,5 @@
 //! Bounded decision storage and history under the original Flat Turn.
 
-use core::num::NonZeroUsize;
-
 use crate::{
     basis::{cell::MaintenancePhase, pend::first_issue::IssueId},
     metal::identity::treaty::{Entry, GenerationTable, ReserveError},
@@ -13,22 +11,9 @@ use super::{
     ContentSpec, ContentState, FlatId, Phase, ResolvedContentEvidence, admit_action,
 };
 
-/// A bounded scan position in one exact Recoverable Flat generation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContentHistoryCursor {
-    flat: FlatId,
-    next: usize,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ContentHistoryDiscovery {
-    Found {
-        decision: ContentDecision,
-        next: ContentHistoryCursor,
-    },
-    Continue(ContentHistoryCursor),
-    Complete,
-}
+#[path = "history.rs"]
+mod history;
+pub use history::{ContentHistoryCursor, ContentHistoryDiscovery};
 
 struct Record {
     decision: ContentDecision,
@@ -328,106 +313,15 @@ impl ContentIndex {
         holding.prepared = None;
     }
 
-    /// Observe the original history with the caller's independently
-    /// validated same-source authority. Current Holding lookup is unnecessary.
-    pub(super) fn inspect(
-        &self,
-        id: ContentDecisionId,
-        phase: Phase,
-    ) -> Result<ContentDecision, ContentError> {
-        Ok(self.original(id)?.observed(phase))
-    }
-
-    pub(super) fn discover(
-        &self,
-        cursor: Option<ContentHistoryCursor>,
-        budget: NonZeroUsize,
-        phase: Phase,
-    ) -> Result<ContentHistoryDiscovery, ContentError> {
-        const MAX_SLOTS: usize = 16;
-        let capacity = self.records.capacity();
-        let cursor = cursor.unwrap_or(ContentHistoryCursor {
-            flat: self.flat,
-            next: 0,
-        });
-        if cursor.flat != self.flat || cursor.next > capacity {
-            return Err(ContentError::Scope);
-        }
-        let end = cursor
-            .next
-            .saturating_add(budget.get().min(MAX_SLOTS))
-            .min(capacity);
-        for index in cursor.next..end {
-            if let Some((_, record)) = self.records.published_at(index) {
-                return Ok(ContentHistoryDiscovery::Found {
-                    decision: record.observed(phase),
-                    next: ContentHistoryCursor {
-                        next: index + 1,
-                        ..cursor
-                    },
-                });
-            }
-        }
-        Ok(if end == capacity {
-            ContentHistoryDiscovery::Complete
-        } else {
-            ContentHistoryDiscovery::Continue(ContentHistoryCursor {
-                next: end,
-                ..cursor
-            })
-        })
-    }
-
     pub(super) fn evidence(
         &self,
         id: ContentDecisionId,
+        phase: Phase,
     ) -> Result<ContentEvidenceBinding, ContentError> {
         let record = self.original(id)?;
-        if record.decision.state != ContentState::Prepared {
+        if record.observed(phase).state != ContentState::Prepared {
             return Err(ContentError::Action);
         }
         Ok(record.evidence())
-    }
-
-    /// Read the result of the exact request whose retained outcome supplied
-    /// this id. Replaying the result does not reissue evidence or act again.
-    #[cfg(test)]
-    pub(super) fn replay(
-        &self,
-        id: ContentDecisionId,
-        spec: ContentSpec,
-        phase: Phase,
-    ) -> Result<ContentDecision, ContentError> {
-        let decision = self.inspect(id, phase)?;
-        if decision.spec != spec {
-            return Err(ContentError::Scope);
-        }
-        Ok(decision)
-    }
-
-    pub(super) fn acknowledge(
-        &mut self,
-        expected: ContentDecision,
-        phase: Phase,
-    ) -> Result<(), ContentError> {
-        let original = self.inspect(expected.id, phase)?;
-        if original.state == ContentState::Prepared {
-            return Err(ContentError::Busy);
-        }
-        if original != expected {
-            return Err(ContentError::Scope);
-        }
-        self.records
-            .detach(expected.id.0)
-            .expect("validated content history");
-        let (reclamation, _) = self
-            .records
-            .reclaim(expected.id.0)
-            .expect("detached content history");
-        self.records
-            .release(reclamation)
-            .expect("settled content history");
-        self.retained -= 1;
-        Ok(())
     }
 }

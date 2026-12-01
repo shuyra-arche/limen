@@ -1,7 +1,7 @@
 //! An additional Context's exclusive use on one original processor.
 use core::cell::RefCell;
 
-use super::{CellPage, ContextId, Error, LocalNest, Material, Nest, Phase, TurnMode};
+use super::{CellPage, ContextId, Error, Material, Nest, NestWorker, Phase, TurnMode};
 use crate::metal::memory::mmu::{
     internal::{RetainedRoot, Usage},
     treaty::{Context, LocalContext},
@@ -49,7 +49,7 @@ pub enum CpuProgress {
     Returned,
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Offer the exact frozen tree to a single processor under the trusted
     /// Nest owner. An unclaimed offer is recoverable directly by parent close.
     pub fn offer_cpu_context(&mut self, id: ContextId, processor: usize) -> Result<(), Error> {

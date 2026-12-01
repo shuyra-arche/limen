@@ -8,7 +8,9 @@ use crate::metal::{
     index::{Insertion, Link, Tree},
 };
 
-use super::super::{Error, FlatId};
+use super::super::{
+    Error, FlatId, MaintenanceRequestId, content::ContentHolding, maintenance::MaintenanceBinding,
+};
 use super::{Cell, HeldAt, Holding, HoldingId, HoldingObservation};
 
 pub struct HoldingStorage<const CAPACITY: usize> {
@@ -195,6 +197,7 @@ impl HoldingIndex {
         &mut self,
         insertion: HoldingInsertion,
         cell: Cell,
+        candidate: Option<MaintenanceRequestId>,
     ) -> HeldAt {
         let HoldingInsertion {
             at,
@@ -209,8 +212,11 @@ impl HoldingIndex {
             serial,
             range,
             cell,
-            maintenance: None,
-            content: None,
+            maintenance: candidate.map(|request| MaintenanceBinding {
+                request,
+                receiver: None,
+            }),
+            content: candidate.map(|_| ContentHolding::candidate(at)),
         };
         assert!(self.entries.publish(reservation, holding).is_ok());
         self.tree.insert(key.slot(), position);
@@ -266,7 +272,7 @@ impl HoldingIndex {
             .expect("preflighted replacement coverage");
         let (id, physical) = (cell.id(), cell.physical());
         HoldingObservation {
-            held: self.publish(insertion, cell),
+            held: self.publish(insertion, cell, None),
             range,
             cell: id,
             physical,

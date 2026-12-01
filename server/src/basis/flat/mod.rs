@@ -116,6 +116,8 @@ impl From<crate::metal::memory::allocator::treaty::Error> for Error {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
+    /// The slot has never issued a Flat identity.
+    Vacant,
     Open,
     Shutting,
     Retired,
@@ -123,7 +125,6 @@ pub enum Phase {
 
 struct State {
     id: FlatId,
-    published: bool,
     phase: Phase,
     next_retirement: PageOffset,
     disposition: Disposition,
@@ -155,7 +156,7 @@ impl State {
     }
 
     fn check_instance(&self, id: FlatId) -> Result<(), Error> {
-        if !self.published || self.id != id {
+        if self.phase == Phase::Vacant || self.id != id {
             return Err(Error::Gone);
         }
         Ok(())
@@ -196,7 +197,7 @@ impl State {
     }
 
     fn publish(&mut self, insertion: HoldingInsertion, cell: Cell) -> HeldAt {
-        self.holdings.publish(insertion, cell)
+        self.holdings.publish(insertion, cell, None)
     }
 
     fn remove(&mut self, expected: HeldAt) -> Cell {
@@ -221,8 +222,7 @@ impl FlatSlot {
             identity,
             state: TurnLock::new(State {
                 id,
-                published: false,
-                phase: Phase::Retired,
+                phase: Phase::Vacant,
                 next_retirement: PageOffset::new(0),
                 disposition: Disposition::Ordinary,
                 holdings,
@@ -262,11 +262,11 @@ impl FlatSlot {
     }
 
     fn next_identity(&self, state: &State) -> Result<FlatId, Error> {
+        if state.phase == Phase::Vacant {
+            return Ok(state.id);
+        }
         if state.phase != Phase::Retired {
             return Err(Error::Conflict);
-        }
-        if !state.published {
-            return Ok(state.id);
         }
         let generation = Generation::next(Some(state.id.generation)).ok_or(Error::Exhausted)?;
         Ok(FlatId {
@@ -277,11 +277,10 @@ impl FlatSlot {
 
     fn install(&self, state: &mut State, id: FlatId, disposition: Disposition) {
         assert!(state.holdings.is_empty());
-        if state.published {
+        if state.phase == Phase::Retired {
             state.holdings.recycle(id);
         }
         state.id = id;
-        state.published = true;
         state.phase = Phase::Open;
         state.next_retirement = PageOffset::new(0);
         state.disposition = disposition;

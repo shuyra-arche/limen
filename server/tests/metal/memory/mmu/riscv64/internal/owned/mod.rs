@@ -17,7 +17,7 @@ use limen_server::{
         cell::CellSlot,
         cell::table::{CellPage, TableError, publish as publish_table_cell},
         nest::{
-            self, ContextStorage, LocalNest, MappingStorage, Nest, NestIssuer, NestReserve,
+            self, ContextStorage, NestWorker, MappingStorage, Nest, NestIssuer, NestReserve,
             Progress, SpanStorage,
         },
         pend::{
@@ -510,7 +510,7 @@ fn retained_node(tree: &Tree<'_>, slot: usize) -> (Node, RetainedRoot<CellPage>)
 #[inline(never)]
 fn check_contexts(
     nest: &Nest,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     tree: &Tree<'_>,
     format: device::Sv39,
 ) {
@@ -631,7 +631,7 @@ fn check_contexts(
 
 #[inline(never)]
 fn check_private_image(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     tree: &Tree<'_>,
     other: &Tree<'_>,
     peer: nest::ContextId,
@@ -676,7 +676,7 @@ fn check_private_image(
 
 fn check_processor_context(
     nest: &'static Nest,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     primary: &Tree<'_>,
     boot: &Boot<'_>,
     range: PhysicalRange,
@@ -874,7 +874,7 @@ fn check_processor_context(
 
 #[inline(never)]
 fn retain_other_context(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     tree: &Tree<'_>,
 ) -> (
     Node,
@@ -889,7 +889,7 @@ fn retain_other_context(
 #[inline(never)]
 fn drain_last_context(
     nest: &'static Nest,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     other: (
         Node,
         nest::ContextId,
@@ -1219,7 +1219,7 @@ pub fn check(boot: &mut Boot<'_>) {
 }
 
 #[inline(never)]
-fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, start: u64) {
+fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, start: u64) {
     let page = |start| {
         InternalRange::new(
             InternalAddress::new(start),
@@ -1358,7 +1358,7 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
 
 #[inline(never)]
 fn check_pooled_pend(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     issuer: &NestIssuer,
     pooled: &'static DirectSlot<NestReserve>,
     start: u64,
@@ -1402,7 +1402,7 @@ fn check_pooled_pend(
 
 #[inline(never)]
 fn check_cage_pooled_record(
-    owner: &LocalNest<'_, '_>,
+    owner: &NestWorker<'_, '_>,
     issuer: &NestIssuer,
     pool: &'static PendPool,
     group: GroupId,

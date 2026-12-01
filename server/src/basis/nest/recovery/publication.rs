@@ -67,11 +67,13 @@ impl MappingSource for Publish {
         {
             return Err(Error::Scope);
         }
+        let selected =
+            crate::basis::nest::relative_source_range(span, target, self.source.granule())?;
         self.source
             .check_resident(
                 held,
-                span,
-                target,
+                span.length(),
+                selected,
                 region,
                 self.input.held,
                 self.input.publication,
@@ -113,7 +115,7 @@ impl Publish {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Commit a current Resident page under its original request. An exact
     /// replay reads the retained result even after the native mapping retires.
     ///
@@ -206,7 +208,7 @@ impl super::super::mapping::Editor<'_, '_, '_> {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     pub fn retract_recovery(
         &mut self,
         attempt: RecoveryAttempt,

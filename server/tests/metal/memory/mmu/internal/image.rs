@@ -75,7 +75,7 @@ impl Image {
 #[inline(never)]
 pub(crate) unsafe fn check(
     fixture: &'static Image,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -122,7 +122,7 @@ pub(crate) unsafe fn check(
         )
     }
     .unwrap();
-    let active = |owner: &mut LocalNest<'_, '_>| {
+    let active = |owner: &mut NestWorker<'_, '_>| {
         for _ in 0..8 {
             if unsafe { owner.advance_projection(id, Fast) }.unwrap() == ProjectionProgress::Active
             {

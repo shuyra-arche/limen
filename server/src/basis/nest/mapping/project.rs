@@ -1,6 +1,6 @@
 //! Joint projection into an existing address relation.
 use super::super::{ContextId, Error, State};
-use super::{Editor, LocalNest, MappingObservation, Phase, Placement, projection_input};
+use super::{Editor, MappingObservation, NestWorker, Phase, Placement, cpu_projection_input};
 use super::{MappingId, Projection, ProjectionId};
 use crate::basis::{
     cell::{AccessId, AccessPreparation},
@@ -25,7 +25,7 @@ impl ProjectRequest {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Apply the same Project registration and native checks on the installed worker.
     ///
     /// # Safety
@@ -159,7 +159,7 @@ impl Editor<'_, '_, '_> {
             return Err(Error::Busy);
         }
         let binding = self.binding;
-        let (input, leaf) = projection_input(receiver, access).map_err(Error::Cell)?;
+        let (input, leaf) = cpu_projection_input(receiver, access).map_err(Error::Cell)?;
         let (relation, _, span) = binding
             .state()
             .acquire(|state| state.project_position(request, super::Backend::InstalledCpu))??;

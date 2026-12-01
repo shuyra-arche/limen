@@ -1,6 +1,6 @@
 //! The one inline Usage projection and its native access lifecycle.
 
-use super::super::{Binding, ContextId, Error, LocalNest, NestId, Phase};
+use super::super::{Binding, ContextId, Error, NestId, NestWorker, Phase};
 use super::super::{ContextPermit, ProtectCompletion, ProtectId, ProtectOutcome, State};
 use super::{ActiveWork, MappingId, Placement};
 use crate::{
@@ -97,7 +97,7 @@ fn rights(access: LeafAccess) -> Rights {
     }
 }
 
-pub(super) fn projection_input(
+pub(super) fn cpu_projection_input(
     receiver: &'static AccessPreparation,
     access: AccessId,
 ) -> Result<(PreparedAccess, LeafAccess), cell::Error> {
@@ -524,7 +524,7 @@ pub(in super::super) struct Editor<'a, 'control, 'scope> {
     pub(in super::super) work: &'a mut super::Work,
 }
 
-impl<'control, 'scope> LocalNest<'control, 'scope> {
+impl<'control, 'scope> NestWorker<'control, 'scope> {
     pub(in crate::basis::nest) fn projection_editor(&mut self) -> Editor<'_, 'control, 'scope> {
         Editor {
             binding: self.binding,
@@ -534,14 +534,14 @@ impl<'control, 'scope> LocalNest<'control, 'scope> {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Settle an unaccepted native preparation. It never wrote a leaf.
     pub fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
         self.projection_editor().cancel_preparation(mode)
     }
 }
 
-impl<W> LocalNest<'_, '_, W> {
+impl<W> NestWorker<'_, '_, W> {
     /// Snapshot of the stored revision, accesses and last recorded phase.
     /// An ancestor can already be closed while discovery is pending. Even
     /// Active is only diagnostic: a native step checks the live gates with
@@ -650,7 +650,7 @@ impl<W> LocalNest<'_, '_, W> {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Select the exact additional projection and current revision to change.
     pub fn prepare_protect(
         &self,
@@ -865,7 +865,7 @@ impl Editor<'_, '_, '_> {
             ))
         })??;
         let input = replacement
-            .map(|(receiver, id)| projection_input(receiver, id).map(|(input, _)| input))
+            .map(|(receiver, id)| cpu_projection_input(receiver, id).map(|(input, _)| input))
             .transpose()
             .map_err(Error::Cell)?;
         if input

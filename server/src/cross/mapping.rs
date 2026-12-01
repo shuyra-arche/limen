@@ -4,7 +4,7 @@ use crate::{
     basis::{
         cell::{AccessId, AccessPreparation, CellRegion},
         flat::ResidentPage,
-        nest::{Error, LocalNest, MappingSource, Placement, ProjectionId, SpanId},
+        nest::{Error, MappingSource, NestWorker, Placement, ProjectionId, SpanId},
         pend::MAX_DEPTH,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
@@ -23,12 +23,13 @@ impl MappingSource for ResidentPage<'_> {
         target: InternalRange,
         region: CellRegion,
     ) -> Result<(), Error> {
-        self.validate(held, span, target, region)
+        let selected = crate::basis::nest::relative_source_range(span, target, self.granule())?;
+        self.validate(held, span.length(), selected, region)
             .map_err(Error::Flat)
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Map one original Resident source page into an ordinary reserved CPU span.
     /// Both original roles, the publication and the Cell are checked in the
     /// same Turn that accepts the access. This is a one-shot source selection.

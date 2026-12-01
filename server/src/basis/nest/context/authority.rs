@@ -1,6 +1,6 @@
 //! The first management holding and its narrower, revocable descendants.
 
-use super::{ContextId, ContextObservation, LocalNest, Nest, Phase, TurnMode};
+use super::{ContextId, ContextObservation, Nest, NestWorker, Phase, TurnMode};
 use crate::basis::nest::Error;
 use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
 use crate::metal::sync::treaty::TurnWorkspace;
@@ -95,7 +95,7 @@ impl ContextPermit {
     }
 }
 
-impl<W> LocalNest<'_, '_, W> {
+impl<W> NestWorker<'_, '_, W> {
     /// Claim the initial holding for an installed Context whose constructor
     /// published it before a grant receiver was attached. This can succeed once.
     pub fn initial_context_grant(
@@ -157,7 +157,7 @@ impl<W> LocalNest<'_, '_, W> {
 
 impl Nest {
     /// Derive a restricted grant for the exact managed Context, including
-    /// a rootless Fixed Context with no LocalNest worker.
+    /// a rootless Fixed Context with no NestWorker worker.
     pub fn derive_context(
         &self,
         nest: super::NestId,

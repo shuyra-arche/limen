@@ -53,7 +53,7 @@ pub(super) fn empty_path(
 
 #[inline(never)]
 fn third_view(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     tree: &Tree<'_>,
     format: Sv39,
     mapping: nest::ProjectionId,
@@ -103,7 +103,7 @@ fn third_view(
 
 pub(super) fn check(
     nest: &Nest,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     tree: &Tree<'_>,
     format: Sv39,
     source: &'static nest::RequesterSlot,
@@ -198,7 +198,7 @@ pub(super) fn check(
         DEVICE.cancel(access, Fast).unwrap();
         assert_eq!(unsafe { pte.read_volatile() }, 0);
     }
-    let project = |owner: &mut LocalNest<'_, '_>, permit, rights| {
+    let project = |owner: &mut NestWorker<'_, '_>, permit, rights| {
         let access = prepare(
             bytes,
             AccessRequest::for_requester(context, source.id(), rights),
@@ -609,7 +609,7 @@ pub(super) fn check(
 }
 
 fn arm(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     projection: nest::ProjectionId,
     grant: pend::HoldingAccess<nest::ContextPermit>,
     source: &'static nest::RequesterSlot,
@@ -621,7 +621,7 @@ fn arm(
 }
 
 fn installed(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     binding: nest::RequesterAssociation,
     source: &'static nest::RequesterSlot,
 ) -> nest::RequesterAssociation {
@@ -636,7 +636,7 @@ fn installed(
 }
 
 fn returned(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     binding: nest::RequesterAssociation,
     source: &'static nest::RequesterSlot,
 ) {

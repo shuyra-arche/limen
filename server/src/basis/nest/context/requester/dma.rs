@@ -1,6 +1,6 @@
 //! One preclaimed, independently recoverable DMA operation per binding.
 use super::{
-    Error, LocalNest, Material, RequesterAssociation, RequesterSlot, TurnMode, TurnWorkspace, pend,
+    Error, Material, NestWorker, RequesterAssociation, RequesterSlot, TurnMode, TurnWorkspace, pend,
 };
 use crate::basis::cell::Rights;
 use limen_treaty::model::{ByteLength, ExternalAddress};
@@ -47,7 +47,7 @@ impl RequesterSlot {
     }
 }
 
-impl<W> LocalNest<'_, '_, W> {
+impl<W> NestWorker<'_, '_, W> {
     /// Claim one transfer starting at the original projected address. The
     /// resident worker drives drain and withdrawal even if the submitter
     /// leaves. A partial hardware submission returns State and remains

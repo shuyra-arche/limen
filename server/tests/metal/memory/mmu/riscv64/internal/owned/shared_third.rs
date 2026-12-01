@@ -23,7 +23,7 @@ struct Input {
 static COMMAND: AtomicUsize = AtomicUsize::new(0);
 static DONE: AtomicUsize = AtomicUsize::new(0);
 
-pub(super) fn start(owner: &mut LocalNest<'_, '_>, boot: &Boot<'_>) -> &'static Peer {
+pub(super) fn start(owner: &mut NestWorker<'_, '_>, boot: &Boot<'_>) -> &'static Peer {
     let hart = (0..3)
         .find(|hart| {
             *hart != boot.processor()

@@ -4,18 +4,15 @@ mod initial;
 
 use super::super::{ContextId, ContextPermit, Error, Material, RequesterSlotId};
 use super::{
-    LocalNest, MappingId, ProjectRequest, Projection, ProjectionId, ProjectionPhase,
-    ProjectionProgress, projection_input,
+    MappingId, NestWorker, ProjectRequest, Projection, ProjectionId, ProjectionPhase,
+    ProjectionProgress,
 };
 use crate::basis::{
     cell::{AccessId, AccessPreparation, Audience, Rights},
     pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
 };
 use crate::metal::{
-    memory::mmu::{
-        external::{table::DeviceAccess, usage::DeviceLeaf},
-        internal::PAGE_BYTES,
-    },
+    memory::mmu::external::{table::DeviceAccess, usage::DeviceLeaf},
     sync::treaty::{TurnMode, TurnWorkspace},
 };
 use limen_treaty::model::{ExternalAddress, InternalRange, PhysicalRange};
@@ -28,7 +25,7 @@ pub(in crate::basis::nest) struct DeviceWork {
     leaf: Option<DeviceLeaf>,
 }
 
-impl<W> LocalNest<'_, '_, W> {
+impl<W> NestWorker<'_, '_, W> {
     /// Project one page of an existing ordinary Mapping. The closed physical
     /// audience and the Context grant join the original Nest, target Cell,
     /// descriptor and any Span branch before publication. A subsequent
@@ -117,7 +114,7 @@ impl<W> LocalNest<'_, '_, W> {
         if mapping.nest() != self.id() || context.nest() != self.id() {
             return Err(Error::Scope);
         }
-        let (input, _) = projection_input(receiver, access).map_err(Error::Cell)?;
+        let input = receiver.discover(access).map_err(Error::Cell)?;
         let native = match input.rights() {
             Rights::READ => DeviceAccess::Read,
             Rights::READ_WRITE => DeviceAccess::ReadWrite,
@@ -134,10 +131,7 @@ impl<W> LocalNest<'_, '_, W> {
             .state()
             .acquire(|state| state.project_position(request, super::Backend::Device))??;
         let physical = input.physical();
-        if input.region() != relation.target
-            || physical.length().get() != PAGE_BYTES
-            || relation.range.length() != physical.length()
-        {
+        if input.region() != relation.target || relation.range.length() != physical.length() {
             return Err(Error::Scope);
         }
         let position = binding.material_position(context)?;
@@ -159,7 +153,7 @@ impl<W> LocalNest<'_, '_, W> {
             let prepared = edit
                 .prepare_page(
                     ExternalAddress::new(relation.range.start().get()),
-                    physical.start(),
+                    physical,
                     native,
                     mode,
                 )

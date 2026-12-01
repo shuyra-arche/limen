@@ -130,9 +130,18 @@ impl Nest {
             }
             let (range, target) = (m.range, m.target);
             let span = state.spans.observe(r.terms.span)?.range;
+            let selected =
+                crate::basis::nest::relative_source_range(span, range, source.source.granule())?;
             source
                 .source
-                .check_resident(held, span, range, target, input.held, input.publication)
+                .check_resident(
+                    held,
+                    span.length(),
+                    selected,
+                    target,
+                    input.held,
+                    input.publication,
+                )
                 .map_err(Error::Flat)?;
             let ready = admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
                 Ok(view.projection.revision == revision
@@ -212,7 +221,9 @@ impl Binding {
         let (range, target) = (map.range, map.target);
         let interval = state.spans.observe(span)?.range;
         use crate::basis::{flat, pend};
-        match source.check_resident(held, interval, range, target, at, publication) {
+        let selected =
+            crate::basis::nest::relative_source_range(interval, range, source.granule())?;
+        match source.check_resident(held, interval.length(), selected, target, at, publication) {
             Ok(()) => Ok(true),
             Err(
                 flat::Error::Scope

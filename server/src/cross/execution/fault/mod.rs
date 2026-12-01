@@ -6,7 +6,9 @@ use super::{Current, Error, UnitPool, check_dispatchers};
 use crate::{
     basis::{
         copy::FaultNotice,
-        nest::{ContextId, ContextPermit, CpuContextSlot, FaultTarget, LocalNest, RecoveryAttempt},
+        nest::{
+            ContextId, ContextPermit, CpuContextSlot, FaultTarget, NestWorker, RecoveryAttempt,
+        },
         pend::{self, HoldingAccess},
         room::{LeaveDestination, Occupancy, Room},
         sign::Sign,
@@ -118,7 +120,7 @@ impl<'a> Stopped<'a> {
     /// Submit using the address owner's own installed CPU tree.
     pub fn deliver_local<const N: usize>(
         &self,
-        owner: &mut LocalNest<'_, '_>,
+        owner: &mut NestWorker<'_, '_>,
         sign: &Sign<'_, N, Occupancy>,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {

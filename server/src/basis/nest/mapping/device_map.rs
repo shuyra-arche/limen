@@ -3,7 +3,7 @@ use super::{DeviceAccess, DeviceWork, Material, Projection, ProjectionPhase};
 use crate::basis::{
     cell::{AccessId, AccessPreparation, Audience, Rights},
     nest::{
-        ContextPermit, DeviceNest, Error, NestManagement, Phase, ProjectionId,
+        ContextPermit, Error, NestManagement, NestWorker, Phase, ProjectionId,
         RequesterReservation, RequesterSlot,
         mapping::{Mapping, Placement},
     },
@@ -12,7 +12,7 @@ use crate::basis::{
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 use limen_treaty::model::{ExternalAddress, InternalAddress};
 
-impl DeviceNest {
+impl NestWorker<'static, 'static, ()> {
     /// Publish an ordinary address relation and its first native device leaf
     /// together. The stopped source retains its original reservation. Binding
     /// that source is a later operation with its own continuous authorization.
@@ -34,9 +34,6 @@ impl DeviceNest {
         }
         let input = receiver.discover(access).map_err(Error::Cell)?;
         let physical = input.physical();
-        if physical.length().get() != 4096 || !physical.start().get().is_multiple_of(4096) {
-            return Err(Error::Scope);
-        }
         let rights = input.rights();
         let native = match rights {
             Rights::READ => DeviceAccess::Read,
@@ -65,7 +62,7 @@ impl DeviceNest {
                 // Source quiescence and the idle original tree exclude any native walker.
                 let mut edit = unsafe { tree.edit_idle() };
                 let prepared = edit
-                    .prepare_page(address, physical.start(), native, mode)
+                    .prepare_page(address, physical, native, mode)
                     .map_err(Error::Table)?;
                 let mut space = TurnWorkspace::<{ 6 + 2 * HOLDING_TURNS }>::new();
                 let mut plan = space.plan();

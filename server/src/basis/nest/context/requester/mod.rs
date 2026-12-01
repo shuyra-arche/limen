@@ -5,7 +5,7 @@ mod native;
 use super::super::{ProjectionId, RequesterReservation};
 use super::device::{Controller as NativeController, RequesterBinding, UsePhase};
 use super::{
-    ContextId, ContextPermit, ContextRights, Error, LocalNest, Material, Nest, NestId, Phase,
+    ContextId, ContextPermit, ContextRights, Error, Material, Nest, NestId, NestWorker, Phase,
     RequesterSlotId, TurnMode,
 };
 use crate::metal::identity::treaty::Generation;
@@ -317,7 +317,7 @@ impl Nest {
     }
 }
 
-impl<W> LocalNest<'_, '_, W> {
+impl<W> NestWorker<'_, '_, W> {
     /// The exclusive, previously qualified source and the complete target
     /// holding chain admit one original binding. The source stays stopped.
     pub fn bind_requester(
@@ -678,7 +678,7 @@ impl<W> LocalNest<'_, '_, W> {
     }
 }
 
-impl<W> LocalNest<'_, '_, W> {
+impl<W> NestWorker<'_, '_, W> {
     /// Fund independent address exclusion before the selected device can
     /// issue a request. This profile conservatively reserves the address
     /// across the whole Nest. The native singleton owner retains both controls.

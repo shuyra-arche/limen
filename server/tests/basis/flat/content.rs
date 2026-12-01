@@ -300,7 +300,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                 .err(),
             Some(ContentError::Busy)
         );
-        let bound = index.evidence(id).unwrap();
+        let bound = index.evidence(id, Phase::Open).unwrap();
         assert_eq!(
             resolve(bound, &first_proof, |verified| index
                 .plan_commit(
@@ -339,7 +339,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             index.replay(restored, first, Phase::Open),
             Err(ContentError::Scope)
         );
-        let bound = index.evidence(restored).unwrap();
+        let bound = index.evidence(restored, Phase::Open).unwrap();
         let (unrelated, revoker) = issue(second, |_, _| {});
         assert_eq!(
             resolve(bound, &unrelated, |_| ()).err(),
@@ -444,7 +444,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             index.inspect(resumed, Phase::Shutting).unwrap().state,
             ContentState::Cancelled
         );
-        let bound = index.evidence(resumed).unwrap();
+        let bound = index.evidence(resumed, Phase::Open).unwrap();
         assert_eq!(
             resolve(bound, &resume_proof, |verified| index
                 .plan_commit(
@@ -476,7 +476,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             .unwrap();
         let (discarded, discard_proof, _) =
             publish_prepared(&mut index, &mut holding, plan, discard);
-        let bound = index.evidence(discarded).unwrap();
+        let bound = index.evidence(discarded, Phase::Shutting).unwrap();
         assert_eq!(
             resolve(bound, &resume_proof, |_| ()).err(),
             Some(ContentError::Pend(pend::Error::Receiver))

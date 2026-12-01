@@ -104,9 +104,9 @@ impl FlatSlot {
         allow_discard: bool,
         storage: &'static mut ContentStorage<CAPACITY>,
     ) -> Result<RecoverableConstruction, (Error, &'static mut ContentStorage<CAPACITY>)> {
-        // The first Recoverable profile is one independently mappable base
-        // page, using the repository's actual 4 KiB Internal Nest leaves.
-        if granule.get() != 4096 || CAPACITY == 0 || u32::try_from(CAPACITY - 1).is_err() {
+        // Candidate admission checks the exact Cell length and alignment against this
+        // Flat's content unit. Each mapping consumer separately admits its native leaf.
+        if CAPACITY == 0 || u32::try_from(CAPACITY - 1).is_err() {
             return Err((Error::Scope, storage));
         }
         let Some(extent) = PageRange::new(PageOffset::new(0), PageOffset::new(pages.get())) else {

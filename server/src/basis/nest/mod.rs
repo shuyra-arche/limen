@@ -6,6 +6,22 @@ use core::ptr;
 
 use limen_treaty::model::{ByteLength, InternalAddress, InternalRange};
 
+/// Locate a target in a source window after checking the original Nest interval.
+pub(crate) fn relative_source_range(
+    span: InternalRange,
+    target: InternalRange,
+    granule: limen_treaty::model::PageSize,
+) -> Result<limen_treaty::model::ByteRange, Error> {
+    use limen_treaty::model::ByteOffset;
+    if !span.covers(target) || !span.start().get().is_multiple_of(granule.get()) {
+        return Err(Error::Scope);
+    }
+    let offset = target.start().distance(span.start()).ok_or(Error::Scope)?;
+    ByteOffset::new(offset.get())
+        .range(target.length())
+        .ok_or(Error::Scope)
+}
+
 mod authority;
 mod construction;
 mod exclusion;
@@ -378,7 +394,7 @@ impl Nest {
     pub fn publish<'control, 'scope>(
         &'static self,
         root: Usage<'control, 'scope, CellPage>,
-    ) -> Result<LocalNest<'control, 'scope>, (Usage<'control, 'scope, CellPage>, Error)> {
+    ) -> Result<NestWorker<'control, 'scope>, (Usage<'control, 'scope, CellPage>, Error)> {
         if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
             return Err((root, Error::Busy));
         }
@@ -399,7 +415,7 @@ impl Nest {
             .map_err(Error::from)
             .and_then(core::convert::identity);
         match published {
-            Ok((id, context_material)) => Ok(LocalNest {
+            Ok((id, context_material)) => Ok(NestWorker {
                 context_material,
                 binding: Binding {
                     nest: self,
@@ -441,7 +457,7 @@ impl Nest {
 /// root installation, including any original inherited branch. Losing the
 /// handle does not reopen its table pages or erase the stable record.
 #[must_use]
-pub struct LocalNest<'control, 'scope, R = Usage<'control, 'scope, CellPage>> {
+pub struct NestWorker<'control, 'scope, R = Usage<'control, 'scope, CellPage>> {
     context_material: Option<&'static mut [Option<Material>]>,
     binding: Binding,
     root: R,
@@ -450,10 +466,7 @@ pub struct LocalNest<'control, 'scope, R = Usage<'control, 'scope, CellPage>> {
     retired: bool,
 }
 
-/// An exclusive worker over a Nest with only external device material.
-pub type DeviceNest = LocalNest<'static, 'static, ()>;
-
-impl<R> LocalNest<'_, '_, R> {
+impl<R> NestWorker<'_, '_, R> {
     pub fn id(&self) -> NestId {
         self.binding.id()
     }
@@ -467,7 +480,7 @@ impl<R> LocalNest<'_, '_, R> {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Reserve a page-aligned ordinary interval in the exact owned local
     /// root's original unoccupied layout. This trusted owner does not imply
     /// a public NestPermit or a Recoverable Span.
@@ -575,7 +588,7 @@ impl LocalNest<'_, '_> {
         mode: TurnMode,
     ) -> Result<(), Error> {
         self.check_supply(placement.into(), range, mode)?;
-        // The trusted LocalNest is the exclusive Span/translation editor.
+        // The trusted NestWorker is the exclusive Span/translation editor.
         // No Nest Turn is held across the actual table/Cell commit.
         unsafe { self.root.supply_paths(range, roots, mode) }.map_err(Error::Table)
     }
@@ -722,7 +735,7 @@ impl LocalNest<'_, '_> {
     /// The trusted platform has ended every independent use of this root
     /// except the actual restore path. Keep both working mappings and the
     /// original exclusive control live until native withdrawal is settled.
-    /// The receiving LocalNest remains resident through all outstanding
+    /// The receiving NestWorker remains resident through all outstanding
     /// table-page Return duties. No other owner may use its private tables.
     pub unsafe fn advance_retirement(&mut self) -> Result<Progress, Error> {
         if self.retired {

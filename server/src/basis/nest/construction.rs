@@ -317,8 +317,10 @@ impl Nest {
         management: HoldingAccess<NestManagement>,
         root: Usage<'control, 'scope, CellPage>,
         mode: TurnMode,
-    ) -> Result<(LocalNest<'control, 'scope>, NestIssuer), (Usage<'control, 'scope, CellPage>, Error)>
-    {
+    ) -> Result<
+        (NestWorker<'control, 'scope>, NestIssuer),
+        (Usage<'control, 'scope, CellPage>, Error),
+    > {
         let accepted = (|| {
             let installed = root.installed().ok_or(Error::State)?;
             if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
@@ -350,7 +352,7 @@ impl Nest {
         })();
         match accepted {
             Ok((binding, context_material)) => Ok((
-                LocalNest {
+                NestWorker {
                     binding,
                     context_material,
                     root,

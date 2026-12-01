@@ -406,7 +406,7 @@ impl Fixture {
         }
     }
 
-    pub(super) fn reject_full(mut self, owner: &mut LocalNest<'_, '_>) -> Self {
+    pub(super) fn reject_full(mut self, owner: &mut NestWorker<'_, '_>) -> Self {
         let id = self.root.id();
         let (root, error) = unsafe { owner.create_device_context(self.root, &ADMIN, Fast) }
             .err()
@@ -420,7 +420,7 @@ impl Fixture {
     pub(super) fn check(
         self,
         nest: &Nest,
-        owner: &mut LocalNest<'_, '_>,
+        owner: &mut NestWorker<'_, '_>,
         tree: &Tree<'_>,
     ) -> nest::ContextId {
         let charged = tree.allowance.balance().unwrap().occupied().get();
@@ -481,7 +481,7 @@ impl Fixture {
 
 pub(super) fn check_binding(
     nest: &Nest,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     tree: &Tree<'_>,
     format: Sv39,
     source: &'static nest::RequesterSlot,

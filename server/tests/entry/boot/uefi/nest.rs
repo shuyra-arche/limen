@@ -23,7 +23,7 @@ use limen_server::{
         cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
         cell::table::{CellPage, TableError},
         nest::{
-            self, LocalNest, MappingStorage, Nest, NestId, NestIssuer, NestReserve, Phase,
+            self, NestWorker, MappingStorage, Nest, NestId, NestIssuer, NestReserve, Phase,
             Progress, SpanPhase, SpanStorage,
         },
         pend::{self, BranchId, DirectSlot},
@@ -93,7 +93,7 @@ pub fn prepare() -> Result<(), Status> {
 }
 
 struct Prepared {
-    owner: LocalNest<'static, 'static>,
+    owner: NestWorker<'static, 'static>,
     issuer: NestIssuer,
     tree: Tree,
     original: Controls,
@@ -101,7 +101,7 @@ struct Prepared {
 }
 
 struct Initial {
-    owner: RefCell<LocalNest<'static, 'static>>,
+    owner: RefCell<NestWorker<'static, 'static>>,
     tree: RefCell<Option<Tree>>,
     original: Controls,
     id: NestId,
@@ -220,7 +220,7 @@ fn leave_open_receipts(current: &mut Current) -> u64 {
 #[inline(never)]
 fn check_open_receipt_retirement(
     execution: &'static Resident,
-    nest_owner: &LocalNest<'_, '_>,
+    nest_owner: &NestWorker<'_, '_>,
     issuer: &NestIssuer,
     base: u64,
 ) {
@@ -351,7 +351,7 @@ fn check_open_receipt_retirement(
 #[inline(never)]
 fn check_receipt_retirement(
     execution: &'static Resident,
-    owner: &LocalNest<'_, '_>,
+    owner: &NestWorker<'_, '_>,
     issuer: &NestIssuer,
     base: u64,
 ) {
@@ -761,7 +761,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     let execution = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
-        KernelProfile::LocalNest,
+        KernelProfile::NestWorker,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },

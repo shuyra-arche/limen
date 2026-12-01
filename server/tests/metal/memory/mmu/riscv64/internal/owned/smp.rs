@@ -515,7 +515,7 @@ pub(super) fn start(boot: &mut Boot<'_>) {
     let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
-        KernelProfile::LocalNest,
+        KernelProfile::NestWorker,
         stacks,
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },

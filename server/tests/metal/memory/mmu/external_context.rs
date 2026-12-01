@@ -7,7 +7,7 @@ use limen_server::{
     basis::{
         cell::{AccessPreparation, AccessRequest, AccessStorage, CellOrigin, CellSlot, Rights},
         nest::{
-            self, ContextPermit, ContextStorage, DeviceNest, MappingRetirement, MappingStorage,
+            self, ContextPermit, ContextStorage, NestWorker, MappingRetirement, MappingStorage,
             Nest, NestClose, NestManagement, Progress, ProjectionProgress, ProjectionRetirement,
             RequesterAssociation, RequesterProgress, RequesterSlot, SpanStorage,
         },
@@ -96,7 +96,7 @@ fn prepare_ram(boot: &Boot<'_>) -> (&'static Allowance, u64) {
 }
 
 fn wait(
-    owner: &mut DeviceNest,
+    owner: &mut NestWorker<'static, 'static, ()>,
     original: RequesterAssociation,
     source: &'static RequesterSlot,
     until: RequesterProgress,
@@ -119,7 +119,7 @@ struct Grants {
 
 #[inline(never)]
 fn transfer(
-    owner: &mut DeviceNest,
+    owner: &mut NestWorker<'static, 'static, ()>,
     grants: &Grants,
     source: &'static RequesterSlot,
     allowance: &Allowance,

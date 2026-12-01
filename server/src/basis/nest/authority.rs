@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-use super::{Binding, Error, LocalNest, Nest, NestId, Phase, SpanId, check_span_alignment};
+use super::{Binding, Error, Nest, NestId, NestWorker, Phase, SpanId, check_span_alignment};
 
 /// RESERVE for one address window on one exact installed Internal Nest.
 /// This role grants address reservation only.
@@ -49,8 +49,10 @@ impl Nest {
     pub fn publish_with_issuer<'control, 'scope>(
         &'static self,
         root: Usage<'control, 'scope, CellPage>,
-    ) -> Result<(LocalNest<'control, 'scope>, NestIssuer), (Usage<'control, 'scope, CellPage>, Error)>
-    {
+    ) -> Result<
+        (NestWorker<'control, 'scope>, NestIssuer),
+        (Usage<'control, 'scope, CellPage>, Error),
+    > {
         let local = self.publish(root)?;
         let issuer = NestIssuer(local.binding());
         Ok((local, issuer))
@@ -196,7 +198,7 @@ impl NestIssuer {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Deliver one outstanding revoke to its resident recovery owner.
     /// The affected Span or Mapping remains indexed through native retirement.
     pub fn advance_reservation_revoke(
@@ -270,7 +272,7 @@ impl super::Nest {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Reserve an ordinary span in the exact authorized window. Completion
     /// keeps the original Span's independent lifecycle and address ownership.
     pub fn reserve_span_authorized(

@@ -136,14 +136,8 @@ impl Flat {
                     current.reference().physical(),
                 );
                 let state = self.locked(held).expect("preflighted original Flat");
-                let published = state.publish(placement, cell);
+                let published = state.holdings.publish(placement, cell, Some(ticket));
                 assert_eq!(published, at);
-                state
-                    .holdings
-                    .original_mut(at)
-                    .expect("new Candidate Holding")
-                    .content = Some(ContentHolding::candidate(at));
-                self.bind_request(held, at, ticket);
                 ticket.start_independent(
                     held,
                     at,
@@ -235,7 +229,8 @@ impl Flat {
                 self.locked(held)?.check_open()?;
                 let control = self.recovery_control(held, boundary.held, current)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
-                let binding = self.locked(held)?.content_index()?.evidence(decision)?;
+                let state = self.locked(held)?;
+                let binding = state.content_index()?.evidence(decision, state.phase)?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
@@ -311,7 +306,8 @@ impl Flat {
                 self.check_recovery_role_locked(held, release, role, extent)?;
                 returning.check_empty(held)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
-                let binding = self.locked(held)?.content_index()?.evidence(decision)?;
+                let state = self.locked(held)?;
+                let binding = state.content_index()?.evidence(decision, state.phase)?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
@@ -377,7 +373,8 @@ impl Flat {
                 let extent = self.locked(held)?.check_retirement_cursor(boundary.held)?;
                 returning.check_empty(held)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
-                let binding = self.locked(held)?.content_index()?.evidence(decision)?;
+                let state = self.locked(held)?;
+                let binding = state.content_index()?.evidence(decision, state.phase)?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;

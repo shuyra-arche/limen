@@ -125,7 +125,7 @@ pub(super) fn on_peer(slot: &CpuContextSlot) {
 
 #[inline(never)]
 pub(super) fn check(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     issuer: &NestIssuer,
     tree: &Tree<'_>,
     other: &Tree<'_>,
@@ -135,7 +135,7 @@ pub(super) fn check(
     admin: HoldingAccess<nest::ContextPermit>,
     revoker: BranchRevoker,
     bootstrap: HoldingAccess<nest::ContextPermit>,
-    close_context: impl FnOnce(&mut LocalNest<'_, '_>, ProjectionId, nest::ProtectRequest, AccessId),
+    close_context: impl FnOnce(&mut NestWorker<'_, '_>, ProjectionId, nest::ProtectRequest, AccessId),
 ) {
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     assert!(start >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
@@ -492,7 +492,7 @@ pub(super) fn check(
 // secondary has a second, independent registration under its Context branch.
 #[inline(never)]
 fn check_reserved(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     issuer: &NestIssuer,
     cell: cell::CellId,
     context: nest::ContextId,
@@ -635,7 +635,7 @@ fn writable(cell: cell::CellId, bytes: ByteRange, context: nest::ContextId) -> A
 
 #[inline(never)]
 fn check_protect(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     extra: ProjectionId,
     cell: cell::CellId,
     project: HoldingAccess<nest::ContextPermit>,
@@ -739,7 +739,7 @@ pub(super) fn reject_closed_context(request: nest::ProtectRequest, input: Access
 // and discharge it even if that delegate disappears before native removal.
 #[inline(never)]
 fn check_unproject(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     id: ProjectionId,
     project: HoldingAccess<nest::ContextPermit>,
     admin: HoldingAccess<nest::ContextPermit>,

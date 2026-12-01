@@ -51,7 +51,7 @@ impl Data {
 
     fn map(
         &'static self,
-        owner: &mut LocalNest<'_, '_>,
+        owner: &mut NestWorker<'_, '_>,
         cell: CellId,
         address: u64,
     ) -> ProjectionId {
@@ -103,7 +103,7 @@ pub(super) struct Peer {
     major: ProjectionId,
 }
 
-fn unmap(owner: &mut LocalNest<'_, '_>, id: ProjectionId) {
+fn unmap(owner: &mut NestWorker<'_, '_>, id: ProjectionId) {
     owner.begin_unmap(id.mapping()).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(id, Fast) },
@@ -116,7 +116,7 @@ fn unmap(owner: &mut LocalNest<'_, '_>, id: ProjectionId) {
 // returns to the dispatcher before the major sends the next one.
 static mut CONTROL: MaybeUninit<limen_server::metal::memory::mmu::treaty::LocalContext<'static>> =
     MaybeUninit::uninit();
-static mut OWNER: MaybeUninit<LocalNest<'static, 'static>> = MaybeUninit::uninit();
+static mut OWNER: MaybeUninit<NestWorker<'static, 'static>> = MaybeUninit::uninit();
 
 static mut PEER_NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 
@@ -314,7 +314,7 @@ pub(super) fn close() {
 
 #[inline(never)]
 pub(super) fn check(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     primary: &Tree<'_>,
     boot: &Boot<'_>,
     range: PhysicalRange,

@@ -12,7 +12,7 @@ use crate::metal::{
     },
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
-use limen_treaty::model::{ExternalAddress, PhysicalAddress};
+use limen_treaty::model::{ByteLength, ExternalAddress, PhysicalAddress, PhysicalRange};
 
 /// An exclusive offline edit interval for the original retained tree.
 pub struct IdleEdit<'a, M: TableMaterial, F: DeviceFormat = Sv39>(&'a mut FrozenTree<M, F>);
@@ -70,14 +70,17 @@ impl<M: TableMaterial, F: DeviceFormat> IdleEdit<'_, M, F> {
     pub(crate) fn prepare_page(
         &mut self,
         address: ExternalAddress,
-        physical: PhysicalAddress,
+        physical: PhysicalRange,
         access: impl Into<DeviceAccess>,
         mode: TurnMode,
     ) -> Result<PreparedPage<'_, M, F>, TableError<M::Error>> {
+        if physical.length().get() != descriptor::PAGE_BYTES {
+            return Err(TableError::Layout);
+        }
         let descriptor = self
             .0
             .format()
-            .leaf_word(physical, access.into())
+            .leaf_word(physical.start(), access.into())
             .ok_or(TableError::Layout)?;
         let (position, index) = self.leaf(address, mode)?;
         let material = position.store.material_slot(position.id)?;
@@ -107,7 +110,10 @@ impl<M: TableMaterial, F: DeviceFormat> IdleEdit<'_, M, F> {
         access: impl Into<DeviceAccess>,
         mode: TurnMode,
     ) -> Result<DeviceLeaf, TableError<M::Error>> {
-        let prepared = self.prepare_page(address, physical, access, mode)?;
+        let frame = physical
+            .range(ByteLength::new(descriptor::PAGE_BYTES))
+            .ok_or(TableError::Layout)?;
+        let prepared = self.prepare_page(address, frame, access, mode)?;
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         prepared.plan(&mut plan);

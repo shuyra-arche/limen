@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cage::{self, CageOwner, Delivery, LocalHandle, LocalReceive},
-        nest::{self, LocalNest, NestIssuer, NestReserve, SpanId},
+        nest::{self, NestIssuer, NestReserve, NestWorker, SpanId},
         pend::{self, BranchRevoker, DeliveryMode, HOLDING_TURNS, HoldingAccess, RecordSlot},
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
@@ -149,7 +149,7 @@ pub fn derive_reserve_to_cage(
 
 pub fn reserve_nest_span(
     source: (CageSource<'_>, LocalHandle),
-    nest: &mut LocalNest<'_, '_>,
+    nest: &mut NestWorker<'_, '_>,
     range: InternalRange,
     mode: TurnMode,
 ) -> Result<SpanId, Error> {

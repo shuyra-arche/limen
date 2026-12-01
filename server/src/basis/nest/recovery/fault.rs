@@ -18,7 +18,7 @@ pub(crate) struct FaultTarget {
     binding: Binding,
     route: route::FaultRoute,
 }
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     pub(crate) fn fault_target(
         &mut self,
         report: PageFaultReport,

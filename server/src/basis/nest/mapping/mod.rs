@@ -13,13 +13,13 @@ pub use project::ProjectRequest;
 
 pub(super) use projection::Editor;
 pub(crate) use projection::UNIT_VIEW_LIMIT;
-use projection::{Projection, projection_input};
+use projection::{Projection, cpu_projection_input};
 pub use projection::{
     ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress, ProtectRequest,
 };
 
 use super::{
-    Error, LocalNest, MappingRetired, MappingRetirement, NestId, Phase, Progress,
+    Error, MappingRetired, MappingRetirement, NestId, NestWorker, Phase, Progress,
     ProjectionRetired, ProjectionRetirement, SpanId, SpanPhase,
 };
 use crate::{
@@ -354,7 +354,7 @@ pub(super) struct ActiveWork {
     failed_install: bool,
 }
 
-/// The exact LocalNest owner is the bounded native step receiver. It does
+/// The exact NestWorker owner is the bounded native step receiver. It does
 /// not expose another mapping index or forget a failed preparation.
 pub(super) struct Work {
     pub(super) prepared: Option<LocalTranslation<CellPage>>,
@@ -370,7 +370,7 @@ impl Work {
     }
 }
 
-impl<W> LocalNest<'_, '_, W> {
+impl<W> NestWorker<'_, '_, W> {
     /// Inspect the exact retained address relation, including a partially
     /// installed or withdrawing Mapping. Observation grants no access.
     pub fn observe_mapping(&self, id: MappingId) -> Result<MappingObservation, Error> {
@@ -393,7 +393,7 @@ impl<W> LocalNest<'_, '_, W> {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Consume a Prepared access only if the selected placement, Cell authority,
     /// Mapping slot and retained native leaf can jointly admit it.
     /// Failure leaves the original preparation in its original receiver.
@@ -452,7 +452,7 @@ impl Editor<'_, '_, '_> {
         if self.work.prepared.is_some() {
             return Err(Error::Busy);
         }
-        let (input, leaf) = projection_input(receiver, access).map_err(Error::Cell)?;
+        let (input, leaf) = cpu_projection_input(receiver, access).map_err(Error::Cell)?;
         let physical = input.physical();
         let range = address.range(physical.length()).ok_or(Error::Scope)?;
         let binding = self.binding;
@@ -599,7 +599,7 @@ impl Editor<'_, '_, '_> {
     }
 }
 
-impl<W> LocalNest<'_, '_, W> {
+impl<W> NestWorker<'_, '_, W> {
     /// Observe the final release of the exact address relation.
     pub fn observe_retirement(
         &self,
@@ -680,7 +680,7 @@ impl<W> LocalNest<'_, '_, W> {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Resume the original shutdown after a revoke handoff or a lost hint.
     ///
     /// # Safety

@@ -3,7 +3,9 @@
 use crate::{
     basis::{
         cage::CageRef,
-        nest::{Binding as NestBinding, ContextId, ContextPermit, CpuContextSlot, LocalNest, Nest},
+        nest::{
+            Binding as NestBinding, ContextId, ContextPermit, CpuContextSlot, Nest, NestWorker,
+        },
         pend::{HOLDING_TURNS, HoldingAccess},
         room::{AdmissionId, Admissions, Occupancy, Participants, Processors, Room},
         unit::{self, KernelProfile, Queue, Stacks, UnitId, UnitRecord, Units},
@@ -62,7 +64,7 @@ pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
 ) -> Result<(UnitPool, Room, DispatchSet<Occupancy>), EstablishFailure<ADMISSIONS, PARTICIPANTS>> {
     // Both profiles allow an original Cage. Reserve the largest possible
     // joint terminal plan independently of the smaller publication plan.
-    let settlement_nodes = settlement_nodes(profile == KernelProfile::LocalNest, true);
+    let settlement_nodes = settlement_nodes(profile == KernelProfile::NestWorker, true);
     let reason = if !major.is_current() {
         Some(EstablishError::WrongProcessor)
     } else if !treaty::cooperative_ready() {
@@ -154,7 +156,7 @@ pub unsafe fn create_in_cage(
 pub unsafe fn create_local(
     units: &UnitPool,
     entry: Entry,
-    nest: &LocalNest<'_, '_>,
+    nest: &NestWorker<'_, '_>,
     cage: Option<CageRef>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
@@ -261,7 +263,7 @@ fn publish_with_plan<'a, const N: usize>(
     grant: Option<HoldingAccess<ContextPermit>>,
     workspace: &mut TurnWorkspace<'a, N>,
 ) -> Result<UnitId, Error> {
-    if memory.is_some() != (units.profile == KernelProfile::LocalNest) {
+    if memory.is_some() != (units.profile == KernelProfile::NestWorker) {
         return Err(Error::Unsupported);
     }
     let views = memory.map(NestBinding::unit_views).transpose()?;

@@ -31,7 +31,7 @@ pub fn enter(
     dispatchers: &DispatchSet<Occupancy>,
     terminal: Terminal,
 ) -> Result<Option<Occupancy>, Error> {
-    let (id, local) = if units.profile == KernelProfile::LocalNest {
+    let (id, local) = if units.profile == KernelProfile::NestWorker {
         check_dispatchers(room, dispatchers)?;
         dispatchers.resident_dispatcher()?
     } else {
@@ -187,7 +187,7 @@ unsafe fn enter_with_stop(
     discard: bool,
 ) -> Result<Option<Occupancy>, Error> {
     let (id, local) = dispatcher(room, dispatchers)?;
-    if units.profile == KernelProfile::LocalNest || span.is_empty() {
+    if units.profile == KernelProfile::NestWorker || span.is_empty() {
         return Err(Error::Unsupported);
     }
     let Some((occupancy, context, entry, segment)) = with_unit_room(units, room, |units, room| {

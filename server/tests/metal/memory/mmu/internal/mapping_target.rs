@@ -3,7 +3,7 @@ use super::*;
 
 #[inline(never)]
 pub(super) unsafe fn check(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     span: nest::SpanId,
     address: InternalAddress,
     cell: CellId,

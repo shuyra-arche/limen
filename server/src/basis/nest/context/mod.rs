@@ -17,8 +17,8 @@ pub use authority::{ContextPermit, ContextRights};
 pub use members::MemberStorage;
 
 use super::{
-    CellPage, ContextId, Error, LocalNest, Nest, NestId, Phase, Progress, RequesterSlotId, TableId,
-    TurnMode,
+    CellPage, ContextId, Error, Nest, NestId, NestWorker, Phase, Progress, RequesterSlotId,
+    TableId, TurnMode,
 };
 use crate::basis::pend::{BranchRevoker, DirectSlot, HoldingAccess};
 use crate::metal::sync::treaty::TurnWorkspace;
@@ -400,7 +400,7 @@ impl Nest {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Publish a logical environment with no ordinary projections or processor
     /// associations. The trusted owner supplies a previously withdrawn or
     /// never-installed original tree. Rejection returns that same owner.
@@ -488,7 +488,7 @@ impl LocalNest<'_, '_> {
     }
 }
 
-impl<W> LocalNest<'_, '_, W> {
+impl<W> NestWorker<'_, '_, W> {
     /// Publish an initially unbound native device Context in this Nest. Its
     /// first grant permits inspection and shutdown.
     ///
@@ -624,7 +624,7 @@ impl<W> LocalNest<'_, '_, W> {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Offer the installed tree to an additional CPU. The root retains two secondary positions.
     ///
     /// # Safety
@@ -710,7 +710,7 @@ impl LocalNest<'_, '_> {
     }
 }
 
-impl<W> LocalNest<'_, '_, W> {
+impl<W> NestWorker<'_, '_, W> {
     /// Close the exact Context independently of its parent and other endpoints.
     pub fn shut_context(&mut self, id: ContextId) -> Result<(), Error> {
         if id.nest() != self.id() {
@@ -753,7 +753,7 @@ impl<W> LocalNest<'_, '_, W> {
             Ok(key) => key,
             Err(progress) => return Ok(progress),
         };
-        // Material is accessed only through the exclusive LocalNest. No Nest
+        // Material is accessed only through the exclusive NestWorker. No Nest
         // Turn is held while the original table and allocator Turns are acquired.
         let slot = &mut self
             .context_material
@@ -842,9 +842,15 @@ impl<W> LocalNest<'_, '_, W> {
             if owner.is_some_and(|id| id.directory_position().slot().index() == index.cursor) {
                 index.cursor = (index.cursor + 1) % index.records.capacity();
             }
-            let step = index.records.published_at(index.cursor).map(|(key, record)| {
-                (ContextId::at(binding.id(), Key::new((), key.slot(), key.generation())), record.view.phase)
-            });
+            let step = index
+                .records
+                .published_at(index.cursor)
+                .map(|(key, record)| {
+                    (
+                        ContextId::at(binding.id(), Key::new((), key.slot(), key.generation())),
+                        record.view.phase,
+                    )
+                });
             index.cursor = (index.cursor + 1) % index.records.capacity();
             Ok::<_, Error>(Some(step))
         })??;
@@ -883,7 +889,7 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<
         (
-            super::DeviceNest,
+            super::NestWorker<'static, 'static, ()>,
             HoldingAccess<ContextPermit>,
             BranchRevoker,
         ),
@@ -942,7 +948,7 @@ impl Nest {
                     .expect("original Nest")
                     .worker_attached = true;
                 Ok((
-                    LocalNest {
+                    NestWorker {
                         context_material: Some(material),
                         binding: super::Binding::candidate(self, id),
                         root: (),
@@ -960,7 +966,7 @@ impl Nest {
     }
 }
 
-impl super::DeviceNest {
+impl super::NestWorker<'static, 'static, ()> {
     /// Return the original material directory once its device Contexts and
     /// external address duties have all settled. Failure retains the worker.
     pub fn detach_external(mut self) -> Result<(), (Self, Error)> {
