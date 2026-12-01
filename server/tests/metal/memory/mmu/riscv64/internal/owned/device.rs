@@ -8,6 +8,8 @@ use limen_server::metal::platform::{
 mod aperture;
 #[path = "../../../../../../../verify/guest/pci/edu_request.rs"]
 mod edu_request;
+mod topology;
+pub(super) use topology::check_group_expansion;
 const RID: u16 = 6 << 3;
 #[derive(Clone, Copy)]
 pub(super) struct Controls<'a> {

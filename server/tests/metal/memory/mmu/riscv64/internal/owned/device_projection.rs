@@ -97,6 +97,7 @@ pub(super) fn check(
     format: Sv39,
     source: &'static nest::RequesterSlot,
     prior: nest::RequesterSlotId,
+    check_group_expansion: impl FnOnce(),
 ) {
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
@@ -383,7 +384,7 @@ pub(super) fn check(
         unsafe { owner.submit_requester_dma(write, source, size, WriteMemory, Fast) },
         Err(nest::Error::Shut)
     );
-    source.withdraw_qualification().unwrap();
+    check_group_expansion();
     assert_eq!(source.reserve(context), Err(nest::Error::Shut));
     owner.unproject(inline, 1).unwrap();
     assert_eq!(
