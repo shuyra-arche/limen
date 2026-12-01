@@ -32,8 +32,10 @@ pub use content::{
     ContentHistoryDiscovery, ContentPublication, ContentSpec, ContentState, ContentStorage,
     RECOVERY_ROLE_COUNT, RecoverableConstruction, RecoveryConsent, RecoveryHolding, RecoveryIssue,
     RecoveryIssuer, RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference,
-    RecoveryRole, RecoveryWindow, ResidentPage,
+    RecoveryRole,
 };
+#[cfg(limen_cooperative)]
+pub use content::{RecoveryWindow, ResidentPage};
 #[cfg(test)]
 pub(crate) use conversion::tests::{interleave_merge, interleave_split};
 pub use conversion::{ConversionReceipt, ConversionSource, FlatConversion};

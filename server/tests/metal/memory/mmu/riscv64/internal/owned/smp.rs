@@ -408,8 +408,12 @@ fn time() -> u64 {
 }
 
 fn await_flag(flag: &AtomicBool, label: &str) {
+    await_condition(|| flag.load(Acquire), label);
+}
+
+pub(super) fn await_condition(mut complete: impl FnMut() -> bool, label: &str) {
     let start = time();
-    while !flag.load(Acquire) {
+    while !complete() {
         assert!(
             time().wrapping_sub(start) < DEADLINE_TICKS.load(Relaxed),
             "{label}"

@@ -315,15 +315,13 @@ fn returned(
     source: &'static nest::RequesterSlot,
 ) {
     assert!(matches!(source.detach_dma(), Err(nest::Error::Busy)));
-    for _ in 0..100_000 {
-        match owner.advance_requester(binding, source, Fast).unwrap() {
-            nest::RequesterProgress::Pending => core::hint::spin_loop(),
+    super::smp::await_condition(
+        || match owner.advance_requester(binding, source, Fast).unwrap() {
+            nest::RequesterProgress::Pending => false,
             nest::RequesterProgress::Installed => panic!("accepted request reopened"),
-            nest::RequesterProgress::Returned => {
-                assert_eq!(source.association(), Ok(None));
-                return;
-            }
-        }
-    }
-    panic!("original job did not drain");
+            nest::RequesterProgress::Returned => true,
+        },
+        "original job did not drain",
+    );
+    assert_eq!(source.association(), Ok(None));
 }

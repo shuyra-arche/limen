@@ -25,8 +25,10 @@ mod confirmation;
 mod disposition;
 mod index;
 mod recoverable;
+#[cfg(limen_cooperative)]
 mod source;
 
+#[cfg(limen_cooperative)]
 pub use source::{RecoveryWindow, ResidentPage};
 
 pub use confirmation::{ContentConfirmation, ContentConfirmationReceipt};
