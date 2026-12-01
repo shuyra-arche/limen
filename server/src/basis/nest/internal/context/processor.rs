@@ -69,6 +69,9 @@ impl LocalNest<'_, '_> {
             }
             let slot = &mut self.context_material.as_mut().expect("published Contexts")
                 [key.slot().index()];
+            if matches!(slot, Some(Material::Device(_))) {
+                return Err(Error::Scope);
+            }
             if !matches!(slot, Some(Material::Frozen(_))) {
                 return Err(Error::Busy);
             }

@@ -61,6 +61,7 @@ use memory::{extent, mapped, retirement};
 #[path = "../../../../../../entry/boot/material/pool.rs"]
 mod pool_material;
 
+mod device;
 mod distinct;
 mod projections;
 mod smp;
@@ -165,9 +166,11 @@ impl Tree<'_> {
         node
     }
 
-    fn allocate_node(&self, slot: usize, level: usize, address: u64) -> Node {
-        assert!(slot < CAPACITY && self.nodes[slot].is_none());
-        let slot = self.first_slot + slot;
+    fn table_page(
+        &self,
+        slot: usize,
+        construction: &'static AllocationConstruction,
+    ) -> MappedStorage<'static> {
         let physical = BASE + (BACKING + slot) as u64 * PAGE;
         let range = extent(physical, physical + PAGE);
         let request = Request::new(
@@ -192,16 +195,22 @@ impl Tree<'_> {
             }
         };
         assert_eq!(candidate.physical(), range);
-        let construction = &CONSTRUCTION[slot];
         let allocation = self.handle.reserve(candidate, construction, Fast).unwrap();
         assert_eq!(self.handle.issue(construction, Fast), Ok(allocation));
         let mut receiver = None;
         // This nonreturning test fixture is the original receiving owner
         // until the stable table accepts the actual allocation.
         unsafe { construction.take(&mut receiver) }.unwrap();
-        let material = unsafe { MappedStorage::prepare(receiver.take().unwrap(), mapped(range)) }
+        unsafe { MappedStorage::prepare(receiver.take().unwrap(), mapped(range)) }
             .ok()
-            .unwrap();
+            .unwrap()
+    }
+
+    fn allocate_node(&self, slot: usize, level: usize, address: u64) -> Node {
+        assert!(slot < CAPACITY && self.nodes[slot].is_none());
+        let slot = self.first_slot + slot;
+        let material = self.table_page(slot, &CONSTRUCTION[slot]);
+        let allocation = material.id();
         // Each slot is constructed once. Never borrow the enclosing arrays
         // again after publishing shared references to earlier elements.
         let table = unsafe {
@@ -479,7 +488,12 @@ fn retained_node(tree: &Tree<'_>, slot: usize) -> (Node, RetainedRoot<CellPage>)
 }
 
 #[inline(never)]
-fn check_contexts(nest: &Nest, owner: &mut LocalNest<'_, '_>, tree: &Tree<'_>) {
+fn check_contexts(
+    nest: &Nest,
+    owner: &mut LocalNest<'_, '_>,
+    tree: &Tree<'_>,
+    format: device::Sv39,
+) {
     let balance = tree.allowance.balance().unwrap();
     let primary = owner.context();
     let primary_view = nest.observe_context(primary).unwrap();
@@ -492,6 +506,8 @@ fn check_contexts(nest: &Nest, owner: &mut LocalNest<'_, '_>, tree: &Tree<'_>) {
         owner.advance_context_retirement(id, Fast),
         Err(nest::Error::State)
     );
+    let device = device::Fixture::prepare(tree, format);
+    let device = device.reject_full(owner);
     let (second, root) = retained_node(tree, CAPACITY - 3);
     let (root, error) = owner
         .create_context(root, &SUCCESSOR_ADMIN, Fast)
@@ -548,6 +564,7 @@ fn check_contexts(nest: &Nest, owner: &mut LocalNest<'_, '_>, tree: &Tree<'_>) {
     assert_eq!(root.id(), second.id);
     inspect.release().unwrap();
     admin.release().unwrap();
+    let old_device = device.check(nest, owner, tree);
     let (next, next_admin, _) = owner
         .create_projectable_context(root, &SUCCESSOR_ADMIN, Fast)
         .ok()
@@ -557,6 +574,7 @@ fn check_contexts(nest: &Nest, owner: &mut LocalNest<'_, '_>, tree: &Tree<'_>) {
         Err(nest::Error::Scope)
     ));
     assert_ne!(id, next);
+    assert_eq!(owner.shut_context(old_device), Err(nest::Error::Gone));
     assert_eq!(owner.shut_context(id), Err(nest::Error::Gone));
     assert_eq!(nest.observe_context(next).unwrap().root, second.id);
     nest.shut_context_authorized(next_admin, Fast).unwrap();
@@ -837,6 +855,7 @@ pub fn check(boot: &mut Boot<'_>) {
     smp::check_pool(boot);
     limen_server::metal::platform::boot::treaty::write("BEGIN owned root construction\n");
     assert_eq!(Context::current(), Some(Context::BARE));
+    let device_format = device::format(boot);
     let cpu = boot.riscv_cpus().cpu(boot.processor() as u64).unwrap();
     let mmu = RiscvMmu::describe(&cpu).unwrap().unwrap();
     assert!(matches!(mmu.maximum(), MaximumMode::Paged(mode) if mode >= FORMAT));
@@ -964,7 +983,7 @@ pub fn check(boot: &mut Boot<'_>) {
     let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
     let issuer = unsafe { (&mut *(&raw mut ISSUER)).write(issuer) };
     distinct::check(&mut owner, &tree, boot, range);
-    check_contexts(nest, &mut owner, &tree);
+    check_contexts(nest, &mut owner, &tree, device_format);
     check_processor_context(nest, &mut owner, &tree, boot, range, issuer);
     let other = retain_other_context(&mut owner, &tree);
     let charged = allowance.balance().unwrap();

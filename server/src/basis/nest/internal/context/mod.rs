@@ -1,4 +1,4 @@
-//! Additional logical CPU contexts and the native trees retained on their behalf.
+//! Additional logical contexts and the native trees retained on their behalf.
 
 mod authority;
 mod processor;
@@ -14,6 +14,7 @@ use crate::metal::sync::treaty::TurnWorkspace;
 use crate::metal::{
     identity::treaty::{Entry, GenerationTable, Key, ReserveError},
     memory::mmu::{
+        external::iommu::table::{FrozenTree, TreeRetirement},
         internal::{RetainedRoot, RootRetirement},
         table::TableProgress,
     },
@@ -79,6 +80,8 @@ pub(super) enum Material {
     Processor,
     Frozen(RetainedRoot<CellPage>),
     Retiring(RootRetirement<CellPage>),
+    Device(FrozenTree<CellPage>),
+    DeviceRetiring(TreeRetirement<CellPage>),
 }
 
 type Materials = &'static mut [Option<Material>];
@@ -326,6 +329,44 @@ impl LocalNest<'_, '_> {
         if !rights.covers(ContextRights::Shut) {
             return Err((root, Error::Scope));
         }
+        self.publish_context(root, receiver, rights, mode, |root| {
+            (root.id(), Material::Frozen(root))
+        })
+    }
+
+    /// Publish an initially unbound Sv39 device Context in this Nest. Its
+    /// first grant permits inspection and shutdown.
+    ///
+    /// # Safety
+    /// Supply an empty original tree with no reachable device leaves. All
+    /// previous walks, bindings, transactions and commands must have settled.
+    /// Surrender exclusive installation authority for the tree to this Nest.
+    pub unsafe fn create_device_context(
+        &mut self,
+        root: FrozenTree<CellPage>,
+        receiver: &'static DirectSlot<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<
+        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
+        (FrozenTree<CellPage>, Error),
+    > {
+        self.publish_context(
+            root,
+            receiver,
+            ContextRights::InspectAndShut,
+            mode,
+            |root| (root.id(), Material::Device(root)),
+        )
+    }
+
+    fn publish_context<R>(
+        &mut self,
+        root: R,
+        receiver: &'static DirectSlot<ContextPermit>,
+        rights: ContextRights,
+        mode: TurnMode,
+        retain: impl FnOnce(R) -> (TableId, Material),
+    ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), (R, Error)> {
         let binding = self.binding;
         let mut original = Some(root);
         let mut workspace = TurnWorkspace::<3>::new();
@@ -362,16 +403,16 @@ impl LocalNest<'_, '_> {
                     .reserve()
                     .expect("preflighted Context identity");
                 assert_eq!(key, reservation.key());
-                let root = original.take().expect("unconsumed Context root");
+                let (root, material) = retain(original.take().expect("unconsumed Context root"));
                 let observation = ContextObservation {
-                    root: root.id(),
+                    root,
                     phase: Phase::Open,
                 };
                 let slot = &mut self
                     .context_material
                     .as_mut()
                     .expect("published Context storage")[key.slot().index()];
-                assert!(slot.replace(Material::Frozen(root)).is_none());
+                assert!(slot.replace(material).is_none());
                 assert!(
                     index
                         .records
@@ -467,6 +508,26 @@ impl LocalNest<'_, '_> {
                     }
                 }
                 return Ok(Progress::Pending);
+            }
+            Material::Device(_) => {
+                let Some(Material::Device(root)) = slot.take() else {
+                    unreachable!()
+                };
+                // The founding owner surrendered an idle tree. This material
+                // has never been offered to a native binding by the Nest.
+                match unsafe { root.begin_retirement(mode) } {
+                    Ok(retirement) => *slot = Some(Material::DeviceRetiring(retirement)),
+                    Err((root, error)) => {
+                        *slot = Some(Material::Device(root));
+                        return Err(Error::Table(error));
+                    }
+                }
+                return Ok(Progress::Pending);
+            }
+            Material::DeviceRetiring(retirement) => {
+                if retirement.advance(mode).map_err(Error::Table)? == TableProgress::Pending {
+                    return Ok(Progress::Pending);
+                }
             }
             Material::Retiring(retirement) => {
                 if retirement.advance(mode).map_err(Error::Table)? == TableProgress::Pending {
