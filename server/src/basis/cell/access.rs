@@ -5,7 +5,7 @@ use core::ptr;
 use limen_treaty::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange};
 
 use super::{
-    AccessConsumer, AccessId, AccessPreparation, AccessState, Admission, CellAccess,
+    AccessConsumer, AccessId, AccessPreparation, AccessState, Admission, Audience, CellAccess,
     CellConstruction, CellSlot, Error, Rights, Role, TurnAccess, TurnPlan,
 };
 
@@ -171,6 +171,7 @@ impl PreparedAccess {
         Ok(AcceptedAccess {
             slot: self.slot,
             access: original.access,
+            audience: original.audience.unwrap_or(target),
         })
     }
 }
@@ -180,9 +181,22 @@ impl PreparedAccess {
 pub(in crate::basis) struct AcceptedAccess {
     slot: &'static CellSlot,
     access: CellAccess,
+    // Moves out of the preparation with the linear credential. The legacy
+    // local request is bound to its exact admitted Context at this point.
+    audience: Audience,
 }
 
 impl AcceptedAccess {
+    pub(in crate::basis) fn requester(
+        &self,
+        context: crate::basis::nest::ContextId,
+    ) -> Option<crate::basis::nest::RequesterSlotId> {
+        match self.audience {
+            Audience::Requester(original, source) if original == context => Some(source),
+            _ => None,
+        }
+    }
+
     pub(in crate::basis) fn id(&self) -> AccessId {
         self.access.id
     }

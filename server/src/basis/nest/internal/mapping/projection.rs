@@ -377,8 +377,12 @@ impl ProjectionAdmission {
         &self,
         binding: Binding,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        source: super::super::RequesterSlotId,
     ) -> Result<bool, Error> {
         self.with_view(binding, super::Backend::Device, held, |view, _| {
+            if view.projection.access.requester(self.id.context()) != Some(source) {
+                return Err(Error::Scope);
+            }
             Ok(view.projection.phase == ProjectionPhase::Active)
         })
     }

@@ -116,7 +116,7 @@ impl LocalNest<'_, '_> {
         grant.plan_admission(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             grant.check_admission(held).map_err(Error::Pend)?;
-            if !admission.device_active(binding, held)? {
+            if !admission.device_active(binding, held, source.id())? {
                 return Err(Error::Shut);
             }
             let state = held.access(binding.state()).expect("original Nest");
@@ -141,7 +141,6 @@ impl LocalNest<'_, '_> {
             }
             let start = ExternalAddress::new(work.range.start().get());
             if work.id != projection
-                || work.source != source.id()
                 || bytes.get() > work.range.length().get()
                 || (direction == DmaDirection::WriteMemory && work.rights != Rights::READ_WRITE)
                 || !driver.supports(start, bytes, direction)

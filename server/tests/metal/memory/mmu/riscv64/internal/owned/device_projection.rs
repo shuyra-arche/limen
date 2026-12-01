@@ -141,6 +141,8 @@ pub(super) fn check(
             .unwrap()
     };
     let first = project(owner, grant, Rights::READ);
+    // Reusing the issuer's receiver cannot change an already accepted grant.
+    let unrelated = prepare(bytes, device_access(prior));
     assert_eq!(owner.device_projection_requester(first), Ok(source.id()));
     assert_eq!(
         owner.advance_device_projection(first, Fast),
@@ -163,6 +165,8 @@ pub(super) fn check(
     let word = ADDRESS as *mut u32;
     unsafe { word.write_volatile(TAG) };
     let read = arm(owner, first, admin, source);
+    assert_eq!(DEVICE.observe(), Ok(Some(unrelated)));
+    DEVICE.cancel(unrelated, Fast).unwrap();
     let size = ByteLength::new(4);
     use nest::DmaDirection::{ReadMemory, WriteMemory};
     assert_eq!(

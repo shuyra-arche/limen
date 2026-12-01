@@ -19,7 +19,6 @@ use limen_treaty::model::{ExternalAddress, InternalRange, PhysicalRange};
 
 pub(in crate::basis::nest::internal) struct DeviceWork {
     pub(in crate::basis::nest::internal) id: ProjectionId,
-    pub(in crate::basis::nest::internal) source: RequesterSlotId,
     pub(in crate::basis::nest::internal) range: InternalRange,
     physical: PhysicalRange,
     pub(in crate::basis::nest::internal) rights: Rights,
@@ -129,7 +128,6 @@ impl LocalNest<'_, '_> {
             let leaf = unsafe { checked.publish(held) };
             *work = Some(DeviceWork {
                 id,
-                source,
                 range: relation.range,
                 physical,
                 rights: input.rights(),
@@ -150,20 +148,15 @@ impl LocalNest<'_, '_> {
         if id.mapping().nest() != self.id() {
             return Err(Error::Scope);
         }
-        let key = id.context().directory_position().ok_or(Error::Scope)?;
-        match self
-            .context_material
-            .as_ref()
-            .and_then(|slots| slots.get(key.slot().index()))
-            .and_then(Option::as_ref)
-        {
-            Some(Material::Device(_, Some(work)) | Material::DeviceBound(_, Some(work)))
-                if work.id == id =>
-            {
-                Ok(work.source)
-            }
-            _ => Err(Error::Gone),
-        }
+        id.context().directory_position().ok_or(Error::Scope)?;
+        self.binding.state().acquire(|state| {
+            state
+                .view(id)?
+                .projection
+                .access
+                .requester(id.context())
+                .ok_or(Error::Gone)
+        })?
     }
 
     /// Check continuous admission or remove the original offline descriptor

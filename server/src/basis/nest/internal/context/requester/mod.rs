@@ -270,7 +270,7 @@ impl LocalNest<'_, '_> {
             if grant.id != context || !grant.rights.covers(ContextRights::BindRequester) {
                 return Err(Error::Scope);
             }
-            if let Some(original) = &admission && !original.device_active(nesting, held)? { return Err(Error::Shut); }
+            if let Some(original) = &admission && !original.device_active(nesting, held, source.id())? { return Err(Error::Shut); }
             let state = held.access(nesting.state()).expect("original Nest");
             if state.record(context.nest())?.phase != Phase::Open {
                 return Err(Error::Shut);
@@ -400,7 +400,7 @@ impl LocalNest<'_, '_> {
         plan.acquire(mode, |held| {
             let projected = admission
                 .as_ref()
-                .map(|original| original.device_active(nesting, held))
+                .map(|original| original.device_active(nesting, held, source.id()))
                 .transpose()?
                 .unwrap_or(true);
             let open = match grant
