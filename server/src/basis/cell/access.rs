@@ -26,15 +26,16 @@ pub(in crate::basis) struct PreparedAccess {
     range: ByteRange,
     rights: Rights,
     physical: PhysicalRange,
+    pub(in crate::basis) audience: Option<Audience>,
 }
 
 impl AccessPreparation {
     pub(in crate::basis) fn discover(&'static self, id: AccessId) -> Result<PreparedAccess, Error> {
-        let (slot, original_source) = self.0.acquire(|state| {
+        let (slot, original_source, audience) = self.0.acquire(|state| {
             state
                 .as_ref()
                 .filter(|original| original.access.id == id)
-                .map(|original| (original.slot, original.source))
+                .map(|original| (original.slot, original.source, original.audience))
                 .ok_or(Error::Scope)
         })??;
         slot.0.acquire(|state| {
@@ -51,6 +52,7 @@ impl AccessPreparation {
             let physical = physical(cell.allocation.physical().start(), record.range)?;
             Ok(PreparedAccess {
                 receiver: self,
+                audience,
                 source: original_source,
                 slot,
                 id,
@@ -166,6 +168,18 @@ pub(in crate::basis) struct AcceptedAccess {
 }
 
 impl AcceptedAccess {
+    pub(in crate::basis) fn admits_unit(
+        &self,
+        context: crate::basis::nest::identity::ContextId,
+        unit: crate::basis::unit::UnitId,
+    ) -> bool {
+        match self.target {
+            Audience::Cpu(original) => original == context,
+            Audience::Units(original, members) => original == context && members.contains(&unit),
+            _ => false,
+        }
+    }
+
     pub(in crate::basis) fn requester(
         &self,
         context: crate::basis::nest::identity::ContextId,

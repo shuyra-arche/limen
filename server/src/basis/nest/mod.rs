@@ -21,7 +21,7 @@ pub use context::{
     RequesterProgress, RequesterSlot,
 };
 mod mapping;
-pub(crate) use mapping::MappingSource;
+pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
 mod retirement;
 mod span;
 pub use authority::{NestIssuer, NestReserve, RevocationProgress};
@@ -136,6 +136,8 @@ pub(crate) struct State {
     contexts: Option<ContextIndex>,
     members: Option<context::members::Members>,
     secondaries: Option<Secondaries>,
+    inline_projections: usize,
+    inline_units: usize,
     spans: SpanIndex,
     mappings: MappingIndex,
 }
@@ -206,6 +208,8 @@ impl State {
             .expect("retained Context")
         {
             *refs += 1;
+        } else {
+            self.inline_units += 1;
         }
         Ok(ExecutionRef { binding, position })
     }
@@ -231,6 +235,8 @@ impl State {
         }
         if let Some(refs) = self.context_unit_count(id).expect("original Context") {
             *refs -= 1;
+        } else {
+            self.inline_units -= 1;
         }
         self.record(id.nest())
             .expect("checked Nest")
@@ -336,6 +342,8 @@ impl Nest {
                 contexts,
                 members: None,
                 secondaries: None,
+                inline_projections: 0,
+                inline_units: 0,
                 spans: SpanIndex::new(spans)?,
                 mappings: MappingIndex::new(mappings)?,
             }),

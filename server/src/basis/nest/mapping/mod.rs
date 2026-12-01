@@ -8,6 +8,7 @@ pub(super) use secondary::Secondaries;
 pub use secondary::{ProjectRequest, ProjectionStorage};
 
 pub(super) use projection::Editor;
+pub(crate) use projection::UNIT_VIEW_LIMIT;
 use projection::{Projection, projection_input};
 pub use projection::{
     ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress, ProtectRequest,
@@ -469,6 +470,7 @@ impl LocalNest<'_, '_> {
                 state.allows_new_effect(range)?;
                 placement.check(state, binding.id(), range)?;
                 let (position, id) = state.mappings.prepare(binding.id(), range)?;
+                let audience = state.cpu_audience(id.projection().context(), input.audience)?;
                 if let Some(source) = source {
                     let Placement::Reserved(span) = placement else {
                         return Err(Error::Scope);
@@ -494,14 +496,11 @@ impl LocalNest<'_, '_> {
                     return Err(Error::Cell(cell::Error::Scope));
                 }
                 let accepted = input
-                    .accept(
-                        held,
-                        projection.consumer(),
-                        cell::Audience::Cpu(projection.context()),
-                    )
+                    .accept(held, projection.consumer(), audience)
                     .map_err(Error::Cell)?;
                 let authorization = prepared_authorization.map(|prepared| prepared.publish(held));
                 let state = held.access(binding.state()).expect("original Nest");
+                state.inline_projections += 1;
                 state.mappings.publish(
                     position,
                     Mapping {
@@ -773,6 +772,7 @@ impl super::Binding {
             let (state, mut cell) = slot.together(held, binding.state());
             let view = state.view(id)?;
             finish(view.projection, &mut cell)?;
+            *state.view_count(id.context()).expect("retained Context") -= 1;
             let mapping = state
                 .mappings
                 .original(mapping_id)

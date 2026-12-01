@@ -121,3 +121,47 @@ impl LocalNest<'_, '_> {
         })?
     }
 }
+
+impl super::super::State {
+    /// All Units, including Ending and in-flight associations, remain in the
+    /// paid member directory until the original joint Ended commit.
+    pub(in crate::basis::nest) fn cpu_audience(
+        &mut self,
+        id: ContextId,
+        audience: Option<crate::basis::cell::Audience>,
+    ) -> Result<crate::basis::cell::Audience, Error> {
+        use crate::basis::cell::{AccessRequest, Audience};
+        let Some(Audience::Units(context, allowed)) = audience else {
+            return Ok(Audience::Cpu(id));
+        };
+        if context != id {
+            return Err(Error::Cell(crate::basis::cell::Error::Scope));
+        }
+        let count = if id.is_local() {
+            self.inline_units
+        } else {
+            self.additional(id)?.units
+        };
+        if count != 0 {
+            let members = self.members.as_ref().ok_or(Error::Scope)?;
+            if members.records.capacity() > AccessRequest::MAX_RESERVATIONS {
+                return Err(Error::Capacity);
+            }
+            let mut admitted = 0;
+            for slot in 0..members.records.capacity() {
+                if let Some((_, m)) = members.records.published_at(slot)
+                    && m.context == id
+                {
+                    if !allowed.contains(&m.unit) {
+                        return Err(Error::Cell(crate::basis::cell::Error::Scope));
+                    }
+                    admitted += 1;
+                }
+            }
+            if admitted != count {
+                return Err(Error::Scope);
+            }
+        }
+        Ok(Audience::Units(context, allowed))
+    }
+}

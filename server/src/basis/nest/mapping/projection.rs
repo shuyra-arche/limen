@@ -419,6 +419,7 @@ impl Binding {
 
 /// Discover the original physical and grant Turns once; revalidate their
 /// authority together with the caller's other admission and hardware state.
+#[derive(Clone, Copy)]
 pub(in crate::basis::nest) struct ProjectionAdmission {
     id: ProjectionId,
     slot: &'static cell::CellSlot,
@@ -982,9 +983,16 @@ impl Editor<'_, '_, '_> {
             // commit write; nothing fallible follows.
             let replacement = input
                 .as_ref()
-                .map(|input| input.accept(held, id.consumer(), cell::Audience::Cpu(id.context())))
-                .transpose()
-                .map_err(Error::Cell)?;
+                .map(|input| {
+                    let audience = held
+                        .access(binding.state())
+                        .expect("original Nest")
+                        .cpu_audience(id.context(), input.audience)?;
+                    input
+                        .accept(held, id.consumer(), audience)
+                        .map_err(Error::Cell)
+                })
+                .transpose()?;
             if let Some(receiver) = completion {
                 receiver
                     .attach(
@@ -1164,6 +1172,105 @@ impl Editor<'_, '_, '_> {
             return Ok(ProjectionProgress::Pending);
         }
         self.settle_projection(id, mode)
+    }
+}
+
+/// The fixed supervisor profile joins all reachable views on Unit publication.
+/// Discovery releases the Nest between directory slots. Publication checks the
+/// count and every original identity, including any in-flight or closing view.
+pub(crate) const UNIT_VIEW_LIMIT: usize = 3;
+pub(crate) struct UnitViews([Option<ProjectionAdmission>; UNIT_VIEW_LIMIT]);
+
+impl Binding {
+    pub(crate) fn unit_views(self) -> Result<UnitViews, Error> {
+        let (count, capacity) = self.state().acquire(|state| {
+            let count = *state.view_count(self.context())?;
+            let capacity = if self.context().is_local() {
+                state.mappings.entries.capacity()
+            } else {
+                state
+                    .secondaries
+                    .as_ref()
+                    .map_or(0, |directory| directory.records.capacity())
+            };
+            Ok::<_, Error>((count, capacity))
+        })??;
+        if count > UNIT_VIEW_LIMIT {
+            return Err(Error::Capacity);
+        }
+        let mut views = UnitViews([None; UNIT_VIEW_LIMIT]);
+        if count == 0 {
+            return Ok(views);
+        }
+        let mut found = 0;
+        for slot in 0..capacity {
+            let id = self.state().acquire(|state| {
+                if self.context().is_local() {
+                    state
+                        .mappings
+                        .entries
+                        .published_at(slot)
+                        .and_then(|(_, m)| {
+                            matches!(m.primary, Inline::Live(_)).then_some(m.id.projection())
+                        })
+                } else {
+                    state
+                        .secondaries
+                        .as_ref()?
+                        .records
+                        .published_at(slot)
+                        .map(|(_, v)| v.id)
+                        .filter(|id| id.context() == self.context())
+                }
+            })?;
+            if let Some(id) = id {
+                views.0[found] = Some(self.projection_admission(id)?);
+                found += 1;
+                if found == count {
+                    break;
+                }
+            }
+        }
+        Ok(views)
+    }
+}
+
+impl UnitViews {
+    pub(crate) fn plan(
+        &self,
+        plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
+    ) -> Result<(), Error> {
+        for view in self.0.iter().flatten() {
+            view.plan(plan)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn validate(
+        &self,
+        binding: Binding,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        unit: crate::basis::unit::UnitId,
+    ) -> Result<(), Error> {
+        let state = held.access(binding.state()).expect("original Nest");
+        if *state.view_count(binding.context())? != self.0.iter().flatten().count() {
+            return Err(Error::Busy);
+        }
+        for view in self.0.iter().flatten() {
+            view.with_view(binding, super::Backend::InstalledCpu, held, |record, _| {
+                if record.projection.phase != ProjectionPhase::Active {
+                    return Err(Error::Shut);
+                }
+                if !record
+                    .projection
+                    .access
+                    .admits_unit(binding.context(), unit)
+                {
+                    return Err(Error::Scope);
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 }
 

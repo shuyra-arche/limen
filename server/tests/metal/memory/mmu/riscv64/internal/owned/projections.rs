@@ -32,6 +32,7 @@ enum Command {
         Result<u64, nest::Error>,
     ),
     Advance(ProjectionId, ProjectionProgress),
+    DenyUnit(nest::ContextId, nest::Error),
     Write(u64),
     Read(u64),
 }
@@ -68,6 +69,7 @@ pub(super) fn on_peer(slot: &CpuContextSlot) {
                 expected
             );
         }
+        Command::DenyUnit(context, expected) => smp::deny_new_unit(context, expected),
         Command::Write(value) => unsafe { (ADDRESS as *mut u64).write_volatile(value) },
         Command::Read(expected) => {
             unsafe { mapping::image::expect_store_fault(ADDRESS) };
@@ -142,7 +144,11 @@ pub(super) fn check(
                 .prepare(
                     cell,
                     bytes,
-                    cell::AccessRequest::for_context(context, Rights::READ),
+                    if primary_first {
+                        cell::AccessRequest::for_units(context, &[], Rights::READ).unwrap()
+                    } else {
+                        cell::AccessRequest::for_context(context, Rights::READ)
+                    },
                     &PEER,
                     Fast,
                 )
@@ -181,7 +187,13 @@ pub(super) fn check(
         assert_ne!(inline, additional);
         assert_eq!(additional.context(), context);
         assert_eq!(additional.mapping(), mapping);
+        if !primary_first {
+            issue(Command::DenyUnit(context, nest::Error::Shut));
+        }
         issue(Command::Advance(additional, ProjectionProgress::Active));
+        if primary_first {
+            issue(Command::DenyUnit(context, nest::Error::Scope));
+        }
         let pte = FORMAT
             .leaf(PhysicalAddress::new(start), 0, LeafAccess::ReadOnly)
             .unwrap();

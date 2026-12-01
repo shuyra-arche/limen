@@ -12,7 +12,7 @@ pub(super) struct Secondary {
     context_next: Option<ProjectionId>,
     previous: Option<ProjectionId>,
     pub(super) next: Option<ProjectionId>,
-    id: ProjectionId,
+    pub(super) id: ProjectionId,
     pub(super) projection: Projection,
 }
 
@@ -33,7 +33,7 @@ impl<const N: usize> Default for ProjectionStorage<N> {
 }
 
 pub(in super::super) struct Secondaries {
-    records: GenerationTable<'static, usize, Secondary>,
+    pub(super) records: GenerationTable<'static, usize, Secondary>,
     scope: usize,
 }
 
@@ -405,6 +405,7 @@ impl Editor<'_, '_, '_> {
                 {
                     return Err(Error::Scope);
                 }
+                let audience = state.cpu_audience(request.context, input.audience)?;
                 let branch = request
                     .permit
                     .prepare_use(held, id.target())
@@ -416,11 +417,7 @@ impl Editor<'_, '_, '_> {
                     .transpose()
                     .map_err(Error::Pend)?;
                 let accepted = input
-                    .accept(
-                        held,
-                        id.consumer(),
-                        crate::basis::cell::Audience::Cpu(request.context),
-                    )
+                    .accept(held, id.consumer(), audience)
                     .map_err(Error::Cell)?;
                 let registration = branch.publish(held);
                 let span_registration = span_use.map(|prepared| prepared.publish(held));
@@ -460,6 +457,7 @@ impl State {
         let next = mapping.first_peer.replace(id);
         mapping.accepting += 1;
         mapping.retained += 1;
+        *self.view_count(id.context()).expect("original Context") += 1;
         let context_next = self.context_head(id.context()).replace(id);
         self.secondaries
             .as_mut()
