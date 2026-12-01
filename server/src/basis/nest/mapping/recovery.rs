@@ -246,8 +246,8 @@ impl super::super::State {
         let page = InternalAddress::new(terms.address.get() & !(super::super::PAGE_BYTES - 1))
             .range(ByteLength::new(super::super::PAGE_BYTES))
             .ok_or(Error::Scope)?;
-        self.allows_new_effect(page)?;
-        if let Some(mapping) = self.mappings.at(terms.address) {
+        self.allows_new_effect(page.into())?;
+        if let Some(mapping) = self.mappings.at(terms.address.into()) {
             if mapping.placement != super::super::Placement::Reserved(terms.span)
                 || !self.mappings.original(mapping.id)?.admits_project()
                 || self.at_endpoints(mapping.id, terms.context)?.is_some()

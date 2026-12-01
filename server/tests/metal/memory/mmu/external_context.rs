@@ -7,9 +7,10 @@ use limen_server::{
     basis::{
         cell::{AccessPreparation, AccessRequest, AccessStorage, CellOrigin, CellSlot, Rights},
         nest::{
-            self, ContextPermit, ContextStorage, NestWorker, MappingRetirement, MappingStorage,
-            Nest, NestClose, NestManagement, Progress, ProjectionProgress, ProjectionRetirement,
-            RequesterAssociation, RequesterProgress, RequesterSlot, SpanStorage,
+            self, ContextPermit, ContextStorage, MappingRetirement, MappingStorage, Nest,
+            NestClose, NestManagement, NestWorker, Progress, ProjectionProgress,
+            ProjectionRetirement, RequesterAssociation, RequesterProgress, RequesterSlot,
+            SpanStorage,
         },
         pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
     },
@@ -306,7 +307,9 @@ pub(crate) fn check(
     static mut EXCLUSIONS: nest::ExclusionStorage<1> = nest::ExclusionStorage::new();
     nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
         .unwrap();
-    let (id, management, _) = nest.publish_empty(domain, &CONTROL, &CLOSE, Fast).unwrap();
+    let (id, management, _) = nest
+        .publish_empty(domain.into(), &CONTROL, &CLOSE, Fast)
+        .unwrap();
     let (mut owner, admin, _) =
         unsafe { nest.attach_device_context(management, root, &ADMIN, Fast) }
             .ok()

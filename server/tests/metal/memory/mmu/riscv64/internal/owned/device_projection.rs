@@ -576,7 +576,7 @@ pub(super) fn check(
     RECEIPT
         .acknowledge(RECEIPT.observe(mapping.mapping()).unwrap().unwrap())
         .unwrap();
-    assert_eq!(owner.mapping_at(va), Ok(None));
+    assert_eq!(owner.mapping_at(va.into()), Ok(None));
     SOURCE.shut(cell, Fast).unwrap();
     assert_eq!(child.prepare(&DEVICE, Fast), Err(cell::Error::Shut));
     SOURCE.release_grant(cell).unwrap();

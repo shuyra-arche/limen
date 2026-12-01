@@ -2,7 +2,7 @@
 use super::UnitId;
 use crate::{
     basis::{
-        copy::FaultNotice,
+        nest::FaultNotice,
         nest::{ContextPermit, RecoveryAttempt},
         pend::HoldingAccess,
         sign::{SignId, TockId},

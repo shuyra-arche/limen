@@ -1,10 +1,10 @@
 //! Bounded discovery of original uses under a closed ordinary admission gate.
 
 #[cfg(limen_cooperative)]
-use super::AccessConsumer;
+use super::super::AccessConsumer;
 #[cfg(any(limen_cooperative, test))]
-use super::maintenance::{MaintenanceId, MaintenancePhase};
-use super::{
+use super::super::maintenance::{MaintenanceId, MaintenancePhase};
+use super::super::{
     AccessId, AccessPreparation, AccessState, Admission, CellId, CellOrigin, CellSlot, Error, Role,
     State, TurnMode,
 };
@@ -65,7 +65,10 @@ impl CellOrigin {
 }
 
 impl AccessCursor {
-    pub(super) fn new(cell: CellId, slot: &'static CellSlot) -> Result<Self, Error> {
+    pub(in crate::basis::cell) fn new(
+        cell: CellId,
+        slot: &'static CellSlot,
+    ) -> Result<Self, Error> {
         let cursor = Self {
             cell,
             slot,
@@ -79,7 +82,7 @@ impl AccessCursor {
     pub(in crate::basis) fn maintaining(
         id: MaintenanceId,
         slot: &'static CellSlot,
-        held: &mut super::TurnAccess<'_>,
+        held: &mut super::super::TurnAccess<'_>,
     ) -> Result<Self, Error> {
         let cursor = Self {
             cell: id.cell,
@@ -214,7 +217,7 @@ impl AccessCursor {
     #[cfg(limen_cooperative)]
     pub(in crate::basis) fn check_consumer(
         &self,
-        held: &mut super::CellTurn<'_>,
+        held: &mut super::super::CellTurn<'_>,
         consumer: AccessConsumer,
         access: AccessId,
     ) -> Result<bool, Error> {
@@ -239,7 +242,7 @@ impl AccessCursor {
     #[cfg(limen_cooperative)]
     pub(in crate::basis) fn acknowledge(
         &mut self,
-        held: &mut super::CellTurn<'_>,
+        held: &mut super::super::CellTurn<'_>,
         access: AccessId,
     ) {
         self.step(held.state, access.0.slot().index())

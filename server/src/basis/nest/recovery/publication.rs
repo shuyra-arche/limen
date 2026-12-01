@@ -31,8 +31,8 @@ impl MappingSource for Publish {
     fn validate(
         &self,
         held: &mut TurnAccess<'_>,
-        span: InternalRange,
-        target: InternalRange,
+        span: NestRange,
+        target: NestRange,
         region: CellRegion,
     ) -> Result<(), Error> {
         let ctx = self.original.terms.context;
@@ -62,7 +62,8 @@ impl MappingSource for Publish {
                     .terms
                     .address
                     .range(ByteLength::new(1))
-                    .ok_or(Error::Scope)?,
+                    .ok_or(Error::Scope)?
+                    .into(),
             )
         {
             return Err(Error::Scope);
@@ -167,7 +168,7 @@ impl super::super::mapping::Editor<'_, '_, '_> {
             InternalAddress::new(original.terms.address.get() & !(super::super::PAGE_BYTES - 1));
         let existing = binding
             .state()
-            .acquire(|state| state.mappings.at(address).map(|m| m.id))?;
+            .acquire(|state| state.mappings.at(address.into()).map(|m| m.id))?;
         let work = Publish {
             binding,
             existing,

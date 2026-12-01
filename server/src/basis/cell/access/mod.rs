@@ -10,3 +10,19 @@ pub(in crate::basis::cell) use preparation::Preparation;
 mod accepted;
 #[cfg(limen_cooperative)]
 pub(in crate::basis) use accepted::{AcceptedAccess, PreparedAccess};
+
+mod record;
+mod store;
+#[cfg(any(limen_cooperative, test))]
+pub use record::AccessConsumer;
+pub use record::AccessId;
+pub(in crate::basis::cell) use record::{AccessPhase, AccessRecord, AccessState};
+pub use store::AccessStorage;
+pub(in crate::basis::cell) use store::{AccessStore, OrdinaryAccesses};
+
+mod discovery;
+pub use discovery::{AccessCursor, AccessDiscovery};
+#[cfg(limen_cooperative)]
+mod grant;
+#[cfg(limen_cooperative)]
+pub use grant::PhysicalGrant;

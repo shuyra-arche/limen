@@ -178,7 +178,7 @@ pub(super) unsafe fn check(
         )
         .unwrap();
     let span = owner
-        .reserve_span(range(address, address + 2 * PAGE))
+        .reserve_span(range(address, address + 2 * PAGE).into())
         .unwrap();
     let mapping =
         unsafe { owner.map(span, InternalAddress::new(address), &ACCESS, access, Fast) }.unwrap();

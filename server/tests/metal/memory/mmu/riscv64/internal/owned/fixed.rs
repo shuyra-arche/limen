@@ -66,7 +66,9 @@ fn open(input: &Input) -> Fixed {
     let window = InternalAddress::new(START)
         .range(ByteLength::new(PAGE))
         .unwrap();
-    let (owner, management, _) = nest.publish_empty(window, &MANAGE, &CLOSE, Fast).unwrap();
+    let (owner, management, _) = nest
+        .publish_empty(window.into(), &MANAGE, &CLOSE, Fast)
+        .unwrap();
     let (context, permit, _) =
         unsafe { nest.create_fixed_context(management, &GRANT, &control, Fast) }.unwrap();
     assert_eq!(nest.inspect_context(permit, Fast).unwrap().root, None);
@@ -385,6 +387,7 @@ fn retire(
         InternalAddress::new(BYTE)
             .range(ByteLength::new(1))
             .unwrap()
+            .into()
     );
     RETIRE.acknowledge(receipt).unwrap();
     let withdrawn = WITHDRAW.observe(view).unwrap().unwrap();

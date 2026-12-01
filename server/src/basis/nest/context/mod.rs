@@ -1,7 +1,7 @@
 //! Generational Contexts and their separately retained native materials.
 
 mod authority;
-use crate::metal::memory::mmu::external::usage::controller as device;
+use crate::metal::memory::mmu::treaty::device;
 pub use device::RequesterBinding;
 pub type DeviceRoot = device::DeviceRoot<CellPage>;
 mod processor;

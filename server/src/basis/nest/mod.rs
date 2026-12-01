@@ -4,12 +4,12 @@
 
 use core::ptr;
 
-use limen_treaty::model::{ByteLength, InternalAddress, InternalRange};
+use limen_treaty::model::{ByteLength, InternalAddress, NestRange};
 
 /// Locate a target in a source window after checking the original Nest interval.
 pub(crate) fn relative_source_range(
-    span: InternalRange,
-    target: InternalRange,
+    span: NestRange,
+    target: NestRange,
     granule: limen_treaty::model::PageSize,
 ) -> Result<limen_treaty::model::ByteRange, Error> {
     use limen_treaty::model::ByteOffset;
@@ -20,6 +20,16 @@ pub(crate) fn relative_source_range(
     ByteOffset::new(offset.get())
         .range(target.length())
         .ok_or(Error::Scope)
+}
+
+/// Native CPU operations independently admit geometry, permissions and the
+/// installed root before a logical proposal can have any effect.
+fn cpu_range(range: NestRange) -> limen_treaty::model::InternalRange {
+    limen_treaty::model::InternalRange::new(
+        InternalAddress::new(range.start().get()),
+        InternalAddress::new(range.end().get()),
+    )
+    .expect("nonempty original range")
 }
 
 mod authority;
@@ -41,7 +51,9 @@ mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
 mod recovery;
 #[cfg(target_arch = "riscv64")]
-pub(crate) use recovery::FaultTarget;
+pub use recovery::FaultNotice;
+#[cfg(target_arch = "riscv64")]
+pub(crate) use recovery::{FaultTarget, route::RouteUse};
 pub use recovery::{
     RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryObservation,
     RecoveryRequestId, RecoveryRequests, RecoveryStorage,
@@ -108,7 +120,7 @@ pub enum Progress {
 pub struct Observation {
     pub root: Option<TableId>,
     /// Explicit Internal address window when supplied at construction.
-    pub domain: Option<InternalRange>,
+    pub domain: Option<NestRange>,
     pub phase: Phase,
     pub recoverable_refs: usize,
 }
@@ -140,13 +152,13 @@ pub enum Error {
     Exhausted,
 }
 
-impl From<crate::metal::memory::mmu::external::usage::controller::Error> for Error {
-    fn from(error: crate::metal::memory::mmu::external::usage::controller::Error) -> Self {
-        use crate::metal::memory::mmu::external::usage::controller::Error as Native;
+impl From<crate::metal::memory::mmu::treaty::device::Error> for Error {
+    fn from(error: crate::metal::memory::mmu::treaty::device::Error) -> Self {
+        use crate::metal::memory::mmu::treaty::device::Error as Native;
         match error {
             Native::Iommu(e) => Self::Iommu(e),
-            #[cfg(not(target_arch = "riscv64"))]
             Native::Scope => Self::Scope,
+            Native::State => Self::State,
             #[cfg(target_arch = "aarch64")]
             Native::Smmu(e) => Self::Smmu(e),
             #[cfg(target_arch = "x86_64")]
@@ -198,13 +210,13 @@ struct Record {
     id: NestId,
     owner_context: Option<ContextId>,
     worker_attached: bool,
-    domain: Option<InternalRange>,
+    domain: Option<NestRange>,
     phase: Phase,
     recoverable_refs: usize,
 }
 
 impl State {
-    fn check_reservation(&self, range: InternalRange) -> Result<(), Error> {
+    fn check_reservation(&self, range: NestRange) -> Result<(), Error> {
         if self
             .record
             .as_ref()
@@ -484,7 +496,7 @@ impl NestWorker<'_, '_> {
     /// Reserve a page-aligned ordinary interval in the exact owned local
     /// root's original unoccupied layout. This trusted owner does not imply
     /// a public NestPermit or a Recoverable Span.
-    pub fn reserve_span(&mut self, range: InternalRange) -> Result<SpanId, Error> {
+    pub fn reserve_span(&mut self, range: NestRange) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
         self.binding.state().acquire(|state| {
             let record = state.record(self.id())?;
@@ -496,7 +508,7 @@ impl NestWorker<'_, '_> {
         })?
     }
 
-    pub(crate) fn check_span_reservation(&self, range: InternalRange) -> Result<(), Error> {
+    pub(crate) fn check_span_reservation(&self, range: NestRange) -> Result<(), Error> {
         check_span_alignment(range)?;
         self.binding.state().acquire(|state| {
             let record = state.record(self.id())?;
@@ -509,7 +521,7 @@ impl NestWorker<'_, '_> {
         // Nest Turn acquisition. Never acquire table Turns under the Nest.
         if !self
             .root
-            .admits_span(range, TurnMode::Slow)
+            .admits_span(cpu_range(range), TurnMode::Slow)
             .map_err(Error::Table)?
         {
             return Err(Error::Scope);
@@ -520,7 +532,7 @@ impl NestWorker<'_, '_> {
     fn check_layout(
         &self,
         placement: Placement,
-        range: InternalRange,
+        range: NestRange,
         mode: TurnMode,
     ) -> Result<(), Error> {
         // A reserved span already checked the root's original layout.
@@ -528,7 +540,10 @@ impl NestWorker<'_, '_> {
             return Err(Error::Table(TableError::State));
         }
         if placement == Placement::Standalone
-            && !self.root.admits_span(range, mode).map_err(Error::Table)?
+            && !self
+                .root
+                .admits_span(cpu_range(range), mode)
+                .map_err(Error::Table)?
         {
             return Err(Error::Scope);
         }
@@ -538,7 +553,7 @@ impl NestWorker<'_, '_> {
     fn check_supply(
         &self,
         placement: Placement,
-        range: InternalRange,
+        range: NestRange,
         mode: TurnMode,
     ) -> Result<(), Error> {
         if self.work.prepared.is_some() || self.work.active.is_some() {
@@ -568,7 +583,7 @@ impl NestWorker<'_, '_> {
         let range = address
             .range(ByteLength::new(PAGE_BYTES))
             .ok_or(Error::Scope)?;
-        self.check_supply(placement.into(), range, mode)?;
+        self.check_supply(placement.into(), range.into(), mode)?;
         self.root.missing_table(address, mode).map_err(Error::Table)
     }
 
@@ -583,14 +598,14 @@ impl NestWorker<'_, '_> {
     pub unsafe fn supply_paths(
         &mut self,
         placement: impl Into<Placement>,
-        range: InternalRange,
+        range: NestRange,
         roots: &[(&'static OwnedTable<CellPage>, TableId)],
         mode: TurnMode,
     ) -> Result<(), Error> {
         self.check_supply(placement.into(), range, mode)?;
         // The trusted NestWorker is the exclusive Span/translation editor.
         // No Nest Turn is held across the actual table/Cell commit.
-        unsafe { self.root.supply_paths(range, roots, mode) }.map_err(Error::Table)
+        unsafe { self.root.supply_paths(cpu_range(range), roots, mode) }.map_err(Error::Table)
     }
 
     /// Complete an already accepted table supply even if its Span closed.
@@ -841,7 +856,7 @@ impl NestWorker<'_, '_> {
     }
 }
 
-pub(crate) fn check_span_alignment(range: InternalRange) -> Result<(), Error> {
+pub(crate) fn check_span_alignment(range: NestRange) -> Result<(), Error> {
     if !range.start().get().is_multiple_of(PAGE_BYTES)
         || !range.end().get().is_multiple_of(PAGE_BYTES)
     {

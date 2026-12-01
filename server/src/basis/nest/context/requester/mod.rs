@@ -9,16 +9,13 @@ use super::{
     RequesterSlotId, TurnMode,
 };
 use crate::metal::identity::treaty::Generation;
-use crate::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
+use crate::metal::memory::access::treaty::dma::RequesterDma;
 use crate::{
     basis::pend::{self, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
     metal::{
         identity::treaty::Key,
-        memory::mmu::external::iommu::{self, Controller},
-        platform::{
-            description::treaty::devicetree::{DeviceTree, NodeId},
-            pci::EcamBusMaster,
-        },
+        memory::mmu::external::iommu,
+        platform::description::treaty::devicetree::{DeviceTree, NodeId},
         sync::treaty::TurnWorkspace,
     },
 };
@@ -26,12 +23,7 @@ use core::{cell::RefCell, num::NonZeroUsize, ptr};
 pub use dma::RequesterMembers;
 pub use group::{RequesterPairObservation, RequesterPeer};
 
-/// The source owner retains both independent controls. The first supported
-/// profile dedicates this controller to the slot until it is reclaimed.
-pub struct RequesterControl<C = Controller<'static>> {
-    pub controller: C,
-    pub function: EcamBusMaster<'static>,
-}
+pub use crate::metal::memory::mmu::treaty::device::source::RequesterControl;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequesterAssociation {
@@ -88,23 +80,57 @@ impl super::super::State {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Qualification {
+    Qualified,
+    Closing,
+}
+
+enum Position {
+    Vacant,
+    Reserved(RequesterReservation),
+    Occupied(Association),
+}
+
+impl Position {
+    fn reservation(&self) -> Option<RequesterReservation> {
+        match self {
+            Self::Reserved(id) => Some(*id),
+            _ => None,
+        }
+    }
+    fn association(&self) -> Option<Association> {
+        match self {
+            Self::Occupied(original) => Some(*original),
+            _ => None,
+        }
+    }
+    fn association_mut(&mut self) -> Option<&mut Association> {
+        match self {
+            Self::Occupied(original) => Some(original),
+            _ => None,
+        }
+    }
+}
+
 struct Resident {
     generation: Option<Generation>,
-    reservation: Option<RequesterReservation>,
-    qualified: bool,
+    qualification: Qualification,
     guarded_nest: Option<NestId>,
     control: RequesterControl<NativeController>,
     dma: Option<&'static mut dyn RequesterDma>,
-    peer: Option<group::Peer>,
+    peer: Option<crate::metal::memory::mmu::treaty::device::peer::Peer>,
     input: u32,
-    current: Option<Association>,
+    position: Position,
 }
 
 impl Resident {
     fn withdraw_qualification(&mut self) {
-        self.qualified = false;
-        self.reservation = None;
-        if let Some(active) = self.current.as_mut() {
+        self.qualification = Qualification::Closing;
+        if matches!(self.position, Position::Reserved(_)) {
+            self.position = Position::Vacant;
+        }
+        if let Some(active) = self.position.association_mut() {
             active.withdrawing = true;
         }
     }
@@ -131,13 +157,13 @@ impl RequesterSlot {
     }
 
     fn admit_input<C>(
-        input: Result<u32, Error>,
+        input: Result<u32, crate::metal::memory::mmu::treaty::device::Error>,
         mut control: RequesterControl<C>,
         retain: impl FnOnce(C) -> NativeController,
     ) -> Result<Self, (RequesterControl<C>, Error)> {
         let input = match input {
             Ok(input) => input,
-            Err(e) => return Err((control, e)),
+            Err(e) => return Err((control, e.into())),
         };
         match control.function.enabled() {
             Ok(false) => (),
@@ -146,8 +172,7 @@ impl RequesterSlot {
         }
         Ok(Self(RefCell::new(Some(Resident {
             generation: None,
-            reservation: None,
-            qualified: true,
+            qualification: Qualification::Qualified,
             guarded_nest: None,
             control: RequesterControl {
                 controller: retain(control.controller),
@@ -156,7 +181,7 @@ impl RequesterSlot {
             dma: None,
             peer: None,
             input,
-            current: None,
+            position: Position::Vacant,
         }))))
     }
 
@@ -168,10 +193,10 @@ impl RequesterSlot {
     pub fn reserve(&'static self, context: ContextId) -> Result<RequesterReservation, Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if !local.qualified {
+        if local.qualification == Qualification::Closing {
             return Err(Error::Shut);
         }
-        if local.current.is_some() || local.reservation.is_some() {
+        if !matches!(local.position, Position::Vacant) {
             return Err(Error::Busy);
         }
         let generation = Generation::next(local.generation).ok_or(Error::Exhausted)?;
@@ -181,7 +206,7 @@ impl RequesterSlot {
             generation,
         };
         local.generation = Some(generation);
-        local.reservation = Some(id);
+        local.position = Position::Reserved(id);
         Ok(id)
     }
 
@@ -192,7 +217,7 @@ impl RequesterSlot {
     ) -> Result<R, Error> {
         let inner = self.0.try_borrow().map_err(|_| Error::Busy)?;
         let original = inner.as_ref().ok_or(Error::Gone)?;
-        if !original.qualified || original.reservation != Some(id) {
+        if original.position.reservation() != Some(id) {
             return Err(Error::Gone);
         }
         action()
@@ -201,10 +226,10 @@ impl RequesterSlot {
     pub fn cancel_reservation(&self, id: RequesterReservation) -> Result<(), Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if local.reservation != Some(id) {
+        if local.position.reservation() != Some(id) {
             return Err(Error::Gone);
         }
-        local.reservation = None;
+        local.position = Position::Vacant;
         Ok(())
     }
 
@@ -220,7 +245,7 @@ impl RequesterSlot {
     ) -> Result<(), Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if !local.qualified {
+        if local.qualification == Qualification::Closing {
             return Err(Error::Shut);
         }
         if local.peer.is_some() {
@@ -250,7 +275,8 @@ impl RequesterSlot {
             .map_err(|_| Error::Busy)?
             .as_ref()
             .ok_or(Error::Gone)?
-            .current
+            .position
+            .association()
             .map(|association| association.original))
     }
 
@@ -260,7 +286,7 @@ impl RequesterSlot {
         let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let association = local
             .as_mut()
-            .and_then(|resident| resident.current.as_mut())
+            .and_then(|resident| resident.position.association_mut())
             .filter(|a| a.original == original)
             .ok_or(Error::Gone)?;
         association.withdrawing = true;
@@ -288,9 +314,9 @@ impl RequesterSlot {
         let resident = local.as_ref().ok_or(Error::Gone)?;
         if resident.peer.is_some()
             || resident.guarded_nest.is_some()
-            || resident.current.is_some()
+            || resident.position.association().is_some()
             || resident.dma.is_some()
-            || resident.reservation.is_some()
+            || resident.position.reservation().is_some()
         {
             return Err(Error::Busy);
         }
@@ -409,13 +435,13 @@ impl<W> NestWorker<'_, '_, W> {
         if local.guarded_nest.is_some_and(|id| id != context.nest()) {
             return Err(Error::Busy);
         }
-        if !local.qualified {
+        if local.qualification == Qualification::Closing {
             return Err(Error::Shut);
         }
-        if local.reservation != reservation {
+        if local.position.reservation() != reservation {
             return Err(Error::Gone);
         }
-        if local.current.is_some() {
+        if local.position.association().is_some() {
             return Err(Error::Busy);
         }
         if local.control.function.enabled().map_err(|_| Error::State)? {
@@ -499,8 +525,8 @@ impl<W> NestWorker<'_, '_, W> {
                         grant,
                         revoking: false,
                     });
-                    local.current = Some(Association {
-                        reservation: local.reservation.take(),
+                    local.position = Position::Occupied(Association {
+                        reservation,
                         original,
                         projection,
                         withdrawing: false,
@@ -529,7 +555,7 @@ impl<W> NestWorker<'_, '_, W> {
         }
         let mut inner = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if local.current.map(|a| a.original) != Some(original) {
+        if local.position.association().map(|a| a.original) != Some(original) {
             return Err(Error::Gone);
         }
         let context = original.context;
@@ -537,7 +563,10 @@ impl<W> NestWorker<'_, '_, W> {
         // An accepted aperture belongs to exactly one preclaimed device
         // request. Keep its driver, tree and data exposure until all effects
         // settle, including an uncertain enable or a partial submission.
-        let primary = local.current.as_mut().expect("checked association");
+        let primary = local
+            .position
+            .association_mut()
+            .expect("checked association");
         let primary_drained = if primary.dma_pending {
             if local
                 .dma
@@ -572,7 +601,11 @@ impl<W> NestWorker<'_, '_, W> {
             }
             Ok(member.grant)
         })??;
-        let projection = local.current.expect("checked association").projection;
+        let projection = local
+            .position
+            .association()
+            .expect("checked association")
+            .projection;
         let admission = projection
             .map(|id| nesting.projection_admission(id))
             .transpose()?;
@@ -593,7 +626,11 @@ impl<W> NestWorker<'_, '_, W> {
                         nesting,
                         held,
                         source.id(),
-                        local.current.expect("original association").reservation,
+                        local
+                            .position
+                            .association()
+                            .expect("original association")
+                            .reservation,
                     )
                 })
                 .transpose()?
@@ -622,7 +659,10 @@ impl<W> NestWorker<'_, '_, W> {
                 return Err(Error::Scope);
             }
             assert_eq!(usage.binding(), original.binding);
-            let association = local.current.as_mut().expect("checked source association");
+            let association = local
+                .position
+                .association_mut()
+                .expect("checked source association");
             association.withdrawing |= !projected
                 || !open
                 || member.revoking
@@ -669,7 +709,7 @@ impl<W> NestWorker<'_, '_, W> {
                             .unregister(held)
                             .expect("original requester registration");
                     }
-                    local.current = None;
+                    local.position = Position::Vacant;
                     Ok(RequesterProgress::Returned)
                 }
                 _ => Ok(RequesterProgress::Pending),
@@ -703,9 +743,9 @@ impl<W> NestWorker<'_, '_, W> {
         {
             return Err(Error::Busy);
         }
-        if local.current.is_some()
+        if local.position.association().is_some()
             || local.guarded_nest.is_some_and(|id| id != self.id())
-            || !local.qualified
+            || local.qualification == Qualification::Closing
             || local.control.function.enabled().map_err(|_| Error::State)?
         {
             return Err(Error::Busy);
@@ -724,7 +764,8 @@ impl<W> NestWorker<'_, '_, W> {
             {
                 return Err(Error::Busy);
             }
-            let range = state.exclusion_range(projection, source.id(), local.reservation)?;
+            let range =
+                state.exclusion_range(projection, source.id(), local.position.reservation())?;
             let slot = state
                 .exclusions
                 .iter_mut()
@@ -763,7 +804,9 @@ impl Nest {
         {
             return Err(Error::Busy);
         }
-        if local.current.is_some() || local.control.function.enabled().map_err(|_| Error::State)? {
+        if local.position.association().is_some()
+            || local.control.function.enabled().map_err(|_| Error::State)?
+        {
             return Err(Error::Busy);
         }
         self.state.acquire(|state| {

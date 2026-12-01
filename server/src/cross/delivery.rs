@@ -8,7 +8,7 @@ use crate::{
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
-use limen_treaty::model::InternalRange;
+use limen_treaty::model::NestRange;
 
 use super::{
     HoldingSource,
@@ -130,7 +130,7 @@ pub fn derive_reserve_to_cage(
     storage: &'static RecordSlot<NestReserve>,
     owner: &CageOwner,
     receive: LocalReceive,
-    window: InternalRange,
+    window: NestRange,
     mode: TurnMode,
 ) -> Result<(LocalHandle, BranchRevoker), Error> {
     nest::check_span_alignment(window)?;
@@ -150,7 +150,7 @@ pub fn derive_reserve_to_cage(
 pub fn reserve_nest_span(
     source: (CageSource<'_>, LocalHandle),
     nest: &mut NestWorker<'_, '_>,
-    range: InternalRange,
+    range: NestRange,
     mode: TurnMode,
 ) -> Result<SpanId, Error> {
     nest.check_span_reservation(range)?;

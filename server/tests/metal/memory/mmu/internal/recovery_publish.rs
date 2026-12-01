@@ -26,13 +26,13 @@ pub(super) fn check(
     let page = address + PAGE;
     #[cfg(target_arch = "riscv64")]
     let previous = {
-        let previous = owner.reserve_span(domain).unwrap();
+        let previous = owner.reserve_span(domain.into()).unwrap();
         owner.begin_release_span(previous).unwrap();
         owner.finish_release_span(previous).unwrap();
         previous
     };
     let span = owner
-        .reserve_recoverable_span(domain, reserve, source, Rights::READ_WRITE, Fast)
+        .reserve_recoverable_span(domain.into(), reserve, source, Rights::READ_WRITE, Fast)
         .unwrap();
     let terms = RecoveryAddress {
         context: owner.context(),

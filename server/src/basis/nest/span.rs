@@ -2,7 +2,7 @@
 
 use core::{cmp::Ordering, ptr};
 
-use limen_treaty::model::{InternalAddress, InternalRange};
+use limen_treaty::model::{NestAddress, NestRange};
 
 use crate::{
     basis::pend::{LeafAuthorization, Registration},
@@ -25,7 +25,7 @@ pub enum SpanPhase {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpanObservation {
-    pub range: InternalRange,
+    pub range: NestRange,
     pub phase: SpanPhase,
 }
 
@@ -33,7 +33,7 @@ struct Span {
     recoverable: bool,
     mapping_cursor: usize,
     id: SpanId,
-    range: InternalRange,
+    range: NestRange,
     phase: SpanPhase,
     root: LeafAuthorization<SpanId>,
     authorization: Option<Registration>,
@@ -60,7 +60,7 @@ impl<const CAPACITY: usize> Default for SpanStorage<CAPACITY> {
 }
 
 pub(super) struct SpanIndex {
-    retirement_after: InternalAddress,
+    retirement_after: NestAddress,
     scope: usize,
     entries: GenerationTable<'static, usize, Span>,
     tree: Tree,
@@ -77,7 +77,7 @@ impl SpanIndex {
         let entries =
             GenerationTable::new(scope, &mut storage.entries).map_err(|_| Error::Capacity)?;
         Ok(Self {
-            retirement_after: InternalAddress::new(0),
+            retirement_after: NestAddress::new(0),
             scope,
             entries,
             tree: Tree::new(&mut storage.links),
@@ -88,7 +88,7 @@ impl SpanIndex {
         self.tree.is_empty()
     }
 
-    pub(super) fn position(&self, range: InternalRange) -> Result<Insertion, Error> {
+    pub(super) fn position(&self, range: NestRange) -> Result<Insertion, Error> {
         self.tree
             .prepare(|slot| {
                 let (_, span) = self
@@ -109,7 +109,7 @@ impl SpanIndex {
     pub(super) fn prepare(
         &self,
         nest: NestId,
-        range: InternalRange,
+        range: NestRange,
     ) -> Result<(Insertion, SpanId), Error> {
         let position = self.position(range)?;
         let key = self.entries.next_key().map_err(|error| match error {
@@ -124,7 +124,7 @@ impl SpanIndex {
         &mut self,
         position: Insertion,
         id: SpanId,
-        range: InternalRange,
+        range: NestRange,
         authorization: Option<Registration>,
     ) {
         let reservation = self.entries.reserve().expect("preflighted Span");
@@ -144,7 +144,7 @@ impl SpanIndex {
         self.tree.insert(key.slot(), position);
     }
 
-    pub(super) fn reserve(&mut self, nest: NestId, range: InternalRange) -> Result<SpanId, Error> {
+    pub(super) fn reserve(&mut self, nest: NestId, range: NestRange) -> Result<SpanId, Error> {
         let (position, id) = self.prepare(nest, range)?;
         self.publish(position, id, range, None);
         Ok(id)
@@ -181,7 +181,7 @@ impl SpanIndex {
         self.original(id).expect("new Span").recoverable = true;
     }
 
-    pub(super) fn check_map(&mut self, id: SpanId, range: InternalRange) -> Result<(), Error> {
+    pub(super) fn check_map(&mut self, id: SpanId, range: NestRange) -> Result<(), Error> {
         let span = self.original(id)?;
         if span.phase != SpanPhase::Open || span.root.resolve().ok() != Some(id) {
             return Err(Error::Shut);
@@ -228,7 +228,7 @@ impl SpanIndex {
         Ok(slot)
     }
 
-    pub(super) fn next_retirement(&mut self) -> Option<(SpanId, SpanPhase, InternalRange)> {
+    pub(super) fn next_retirement(&mut self) -> Option<(SpanId, SpanPhase, NestRange)> {
         let slot = self
             .tree
             .lower_bound(|slot| {

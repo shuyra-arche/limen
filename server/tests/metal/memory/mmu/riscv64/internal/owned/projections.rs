@@ -273,7 +273,7 @@ pub(super) fn check(
             );
             assert_eq!(owner.observe_projection(inline), Err(nest::Error::Gone));
             assert_eq!(descriptor(primary_table), 0);
-            assert!(owner.mapping_at(address).unwrap().is_some());
+            assert!(owner.mapping_at(address.into()).unwrap().is_some());
             let removal = FIRST_REMOVAL.observe(first).unwrap().unwrap();
             assert_eq!(removal.projection, first);
             assert!(RECEIPT.observe(mapping.mapping()).unwrap().is_none());
@@ -392,7 +392,7 @@ pub(super) fn check(
         }
         assert_eq!(descriptor(primary_table), 0);
         assert_eq!(descriptor(peer_table), 0);
-        assert_eq!(owner.mapping_at(address), Ok(None));
+        assert_eq!(owner.mapping_at(address.into()), Ok(None));
         assert!(matches!(
             owner.mapping_projections(mapping.mapping()),
             Err(nest::Error::Gone)
@@ -460,7 +460,7 @@ pub(super) fn check(
     close_context(owner, additional, change, input);
     assert_eq!(owner.observe_projection(additional), Err(nest::Error::Gone));
     assert_eq!(
-        owner.mapping_at(address).unwrap().unwrap().id,
+        owner.mapping_at(address.into()).unwrap().unwrap().id,
         mapping.mapping()
     );
     unsafe { (ADDRESS as *mut u64).write_volatile(0xca11) };
@@ -506,9 +506,13 @@ fn check_reserved(
     let address = InternalAddress::new(ADDRESS);
     let range = address.range(ByteLength::new(PAGE)).unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
-    let (root, ancestor) = issuer.issue_reserve(&ROOT, range, Fast).unwrap();
-    let (leaf, _) = issuer.derive_reserve(root, &LEAF, range, Fast).unwrap();
-    let span = owner.reserve_span_authorized(range, leaf, Fast).unwrap();
+    let (root, ancestor) = issuer.issue_reserve(&ROOT, range.into(), Fast).unwrap();
+    let (leaf, _) = issuer
+        .derive_reserve(root, &LEAF, range.into(), Fast)
+        .unwrap();
+    let span = owner
+        .reserve_span_authorized(range.into(), leaf, Fast)
+        .unwrap();
     let primary = SOURCE
         .prepare(
             cell,
@@ -599,13 +603,13 @@ fn check_reserved(
         unsafe { owner.advance_revoked_span(span, Fast) },
         Ok(Progress::Pending)
     );
-    assert!(owner.mapping_at(address).unwrap().is_some());
+    assert!(owner.mapping_at(address.into()).unwrap().is_some());
     issue(Command::Advance(extra, ProjectionProgress::Removed));
     assert_eq!(
         unsafe { owner.advance_revoked_span(span, Fast) },
         Ok(Progress::Retired)
     );
-    assert_eq!(owner.mapping_at(address), Ok(None));
+    assert_eq!(owner.mapping_at(address.into()), Ok(None));
     assert_eq!(
         unsafe { mapping::descriptor((peer_table.store, peer_table.id), ADDRESS) },
         0

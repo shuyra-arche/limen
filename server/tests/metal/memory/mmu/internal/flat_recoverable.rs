@@ -149,7 +149,9 @@ struct NativeView {
 }
 
 unsafe fn map(owner: &mut NestWorker<'_, '_>, address: u64, access: AccessId) -> NativeView {
-    let span = owner.reserve_span(range(address, address + PAGE)).unwrap();
+    let span = owner
+        .reserve_span(range(address, address + PAGE).into())
+        .unwrap();
     let mapping = unsafe {
         owner.map(
             span,
@@ -413,7 +415,7 @@ pub(crate) unsafe fn check(
     use limen_server::basis::nest::{Error as NestError, NestReserve};
     static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
     let domain = range(address, address + 2 * PAGE);
-    let (reserve, _) = issuer.issue_reserve(&RESERVE, domain, Fast).unwrap();
+    let (reserve, _) = issuer.issue_reserve(&RESERVE, domain.into(), Fast).unwrap();
     let mut old_source = None;
     let boundary = physical.start().advance(ByteLength::new(PAGE)).unwrap();
     let (stage_ram, candidate_ram) = physical.split(boundary).unwrap();
@@ -667,7 +669,7 @@ pub(crate) unsafe fn check(
         );
         assert_eq!(
             owner.reserve_recoverable_span(
-                range(address, address + PAGE),
+                range(address, address + PAGE).into(),
                 reserve,
                 &window,
                 Rights::READ,
@@ -676,11 +678,11 @@ pub(crate) unsafe fn check(
             Err(NestError::Flat(flat::Error::Scope))
         );
         let bound = owner
-            .reserve_recoverable_span(domain, reserve, &window, Rights::READ, Fast)
+            .reserve_recoverable_span(domain.into(), reserve, &window, Rights::READ, Fast)
             .unwrap();
         assert_eq!(flat.recovery_span(), Ok(Some(bound)));
         assert_eq!(
-            owner.reserve_recoverable_span(domain, reserve, &window, Rights::READ, Fast),
+            owner.reserve_recoverable_span(domain.into(), reserve, &window, Rights::READ, Fast),
             Err(NestError::Flat(flat::Error::Capacity))
         );
         if let Some(prior) = old_source {
@@ -725,7 +727,7 @@ pub(crate) unsafe fn check(
         assert_eq!(flat.recovery_span(), Ok(None));
         old_source = Some(bound);
         let span = owner
-            .reserve_span(range(address, address + 2 * PAGE))
+            .reserve_span(range(address, address + 2 * PAGE).into())
             .unwrap();
         for (destination, proposed) in [(address, &resident), (resident_address, &obsolete)] {
             assert_eq!(
@@ -743,7 +745,7 @@ pub(crate) unsafe fn check(
             );
             assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
             assert_eq!(
-                owner.mapping_at(InternalAddress::new(destination)),
+                owner.mapping_at(InternalAddress::new(destination).into()),
                 Ok(None)
             );
         }
@@ -770,7 +772,7 @@ pub(crate) unsafe fn check(
                     .is_err()
                 );
                 assert_eq!(
-                    owner.mapping_at(InternalAddress::new(resident_address)),
+                    owner.mapping_at(InternalAddress::new(resident_address).into()),
                     Ok(None)
                 );
                 assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
@@ -849,7 +851,7 @@ pub(crate) unsafe fn check(
                 )
                 .unwrap();
             let bound = owner
-                .reserve_recoverable_span(domain, reserve, &window, Rights::READ_WRITE, Fast)
+                .reserve_recoverable_span(domain.into(), reserve, &window, Rights::READ_WRITE, Fast)
                 .unwrap();
             use limen_server::basis::nest::{RecoveryAddress, RecoveryDecision, RecoveryInput};
             static ACTIVE: AccessPreparation = AccessPreparation::new();
@@ -966,7 +968,7 @@ pub(crate) unsafe fn check(
             );
             owner.begin_release_span(bound).unwrap();
             owner.finish_release_span(bound).unwrap();
-            let span = owner.reserve_span(domain).unwrap();
+            let span = owner.reserve_span(domain.into()).unwrap();
             assert_ne!(bound, span);
             assert!(matches!(
                 unsafe {
@@ -982,7 +984,7 @@ pub(crate) unsafe fn check(
                 Err(limen_server::basis::nest::Error::Flat(flat::Error::Pend(_)))
             ));
             assert_eq!(
-                owner.mapping_at(InternalAddress::new(resident_address)),
+                owner.mapping_at(InternalAddress::new(resident_address).into()),
                 Ok(None)
             );
             assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(next)));

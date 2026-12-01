@@ -1,13 +1,13 @@
 //! Prepaid, independently discoverable address duties for the closed PCI profile.
 use super::{Error, Nest, NestId, ProjectionId, RequesterSlotId, State};
-use limen_treaty::model::InternalRange;
+use limen_treaty::model::NestRange;
 
 /// Both identities retain their original generations. The native source slot
 /// cannot be reclaimed or reassigned while it holds this duty.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Exclusion {
     pub projection: ProjectionId,
-    pub range: InternalRange,
+    pub range: NestRange,
     pub source: RequesterSlotId,
 }
 
@@ -55,7 +55,7 @@ impl Nest {
 }
 
 impl State {
-    pub(super) fn allows_new_effect(&self, range: InternalRange) -> Result<(), Error> {
+    pub(super) fn allows_new_effect(&self, range: NestRange) -> Result<(), Error> {
         if self
             .fixed_exclusion
             .is_some_and(|duty| duty.range.overlaps(range))
@@ -80,7 +80,7 @@ impl State {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FixedExclusion {
     pub projection: ProjectionId,
-    pub range: InternalRange,
+    pub range: NestRange,
 }
 
 impl Nest {

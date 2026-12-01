@@ -704,11 +704,13 @@ pub(super) fn check_unit_commit(
 ) {
     let source = SOURCE.create().unwrap();
     let target = unsafe { (&mut *(&raw mut TARGET_OWNER)).write(TARGET.create().unwrap()) };
-    let (root, _) = issuer.issue_reserve(&ROOT, window, Fast).unwrap();
+    let (root, _) = issuer.issue_reserve(&ROOT, window.into(), Fast).unwrap();
     let mut holding = root;
     let mut chain = [root; PATH.len()];
     for (slot, child) in PATH.iter().zip(&mut chain) {
-        (holding, _) = issuer.derive_reserve(holding, slot, window, Fast).unwrap();
+        (holding, _) = issuer
+            .derive_reserve(holding, slot, window.into(), Fast)
+            .unwrap();
         *child = holding;
     }
     for order in 0..10 {

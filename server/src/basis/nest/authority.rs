@@ -1,6 +1,6 @@
 //! Range-scoped reservation authority from the actual installed Nest owner.
 
-use limen_treaty::model::InternalRange;
+use limen_treaty::model::NestRange;
 
 use crate::{
     basis::{
@@ -22,12 +22,12 @@ use super::{Binding, Error, Nest, NestId, NestWorker, Phase, SpanId, check_span_
 #[derive(Clone, Copy)]
 pub struct NestReserve {
     nest: NestId,
-    window: InternalRange,
+    window: NestRange,
 }
 
 #[cfg(target_arch = "riscv64")]
 impl NestReserve {
-    pub(super) fn admits(self, nest: NestId, range: InternalRange) -> bool {
+    pub(super) fn admits(self, nest: NestId, range: NestRange) -> bool {
         self.nest == nest && self.window.covers(range)
     }
 }
@@ -87,7 +87,7 @@ impl NestIssuer {
     pub fn issue_reserve(
         &self,
         receiver: &'static DirectSlot<NestReserve>,
-        window: InternalRange,
+        window: NestRange,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
         check_span_alignment(window)?;
@@ -148,7 +148,7 @@ impl NestIssuer {
         &self,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<NestReserve>,
-        window: InternalRange,
+        window: NestRange,
     ) -> Result<NestReserve, Error> {
         let parent = self.check_reserve_delivery(held, source)?;
         if !parent.window.covers(window) {
@@ -182,7 +182,7 @@ impl NestIssuer {
         &self,
         source: HoldingAccess<NestReserve>,
         receiver: &'static DirectSlot<NestReserve>,
-        window: InternalRange,
+        window: NestRange,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
         check_span_alignment(window)?;
@@ -277,7 +277,7 @@ impl NestWorker<'_, '_> {
     /// keeps the original Span's independent lifecycle and address ownership.
     pub fn reserve_span_authorized(
         &mut self,
-        range: InternalRange,
+        range: NestRange,
         source: HoldingAccess<NestReserve>,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
@@ -296,7 +296,7 @@ impl NestWorker<'_, '_> {
     pub(crate) fn reserve_span_held(
         &self,
         held: &mut TurnAccess<'_>,
-        range: InternalRange,
+        range: NestRange,
         reserve: HoldingAccess<NestReserve>,
     ) -> Result<SpanId, Error> {
         let binding = self.binding();

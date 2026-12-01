@@ -167,7 +167,7 @@ impl Editor<'_, '_, '_> {
             || input.region() != relation.target
             || !self
                 .root
-                .admits_span(relation.range, mode)
+                .admits_span(super::super::cpu_range(relation.range), mode)
                 .map_err(Error::Table)?
         {
             return Err(Error::Scope);
@@ -194,7 +194,7 @@ impl Editor<'_, '_, '_> {
         self.work.prepared = Some(
             self.root
                 .prepare_translation(
-                    relation.range.start(),
+                    super::super::cpu_range(relation.range).start(),
                     physical.start(),
                     physical.length(),
                     leaf,
@@ -241,7 +241,7 @@ impl Editor<'_, '_, '_> {
                 if !native.is_current()
                     || current != relation
                     || input.region() != current.target
-                    || translation.range() != current.range
+                    || limen_treaty::model::NestRange::from(translation.range()) != current.range
                     || translation.physical() != physical
                     || translation.access() != leaf
                     || translation.phase()

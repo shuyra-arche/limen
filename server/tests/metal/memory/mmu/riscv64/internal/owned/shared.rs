@@ -267,7 +267,7 @@ pub(super) fn check(
     for _ in 0..2 {
         assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
         assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
-        assert!(owner.mapping_at(addr).unwrap().is_some());
+        assert!(owner.mapping_at(addr.into()).unwrap().is_some());
         assert_eq!(tree.allowance.balance(), Ok(charged));
     }
     signal(Step::CheckUnmap);

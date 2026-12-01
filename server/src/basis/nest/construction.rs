@@ -109,7 +109,7 @@ impl State {
         &mut self,
         original: &'static Nest,
         id: NestId,
-        domain: Option<InternalRange>,
+        domain: Option<NestRange>,
     ) {
         self.generation = Some(id.generation);
         self.record = Some(Record {
@@ -128,7 +128,7 @@ impl Nest {
     /// Publish a page-aligned Internal domain and its first grant in one Turn.
     pub fn publish_empty(
         &'static self,
-        domain: InternalRange,
+        domain: NestRange,
         receiver: &'static DirectSlot<NestManagement>,
         close: &'static NestClose,
         mode: TurnMode,
@@ -340,7 +340,7 @@ impl Nest {
                 if record.worker_attached || record.owner_context.is_some() {
                     return Err(Error::Busy);
                 }
-                if !root.supports_window(record.domain.ok_or(Error::State)?) {
+                if !root.supports_window(super::cpu_range(record.domain.ok_or(Error::State)?)) {
                     return Err(Error::Scope);
                 }
                 let context = state.attach_installed(id, installed)?;

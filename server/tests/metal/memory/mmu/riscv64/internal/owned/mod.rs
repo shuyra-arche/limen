@@ -17,7 +17,7 @@ use limen_server::{
         cell::CellSlot,
         cell::table::{CellPage, TableError, publish as publish_table_cell},
         nest::{
-            self, ContextStorage, NestWorker, MappingStorage, Nest, NestIssuer, NestReserve,
+            self, ContextStorage, MappingStorage, Nest, NestIssuer, NestReserve, NestWorker,
             Progress, SpanStorage,
         },
         pend::{
@@ -1229,35 +1229,35 @@ fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, 
     };
     let window = page(start);
     let (original, revoker) = issuer
-        .issue_reserve(&RESERVE_AUTHORITY, window, Fast)
+        .issue_reserve(&RESERVE_AUTHORITY, window.into(), Fast)
         .unwrap();
     assert_eq!(
-        owner.reserve_span_authorized(page(start + PAGE), original, Fast),
+        owner.reserve_span_authorized(page(start + PAGE).into(), original, Fast),
         Err(nest::Error::Scope)
     );
     let span = owner
-        .reserve_span_authorized(window, original, Fast)
+        .reserve_span_authorized(window.into(), original, Fast)
         .unwrap();
     revoker.revoke().unwrap();
     assert_eq!(
-        owner.reserve_span_authorized(window, original, Fast),
+        owner.reserve_span_authorized(window.into(), original, Fast),
         Err(nest::Error::Pend(pend::Error::Revoked))
     );
-    assert_eq!(owner.observe_span(span).unwrap().range, window);
+    assert_eq!(owner.observe_span(span).unwrap().range, window.into());
     owner.begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
     original.release().unwrap();
 
     let (reissued, _) = issuer
-        .issue_reserve(&RESERVE_AUTHORITY, window, Fast)
+        .issue_reserve(&RESERVE_AUTHORITY, window.into(), Fast)
         .unwrap();
     assert!(matches!(revoker.revoke(), Err(pend::Error::Receiver)));
     assert_eq!(
-        owner.reserve_span_authorized(window, original, Fast),
+        owner.reserve_span_authorized(window.into(), original, Fast),
         Err(nest::Error::Pend(pend::Error::Receiver))
     );
     let next = owner
-        .reserve_span_authorized(window, reissued, Fast)
+        .reserve_span_authorized(window.into(), reissued, Fast)
         .unwrap();
     assert_ne!(next, span);
     owner.begin_release_span(next).unwrap();
@@ -1281,7 +1281,7 @@ fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, 
             &SPACE_CHILD,
             &space,
             child_receive,
-            page(start + PAGE),
+            page(start + PAGE).into(),
             Fast,
         ),
         Err(DeliveryError::Nest(nest::Error::Scope)),
@@ -1293,7 +1293,7 @@ fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, 
         &SPACE_CHILD,
         &space,
         child_receive,
-        window,
+        window.into(),
         Fast,
     )
     .unwrap();
@@ -1311,7 +1311,7 @@ fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, 
     let transferred =
         transfer_reserve_to_cage(issuer, (source, moved), &peer, peer_receive, Fast).unwrap();
     let authorized =
-        reserve_nest_span((peer_source, transferred), &mut *owner, window, Fast).unwrap();
+        reserve_nest_span((peer_source, transferred), &mut *owner, window.into(), Fast).unwrap();
     owner.begin_release_span(authorized).unwrap();
     owner.finish_release_span(authorized).unwrap();
     peer_source.release(transferred, Fast).unwrap();
@@ -1323,12 +1323,12 @@ fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, 
     assert_eq!(peer.advance_close(Fast), Ok(CloseProgress::Retired));
     assert_eq!(space.receipts().result(receive), Ok(Some(moved)));
     assert_eq!(
-        reserve_nest_span((source, moved), &mut *owner, window, Fast),
+        reserve_nest_span((source, moved), &mut *owner, window.into(), Fast),
         Err(DeliveryError::Source(SourceError::Cage(
             cage::Error::StaleHandle
         ))),
     );
-    let authorized = reserve_nest_span((source, child), &mut *owner, window, Fast).unwrap();
+    let authorized = reserve_nest_span((source, child), &mut *owner, window.into(), Fast).unwrap();
     let child_id = child_revocation.revoke().unwrap().branch_id();
     drop(child_revocation);
     let sweep = SPACE_CHILD.resume_revocation().unwrap().unwrap();
@@ -1365,9 +1365,9 @@ fn check_pooled_pend(
 ) {
     let address = InternalAddress::new(start);
     let window = address.range(ByteLength::new(PAGE)).unwrap();
-    let (holding, revoker) = issuer.issue_reserve(pooled, window, Fast).unwrap();
+    let (holding, revoker) = issuer.issue_reserve(pooled, window.into(), Fast).unwrap();
     let span = owner
-        .reserve_span_authorized(window, holding, Fast)
+        .reserve_span_authorized(window.into(), holding, Fast)
         .unwrap();
     let sweep = revoker.revoke().unwrap();
     holding
@@ -1393,7 +1393,7 @@ fn check_pooled_pend(
         })
         .unwrap();
     pooled.reclaim(sweep.branch_id(), Fast).unwrap();
-    let (next, _) = issuer.issue_reserve(pooled, window, Fast).unwrap();
+    let (next, _) = issuer.issue_reserve(pooled, window.into(), Fast).unwrap();
     assert_ne!(next.pend_id(), holding.pend_id());
     assert_eq!(holding.release(), Err(pend::Error::Receiver));
     next.release().unwrap();
@@ -1414,7 +1414,9 @@ fn check_cage_pooled_record(
     let window = InternalAddress::new(start)
         .range(ByteLength::new(PAGE))
         .unwrap();
-    let (parent, parent_revoker) = issuer.issue_reserve(parent_slot, window, Fast).unwrap();
+    let (parent, parent_revoker) = issuer
+        .issue_reserve(parent_slot, window.into(), Fast)
+        .unwrap();
     let cage = EXTRA_SPACE.create().unwrap();
     let observer = cage.receipts();
     let receive = cage.reserve().unwrap();
@@ -1422,7 +1424,15 @@ fn check_cage_pooled_record(
 
     smp::with_pend_pool_held(pool, || {
         assert!(matches!(
-            derive_reserve_to_cage(issuer, parent, child_slot, &cage, receive, window, Fast),
+            derive_reserve_to_cage(
+                issuer,
+                parent,
+                child_slot,
+                &cage,
+                receive,
+                window.into(),
+                Fast
+            ),
             Err(DeliveryError::Acquire(
                 limen_server::metal::sync::treaty::TurnAcquireError::Busy
             ))
@@ -1440,7 +1450,15 @@ fn check_cage_pooled_record(
     }
     assert_eq!(pool.capacity().unwrap().free, 0);
     assert!(matches!(
-        derive_reserve_to_cage(issuer, parent, child_slot, &cage, receive, window, Fast),
+        derive_reserve_to_cage(
+            issuer,
+            parent,
+            child_slot,
+            &cage,
+            receive,
+            window.into(),
+            Fast
+        ),
         Err(DeliveryError::Cage(cage::Error::Pend(pend::Error::Pool(
             pool::Error::Full
         ))))
@@ -1451,8 +1469,16 @@ fn check_cage_pooled_record(
     for reservation in reservations.into_iter().flatten() {
         reservation.cancel().ok().unwrap();
     }
-    let (handle, _) =
-        derive_reserve_to_cage(issuer, parent, child_slot, &cage, receive, window, Fast).unwrap();
+    let (handle, _) = derive_reserve_to_cage(
+        issuer,
+        parent,
+        child_slot,
+        &cage,
+        receive,
+        window.into(),
+        Fast,
+    )
+    .unwrap();
     assert_eq!(observer.result(receive), Ok(Some(handle)));
     assert_eq!(pool.capacity().unwrap().free + 2, slots);
     assert_eq!(child_slot.advance_child_reclamation(Fast), Ok(false));

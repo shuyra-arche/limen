@@ -73,7 +73,7 @@ impl Data {
             unsafe { owner.advance_projection(id, Fast) },
             Ok(ProjectionProgress::Active)
         );
-        let observed = owner.mapping_at(address).unwrap().unwrap();
+        let observed = owner.mapping_at(address.into()).unwrap().unwrap();
         assert_eq!(observed.id, id.mapping());
         assert_eq!(observed.target.cell, cell);
         assert_eq!(observed.target.bytes, bytes);
@@ -109,7 +109,10 @@ fn unmap(owner: &mut NestWorker<'_, '_>, id: ProjectionId) {
         unsafe { owner.advance_projection(id, Fast) },
         Ok(ProjectionProgress::Removed)
     );
-    assert_eq!(owner.mapping_at(InternalAddress::new(ADDRESS)), Ok(None));
+    assert_eq!(
+        owner.mapping_at(InternalAddress::new(ADDRESS).into()),
+        Ok(None)
+    );
 }
 
 // Only the original peer dispatcher accesses these positions. Each command
@@ -153,10 +156,10 @@ pub(super) fn check_empty_domain() -> Domain {
         .range(limen_treaty::model::ByteLength::new(3 * PAGE))
         .unwrap();
     let (id, grant, _) = nest
-        .publish_empty(window, &MANAGEMENT, &CLOSE, Fast)
+        .publish_empty(window.into(), &MANAGEMENT, &CLOSE, Fast)
         .unwrap();
     assert_eq!(nest.observe(id).unwrap().root, None);
-    assert_eq!(nest.observe(id).unwrap().domain, Some(window));
+    assert_eq!(nest.observe(id).unwrap().domain, Some(window.into()));
     let ids = [0, 1, 2].map(|i| {
         let (context, admin, _) = nest
             .create_empty_context(grant, &CONTROLS[i], Fast)
@@ -193,11 +196,13 @@ pub(super) fn check_empty_domain() -> Domain {
         admin.release().unwrap();
     }
     assert!(matches!(
-        nest.publish_empty(window, &NEXT, &CLOSE, Fast),
+        nest.publish_empty(window.into(), &NEXT, &CLOSE, Fast),
         Err(nest::Error::Busy)
     ));
     CLOSE.acknowledge(nest, id, Fast).unwrap();
-    let (next, management, _) = nest.publish_empty(window, &NEXT, &CLOSE, Fast).unwrap();
+    let (next, management, _) = nest
+        .publish_empty(window.into(), &NEXT, &CLOSE, Fast)
+        .unwrap();
     assert_ne!(next, id);
     assert_eq!(CLOSE.shut(nest, id, Fast), Err(nest::Error::Gone));
     Domain {
@@ -243,7 +248,7 @@ pub(super) fn start(
     let outside = InternalAddress::new(ADDRESS + 3 * PAGE)
         .range(limen_treaty::model::ByteLength::new(PAGE))
         .unwrap();
-    assert_eq!(owner.reserve_span(outside), Err(nest::Error::Scope));
+    assert_eq!(owner.reserve_span(outside.into()), Err(nest::Error::Scope));
     management.release().unwrap();
 }
 
@@ -253,7 +258,10 @@ pub(super) fn map_peer(test: Peer) {
     let ids = [0, 1, 2].map(|i| PEER.map(owner, test.cell, ADDRESS + i * PAGE));
     for (i, id) in ids.iter().enumerate() {
         let at = InternalAddress::new(ADDRESS + i as u64 * PAGE);
-        assert_eq!(owner.mapping_at(at).unwrap().unwrap().id, id.mapping());
+        assert_eq!(
+            owner.mapping_at(at.into()).unwrap().unwrap().id,
+            id.mapping()
+        );
         assert_eq!(owner.mapping_projection_counts(id.mapping()), Ok((1, 1)));
     }
     for id in [ids[1], ids[2]] {
@@ -283,7 +291,7 @@ pub(super) fn close() {
         PEER_WORD
     );
     let mapping = owner
-        .mapping_at(InternalAddress::new(ADDRESS))
+        .mapping_at(InternalAddress::new(ADDRESS).into())
         .unwrap()
         .unwrap();
     let original = owner.context();

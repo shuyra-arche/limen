@@ -3,16 +3,15 @@ use super::{DeviceAccess, DeviceWork, Material, Projection, ProjectionPhase};
 use crate::basis::{
     cell::{AccessId, AccessPreparation, Audience, Rights},
     nest::{
-        ContextPermit, Error, NestManagement, NestWorker, Phase, ProjectionId,
-        RequesterReservation, RequesterSlot,
-        mapping::{Mapping, Placement},
+        ContextPermit, Error, NestManagement, NestWorker, ProjectionId, RequesterReservation,
+        RequesterSlot, mapping::Placement,
     },
     pend::{HOLDING_TURNS, HoldingAccess},
 };
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
-use limen_treaty::model::{ExternalAddress, InternalAddress};
+use limen_treaty::model::{ExternalAddress, NestAddress};
 
-impl NestWorker<'static, 'static, ()> {
+impl<W> NestWorker<'_, '_, W> {
     /// Publish an ordinary address relation and its first native device leaf
     /// together. The stopped source retains its original reservation. Binding
     /// that source is a later operation with its own continuous authorization.
@@ -28,8 +27,8 @@ impl NestWorker<'static, 'static, ()> {
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
         let binding = self.binding;
-        let context = binding.context();
-        if reservation.context != context || reservation.source != source.id() {
+        let context = reservation.context;
+        if context.nest() != binding.id() || reservation.source != source.id() {
             return Err(Error::Scope);
         }
         let input = receiver.discover(access).map_err(Error::Cell)?;
@@ -41,9 +40,6 @@ impl NestWorker<'static, 'static, ()> {
             Rights::WRITE => DeviceAccess::Write,
             _ => return Err(Error::Scope),
         };
-        let range = InternalAddress::new(address.get())
-            .range(physical.length())
-            .ok_or(Error::Scope)?;
         let position = binding.material_position(context)?;
         let slot = self
             .context_material
@@ -58,12 +54,16 @@ impl NestWorker<'static, 'static, ()> {
             return Err(Error::Busy);
         }
         source.while_reserved(reservation, || {
-            crate::metal::memory::mmu::external::usage::controller::with_root!(tree, |tree| {
+            crate::metal::memory::mmu::treaty::device::with_root!(tree, |tree| {
                 // Source quiescence and the idle original tree exclude any native walker.
                 let mut edit = unsafe { tree.edit_idle() };
                 let prepared = edit
                     .prepare_page(address, physical, native, mode)
                     .map_err(Error::Table)?;
+                let native_range = prepared.range();
+                let range = NestAddress::new(native_range.start().get())
+                    .range(native_range.length())
+                    .expect("checked device interval");
                 let mut space = TurnWorkspace::<{ 6 + 2 * HOLDING_TURNS }>::new();
                 let mut plan = space.plan();
                 plan.insert(binding.state()).expect("original Nest");
@@ -84,13 +84,8 @@ impl NestWorker<'static, 'static, ()> {
                         return Err(Error::Scope);
                     }
                     let state = held.access(binding.state()).expect("original Nest");
-                    if state.context_phase(context)? != Phase::Open {
-                        return Err(Error::Shut);
-                    }
-                    state.allows_new_effect(range)?;
-                    Placement::Standalone.check(state, context.nest(), range)?;
-                    let (at, view) = state.mappings.prepare(context, range, &state.views)?;
-
+                    let (at, view) =
+                        state.prepare_mapping(context, Placement::Standalone, range, false)?;
                     let checked = prepared.check(held).map_err(Error::Table)?;
                     let grant = permit
                         .prepare_use(held, view.target())
@@ -104,27 +99,21 @@ impl NestWorker<'static, 'static, ()> {
                     let leaf = unsafe { checked.publish(held) };
                     *work = Some(DeviceWork {
                         id: view,
-                        range,
+                        range: native_range,
                         physical,
                         rights,
                         leaf: Some(leaf),
                     });
                     let state = held.access(binding.state()).expect("original Nest");
-                    state.mappings.publish(
+                    state.publish_mapping(
                         at,
-                        Mapping {
-                            id: view.mapping(),
-                            target: input.region(),
-                            placement: Placement::Standalone,
-                            range,
-                            first_view: None,
-                            explicitly_closed: false,
-                            not_removing: 0,
-                            retained: 0,
-                            retirement: None,
-                        },
+                        view,
+                        Placement::Standalone,
+                        range,
+                        input.region(),
+                        projection,
+                        None,
                     );
-                    state.publish_view(view, projection, None);
                     Ok(view)
                 })?
             })

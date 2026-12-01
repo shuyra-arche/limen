@@ -3,7 +3,7 @@ use super::{
     Error, Material, NestWorker, RequesterAssociation, RequesterSlot, TurnMode, TurnWorkspace, pend,
 };
 use crate::basis::cell::Rights;
-use limen_treaty::model::{ByteLength, ExternalAddress};
+use limen_treaty::model::ByteLength;
 
 use crate::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
 
@@ -30,7 +30,7 @@ impl RequesterSlot {
         let Some(source) = slot.as_mut() else {
             return Err((driver, Error::Gone));
         };
-        if source.current.is_some() || source.dma.is_some() {
+        if source.position.association().is_some() || source.dma.is_some() {
             return Err((driver, Error::Busy));
         }
         source.dma = Some(driver);
@@ -40,7 +40,7 @@ impl RequesterSlot {
     pub fn detach_dma(&self) -> Result<&'static mut dyn RequesterDma, Error> {
         let mut slot = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let source = slot.as_mut().ok_or(Error::Gone)?;
-        if source.current.is_some() {
+        if source.position.association().is_some() {
             return Err(Error::Busy);
         }
         source.dma.take().ok_or(Error::Gone)
@@ -101,8 +101,8 @@ impl<W> NestWorker<'_, '_, W> {
         let mut slot = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let resident = slot.as_mut().ok_or(Error::Gone)?;
         let run = resident
-            .current
-            .as_mut()
+            .position
+            .association_mut()
             .filter(|a| a.original == original)
             .ok_or(Error::Gone)?;
         let projection = run.projection.ok_or(Error::Scope)?;
@@ -153,7 +153,7 @@ impl<W> NestWorker<'_, '_, W> {
             if usage.binding() != original.binding || !usage.active() {
                 return Err(Error::Busy);
             }
-            let start = ExternalAddress::new(work.range.start().get());
+            let start = work.range.start();
             if work.id != projection
                 || bytes.get() > work.range.length().get()
                 || !matches!(

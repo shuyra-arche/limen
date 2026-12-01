@@ -1,8 +1,10 @@
 //! Hardware-selected binding control and its original typed effects.
+pub(crate) mod peer;
+pub mod source;
 use crate::metal::sync::treaty::TurnMode;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
-    #[cfg(not(target_arch = "riscv64"))]
+    State,
     Scope,
     Iommu(iommu::Error),
     #[cfg(target_arch = "aarch64")]

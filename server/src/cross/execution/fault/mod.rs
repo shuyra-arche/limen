@@ -5,7 +5,7 @@ pub use parked::Parked;
 use super::{Current, Error, UnitPool, check_dispatchers};
 use crate::{
     basis::{
-        copy::FaultNotice,
+        nest::FaultNotice,
         nest::{
             ContextId, ContextPermit, CpuContextSlot, FaultTarget, NestWorker, RecoveryAttempt,
         },

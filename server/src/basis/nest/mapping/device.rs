@@ -15,11 +15,11 @@ use crate::metal::{
     memory::mmu::external::{table::DeviceAccess, usage::DeviceLeaf},
     sync::treaty::{TurnMode, TurnWorkspace},
 };
-use limen_treaty::model::{ExternalAddress, InternalRange, PhysicalRange};
+use limen_treaty::model::{ExternalAddress, ExternalRange, PhysicalRange};
 
 pub(in crate::basis::nest) struct DeviceWork {
     pub(in crate::basis::nest) id: ProjectionId,
-    pub(in crate::basis::nest) range: InternalRange,
+    pub(in crate::basis::nest) range: ExternalRange,
     physical: PhysicalRange,
     pub(in crate::basis::nest) rights: Rights,
     leaf: Option<DeviceLeaf>,
@@ -147,7 +147,7 @@ impl<W> NestWorker<'_, '_, W> {
         if work.is_some() {
             return Err(Error::Busy);
         }
-        crate::metal::memory::mmu::external::usage::controller::with_root!(tree, |tree| {
+        crate::metal::memory::mmu::treaty::device::with_root!(tree, |tree| {
             // Exclusive idle custody excludes old uses, installations and table edits.
             let mut edit = unsafe { tree.edit_idle() };
             let prepared = edit
@@ -158,6 +158,7 @@ impl<W> NestWorker<'_, '_, W> {
                     mode,
                 )
                 .map_err(Error::Table)?;
+            let native_range = prepared.range();
             let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS + MAX_DEPTH }>::new();
             let mut plan = workspace.plan();
             plan.insert(binding.state()).expect("original Nest");
@@ -197,7 +198,7 @@ impl<W> NestWorker<'_, '_, W> {
                 let leaf = unsafe { checked.publish(held) };
                 *work = Some(DeviceWork {
                     id,
-                    range: relation.range,
+                    range: native_range,
                     physical,
                     rights: input.rights(),
                     leaf: Some(leaf),
@@ -279,7 +280,7 @@ impl<W> NestWorker<'_, '_, W> {
         }
         if let Some(leaf) = work.leaf.take() {
             if let Err((original, error)) =
-                crate::metal::memory::mmu::external::usage::controller::with_root!(tree, |tree| {
+                crate::metal::memory::mmu::treaty::device::with_root!(tree, |tree| {
                     unsafe { tree.edit_idle() }.unmap_page(leaf, mode)
                 })
             {
@@ -287,11 +288,18 @@ impl<W> NestWorker<'_, '_, W> {
                 return Err(Error::Table(error));
             }
         }
-        let result = binding.complete_projection_removal(id, work.range, mode, |view, cell| {
-            view.access
-                .finish_locked(cell, id.consumer(), work.physical, work.rights, None)
-                .map_err(Error::Cell)
-        })?;
+        let result = binding.complete_projection_removal(
+            id,
+            limen_treaty::model::NestAddress::new(work.range.start().get())
+                .range(work.range.length())
+                .expect("validated device range"),
+            mode,
+            |view, cell| {
+                view.access
+                    .finish_locked(cell, id.consumer(), work.physical, work.rights, None)
+                    .map_err(Error::Cell)
+            },
+        )?;
         *position = None;
         Ok(result)
     }

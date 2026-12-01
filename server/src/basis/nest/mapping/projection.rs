@@ -22,7 +22,7 @@ use crate::{
     },
 };
 use core::ptr;
-use limen_treaty::model::InternalRange;
+use limen_treaty::model::NestRange;
 
 /// Selection by the original address owner of one additional CPU projection
 /// and one revision. The receiving processor validates the operation holding
@@ -133,7 +133,7 @@ pub enum ProjectionProgress {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectionObservation {
     pub placement: Placement,
-    pub range: InternalRange,
+    pub range: NestRange,
     pub rights: Rights,
     pub access: AccessId,
     pub revision: u64,
@@ -226,7 +226,7 @@ impl Projection {
 pub(super) struct View<'a> {
     not_removing: &'a mut usize,
     pub(super) placement: Placement,
-    pub(super) range: InternalRange,
+    pub(super) range: NestRange,
     pub(super) projection: &'a mut Projection,
 }
 
@@ -243,7 +243,7 @@ impl Projection {
     pub(super) fn observation(
         &self,
         placement: Placement,
-        range: InternalRange,
+        range: NestRange,
     ) -> ProjectionObservation {
         ProjectionObservation {
             placement,
@@ -970,7 +970,7 @@ impl Editor<'_, '_, '_> {
                     .translation
                     .as_ref()
                     .ok_or(Error::State)?;
-                if translation.range() != range {
+                if NestRange::from(translation.range()) != range {
                     return Err(Error::Scope);
                 }
                 if self::rights(translation.access()) != original.projection.rights {
@@ -1067,7 +1067,7 @@ impl Editor<'_, '_, '_> {
                     .as_ref()
                     .ok_or(Error::State)?;
                 if effect.phase() != TranslationPhase::Active
-                    || effect.range() != original.range
+                    || NestRange::from(effect.range()) != original.range
                     || rights(effect.access()) != original.projection.rights
                 {
                     return Err(Error::State);
@@ -1137,7 +1137,7 @@ impl Editor<'_, '_, '_> {
                 }
                 let target = original.projection.target.as_ref().ok_or(Error::State)?;
                 let work = self.work.active.as_ref().expect("original protection");
-                if original.range != work.translation.range()
+                if original.range != work.translation.range().into()
                     || original.projection.revision.checked_add(1) != Some(target.revision)
                 {
                     return Err(Error::State);
@@ -1279,7 +1279,7 @@ impl State {
         id: ProjectionId,
         source: super::super::RequesterSlotId,
         reservation: Option<super::super::RequesterReservation>,
-    ) -> Result<InternalRange, Error> {
+    ) -> Result<NestRange, Error> {
         let original = self.view(id)?;
         let range = original.range;
         if !original

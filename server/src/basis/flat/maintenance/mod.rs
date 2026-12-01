@@ -115,6 +115,27 @@ pub fn cancel_maintenance_offer(
 pub(crate) const PAIR_MAINTENANCE_TURNS: usize = 3 + 2 * HOLDING_TURNS;
 
 impl Flat {
+    fn ordinary_controllers(
+        &self,
+        held: &mut TurnAccess<'_>,
+        expected: HeldAt,
+        current: HoldingAccess<FlatPermit>,
+        successor: HoldingLocator<FlatPermit>,
+    ) -> Result<(ControlObservation, ControlObservation), Error> {
+        if expected.flat != self.id {
+            return Err(Error::Scope);
+        }
+        let state = self.locked(held)?;
+        state.check_ordinary()?;
+        state.check_open()?;
+        self.check_right(held, expected, current.reference(), FlatRight::Maintain)?;
+        self.check_right(held, expected, successor, FlatRight::Maintain)?;
+        Ok((
+            control::ordinary(current.reference()),
+            control::ordinary(successor),
+        ))
+    }
+
     pub(crate) fn offer_maintenance_held(
         &self,
         original: HoldingPlan,
@@ -126,22 +147,8 @@ impl Flat {
     ) -> Result<MaintenanceRequestId, Error> {
         let cell = original.cell(held)?;
         let expected = original.at();
-        if expected.flat != self.id {
-            return Err(Error::Scope);
-        }
-        let state = self.locked(held)?;
-        state.check_ordinary()?;
-        state.check_open()?;
-        self.check_right(held, expected, current.reference(), FlatRight::Maintain)?;
-        self.check_right(held, expected, successor, FlatRight::Maintain)?;
-        Ok(request.offer(
-            held,
-            expected,
-            cell.id(),
-            maintenance,
-            control::ordinary(current.reference()),
-            control::ordinary(successor),
-        )?)
+        let (current, successor) = self.ordinary_controllers(held, expected, current, successor)?;
+        Ok(request.offer(held, expected, cell.id(), maintenance, current, successor)?)
     }
 
     pub(crate) fn begin_maintenance_held(
@@ -154,22 +161,8 @@ impl Flat {
     ) -> Result<MaintenanceId, Error> {
         let cell = original.cell(held)?;
         let expected = original.at();
-        if expected.flat != self.id {
-            return Err(Error::Scope);
-        }
-        let state = self.locked(held)?;
-        state.check_ordinary()?;
-        state.check_open()?;
-        self.check_right(held, expected, current.reference(), FlatRight::Maintain)?;
-        self.check_right(held, expected, successor, FlatRight::Maintain)?;
-        self.begin_consented(
-            held,
-            expected,
-            cell,
-            ticket,
-            control::ordinary(current.reference()),
-            control::ordinary(successor),
-        )
+        let (current, successor) = self.ordinary_controllers(held, expected, current, successor)?;
+        self.begin_consented(held, expected, cell, ticket, current, successor)
     }
 }
 

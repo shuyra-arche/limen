@@ -72,7 +72,7 @@ pub(super) fn start(
     let (push, _) = queue_owner.issue_push(&PUSH, Fast).unwrap();
     let (pull, _) = queue_owner.issue_pull(&PULL, Fast).unwrap();
     let previous = owner
-        .reserve_recoverable_span(domain, reserve, window, Rights::READ_WRITE, Fast)
+        .reserve_recoverable_span(domain.into(), reserve, window, Rights::READ_WRITE, Fast)
         .unwrap();
     nest.configure_fault_route(previous, reserve, push, Fast)
         .unwrap();
@@ -82,7 +82,7 @@ pub(super) fn start(
     assert_eq!(owner.finish_release_span(previous), Err(nest::Error::Busy));
     owner.finish_release_span(previous).unwrap();
     let span = owner
-        .reserve_recoverable_span(domain, reserve, window, Rights::READ_WRITE, Fast)
+        .reserve_recoverable_span(domain.into(), reserve, window, Rights::READ_WRITE, Fast)
         .unwrap();
     nest.configure_fault_route(span, reserve, push, Fast)
         .unwrap();
@@ -370,7 +370,10 @@ pub(super) fn restore(
     }
     let r = evicted.route;
     assert_eq!(fill.flat.inspect(fill.page), Ok(None));
-    assert_eq!(owner.mapping_at(InternalAddress::new(r.address)), Ok(None));
+    assert_eq!(
+        owner.mapping_at(InternalAddress::new(r.address).into()),
+        Ok(None)
+    );
     let old = r.nest.recovery_decision(evicted.original).unwrap();
     r.nest.acknowledge_recovery(evicted.original, old).unwrap();
     smp::fault_work(Step::Refault);
@@ -408,7 +411,10 @@ pub(super) fn restore(
         projections::publish(r.context, attempt, input, &RESTORED, r.permit),
         Ok(mapping)
     );
-    assert_eq!(owner.mapping_at(InternalAddress::new(r.address)), Ok(None));
+    assert_eq!(
+        owner.mapping_at(InternalAddress::new(r.address).into()),
+        Ok(None)
+    );
     r.nest.acknowledge_recovery(attempt, decision).unwrap();
     assert_eq!(
         projections::publish(r.context, attempt, input, &RESTORED, r.permit),

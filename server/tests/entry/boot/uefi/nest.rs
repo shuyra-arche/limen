@@ -23,7 +23,7 @@ use limen_server::{
         cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
         cell::table::{CellPage, TableError},
         nest::{
-            self, NestWorker, MappingStorage, Nest, NestId, NestIssuer, NestReserve, Phase,
+            self, MappingStorage, Nest, NestId, NestIssuer, NestReserve, NestWorker, Phase,
             Progress, SpanPhase, SpanStorage,
         },
         pend::{self, BranchId, DirectSlot},
@@ -230,7 +230,7 @@ fn check_open_receipt_retirement(
     let source = CageSource::from_owner(&space);
     let window = range(base, base + 4096);
     let (holding, revoker) = issuer
-        .issue_reserve(&OPEN_RECEIPT_ROOT, window, Fast)
+        .issue_reserve(&OPEN_RECEIPT_ROOT, window.into(), Fast)
         .unwrap();
     let kept = space.reserve().unwrap();
     let kept_handle = share_reserve_to_cage(issuer, holding, &space, kept, Fast).unwrap();
@@ -315,7 +315,7 @@ fn check_open_receipt_retirement(
 
     let receiving = space.reserve().unwrap();
     let (child, _) = issuer
-        .derive_reserve(holding, &OPEN_RECEIPT_CHILD, window, Fast)
+        .derive_reserve(holding, &OPEN_RECEIPT_CHILD, window.into(), Fast)
         .unwrap();
     let prepared = ReserveDelivery::prepare(issuer, child, &space, receiving).unwrap();
     let sweep = revoker.revoke().unwrap();
@@ -386,7 +386,7 @@ fn check_receipt_retirement(
         .unwrap();
         let [delivered, cancelled] = RECEIPT_WITNESS.acquire(|stored| stored.unwrap()).unwrap();
         let (holding, revoker) = issuer
-            .issue_reserve(&RECEIPT_ROOT, range(base, base + 4096), Fast)
+            .issue_reserve(&RECEIPT_ROOT, range(base, base + 4096).into(), Fast)
             .unwrap();
         let kept_handle = share_reserve_to_cage(issuer, holding, &space, kept, Fast).unwrap();
         share_reserve_to_cage(issuer, holding, &space, delivered, Fast).unwrap();
@@ -612,26 +612,28 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     let vacant = (1..256).find(|&index| index != slot).unwrap() as u64;
     let base = vacant << 39;
     assert_eq!(
-        owner.reserve_span(range(0x1000, 0x2000)),
+        owner.reserve_span(range(0x1000, 0x2000).into()),
         Err(nest::Error::Scope)
     );
     let alias = (slot as u64) << 39;
     assert_eq!(
-        owner.reserve_span(range(alias, alias + 4096)),
+        owner.reserve_span(range(alias, alias + 4096).into()),
         Err(nest::Error::Scope)
     );
     assert_eq!(
-        owner.reserve_span(range(base + 1, base + 4096)),
+        owner.reserve_span(range(base + 1, base + 4096).into()),
         Err(nest::Error::Scope)
     );
-    let first = owner.reserve_span(range(base, base + 4096)).unwrap();
+    let first = owner.reserve_span(range(base, base + 4096).into()).unwrap();
     assert_eq!(
-        owner.reserve_span(range(base, base + 8192)),
+        owner.reserve_span(range(base, base + 8192).into()),
         Err(nest::Error::Conflict)
     );
-    let second = owner.reserve_span(range(base + 4096, base + 8192)).unwrap();
+    let second = owner
+        .reserve_span(range(base + 4096, base + 8192).into())
+        .unwrap();
     assert_eq!(
-        owner.reserve_span(range(base + 8192, base + 12288)),
+        owner.reserve_span(range(base + 8192, base + 12288).into()),
         Err(nest::Error::Capacity)
     );
     owner.begin_release_span(first).unwrap();
@@ -640,11 +642,11 @@ fn construct(boot: &Boot<'_>) -> Prepared {
         SpanPhase::Shutting
     );
     assert_eq!(
-        owner.reserve_span(range(base, base + 4096)),
+        owner.reserve_span(range(base, base + 4096).into()),
         Err(nest::Error::Conflict)
     );
     owner.finish_release_span(first).unwrap();
-    let replacement = owner.reserve_span(range(base, base + 4096)).unwrap();
+    let replacement = owner.reserve_span(range(base, base + 4096).into()).unwrap();
     assert_ne!(replacement, first);
     assert_eq!(owner.finish_release_span(first), Err(nest::Error::Gone));
     owner.begin_release_span(replacement).unwrap();
@@ -736,7 +738,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     assert_eq!(tree.allowance.balance().unwrap().occupied().get(), 4 * 4096);
     // The original Nest retirement must close and settle this reservation
     // before it can withdraw its native root.
-    let remaining = owner.reserve_span(range(base, base + 4096)).unwrap();
+    let remaining = owner.reserve_span(range(base, base + 4096).into()).unwrap();
     uefi_fixture::check_major_guard();
     Prepared {
         owner,
@@ -774,7 +776,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     let peer = PEER_SPACE.create().unwrap();
     let peer_receive = peer.reserve().unwrap();
     let (holding, revoker) = issuer
-        .issue_reserve(&PROBE_ROOT, range(base, base + 4096), Fast)
+        .issue_reserve(&PROBE_ROOT, range(base, base + 4096).into(), Fast)
         .unwrap();
     let receipts = core::array::from_fn(|_| space.reserve().unwrap());
     let handles = receipts
@@ -928,7 +930,7 @@ fn schedule(initial: &'static Initial) -> ! {
 
     owner.begin_delete().unwrap();
     assert_eq!(
-        owner.reserve_span(range(base + 4096, base + 8192)),
+        owner.reserve_span(range(base + 4096, base + 8192).into()),
         Err(nest::Error::Shut)
     );
     check_refs(id, Phase::Shutting, 2);

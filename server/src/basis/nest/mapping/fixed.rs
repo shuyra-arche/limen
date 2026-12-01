@@ -80,7 +80,7 @@ impl Nest {
         {
             return Err(Error::Scope);
         }
-        let range = address.range(physical.length()).ok_or(Error::Scope)?;
+        let range: NestRange = address.range(physical.length()).ok_or(Error::Scope)?.into();
         let mut ws = TurnWorkspace::<{ 4 + 2 * HOLDING_TURNS }>::new();
         let mut plan = ws.plan();
         plan.insert(&self.state).expect("Nest");
@@ -114,9 +114,8 @@ impl Nest {
             if *state.view_count(context)? >= UNIT_VIEW_LIMIT {
                 return Err(Error::Capacity);
             }
-            state.allows_new_effect(range)?;
-            Placement::Standalone.check(state, context.nest(), range)?;
-            let (position, projection) = state.mappings.prepare(context, range, &state.views)?;
+            let (position, projection) =
+                state.prepare_mapping(context, Placement::Standalone, range, false)?;
             let audience = state.cpu_audience(context, input.audience)?;
             let edge = permit
                 .prepare_use(held, projection.target())
@@ -128,21 +127,15 @@ impl Nest {
                 Projection::installing(input.rights(), access, Some(edge.publish(held)), None);
             view.phase = ProjectionPhase::Active;
             let state = held.access(&self.state).expect("Nest");
-            state.mappings.publish(
+            state.publish_mapping(
                 position,
-                Mapping {
-                    target: input.region(),
-                    first_view: None,
-                    explicitly_closed: false,
-                    not_removing: 0,
-                    retained: 0,
-                    id: projection.mapping(),
-                    placement: Placement::Standalone,
-                    range,
-                    retirement: None,
-                },
+                projection,
+                Placement::Standalone,
+                range,
+                input.region(),
+                view,
+                None,
             );
-            state.publish_view(projection, view, None);
             Ok(projection)
         })?
     }

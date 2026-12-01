@@ -12,7 +12,9 @@ use crate::metal::{
     },
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
-use limen_treaty::model::{ByteLength, ExternalAddress, PhysicalAddress, PhysicalRange};
+use limen_treaty::model::{
+    ByteLength, ExternalAddress, ExternalRange, PhysicalAddress, PhysicalRange,
+};
 
 /// An exclusive offline edit interval for the original retained tree.
 pub struct IdleEdit<'a, M: TableMaterial, F: DeviceFormat = Sv39>(&'a mut FrozenTree<M, F>);
@@ -75,6 +77,14 @@ impl<M: TableMaterial, F: DeviceFormat> IdleEdit<'_, M, F> {
         mode: TurnMode,
     ) -> Result<PreparedPage<'_, M, F>, TableError<M::Error>> {
         if physical.length().get() != descriptor::PAGE_BYTES {
+            return Err(TableError::Layout);
+        }
+        let interval = address.range(physical.length()).ok_or(TableError::Layout)?;
+        if !self
+            .0
+            .format()
+            .accepts_iova(ExternalAddress::new(interval.end().get() - 1))
+        {
             return Err(TableError::Layout);
         }
         let descriptor = self
@@ -154,6 +164,13 @@ pub(crate) struct PreparedPage<'a, M: TableMaterial, F: DeviceFormat> {
 }
 
 impl<M: TableMaterial, F: DeviceFormat> PreparedPage<'_, M, F> {
+    pub(crate) fn range(&self) -> ExternalRange {
+        self.receipt
+            .address
+            .range(ByteLength::new(descriptor::PAGE_BYTES))
+            .expect("validated leaf")
+    }
+
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
         self.position.store.plan_publication(plan);
         M::plan(self.material, plan);

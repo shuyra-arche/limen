@@ -9,7 +9,7 @@ use crate::{
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
 };
-use limen_treaty::model::{InternalAddress, InternalRange};
+use limen_treaty::model::{InternalAddress, NestRange};
 
 impl MappingSource for ResidentPage<'_> {
     fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
@@ -19,8 +19,8 @@ impl MappingSource for ResidentPage<'_> {
     fn validate(
         &self,
         held: &mut TurnAccess<'_>,
-        span: InternalRange,
-        target: InternalRange,
+        span: NestRange,
+        target: NestRange,
         region: CellRegion,
     ) -> Result<(), Error> {
         let selected = crate::basis::nest::relative_source_range(span, target, self.granule())?;
