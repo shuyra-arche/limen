@@ -157,7 +157,8 @@ pub(super) fn check_empty_domain() -> Domain {
         .unwrap();
     // An empty logical domain need not satisfy a CPU leaf geometry.
     let domain = limen_treaty::model::NestAddress::new(ADDRESS + 1)
-        .range(limen_treaty::model::ByteLength::new(3 * PAGE - 2)).unwrap();
+        .range(limen_treaty::model::ByteLength::new(3 * PAGE - 2))
+        .unwrap();
     let (id, grant, _) = nest
         .publish_empty(domain, &MANAGEMENT, &CLOSE, Fast)
         .unwrap();
