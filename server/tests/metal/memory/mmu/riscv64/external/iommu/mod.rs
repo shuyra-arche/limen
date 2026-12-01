@@ -71,3 +71,60 @@ fn description_keeps_the_original_capability_and_control_words() {
         }
     }
 }
+
+#[test]
+fn first_stage_tables_check_native_format_geometry_and_exact_bounds() {
+    use super::{Profile, translation::Sv39};
+    use crate::metal::memory::mmu::treaty::TableFormat;
+    use core::mem::MaybeUninit;
+    let profile = Profile {
+        sv39: true,
+        sv39x4: false,
+        debug_translation: false,
+        extended_context: false,
+        little_endian_tables: true,
+        address_bits: 32,
+        directory: Directory::One,
+    };
+    let format = Sv39::from_profile(profile).unwrap();
+    for unsupported in [
+        Profile {
+            sv39: false,
+            ..profile
+        },
+        Profile {
+            little_endian_tables: false,
+            ..profile
+        },
+        Profile {
+            address_bits: 11,
+            ..profile
+        },
+    ] {
+        assert_eq!(Sv39::from_profile(unsupported), Err(Error::Mode));
+    }
+    let last = PhysicalAddress::new(0xffff_f000);
+    for level in 0..3 {
+        let layout = format.layout(level).unwrap();
+        assert_eq!(
+            (layout.bytes.get(), layout.alignment, layout.entries),
+            (4096, 4096, 512)
+        );
+        assert!(format.addresses_table(level, last));
+        assert!(!format.addresses_table(level, PhysicalAddress::new(1_u64 << 32)));
+        assert!(!format.addresses_table(level, PhysicalAddress::new(3)));
+    }
+    assert!(format.layout(3).is_none());
+    assert_eq!(format.branch(0, last), None);
+    let branch = profile.branch(last).unwrap();
+    assert!(format.matches_branch(2, last, branch));
+    assert!(!format.matches_branch(1, last, branch | 2));
+    let mut bytes = [MaybeUninit::new(0xff); 4096];
+    assert!(!format.initialize(1, &mut bytes[..4095]));
+    assert!(format.initialize(1, &mut bytes));
+    assert!(format.private_entry(1, &mut bytes, 512).is_none());
+    let entry = format.private_entry(1, &mut bytes, 511).unwrap();
+    assert_eq!(unsafe { Sv39::read_private(entry) }, 0);
+    Sv39::write_private(entry, branch);
+    assert_eq!(unsafe { Sv39::read_private(entry) }, branch);
+}

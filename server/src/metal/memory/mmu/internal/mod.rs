@@ -4,7 +4,7 @@ pub mod aarch64;
 pub mod riscv64;
 pub mod x86_64;
 
-mod descriptor;
+use super::descriptor;
 #[cfg(limen_cooperative)]
 pub(crate) use descriptor::PAGE_BYTES;
 pub(super) mod format;

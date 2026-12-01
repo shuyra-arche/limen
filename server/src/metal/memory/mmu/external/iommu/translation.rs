@@ -88,25 +88,50 @@ impl Roots {
     }
 }
 
-impl Profile {
-    fn page(&self, address: PhysicalAddress) -> Result<PageNumber, Error> {
-        let bytes = address.get();
-        if !self.sv39 || !self.little_endian_tables {
+/// Structural first-stage format of an admitted little-endian Sv39 IOMMU.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Sv39 {
+    address_bits: u32,
+}
+
+impl Sv39 {
+    pub fn from_profile(profile: Profile) -> Result<Self, Error> {
+        if !profile.sv39 || !profile.little_endian_tables || profile.address_bits < 12 {
             return Err(Error::Mode);
         }
-        if bytes >> self.address_bits.min(56) != 0 {
+        Ok(Self {
+            address_bits: profile.address_bits.min(56),
+        })
+    }
+
+    fn page(self, address: PhysicalAddress) -> Result<PageNumber, Error> {
+        if address.get() >> self.address_bits != 0 {
             return Err(Error::Address);
         }
         PageNumber::new(address, PAGE_BYTES).ok_or(Error::Address)
     }
 
-    pub fn branch(&self, child: PhysicalAddress) -> Result<u64, Error> {
+    pub(super) fn branch_entry(self, child: PhysicalAddress) -> Result<u64, Error> {
         Ok(self.page(child)?.branch())
+    }
+
+    pub(super) fn leaf_entry(self, frame: PhysicalAddress, access: Access) -> Result<u64, Error> {
+        Ok(self.page(frame)?.leaf(access.flags()))
+    }
+}
+
+impl Profile {
+    fn page(&self, address: PhysicalAddress) -> Result<PageNumber, Error> {
+        Sv39::from_profile(*self)?.page(address)
+    }
+
+    pub fn branch(&self, child: PhysicalAddress) -> Result<u64, Error> {
+        Sv39::from_profile(*self)?.branch_entry(child)
     }
 
     /// 4 KiB leaf, unprivileged data access, eager A/D, no executable or
     /// global translation. Sv39 cannot encode write-only access.
     pub fn leaf(&self, frame: PhysicalAddress, access: Access) -> Result<u64, Error> {
-        Ok(self.page(frame)?.leaf(access.flags()))
+        Sv39::from_profile(*self)?.leaf_entry(frame, access)
     }
 }

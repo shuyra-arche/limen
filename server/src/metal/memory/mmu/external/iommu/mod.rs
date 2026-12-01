@@ -9,6 +9,7 @@ mod description;
 pub mod directory;
 pub mod queue;
 mod registers;
+pub mod table;
 pub mod translation;
 
 pub use binding::{Binding, Sequence};
