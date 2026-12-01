@@ -14,7 +14,7 @@ use core::ptr::NonNull;
 use limen_treaty::model::{ByteLength, PhysicalAddress};
 
 /// An IOMMU first-stage table has 512 little-endian 64-bit descriptors
-/// at each of its three levels. The fixed tree supports private edits only.
+/// at each of its three levels. The format supports private construction and exact, quiescent leaf edits.
 unsafe impl TableFormat for Sv39 {
     type Entry = u64;
     type PrivateEntry = descriptor::Descriptor;
@@ -138,3 +138,8 @@ pub use root::{FrozenTree, TreeRetirement};
 mod binding;
 #[cfg(limen_cooperative)]
 pub use binding::{TreeUse, TreeUsePhase};
+
+#[cfg(limen_cooperative)]
+mod edit;
+#[cfg(limen_cooperative)]
+pub use edit::{DeviceLeaf, IdleEdit};
