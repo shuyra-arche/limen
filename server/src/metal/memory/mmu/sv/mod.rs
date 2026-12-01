@@ -5,6 +5,11 @@ use limen_treaty::model::{PageSize, PhysicalAddress};
 pub(super) const PAGE_BYTES: u64 = 4096;
 const TABLE_ENTRIES: u64 = 512;
 
+pub(super) const fn is_canonical(address: u64, virtual_bits: u32) -> bool {
+    let shift = u64::BITS - virtual_bits;
+    ((address << shift) as i64 >> shift) as u64 == address
+}
+
 pub(super) const fn level_size(level: usize) -> Option<PageSize> {
     if level < 5 {
         PageSize::new(PAGE_BYTES << (9 * level))

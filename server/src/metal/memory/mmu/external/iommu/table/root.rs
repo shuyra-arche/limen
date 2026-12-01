@@ -13,7 +13,7 @@ use limen_treaty::model::PhysicalAddress;
 /// address is never evidence that an IOMMU finished using the tree.
 #[must_use]
 pub struct FrozenTree<M: TableMaterial> {
-    table: &'static TableStore<M, Sv39>,
+    pub(super) table: &'static TableStore<M, Sv39>,
     id: TableId,
     root: PhysicalAddress,
 }

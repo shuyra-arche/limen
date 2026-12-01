@@ -25,9 +25,7 @@ impl Format {
     }
 
     pub const fn is_canonical(self, address: InternalAddress) -> bool {
-        let address = address.get();
-        let shift = 64 - self.virtual_bits();
-        ((address << shift) as i64 >> shift) as u64 == address
+        sv::is_canonical(address.get(), self.virtual_bits())
     }
 
     /// Every occupied byte must be in one canonical half. The exclusive

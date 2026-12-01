@@ -27,7 +27,7 @@ use limen_server::{
         sync::treaty::TurnMode::Fast,
     },
 };
-use limen_treaty::model::{Alignment, ByteLength, PhysicalAddress};
+use limen_treaty::model::{Alignment, ByteLength, ExternalAddress, PhysicalAddress};
 
 #[path = "../../../../../../entry/boot/material/memory.rs"]
 mod memory;
@@ -160,15 +160,34 @@ pub(super) fn check(
     let [(leaf, l, _), (middle, m, _), (root, r, _)] = pages;
     let word = (&raw mut DATA).cast::<u32>();
     let physical = PhysicalAddress::new(word.addr() as u64);
-    unsafe { map_leaf(leaf, l, 0, physical, Access::ReadWrite, Fast) }.unwrap();
     unsafe { map_leaf(leaf, l, 1, physical, Access::Read, Fast) }.unwrap();
     assert_eq!(
-        unsafe { map_leaf(leaf, l, 0, physical, Access::Read, Fast) },
+        unsafe { map_leaf(leaf, l, 1, physical, Access::Read, Fast) },
         Err(TableError::Occupied)
     );
     middle.link_child(m, 1, leaf, l, Fast).unwrap();
     root.link_child(r, 0, middle, m, Fast).unwrap();
-    let tree = FrozenTree::prepare(root, r, Fast).unwrap();
+    let mut tree = FrozenTree::prepare(root, r, Fast).unwrap();
+    let address = ExternalAddress::new(u64::from(IOVA));
+    let original_leaf = {
+        let mut edit = unsafe { tree.edit_idle() };
+        for bad in [1, 1 << 38] {
+            assert!(matches!(
+                unsafe { edit.map_page(ExternalAddress::new(bad), physical, Access::Read, Fast) },
+                Err(TableError::Layout)
+            ));
+        }
+        assert!(matches!(
+            unsafe { edit.map_page(ExternalAddress::new(0), physical, Access::Read, Fast) },
+            Err(TableError::Scope)
+        ));
+        let leaf = unsafe { edit.map_page(address, physical, Access::ReadWrite, Fast) }.unwrap();
+        assert!(matches!(
+            unsafe { edit.map_page(address, physical, Access::Read, Fast) },
+            Err(TableError::Occupied)
+        ));
+        leaf
+    };
     assert_eq!(tree.id(), r);
     assert_eq!(tree.physical(), root.material(r).unwrap().1.start());
     assert!(matches!(
@@ -221,7 +240,7 @@ pub(super) fn check(
         super::retry(|| usage.observe(controller)),
         TreeUsePhase::Withdrawn
     );
-    let tree = usage.into_withdrawn_tree().ok().unwrap();
+    let mut tree = usage.into_withdrawn_tree().ok().unwrap();
     assert_eq!(tree.id(), r);
     assert!(!endpoint.source.enabled().unwrap());
     // The retired device directory must deny the same IOVA even with BME set.
@@ -231,6 +250,66 @@ pub(super) fn check(
     endpoint.transfer(IOVA, true);
     assert_eq!(unsafe { word.read_volatile() }, !TAG);
     endpoint.source.stop().unwrap();
+    // All original writes and the source have settled. Rebind after removing
+    // one leaf and keep the independent read-only alias in place.
+    unsafe { tree.edit_idle() }
+        .unmap_page(original_leaf, Fast)
+        .ok()
+        .unwrap();
+    order();
+    let mut next = unsafe { tree.begin_binding(controller, endpoint.input(), 9) }
+        .ok()
+        .unwrap();
+    assert_eq!(
+        super::retry(|| next.observe(controller)),
+        TreeUsePhase::Active
+    );
+    unsafe { endpoint.source.enable() }.unwrap();
+    endpoint.transfer(IOVA, true);
+    assert_eq!(unsafe { word.read_volatile() }, !TAG);
+    // Capture the source word via the surviving read-only alias. Write it
+    // back through a newly installed native write leaf in the next interval.
+    endpoint.transfer(IOVA + PAGE as u32, false);
+    endpoint.source.stop().unwrap();
+    unsafe { next.begin_withdrawal(controller) }.unwrap();
+    assert_eq!(
+        super::retry(|| next.observe(controller)),
+        TreeUsePhase::Withdrawn
+    );
+    let mut tree = next.into_withdrawn_tree().ok().unwrap();
+    let replacement = unsafe {
+        tree.edit_idle()
+            .map_page(address, physical, Access::ReadWrite, Fast)
+    }
+    .unwrap();
+    order();
+    let mut last = unsafe { tree.begin_binding(controller, endpoint.input(), 9) }
+        .ok()
+        .unwrap();
+    assert_eq!(
+        super::retry(|| last.observe(controller)),
+        TreeUsePhase::Active
+    );
+    unsafe {
+        word.write_volatile(TAG);
+        endpoint.source.enable().unwrap()
+    };
+    endpoint.transfer(IOVA, true);
+    assert_eq!(unsafe { word.read_volatile() }, !TAG);
+    endpoint.source.stop().unwrap();
+    unsafe { last.begin_withdrawal(controller) }.unwrap();
+    assert_eq!(
+        super::retry(|| last.observe(controller)),
+        TreeUsePhase::Withdrawn
+    );
+    let mut tree = last.into_withdrawn_tree().ok().unwrap();
+    unsafe { tree.edit_idle() }
+        .unmap_page(replacement, Fast)
+        .ok()
+        .unwrap();
+    super::boot_diagnostic::write(
+        "PASS iommu-idle-leaf occupied=1 exact-removal=1 stale-iova-denied=1 peer-read=1 remap=1\n",
+    );
     let mut retiring = unsafe { tree.begin_retirement(Fast) }.ok().unwrap();
     while retiring.advance(Fast).unwrap() != TableProgress::Complete {}
     assert_eq!(retiring.advance(Fast), Ok(TableProgress::Complete));
