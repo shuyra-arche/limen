@@ -37,6 +37,9 @@ pub struct EstablishFailure<const ADMISSIONS: usize, const PARTICIPANTS: usize> 
     pub reason: EstablishError,
 }
 
+const UNIT_PROJECTION_TURNS: usize =
+    crate::basis::nest::UNIT_VIEW_LIMIT * (1 + 2 * crate::basis::pend::MAX_DEPTH);
+
 pub(super) const fn settlement_nodes(has_nest: bool, has_cage: bool) -> usize {
     2 + has_nest as usize + has_cage as usize
 }
@@ -200,7 +203,7 @@ pub unsafe fn create_with_context_permit(
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     let binding = ordinary_binding(entry, Some(processor));
-    let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
+    let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
     publish_with_plan(
         units,
         binding,
@@ -243,7 +246,7 @@ pub(super) fn publish_unit_with_space(
     space: Option<CageRef>,
     memory: Option<NestBinding>,
 ) -> Result<UnitId, Error> {
-    let mut workspace = TurnWorkspace::<3>::new();
+    let mut workspace = TurnWorkspace::<{ 3 + UNIT_PROJECTION_TURNS }>::new();
     publish_with_plan(units, binding, space, memory, None, &mut workspace)
 }
 
@@ -258,7 +261,11 @@ fn publish_with_plan<'a, const N: usize>(
     if memory.is_some() != (units.profile == KernelProfile::LocalNest) {
         return Err(Error::Unsupported);
     }
+    let views = memory.map(NestBinding::unit_views).transpose()?;
     let mut plan = workspace.plan();
+    if let Some(views) = &views {
+        views.plan(&mut plan)?;
+    }
     plan.insert(&units.state).expect("Unit owner");
     if let Some(nest) = memory {
         plan.insert(nest.state()).expect("original Nest owner");
@@ -282,6 +289,10 @@ fn publish_with_plan<'a, const N: usize>(
         }
         let unit = held.access(&units.state).expect("Unit owner").vacant()?;
         if let Some(nest) = memory {
+            views
+                .as_ref()
+                .expect("original memory admission")
+                .validate(nest, held, unit)?;
             let affinity = binding.affinity.ok_or(Error::Unsupported)?;
             binding.memory = Some(
                 held.access(nest.state())

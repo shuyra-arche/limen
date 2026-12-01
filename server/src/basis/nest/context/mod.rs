@@ -39,6 +39,7 @@ struct ContextRecord {
     cpu: Option<ProcessorState>,
     requester: Option<requester::Member>,
     units: usize,
+    projections: usize,
     projection: Option<super::ProjectionId>,
     transfer: Option<RetainedRoot<CellPage>>,
 }
@@ -128,6 +129,7 @@ impl ContextIndex {
             requester: None,
             units: 0,
             projection: None,
+            projections: 0,
             transfer: None,
         };
         assert!(self.records.publish(reservation, record).is_ok());
@@ -217,6 +219,15 @@ impl super::State {
             return Ok(None);
         }
         Ok(Some(&mut self.additional(id)?.units))
+    }
+
+    pub(super) fn view_count(&mut self, id: ContextId) -> Result<&mut usize, Error> {
+        self.record(id.nest())?;
+        if id.is_local() {
+            Ok(&mut self.inline_projections)
+        } else {
+            Ok(&mut self.additional(id)?.projections)
+        }
     }
 
     pub(super) fn context_projection(

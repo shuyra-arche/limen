@@ -257,6 +257,19 @@ pub(super) fn finish_ending_unit() {
     await_flag(&DONE, "original additional Context Unit reached Ended");
 }
 
+pub(super) fn deny_new_unit(context: ContextId, expected: limen_server::basis::nest::Error) {
+    let result = unsafe {
+        handoff::create_in_cpu_context(
+            &execution().units,
+            read_context,
+            resident_context(),
+            context,
+            None,
+        )
+    };
+    assert_eq!(result, Err(handoff::Error::Nest(expected)));
+}
+
 fn read_context(current: &mut Current) -> u64 {
     assert_eq!(current.processor(), peer());
     let first = unsafe { (super::ALIAS as *const u64).read_volatile() };

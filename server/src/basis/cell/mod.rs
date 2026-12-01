@@ -111,6 +111,10 @@ impl Rights {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::basis) enum Audience {
     Cpu(crate::basis::nest::identity::ContextId),
+    Units(
+        crate::basis::nest::identity::ContextId,
+        &'static [crate::basis::unit::UnitId],
+    ),
     Requester(
         crate::basis::nest::identity::ContextId,
         crate::basis::nest::identity::RequesterSlotId,
@@ -128,6 +132,10 @@ impl Audience {
     fn covers(self, child: Self) -> bool {
         use Audience::*;
         match (self, child) {
+            (Cpu(parent), Units(context, _)) => parent == context,
+            (Units(parent, allowed), Units(context, selected)) => {
+                parent == context && selected.iter().all(|id| allowed.contains(id))
+            }
             (Qualified(parent), Qualified(id) | Requester(id, _) | Closed(id, _)) => parent == id,
             (Qualified(parent), Reserved(id)) => parent == id.context,
             (Requester(parent, source), Reserved(id)) => {
@@ -193,6 +201,21 @@ impl AccessRequest {
             rights,
             audience: Some(Audience::Qualified(context)),
         }
+    }
+
+    /// Authorize exactly these Unit generations, including an empty population.
+    pub fn for_units(
+        context: crate::basis::nest::identity::ContextId,
+        members: &'static [crate::basis::unit::UnitId],
+        rights: Rights,
+    ) -> Result<Self, Error> {
+        if members.len() > Self::MAX_RESERVATIONS {
+            return Err(Error::Capacity);
+        }
+        Ok(Self {
+            rights,
+            audience: Some(Audience::Units(context, members)),
+        })
     }
 
     pub const MAX_RESERVATIONS: usize = 8;
