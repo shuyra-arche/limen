@@ -390,7 +390,13 @@ pub(super) unsafe fn check(
     stage_holding_request.acknowledge(held_receipt).unwrap();
     stage_hold.release().unwrap();
     let stage_write = STAGE_CELL
-        .prepare(stage_cell, bytes, Rights::READ_WRITE, &NATIVE_ACCESS, Fast)
+        .prepare(
+            stage_cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            &NATIVE_ACCESS,
+            Fast,
+        )
         .unwrap();
     let stage_view = unsafe { map(owner, address, stage_write) };
     store(address + 8, INITIAL_WORD);
@@ -519,7 +525,13 @@ pub(super) unsafe fn check(
             Ok(MaintenancePhase::Quiescent { after: None })
         );
         assert_eq!(
-            RECOVERED_CELL.prepare(cell, bytes, Rights::READ, &NATIVE_ACCESS, Fast),
+            RECOVERED_CELL.prepare(
+                cell,
+                bytes,
+                cell::AccessRequest::for_context(owner.context(), Rights::READ),
+                &NATIVE_ACCESS,
+                Fast
+            ),
             Err(cell::Error::Shut)
         );
         assert_eq!(NATIVE_ACCESS.observe(), Ok(None));
@@ -561,7 +573,7 @@ pub(super) unsafe fn check(
                 &select,
                 &RECOVERED_CELL,
                 bytes,
-                Rights::READ,
+                cell::AccessRequest::for_context(owner.context(), Rights::READ),
                 &NATIVE_ACCESS,
                 Fast
             )
@@ -582,7 +594,13 @@ pub(super) unsafe fn check(
             .is_err()
         );
         assert_eq!(
-            RECOVERED_CELL.prepare(cell, bytes, Rights::READ, &NATIVE_ACCESS, Fast),
+            RECOVERED_CELL.prepare(
+                cell,
+                bytes,
+                cell::AccessRequest::for_context(owner.context(), Rights::READ),
+                &NATIVE_ACCESS,
+                Fast
+            ),
             Err(cell::Error::Shut)
         );
         flat.open_content(
@@ -607,7 +625,7 @@ pub(super) unsafe fn check(
                 &select,
                 &RECOVERED_CELL,
                 bytes,
-                Rights::READ_WRITE,
+                cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
                 &NATIVE_ACCESS,
                 Fast,
             )
@@ -720,7 +738,7 @@ pub(super) unsafe fn check(
                     &select,
                     &RECOVERED_CELL,
                     bytes,
-                    Rights::READ_WRITE,
+                    cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
                     &NATIVE_ACCESS,
                     Fast,
                 )
@@ -860,7 +878,13 @@ pub(super) unsafe fn check(
     stage_current.release().unwrap();
     stage_successor.release().unwrap();
     let stage_read = STAGE_CELL
-        .prepare(stage_cell, bytes, Rights::READ, &NATIVE_ACCESS, Fast)
+        .prepare(
+            stage_cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            &NATIVE_ACCESS,
+            Fast,
+        )
         .unwrap();
     let stage_view = unsafe { map(owner, address, stage_read) };
     assert_eq!(load(address + 8), UPDATED_WORD);

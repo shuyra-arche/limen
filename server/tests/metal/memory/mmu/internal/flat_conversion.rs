@@ -169,7 +169,13 @@ pub(super) unsafe fn check(
     };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let access = CONSTRUCTION
-        .prepare(original, bytes, Rights::READ_WRITE, &ACCESS, Fast)
+        .prepare(
+            original,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            &ACCESS,
+            Fast,
+        )
         .unwrap();
     let span = owner
         .reserve_span(range(address, address + 2 * PAGE))
