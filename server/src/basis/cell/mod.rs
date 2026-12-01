@@ -111,6 +111,7 @@ impl Rights {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::basis) enum Audience {
     Direct(usize),
+    DirectDma(usize),
     Cpu(crate::basis::nest::identity::ContextId),
     Units(
         crate::basis::nest::identity::ContextId,
@@ -1410,6 +1411,8 @@ pub use maintenance::{MaintenanceId, MaintenanceMode, MaintenancePhase};
 mod access;
 #[cfg(limen_cooperative)]
 pub mod direct;
+#[cfg(limen_cooperative)]
+pub mod dma;
 #[cfg(limen_cooperative)]
 pub(super) use access::{AcceptedAccess, PreparedAccess};
 

@@ -38,25 +38,19 @@ use limen_server::{
             self, LocalNest, MappingId, NestIssuer, NestReserve, ProjectionPhase,
             ProjectionProgress, RevocationProgress,
         },
-        pend::{
-            self, DirectSlot, HoldingAccess,
-            initial::{Initial as InitialPend, InitialSpend},
-        },
+        pend::{self, DirectSlot, HoldingAccess, initial::InitialSpend},
     },
     metal::{
         memory::{
             access::treaty::ram::MappedRange,
-            allocator::treaty::{
-                AllocationConstruction, AllocationId, Allowance, LookupObservation, MappedStorage,
-                RamPurpose, Request, Search,
-            },
+            allocator::treaty::{AllocationConstruction, AllocationId, Allowance},
         },
         sync::treaty::TurnMode::Fast,
     },
 };
 use limen_treaty::model::{
-    Alignment, ByteLength, ByteOffset, ByteRange, InternalAddress, InternalRange, PageCount,
-    PageOffset, PageRange, PageSize, PhysicalAddress, PhysicalRange,
+    ByteLength, ByteOffset, ByteRange, InternalAddress, InternalRange, PageCount, PageOffset,
+    PageRange, PageSize, PhysicalAddress, PhysicalRange,
 };
 
 use limen_server::metal::memory::mmu::internal::OwnedTable;
@@ -243,107 +237,10 @@ pub(super) unsafe fn descriptor(table: Table, address: u64) -> u64 {
     u64::from_le(unsafe { words.wrapping_add(index).read_volatile() })
 }
 
-/// Obtain and publish a real two-page ordinary Cell. Each construction
-/// has its own original spending holding and allocation receiver; the
-/// stable CellSlot is reused only after the previous source is settled.
-#[inline(never)]
-pub(super) unsafe fn publish_data(
-    allowance: &Allowance,
-    physical: PhysicalRange,
-    mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    slot: &'static CellSlot,
-    space: &'static InitialSpend,
-    construction: &'static AllocationConstruction,
-    authority: &'static CellConstruction,
-) -> (CellId, AllocationId) {
-    unsafe {
-        publish_initialized(
-            allowance,
-            physical,
-            mapped,
-            slot,
-            space,
-            construction,
-            authority,
-            None,
-        )
-    }
-}
-
-#[inline(never)]
-unsafe fn publish_initialized(
-    allowance: &Allowance,
-    physical: PhysicalRange,
-    mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
-    slot: &'static CellSlot,
-    space: &'static InitialSpend,
-    construction: &'static AllocationConstruction,
-    authority: &'static CellConstruction,
-    image: Option<&[u8]>,
-) -> (CellId, AllocationId) {
-    let length = physical.length().get();
-    assert!(length.is_power_of_two());
-    let mut spending = None;
-    let mut closing = None;
-    unsafe {
-        space.publish_initial(
-            allowance,
-            ByteLength::new(length),
-            Alignment::new(length).unwrap(),
-            InitialPend {
-                spending: &mut spending,
-                closing: &mut closing,
-            },
-            Fast,
-        )
-    }
-    .unwrap();
-    let spending = spending.unwrap();
-    let request = Request::new(
-        ByteLength::new(length),
-        Alignment::new(length).unwrap(),
-        physical,
-        None,
-        RamPurpose::Cell,
-    )
-    .unwrap();
-    let mut observations = [LookupObservation::EMPTY; 1];
-    let mut lookup = allowance
-        .source()
-        .lookup(request, None, &mut observations)
-        .unwrap();
-    let candidate = loop {
-        match lookup.step().unwrap() {
-            Search::Candidate(candidate) => break candidate,
-            Search::Pending => {}
-            Search::NoRange => panic!("original ordinary page is available"),
-        }
-    };
-    assert_eq!(candidate.physical(), physical);
-    let allocation = spending.reserve(candidate, construction, Fast).unwrap();
-    assert_eq!(spending.issue(construction, Fast), Ok(allocation));
-    let mut material = None;
-    unsafe { construction.take(&mut material) }.unwrap();
-    let material = unsafe { MappedStorage::prepare(material.take().unwrap(), mapped(physical)) }
-        .ok()
-        .unwrap();
-    let cell = match image {
-        Some(image) => {
-            let (material, error) = authority
-                .publish(slot, spending, material, Fast)
-                .err()
-                .unwrap();
-            assert_eq!(error, cell::Error::Scope);
-            authority.publish_image(slot, spending, material, image, Fast)
-        }
-        None => authority.publish(slot, spending, material, Fast),
-    }
-    .ok()
-    .unwrap();
-    closing.unwrap().revoke().unwrap();
-    spending.release().unwrap();
-    (cell, allocation)
-}
+#[path = "../../../../basis/ordinary_ram.rs"]
+mod ordinary_ram;
+pub(super) use ordinary_ram::publish_data;
+use ordinary_ram::publish_initialized;
 
 #[inline(never)]
 unsafe fn check_denied_audience(

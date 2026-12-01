@@ -1,0 +1,417 @@
+//! One local, exclusive PCI source with a retained coherent DMA aperture.
+use super::*;
+use crate::{
+    basis::{
+        nest::{DmaDirection, RequesterDma},
+        pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
+    },
+    metal::platform::pci::EcamBusMaster,
+};
+use core::cell::{Ref, RefCell, RefMut};
+use limen_treaty::model::ExternalRange;
+
+/// An original bus window retained by the actual platform controller.
+#[derive(Clone, Copy)]
+pub struct CoherentWindow {
+    physical: PhysicalRange,
+    bus: ExternalRange,
+}
+impl CoherentWindow {
+    /// # Safety
+    /// The platform owns this exact inbound PCI path to coherent ordinary
+    /// RAM, its attributes and full address width. Retain it unchanged for
+    /// the controller's lifetime. Exclude interception and competing agents.
+    pub unsafe fn admit(physical: PhysicalRange, bus: ExternalRange) -> Result<Self, Error> {
+        if physical.length() != bus.length() || physical.length().get() == 0 {
+            return Err(Error::Scope);
+        }
+        Ok(Self { physical, bus })
+    }
+
+    pub fn locate(&self, physical: PhysicalRange) -> Result<ExternalRange, Error> {
+        if !self.physical.covers(physical) {
+            return Err(Error::Scope);
+        }
+        self.bus
+            .start()
+            .advance(
+                physical
+                    .start()
+                    .distance(self.physical.start())
+                    .ok_or(Error::Scope)?,
+            )
+            .and_then(|base| base.range(physical.length()))
+            .ok_or(Error::Scope)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Permit(usize);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Outcome {
+    Pending,
+    /// The trusted source accepted the command; its DMA and fabric have
+    /// drained, and the original Bus Master Enable is confirmed clear.
+    Drained,
+    /// Submission acknowledgement was lost. The original source has drained
+    /// and stopped, but its data effect cannot be reported as a success.
+    DrainedUncertain,
+}
+
+struct Active {
+    access: AcceptedAccess,
+    extent: PhysicalRange,
+    rights: Rights,
+    grant: Registration,
+    confirmed: bool,
+}
+enum Request {
+    Free,
+    Active(Active),
+    Done(AccessId, Outcome),
+}
+
+struct Controller {
+    function: EcamBusMaster<'static>,
+    driver: &'static mut dyn RequesterDma,
+    path: CoherentWindow,
+    request: Request,
+    closed: bool,
+    order: fn(),
+}
+
+/// A prepaid, processor-local command owner. Its original platform owner
+/// retains this position independently of every request and control holding.
+pub struct DirectDma(RefCell<Option<Controller>>);
+
+impl AccessRequest {
+    pub fn for_direct_dma(owner: &'static DirectDma, rights: Rights) -> Self {
+        Self {
+            rights,
+            audience: Some(Audience::DirectDma(ptr::from_ref(owner).addr())),
+        }
+    }
+}
+
+impl DirectDma {
+    /// # Safety
+    /// Supply the exact same exclusively owned, initially idle function,
+    /// trusted driver and coherent inbound bus aperture. The driver issues
+    /// only the selected command and proves completion of every fabric effect.
+    /// Preserve the register/clock/reset and successor service while any
+    /// request is live. The order primitive synchronizes CPU and DMA access.
+    pub unsafe fn admit(
+        mut function: EcamBusMaster<'static>,
+        driver: &'static mut dyn RequesterDma,
+        path: CoherentWindow,
+        order: fn(),
+    ) -> Result<Self, (EcamBusMaster<'static>, &'static mut dyn RequesterDma, Error)> {
+        if function.enabled() != Ok(false) || !driver.drained() {
+            return Err((function, driver, Error::Occupied));
+        }
+        Ok(Self(RefCell::new(Some(Controller {
+            function,
+            driver,
+            path,
+            request: Request::Free,
+            closed: false,
+            order,
+        }))))
+    }
+
+    /// Bind the unique original platform holder to this permanent position.
+    pub fn owner(&'static mut self) -> DmaOwner {
+        DmaOwner { original: self }
+    }
+
+    fn controller(&self) -> Result<Ref<'_, Controller>, Error> {
+        let slot = self.0.try_borrow().map_err(|_| Error::Occupied)?;
+        Ref::filter_map(slot, Option::as_ref).map_err(|_| Error::Shut)
+    }
+
+    fn controller_mut(&self) -> Result<RefMut<'_, Controller>, Error> {
+        let slot = self.0.try_borrow_mut().map_err(|_| Error::Occupied)?;
+        RefMut::filter_map(slot, Option::as_mut).map_err(|_| Error::Shut)
+    }
+
+    /// Read back the original function's bus-master command bit.
+    pub fn bus_master_enabled(&self) -> Result<bool, Error> {
+        self.controller_mut()?
+            .function
+            .enabled()
+            .map_err(|_| Error::Access)
+    }
+
+    fn target(id: AccessId) -> AccessConsumer {
+        let key = id.0;
+        let cell = key.scope();
+        AccessConsumer(UseTarget::new::<Self>(
+            cell.slot,
+            cell.generation,
+            key.slot(),
+            key.generation(),
+        ))
+    }
+
+    pub fn original(&self) -> Result<Option<AccessId>, Error> {
+        Ok(match &self.controller()?.request {
+            Request::Active(work) => Some(work.access.id()),
+            Request::Done(id, _) => Some(*id),
+            Request::Free => None,
+        })
+    }
+
+    /// Hardware is first enabled only after both authorities and the original
+    /// Cell are committed to the recoverable request. A failed native write
+    /// leaves the request active for the independent drain worker.
+    pub fn submit(
+        &'static self,
+        receiver: &'static AccessPreparation,
+        id: AccessId,
+        authority: HoldingAccess<Permit>,
+        direction: DmaDirection,
+        mode: TurnMode,
+    ) -> Result<Outcome, Error> {
+        let mut state = self.controller_mut()?;
+        if state.closed {
+            return Err(Error::Shut);
+        }
+        if !matches!(state.request, Request::Free) {
+            return Err(Error::Occupied);
+        }
+        let input = receiver.discover(id)?;
+        let extent = input.physical();
+        let addr = state.path.locate(extent)?;
+        let required = match direction {
+            DmaDirection::ReadMemory => Rights::READ,
+            DmaDirection::WriteMemory => Rights::WRITE,
+        };
+        let rights = input.rights();
+        if !rights.covers(required)
+            || !Rights::READ_WRITE.covers(rights)
+            || !state
+                .driver
+                .supports(addr.start(), addr.length(), direction)
+        {
+            return Err(Error::Access);
+        }
+        if state.function.enabled().map_err(|_| Error::Access)? || !state.driver.drained() {
+            return Err(Error::Occupied);
+        }
+        let mut ws = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
+        let mut plan = ws.plan();
+        input.plan(&mut plan);
+        authority.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            let owner = ptr::from_ref(self).addr();
+            if authority.resolve(held)?.0 != owner {
+                return Err(Error::Scope);
+            }
+            let cell = held.access(&input.slot().0).expect("original Cell");
+            if cell.accesses.ordinary()?.active != 1 {
+                return Err(Error::Occupied);
+            }
+            if !matches!(
+                cell.cell.as_ref().ok_or(Error::Scope)?.storage,
+                Storage::Retained(_)
+            ) {
+                return Err(Error::Access);
+            }
+            let target = Self::target(id);
+            let registration = authority.prepare_use(held, target.0)?;
+            let access = input.accept(held, target, Audience::DirectDma(owner))?;
+            held.access(&input.slot().0)
+                .expect("original Cell")
+                .accesses
+                .ordinary()
+                .expect("ordinary")
+                .direct = true;
+            state.request = Request::Active(Active {
+                access,
+                extent,
+                rights,
+                grant: registration.publish(held),
+                confirmed: false,
+            });
+            (state.order)();
+            if unsafe { state.function.enable() }.is_ok() {
+                let confirmed =
+                    unsafe { state.driver.submit(addr.start(), addr.length(), direction) };
+                let Request::Active(work) = &mut state.request else {
+                    unreachable!()
+                };
+                work.confirmed = confirmed;
+            }
+            Ok(Outcome::Pending)
+        })?
+    }
+
+    pub fn advance(&self, id: AccessId, mode: TurnMode) -> Result<Outcome, Error> {
+        let mut state = self.controller_mut()?;
+        match &state.request {
+            Request::Done(original, outcome) if *original == id => return Ok(*outcome),
+            Request::Active(work) if work.access.id() == id => (),
+            _ => return Err(Error::Scope),
+        }
+        if !state.driver.drained() {
+            return Ok(Outcome::Pending);
+        }
+        state.function.stop().map_err(|_| Error::Access)?;
+        (state.order)();
+        let Request::Active(work) = &state.request else {
+            unreachable!()
+        };
+        let slot = work.access.slot();
+        let mut ws = TurnWorkspace::<2>::new();
+        let mut plan = ws.plan();
+        work.grant.plan_branch(&mut plan);
+        slot.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let mut cell = CellTurn {
+                slot,
+                state: held.access(&slot.0).expect("original Cell"),
+            };
+            work.access.finish_locked(
+                &mut cell,
+                Self::target(id),
+                work.extent,
+                work.rights,
+                None,
+            )?;
+            work.grant
+                .unregister(held)
+                .expect("original DMA registration");
+            Ok::<_, Error>(())
+        })??;
+        let outcome = if work.confirmed {
+            Outcome::Drained
+        } else {
+            Outcome::DrainedUncertain
+        };
+        state.request = Request::Done(id, outcome);
+        Ok(outcome)
+    }
+
+    /// The original control branch may outlive the submitter. A revoke
+    /// prevents new submissions. A command already issued retains its full
+    /// physical use until the independent device owner confirms drain.
+    pub fn advance_revocation(&self, sweep: &pend::Sweep, mode: TurnMode) -> Result<bool, Error> {
+        match sweep.discover(mode)? {
+            pend::Discovery::Settled => Ok(true),
+            pend::Discovery::Progress | pend::Discovery::Scanned => Ok(false),
+            pend::Discovery::Use(edge) => {
+                let id = match &self.controller()?.request {
+                    Request::Active(work) if work.grant == edge => Some(work.access.id()),
+                    _ => None,
+                };
+                if let Some(id) = id {
+                    self.advance(id, mode)?;
+                } else {
+                    let mut space = TurnWorkspace::<1>::new();
+                    let mut plan = space.plan();
+                    edge.plan_branch(&mut plan);
+                    if plan.acquire(mode, |held| edge.check_handoff(held))?? {
+                        return Err(Error::Scope);
+                    }
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    /// A closing Cell can hand the exact issued command to its original
+    /// drain owner. The accepted CellAccess remains live until advance.
+    pub fn accept_closed_access(
+        &self,
+        cursor: &mut AccessCursor,
+        consumer: AccessConsumer,
+        id: AccessId,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        if consumer != Self::target(id) {
+            return Err(Error::Scope);
+        }
+        let state = self.controller()?;
+        let slot = cursor.slot();
+        let mut ws = TurnWorkspace::<1>::new();
+        let mut plan = ws.plan();
+        slot.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let mut cell = CellTurn { slot, state: held.access(&slot.0).expect("original Cell") };
+            if cursor.check_consumer(&mut cell, consumer, id)?
+                && !matches!(&state.request, Request::Active(work) if work.access.id() == id && ptr::eq(work.access.slot(),slot)) {
+                return Err(Error::Scope);
+            }
+            cursor.acknowledge(&mut cell, id);
+            Ok(())
+        })?
+    }
+}
+
+/// Independent local ownership of the native controls and result position.
+/// The designated successor retains this holder through original detachment.
+#[must_use]
+pub struct DmaOwner {
+    original: &'static DirectDma,
+}
+
+impl DmaOwner {
+    /// The physical issuer may select this consumer without acquiring
+    /// authority to issue permits, close the endpoint, or take its controls.
+    pub fn consumer(&self) -> &'static DirectDma {
+        self.original
+    }
+
+    /// Return the original native controls after closure and acknowledgement
+    /// of the last result. This consumer identity remains permanently closed.
+    pub fn detach(&self) -> Result<(EcamBusMaster<'static>, &'static mut dyn RequesterDma), Error> {
+        let mut slot = self
+            .original
+            .0
+            .try_borrow_mut()
+            .map_err(|_| Error::Occupied)?;
+        let state = slot.as_mut().ok_or(Error::Shut)?;
+        if !state.closed
+            || !matches!(state.request, Request::Free)
+            || !state.driver.drained()
+            || state.function.enabled().map_err(|_| Error::Access)?
+        {
+            return Err(Error::Occupied);
+        }
+        let original = slot.take().expect("original controller");
+        Ok((original.function, original.driver))
+    }
+
+    /// Grant submission authority for this original endpoint.
+    pub fn issue(
+        &self,
+        slot: &'static DirectSlot<Permit>,
+        mode: TurnMode,
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+        let state = self.original.controller()?;
+        if state.closed {
+            return Err(Error::Shut);
+        }
+        let mut ws = TurnWorkspace::<2>::new();
+        let mut plan = ws.plan();
+        slot.plan_publication(&mut plan);
+        plan.acquire(mode, |held| {
+            Ok(slot.publish(held, Permit(ptr::from_ref(self.original).addr()))?)
+        })?
+    }
+
+    pub fn shut(&self) -> Result<(), Error> {
+        self.original.controller_mut()?.closed = true;
+        Ok(())
+    }
+
+    pub fn forget(&self, id: AccessId) -> Result<(), Error> {
+        let mut state = self.original.controller_mut()?;
+        if !matches!(state.request, Request::Done(original, _) if original == id) {
+            return Err(Error::Scope);
+        }
+        state.request = Request::Free;
+        Ok(())
+    }
+}
