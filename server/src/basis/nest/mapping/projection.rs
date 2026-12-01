@@ -638,15 +638,16 @@ impl LocalNest<'_, '_> {
         replacement: Option<(&'static AccessPreparation, AccessId)>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
-        self.projection_editor().begin_protect::<{ 4 + MAX_DEPTH }>(
-            id,
-            revision,
-            rights,
-            replacement,
-            None,
-            None,
-            mode,
-        )
+        self.projection_editor()
+            .begin_protect::<{ 4 + 2 * MAX_DEPTH }>(
+                id,
+                revision,
+                rights,
+                replacement,
+                None,
+                None,
+                mode,
+            )
     }
 
     /// Reserve a durable one-shot result in the same commit as both revisions.
@@ -661,7 +662,7 @@ impl LocalNest<'_, '_> {
     ) -> Result<ProtectId, Error> {
         let revision = self
             .projection_editor()
-            .begin_protect::<{ 5 + MAX_DEPTH }>(
+            .begin_protect::<{ 5 + 2 * MAX_DEPTH }>(
                 id,
                 revision,
                 rights,

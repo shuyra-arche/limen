@@ -789,6 +789,11 @@ fn check_processor_context(
                 nest::Phase::Shutting
             );
             assert_eq!(nest.context_projection(id), Ok(Some(additional)));
+            assert_eq!(nest.next_context_projection(id, Some(additional)), Ok(None));
+            assert_eq!(
+                nest.next_context_projection(owner.context(), Some(additional)),
+                Err(nest::Error::Scope)
+            );
             assert_eq!(
                 owner.observe_projection(additional).unwrap().phase,
                 nest::ProjectionPhase::Active

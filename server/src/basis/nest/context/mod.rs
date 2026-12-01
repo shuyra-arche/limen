@@ -282,7 +282,24 @@ impl super::State {
 impl Nest {
     /// Return the head of this Context’s retained Projection list.
     pub fn context_projection(&self, id: ContextId) -> Result<Option<super::ProjectionId>, Error> {
-        self.state.acquire(|state| state.context_projection(id))?
+        self.next_context_projection(id, None)
+    }
+
+    /// Follow one retained Projection in this Context. Restart at the head if
+    /// the exact cursor has retired.
+    pub fn next_context_projection(
+        &self,
+        id: ContextId,
+        after: Option<super::ProjectionId>,
+    ) -> Result<Option<super::ProjectionId>, Error> {
+        self.state.acquire(|state| {
+            let head = state.context_projection(id)?;
+            let Some(cursor) = after else { return Ok(head) };
+            if cursor.context() != id {
+                return Err(Error::Scope);
+            }
+            state.next_context_view(cursor)
+        })?
     }
 
     /// Observe the exact logical Context. An open, unbound root has no installed use.
@@ -532,7 +549,9 @@ impl LocalNest<'_, '_> {
             if c.view.phase == Phase::Open {
                 return Err(Error::State);
             }
-            c.view.phase = Phase::Draining;
+            if c.units == 0 {
+                c.view.phase = Phase::Draining;
+            }
             Ok::<_, Error>((c.units, c.projection))
         })??;
         if units != 0 {
