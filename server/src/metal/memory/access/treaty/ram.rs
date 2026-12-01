@@ -79,6 +79,25 @@ pub(crate) struct RetainedBytes {
 
 #[cfg(any(limen_cooperative, test))]
 impl RetainedBytes {
+    /// This profile supports a real RV64 Bare byte through its identity-mapped
+    /// original borrow. A retained physical allocation alone is insufficient.
+    #[cfg(limen_cooperative)]
+    pub(crate) fn is_bare_byte(&self, physical: PhysicalRange) -> bool {
+        #[cfg(target_arch = "riscv64")]
+        {
+            use crate::metal::memory::mmu::internal::riscv64::context::Context;
+            self.bytes.len() == 1
+                && physical.length().get() == 1
+                && self.bytes.cast::<u8>().as_ptr().addr() as u64 == physical.start().get()
+                && Context::current() == Some(Context::BARE)
+        }
+        #[cfg(not(target_arch = "riscv64"))]
+        {
+            let _ = physical;
+            false
+        }
+    }
+
     /// Read the initialized byte under its original exclusive claim.
     #[cfg(limen_cooperative)]
     pub(crate) unsafe fn read_byte(self) -> u8 {

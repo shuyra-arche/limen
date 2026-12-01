@@ -129,6 +129,16 @@ impl ByteRequest {
             if state.accesses.ordinary()?.active != 1 {
                 return Err(Error::Occupied);
             }
+            let record = state.cell.as_ref().ok_or(Error::Scope)?;
+            let Storage::Retained(storage) = &record.storage else {
+                return Err(Error::Access);
+            };
+            if !storage
+                .bytes_in(region.bytes)
+                .is_some_and(|bytes| bytes.is_bare_byte(input.physical()))
+            {
+                return Err(Error::Scope);
+            }
             let target = Self::target(id);
             let use_edge = authority.prepare_use(held, target.0)?;
             let access = input.accept(held, target, Audience::Direct(permit.0))?;
@@ -219,6 +229,9 @@ impl ByteRequest {
                 return Err(Error::Access);
             };
             let bytes = storage.bytes_in(p.range).ok_or(Error::Scope)?;
+            if run && p.operation.is_some() && !bytes.is_bare_byte(p.extent) {
+                return Err(Error::Scope);
+            }
             // This registration reserves the complete original Cell against
             // other hardware/software uses. The constructor initialized RAM.
             p.access
