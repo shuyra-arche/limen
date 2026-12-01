@@ -174,6 +174,9 @@ impl SpanIndex {
         Ok(self.original(id)?.authorization)
     }
 
+    pub(super) fn is_recoverable(&mut self, id: SpanId) -> Result<bool, Error> {
+        Ok(self.original(id)?.recoverable)
+    }
     pub(super) fn mark_recoverable(&mut self, id: SpanId) {
         self.original(id).expect("new Span").recoverable = true;
     }
@@ -183,7 +186,7 @@ impl SpanIndex {
         if span.phase != SpanPhase::Open || span.root.resolve().ok() != Some(id) {
             return Err(Error::Shut);
         }
-        if span.recoverable || !span.range.covers(range) {
+        if !span.range.covers(range) {
             return Err(Error::Scope);
         }
         Ok(())

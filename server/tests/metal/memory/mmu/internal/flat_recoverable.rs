@@ -45,6 +45,8 @@ use limen_treaty::model::{
 };
 
 use super::{publish_data, range};
+#[path = "recovery_publish.rs"]
+mod recovery_publish;
 #[path = "recovery_source.rs"]
 mod recovery_source;
 
@@ -61,7 +63,7 @@ static STAGE_RETURN: FlatRetirement = FlatRetirement::new();
 static mut HOLDINGS: [HoldingStorage<1>; 2] = [const { HoldingStorage::new() }; 2];
 static mut FLATS: [MaybeUninit<FlatSlot>; 2] = [const { MaybeUninit::uninit() }; 2];
 static mut CONTENT: ContentStorage<2> = ContentStorage::new();
-static mut ACCESSES: [AccessStorage<1>; 2] = [const { AccessStorage::new() }; 2];
+static mut ACCESSES: [AccessStorage<3>; 2] = [const { AccessStorage::new() }; 2];
 static mut CELLS: [MaybeUninit<CellSlot>; 2] = [const { MaybeUninit::uninit() }; 2];
 static STAGE_SPENDING: InitialSpend = InitialSpend::for_cells();
 static STAGE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
@@ -171,8 +173,17 @@ unsafe fn drain(
     view: NativeView,
 ) {
     let mut cursor = flat.maintenance_accesses(held, round, Fast).unwrap();
+    let next = |cursor: &mut cell::AccessCursor| {
+        for _ in 0..=3 {
+            let result = cursor.advance(Fast);
+            if result != Ok(AccessDiscovery::More) {
+                return result;
+            }
+        }
+        panic!("access scan exceeded paid positions");
+    };
     assert_eq!(
-        cursor.advance(Fast),
+        next(&mut cursor),
         Ok(AccessDiscovery::Accepted {
             consumer: view.mapping.projection().consumer(),
             access: view.access
@@ -186,7 +197,7 @@ unsafe fn drain(
             Fast,
         )
         .unwrap();
-    assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
+    assert_eq!(next(&mut cursor), Ok(AccessDiscovery::End));
     unsafe { finish_unmap(owner, view) };
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
@@ -318,8 +329,14 @@ unsafe fn refund(
 /// The admitted local Nest and original coherent RAM mappings remain live.
 /// This fixture runs once after both original pages have been refunded.
 #[inline(never)]
-pub(super) unsafe fn check(
+pub(crate) unsafe fn check(
     owner: &mut LocalNest<'_, '_>,
+    nest: &'static limen_server::basis::nest::Nest,
+    pager: pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
+    #[cfg(target_arch = "riscv64")] peer: (
+        limen_server::basis::nest::ContextId,
+        pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
+    ),
     issuer: &limen_server::basis::nest::NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
@@ -627,6 +644,25 @@ pub(super) unsafe fn check(
             .unwrap();
         assert_eq!(restored_decision.state, ContentState::Restored(publication));
         restore.release();
+        if cycle == 0 {
+            recovery_publish::check(
+                nest,
+                owner,
+                pager,
+                #[cfg(target_arch = "riscv64")]
+                peer,
+                reserve,
+                &window,
+                &flat,
+                held,
+                publication,
+                select,
+                bytes,
+                address,
+                wrong_version,
+                load,
+            );
+        }
         let resident_access = flat
             .select_recoverable(
                 held,
@@ -814,6 +850,41 @@ pub(super) unsafe fn check(
             let bound = owner
                 .reserve_recoverable_span(domain, reserve, &window, Rights::READ_WRITE, Fast)
                 .unwrap();
+            use limen_server::basis::nest::{RecoveryAddress, RecoveryDecision, RecoveryInput};
+            static ACTIVE: AccessPreparation = AccessPreparation::new();
+            let terms = RecoveryAddress {
+                context: owner.context(),
+                span: bound,
+                address: InternalAddress::new(resident_address),
+                access: Rights::READ,
+            };
+            let accepted = nest.request_recovery(terms, pager, Fast).unwrap();
+            let pending = nest.request_recovery(terms, pager, Fast).unwrap();
+            let access = flat
+                .select_recoverable(
+                    held,
+                    publication,
+                    &select,
+                    &RECOVERED_CELL,
+                    bytes,
+                    cell::AccessRequest::for_context(terms.context, Rights::READ),
+                    &ACTIVE,
+                    Fast,
+                )
+                .unwrap();
+            let accepted_input = RecoveryInput {
+                held,
+                publication,
+                access,
+            };
+            let accepted_mapping =
+                unsafe { owner.publish_recovery(accepted, accepted_input, &ACTIVE, pager, Fast) }
+                    .unwrap();
+            assert_eq!(
+                unsafe { owner.advance_projection(accepted_mapping.projection(), Fast) },
+                Ok(ProjectionProgress::Active)
+            );
+            assert!(nest.recovery_ready(accepted, Fast).unwrap());
             recipients[1]
                 .read(receipts[1])
                 .unwrap()
@@ -824,6 +895,55 @@ pub(super) unsafe fn check(
             assert_eq!(
                 recipients[1].acknowledge(receipts[1]),
                 Err(pend::Error::References)
+            );
+            assert!(!nest.recovery_ready(accepted, Fast).unwrap());
+            assert!(
+                unsafe {
+                    owner.publish_recovery(
+                        pending,
+                        RecoveryInput {
+                            held,
+                            publication,
+                            access: next,
+                        },
+                        &NATIVE_ACCESS,
+                        pager,
+                        Fast,
+                    )
+                }
+                .is_err()
+            );
+            for _ in 0..2 {
+                assert_eq!(
+                    owner.settle_recovery_source(bound, Fast),
+                    Err(NestError::Busy)
+                );
+            }
+            assert_eq!(
+                nest.recovery_decision(pending),
+                Ok(RecoveryDecision::Cancelled)
+            );
+            assert_eq!(
+                owner.settle_recovery_source(bound, Fast),
+                Err(NestError::Busy)
+            );
+            assert_eq!(
+                unsafe { owner.advance_projection(accepted_mapping.projection(), Fast) },
+                Ok(ProjectionProgress::Removed)
+            );
+            nest.acknowledge_recovery(pending, RecoveryDecision::Cancelled)
+                .unwrap();
+            nest.acknowledge_recovery(
+                accepted,
+                RecoveryDecision::Published {
+                    input: accepted_input,
+                    projection: accepted_mapping.projection(),
+                    revision: 1,
+                },
+            )
+            .unwrap();
+            write(
+                "PASS recovery-source-drain accepted=1 waiting=1 new-grant-denied=1 address-retained=1\n",
             );
             owner.settle_recovery_source(bound, Fast).unwrap();
             assert_eq!(flat.recovery_span(), Ok(None));
@@ -954,6 +1074,7 @@ pub(super) unsafe fn check(
         previous = Some((held, publication, cell, allocation));
     }
     reserve.release().unwrap();
+    pager.release().unwrap();
     write(
         "PASS recoverable-span fixed-window=1 capacity=1 source-before-span=1 stale=1 ordinary-map-denied=1\n",
     );

@@ -102,7 +102,7 @@ impl Rights {
         Self(self.0 | other.0)
     }
 
-    fn covers(self, other: Self) -> bool {
+    pub(in crate::basis) fn covers(self, other: Self) -> bool {
         self.0 & other.0 == other.0
     }
 }
@@ -372,6 +372,19 @@ impl AccessRecord {
         rights: Rights,
         consumer: AccessConsumer,
     ) -> Result<(), Error> {
+        self.check_prepared_ordinary(access, receiver, source, range, rights)?;
+        self.state = AccessState::Accepted(consumer);
+        Ok(())
+    }
+
+    fn check_prepared_ordinary(
+        &self,
+        access: &CellAccess,
+        receiver: &AccessPreparation,
+        source: &CellConstruction,
+        range: ByteRange,
+        rights: Rights,
+    ) -> Result<(), Error> {
         self.check(access)?;
         let AccessState::Prepared {
             receiver: original_receiver,
@@ -387,7 +400,6 @@ impl AccessRecord {
         {
             return Err(Error::Scope);
         }
-        self.state = AccessState::Accepted(consumer);
         Ok(())
     }
 }

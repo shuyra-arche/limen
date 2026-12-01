@@ -337,7 +337,7 @@ impl Binding {
         let completion = self
             .state()
             .acquire(|state| Ok::<_, Error>(state.view(id)?.projection.protect_completion(id)))??;
-        let mut workspace = TurnWorkspace::<{ 3 + 2 * MAX_DEPTH }>::new();
+        let mut workspace = TurnWorkspace::<{ 6 + 2 * MAX_DEPTH }>::new();
         let mut plan = workspace.plan();
         plan.insert(self.state()).expect("original Nest");
         admission.plan(&mut plan)?;
@@ -379,7 +379,7 @@ impl Binding {
         operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let original = self.projection_admission(id)?;
-        let mut workspace = TurnWorkspace::<{ 2 + 2 * MAX_DEPTH }>::new();
+        let mut workspace = TurnWorkspace::<{ 5 + 2 * MAX_DEPTH }>::new();
         let mut plan = workspace.plan();
         plan.insert(self.state()).expect("original Nest");
         original.plan(&mut plan)?;
@@ -392,7 +392,7 @@ impl Binding {
         self,
         id: ProjectionId,
     ) -> Result<ProjectionAdmission, Error> {
-        let (slot, grants) = self.state().acquire(|state| {
+        let (slot, grants, recovery) = self.state().acquire(|state| {
             let projection = state.view(id)?.projection;
             let slot = projection.access.slot();
             let grants = if projection.phase == ProjectionPhase::Removing {
@@ -400,9 +400,21 @@ impl Binding {
             } else {
                 state.projection_grants(id)?
             };
-            Ok::<_, Error>((slot, grants))
+            let placement = state.view(id)?.placement;
+            let recovery = match placement {
+                super::Placement::Reserved(span) if state.spans.is_recoverable(span)? => {
+                    Some(self.nest)
+                }
+                _ => None,
+            };
+            Ok::<_, Error>((slot, grants, recovery))
         })??;
-        Ok(ProjectionAdmission { id, slot, grants })
+        Ok(ProjectionAdmission {
+            id,
+            slot,
+            grants,
+            recovery,
+        })
     }
 }
 
@@ -413,6 +425,7 @@ pub(in crate::basis::nest) struct ProjectionAdmission {
     id: ProjectionId,
     slot: &'static cell::CellSlot,
     grants: [Option<Registration>; 2],
+    recovery: Option<&'static super::super::Nest>,
 }
 
 impl ProjectionAdmission {
@@ -420,6 +433,9 @@ impl ProjectionAdmission {
         &self,
         plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
+        if let Some(nest) = self.recovery {
+            nest.plan_recovery_view(self.id, plan)?;
+        }
         self.slot.plan(plan);
         for grant in self.grants.into_iter().flatten() {
             grant.plan_admission(plan).map_err(Error::Pend)?;
@@ -453,8 +469,16 @@ impl ProjectionAdmission {
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
         operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let Self { id, slot, grants } = *self;
-        let mut grant_open = true;
+        let Self {
+            id,
+            slot,
+            grants,
+            recovery,
+        } = *self;
+        let mut grant_open = match recovery {
+            Some(_) => binding.check_recovery_view(id, held)?,
+            None => true,
+        };
         for grant in grants.into_iter().flatten() {
             match grant.check_admission(held) {
                 Ok(()) => (),
@@ -501,7 +525,7 @@ pub(in super::super) struct Editor<'a, 'control, 'scope> {
 }
 
 impl<'control, 'scope> LocalNest<'control, 'scope> {
-    pub(super) fn projection_editor(&mut self) -> Editor<'_, 'control, 'scope> {
+    pub(in crate::basis::nest) fn projection_editor(&mut self) -> Editor<'_, 'control, 'scope> {
         Editor {
             binding: self.binding,
             root: &mut self.root,
@@ -664,7 +688,7 @@ impl LocalNest<'_, '_> {
         mode: TurnMode,
     ) -> Result<u64, Error> {
         self.projection_editor()
-            .begin_protect::<{ 4 + 2 * MAX_DEPTH }>(
+            .begin_protect::<{ 7 + 2 * MAX_DEPTH }>(
                 id,
                 revision,
                 rights,
@@ -687,7 +711,7 @@ impl LocalNest<'_, '_> {
     ) -> Result<ProtectId, Error> {
         let revision = self
             .projection_editor()
-            .begin_protect::<{ 5 + 2 * MAX_DEPTH }>(
+            .begin_protect::<{ 8 + 2 * MAX_DEPTH }>(
                 id,
                 revision,
                 rights,
@@ -795,7 +819,7 @@ impl Editor<'_, '_, '_> {
         replacement: Option<(&'static AccessPreparation, AccessId)>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
-        self.begin_protect::<{ 5 + 2 * MAX_DEPTH + HOLDING_TURNS }>(
+        self.begin_protect::<{ 8 + 2 * MAX_DEPTH + HOLDING_TURNS }>(
             request.id,
             request.revision,
             request.rights,
@@ -830,10 +854,15 @@ impl Editor<'_, '_, '_> {
             return Err(Error::Scope);
         }
         let binding = self.binding;
-        let (slot, grants) = binding.state().acquire(|state| {
+        let (slot, grants, recovery) = binding.state().acquire(|state| {
             state.record(binding.id())?;
             let slot = state.view(id)?.projection.access.slot();
-            Ok::<_, Error>((slot, state.projection_grants(id)?))
+            let placement = state.view(id)?.placement;
+            Ok::<_, Error>((
+                slot,
+                state.projection_grants(id)?,
+                state.placement_source(placement)?,
+            ))
         })??;
         let input = replacement
             .map(|(receiver, id)| projection_input(receiver, id).map(|(input, _)| input))
@@ -849,6 +878,9 @@ impl Editor<'_, '_, '_> {
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         slot.plan(&mut plan);
+        if let Some(r) = recovery {
+            r.source.plan(&mut plan).map_err(Error::Flat)?;
+        }
         if let Some(receiver) = completion {
             receiver.plan(&mut plan);
         }
@@ -871,6 +903,14 @@ impl Editor<'_, '_, '_> {
                     .admits_protect(id.context())
             {
                 return Err(Error::Scope);
+            }
+            if let Some(r) = recovery {
+                if !binding.recovery_content(id.mapping(), r.source, held)? {
+                    return Err(Error::Shut);
+                }
+                if !r.ceiling.covers(rights) {
+                    return Err(Error::Scope);
+                }
             }
             for authorization in grants.into_iter().flatten() {
                 authorization.check_admission(held).map_err(Error::Pend)?;

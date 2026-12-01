@@ -38,7 +38,7 @@ pub struct EstablishFailure<const ADMISSIONS: usize, const PARTICIPANTS: usize> 
 }
 
 pub(super) const UNIT_PROJECTION_TURNS: usize =
-    crate::basis::nest::UNIT_VIEW_LIMIT * (1 + 2 * crate::basis::pend::MAX_DEPTH);
+    crate::basis::nest::UNIT_VIEW_LIMIT * (4 + 2 * crate::basis::pend::MAX_DEPTH);
 
 pub(super) const fn settlement_nodes(has_nest: bool, has_cage: bool) -> usize {
     2 + has_nest as usize + has_cage as usize

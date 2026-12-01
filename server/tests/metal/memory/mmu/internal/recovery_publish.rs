@@ -1,0 +1,294 @@
+//! Two independent original requests share the same exact Resident page.
+use super::*;
+use limen_server::basis::nest::{
+    self, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision as Decision,
+    RecoveryInput,
+};
+
+#[inline(never)]
+pub(super) fn check(
+    nest: &'static Nest,
+    owner: &mut LocalNest<'_, '_>,
+    pager: pend::HoldingAccess<ContextPermit>,
+    #[cfg(target_arch = "riscv64")] peer: (nest::ContextId, pend::HoldingAccess<ContextPermit>),
+    reserve: pend::HoldingAccess<NestReserve>,
+    source: &flat::RecoveryWindow<'_>,
+    flat: &Flat,
+    held: HeldAt,
+    publication: ContentPublication,
+    select: RecoveryHolding,
+    bytes: ByteRange,
+    address: u64,
+    wrong: NonZeroU64,
+    load: &impl Fn(u64) -> u64,
+) {
+    static INPUT: AccessPreparation = AccessPreparation::new();
+    static SECOND: AccessPreparation = AccessPreparation::new();
+    let domain = range(address, address + 2 * PAGE);
+    let page = address + PAGE;
+    let span = owner
+        .reserve_recoverable_span(domain, reserve, source, Rights::READ_WRITE, Fast)
+        .unwrap();
+    let terms = RecoveryAddress {
+        context: owner.context(),
+        span,
+        address: InternalAddress::new(page + 8),
+        access: Rights::READ,
+    };
+    let first = nest.request_recovery(terms, pager, Fast).unwrap();
+    let second = nest.request_recovery(terms, pager, Fast).unwrap();
+    let to_cancel = nest.request_recovery(terms, pager, Fast).unwrap();
+    assert_eq!(
+        nest.request_recovery(terms, pager, Fast),
+        Err(nest::Error::Capacity)
+    );
+    assert_eq!(
+        nest.cancel_recovery(to_cancel, Fast),
+        Ok(Decision::Cancelled)
+    );
+    nest.acknowledge_recovery(to_cancel, Decision::Cancelled)
+        .unwrap();
+    let retry = nest.retry_recovery(first, Fast).unwrap();
+    assert_ne!(retry, first);
+    assert_eq!(nest.recovery_decision(first), Err(nest::Error::Gone));
+    let prepare = |slot| {
+        flat.select_recoverable(
+            held,
+            publication,
+            &select,
+            &RECOVERED_CELL,
+            bytes,
+            cell::AccessRequest::for_context(terms.context, Rights::READ_WRITE),
+            slot,
+            Fast,
+        )
+        .unwrap()
+    };
+    let input = RecoveryInput {
+        held,
+        publication,
+        access: prepare(&INPUT),
+    };
+    let stale = RecoveryInput {
+        publication: ContentPublication {
+            version: wrong,
+            ..publication
+        },
+        ..input
+    };
+    assert!(unsafe { owner.publish_recovery(retry, stale, &INPUT, pager, Fast) }.is_err());
+    assert_eq!(nest.recovery_decision(retry), Ok(Decision::Waiting));
+    assert_eq!(INPUT.observe(), Ok(Some(input.access)));
+    let map = unsafe { owner.publish_recovery(retry, input, &INPUT, pager, Fast) }.unwrap();
+    assert_eq!(
+        unsafe { owner.publish_recovery(retry, input, &INPUT, pager, Fast) },
+        Ok(map)
+    );
+    assert_eq!(
+        unsafe { owner.publish_recovery(retry, stale, &INPUT, pager, Fast) },
+        Err(nest::Error::Conflict)
+    );
+    assert!(!nest.recovery_ready(retry, Fast).unwrap());
+    assert_eq!(
+        unsafe { owner.advance_projection(map.projection(), Fast) },
+        Ok(ProjectionProgress::Active)
+    );
+    assert!(nest.recovery_ready(retry, Fast).unwrap());
+    assert_eq!(load(page + 8), INITIAL_WORD);
+    assert_eq!(load(page + PAGE - 8), FAR_WORD);
+    #[cfg(target_arch = "riscv64")]
+    {
+        use super::super::super::projections as remote;
+        static PEER_INPUT: AccessPreparation = AccessPreparation::new();
+        let (context, peer_permit) = peer;
+        let peer_attempt = nest
+            .request_recovery(RecoveryAddress { context, ..terms }, peer_permit, Fast)
+            .unwrap();
+        let peer_input = RecoveryInput {
+            access: flat
+                .select_recoverable(
+                    held,
+                    publication,
+                    &select,
+                    &RECOVERED_CELL,
+                    bytes,
+                    cell::AccessRequest::for_context(context, Rights::READ),
+                    &PEER_INPUT,
+                    Fast,
+                )
+                .unwrap(),
+            ..input
+        };
+        assert_eq!(
+            remote::publish(context, peer_attempt, peer_input, &PEER_INPUT, pager),
+            Err(nest::Error::Scope)
+        );
+        assert_eq!(PEER_INPUT.observe(), Ok(Some(peer_input.access)));
+        assert_eq!(nest.recovery_decision(peer_attempt), Ok(Decision::Waiting));
+        assert_eq!(
+            remote::publish(context, peer_attempt, peer_input, &PEER_INPUT, peer_permit),
+            Ok(map)
+        );
+        let view = owner
+            .mapping_projections(map)
+            .unwrap()
+            .find(|v| v.context() == context)
+            .unwrap();
+        assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
+        remote::advance(view, ProjectionProgress::Active);
+        assert!(nest.recovery_ready(peer_attempt, Fast).unwrap());
+        remote::read_word(page + 8, INITIAL_WORD);
+        remote::read_word(page + PAGE - 8, FAR_WORD);
+        owner.unproject(view, 1).unwrap();
+        remote::advance(view, ProjectionProgress::Removed);
+        assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
+        assert!(nest.recovery_ready(retry, Fast).unwrap());
+        let replacement = flat
+            .select_recoverable(
+                held,
+                publication,
+                &select,
+                &RECOVERED_CELL,
+                bytes,
+                cell::AccessRequest::for_context(context, Rights::READ),
+                &PEER_INPUT,
+                Fast,
+            )
+            .unwrap();
+        let select_view = owner
+            .prepare_project(map, context, peer_permit, Rights::READ)
+            .unwrap();
+        let replaced = remote::project_from(select_view, replacement, &PEER_INPUT).unwrap();
+        assert_ne!(view, replaced);
+        remote::advance(replaced, ProjectionProgress::Active);
+        remote::read_word(page + 8, INITIAL_WORD);
+        assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
+        owner.unproject(replaced, 1).unwrap();
+        remote::advance(replaced, ProjectionProgress::Removed);
+        nest.acknowledge_recovery(
+            peer_attempt,
+            Decision::Published {
+                input: peer_input,
+                projection: view,
+                revision: 1,
+            },
+        )
+        .unwrap();
+        write(
+            "PASS recovery-peer independent-grant=1 same-mapping=1 native-reads=3 separate-retirement=1 replaced-view-rejected=1\n",
+        );
+    }
+    let other = RecoveryInput {
+        access: prepare(&SECOND),
+        ..input
+    };
+    assert_eq!(
+        unsafe { owner.publish_recovery(second, other, &SECOND, pager, Fast) },
+        Ok(map)
+    );
+    assert_eq!(SECOND.observe(), Ok(Some(other.access)));
+    assert!(nest.recovery_ready(second, Fast).unwrap());
+    static CONSUMER: DirectSlot<ContextPermit> = DirectSlot::new();
+    let (consumer, close) = owner
+        .derive_context(pager, &CONSUMER, nest::ContextRights::Recover, Fast)
+        .unwrap();
+    let waiting = nest.request_recovery(terms, consumer, Fast).unwrap();
+    owner.retract_recovery(retry, map).unwrap();
+    assert!(!nest.recovery_ready(second, Fast).unwrap());
+    assert!(unsafe { owner.publish_recovery(waiting, other, &SECOND, pager, Fast) }.is_err());
+    assert_eq!(
+        unsafe { owner.advance_projection(map.projection(), Fast) },
+        Ok(ProjectionProgress::Removed)
+    );
+    assert_eq!(
+        unsafe { owner.publish_recovery(retry, input, &INPUT, pager, Fast) },
+        Ok(map)
+    );
+    assert_eq!(nest.recovery_decision(waiting), Ok(Decision::Waiting));
+    let later = unsafe { owner.publish_recovery(waiting, other, &SECOND, pager, Fast) }.unwrap();
+    assert_ne!(map, later);
+    assert_eq!(
+        unsafe { owner.advance_projection(later.projection(), Fast) },
+        Ok(ProjectionProgress::Active)
+    );
+    owner.retract_recovery(retry, map).unwrap();
+    assert!(nest.recovery_ready(waiting, Fast).unwrap());
+    close.revoke().unwrap();
+    assert!(!nest.recovery_ready(waiting, Fast).unwrap());
+    assert_eq!(
+        nest.recovery_decision(waiting).unwrap(),
+        Decision::Published {
+            input: other,
+            projection: later.projection(),
+            revision: 1
+        }
+    );
+    owner.retract_recovery(waiting, later).unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(later.projection(), Fast) },
+        Ok(ProjectionProgress::Removed)
+    );
+    for (attempt, input, mapping) in [
+        (retry, input, map),
+        (second, other, map),
+        (waiting, other, later),
+    ] {
+        nest.acknowledge_recovery(
+            attempt,
+            Decision::Published {
+                input,
+                projection: mapping.projection(),
+                revision: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(nest.recovery_decision(attempt), Err(nest::Error::Gone));
+    }
+    #[cfg(target_arch = "riscv64")]
+    {
+        use super::super::super::projections as remote;
+        static FIRST_ON_PEER: AccessPreparation = AccessPreparation::new();
+        let (context, permit) = peer;
+        let original = nest
+            .request_recovery(RecoveryAddress { context, ..terms }, permit, Fast)
+            .unwrap();
+        let offered = RecoveryInput {
+            access: flat
+                .select_recoverable(
+                    held,
+                    publication,
+                    &select,
+                    &RECOVERED_CELL,
+                    bytes,
+                    cell::AccessRequest::for_context(context, Rights::READ),
+                    &FIRST_ON_PEER,
+                    Fast,
+                )
+                .unwrap(),
+            ..input
+        };
+        let relation = remote::publish(context, original, offered, &FIRST_ON_PEER, permit).unwrap();
+        assert_eq!(relation.projection().context(), context);
+        remote::advance(relation.projection(), ProjectionProgress::Active);
+        remote::read_word(page + 8, INITIAL_WORD);
+        assert!(nest.recovery_ready(original, Fast).unwrap());
+        owner.retract_recovery(original, relation).unwrap();
+        remote::advance(relation.projection(), ProjectionProgress::Removed);
+        nest.acknowledge_recovery(
+            original,
+            Decision::Published {
+                input: offered,
+                projection: relation.projection(),
+                revision: 1,
+            },
+        )
+        .unwrap();
+        write("PASS recovery-peer-first native-mapping=1 address-owner-retract=1\n");
+    }
+    consumer.release().unwrap();
+    owner.begin_release_span(span).unwrap();
+    owner.finish_release_span(span).unwrap();
+    write(
+        "PASS recovery-publish originals=3 observe=1 retry=1 replay=1 retract=1 ready=1 independent-reuse=1\n",
+    );
+}

@@ -5,6 +5,7 @@ mod directory;
 mod fixed;
 mod project;
 mod projection;
+mod recovery;
 pub(super) use device::DeviceWork;
 pub use directory::ProjectionStorage;
 pub(super) use directory::Views;
@@ -38,6 +39,9 @@ use limen_treaty::model::{InternalAddress, InternalRange};
 
 /// Additional source obligations held through the same Mapping publication.
 pub(crate) trait MappingSource {
+    fn recovery_publish(&self) -> Option<&super::recovery::publication::Publish> {
+        None
+    }
     fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error>;
     fn validate(
         &self,
@@ -251,7 +255,7 @@ impl MappingIndex {
         Some(mapping.id)
     }
 
-    fn at(&self, address: InternalAddress) -> Option<MappingObservation> {
+    pub(super) fn at(&self, address: InternalAddress) -> Option<MappingObservation> {
         let slot = self.tree.find(|slot| {
             let (_, mapping) = self
                 .entries
@@ -444,6 +448,23 @@ impl LocalNest<'_, '_> {
         source: Option<&dyn MappingSource>,
         mode: TurnMode,
     ) -> Result<MappingId, Error> {
+        unsafe {
+            self.projection_editor()
+                .map_checked::<TURNS>(placement, address, receiver, access, source, mode)
+        }
+    }
+}
+
+impl Editor<'_, '_, '_> {
+    pub(crate) unsafe fn map_checked<const TURNS: usize>(
+        &mut self,
+        placement: Placement,
+        address: InternalAddress,
+        receiver: &'static AccessPreparation,
+        access: AccessId,
+        source: Option<&dyn MappingSource>,
+        mode: TurnMode,
+    ) -> Result<MappingId, Error> {
         if self.work.prepared.is_some() {
             return Err(Error::Busy);
         }
@@ -451,6 +472,7 @@ impl LocalNest<'_, '_> {
         let physical = input.physical();
         let range = address.range(physical.length()).ok_or(Error::Scope)?;
         let binding = self.binding;
+        let recovery = source.and_then(MappingSource::recovery_publish);
         let authorization = binding.state().acquire(|state| {
             if state.record(binding.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
@@ -460,6 +482,11 @@ impl LocalNest<'_, '_> {
             }
             state.allows_new_effect(range)?;
             placement.check(state, binding.id(), range)?;
+            if let Placement::Reserved(span) = placement
+                && state.spans.is_recoverable(span)? != recovery.is_some()
+            {
+                return Err(Error::Scope);
+            }
             state
                 .mappings
                 .prepare(binding.context(), range, &state.views)?;
@@ -468,7 +495,14 @@ impl LocalNest<'_, '_> {
                 Placement::Standalone => Ok(None),
             }
         })??;
-        self.check_layout(placement, range, mode)?;
+        if self.root.has_pending_edit() {
+            return Err(Error::Table(super::TableError::State));
+        }
+        if (placement == Placement::Standalone || !binding.context().in_bootstrap_position())
+            && !self.root.admits_span(range, mode).map_err(Error::Table)?
+        {
+            return Err(Error::Scope);
+        }
         let mut workspace = TurnWorkspace::<TURNS>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
@@ -527,10 +561,20 @@ impl LocalNest<'_, '_> {
                 {
                     return Err(Error::Cell(cell::Error::Scope));
                 }
+                let context_grant = recovery
+                    .map(|p| p.permit.prepare_use(held, projection.target()))
+                    .transpose()
+                    .map_err(Error::Pend)?;
                 let accepted = input
                     .accept(held, projection.consumer(), audience)
                     .map_err(Error::Cell)?;
-                let authorization = prepared_authorization.map(|prepared| prepared.publish(held));
+                let span_grant = prepared_authorization.map(|p| p.publish(held));
+                let context_grant = context_grant.map(|p| p.publish(held));
+                let (authorization, span_registration) = if recovery.is_some() {
+                    (context_grant, span_grant)
+                } else {
+                    (span_grant, None)
+                };
                 let state = held.access(binding.state()).expect("original Nest");
                 state.mappings.publish(
                     position,
@@ -554,8 +598,11 @@ impl LocalNest<'_, '_> {
                 state.publish_view(
                     projection,
                     Projection::installing(input.rights(), accepted, authorization, native),
-                    None,
+                    span_registration,
                 );
+                if let Some(publish) = recovery {
+                    publish.record(held, projection, 1);
+                }
                 Ok(id)
             })
             .map_err(Error::from)
@@ -811,6 +858,13 @@ impl super::Binding {
             finish(view.projection, &mut cell)?;
             state.unlink_view(id);
             if last {
+                if let Some(record) = state
+                    .requests
+                    .iter_mut()
+                    .find(|e| e.origin.is_some_and(|v| v.0 == mapping_id))
+                {
+                    record.origin = None;
+                }
                 state.mappings.settle(mapping_id);
             }
             for grant in grants.into_iter().flatten() {
@@ -829,5 +883,22 @@ impl super::Binding {
             }
             Ok(ProjectionProgress::Removed)
         })?
+    }
+}
+
+impl super::State {
+    pub(super) fn close_next_source_mapping(&mut self, id: SpanId) -> Result<(), Error> {
+        let pos = self
+            .spans
+            .next_mapping_slot(id, self.mappings.entries.capacity())?;
+        let map = self
+            .mappings
+            .entries
+            .published_at(pos)
+            .and_then(|(_, m)| (m.placement == Placement::Reserved(id)).then_some(m.id));
+        if let Some(map) = map {
+            self.mappings.close(map)?;
+        }
+        Ok(())
     }
 }

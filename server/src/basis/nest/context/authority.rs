@@ -20,6 +20,8 @@ pub enum ContextRights {
     InspectProjectProtectBindAndShut,
     /// Inspect, Shut, BindUnit, Project, Protect and Unproject.
     ManageCpuContext,
+    Recover,
+    ProjectAndRecover,
     BindRequester,
     /// Inspect, Shut and admission of an independently controlled requester.
     ManageDeviceContext,
@@ -41,7 +43,9 @@ impl ContextRights {
                 ContextRights::Protect => 16,
                 ContextRights::InspectProjectProtectBindAndShut => 31,
                 ContextRights::Unproject => 32,
-                ContextRights::ManageCpuContext => 63,
+                ContextRights::ManageCpuContext => 191,
+                ContextRights::Recover => 128,
+                ContextRights::ProjectAndRecover => 136,
                 ContextRights::BindRequester => 64,
                 ContextRights::ManageDeviceContext => 67,
                 ContextRights::ManageDeviceProjections => 107,
@@ -71,6 +75,9 @@ impl ContextPermit {
         }
     }
 
+    pub(in crate::basis::nest) fn admits_recovery(self, context: ContextId) -> bool {
+        self.id == context && self.rights.covers(ContextRights::Recover)
+    }
     pub(in crate::basis::nest) fn admits_project(self, context: ContextId) -> bool {
         self.id == context && self.rights.covers(ContextRights::Project)
     }

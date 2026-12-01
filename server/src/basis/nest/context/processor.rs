@@ -298,6 +298,24 @@ impl CpuContextSlot {
         })
     }
 
+    /// Publish a recovery decision using this processor's installed CPU Context.
+    ///
+    /// # Safety
+    /// The original processor and native mapping requirements of [Self::project] apply.
+    pub unsafe fn publish_recovery(
+        &self,
+        context: ContextId,
+        attempt: super::super::RecoveryAttempt,
+        input: super::super::RecoveryInput,
+        receiver: &'static crate::basis::cell::AccessPreparation,
+        permit: crate::basis::pend::HoldingAccess<super::super::ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<super::super::MappingId, Error> {
+        self.with_editor(context, |editor| unsafe {
+            editor.publish_recovery(attempt, input, receiver, permit, mode)
+        })
+    }
+
     /// Admit one revision selected by the address owner. A fresh full Cell
     /// preparation is required for widening. The Protect operation is checked
     /// at admission; the original Project and Span grants remain continuous.

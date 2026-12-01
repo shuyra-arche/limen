@@ -13,10 +13,10 @@ use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 /// must still join the original Context branch and Cell in the publication.
 #[derive(Clone, Copy)]
 pub struct ProjectRequest {
-    pub(super) mapping: MappingId,
-    pub(super) context: ContextId,
-    pub(super) rights: crate::basis::cell::Rights,
-    pub(super) permit: HoldingAccess<ContextPermit>,
+    pub(in crate::basis::nest) mapping: MappingId,
+    pub(in crate::basis::nest) context: ContextId,
+    pub(in crate::basis::nest) rights: crate::basis::cell::Rights,
+    pub(in crate::basis::nest) permit: HoldingAccess<ContextPermit>,
 }
 
 impl ProjectRequest {
@@ -104,6 +104,11 @@ impl State {
         if self.at_endpoints(request.mapping, context)?.is_some() {
             return Err(Error::Conflict);
         }
+        if matches!(backend, super::Backend::Device)
+            && self.placement_source(relation.placement)?.is_some()
+        {
+            return Err(Error::Scope);
+        }
         if matches!(backend, super::Backend::Device) && self.context_projection(context)?.is_some()
         {
             // This native device owner has paid for one idle leaf position.
@@ -134,6 +139,16 @@ impl Editor<'_, '_, '_> {
         access: AccessId,
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
+        unsafe { self.project_checked(request, receiver, access, None, mode) }
+    }
+    pub(in super::super) unsafe fn project_checked(
+        &mut self,
+        request: ProjectRequest,
+        receiver: &'static AccessPreparation,
+        access: AccessId,
+        publish: Option<&super::super::recovery::publication::Publish>,
+        mode: TurnMode,
+    ) -> Result<ProjectionId, Error> {
         if self.binding.context() != request.context || self.root.installed().is_none() {
             return Err(Error::Scope);
         }
@@ -157,13 +172,22 @@ impl Editor<'_, '_, '_> {
         {
             return Err(Error::Scope);
         }
+        let recovery = binding
+            .state()
+            .acquire(|s| s.placement_source(relation.placement))??;
         let physical = input.physical();
         let mut space =
-            TurnWorkspace::<{ 4 + HOLDING_TURNS + crate::basis::pend::MAX_DEPTH }>::new();
+            TurnWorkspace::<{ 7 + HOLDING_TURNS + 2 * crate::basis::pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
         request.permit.plan(&mut plan).map_err(Error::Pend)?;
         input.plan(&mut plan);
+        if let Some(publish) = publish {
+            super::MappingSource::plan(publish, &mut plan)?;
+        }
+        if let Some(r) = recovery {
+            r.source.plan(&mut plan).map_err(Error::Flat)?;
+        }
         if let Some(span) = span {
             span.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
@@ -187,6 +211,20 @@ impl Editor<'_, '_, '_> {
                     .admits_project(request.context)
                 {
                     return Err(Error::Scope);
+                }
+                if let Some(r) = recovery {
+                    if !binding.recovery_content(request.mapping, r.source, held)? {
+                        return Err(Error::Shut);
+                    }
+                    if !r.ceiling.covers(request.rights)
+                        || !request
+                            .permit
+                            .resolve(held)
+                            .map_err(Error::Pend)?
+                            .admits_recovery(request.context)
+                    {
+                        return Err(Error::Scope);
+                    }
                 }
                 let state = held.access(binding.state()).expect("original Nest");
                 let (current, id, current_span) =
@@ -212,6 +250,22 @@ impl Editor<'_, '_, '_> {
                     return Err(Error::Scope);
                 }
                 let audience = state.cpu_audience(request.context, input.audience)?;
+                if let Some(publish) = publish {
+                    let super::Placement::Reserved(span) = current.placement else {
+                        return Err(Error::Scope);
+                    };
+                    if span != publish.original.terms.span {
+                        return Err(Error::Scope);
+                    }
+                    let interval = state.spans.observe(span)?.range;
+                    super::MappingSource::validate(
+                        publish,
+                        held,
+                        interval,
+                        current.range,
+                        current.target,
+                    )?;
+                }
                 let branch = request
                     .permit
                     .prepare_use(held, id.target())
@@ -238,6 +292,9 @@ impl Editor<'_, '_, '_> {
                 );
                 let state = held.access(binding.state()).expect("original Nest");
                 state.publish_view(id, projection, span_registration);
+                if let Some(publish) = publish {
+                    publish.record(held, id, 1);
+                }
                 Ok(id)
             })
             .map_err(Error::from)
