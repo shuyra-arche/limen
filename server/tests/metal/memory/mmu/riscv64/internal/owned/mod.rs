@@ -1003,6 +1003,9 @@ pub fn check(boot: &mut Boot<'_>) {
         )
     };
     static mut PROJECTIONS: nest::ProjectionStorage<2> = nest::ProjectionStorage::new();
+    static mut EXCLUSIONS: nest::ExclusionStorage<2> = nest::ExclusionStorage::new();
+    nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
+        .unwrap();
     nest.track_projections(unsafe { &mut *(&raw mut PROJECTIONS) })
         .unwrap();
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })

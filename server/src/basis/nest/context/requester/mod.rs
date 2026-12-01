@@ -87,6 +87,7 @@ struct Resident {
     generation: Option<Generation>,
     reservation: Option<RequesterReservation>,
     qualified: bool,
+    exclusion: Option<super::super::Exclusion>,
     control: RequesterControl,
     dma: Option<&'static mut dyn RequesterDma>,
     input: u32,
@@ -136,6 +137,7 @@ impl RequesterSlot {
                 generation: None,
                 reservation: None,
                 qualified: true,
+                exclusion: None,
                 control,
                 dma: None,
                 input,
@@ -235,7 +237,11 @@ impl RequesterSlot {
     pub fn reclaim(&self) -> Result<RequesterControl, Error> {
         let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let resident = local.as_ref().ok_or(Error::Gone)?;
-        if resident.current.is_some() || resident.dma.is_some() || resident.reservation.is_some() {
+        if resident.exclusion.is_some()
+            || resident.current.is_some()
+            || resident.dma.is_some()
+            || resident.reservation.is_some()
+        {
             return Err(Error::Busy);
         }
         Ok(local.take().expect("checked controls").control)
@@ -343,6 +349,12 @@ impl LocalNest<'_, '_> {
         }
         let mut inner = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
+        if local
+            .exclusion
+            .is_some_and(|duty| Some(duty.projection) != projection)
+        {
+            return Err(Error::Busy);
+        }
         if !local.qualified {
             return Err(Error::Shut);
         }
@@ -579,6 +591,97 @@ impl LocalNest<'_, '_> {
                 }
                 _ => Ok(RequesterProgress::Pending),
             }
+        })?
+    }
+}
+
+impl LocalNest<'_, '_> {
+    /// Fund independent address exclusion before the selected device can
+    /// issue a request. This profile conservatively reserves the address
+    /// across the whole Nest. The native singleton owner retains both controls.
+    pub fn prepay_requester_exclusion(
+        &mut self,
+        projection: ProjectionId,
+        source: &'static RequesterSlot,
+    ) -> Result<super::super::Exclusion, Error> {
+        if projection.mapping().nest() != self.id() {
+            return Err(Error::Scope);
+        }
+        let context = projection.context();
+        let position = context
+            .directory_position()
+            .ok_or(Error::Scope)?
+            .slot()
+            .index();
+        if !matches!(self.context_material.as_ref().and_then(|slots| slots.get(position)), Some(Some(Material::Device(_, Some(work)))) if work.id == projection)
+        {
+            return Err(Error::State);
+        }
+        let mut local = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
+        let local = local.as_mut().ok_or(Error::Gone)?;
+        if local.current.is_some()
+            || local.exclusion.is_some()
+            || !local.qualified
+            || local.control.function.enabled().map_err(|_| Error::State)?
+        {
+            return Err(Error::Busy);
+        }
+        self.binding.state().acquire(|state| {
+            if state.record(self.id())?.phase != Phase::Open
+                || state.additional(context)?.view.phase != Phase::Open
+            {
+                return Err(Error::Shut);
+            }
+            let range = state.exclusion_range(projection, source.id(), local.reservation)?;
+            let slot = state
+                .exclusions
+                .iter_mut()
+                .find(|slot| slot.is_none())
+                .ok_or(Error::Capacity)?;
+            let duty = super::super::Exclusion {
+                projection,
+                range,
+                source: source.id(),
+            };
+            *slot = Some(duty);
+            local.exclusion = Some(duty);
+            Ok(duty)
+        })?
+    }
+}
+
+impl Nest {
+    /// Recheck the exact stopped native source after original leaf removal.
+    /// The Mapping, data or table tree may already have been returned.
+    pub fn settle_requester_exclusion(
+        &self,
+        duty: super::super::Exclusion,
+        source: &'static RequesterSlot,
+    ) -> Result<(), Error> {
+        if duty.source != source.id() {
+            return Err(Error::Scope);
+        }
+        let mut local = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
+        let local = local.as_mut().ok_or(Error::Gone)?;
+        if local.exclusion != Some(duty) {
+            return Err(Error::Gone);
+        }
+        if local.current.is_some() || local.control.function.enabled().map_err(|_| Error::State)? {
+            return Err(Error::Busy);
+        }
+        self.state.acquire(|state| {
+            state.record(duty.projection.mapping().nest())?;
+            if state.projection_retained(duty.projection)? {
+                return Err(Error::Busy);
+            }
+            let slot = state
+                .exclusions
+                .iter_mut()
+                .find(|slot| **slot == Some(duty))
+                .ok_or(Error::Gone)?;
+            *slot = None;
+            local.exclusion = None;
+            Ok(())
         })?
     }
 }

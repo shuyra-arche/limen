@@ -269,6 +269,7 @@ impl State {
                 Error::Capacity
             });
         }
+        self.allows_new_effect(relation.range)?;
         relation
             .placement
             .check(self, context.nest(), relation.range)?;

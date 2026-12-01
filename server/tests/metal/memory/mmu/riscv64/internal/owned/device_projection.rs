@@ -353,6 +353,12 @@ pub(super) fn check(
         owner.bind_reserved_requester(second, admin, source, stale, 3, Fast),
         Err(nest::Error::Gone)
     );
+    let duty = owner.prepay_requester_exclusion(second, source).unwrap();
+    assert_eq!(nest.exclusion_at(owner.id(), 0), Ok(Some(duty)));
+    assert_eq!(
+        nest.settle_requester_exclusion(duty, source),
+        Err(nest::Error::Busy)
+    );
     let binding = owner
         .bind_reserved_requester(second, admin, source, reserved, 3, Fast)
         .unwrap();
@@ -429,6 +435,16 @@ pub(super) fn check(
     let receipt = receipt.unwrap();
     assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
     receipt.acknowledge().unwrap();
+    assert_eq!(nest.exclusion_at(owner.id(), 0), Ok(Some(duty)));
+    assert_eq!(owner.reserve_span(duty.range), Err(nest::Error::Conflict));
+    nest.settle_requester_exclusion(duty, source).unwrap();
+    assert_eq!(
+        nest.settle_requester_exclusion(duty, source),
+        Err(nest::Error::Gone)
+    );
+    let reused = owner.reserve_span(duty.range).unwrap();
+    owner.begin_release_span(reused).unwrap();
+    owner.finish_release_span(reused).unwrap();
     assert_eq!(tree.allowance.balance(), Ok(before));
     limen_server::metal::platform::boot::treaty::write(
         "PASS nest-device-projection same-mapping=1 closed-source=1 distinct-rights=1 retained-address=1 revoked=1 last-refund=1\n",
