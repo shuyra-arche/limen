@@ -31,6 +31,21 @@ pub struct ProjectionRetired {
 pub type MappingRetirement = Retirement<MappingId, (), MappingRetired>;
 pub type ProjectionRetirement = Retirement<ProjectionId, u64, ProjectionRetired>;
 
+/// Original one-shot Protect decision, including its intended revision.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProtectId {
+    pub projection: ProjectionId,
+    pub revision: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProtectOutcome {
+    Applied(ProtectId),
+    Withdrawn(ProtectId),
+}
+
+pub type ProtectCompletion = Retirement<ProtectId, (), ProtectOutcome>;
+
 #[derive(Clone, Copy)]
 enum State<I, V, R> {
     Empty,
@@ -53,6 +68,14 @@ impl<I: Copy + Eq, V: Copy + Eq, R: Copy + Eq> Retirement<I, V, R> {
 
     fn position<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> &'a mut State<I, V, R> {
         held.access(&self.0).expect("original retirement observer")
+    }
+
+    pub(super) fn require_empty(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        if matches!(self.position(held), State::Empty) {
+            Ok(())
+        } else {
+            Err(Error::Busy)
+        }
     }
 
     pub(super) fn attach(&self, held: &mut TurnAccess<'_>, id: I, version: V) -> Result<(), Error> {

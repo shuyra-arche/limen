@@ -27,7 +27,10 @@ pub use mapping::{
     ProjectionObservation, ProjectionPhase, ProjectionProgress, ProjectionStorage, ProtectRequest,
 };
 use mapping::{MappingIndex, Secondaries, Work};
-pub use retirement::{MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement};
+pub use retirement::{
+    MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
+    ProtectId, ProtectOutcome,
+};
 use span::SpanIndex;
 pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 
