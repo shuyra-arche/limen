@@ -106,5 +106,5 @@ impl<'a> EcamBusMaster<'a> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/metal/platform/pci.rs"]
+#[path = "../../../../tests/metal/platform/pci.rs"]
 mod tests;
