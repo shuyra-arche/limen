@@ -36,6 +36,8 @@ impl<'frame> Interrupt<'frame> {
 /// A captured native event borrowing this layer of the admitted local entry.
 pub(crate) enum Capture<'frame> {
     Interrupt(Interrupt<'frame>),
+    #[cfg(target_arch = "riscv64")]
+    PageFault(super::PageFault<'frame>),
 }
 
 pub(crate) trait Handler: Sync {

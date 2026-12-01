@@ -42,7 +42,11 @@ impl UnitId {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum End {
-    Returned { value: u64 },
+    #[cfg(all(target_arch = "riscv64", limen_target))]
+    Faulted(crate::metal::processor::treaty::PageFaultReport),
+    Returned {
+        value: u64,
+    },
     Cancelled,
 }
 

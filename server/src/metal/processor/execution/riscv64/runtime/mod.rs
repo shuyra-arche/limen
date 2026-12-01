@@ -1,6 +1,8 @@
 //! Permanent supervisor runtime traps.
 
 mod capture;
+mod fault;
+pub use fault::{PageFault, PageFaultCause, PageFaultReport};
 mod installation;
 mod material;
 

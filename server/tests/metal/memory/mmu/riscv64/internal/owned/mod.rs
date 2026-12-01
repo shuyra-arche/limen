@@ -65,6 +65,7 @@ mod device;
 mod device_projection;
 mod direct_bytes;
 mod distinct;
+mod fault;
 mod fixed;
 mod projections;
 mod shared;
@@ -772,6 +773,7 @@ fn check_processor_context(
     let window = InternalAddress::new(ALIAS + (2 << 30) - PAGE)
         .range(ByteLength::new(PAGE))
         .unwrap();
+    smp::check_fault(nest, id, bind);
     check_private_image(owner, primary, &peer, id, address);
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
     unsafe {

@@ -187,6 +187,50 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
             .ok_or(DispatchError::Unsupported)
     }
 
+    /// Park the faulting instruction only inside the original Unit's
+    /// explicitly recoverable span. The report becomes visible on Leave.
+    #[cfg(target_arch = "riscv64")]
+    pub fn retain_page_fault(
+        &self,
+        fault: crate::metal::processor::treaty::PageFault<'_>,
+    ) -> Result<Occupancy, DispatchError> {
+        let report = fault.report();
+        let slot =
+            local::interrupt_cooperative_slot(self.records.as_ptr().addr(), report.processor)
+                .ok_or(DispatchError::Context)?;
+        let local = unsafe { self.records.get(slot).ok_or(DispatchError::Gone)?.local() };
+        let occupancy = local.running().ok_or(DispatchError::Gone)?;
+        let Stop::FaultWindow {
+            start,
+            end,
+            continuation,
+        } = local.record.stop.get()
+        else {
+            return Err(DispatchError::Unsupported);
+        };
+        if !fault.retain(start..end, &local.record.dispatcher, continuation) {
+            return Err(DispatchError::Unsupported);
+        }
+        local
+            .record
+            .stop
+            .set(Stop::Returning(Departure::PageFault(report)));
+        Ok(occupancy)
+    }
+
+    /// Read the original synchronous failure only after actual machine departure.
+    #[cfg(target_arch = "riscv64")]
+    pub fn pending_page_fault(
+        &self,
+        occupancy: Occupancy,
+    ) -> Result<Option<crate::metal::processor::treaty::PageFaultReport>, DispatchError> {
+        let (_, local) = self.resident_dispatcher()?;
+        Ok(local
+            .stopped()
+            .filter(|r| r.occupancy() == occupancy)
+            .and_then(|r| r.page_fault()))
+    }
+
     /// Consume an actual RV64 software interrupt to leave the exact running
     /// occupancy in its admitted discardable span. The sender's notification
     /// alone cannot settle a Leave or release the retained root.
@@ -284,6 +328,8 @@ pub(crate) struct LeaveReceipt<Occupancy> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Departure {
+    #[cfg(target_arch = "riscv64")]
+    PageFault(crate::metal::processor::treaty::PageFaultReport),
     Cooperative,
     Discarded,
     Suspended,
@@ -308,6 +354,12 @@ const DISPATCH_BYTES: usize = 32 * 1024;
 #[derive(Clone, Copy)]
 enum Stop {
     Closed,
+    #[cfg(target_arch = "riscv64")]
+    FaultWindow {
+        start: usize,
+        end: usize,
+        continuation: &'static Continuation,
+    },
     Allowed {
         start: usize,
         end: usize,
@@ -387,6 +439,14 @@ impl<Occupancy> LeaveReceipt<Occupancy> {
 
     pub(crate) fn discarded(self) -> bool {
         self.departure == Departure::Discarded
+    }
+
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn page_fault(self) -> Option<crate::metal::processor::treaty::PageFaultReport> {
+        match self.departure {
+            Departure::PageFault(report) => Some(report),
+            _ => None,
+        }
     }
 
     pub(crate) fn suspended(self) -> bool {
@@ -607,6 +667,26 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
 impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
     pub(crate) fn arm_meter(&self, occupancy: Occupancy) {
         self.record.accounting.arm(occupancy);
+    }
+
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn allow_page_fault_in(
+        &self,
+        span: Range<usize>,
+        continuation: &'static Continuation,
+    ) -> bool {
+        if span.is_empty()
+            || !matches!(self.record.stop.get(), Stop::Closed)
+            || local::ordinary_local().and_then(|e| e.runtime()).is_none()
+        {
+            return false;
+        }
+        self.record.stop.set(Stop::FaultWindow {
+            start: span.start,
+            end: span.end,
+            continuation,
+        });
+        true
     }
 
     pub(crate) fn allow_stop_in(&self, span: Range<usize>) -> bool {

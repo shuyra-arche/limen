@@ -12,6 +12,8 @@ pub use admission::{
     create_local, create_migratable, create_with_context_permit, establish, submit,
 };
 pub use current::Current;
+#[cfg(target_arch = "riscv64")]
+pub use dispatch::end_page_fault;
 pub use dispatch::{enter, enter_discardable_segment, enter_recoverable, vacate};
 pub use fund::{
     FundAttachFailure, FundConfig, FundError, FundEstablishFailure, PreparedFund,
