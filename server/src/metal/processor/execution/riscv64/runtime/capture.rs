@@ -98,6 +98,25 @@ extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
         return false;
     };
     let mut returning = None;
+    if let Some(fault) = super::PageFaultCause::from_scause(cause) {
+        let (address, satp): (usize, u64);
+        unsafe {
+            core::arch::asm!("csrr {}, stval","csrr {}, satp",out(reg) address,out(reg) satp,options(nomem,nostack));
+        }
+        runtime.handle(Capture::PageFault(super::PageFault::capture(
+            processor,
+            fault,
+            address,
+            satp,
+            frame,
+            &mut returning,
+        )));
+        let Some(returning) = returning else {
+            return false;
+        };
+        unsafe { returning.complete(processor, frame) };
+        return true;
+    }
     let cause = match cause {
         SOFTWARE_CAUSE if runtime.material.sources.software() => Cause::Software,
         TIMER_CAUSE if runtime.material.sources.timer() => Cause::Timer,
@@ -172,7 +191,18 @@ pub(super) unsafe extern "C" fn vector() -> ! {
         "beqz tp, 3f",
         "ld a0, {resident}(tp)",
         "csrr a1, scause",
-        "bgez a1, 7f",
+        // Page faults save the same complete native state as interrupts.
+        // Only illegal-instruction first-use may resume its own frame here.
+        "bltz a1, 9f",
+        "li t0, {illegal}",
+        "beq a1, t0, 7f",
+        "li t0, 12",
+        "beq a1, t0, 9f",
+        "li t0, 13",
+        "beq a1, t0, 9f",
+        "li t0, 15",
+        "bne a1, t0, 3f",
+        "9:",
         "ld t0, {status}(sp)",
         "li t1, {extensions}",
         "and t0, t0, t1",

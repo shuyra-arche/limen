@@ -6,9 +6,9 @@ pub(crate) use capture::{Capture, Handler};
 pub use capture::{Entry, Interrupt};
 pub use installation::{InstallError, RuntimeTrap};
 
-#[cfg(target_arch = "riscv64")]
-pub use super::backend::runtime::Sources;
 pub(in crate::metal::processor) use super::backend::runtime::request_return;
+#[cfg(target_arch = "riscv64")]
+pub use super::backend::runtime::{PageFault, PageFaultCause, PageFaultReport, Sources};
 
 use crate::metal::processor::treaty::{ProcessorId, execution::NativeFrame};
 

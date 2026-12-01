@@ -190,6 +190,11 @@ pub(super) fn finish_shared() {
     await_flag(&DONE, "peer returned its shared root installation");
 }
 
+pub(super) fn check_fault(nest: &'static Nest, context: ContextId, permit: ContextGrant) {
+    issue(Work::Fault(nest, context, permit));
+    await_flag(&DONE, "peer checked original fault frames");
+}
+
 pub(super) fn run_projection() {
     issue(Work::Projection);
     await_flag(&DONE, "peer completed the original projection step");
@@ -404,6 +409,7 @@ enum Work {
     DistinctMap(super::distinct::Peer),
     DistinctClose,
     Projection,
+    Fault(&'static Nest, ContextId, ContextGrant),
     PrivateFetch(ContextId, PhysicalAddress, u64),
     EndContextUnit(UnitGrants),
     StartContext(
@@ -524,6 +530,9 @@ fn dispatch(_: &'static ()) -> ! {
             Work::Shared(input) => super::shared::on_peer(input, execution),
             Work::StartContext(nest, id, firmware, address) => {
                 install_context(nest, id, firmware, address)
+            }
+            Work::Fault(nest, context, permit) => {
+                super::fault::check(execution, nest, context, permit)
             }
             Work::Projection => super::projections::on_peer(resident_context()),
             Work::PrivateFetch(id, root, address) => {

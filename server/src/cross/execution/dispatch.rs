@@ -267,6 +267,10 @@ pub fn vacate(
             .stopped()
             .filter(|receipt| receipt.occupancy() == occupancy)
             .ok_or(Error::Busy)?;
+        #[cfg(target_arch = "riscv64")]
+        if receipt.page_fault().is_some() {
+            return Err(Error::Busy);
+        }
         if receipt.suspended() {
             room.request_leave(occupancy, LeaveDestination::Ready)?;
         }
@@ -274,4 +278,33 @@ pub fn vacate(
         local.settle(receipt);
         Ok(())
     })?
+}
+
+/// Close the original stopped Unit after a terminal page-fault decision.
+#[cfg(target_arch = "riscv64")]
+pub fn end_page_fault(
+    units: &UnitPool,
+    room: &Room,
+    dispatchers: &DispatchSet<Occupancy>,
+    occupancy: Occupancy,
+) -> Result<(), Error> {
+    check_dispatchers(room, dispatchers)?;
+    room.check_scope(occupancy.unit().scope())?;
+    let (_, local) = dispatchers.resident_dispatcher()?;
+    let receipt = local
+        .stopped()
+        .filter(|r| r.occupancy() == occupancy)
+        .ok_or(Error::Gone)?;
+    let report = receipt.page_fault().ok_or(Error::State)?;
+    with_unit_room(units, room, |units, room| {
+        room.check_unfunded(occupancy)?;
+        units.live(occupancy.unit())?;
+        room.request_leave(occupancy, LeaveDestination::Release)?;
+        units
+            .begin_end(occupancy.unit(), End::Faulted(report))
+            .expect("original stopped Unit");
+        room.vacate(receipt).expect("original fault departure");
+        local.settle(receipt);
+        Ok(())
+    })
 }

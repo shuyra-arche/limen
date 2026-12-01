@@ -38,7 +38,11 @@ static HOOK: Binding<Slot> = Binding::new(
         occupied: None,
     })),
     interrupt,
-);
+)
+.with_page_fault(|slot, fault| {
+    let exec = unsafe { (&*slot.0.get()).resident }.unwrap();
+    exec.dispatchers.retain_page_fault(fault).unwrap();
+});
 static TRAP: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Software);
 static READY: AtomicBool = AtomicBool::new(false);
 static REQUESTED: AtomicBool = AtomicBool::new(false);

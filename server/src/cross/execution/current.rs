@@ -132,6 +132,42 @@ impl Current {
             .ok_or(Error::State)
     }
 
+    /// Admit synchronous page-fault capture for a live, paged Kernel Unit.
+    /// Its original Occupancy remains accountable until the dispatcher handles
+    /// the exact captured fault and settles the native Leave receipt.
+    ///
+    /// # Safety
+    /// Every instruction in the range must permit suspension with the Unit's
+    /// complete integer state and stable stack, or terminal departure if the
+    /// fault is denied. No live lock, outstanding cleanup or borrowed machine
+    /// control may cross that boundary. Keep the native Hook resident.
+    #[cfg(target_arch = "riscv64")]
+    pub unsafe fn allow_page_fault_in(&mut self, span: Range<usize>) -> Result<Occupancy, Error> {
+        if self.funded.is_some()
+            || self.segment_terminal.is_some()
+            || self.native.is_none_or(|n| n.root().is_none())
+        {
+            return Err(Error::Unsupported);
+        }
+        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
+            return Err(Error::Protection);
+        }
+        let running = self.running()?;
+        let continuation = with_unit_room(self.units, self.room, |units, room| {
+            room.check_occupied(running.occupancy)?;
+            let (binding, continuation) = units.live(self.unit)?;
+            if binding.memory.is_none() || binding.extension.is_some() {
+                return Err(Error::Unsupported);
+            }
+            Ok(continuation)
+        })?;
+        running
+            .local
+            .allow_page_fault_in(span, continuation)
+            .then_some(running.occupancy)
+            .ok_or(Error::State)
+    }
+
     /// Yield the processor. Success is returned after a new dispatch resumes this
     /// continuation.
     pub fn yield_now(&mut self) -> Result<(), Error> {
