@@ -1,6 +1,7 @@
 //! Own, activate, and retire the first complete EL1 upper table tree.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
+use limen_server::basis::nest::{ContextStorage, NativeStorage, ProjectionStorage};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
 
@@ -39,6 +40,9 @@ static REPLACEMENT: Witness = Witness([0x8c11_772e_3210_6543; 512]);
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
+static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
+static mut NATIVE: NativeStorage<0> = NativeStorage::new();
+static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 
 fn translation(address: u64) -> u64 {
     let result: u64;
@@ -225,8 +229,16 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_eq!(tree.allowance.balance(), Ok(charged));
 
     let nest = unsafe {
-        (&mut *(&raw mut NEST))
-            .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap())
+        (&mut *(&raw mut NEST)).write(
+            Nest::new(
+                &mut *(&raw mut SPANS),
+                &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut PROJECTIONS),
+                &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut NATIVE),
+            )
+            .unwrap(),
+        )
     };
     static mut REQUESTS: limen_server::basis::nest::RecoveryRequests<3> =
         limen_server::basis::nest::RecoveryRequests::new();

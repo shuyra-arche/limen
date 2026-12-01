@@ -23,7 +23,7 @@ use super::{
 use crate::basis::pend::{BranchRevoker, DirectSlot, HoldingAccess};
 use crate::metal::sync::treaty::TurnWorkspace;
 use crate::metal::{
-    identity::treaty::{Entry, GenerationTable, Key, ReserveError},
+    identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot},
     memory::mmu::{
         external::table::{DeviceFormat, FrozenTree},
         internal::{RetainedRoot, RootRetirement},
@@ -39,6 +39,7 @@ pub struct ContextObservation {
 
 struct ContextRecord {
     view: ContextObservation,
+    material: Option<Slot>,
     #[cfg(limen_cooperative)]
     peers: [Option<&'static crate::metal::memory::mmu::internal::Peer>; 2],
     initial_grant_due: bool,
@@ -64,14 +65,12 @@ type Materials = &'static mut [Option<Material>];
 /// Caller-paid directory positions and independent native return positions.
 pub struct ContextStorage<const N: usize> {
     records: [Entry<ContextRecord>; N],
-    material: [Option<Material>; N],
 }
 
 impl<const N: usize> ContextStorage<N> {
     pub const fn new() -> Self {
         Self {
             records: [const { Entry::EMPTY }; N],
-            material: [const { None }; N],
         }
     }
 }
@@ -82,19 +81,41 @@ impl<const N: usize> Default for ContextStorage<N> {
     }
 }
 
+/// Native custody positions supplied independently from the logical directory.
+pub struct NativeStorage<const N: usize>([Option<Material>; N]);
+
+impl<const N: usize> NativeStorage<N> {
+    pub const fn new() -> Self {
+        Self([const { None }; N])
+    }
+}
+
+impl<const N: usize> Default for NativeStorage<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn vacant_material(materials: &[Option<Material>]) -> Result<Slot, Error> {
+    materials
+        .iter()
+        .position(Option::is_none)
+        .and_then(Slot::new)
+        .ok_or(Error::Capacity)
+}
+
 pub(super) struct ContextIndex {
     scope: usize,
     records: GenerationTable<'static, usize, ContextRecord>,
     materials: Option<Materials>,
     live: usize,
     cursor: usize,
-    bootstrap: bool,
 }
 
 impl ContextIndex {
-    pub(super) fn new<const N: usize>(
+    pub(super) fn new<const N: usize, const M: usize>(
         storage: &'static mut ContextStorage<N>,
-        bootstrap: bool,
+        material: &'static mut NativeStorage<M>,
     ) -> Result<Self, Error> {
         if N == 0 || crate::metal::identity::treaty::Slot::new(N).is_none() {
             return Err(Error::Capacity);
@@ -104,10 +125,9 @@ impl ContextIndex {
             scope,
             records: GenerationTable::new(scope, &mut storage.records)
                 .map_err(|_| Error::Capacity)?,
-            materials: Some(&mut storage.material),
+            materials: Some(&mut material.0),
             live: 0,
             cursor: 0,
-            bootstrap,
         })
     }
 
@@ -116,20 +136,18 @@ impl ContextIndex {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
         })?;
-        if self.bootstrap {
-            return Ok(ContextId::bootstrap(nest, key.generation()));
-        }
         Ok(ContextId::at(
             nest,
             Key::new((), key.slot(), key.generation()),
         ))
     }
 
-    pub(super) fn publish(&mut self, id: ContextId, root: Option<TableId>) {
-        let key = self.key(id).expect("directory Context");
+    pub(super) fn publish(&mut self, id: ContextId, root: Option<TableId>, material: Option<Slot>) {
+        let key = self.key(id);
         let reservation = self.records.reserve().expect("preflighted Context");
         assert_eq!(reservation.key(), key);
         let record = ContextRecord {
+            material,
             view: ContextObservation {
                 root,
                 phase: Phase::Open,
@@ -158,12 +176,16 @@ impl ContextIndex {
     }
 
     pub(super) fn settle_empty(&mut self, id: ContextId) -> Result<(), Error> {
-        let key = self.key(id)?;
+        let key = self.key(id);
         let record = self.records.get(key).ok_or(Error::Gone)?;
         if record.view.phase == Phase::Open || record.view.root.is_some() {
             return Err(Error::State);
         }
-        if record.units != 0 || record.projections != 0 {
+        if record.units != 0
+            || record.projections != 0
+            || record.requester.is_some()
+            || record.transfer.is_some()
+        {
             return Err(Error::Busy);
         }
         self.settle(key);
@@ -195,29 +217,29 @@ impl ContextIndex {
         assert!(self.materials.replace(material).is_none());
     }
 
-    fn key(&self, id: ContextId) -> Result<Key<usize>, Error> {
-        if self.bootstrap {
-            let key = id.position();
-            if key.slot().index() != 0 {
-                return Err(Error::Scope);
-            }
-            return Ok(Key::new(self.scope, key.slot(), key.generation()));
-        }
-        let key = id.directory_position().ok_or(Error::Scope)?;
-        Ok(Key::new(self.scope, key.slot(), key.generation()))
+    fn key(&self, id: ContextId) -> Key<usize> {
+        let key = id.directory_position();
+        Key::new(self.scope, key.slot(), key.generation())
+    }
+}
+
+impl super::Binding {
+    pub(super) fn material_position(self, id: ContextId) -> Result<usize, Error> {
+        self.state().acquire(|state| {
+            state
+                .context_record(id)?
+                .material
+                .map(Slot::index)
+                .ok_or(Error::Scope)
+        })?
     }
 }
 
 impl super::State {
     fn context_record(&mut self, id: ContextId) -> Result<&mut ContextRecord, Error> {
         self.record(id.nest())?;
-        let index = if id.in_bootstrap_position() {
-            &mut self.bootstrap
-        } else {
-            self.contexts.as_mut().ok_or(Error::Gone)?
-        };
-        let key = index.key(id)?;
-        index.records.get_mut(key).ok_or(Error::Gone)
+        let key = self.contexts.key(id);
+        self.contexts.records.get_mut(key).ok_or(Error::Gone)
     }
 
     pub(super) fn bind_fixed_processor(
@@ -306,13 +328,13 @@ impl super::State {
             .expect("retained Context")
             .projection
     }
-    pub(super) fn attach_bootstrap(
+    pub(super) fn attach_installed(
         &mut self,
         nest: NestId,
         installed: (TableId, crate::metal::memory::mmu::treaty::Context),
     ) -> Result<ContextId, Error> {
-        let id = self.bootstrap.next_id(nest)?;
-        self.bootstrap.publish(id, Some(installed.0));
+        let id = self.contexts.next_id(nest)?;
+        self.contexts.publish(id, Some(installed.0), None);
         let c = self.context_record(id).expect("original Context");
         c.cpu = Some(ProcessorState::Installed(installed.1));
         c.initial_grant_due = true;
@@ -321,14 +343,14 @@ impl super::State {
         r.worker_attached = true;
         Ok(id)
     }
-    pub(super) fn detach_bootstrap(&mut self, id: ContextId) -> Result<(), Error> {
+    pub(super) fn retire_installed(&mut self, id: ContextId) -> Result<(), Error> {
         let r = self.record(id.nest())?;
         if r.owner_context != Some(id) {
             return Err(Error::Gone);
         }
         r.owner_context = None;
-        let key = self.bootstrap.key(id)?;
-        self.bootstrap.settle(key);
+        let key = self.contexts.key(id);
+        self.contexts.settle(key);
         Ok(())
     }
     pub(super) fn close_shared_hart(&mut self, id: ContextId) -> Result<(), Error> {
@@ -577,31 +599,23 @@ impl<W> LocalNest<'_, '_, W> {
                 if state.record(binding.id())?.phase != Phase::Open {
                     return Err(Error::Shut);
                 }
-                let id = state
-                    .contexts
-                    .as_ref()
-                    .ok_or(Error::Capacity)?
-                    .next_id(binding.id())?;
+                let id = state.contexts.next_id(binding.id())?;
+                let position =
+                    vacant_material(self.context_material.as_deref().ok_or(Error::Capacity)?)?;
                 let (holding, revoker) = receiver
                     .publish(held, ContextPermit { id, rights })
                     .map_err(Error::Pend)?;
-                let index = held
+                let index = &mut held
                     .access(binding.state())
                     .expect("original Nest")
-                    .contexts
-                    .as_mut()
-                    .expect("preflighted directory");
+                    .contexts;
                 let (root, material) = retain(original.take().expect("unconsumed Context root"));
                 let slot = &mut self
                     .context_material
                     .as_mut()
-                    .expect("published Context storage")[id
-                    .directory_position()
-                    .expect("directory Context")
-                    .slot()
-                    .index()];
+                    .expect("preflighted material")[position.index()];
                 assert!(slot.replace(material).is_none());
-                index.publish(id, Some(root));
+                index.publish(id, Some(root), Some(position));
                 Ok((id, holding, revoker))
             })
             .map_err(Error::from)
@@ -691,7 +705,7 @@ impl LocalNest<'_, '_> {
         }
         self.binding
             .state()
-            .acquire(|state| state.detach_bootstrap(id))??;
+            .acquire(|state| state.retire_installed(id))??;
         Ok(Progress::Retired)
     }
 }
@@ -719,8 +733,8 @@ impl<W> LocalNest<'_, '_, W> {
         }
         let step = binding.state().acquire(|state| {
             state.record(id.nest())?;
-            let index = state.contexts.as_mut().ok_or(Error::Gone)?;
-            let key = index.key(id)?;
+            let index = &mut state.contexts;
+            let key = index.key(id);
             let record = index.records.get_mut(key).ok_or(Error::Gone)?;
             if record.view.phase == Phase::Open {
                 return Err(Error::State);
@@ -730,12 +744,12 @@ impl<W> LocalNest<'_, '_, W> {
             }
             record.view.phase = Phase::Draining;
             if record.view.root.is_none() {
-                index.settle(key);
+                index.settle_empty(id)?;
                 return Ok(Err(Progress::Retired));
             }
-            Ok(Ok(key))
+            Ok(Ok((key, record.material.ok_or(Error::Busy)?)))
         })??;
-        let key = match step {
+        let (key, position) = match step {
             Ok(key) => key,
             Err(progress) => return Ok(progress),
         };
@@ -744,7 +758,7 @@ impl<W> LocalNest<'_, '_, W> {
         let slot = &mut self
             .context_material
             .as_mut()
-            .expect("published Context storage")[key.slot().index()];
+            .expect("published Context storage")[position.index()];
         match slot.as_mut().expect("retained native Context material") {
             Material::Processor => {
                 binding.state().acquire(|state| {
@@ -807,7 +821,7 @@ impl<W> LocalNest<'_, '_, W> {
         }
         binding.state().acquire(|state| {
             state.record(id.nest())?;
-            let index = state.contexts.as_mut().ok_or(Error::Gone)?;
+            let index = &mut state.contexts;
             index.settle(key);
             *slot = None;
             Ok::<_, Error>(Progress::Retired)
@@ -818,9 +832,11 @@ impl<W> LocalNest<'_, '_, W> {
         let binding = self.binding;
         let step = binding.state().acquire(|state| {
             state.record(binding.id())?;
-            let Some(index) = state.contexts.as_mut().filter(|index| index.live != 0) else {
+            let owner = state.record(binding.id())?.owner_context;
+            let index = &mut state.contexts;
+            if index.live == usize::from(owner.is_some()) {
                 return Ok(None);
-            };
+            }
             let step = index
                 .records
                 .published_at(index.cursor)
@@ -829,7 +845,8 @@ impl<W> LocalNest<'_, '_, W> {
                         ContextId::at(binding.id(), Key::new((), key.slot(), key.generation())),
                         record.view.phase,
                     )
-                });
+                })
+                .filter(|(id, _)| Some(*id) != owner);
             index.cursor = (index.cursor + 1) % index.records.capacity();
             Ok::<_, Error>(Some(step))
         })??;
@@ -900,11 +917,9 @@ impl Nest {
                 if record.worker_attached || record.owner_context.is_some() {
                     return Err(Error::Busy);
                 }
-                let id = state
-                    .contexts
-                    .as_ref()
-                    .ok_or(Error::Capacity)?
-                    .next_id(record.id)?;
+                let id = state.contexts.next_id(record.id)?;
+                let position =
+                    vacant_material(state.contexts.materials.as_deref().ok_or(Error::Busy)?)?;
                 let (permit, revoker) = receiver
                     .publish(
                         held,
@@ -915,17 +930,12 @@ impl Nest {
                     )
                     .map_err(Error::Pend)?;
                 let state = held.access(&self.state).expect("original Nest");
-                let index = state.contexts.as_mut().expect("checked directory");
+                let index = &mut state.contexts;
                 let tree: DeviceRoot = original.take().expect("original device tree").into();
-                index.publish(id, Some(tree.id()));
+                index.publish(id, Some(tree.id()), Some(position));
                 let material = index.take_materials();
-                let pos = id
-                    .directory_position()
-                    .expect("directory Context")
-                    .slot()
-                    .index();
                 assert!(
-                    material[pos]
+                    material[position.index()]
                         .replace(Material::Device(tree, None))
                         .is_none()
                 );
@@ -972,7 +982,7 @@ impl super::DeviceNest {
                 {
                     return Err(Error::Busy);
                 }
-                let index = state.contexts.as_mut().ok_or(Error::Gone)?;
+                let index = &mut state.contexts;
                 if index.live != 0 {
                     return Err(Error::Busy);
                 }

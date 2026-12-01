@@ -61,14 +61,14 @@ impl LocalNest<'_, '_> {
             if state.record(binding.id())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            let index = state.contexts.as_mut().ok_or(Error::Gone)?;
-            let key = index.key(id)?;
+            let index = &mut state.contexts;
+            let key = index.key(id);
             let record = index.records.get_mut(key).ok_or(Error::Gone)?;
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
             let slot = &mut self.context_material.as_mut().expect("published Contexts")
-                [key.slot().index()];
+                [record.material.ok_or(Error::Scope)?.index()];
             if matches!(slot, Some(Material::Device(..) | Material::DeviceBound(..))) {
                 return Err(Error::Scope);
             }

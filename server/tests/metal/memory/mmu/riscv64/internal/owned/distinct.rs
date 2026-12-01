@@ -1,5 +1,6 @@
 //! Two live Nests occupy the same virtual address with different ordinary Cells.
 use super::*;
+use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
 use limen_server::basis::{
     cell::{AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin, Rights},
     nest::{Placement, ProjectionId, ProjectionProgress},
@@ -129,6 +130,8 @@ pub(super) struct Domain {
 pub(super) fn check_empty_domain() -> Domain {
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<3> = MappingStorage::new();
+    static mut PROJECTIONS: ProjectionStorage<3> = ProjectionStorage::new();
+    static mut NATIVE: NativeStorage<0> = NativeStorage::new();
     static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
     static CLOSE: nest::NestClose = nest::NestClose::new();
     static MANAGEMENT: DirectSlot<nest::NestManagement> = DirectSlot::new();
@@ -136,10 +139,12 @@ pub(super) fn check_empty_domain() -> Domain {
     static CONTROLS: [DirectSlot<nest::ContextPermit>; 4] = [const { DirectSlot::new() }; 4];
     let nest = unsafe {
         (&mut *(&raw mut PEER_NEST)).write(
-            Nest::new_with_contexts(
+            Nest::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut NATIVE),
             )
             .unwrap(),
         )

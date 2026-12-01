@@ -8,6 +8,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 use guest::execution::Resident;
+use limen_server::basis::nest::{ContextStorage, NativeStorage, ProjectionStorage};
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::cross::delivery::{
@@ -57,6 +58,9 @@ static WINDOW: window::Window<{ tree::PAGES }> = window::Window::new();
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<2> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
+static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
+static mut NATIVE: NativeStorage<0> = NativeStorage::new();
+static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 static mut MEMBERS: nest::MemberStorage<3> = nest::MemberStorage::new();
 static ALIAS: AtomicUsize = AtomicUsize::new(0);
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
@@ -575,8 +579,16 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     ALIAS.store(slot << 39, Ordering::Relaxed);
     let prepared = unsafe { prepare_borrowed(root, control, old) };
     unsafe {
-        let first = (&mut *(&raw mut NEST))
-            .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap());
+        let first = (&mut *(&raw mut NEST)).write(
+            Nest::new(
+                &mut *(&raw mut SPANS),
+                &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut PROJECTIONS),
+                &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut NATIVE),
+            )
+            .unwrap(),
+        );
         static mut REQUESTS: limen_server::basis::nest::RecoveryRequests<3> =
             limen_server::basis::nest::RecoveryRequests::new();
         first

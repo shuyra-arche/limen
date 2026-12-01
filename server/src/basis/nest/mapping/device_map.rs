@@ -47,11 +47,11 @@ impl DeviceNest {
         let range = InternalAddress::new(address.get())
             .range(physical.length())
             .ok_or(Error::Scope)?;
-        let key = context.directory_position().ok_or(Error::Scope)?;
+        let position = binding.material_position(context)?;
         let slot = self
             .context_material
             .as_mut()
-            .and_then(|slots| slots.get_mut(key.slot().index()))
+            .and_then(|slots| slots.get_mut(position))
             .and_then(Option::as_mut)
             .ok_or(Error::Gone)?;
         let Material::Device(tree, work) = slot else {

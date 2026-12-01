@@ -1,6 +1,7 @@
 //! Original fixed RAM relation, retained until the Bare Unit really leaves.
 use super::*;
 use guest::execution::Resident;
+use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
 use limen_server::{
     basis::{
         cell::{
@@ -561,14 +562,18 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     };
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<2> = MappingStorage::new();
+    static mut PROJECTIONS: ProjectionStorage<2> = ProjectionStorage::new();
+    static mut NATIVE: NativeStorage<0> = NativeStorage::new();
     static mut CONTEXTS: ContextStorage<2> = ContextStorage::new();
     static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new_with_contexts(
+            Nest::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut NATIVE),
             )
             .unwrap(),
         )

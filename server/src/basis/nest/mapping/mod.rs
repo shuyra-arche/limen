@@ -158,8 +158,6 @@ impl Mapping {
 
 pub struct MappingStorage<const CAPACITY: usize> {
     entries: [Entry<Mapping>; CAPACITY],
-    views: ProjectionStorage<CAPACITY>,
-    bootstrap: super::ContextStorage<1>,
     links: [Link; CAPACITY],
 }
 
@@ -167,8 +165,6 @@ impl<const CAPACITY: usize> MappingStorage<CAPACITY> {
     pub const fn new() -> Self {
         Self {
             entries: [const { Entry::EMPTY }; CAPACITY],
-            views: ProjectionStorage::new(),
-            bootstrap: super::ContextStorage::new(),
             links: [Link::EMPTY; CAPACITY],
         }
     }
@@ -200,23 +196,19 @@ fn compare(range: InternalRange, existing: InternalRange) -> Ordering {
 impl MappingIndex {
     pub(super) fn new<const CAPACITY: usize>(
         storage: &'static mut MappingStorage<CAPACITY>,
-    ) -> Result<(Self, Views, super::ContextIndex), Error> {
+    ) -> Result<Self, Error> {
         if CAPACITY == 0 {
             return Err(Error::Capacity);
         }
         let scope = ptr::from_ref(storage).addr();
         let entries =
             GenerationTable::new(scope, &mut storage.entries).map_err(|_| Error::Capacity)?;
-        Ok((
-            Self {
-                retirement_after: InternalAddress::new(0),
-                scope,
-                entries,
-                tree: Tree::new(&mut storage.links),
-            },
-            Views::new(&mut storage.views)?,
-            super::ContextIndex::new(&mut storage.bootstrap, true)?,
-        ))
+        Ok(Self {
+            retirement_after: InternalAddress::new(0),
+            scope,
+            entries,
+            tree: Tree::new(&mut storage.links),
+        })
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -490,9 +482,7 @@ impl Editor<'_, '_, '_> {
         if self.root.has_pending_edit() {
             return Err(Error::Table(super::TableError::State));
         }
-        if (placement == Placement::Standalone || !binding.context().in_bootstrap_position())
-            && !self.root.admits_span(range, mode).map_err(Error::Table)?
-        {
+        if !self.root.admits_span(range, mode).map_err(Error::Table)? {
             return Err(Error::Scope);
         }
         let mut workspace = TurnWorkspace::<TURNS>::new();

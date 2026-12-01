@@ -217,11 +217,7 @@ impl Nest {
                     return Err(Error::Scope);
                 }
             }
-            let id = state
-                .contexts
-                .as_ref()
-                .ok_or(Error::Capacity)?
-                .next_id(nest)?;
+            let id = state.contexts.next_id(nest)?;
             let (grant, revoker) = receiver
                 .publish(
                     held,
@@ -235,9 +231,7 @@ impl Nest {
             held.access(&self.state)
                 .expect("original Nest")
                 .contexts
-                .as_mut()
-                .expect("preflighted directory")
-                .publish(id, None);
+                .publish(id, None, None);
             if let Some(native) = fixed {
                 let state = held.access(&self.state).expect("original Nest");
                 state.bind_fixed_processor(id, native);
@@ -256,11 +250,7 @@ impl Nest {
             {
                 return Err(Error::Busy);
             }
-            state
-                .contexts
-                .as_mut()
-                .ok_or(Error::Gone)?
-                .settle_empty(id)?;
+            state.contexts.settle_empty(id)?;
             let record = state.record(id.nest())?;
             if record.owner_context == Some(id) {
                 record.owner_context = None;
@@ -302,18 +292,10 @@ impl Nest {
                 if *state.context_unit_count(context)? != 0 || state.has_exclusions() {
                     return Ok((Progress::Pending, None));
                 }
-                state
-                    .contexts
-                    .as_mut()
-                    .expect("original Context")
-                    .settle_empty(context)?;
+                state.contexts.settle_empty(context)?;
                 state.record(id)?.owner_context = None;
             }
-            if state
-                .contexts
-                .as_mut()
-                .is_some_and(ContextIndex::drain_empty)
-            {
+            if state.contexts.drain_empty() {
                 return Ok((Progress::Pending, None));
             }
             state.record = None;
@@ -359,10 +341,10 @@ impl Nest {
                 if !root.supports_window(record.domain.ok_or(Error::State)?) {
                     return Err(Error::Scope);
                 }
-                let context = state.attach_bootstrap(id, installed)?;
+                let context = state.attach_installed(id, installed)?;
                 Ok((
                     Binding::candidate(self, context),
-                    state.contexts.as_mut().map(ContextIndex::take_materials),
+                    Some(state.contexts.take_materials()),
                 ))
             })?
         })();

@@ -458,19 +458,19 @@ impl<W> LocalNest<'_, '_, W> {
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            let key = context.directory_position().ok_or(Error::Scope)?;
+            let position = record.material.ok_or(Error::Scope)?.index();
             let edge = if continuous {
                 let target = NestId::use_target::<RequesterAssociation>(Key::new(
                     context.nest(),
-                    key.slot(),
-                    key.generation(),
+                    context.directory_position().slot(),
+                    context.directory_position().generation(),
                 ));
                 Some(permit.prepare_use(held, target).map_err(Error::Pend)?)
             } else {
                 None
             };
             let slot = &mut self.context_material.as_mut().expect("published Contexts")
-                [key.slot().index()];
+                [position];
             if !matches!(slot, Some(Material::Device(_, work)) if work.as_ref().map(|w| w.id) == projection) {
                 return Err(Error::State);
             }
@@ -613,9 +613,8 @@ impl<W> LocalNest<'_, '_, W> {
             if member.source != source.id() || member.grant != grant {
                 return Err(Error::Scope);
             }
-            let key = context.directory_position().ok_or(Error::Scope)?;
-            let slot = &mut self.context_material.as_mut().expect("published Contexts")
-                [key.slot().index()];
+            let position = record.material.ok_or(Error::Scope)?.index();
+            let slot = &mut self.context_material.as_mut().expect("published Contexts")[position];
             let Some(Material::DeviceBound(usage, work)) = slot.as_mut() else {
                 return Err(Error::State);
             };
@@ -692,11 +691,7 @@ impl<W> LocalNest<'_, '_, W> {
             return Err(Error::Scope);
         }
         let context = projection.context();
-        let position = context
-            .directory_position()
-            .ok_or(Error::Scope)?
-            .slot()
-            .index();
+        let position = self.binding.material_position(context)?;
         if !matches!(self.context_material.as_ref().and_then(|slots| slots.get(position)), Some(Some(Material::Device(_, Some(work)))) if work.id == projection)
         {
             return Err(Error::State);

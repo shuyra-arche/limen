@@ -2,10 +2,10 @@
 use super::{Error, MappingId, Projection, ProjectionId};
 use crate::{
     basis::{
-        nest::{ContextId, Nest, NestId, State},
+        nest::{ContextId, NestId, State},
         pend::{Registration, UseTarget},
     },
-    metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot},
+    metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError},
 };
 
 pub(super) struct ViewRecord {
@@ -30,11 +30,10 @@ impl<const N: usize> Default for ProjectionStorage<N> {
     }
 }
 
-type Bank = GenerationTable<'static, usize, ViewRecord>;
+type Bank = GenerationTable<'static, (), ViewRecord>;
 
 pub(in crate::basis::nest) struct Views {
-    base: Bank,
-    extension: Option<Bank>,
+    records: Bank,
 }
 
 impl Views {
@@ -42,71 +41,19 @@ impl Views {
         storage: &'static mut ProjectionStorage<N>,
     ) -> Result<Self, Error> {
         Ok(Self {
-            base: GenerationTable::new(0, &mut storage.0).map_err(|_| Error::Capacity)?,
-            extension: None,
+            records: GenerationTable::new((), &mut storage.0).map_err(|_| Error::Capacity)?,
         })
     }
 
-    fn bank_key(&self, key: Key<()>) -> Key<usize> {
-        let index = key.slot().index();
-        let extension = index >= self.base.capacity();
-        let offset = if extension {
-            index - self.base.capacity()
-        } else {
-            index
-        };
-        Key::new(
-            extension as usize,
-            Slot::new(offset).expect("original position"),
-            key.generation(),
-        )
-    }
-    fn bank(&self, scope: usize) -> Option<&Bank> {
-        if scope == 0 {
-            Some(&self.base)
-        } else {
-            self.extension.as_ref()
-        }
-    }
-    fn bank_mut(&mut self, scope: usize) -> Option<&mut Bank> {
-        if scope == 0 {
-            Some(&mut self.base)
-        } else {
-            self.extension.as_mut()
-        }
-    }
     pub(super) fn prepare(&self) -> Result<Key<()>, Error> {
-        let mut exhausted = true;
-        for bank in [Some(&self.base), self.extension.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            match bank.next_key() {
-                Ok(key) => {
-                    let offset = if key.scope() == 0 {
-                        0
-                    } else {
-                        self.base.capacity()
-                    };
-                    return Ok(Key::new(
-                        (),
-                        Slot::new(offset + key.slot().index()).ok_or(Error::Capacity)?,
-                        key.generation(),
-                    ));
-                }
-                Err(ReserveError::IdentityExhausted) => (),
-                Err(_) => exhausted = false,
-            }
-        }
-        Err(if exhausted {
-            Error::Exhausted
-        } else {
-            Error::Capacity
+        self.records.next_key().map_err(|error| match error {
+            ReserveError::IdentityExhausted => Error::Exhausted,
+            _ => Error::Capacity,
         })
     }
+
     fn by_key(&self, key: Key<()>) -> Option<&ViewRecord> {
-        let key = self.bank_key(key);
-        self.bank(key.scope())?.get(key)
+        self.records.get(key)
     }
     pub(super) fn original(&self, id: ProjectionId) -> Result<&ViewRecord, Error> {
         self.by_key(id.position)
@@ -114,53 +61,24 @@ impl Views {
             .ok_or(Error::Gone)
     }
     pub(super) fn original_mut(&mut self, id: ProjectionId) -> Result<&mut ViewRecord, Error> {
-        let key = self.bank_key(id.position);
-        self.bank_mut(key.scope())
-            .and_then(|bank| bank.get_mut(key))
+        self.records
+            .get_mut(id.position)
             .filter(|r| r.id == id)
             .ok_or(Error::Gone)
     }
     fn publish(&mut self, record: ViewRecord) {
-        let key = self.bank_key(record.id.position);
-        let bank = self.bank_mut(key.scope()).expect("funded view");
+        let key = record.id.position;
+        let bank = &mut self.records;
         let position = bank.reserve().expect("preflighted view");
         assert_eq!(key, position.key());
         assert!(bank.publish(position, record).is_ok());
     }
     fn reclaim(&mut self, id: ProjectionId) {
-        let key = self.bank_key(id.position);
-        let bank = self.bank_mut(key.scope()).expect("retained view");
+        let key = id.position;
+        let bank = &mut self.records;
         bank.detach(key).expect("original settled view");
         let (duty, _) = bank.reclaim(key).expect("detached view");
         bank.release(duty).expect("original position");
-    }
-}
-
-impl Nest {
-    pub fn track_projections<const N: usize>(
-        &mut self,
-        storage: &'static mut ProjectionStorage<N>,
-    ) -> Result<(), Error> {
-        if N == 0 {
-            return Err(Error::Capacity);
-        }
-        let state = self.state.get_mut();
-        if state.generation.is_some() || state.views.extension.is_some() {
-            return Err(Error::State);
-        }
-        if state
-            .views
-            .base
-            .capacity()
-            .checked_add(N - 1)
-            .and_then(Slot::new)
-            .is_none()
-        {
-            return Err(Error::Capacity);
-        }
-        state.views.extension =
-            Some(GenerationTable::new(1, &mut storage.0).map_err(|_| Error::Capacity)?);
-        Ok(())
     }
 }
 

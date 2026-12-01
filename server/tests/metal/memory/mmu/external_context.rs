@@ -1,6 +1,7 @@
 //! Native UEFI device Context, with a Cell-funded table and two generations
 //! of fixture-owned ordinary RAM behind the same four-byte EDU transfer.
 use core::mem::MaybeUninit;
+use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
 use limen_server::metal::memory::access::treaty::dma::DmaDirection;
 use limen_server::{
     basis::{
@@ -42,6 +43,8 @@ static mut STORAGE: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
+static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
+static mut NATIVE: NativeStorage<1> = NativeStorage::new();
 static CONTROL: DirectSlot<NestManagement> = DirectSlot::new();
 static ADMIN: DirectSlot<ContextPermit> = DirectSlot::new();
 static CLOSE: NestClose = NestClose::new();
@@ -290,10 +293,12 @@ pub(crate) fn check(
         .unwrap();
     let nest = unsafe {
         (&mut *(&raw mut STORAGE)).write(
-            Nest::new_with_contexts(
+            Nest::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut NATIVE),
             )
             .unwrap(),
         )

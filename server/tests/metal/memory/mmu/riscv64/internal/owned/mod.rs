@@ -2,6 +2,7 @@
 //! The guest maps only its retained image, qualified RAM, original DTB and the major's IOMMU control window.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
+use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{RetainedRoot, Usage, map_leaf, read_private};
@@ -109,9 +110,11 @@ static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static SUCCESSOR_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static LAST_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static mut MEMBERS: nest::MemberStorage<2> = nest::MemberStorage::new();
-static mut CONTEXTS: ContextStorage<2> = ContextStorage::new();
+static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
+static mut PROJECTIONS: ProjectionStorage<3> = ProjectionStorage::new();
+static mut NATIVE: NativeStorage<2> = NativeStorage::new();
 static RESERVE_AUTHORITY: DirectSlot<NestReserve> = DirectSlot::new();
 static SHARE_RECEIVER: DirectSlot<NestReserve> = DirectSlot::new();
 static SPACE_CHILD: RecordSlot<NestReserve> = RecordSlot::new();
@@ -1041,15 +1044,16 @@ pub fn check(boot: &mut Boot<'_>) {
 
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new_with_contexts(
+            Nest::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut NATIVE),
             )
             .unwrap(),
         )
     };
-    static mut PROJECTIONS: nest::ProjectionStorage<2> = nest::ProjectionStorage::new();
     static mut EXCLUSIONS: nest::ExclusionStorage<2> = nest::ExclusionStorage::new();
     static mut REQUESTS: limen_server::basis::nest::RecoveryRequests<3> =
         limen_server::basis::nest::RecoveryRequests::new();
@@ -1060,8 +1064,6 @@ pub fn check(boot: &mut Boot<'_>) {
     nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) })
         .unwrap();
     nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
-        .unwrap();
-    nest.track_projections(unsafe { &mut *(&raw mut PROJECTIONS) })
         .unwrap();
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
         .unwrap();

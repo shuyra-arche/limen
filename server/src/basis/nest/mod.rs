@@ -17,8 +17,9 @@ mod context;
 use context::{ContextIndex, Material};
 pub use context::{
     ContextObservation, ContextPermit, ContextRights, ContextStorage, CpuContextSlot, CpuProgress,
-    CpuUse, DeviceRoot, MemberStorage, RequesterAssociation, RequesterBinding, RequesterControl,
-    RequesterMembers, RequesterPairObservation, RequesterPeer, RequesterProgress, RequesterSlot,
+    CpuUse, DeviceRoot, MemberStorage, NativeStorage, RequesterAssociation, RequesterBinding,
+    RequesterControl, RequesterMembers, RequesterPairObservation, RequesterPeer, RequesterProgress,
+    RequesterSlot,
 };
 mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
@@ -168,10 +169,10 @@ pub(crate) struct State {
     requests: &'static mut [recovery::request::Entry],
     generation: Option<Generation>,
     record: Option<Record>,
-    contexts: Option<ContextIndex>,
+    contexts: ContextIndex,
     members: Option<context::members::Members>,
     views: Views,
-    bootstrap: ContextIndex,
+
     spans: SpanIndex,
     mappings: MappingIndex,
 }
@@ -345,27 +346,16 @@ impl Binding {
 }
 
 impl Nest {
-    pub fn new<const SPANS: usize, const MAPPINGS: usize>(
-        spans: &'static mut SpanStorage<SPANS>,
-        mappings: &'static mut MappingStorage<MAPPINGS>,
+    pub fn new<const S: usize, const M: usize, const P: usize, const C: usize, const N: usize>(
+        spans: &'static mut SpanStorage<S>,
+        mappings: &'static mut MappingStorage<M>,
+        projections: &'static mut ProjectionStorage<P>,
+        contexts: &'static mut ContextStorage<C>,
+        native: &'static mut NativeStorage<N>,
     ) -> Result<Self, Error> {
-        Self::with_storage(spans, mappings, None)
-    }
-
-    pub fn new_with_contexts<const SPANS: usize, const MAPPINGS: usize, const CONTEXTS: usize>(
-        spans: &'static mut SpanStorage<SPANS>,
-        mappings: &'static mut MappingStorage<MAPPINGS>,
-        contexts: &'static mut ContextStorage<CONTEXTS>,
-    ) -> Result<Self, Error> {
-        Self::with_storage(spans, mappings, Some(ContextIndex::new(contexts, false)?))
-    }
-
-    fn with_storage<const SPANS: usize, const MAPPINGS: usize>(
-        spans: &'static mut SpanStorage<SPANS>,
-        mappings: &'static mut MappingStorage<MAPPINGS>,
-        contexts: Option<ContextIndex>,
-    ) -> Result<Self, Error> {
-        let (mappings, views, bootstrap) = MappingIndex::new(mappings)?;
+        let mappings = MappingIndex::new(mappings)?;
+        let views = Views::new(projections)?;
+        let contexts = ContextIndex::new(contexts, native)?;
         Ok(Self {
             state: TurnLock::new(State {
                 fixed_exclusion: None,
@@ -377,7 +367,6 @@ impl Nest {
                 contexts,
                 members: None,
                 views,
-                bootstrap,
                 spans: SpanIndex::new(spans)?,
                 mappings,
             }),
@@ -400,15 +389,12 @@ impl Nest {
             .state
             .acquire(|state| {
                 let id = state.next_nest(self)?;
-                state.bootstrap.next_id(id)?;
+                state.contexts.next_id(id)?;
                 state.publish_nest(self, id, None);
                 let context = state
-                    .attach_bootstrap(id, (table, context))
+                    .attach_installed(id, (table, context))
                     .expect("preflighted Context");
-                Ok((
-                    context,
-                    state.contexts.as_mut().map(ContextIndex::take_materials),
-                ))
+                Ok((context, Some(state.contexts.take_materials())))
             })
             .map_err(Error::from)
             .and_then(core::convert::identity);
@@ -829,15 +815,11 @@ impl LocalNest<'_, '_> {
             assert_eq!(record.recoverable_refs, 0);
             assert!(state.spans.is_empty());
             assert!(state.mappings.is_empty());
-            if let Some(material) = self.context_material.take() {
-                state
-                    .contexts
-                    .as_mut()
-                    .expect("original Context directory")
-                    .return_materials(material);
-            }
             if state.record(self.id())?.owner_context == Some(self.context()) {
-                state.detach_bootstrap(self.context())?;
+                state.retire_installed(self.context())?;
+            }
+            if let Some(material) = self.context_material.take() {
+                state.contexts.return_materials(material);
             }
             state.record = None;
             self.retired = true;

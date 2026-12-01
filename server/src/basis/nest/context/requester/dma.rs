@@ -137,11 +137,15 @@ impl<W> LocalNest<'_, '_, W> {
             if member.source != source.id() || member.grant != Some(grant) || member.revoking {
                 return Err(Error::Shut);
             }
-            let key = original.context.directory_position().ok_or(Error::Scope)?;
+            let position = state
+                .context_record(original.context)?
+                .material
+                .ok_or(Error::Scope)?
+                .index();
             let material = self
                 .context_material
                 .as_ref()
-                .and_then(|slots| slots.get(key.slot().index()))
+                .and_then(|slots| slots.get(position))
                 .and_then(Option::as_ref);
             let Some(Material::DeviceBound(usage, Some(work))) = material else {
                 return Err(Error::State);

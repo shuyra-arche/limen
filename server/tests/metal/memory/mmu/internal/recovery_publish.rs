@@ -232,15 +232,17 @@ fn check_publication(
         );
         assert_eq!(PEER_INPUT.observe(), Ok(Some(peer_input.access)));
         assert_eq!(nest.recovery_decision(peer_attempt), Ok(Decision::Waiting));
-        assert_eq!(
-            remote::publish(context, peer_attempt, peer_input, &PEER_INPUT, peer_permit),
-            Ok(map)
+        let view =
+            remote::publish(context, peer_attempt, peer_input, &PEER_INPUT, peer_permit).unwrap();
+        assert_eq!(view.mapping(), map.mapping());
+        assert_ne!(view, map);
+        assert_eq!(view.context(), context);
+        assert!(
+            owner
+                .mapping_projections(map.mapping())
+                .unwrap()
+                .any(|id| id == view)
         );
-        let view = owner
-            .mapping_projections(map.mapping())
-            .unwrap()
-            .find(|v| v.context() == context)
-            .unwrap();
         assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
         remote::advance(view, ProjectionProgress::Active);
         assert!(nest.recovery_ready(peer_attempt, Fast).unwrap());
