@@ -22,8 +22,6 @@ pub(super) fn check(
     wrong: NonZeroU64,
     load: &impl Fn(u64) -> u64,
 ) {
-    static INPUT: AccessPreparation = AccessPreparation::new();
-    static SECOND: AccessPreparation = AccessPreparation::new();
     let domain = range(address, address + 2 * PAGE);
     let page = address + PAGE;
     #[cfg(target_arch = "riscv64")]
@@ -106,6 +104,44 @@ pub(super) fn check(
         },
         INITIAL_WORD,
     );
+    check_publication(
+        nest,
+        owner,
+        pager,
+        #[cfg(target_arch = "riscv64")]
+        peer,
+        flat,
+        held,
+        publication,
+        select,
+        bytes,
+        page,
+        wrong,
+        load,
+        terms,
+        span,
+    );
+}
+
+#[inline(never)]
+fn check_publication(
+    nest: &'static Nest,
+    owner: &mut LocalNest<'_, '_>,
+    pager: pend::HoldingAccess<ContextPermit>,
+    #[cfg(target_arch = "riscv64")] peer: (nest::ContextId, pend::HoldingAccess<ContextPermit>),
+    flat: &Flat,
+    held: HeldAt,
+    publication: ContentPublication,
+    select: RecoveryHolding,
+    bytes: ByteRange,
+    page: u64,
+    wrong: NonZeroU64,
+    load: &impl Fn(u64) -> u64,
+    terms: RecoveryAddress,
+    span: SpanId,
+) {
+    static INPUT: AccessPreparation = AccessPreparation::new();
+    static SECOND: AccessPreparation = AccessPreparation::new();
     let first = nest.request_recovery(terms, pager, Fast).unwrap();
     let second = nest.request_recovery(terms, pager, Fast).unwrap();
     let to_cancel = nest.request_recovery(terms, pager, Fast).unwrap();

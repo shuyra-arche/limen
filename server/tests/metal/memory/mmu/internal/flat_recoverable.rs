@@ -45,6 +45,11 @@ use limen_treaty::model::{
 };
 
 use super::{publish_data, range};
+#[cfg(target_arch = "riscv64")]
+#[path = "ram_pager.rs"]
+pub(crate) mod ram_pager;
+#[path = "recovery_fill.rs"]
+mod recovery_fill;
 #[path = "recovery_publish.rs"]
 mod recovery_publish;
 #[path = "recovery_source.rs"]
@@ -55,6 +60,16 @@ const ROLES: usize = RECOVERY_ROLE_COUNT - 1;
 const INITIAL_WORD: u64 = 0x37ce_1723_5bee_a169;
 const UPDATED_WORD: u64 = 0x71e4_383c_d79c_635a;
 const FAR_WORD: u64 = 0xfaf3_6a10_86e2_09d5;
+
+fn tail_word(after_eviction: bool) -> u64 {
+    #[cfg(target_arch = "riscv64")]
+    if after_eviction {
+        return ram_pager::CLIENT_TAIL;
+    }
+    #[cfg(not(target_arch = "riscv64"))]
+    let _ = after_eviction;
+    FAR_WORD
+}
 
 static RECOVERY_ISSUE: RecoveryIssue = RecoveryIssue::new();
 static RECOVERY_ROLES: [RecoveryReceiver; ROLES] = [const { RecoveryReceiver::new() }; ROLES];
@@ -198,7 +213,18 @@ unsafe fn drain(
         )
         .unwrap();
     assert_eq!(next(&mut cursor), Ok(AccessDiscovery::End));
-    unsafe { finish_unmap(owner, view) };
+    #[cfg(target_arch = "riscv64")]
+    let retained = flat.recovery_span() == Ok(Some(view.span));
+    #[cfg(not(target_arch = "riscv64"))]
+    let retained = false;
+    if retained {
+        assert_eq!(
+            unsafe { owner.advance_projection(view.mapping.projection(), Fast) },
+            Ok(ProjectionProgress::Removed)
+        );
+    } else {
+        unsafe { finish_unmap(owner, view) };
+    }
     assert_eq!(
         unsafe { flat.advance_maintenance(held, round, Fast) },
         Ok(MaintenancePhase::Synchronizing { after: None })
@@ -209,12 +235,53 @@ unsafe fn drain(
     );
 }
 
+#[cfg(target_arch = "riscv64")]
+#[inline(never)]
+fn cancel_failed_copy(
+    source: &Flat,
+    mut read: MaintenanceSlice<MaintenanceControl>,
+    target: &Flat,
+    mut write: MaintenanceSlice<MaintenanceControl>,
+) -> (
+    MaintenanceSlice<MaintenanceControl>,
+    MaintenanceSlice<MaintenanceControl>,
+) {
+    let ids = source
+        .prepare_copy(read, target, write, &COPY, Fast)
+        .unwrap();
+    assert!(
+        source
+            .accept_copy(target, ids, [write.control, read.control], &COPY, Fast)
+            .is_err()
+    );
+    source.cancel_copy(target, ids, &COPY, Fast).unwrap();
+    assert_eq!(COPY.receipt(ids), Ok(Some(MaintenanceOutcome::Cancelled)));
+    COPY.acknowledge(ids).unwrap();
+    for ((flat, held, round), id) in [
+        (source, read.held, read.round),
+        (target, write.held, write.round),
+    ]
+    .into_iter()
+    .zip(ids)
+    {
+        assert_eq!(
+            unsafe { flat.advance_maintenance(held, round, Fast) },
+            Ok(MaintenancePhase::Quiescent { after: Some(id) })
+        );
+    }
+    read.after = Some(ids[0]);
+    write.after = Some(ids[1]);
+    (read, write)
+}
+
 unsafe fn copy(
     source: &Flat,
     read: MaintenanceSlice<MaintenanceControl>,
     target: &Flat,
     write: MaintenanceSlice<MaintenanceControl>,
 ) -> [AccessId; 2] {
+    #[cfg(target_arch = "riscv64")]
+    let (read, write) = cancel_failed_copy(source, read, target, write);
     let ids = source
         .prepare_copy(read, target, write, &COPY, Fast)
         .unwrap();
@@ -514,136 +581,51 @@ pub(crate) unsafe fn check(
     // Keep the same Flat, window, virtual address and RAM staging cell across both
     // residencies. The first Cell and its physical allocation must be returned
     // before the same physical page can back the second, independently issued Cell.
+    #[cfg(target_arch = "riscv64")]
+    let mut eviction = None;
     let mut previous = None;
     for cycle in 0..2 {
-        let (spending, closing, allocation, material) = unsafe {
-            candidate_input(
-                &CANDIDATE_SPENDING[cycle],
-                &CANDIDATE_ALLOCATION[cycle],
-                allowance,
-                candidate_ram,
-                mapped,
-            )
-        };
-        let (held, round, ticket) = flat
-            .create_candidate(
-                page,
-                &RECOVERED_CELL,
-                candidate_cell_slot,
-                spending,
-                material,
-                &candidate_hold,
-                &authority,
-                &current,
-                settlement_release.reference(),
-                &CANDIDATE_MAINTENANCE,
-                Fast,
-            )
-            .unwrap_or_else(|(_, error)| panic!("original closed Candidate: {error:?}"));
-        closing.revoke().unwrap();
-        spending.release().unwrap();
-        let original = flat.inspect(page).unwrap().unwrap();
-        assert_eq!(original.held, held);
-        let cell = original.cell;
-        assert_eq!(original.physical, candidate_ram);
-        assert_eq!(
-            flat.maintenance_phase(held, round, Fast),
-            Ok(MaintenancePhase::Quiescent { after: None })
-        );
-        assert_eq!(
-            RECOVERED_CELL.prepare(
-                cell,
-                bytes,
-                cell::AccessRequest::for_context(owner.context(), Rights::READ),
-                &NATIVE_ACCESS,
-                Fast
-            ),
-            Err(cell::Error::Shut)
-        );
-        assert_eq!(NATIVE_ACCESS.observe(), Ok(None));
-
-        let input = MaintenanceSlice {
-            held,
-            round,
-            after: None,
+        let offer = recovery_fill::Fill {
+            flat: &flat,
+            stage: &stage,
+            backing,
             control,
-            authority: &RECOVERED_CELL,
-            range: bytes,
+            allowance,
+            candidate_ram,
+            mapped,
+            candidate_cell_slot,
+            candidate_hold,
+            authority,
+            current,
+            settlement_release,
+            select,
+            bytes,
+            page,
+            context: owner.context(),
         };
-        let restored = unsafe { copy(&stage, backing, &flat, input) };
-        backing.after = Some(restored[0]);
-        let restore_boundary = ContentBoundary {
-            held,
-            maintenance: round,
-            after: Some(restored[1]),
+        let recovery_fill::Restored {
+            allocation,
+            cell,
+            input,
+            publication,
+            restored_decision,
+            backing_after,
+        } = {
+            #[cfg(target_arch = "riscv64")]
+            if let Some(evicted) = eviction.take() {
+                ram_pager::restore(evicted, owner, &offer)
+            } else {
+                unsafe { offer.restore(cycle) }
+            }
+            #[cfg(not(target_arch = "riscv64"))]
+            unsafe {
+                offer.restore(cycle)
+            }
         };
-        let version = NonZeroU64::new(1).unwrap();
+        let held = input.held;
+        let version = publication.version;
         let wrong_version = NonZeroU64::new(2).unwrap();
-        let restore = confirm(
-            &flat,
-            &authority,
-            ContentSpec {
-                boundary: restore_boundary,
-                action: ContentAction::Restore(version),
-            },
-            2 * cycle,
-        );
-        let publication = ContentPublication {
-            decision: restore.decision,
-            version,
-        };
-        assert!(
-            flat.select_recoverable(
-                held,
-                publication,
-                &select,
-                &RECOVERED_CELL,
-                bytes,
-                cell::AccessRequest::for_context(owner.context(), Rights::READ),
-                &NATIVE_ACCESS,
-                Fast
-            )
-            .is_err()
-        );
-        assert!(
-            flat.open_content(
-                ContentBoundary {
-                    after: Some(restored[0]),
-                    ..restore_boundary
-                },
-                ticket,
-                &current,
-                restore.decision,
-                &restore.evidence,
-                Fast
-            )
-            .is_err()
-        );
-        assert_eq!(
-            RECOVERED_CELL.prepare(
-                cell,
-                bytes,
-                cell::AccessRequest::for_context(owner.context(), Rights::READ),
-                &NATIVE_ACCESS,
-                Fast
-            ),
-            Err(cell::Error::Shut)
-        );
-        flat.open_content(
-            restore_boundary,
-            ticket,
-            &current,
-            restore.decision,
-            &restore.evidence,
-            Fast,
-        )
-        .unwrap();
-        maintenance_done(restore_boundary, ticket, MaintenanceResult::Opened);
-        let restored_decision = flat
-            .inspect_content(&authority, restore.decision, Fast)
-            .unwrap();
-        assert_eq!(restored_decision.state, ContentState::Restored(publication));
-        restore.release();
+        backing.after = Some(backing_after);
         if cycle == 0 {
             recovery_publish::check(
                 nest,
@@ -772,6 +754,7 @@ pub(crate) unsafe fn check(
         }
         if let Some((old_held, old_publication, old_cell, old_allocation)) = previous {
             assert_ne!(old_held, held);
+            assert_ne!(old_publication, publication);
             assert_ne!(old_cell, cell);
             assert_ne!(old_allocation, allocation);
             for old in [
@@ -826,11 +809,34 @@ pub(crate) unsafe fn check(
                 UPDATED_WORD
             }
         );
-        assert_eq!(load(resident_address + PAGE - 8), FAR_WORD);
-        store(resident_address + 8, UPDATED_WORD);
-        assert_eq!(load(resident_address + 8), UPDATED_WORD);
+        assert_eq!(load(resident_address + PAGE - 8), tail_word(cycle == 1));
+        if !cfg!(target_arch = "riscv64") || cycle != 0 {
+            store(resident_address + 8, UPDATED_WORD);
+            assert_eq!(load(resident_address + 8), UPDATED_WORD);
+        }
 
         let resident_view = if cycle == 0 {
+            #[cfg(target_arch = "riscv64")]
+            {
+                owner.begin_unmap(first_view.mapping).unwrap();
+                unsafe { finish_unmap(owner, first_view) };
+                let (active, view) = ram_pager::start(
+                    nest,
+                    owner,
+                    pager,
+                    peer,
+                    reserve,
+                    &window,
+                    &offer,
+                    held,
+                    publication,
+                    domain,
+                    resident_address,
+                );
+                eviction = Some(active);
+                view
+            }
+            #[cfg(not(target_arch = "riscv64"))]
             first_view
         } else {
             owner.begin_unmap(mapping).unwrap();
@@ -1005,6 +1011,10 @@ pub(crate) unsafe fn check(
         let resident_round = flat
             .begin_resident_maintenance(held, residency, &current, Fast)
             .unwrap();
+        #[cfg(target_arch = "riscv64")]
+        if let Some(active) = eviction.as_ref() {
+            active.retire_peer(owner);
+        }
         unsafe { drain(owner, &flat, held, resident_round, resident_view) };
         let resident = MaintenanceSlice {
             round: resident_round,
@@ -1107,7 +1117,7 @@ pub(crate) unsafe fn check(
         .unwrap();
     let stage_view = unsafe { map(owner, address, stage_read) };
     assert_eq!(load(address + 8), UPDATED_WORD);
-    assert_eq!(load(address + PAGE - 8), FAR_WORD);
+    assert_eq!(load(address + PAGE - 8), tail_word(true));
     flat.begin_delete(delete, Fast).unwrap();
     assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
     assert_eq!(flat.phase(), Ok(Phase::Retired));

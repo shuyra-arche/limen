@@ -15,6 +15,8 @@ use limen_server::{
 
 type Permit = pend::HoldingAccess<nest::ContextPermit>;
 static ORIGINAL: FaultSlot = FaultSlot::new();
+static EXPECTED_TAIL: TurnLock<Option<u64>> = TurnLock::new(None);
+static WRITE_BEFORE_FAULT: TurnLock<Option<(u64, u64)>> = TurnLock::new(None);
 static INPUT: TurnLock<Option<(Permit, nest::SpanId, u64)>> = TurnLock::new(None);
 static LEAVE: TurnLock<Option<Occupancy>> = TurnLock::new(None);
 static RESULT: TurnLock<Option<Result<nest::RecoveryAttempt, handoff::Error>>> =
@@ -22,8 +24,18 @@ static RESULT: TurnLock<Option<Result<nest::RecoveryAttempt, handoff::Error>>> =
 static SHORT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static LIMIT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 #[derive(Clone, Copy)]
-pub(super) enum Step {
+pub(crate) enum Step {
     Start(&'static Nest, nest::ContextId, Permit, nest::SpanId, u64),
+    StartWriter(
+        &'static Nest,
+        nest::ContextId,
+        Permit,
+        nest::SpanId,
+        u64,
+        u64,
+        u64,
+    ),
+    Refault,
     Deliver,
     Park,
     Redeliver,
@@ -66,33 +78,81 @@ fn run(current: &mut Current) -> u64 {
             clock.deadline(count),
         )
         .unwrap();
+    if let Some((value, sentinel)) = WRITE_BEFORE_FAULT.acquire(|s| s.take()).unwrap() {
+        unsafe {
+            (address as *mut u64).write_volatile(value);
+            ((address + super::PAGE - 16) as *mut u64).write_volatile(sentinel);
+        }
+        current.yield_now().unwrap();
+    }
     unsafe {
         current
             .allow_page_fault_in(
                 (&raw const n14_delivery_load).addr()..(&raw const n14_delivery_end).addr(),
             )
             .unwrap();
-        read(address)
+        let value = read(address);
+        if let Some(sentinel) = EXPECTED_TAIL.acquire(|s| s.take()).unwrap() {
+            assert_eq!(
+                ((address + super::PAGE - 16) as *const u64).read_volatile(),
+                sentinel
+            );
+        }
+        value
     }
 }
+fn start(
+    exec: &'static Resident,
+    nest: &'static Nest,
+    context: nest::ContextId,
+    permit: Permit,
+    span: nest::SpanId,
+    address: u64,
+) {
+    INPUT
+        .acquire(|s| assert!(s.replace((permit, span, address)).is_none()))
+        .unwrap();
+    let unit = unsafe {
+        handoff::create_with_context_permit(&exec.units, run, nest, context, permit, None)
+    }
+    .unwrap();
+    handoff::submit(&exec.units, &exec.room, unit).unwrap();
+    let leave = handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+        .unwrap()
+        .unwrap();
+    assert_eq!(leave.unit(), unit);
+    LEAVE
+        .acquire(|s| assert!(s.replace(leave).is_none()))
+        .unwrap();
+}
+
 pub(super) fn on_peer(exec: &'static Resident, slot: &nest::CpuContextSlot, step: Step) {
     match step {
-        Step::Start(nest, context, permit, span, address) => {
-            INPUT
-                .acquire(|s| assert!(s.replace((permit, span, address)).is_none()))
+        Step::StartWriter(nest, context, permit, span, address, value, sentinel) => {
+            WRITE_BEFORE_FAULT
+                .acquire(|s| assert!(s.replace((value, sentinel)).is_none()))
                 .unwrap();
-            let unit = unsafe {
-                handoff::create_with_context_permit(&exec.units, run, nest, context, permit, None)
-            }
-            .unwrap();
-            handoff::submit(&exec.units, &exec.room, unit).unwrap();
-            let leave = handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+            EXPECTED_TAIL
+                .acquire(|s| assert!(s.replace(sentinel).is_none()))
+                .unwrap();
+            start(exec, nest, context, permit, span, address);
+            let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
+            handoff::vacate(&exec.units, &exec.room, &exec.dispatchers, original).unwrap();
+        }
+        Step::Refault => {
+            let prior = LEAVE.acquire(|s| s.take().unwrap()).unwrap();
+            let next = handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
                 .unwrap()
                 .unwrap();
-            assert_eq!(leave.unit(), unit);
+            assert_eq!(next.unit(), prior.unit());
+            assert_ne!(next, prior);
+            assert!(exec.dispatchers.pending_page_fault(next).unwrap().is_some());
             LEAVE
-                .acquire(|s| assert!(s.replace(leave).is_none()))
+                .acquire(|s| assert!(s.replace(next).is_none()))
                 .unwrap();
+        }
+        Step::Start(nest, context, permit, span, address) => {
+            start(exec, nest, context, permit, span, address)
         }
         Step::Deliver => {
             let leave = LEAVE.acquire(|s| s.unwrap()).unwrap();
@@ -213,7 +273,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &nest::CpuContextSlot, step
         }
     }
 }
-fn deliver() -> Result<nest::RecoveryAttempt, handoff::Error> {
+pub(crate) fn deliver() -> Result<nest::RecoveryAttempt, handoff::Error> {
     smp::fault_work(Step::Deliver);
     RESULT.acquire(|s| s.take().unwrap()).unwrap()
 }

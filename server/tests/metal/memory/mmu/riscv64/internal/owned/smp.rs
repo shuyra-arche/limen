@@ -58,6 +58,7 @@ static RUNTIME: RuntimeEntry<()> = RuntimeEntry::new(dispatch, ());
 static PEER: AtomicUsize = AtomicUsize::new(usize::MAX);
 static DEADLINE_TICKS: AtomicU64 = AtomicU64::new(0);
 static mut EXECUTION: MaybeUninit<Resident> = MaybeUninit::uninit();
+static mut PAGER_STACK: Stack<{ 64 * 1024 }> = Stack::new();
 static mut STACKS: Stacks = Stacks::new();
 static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
 static mut ADMISSIONS: Admissions<2> = Admissions::new();
@@ -209,6 +210,10 @@ pub(super) fn fault_work(step: super::fault_delivery::Step) {
     issue(Work::FaultWork(step));
     await_flag(&DONE, "peer advanced captured fault");
 }
+pub(super) fn run_pager(abandon: bool) {
+    issue(Work::RamPager(abandon));
+    await_flag(&DONE, "independent Pager Unit returned");
+}
 pub(super) fn run_projection() {
     issue(Work::Projection);
     await_flag(&DONE, "peer completed the original projection step");
@@ -265,7 +270,7 @@ fn install_context(
     );
 }
 
-fn resident_context() -> &'static CpuContextSlot {
+pub(super) fn resident_context() -> &'static CpuContextSlot {
     unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() }
 }
 
@@ -423,6 +428,7 @@ fn return_context(id: ContextId) {
 }
 
 enum Work {
+    RamPager(bool),
     Shared(super::shared::Peer),
     Fixed(super::fixed::Input),
     DistinctStart(FrozenRoot, core::ops::Range<usize>, super::distinct::Domain),
@@ -499,11 +505,18 @@ pub(super) fn start(boot: &mut Boot<'_>) {
     let frequency = RiscvTimebase::describe(&tree).unwrap().unwrap().hertz();
     DEADLINE_TICKS.store(u64::from(frequency) * 10, Relaxed);
 
+    // The original client occupies the first slot throughout recovery. The
+    // second pays for the Pager's nested Flat/Cell maintenance operations.
+    let stacks = unsafe { &mut *(&raw mut STACKS) };
+    stacks
+        .supply(1, unsafe { &mut *(&raw mut PAGER_STACK) })
+        .ok()
+        .unwrap();
     let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
         KernelProfile::LocalNest,
-        unsafe { &mut *(&raw mut STACKS) },
+        stacks,
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
@@ -557,6 +570,9 @@ fn dispatch(_: &'static ()) -> ! {
             }
             Work::FaultWork(step) => {
                 super::fault_delivery::on_peer(execution, resident_context(), step)
+            }
+            Work::RamPager(abandon) => {
+                super::mapping::flat_recoverable::ram_pager::schedule(execution, abandon)
             }
             Work::Projection => super::projections::on_peer(resident_context()),
             Work::PrivateFetch(id, root, address) => {
