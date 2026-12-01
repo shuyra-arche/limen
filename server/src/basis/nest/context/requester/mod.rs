@@ -28,6 +28,32 @@ pub struct RequesterControl {
     pub function: EcamBusMaster<'static>,
 }
 
+impl RequesterControl {
+    fn singleton_input(
+        &self,
+        tree: &DeviceTree<'_>,
+        host: NodeId<'_>,
+        requester: u16,
+    ) -> Result<u32, Error> {
+        let host = tree.node(host).ok_or(Error::Scope)?;
+        let route = host
+            .pci_singleton_iommu_route(requester)
+            .map_err(|_| Error::Scope)?
+            .ok_or(Error::Scope)?;
+        let config = host
+            .pci_ecam_function(requester)
+            .map_err(|_| Error::Scope)?;
+        let registers = tree
+            .node(route.controller)
+            .and_then(|node| iommu::registers(node).ok().flatten())
+            .ok_or(Error::Scope)?;
+        if config != self.function.physical() || registers != self.controller.registers() {
+            return Err(Error::Scope);
+        }
+        Ok(route.input)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequesterAssociation {
     pub context: ContextId,
@@ -94,6 +120,16 @@ struct Resident {
     current: Option<Association>,
 }
 
+impl Resident {
+    fn withdraw_qualification(&mut self) {
+        self.qualified = false;
+        self.reservation = None;
+        if let Some(active) = self.current.as_mut() {
+            active.withdrawing = true;
+        }
+    }
+}
+
 /// Prepaid original stop and directory controls retained independently of
 /// Context holdings. This slot is local to its trusted device worker.
 pub struct RequesterSlot(RefCell<Option<Resident>>);
@@ -111,26 +147,11 @@ impl RequesterSlot {
         mut control: RequesterControl,
     ) -> Result<Self, (RequesterControl, Error)> {
         let mut validate = || -> Result<u32, Error> {
-            let host = tree.node(host).ok_or(Error::Scope)?;
-            let route = host
-                .pci_singleton_iommu_route(requester)
-                .map_err(|_| Error::Scope)?
-                .ok_or(Error::Scope)?;
-            let config = host
-                .pci_ecam_function(requester)
-                .map_err(|_| Error::Scope)?;
-            let registers = tree
-                .node(route.controller)
-                .and_then(|node| iommu::registers(node).ok().flatten())
-                .ok_or(Error::Scope)?;
-            if config != control.function.physical() || registers != control.controller.registers()
-            {
-                return Err(Error::Scope);
-            }
+            let input = control.singleton_input(tree, host, requester)?;
             if control.function.enabled().map_err(|_| Error::State)? {
                 return Err(Error::Busy);
             }
-            Ok(route.input)
+            Ok(input)
         };
         match validate() {
             Ok(input) => Ok(Self(RefCell::new(Some(Resident {
@@ -195,16 +216,34 @@ impl RequesterSlot {
         Ok(())
     }
 
+    /// Check a proposed firmware route against the original physical controls
+    /// before permitting an owner to change the topology. A widening or
+    /// mismatch closes new admission. The owner must keep the original routes
+    /// in force until all commands have drained and the controls are reclaimed.
+    pub fn recheck_topology(
+        &self,
+        tree: &DeviceTree<'_>,
+        host: NodeId<'_>,
+        requester: u16,
+    ) -> Result<(), Error> {
+        let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
+        let local = inner.as_mut().ok_or(Error::Gone)?;
+        if !local.qualified {
+            return Err(Error::Shut);
+        }
+        if local.control.singleton_input(tree, host, requester) == Ok(local.input) {
+            return Ok(());
+        }
+        local.withdraw_qualification();
+        Err(Error::Scope)
+    }
+
     /// Close qualification before any topology change, keeping the original
     /// routes stopped and exclusively controlled until withdrawal and reclaim.
     pub fn withdraw_qualification(&self) -> Result<(), Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        local.qualified = false;
-        local.reservation = None;
-        if let Some(active) = local.current.as_mut() {
-            active.withdrawing = true;
-        }
+        local.withdraw_qualification();
         Ok(())
     }
 
