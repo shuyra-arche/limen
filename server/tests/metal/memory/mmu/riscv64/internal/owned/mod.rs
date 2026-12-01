@@ -66,6 +66,7 @@ mod device_projection;
 mod direct_bytes;
 mod distinct;
 mod fault;
+mod fault_delivery;
 mod fixed;
 mod projections;
 mod shared;

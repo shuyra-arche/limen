@@ -26,6 +26,13 @@ pub(super) fn check(
     static SECOND: AccessPreparation = AccessPreparation::new();
     let domain = range(address, address + 2 * PAGE);
     let page = address + PAGE;
+    #[cfg(target_arch = "riscv64")]
+    let previous = {
+        let previous = owner.reserve_span(domain).unwrap();
+        owner.begin_release_span(previous).unwrap();
+        owner.finish_release_span(previous).unwrap();
+        previous
+    };
     let span = owner
         .reserve_recoverable_span(domain, reserve, source, Rights::READ_WRITE, Fast)
         .unwrap();
@@ -35,6 +42,53 @@ pub(super) fn check(
         address: InternalAddress::new(page + 8),
         access: Rights::READ,
     };
+    #[cfg(target_arch = "riscv64")]
+    super::super::super::fault_delivery::check(
+        nest,
+        span,
+        previous,
+        reserve,
+        peer,
+        page,
+        |inspect| {
+            use super::super::super::projections as remote;
+            static RACING: AccessPreparation = AccessPreparation::new();
+            let (context, permit) = peer;
+            let original = nest
+                .request_recovery(RecoveryAddress { context, ..terms }, permit, Fast)
+                .unwrap();
+            let offered = RecoveryInput {
+                held,
+                publication,
+                access: flat
+                    .select_recoverable(
+                        held,
+                        publication,
+                        &select,
+                        &RECOVERED_CELL,
+                        bytes,
+                        cell::AccessRequest::for_context(context, Rights::READ),
+                        &RACING,
+                        Fast,
+                    )
+                    .unwrap(),
+            };
+            let mapping = remote::publish(context, original, offered, &RACING, permit).unwrap();
+            remote::advance(mapping.projection(), ProjectionProgress::Active);
+            inspect();
+            owner.retract_recovery(original, mapping).unwrap();
+            remote::advance(mapping.projection(), ProjectionProgress::Removed);
+            nest.acknowledge_recovery(
+                original,
+                Decision::Published {
+                    input: offered,
+                    projection: mapping.projection(),
+                    revision: 1,
+                },
+            )
+            .unwrap();
+        },
+    );
     let first = nest.request_recovery(terms, pager, Fast).unwrap();
     let second = nest.request_recovery(terms, pager, Fast).unwrap();
     let to_cancel = nest.request_recovery(terms, pager, Fast).unwrap();

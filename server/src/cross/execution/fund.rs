@@ -322,6 +322,8 @@ pub unsafe fn create_funded(
     publish_unit(
         units,
         KernelBinding {
+            #[cfg(target_arch = "riscv64")]
+            fault: None,
             entry,
             affinity: Some(affinity),
             queue: Queue::Funded(fund),
@@ -357,6 +359,8 @@ pub unsafe fn create_funded_segment(
     publish_unit(
         units,
         KernelBinding {
+            #[cfg(target_arch = "riscv64")]
+            fault: None,
             entry,
             affinity: Some(processor),
             queue: Queue::Funded(fund),

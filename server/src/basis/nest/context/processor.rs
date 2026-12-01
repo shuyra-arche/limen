@@ -247,7 +247,7 @@ impl CpuContextSlot {
         })?
     }
 
-    fn with_editor<R>(
+    pub(in crate::basis::nest) fn with_editor<R>(
         &self,
         context: ContextId,
         apply: impl FnOnce(&mut super::super::mapping::Editor<'_, '_, '_>) -> Result<R, Error>,

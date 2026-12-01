@@ -38,6 +38,8 @@ pub unsafe fn create_segment(
     publish_unit_with_space(
         units,
         KernelBinding {
+            #[cfg(target_arch = "riscv64")]
+            fault: None,
             entry,
             affinity: supply.affinity(),
             queue: Queue::Ordinary,

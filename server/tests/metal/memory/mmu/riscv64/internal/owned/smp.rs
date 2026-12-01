@@ -195,6 +195,10 @@ pub(super) fn check_fault(nest: &'static Nest, context: ContextId, permit: Conte
     await_flag(&DONE, "peer checked original fault frames");
 }
 
+pub(super) fn fault_work(step: super::fault_delivery::Step) {
+    issue(Work::FaultWork(step));
+    await_flag(&DONE, "peer advanced captured fault");
+}
 pub(super) fn run_projection() {
     issue(Work::Projection);
     await_flag(&DONE, "peer completed the original projection step");
@@ -409,6 +413,7 @@ enum Work {
     DistinctMap(super::distinct::Peer),
     DistinctClose,
     Projection,
+    FaultWork(super::fault_delivery::Step),
     Fault(&'static Nest, ContextId, ContextGrant),
     PrivateFetch(ContextId, PhysicalAddress, u64),
     EndContextUnit(UnitGrants),
@@ -533,6 +538,9 @@ fn dispatch(_: &'static ()) -> ! {
             }
             Work::Fault(nest, context, permit) => {
                 super::fault::check(execution, nest, context, permit)
+            }
+            Work::FaultWork(step) => {
+                super::fault_delivery::on_peer(execution, resident_context(), step)
             }
             Work::Projection => super::projections::on_peer(resident_context()),
             Work::PrivateFetch(id, root, address) => {

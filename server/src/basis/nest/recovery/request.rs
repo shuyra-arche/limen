@@ -142,6 +142,17 @@ impl Nest {
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
+        let admission = self.prepare_request(terms, permit)?;
+        let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS + pend::MAX_DEPTH }>::new();
+        let mut plan = space.plan();
+        admission.plan(&mut plan)?;
+        plan.acquire(mode, |held| admission.commit(held))?
+    }
+    pub(crate) fn prepare_request(
+        &self,
+        terms: RecoveryAddress,
+        permit: HoldingAccess<ContextPermit>,
+    ) -> Result<RequestAdmission<'_>, Error> {
         if !matches!(terms.access, Rights::READ | Rights::WRITE | Rights::EXECUTE) {
             return Err(Error::Scope);
         }
@@ -151,53 +162,13 @@ impl Nest {
                 state.spans.authorization(terms.span)?.ok_or(Error::State)?,
             ))
         })??;
-        let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS + pend::MAX_DEPTH }>::new();
-        let mut plan = space.plan();
-        plan.insert(&self.state).expect("original Nest");
-        source.plan(&mut plan).map_err(Error::Flat)?;
-        reservation.plan_admission(&mut plan).map_err(Error::Pend)?;
-        permit.plan(&mut plan).map_err(Error::Pend)?;
-        plan.acquire(mode, |held| {
-            if !permit
-                .resolve(held)
-                .map_err(Error::Pend)?
-                .admits_recovery(terms.context)
-            {
-                return Err(Error::Scope);
-            }
-            source.validate(held).map_err(Error::Flat)?;
-            reservation.check_admission(held).map_err(Error::Pend)?;
-            let state = held.access(&self.state).expect("original Nest");
-            state.check_recovery_address(terms)?;
-            let (at, cell) = state
-                .requests
-                .iter()
-                .enumerate()
-                .find(|(_, e)| e.current.is_none() && e.generation.is_none_or(|g| !g.exhausted()))
-                .ok_or(Error::Capacity)?;
-            let generation = Generation::next(cell.generation).ok_or(Error::Exhausted)?;
-            let key = Key::new(
-                terms.context.nest(),
-                Slot::new(at).expect("paid request"),
-                generation,
-            );
-            let grant = permit
-                .register_use(held, NestId::use_target::<RecoveryRequestId>(key))
-                .map_err(Error::Pend)?;
-            let attempt = RecoveryAttempt {
-                request: RecoveryRequestId(key),
-                generation: Generation::FIRST,
-            };
-            let slot = &mut held.access(&self.state).expect("original Nest").requests[at];
-            slot.generation = Some(generation);
-            slot.current = Some(Request {
-                attempt,
-                terms,
-                decision: RecoveryDecision::Waiting,
-                grant: Some(grant),
-            });
-            Ok(attempt)
-        })?
+        Ok(RequestAdmission {
+            nest: self,
+            terms,
+            source,
+            reservation,
+            permit,
+        })
     }
 
     pub fn recovery_request_at(
@@ -214,6 +185,25 @@ impl Nest {
                 .filter(|r| r.attempt.request.0.scope() == nest)
                 .map(|r| (r.attempt, r.terms, r.decision)))
         })?
+    }
+
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn cancel_original_request(&self, id: RecoveryRequestId) -> Result<(), Error> {
+        let attempt = self.state.acquire(|s| {
+            s.requests
+                .get(id.0.slot().index())
+                .and_then(|entry| entry.current)
+                .filter(|r| r.attempt.request == id)
+                .map(|r| r.attempt)
+        })?;
+        if let Some(attempt) = attempt {
+            match self.cancel_recovery(attempt, TurnMode::Slow) {
+                Ok(_) => (),
+                Err(Error::Gone) => return Err(Error::Busy),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
     }
 
     pub fn recovery_decision(&self, attempt: RecoveryAttempt) -> Result<RecoveryDecision, Error> {
@@ -327,5 +317,76 @@ impl Nest {
                 .current = None;
             Ok(())
         })?
+    }
+}
+
+pub(crate) struct RequestAdmission<'a> {
+    nest: &'a Nest,
+    terms: RecoveryAddress,
+    source: BoundSource,
+    reservation: Registration,
+    permit: HoldingAccess<ContextPermit>,
+}
+impl<'nest> RequestAdmission<'nest> {
+    pub(crate) fn plan(
+        &self,
+        plan: &mut crate::metal::sync::treaty::TurnPlan<'nest, '_>,
+    ) -> Result<(), Error> {
+        plan.insert(&self.nest.state).expect("original Nest");
+        self.source.plan(plan).map_err(Error::Flat)?;
+        self.reservation.plan_admission(plan).map_err(Error::Pend)?;
+        self.permit.plan(plan).map_err(Error::Pend)?;
+        Ok(())
+    }
+    pub(crate) fn commit(
+        &self,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+    ) -> Result<RecoveryAttempt, Error> {
+        let Self {
+            nest,
+            terms,
+            source,
+            reservation,
+            permit,
+        } = *self;
+        if !permit
+            .resolve(held)
+            .map_err(Error::Pend)?
+            .admits_recovery(terms.context)
+        {
+            return Err(Error::Scope);
+        }
+        source.validate(held).map_err(Error::Flat)?;
+        reservation.check_admission(held).map_err(Error::Pend)?;
+        let state = held.access(&nest.state).expect("original Nest");
+        state.check_recovery_address(terms)?;
+        let (at, cell) = state
+            .requests
+            .iter()
+            .enumerate()
+            .find(|(_, e)| e.current.is_none() && e.generation.is_none_or(|g| !g.exhausted()))
+            .ok_or(Error::Capacity)?;
+        let generation = Generation::next(cell.generation).ok_or(Error::Exhausted)?;
+        let key = Key::new(
+            terms.context.nest(),
+            Slot::new(at).expect("paid request"),
+            generation,
+        );
+        let grant = permit
+            .register_use(held, NestId::use_target::<RecoveryRequestId>(key))
+            .map_err(Error::Pend)?;
+        let attempt = RecoveryAttempt {
+            request: RecoveryRequestId(key),
+            generation: Generation::FIRST,
+        };
+        let slot = &mut held.access(&nest.state).expect("original Nest").requests[at];
+        slot.generation = Some(generation);
+        slot.current = Some(Request {
+            attempt,
+            terms,
+            decision: RecoveryDecision::Waiting,
+            grant: Some(grant),
+        });
+        Ok(attempt)
     }
 }

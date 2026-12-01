@@ -3,6 +3,8 @@
 mod admission;
 mod current;
 mod dispatch;
+#[cfg(target_arch = "riscv64")]
+pub mod fault;
 mod fund;
 mod segment;
 mod termination;

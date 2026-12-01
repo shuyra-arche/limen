@@ -1,0 +1,196 @@
+//! A stopped Unit produces a typed Copy message. The receiver and queue owner
+//! can take over independently of the producer and its original PUSH receipt.
+use super::*;
+use core::arch::naked_asm;
+use guest::execution::Resident;
+use limen_server::{
+    basis::{
+        copy,
+        room::Occupancy,
+        unit::{End, fault::FaultSlot},
+    },
+    cross::execution::{self as handoff, Current, fault::Stopped},
+    metal::sync::treaty::TurnLock,
+};
+
+type Permit = pend::HoldingAccess<nest::ContextPermit>;
+static ORIGINAL: FaultSlot = FaultSlot::new();
+static INPUT: TurnLock<Option<(Permit, nest::SpanId, u64)>> = TurnLock::new(None);
+static LEAVE: TurnLock<Option<Occupancy>> = TurnLock::new(None);
+static RESULT: TurnLock<Option<Result<nest::RecoveryAttempt, handoff::Error>>> =
+    TurnLock::new(None);
+const LIMIT: u64 = u64::MAX - 1;
+#[derive(Clone, Copy)]
+pub(super) enum Step {
+    Start(&'static Nest, nest::ContextId, Permit, nest::SpanId, u64),
+    Deliver,
+    End,
+}
+unsafe extern "C" {
+    static n14_delivery_load: u8;
+    static n14_delivery_end: u8;
+}
+#[unsafe(naked)]
+unsafe extern "C" fn read(address: u64) -> u64 {
+    naked_asm!(
+        ".global n14_delivery_load",
+        "n14_delivery_load: ld a0,0(a0)",
+        ".global n14_delivery_end",
+        "n14_delivery_end: ret"
+    );
+}
+fn run(current: &mut Current) -> u64 {
+    let (permit, span, address) = INPUT.acquire(|s| s.take().unwrap()).unwrap();
+    current
+        .bind_fault_source(&ORIGINAL, span, permit, LIMIT)
+        .unwrap();
+    unsafe {
+        current
+            .allow_page_fault_in(
+                (&raw const n14_delivery_load).addr()..(&raw const n14_delivery_end).addr(),
+            )
+            .unwrap();
+        read(address)
+    }
+}
+pub(super) fn on_peer(exec: &'static Resident, slot: &nest::CpuContextSlot, step: Step) {
+    match step {
+        Step::Start(nest, context, permit, span, address) => {
+            INPUT
+                .acquire(|s| assert!(s.replace((permit, span, address)).is_none()))
+                .unwrap();
+            let unit = unsafe {
+                handoff::create_with_context_permit(&exec.units, run, nest, context, permit, None)
+            }
+            .unwrap();
+            handoff::submit(&exec.units, &exec.room, unit).unwrap();
+            let leave = handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+                .unwrap()
+                .unwrap();
+            assert_eq!(leave.unit(), unit);
+            LEAVE
+                .acquire(|s| assert!(s.replace(leave).is_none()))
+                .unwrap();
+        }
+        Step::Deliver => {
+            let leave = LEAVE.acquire(|s| s.unwrap()).unwrap();
+            let r = Stopped::discover(&exec.units, &exec.room, &exec.dispatchers, leave)
+                .unwrap()
+                .deliver_peer(slot, Fast);
+            RESULT.acquire(|s| assert!(s.replace(r).is_none())).unwrap();
+        }
+        Step::End => {
+            let leave = LEAVE.acquire(|s| s.take().unwrap()).unwrap();
+            let report = exec.dispatchers.pending_page_fault(leave).unwrap().unwrap();
+            handoff::end_page_fault(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
+            handoff::finish_end(&exec.units, &exec.room, leave.unit()).unwrap();
+            assert_eq!(exec.units.reap(leave.unit()), Ok(End::Faulted(report)));
+            assert_eq!(ORIGINAL.request(), Ok(None));
+        }
+    }
+}
+fn deliver() -> Result<nest::RecoveryAttempt, handoff::Error> {
+    smp::fault_work(Step::Deliver);
+    RESULT.acquire(|s| s.take().unwrap()).unwrap()
+}
+
+pub(super) fn check(
+    nest: &'static Nest,
+    span: nest::SpanId,
+    previous: nest::SpanId,
+    source: pend::HoldingAccess<NestReserve>,
+    peer: (nest::ContextId, Permit),
+    page: u64,
+    while_mapped: impl FnOnce(&mut dyn FnMut()),
+) {
+    static mut STORAGE: copy::Storage<1, 1> = copy::Storage::new();
+    static mut QUEUE: MaybeUninit<copy::FaultCopy> = MaybeUninit::uninit();
+    static PUSH: pend::DirectSlot<copy::Push> = pend::DirectSlot::new();
+    static PULL: pend::DirectSlot<copy::Pull> = pend::DirectSlot::new();
+    let (queue, owner) = unsafe {
+        (&mut *(&raw mut QUEUE)).write(copy::FaultCopy::new(&mut *(&raw mut STORAGE)).unwrap())
+    }
+    .split();
+    let (push, revoker) = owner.issue_push(&PUSH, Fast).unwrap();
+    let (pull, _) = owner.issue_pull(&PULL, Fast).unwrap();
+    let start = Step::Start(nest, peer.0, peer.1, span, page + 8);
+    smp::fault_work(start);
+    assert_eq!(deliver(), Err(handoff::Error::Nest(nest::Error::Shut)));
+    assert!(queue.claim(pull, Fast).unwrap().is_none());
+    nest.configure_fault_route(span, source, push, Fast)
+        .unwrap();
+    while_mapped(&mut || {
+        assert_eq!(deliver(), Err(handoff::Error::Nest(nest::Error::Scope)));
+        assert!(queue.claim(pull, Fast).unwrap().is_none());
+    });
+    let first = deliver().unwrap();
+    assert_eq!(deliver(), Ok(first));
+    smp::fault_work(Step::End);
+    assert_eq!(
+        nest.recovery_decision(first),
+        Ok(nest::RecoveryDecision::Cancelled)
+    );
+    smp::fault_work(start);
+    assert_eq!(
+        deliver(),
+        Err(handoff::Error::Nest(nest::Error::Copy(
+            copy::Error::Capacity
+        )))
+    );
+    let (claim, old) = queue.claim(pull, Fast).unwrap().unwrap();
+    assert_eq!(old.attempt, first);
+    assert_eq!(old.target.context, peer.0);
+    assert_eq!(old.pc.get(), (&raw const n14_delivery_load).addr() as u64);
+    assert_eq!(old.target.address.get(), page + 8);
+    assert_eq!(old.deadline, LIMIT);
+    let bytes = queue.descriptor(claim).unwrap();
+    assert_eq!(&bytes[..8], &[1, 13, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        u64::from_le_bytes(bytes[24..32].try_into().unwrap()),
+        page + 8
+    );
+    assert_eq!(u64::from_le_bytes(bytes[32..].try_into().unwrap()), LIMIT);
+    assert_eq!(owner.claim_at(0), Ok(Some(claim)));
+    queue.release_claim(claim).unwrap();
+    let (next, same) = queue.claim(pull, Fast).unwrap().unwrap();
+    assert_ne!(claim, next);
+    assert_eq!(old, same);
+    assert_eq!(queue.receive(claim), Err(copy::Error::Gone));
+    assert_eq!(queue.receive(next), Ok(old));
+    let other = deliver().unwrap();
+    assert_ne!(other, first);
+    smp::fault_work(Step::End);
+    let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
+    assert_eq!(notice.attempt, other);
+    queue.receive(claim).unwrap();
+    for r in [first, other] {
+        nest.acknowledge_recovery(r, nest::RecoveryDecision::Cancelled)
+            .unwrap();
+    }
+    smp::fault_work(Step::Start(nest, peer.0, peer.1, previous, page + 8));
+    assert_eq!(deliver(), Err(handoff::Error::Gone));
+    assert_eq!(ORIGINAL.request(), Ok(None));
+    smp::fault_work(Step::End);
+    let sweep = revoker.revoke().unwrap();
+    smp::fault_work(start);
+    assert!(deliver().is_err());
+    assert_eq!(ORIGINAL.request(), Ok(None));
+    smp::fault_work(Step::End);
+    for _ in 0..8 {
+        nest.advance_revoke(peer.0.nest(), &sweep, Fast).unwrap();
+        match nest.settle_fault_route(span, Fast) {
+            Ok(()) => break,
+            Err(nest::Error::Busy) => continue,
+            result => panic!("original PUSH discovery: {result:?}"),
+        }
+    }
+    assert_eq!(nest.settle_fault_route(span, Fast), Err(nest::Error::Gone));
+    owner.shut().unwrap();
+    owner.close_route_at(0, Fast).unwrap();
+    assert_eq!(owner.drain_at(0), Ok(None));
+    push.release().unwrap();
+    pull.release().unwrap();
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS fault-copy trusted-unit=1 wrong-route=1 stale-span=1 late-publish=1 full=1 exact-replay=1 claim-takeover=1 revoked-push=1 revoke-discovery=1 descriptor=1 cleanup=1\n",
+    );
+}

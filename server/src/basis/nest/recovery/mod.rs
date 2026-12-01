@@ -1,6 +1,10 @@
 //! Fixed recovery sources. Ordinary address reservations need no source slot.
+#[cfg(target_arch = "riscv64")]
+mod fault;
 pub(super) mod publication;
 pub(super) mod request;
+#[cfg(target_arch = "riscv64")]
+pub(super) mod route;
 use super::{Error, LocalNest, Nest, NestId, NestReserve, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
@@ -10,6 +14,8 @@ use crate::{
     },
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
+#[cfg(target_arch = "riscv64")]
+pub(crate) use fault::FaultTarget;
 use limen_treaty::model::{InternalRange, PageRange};
 pub use request::{
     RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryRequestId,
@@ -18,6 +24,8 @@ pub use request::{
 
 #[derive(Clone, Copy)]
 pub(super) struct Recovery {
+    #[cfg(target_arch = "riscv64")]
+    pub(super) route: Option<route::FaultRoute>,
     pub(super) id: SpanId,
     pub(super) source: BoundSource,
     pub(super) ceiling: Rights,
@@ -80,6 +88,13 @@ impl Nest {
     }
 }
 
+enum SourceExit {
+    Released,
+    Cancel(RecoveryAttempt),
+    #[cfg(target_arch = "riscv64")]
+    DetachRoute,
+}
+
 impl LocalNest<'_, '_> {
     /// Jointly publish the previously qualified range, its two live Flat roles
     /// and its original Nest reservation branch. The creator can then leave.
@@ -118,6 +133,8 @@ impl LocalNest<'_, '_> {
             let state = held.access(self.binding.state()).expect("reserved Nest");
             state.spans.mark_recoverable(id);
             state.recovery[at] = Some(Recovery {
+                #[cfg(target_arch = "riscv64")]
+                route: None,
                 id,
                 source,
                 ceiling,
@@ -157,11 +174,15 @@ impl LocalNest<'_, '_> {
             }
             let state = held.access(binding.state()).expect("original Nest");
             if let Some(attempt) = state.waiting_on(id) {
-                return Ok(Some(attempt));
+                return Ok(SourceExit::Cancel(attempt));
             }
             if state.mappings.overlaps(span.range) {
                 state.close_next_source_mapping(id)?;
                 return Err(Error::Busy);
+            }
+            #[cfg(target_arch = "riscv64")]
+            if state.recovery[at].is_some_and(|r| r.route.is_some()) {
+                return Ok(SourceExit::DetachRoute);
             }
             original
                 .unregister(held, id, NestId::use_target::<SpanId>(id.0))
@@ -169,13 +190,20 @@ impl LocalNest<'_, '_> {
             held.access(binding.state())
                 .expect("original Nest")
                 .recovery[at] = None;
-            Ok(None)
+            Ok(SourceExit::Released)
         })??;
-        if let Some(attempt) = pending {
-            binding.nest.cancel_recovery(attempt, mode)?;
-            return Err(Error::Busy);
+        match pending {
+            SourceExit::Released => Ok(()),
+            SourceExit::Cancel(attempt) => {
+                binding.nest.cancel_recovery(attempt, mode)?;
+                Err(Error::Busy)
+            }
+            #[cfg(target_arch = "riscv64")]
+            SourceExit::DetachRoute => {
+                binding.nest.remove_fault_route(id, mode)?;
+                Err(Error::Busy)
+            }
         }
-        Ok(())
     }
 }
 
