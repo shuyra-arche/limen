@@ -2666,15 +2666,19 @@ unsafe fn check_expansion(
             Fast,
         )
         .unwrap();
-    let revision = owner
-        .begin_protect(
+    static RESULT: nest::ProtectCompletion = nest::ProtectCompletion::new();
+    let ticket = owner
+        .begin_protect_observed(
             projection,
             before.revision,
             Rights::READ_WRITE,
             Some((&SECOND_ACCESS, new)),
+            &RESULT,
             Fast,
         )
         .unwrap();
+    assert_eq!(RESULT.observe(ticket), Ok(None));
+    let revision = ticket.revision;
     assert_eq!(revision, before.revision + 1);
     let pending = owner.observe_projection(projection).unwrap();
     assert_eq!(pending.phase, ProjectionPhase::Protecting);
@@ -2709,6 +2713,9 @@ unsafe fn check_expansion(
             assert_eq!(unsafe { descriptor(tables[1], address + 4096) }, 0);
         }
     }
+    let applied = nest::ProtectOutcome::Applied(ticket);
+    assert_eq!(RESULT.observe(ticket), Ok(Some(applied)));
+    RESULT.acknowledge(applied).unwrap();
     let after = owner.observe_projection(projection).unwrap();
     assert_eq!(after.phase, ProjectionPhase::Active);
     assert_eq!(after.revision, revision);
@@ -2777,16 +2784,19 @@ unsafe fn check_expansion_retirement(
                 Fast,
             )
             .unwrap();
-        assert_eq!(
-            owner.begin_protect(
+        static RESULT: nest::ProtectCompletion = nest::ProtectCompletion::new();
+        let ticket = owner
+            .begin_protect_observed(
                 projection,
                 before.revision,
                 Rights::READ_WRITE,
                 Some((&FIRST_ACCESS, target)),
+                &RESULT,
                 Fast,
-            ),
-            Ok(before.revision + 1)
-        );
+            )
+            .unwrap();
+        assert_eq!(ticket.revision, before.revision + 1);
+        assert_eq!(RESULT.observe(ticket), Ok(None));
         for _ in 0..steps {
             assert_eq!(
                 unsafe { owner.advance_projection(projection, Fast) },
@@ -2890,6 +2900,9 @@ unsafe fn check_expansion_retirement(
         assert_eq!(PROJECTION.observe(projection), Ok(Some(view_result)));
         PROJECTION.acknowledge(view_result).unwrap();
         assert_eq!(RECEIPT.observe(original), Err(nest::Error::Gone));
+        let withdrawn = nest::ProtectOutcome::Withdrawn(ticket);
+        assert_eq!(RESULT.observe(ticket), Ok(Some(withdrawn)));
+        RESULT.acknowledge(withdrawn).unwrap();
         earlier = Some(result);
     }
     assert!(retired.is_none());
