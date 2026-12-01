@@ -115,14 +115,11 @@ impl PreparedAccess {
             .as_ref()
             .filter(|p| p.access.id == self.id)
             .ok_or(Error::Scope)?;
-        let audience_matches = match original.audience {
-            Some(allowed) => allowed == target,
-            None => matches!(target, super::Audience::Cpu(context) if context.is_local()),
-        };
-        if !ptr::eq(original.slot, self.slot)
-            || !ptr::eq(original.source, self.source)
-            || !audience_matches
-        {
+        let audience = original
+            .audience
+            .filter(|allowed| *allowed == target)
+            .ok_or(Error::Scope)?;
+        if !ptr::eq(original.slot, self.slot) || !ptr::eq(original.source, self.source) {
             return Err(Error::Scope);
         }
         let state = locked.state;
@@ -152,7 +149,7 @@ impl PreparedAccess {
         Ok(AcceptedAccess {
             slot: self.slot,
             access: original.access,
-            audience: original.audience.unwrap_or(target),
+            audience,
         })
     }
 }
@@ -162,8 +159,7 @@ impl PreparedAccess {
 pub(in crate::basis) struct AcceptedAccess {
     slot: &'static CellSlot,
     access: CellAccess,
-    // Moves out of the preparation with the linear credential. The legacy
-    // local request is bound to its exact admitted Context at this point.
+    // Selected by the physical issuer and checked at the joint commit.
     audience: Audience,
 }
 

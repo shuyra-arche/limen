@@ -128,8 +128,7 @@ pub struct AccessRequest {
 }
 
 impl From<Rights> for AccessRequest {
-    /// The original trusted local profile. It cannot authorize a projection
-    /// in a separately created Context.
+    /// A byte access without any projection audience.
     fn from(rights: Rights) -> Self {
         Self {
             rights,
