@@ -1,9 +1,9 @@
-//! One original leaf in a quiescent, fully retained first-stage tree.
-use super::{Access, FrozenTree, Sv39};
+//! One original leaf in a quiescent, fully retained device translation tree.
+use super::{DeviceAccess, DeviceFormat, FrozenTree};
+use crate::metal::memory::mmu::external::iommu::translation::Sv39;
 use crate::metal::{
     memory::mmu::{
-        descriptor::LiveEntry,
-        sv,
+        descriptor::{self, LiveEntry},
         table::{
             TableError, TableId,
             path::{self, Path, Position},
@@ -15,7 +15,7 @@ use crate::metal::{
 use limen_treaty::model::{ExternalAddress, PhysicalAddress};
 
 /// An exclusive offline edit interval for the original retained tree.
-pub struct IdleEdit<'a, M: TableMaterial>(&'a mut FrozenTree<M>);
+pub struct IdleEdit<'a, M: TableMaterial, F: DeviceFormat = Sv39>(&'a mut FrozenTree<M, F>);
 
 /// Linear ownership of the exact descriptor through binding and withdrawal.
 /// The frame and physical access must be kept by the original consumer.
@@ -27,29 +27,38 @@ pub struct DeviceLeaf {
     descriptor: u64,
 }
 
-impl<M: TableMaterial> FrozenTree<M> {
+impl<M: TableMaterial, F: DeviceFormat> FrozenTree<M, F> {
     /// # Safety
     /// Settle all original devices, commands, caches and walks and exclude
     /// installations for this borrow. Keep the original table mappings valid.
-    pub unsafe fn edit_idle(&mut self) -> IdleEdit<'_, M> {
+    pub unsafe fn edit_idle(&mut self) -> IdleEdit<'_, M, F> {
         IdleEdit(self)
     }
 }
 
-impl<M: TableMaterial> IdleEdit<'_, M> {
+impl<M: TableMaterial, F: DeviceFormat> IdleEdit<'_, M, F> {
     fn leaf(
         &self,
         address: ExternalAddress,
         mode: TurnMode,
-    ) -> Result<(Position<M, Sv39>, usize), TableError<M::Error>> {
+    ) -> Result<(Position<M, F>, usize), TableError<M::Error>> {
         let raw = address.get();
-        if !raw.is_multiple_of(sv::PAGE_BYTES) || !sv::is_canonical(raw, 39) {
+        if !raw.is_multiple_of(descriptor::PAGE_BYTES) || !self.0.format().accepts_iova(address) {
             return Err(TableError::Layout);
         }
-        let indices =
-            [0, 1, 2].map(|level| sv::index(raw, sv::level_size(level).expect("Sv39 level")));
+        let indices = [0, 1, 2].map(|level| {
+            ((raw >> (descriptor::PAGE_SHIFT + level * descriptor::LEVEL_BITS)) as usize)
+                & (descriptor::TABLE_ENTRIES - 1)
+        });
         let tree = &*self.0;
-        let (path, _) = unsafe { path::walk(tree.table, tree.id(), &indices, mode) }?;
+        let (path, _) = unsafe {
+            path::walk(
+                tree.table,
+                tree.id(),
+                &indices[..tree.format().levels()],
+                mode,
+            )
+        }?;
         match path {
             Path::Leaf(position) => Ok((position, indices[0])),
             Path::Missing { .. } => Err(TableError::Scope),
@@ -62,14 +71,14 @@ impl<M: TableMaterial> IdleEdit<'_, M> {
         &mut self,
         address: ExternalAddress,
         physical: PhysicalAddress,
-        access: Access,
+        access: impl Into<DeviceAccess>,
         mode: TurnMode,
-    ) -> Result<PreparedPage<'_, M>, TableError<M::Error>> {
+    ) -> Result<PreparedPage<'_, M, F>, TableError<M::Error>> {
         let descriptor = self
             .0
             .format()
-            .leaf_entry(physical, access)
-            .map_err(|_| TableError::Layout)?;
+            .leaf_word(physical, access.into())
+            .ok_or(TableError::Layout)?;
         let (position, index) = self.leaf(address, mode)?;
         let material = position.store.material_slot(position.id)?;
         Ok(PreparedPage {
@@ -95,7 +104,7 @@ impl<M: TableMaterial> IdleEdit<'_, M> {
         &mut self,
         address: ExternalAddress,
         physical: PhysicalAddress,
-        access: Access,
+        access: impl Into<DeviceAccess>,
         mode: TurnMode,
     ) -> Result<DeviceLeaf, TableError<M::Error>> {
         let prepared = self.prepare_page(address, physical, access, mode)?;
@@ -130,15 +139,15 @@ impl<M: TableMaterial> IdleEdit<'_, M> {
 
 /// A paid position in the original path. It cannot outlive the exclusive
 /// offline editor. No descriptor has changed and no frame has been exposed.
-pub(crate) struct PreparedPage<'a, M: TableMaterial> {
-    position: Position<M, Sv39>,
+pub(crate) struct PreparedPage<'a, M: TableMaterial, F: DeviceFormat> {
+    position: Position<M, F>,
     material: &'static M::Slot,
     index: usize,
     receipt: DeviceLeaf,
-    exclusive: core::marker::PhantomData<&'a mut FrozenTree<M>>,
+    exclusive: core::marker::PhantomData<&'a mut FrozenTree<M, F>>,
 }
 
-impl<M: TableMaterial> PreparedPage<'_, M> {
+impl<M: TableMaterial, F: DeviceFormat> PreparedPage<'_, M, F> {
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
         self.position.store.plan_publication(plan);
         M::plan(self.material, plan);
@@ -160,10 +169,11 @@ impl<M: TableMaterial> PreparedPage<'_, M> {
     pub(crate) fn check<'turn>(
         self,
         held: &mut TurnAccess<'turn>,
-    ) -> Result<CheckedPage<'turn>, TableError<M::Error>> {
+    ) -> Result<CheckedPage<'turn, F>, TableError<M::Error>> {
         let entry = self.empty_entry(held)?;
         Ok(CheckedPage {
             entry,
+            format: self.position.store.format,
             receipt: self.receipt,
             turn: core::marker::PhantomData,
         })
@@ -171,23 +181,28 @@ impl<M: TableMaterial> PreparedPage<'_, M> {
 }
 
 /// The live entry belongs to a page pinned through the original joint Turn.
-pub(crate) struct CheckedPage<'turn> {
+pub(crate) struct CheckedPage<'turn, F: DeviceFormat> {
+    format: F,
     entry: LiveEntry,
     receipt: DeviceLeaf,
     turn: core::marker::PhantomData<&'turn ()>,
 }
-impl<'turn> CheckedPage<'turn> {
+impl<'turn, F: DeviceFormat> CheckedPage<'turn, F> {
     /// # Safety
     /// Publish in the same original protected Turn. Retain the exact data
     /// frame and authorize all sources before installation.
     pub(crate) unsafe fn publish(self, _held: &mut TurnAccess<'turn>) -> DeviceLeaf {
-        unsafe { self.entry.write(self.receipt.descriptor) };
+        unsafe {
+            self.entry.write(self.receipt.descriptor);
+            self.format
+                .publish(self.entry.address(), core::mem::size_of::<u64>());
+        }
         self.receipt
     }
 }
 
-fn remove_entry<M: TableMaterial>(
-    position: Position<M, Sv39>,
+fn remove_entry<M: TableMaterial, F: DeviceFormat>(
+    position: Position<M, F>,
     index: usize,
     expected: u64,
     mode: TurnMode,
@@ -199,7 +214,13 @@ fn remove_entry<M: TableMaterial>(
         if unsafe { entry.read() } != expected {
             return Err(TableError::Scope);
         }
-        unsafe { entry.write(0) };
+        unsafe {
+            entry.write(0);
+            position
+                .store
+                .format
+                .publish(entry.address(), core::mem::size_of::<u64>());
+        }
         Ok(())
     })
 }

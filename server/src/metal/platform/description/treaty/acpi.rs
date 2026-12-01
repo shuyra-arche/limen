@@ -1,6 +1,7 @@
 //! Select validated, unambiguous table bindings in one ACPI source.
 
-use super::super::acpi::ivrs;
+use super::super::acpi::{ivrs, mcfg};
+use limen_treaty::model::PhysicalRange;
 
 pub use super::super::acpi::{
     Acpi, Dmar, Error, Hpet, IoApic, Ivhd, Madt, Polarity, Processor, Record, RemappingUnit,
@@ -8,6 +9,19 @@ pub use super::super::acpi::{
 };
 
 impl<'a> Acpi<'a> {
+    /// Resolve the complete ECAM page of one PCI function in an unambiguous
+    /// firmware allocation. The caller separately proves routing and ownership.
+    pub fn pci_ecam_function(
+        &self,
+        segment: u16,
+        requester: u16,
+    ) -> Result<Option<PhysicalRange>, Error> {
+        match self.unique_v1_table(*b"MCFG")? {
+            Some(table) => mcfg::function(table, segment, requester),
+            None => Ok(None),
+        }
+    }
+
     pub fn dmar(&self) -> Result<Option<Dmar<'a>>, Error> {
         self.unique_v1_table(*b"DMAR")?
             .map(Dmar::validate)

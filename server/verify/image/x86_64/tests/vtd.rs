@@ -8,6 +8,9 @@ use guest::platform;
 
 use uefi_fixture as fixture;
 
+type ExternalFormat = limen_server::metal::memory::mmu::external::vtd::translation::Format;
+#[path = "../../../../tests/metal/memory/mmu/external_context.rs"]
+mod external_context;
 #[path = "../../../../tests/metal/memory/mmu/x86_64/external/vtd/native/mod.rs"]
 mod native;
 
@@ -26,7 +29,11 @@ guest::entry! {
         function: 0,
         dma_mask: platform::DmaMask::Default,
     }),
-    prepare: fixture::q35::calibrate,
+    prepare: || {
+        fixture::q35::calibrate()?;
+        external_context::prepare()
+    },
+    major: (128 * 1024, 14),
     test: |boot| {
         // The native scenario consumes this boot admission once. There is no
         // independently collected case sharing its device state.

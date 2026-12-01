@@ -4,6 +4,7 @@ use uefi_fixture as fixture;
 #[path = "../../../../../../../../verify/guest/pci/q35.rs"]
 mod edu;
 
+mod context;
 mod scenario;
 
 pub fn check(boot: boot::Boot<'_>) {

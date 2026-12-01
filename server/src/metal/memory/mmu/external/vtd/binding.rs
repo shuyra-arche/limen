@@ -170,7 +170,7 @@ impl Controller<'_> {
         self.storage.bindings[slot] = Some(binding);
         self.pending = Some((command, Operation::Bind(slot)));
         self.storage
-            .publish_context(context.requester, entry, &self.visibility);
+            .publish_context(context.requester, entry, &self.format.visibility);
         self.invalidate_contexts();
         Ok(command)
     }
@@ -207,10 +207,11 @@ impl Controller<'_> {
             .format
             .context_entry(expected.context.root, expected.context.domain);
         self.pending = Some((command, Operation::Unbind(slot)));
-        if !self
-            .storage
-            .withdraw_context(expected.context.requester, original, &self.visibility)
-        {
+        if !self.storage.withdraw_context(
+            expected.context.requester,
+            original,
+            &self.format.visibility,
+        ) {
             return Err(self.unconfirmed());
         }
         self.invalidate_contexts();

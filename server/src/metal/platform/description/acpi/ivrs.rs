@@ -30,6 +30,21 @@ impl<'a> Ivhd<'a> {
         self.registers
     }
 
+    /// Copy the complete admitted selection list into the new owner's storage.
+    pub fn retain_in(self, storage: &mut [u8]) -> Result<Ivhd<'_>, Error> {
+        let entries = storage
+            .get_mut(..self.entries.len())
+            .ok_or(Error::Capacity)?;
+        entries.copy_from_slice(self.entries);
+        Ok(Ivhd {
+            segment: self.segment,
+            device: self.device,
+            capability: self.capability,
+            registers: self.registers,
+            entries,
+        })
+    }
+
     /// The select-only scope is sufficient for directly attached PCI functions.
     /// Aliases, ranges and nonzero firmware settings require another profile.
     pub fn selects(&self, device: u16) -> bool {

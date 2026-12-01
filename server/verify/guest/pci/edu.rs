@@ -52,7 +52,6 @@ impl Edu {
     }
 }
 
-#[cfg(target_arch = "riscv64")]
 mod dma {
     use super::{BYTES, Direction, Edu, request};
     use limen_server::basis::nest::{DmaDirection, RequesterDma};

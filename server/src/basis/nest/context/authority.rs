@@ -88,7 +88,7 @@ impl ContextPermit {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl<W> LocalNest<'_, '_, W> {
     /// Claim the initial holding for an installed Context whose constructor
     /// published it before a grant receiver was attached. This can succeed once.
     pub fn initial_context_grant(

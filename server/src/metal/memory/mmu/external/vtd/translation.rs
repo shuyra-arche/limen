@@ -4,8 +4,9 @@ use limen_treaty::model::PhysicalAddress;
 
 /// Native legacy root, context and three-level second-level entries. The
 /// caller owns the subordinate second-level translation tables.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub struct Format {
+    pub(super) visibility: Visibility,
     pub(super) address_mask: u64,
     pub(super) domain_limit: u32,
 }
@@ -30,6 +31,7 @@ impl Format {
 }
 
 /// Cache-line writeback and ordering for a native x86 table mapping.
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub struct Visibility {
     pub(super) line: usize,
 }
@@ -43,19 +45,26 @@ impl Visibility {
     }
 
     pub(super) fn publish<T>(&self, value: &T) {
-        let line = self.line;
         let pointer = core::ptr::from_ref(value).cast::<u8>();
+        unsafe { self.publish_bytes(pointer, size_of_val(value)) };
+    }
+
+    pub(super) unsafe fn publish_bytes(self, pointer: *const u8, length: usize) {
         #[cfg(all(limen_target, target_arch = "x86_64"))]
         unsafe {
             use core::arch::x86_64::{_mm_clflush, _mm_mfence};
-            for offset in (0..size_of_val(value)).step_by(line) {
-                _mm_clflush(pointer.add(offset));
+            if length != 0 {
+                _mm_clflush(pointer);
+                let next_line = self.line - pointer.addr() % self.line;
+                for offset in (next_line..length).step_by(self.line) {
+                    _mm_clflush(pointer.add(offset));
+                }
             }
             _mm_mfence();
         }
         #[cfg(not(all(limen_target, target_arch = "x86_64")))]
         {
-            let _ = (line, pointer);
+            let _ = (pointer, length);
             unreachable!("VT-d table publication requires a native x86 target");
         }
     }

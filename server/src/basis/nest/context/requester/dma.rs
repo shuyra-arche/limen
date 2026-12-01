@@ -1,7 +1,6 @@
 //! One preclaimed, independently recoverable DMA operation per binding.
 use super::{
-    Error, LocalNest, Material, RequesterAssociation, RequesterSlot, TreeUsePhase, TurnMode,
-    TurnWorkspace, pend,
+    Error, LocalNest, Material, RequesterAssociation, RequesterSlot, TurnMode, TurnWorkspace, pend,
 };
 use crate::basis::cell::Rights;
 use limen_treaty::model::{ByteLength, ExternalAddress};
@@ -77,7 +76,7 @@ impl RequesterSlot {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl<W> LocalNest<'_, '_, W> {
     /// Claim one transfer starting at the original projected address. The
     /// resident worker drives drain and withdrawal even if the submitter
     /// leaves. A partial hardware submission returns State and remains
@@ -176,13 +175,18 @@ impl LocalNest<'_, '_> {
             let Some(Material::DeviceBound(usage, Some(work))) = material else {
                 return Err(Error::State);
             };
-            if usage.binding() != original.binding || usage.phase() != TreeUsePhase::Active {
+            if usage.binding() != original.binding || !usage.active() {
                 return Err(Error::Busy);
             }
             let start = ExternalAddress::new(work.range.start().get());
             if work.id != projection
                 || bytes.get() > work.range.length().get()
-                || (direction == DmaDirection::WriteMemory && work.rights != Rights::READ_WRITE)
+                || !matches!(
+                    (direction, work.rights),
+                    (_, Rights::READ_WRITE)
+                        | (DmaDirection::ReadMemory, Rights::READ)
+                        | (DmaDirection::WriteMemory, Rights::WRITE)
+                )
                 || (members != RequesterMembers::Peer && !driver.supports(start, bytes, direction))
             {
                 return Err(Error::Scope);

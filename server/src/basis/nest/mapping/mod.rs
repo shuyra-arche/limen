@@ -382,7 +382,7 @@ impl Work {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl<W> LocalNest<'_, '_, W> {
     /// Inspect the exact retained address relation, including a partially
     /// installed or withdrawing Mapping. Observation grants no access.
     pub fn observe_mapping(&self, id: MappingId) -> Result<MappingObservation, Error> {
@@ -403,7 +403,9 @@ impl LocalNest<'_, '_> {
             Ok(state.mappings.at(address))
         })?
     }
+}
 
+impl LocalNest<'_, '_> {
     /// Consume a Prepared access only if the selected placement, Cell authority,
     /// Mapping slot and retained native leaf can jointly admit it.
     /// Failure leaves the original preparation in its original receiver.
@@ -566,7 +568,9 @@ impl LocalNest<'_, '_> {
         }
         committed
     }
+}
 
+impl<W> LocalNest<'_, '_, W> {
     /// Observe the final release of the exact address relation.
     pub fn observe_retirement(
         &self,
@@ -645,7 +649,9 @@ impl LocalNest<'_, '_> {
             state.mappings.close(id)
         })?
     }
+}
 
+impl LocalNest<'_, '_> {
     /// Resume the original shutdown after a revoke handoff or a lost hint.
     ///
     /// # Safety

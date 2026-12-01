@@ -1,0 +1,75 @@
+//! Legacy three-level second-level tables for an admitted VT-d controller.
+
+use super::{Controller, Error, binding::Context, translation::Format};
+use crate::metal::memory::mmu::external::table::{DeviceAccess, DeviceBinding, DeviceFormat};
+use limen_treaty::model::{ExternalAddress, PhysicalAddress};
+
+// The legacy context selects AW=1 and publishes a three-level walk without
+// hardware-managed accessed/dirty bits. Its second-level read and write
+// permissions are independent. All owned leaves are 4 KiB.
+unsafe impl DeviceFormat for Format {
+    fn levels(self) -> usize {
+        3
+    }
+
+    fn accepts_iova(self, address: ExternalAddress) -> bool {
+        address.get() < 1 << 39
+    }
+
+    fn table_page(self, address: PhysicalAddress) -> bool {
+        self.page(address).is_some()
+    }
+
+    fn branch_word(self, level: usize, child: PhysicalAddress) -> Option<u64> {
+        match level {
+            1 | 2 => self.table_entry(child),
+            _ => None,
+        }
+    }
+
+    fn leaf_word(self, frame: PhysicalAddress, access: DeviceAccess) -> Option<u64> {
+        match access {
+            DeviceAccess::Read => self.read_only_leaf(frame),
+            DeviceAccess::Write => Some(self.page(frame)? | 2),
+            DeviceAccess::ReadWrite => self.writable_leaf(frame),
+        }
+    }
+
+    unsafe fn publish(self, bytes: *const u8, length: usize) {
+        unsafe { self.visibility.publish_bytes(bytes, length) };
+    }
+}
+
+impl DeviceBinding for Controller<'_> {
+    type Format = Format;
+
+    fn tree_context(
+        &self,
+        format: Format,
+        root: PhysicalAddress,
+        requester: u32,
+        tag: u32,
+    ) -> Result<Context, Error> {
+        if self.format39() != Some(format) {
+            return Err(Error::Unsupported);
+        }
+        let requester = u16::try_from(requester).map_err(|_| Error::Unsupported)?;
+        let domain = u16::try_from(tag).map_err(|_| Error::Unsupported)?;
+        if format.context_entry(root, domain).is_none() || self.storage.contains_root(root) {
+            return Err(Error::Root);
+        }
+        Ok(Context {
+            requester,
+            domain,
+            root,
+        })
+    }
+
+    fn busy() -> Error {
+        Error::Occupied
+    }
+
+    fn stale() -> Error {
+        Error::Stale
+    }
+}

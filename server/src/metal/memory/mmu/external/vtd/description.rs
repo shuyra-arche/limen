@@ -1,6 +1,9 @@
 //! Original legacy VT-d capability registers and their interpreted limits.
 
-use super::{Error, translation::Format};
+use super::{
+    Error,
+    translation::{Format, Visibility},
+};
 
 /// The original capability words of one physical remapping unit.
 /// A supported description is not ownership or an active translation root.
@@ -37,8 +40,9 @@ impl Description {
         self.capability & (1 << 9) != 0 && ((self.capability >> 16) & 0x3f) >= 38
     }
 
-    pub(super) fn format(self, host_address_bits: u8) -> Format {
+    pub(super) fn format(self, host_address_bits: u8, visibility: Visibility) -> Format {
         Format {
+            visibility,
             domain_limit: 1u32 << (4 + 2 * (self.capability & 7)).min(16),
             address_mask: ((1u64 << host_address_bits.min(52)) - 1) & !0xfff,
         }

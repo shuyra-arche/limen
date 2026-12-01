@@ -515,7 +515,9 @@ impl LocalNest<'_, '_> {
     pub fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
         self.projection_editor().cancel_preparation(mode)
     }
+}
 
+impl<W> LocalNest<'_, '_, W> {
     /// Snapshot of the stored revision, accesses and last recorded phase.
     /// An ancestor can already be closed while discovery is pending. Even
     /// Active is only diagnostic: a native step checks the live gates with
@@ -535,7 +537,7 @@ impl LocalNest<'_, '_> {
     pub fn mapping_projections(
         &self,
         id: MappingId,
-    ) -> Result<impl Iterator<Item = ProjectionId> + use<>, Error> {
+    ) -> Result<impl Iterator<Item = ProjectionId> + use<W>, Error> {
         let views = self.binding.state().acquire(|state| {
             state.record(self.id())?;
             let mapping = state.mappings.original(id)?;
@@ -622,7 +624,9 @@ impl LocalNest<'_, '_> {
             state.close_revision(id, revision)
         })?
     }
+}
 
+impl LocalNest<'_, '_> {
     /// Select the exact additional projection and current revision to change.
     pub fn prepare_protect(
         &self,

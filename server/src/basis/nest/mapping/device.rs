@@ -1,4 +1,7 @@
 //! One closed-audience, ordinary data projection in an idle device tree.
+#[path = "device_map.rs"]
+mod initial;
+
 use super::super::{ContextId, ContextPermit, Error, Material, RequesterSlotId};
 use super::{
     LocalNest, MappingId, ProjectRequest, Projection, ProjectionId, ProjectionPhase,
@@ -10,7 +13,7 @@ use crate::basis::{
 };
 use crate::metal::{
     memory::mmu::{
-        external::iommu::{table::DeviceLeaf, translation::Access},
+        external::table::{DeviceAccess, DeviceLeaf},
         internal::PAGE_BYTES,
     },
     sync::treaty::{TurnMode, TurnWorkspace},
@@ -25,7 +28,7 @@ pub(in crate::basis::nest) struct DeviceWork {
     leaf: Option<DeviceLeaf>,
 }
 
-impl LocalNest<'_, '_> {
+impl<W> LocalNest<'_, '_, W> {
     /// Project one page of an existing ordinary Mapping. The closed physical
     /// audience and the Context grant join the original Nest, target Cell,
     /// descriptor and any Span branch before publication. A subsequent
@@ -116,8 +119,9 @@ impl LocalNest<'_, '_> {
         }
         let (input, _) = projection_input(receiver, access).map_err(Error::Cell)?;
         let native = match input.rights() {
-            Rights::READ => Access::Read,
-            Rights::READ_WRITE => Access::ReadWrite,
+            Rights::READ => DeviceAccess::Read,
+            Rights::READ_WRITE => DeviceAccess::ReadWrite,
+            Rights::WRITE => DeviceAccess::Write,
             _ => return Err(Error::Scope),
         };
         let request = ProjectRequest {
@@ -149,68 +153,70 @@ impl LocalNest<'_, '_> {
         if work.is_some() {
             return Err(Error::Busy);
         }
-        // Exclusive idle custody excludes old uses, installations and table edits.
-        let mut edit = unsafe { tree.edit_idle() };
-        let prepared = edit
-            .prepare_page(
-                ExternalAddress::new(relation.range.start().get()),
-                physical.start(),
-                native,
-                mode,
-            )
-            .map_err(Error::Table)?;
-        let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS + MAX_DEPTH }>::new();
-        let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
-        permit.plan(&mut plan).map_err(Error::Pend)?;
-        input.plan(&mut plan);
-        prepared.plan(&mut plan);
-        if let Some(span) = span {
-            span.plan_admission(&mut plan).map_err(Error::Pend)?;
-        }
-        plan.acquire(mode, |held| {
-            if !permit
-                .resolve(held)
-                .map_err(Error::Pend)?
-                .admits_project(context)
-            {
-                return Err(Error::Scope);
+        super::super::context::device::with_root!(tree, |tree| {
+            // Exclusive idle custody excludes old uses, installations and table edits.
+            let mut edit = unsafe { tree.edit_idle() };
+            let prepared = edit
+                .prepare_page(
+                    ExternalAddress::new(relation.range.start().get()),
+                    physical.start(),
+                    native,
+                    mode,
+                )
+                .map_err(Error::Table)?;
+            let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS + MAX_DEPTH }>::new();
+            let mut plan = workspace.plan();
+            plan.insert(binding.state()).expect("original Nest");
+            permit.plan(&mut plan).map_err(Error::Pend)?;
+            input.plan(&mut plan);
+            prepared.plan(&mut plan);
+            if let Some(span) = span {
+                span.plan_admission(&mut plan).map_err(Error::Pend)?;
             }
-            let state = held.access(binding.state()).expect("original Nest");
-            let (current, id, current_span) =
-                state.project_position(request, super::Backend::Device)?;
-            if current != relation || current_span != span {
-                return Err(Error::Busy);
-            }
-            let checked = prepared.check(held).map_err(Error::Table)?;
-            let branch = permit.prepare_use(held, id.target()).map_err(Error::Pend)?;
-            let span_use = span
-                .map(|original| original.prepare_use(held, id.target()))
-                .transpose()
-                .map_err(Error::Pend)?;
-            let accepted = input
-                .accept(held, id.consumer(), audience)
-                .map_err(Error::Cell)?;
-            let authorization = branch.publish(held);
-            let span_registration = span_use.map(|branch| branch.publish(held));
-            // No writer or walker can intervene. The original data Cell and
-            // the table page are both retained in this same publication Turn.
-            let leaf = unsafe { checked.publish(held) };
-            *work = Some(DeviceWork {
-                id,
-                range: relation.range,
-                physical,
-                rights: input.rights(),
-                leaf: Some(leaf),
-            });
-            let mut projection =
-                Projection::installing(input.rights(), accepted, Some(authorization), None);
-            projection.phase = ProjectionPhase::Active;
-            held.access(binding.state())
-                .expect("original Nest")
-                .publish_view(id, projection, span_registration);
-            Ok(id)
-        })?
+            plan.acquire(mode, |held| {
+                if !permit
+                    .resolve(held)
+                    .map_err(Error::Pend)?
+                    .admits_project(context)
+                {
+                    return Err(Error::Scope);
+                }
+                let state = held.access(binding.state()).expect("original Nest");
+                let (current, id, current_span) =
+                    state.project_position(request, super::Backend::Device)?;
+                if current != relation || current_span != span {
+                    return Err(Error::Busy);
+                }
+                let checked = prepared.check(held).map_err(Error::Table)?;
+                let branch = permit.prepare_use(held, id.target()).map_err(Error::Pend)?;
+                let span_use = span
+                    .map(|original| original.prepare_use(held, id.target()))
+                    .transpose()
+                    .map_err(Error::Pend)?;
+                let accepted = input
+                    .accept(held, id.consumer(), audience)
+                    .map_err(Error::Cell)?;
+                let authorization = branch.publish(held);
+                let span_registration = span_use.map(|branch| branch.publish(held));
+                // No writer or walker can intervene. The original data Cell and
+                // the table page are both retained in this same publication Turn.
+                let leaf = unsafe { checked.publish(held) };
+                *work = Some(DeviceWork {
+                    id,
+                    range: relation.range,
+                    physical,
+                    rights: input.rights(),
+                    leaf: Some(leaf),
+                });
+                let mut projection =
+                    Projection::installing(input.rights(), accepted, Some(authorization), None);
+                projection.phase = ProjectionPhase::Active;
+                held.access(binding.state())
+                    .expect("original Nest")
+                    .publish_view(id, projection, span_registration);
+                Ok(id)
+            })?
+        })
     }
 
     /// Inspect the closed physical audience for this original device view.
@@ -279,7 +285,10 @@ impl LocalNest<'_, '_> {
             _ => return Err(Error::State),
         }
         if let Some(leaf) = work.leaf.take() {
-            if let Err((original, error)) = unsafe { tree.edit_idle() }.unmap_page(leaf, mode) {
+            if let Err((original, error)) =
+                super::super::context::device::with_root!(tree, |tree| unsafe { tree.edit_idle() }
+                    .unmap_page(leaf, mode))
+            {
                 work.leaf = Some(original);
                 return Err(Error::Table(error));
             }

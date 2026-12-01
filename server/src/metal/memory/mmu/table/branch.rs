@@ -177,7 +177,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
 
             let (parent, mut cell) = M::together(parent_slot, held, &self.state);
             let page = parent.node.private().expect("validated private parent");
-            F::write_private(
+            self.format.publish_private(
                 page.entry(&mut cell, self.format, self.level, index)
                     .expect("validated branch entry"),
                 encoded,
@@ -233,7 +233,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
             drop(cell);
             let (parent, mut cell) = M::together(parent_slot, held, &self.state);
             let page = parent.node.private().expect("validated private parent");
-            F::write_private(
+            self.format.publish_private(
                 page.entry(&mut cell, self.format, self.level, index)
                     .expect("validated branch entry"),
                 self.format.empty(self.level),

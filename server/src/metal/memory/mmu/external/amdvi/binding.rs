@@ -3,7 +3,9 @@
 use super::{
     Controller, Error,
     command::{Batch, Operation, Progress},
+    translation::Format,
 };
+use crate::metal::memory::mmu::external::table::{DeviceBinding, DeviceFormat};
 use crate::metal::{
     memory::mmu::treaty::{
         BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,
@@ -141,6 +143,39 @@ impl Controller<'_> {
             _ => return None,
         };
         Some((batch, effect))
+    }
+}
+
+impl DeviceBinding for Controller<'_> {
+    type Format = Format;
+
+    fn tree_context(
+        &self,
+        format: Format,
+        root: PhysicalAddress,
+        requester: u32,
+        tag: u32,
+    ) -> Result<Context, Error> {
+        let requester = u16::try_from(requester).map_err(|_| Error::Unsupported)?;
+        if !self.unit.selects(requester) {
+            return Err(Error::Unsupported);
+        }
+        let context = Context {
+            requester,
+            domain: u16::try_from(tag).map_err(|_| Error::Address)?,
+            root,
+            levels: format.levels() as u8,
+        };
+        context.device_entry()?;
+        Ok(context)
+    }
+
+    fn busy() -> Error {
+        Error::Pending
+    }
+
+    fn stale() -> Error {
+        Error::Stale
     }
 }
 

@@ -1,5 +1,6 @@
-//! An immutable first-stage tree retained across directory and command use.
-use super::Sv39;
+//! A frozen device translation tree retained across directory and command use.
+use super::DeviceFormat;
+use crate::metal::memory::mmu::external::iommu::translation::Sv39;
 use crate::metal::{
     memory::mmu::{
         table::{Exposure, Node, TableError, TableId, TableStore},
@@ -12,21 +13,21 @@ use limen_treaty::model::PhysicalAddress;
 /// Dropping this handle leaves the original material retained. A copied root
 /// address is never evidence that an IOMMU finished using the tree.
 #[must_use]
-pub struct FrozenTree<M: TableMaterial> {
-    pub(super) table: &'static TableStore<M, Sv39>,
+pub struct FrozenTree<M: TableMaterial, F: DeviceFormat = Sv39> {
+    pub(super) table: &'static TableStore<M, F>,
     id: TableId,
     root: PhysicalAddress,
 }
 
-impl<M: TableMaterial> FrozenTree<M> {
+impl<M: TableMaterial, F: DeviceFormat> FrozenTree<M, F> {
     /// Freeze the initialized root. Linked children already retain their
     /// original material and exclude private writers under their parent.
     pub fn prepare(
-        table: &'static TableStore<M, Sv39>,
+        table: &'static TableStore<M, F>,
         id: TableId,
         mode: TurnMode,
     ) -> Result<Self, TableError<M::Error>> {
-        if table.level != 2 {
+        if table.level.checked_add(1) != Some(table.format.levels()) {
             return Err(TableError::Layout);
         }
         let root = table.with_node(id, mode, |node, held| {
@@ -38,7 +39,7 @@ impl<M: TableMaterial> FrozenTree<M> {
         Ok(Self { table, id, root })
     }
 
-    pub(super) fn format(&self) -> Sv39 {
+    pub fn format(&self) -> F {
         self.table.format
     }
 
@@ -58,7 +59,7 @@ impl<M: TableMaterial> FrozenTree<M> {
     pub unsafe fn begin_retirement(
         self,
         mode: TurnMode,
-    ) -> Result<TreeRetirement<M>, (Self, TableError<M::Error>)> {
+    ) -> Result<TreeRetirement<M, F>, (Self, TableError<M::Error>)> {
         let result = self.table.with_node(self.id, mode, |node, held| {
             let Node::Admitted(page) = node else {
                 return Err(TableError::State);
@@ -77,4 +78,4 @@ impl<M: TableMaterial> FrozenTree<M> {
     }
 }
 
-pub type TreeRetirement<M> = crate::metal::memory::mmu::table::TreeRetirement<M, Sv39>;
+pub type TreeRetirement<M, F = Sv39> = crate::metal::memory::mmu::table::TreeRetirement<M, F>;

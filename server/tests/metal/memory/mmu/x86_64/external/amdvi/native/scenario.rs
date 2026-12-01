@@ -5,7 +5,7 @@ use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 mod binding;
 
 use super::edu::{self, Endpoint, REQUESTER};
-use core::arch::x86_64::_mm_mfence;
+use core::{arch::x86_64::_mm_mfence, mem::MaybeUninit};
 use limen_server::metal::{
     memory::access::treaty::device::DeviceWindow,
     memory::mmu::{
@@ -18,7 +18,10 @@ use limen_server::metal::{
         },
         treaty::{BindingControl, BindingProgress, BindingRejection},
     },
-    platform::description::treaty::acpi::Ivhd,
+};
+use limen_server::{
+    basis::nest::{RequesterControl, RequesterSlot},
+    entry::boot::Boot,
 };
 use limen_treaty::model::{InternalAddress, PhysicalAddress};
 
@@ -46,7 +49,16 @@ fn settle(controller: &mut Controller<'_>, mut result: Result<(), Error>) {
     panic!("AMD-Vi command timed out");
 }
 
-pub(super) fn check(unit: Ivhd<'_>) {
+pub(super) fn check(boot: Boot<'_>) {
+    static mut SELECTIONS: [u8; 256] = [0; 256];
+    static mut WINDOW: MaybeUninit<DeviceWindow<'static>> = MaybeUninit::uninit();
+    static mut ADMISSIONS: MaybeUninit<Admissions> = MaybeUninit::uninit();
+    let unit = boot.acpi().unwrap().ivhd().unwrap().unwrap();
+    // The trusted image enters once and preserves the original IVHD selection
+    // bytes and controller material through all binding and Nest retirements.
+    let unit = unit
+        .retain_in(unsafe { &mut *(&raw mut SELECTIONS) })
+        .unwrap();
     assert!(unit.segment() == 0 && unit.selects(REQUESTER));
     let capability = edu::config(unit.device(), unit.capability());
     assert_eq!(capability & 0xff, 0x0f);
@@ -54,8 +66,10 @@ pub(super) fn check(unit: Ivhd<'_>) {
     let high = edu::config(unit.device(), unit.capability() + 8);
     let base = u64::from(low & !0x3fff) | (u64::from(high) << 32);
     assert_eq!(base, unit.registers().start().get());
-    let mut window =
-        unsafe { DeviceWindow::admit(unit.registers(), InternalAddress::new(base)) }.unwrap();
+    let window = unsafe {
+        (&mut *(&raw mut WINDOW))
+            .write(DeviceWindow::admit(unit.registers(), InternalAddress::new(base)).unwrap())
+    };
     let mut endpoint = Endpoint::open();
     let data = (&raw mut PAYLOAD).cast::<u32>();
     let address = u32::try_from(data.addr()).unwrap();
@@ -81,17 +95,10 @@ pub(super) fn check(unit: Ivhd<'_>) {
         }
     };
     // The fixture owns just this physical unit through guest shutdown.
-    let mut admissions = Admissions::new(unit);
-    let mut controller = unsafe {
-        Controller::admit(
-            unit,
-            &mut window,
-            storage,
-            &mut *(&raw mut BINDINGS),
-            &mut admissions,
-        )
-    }
-    .unwrap();
+    let admissions = unsafe { (&mut *(&raw mut ADMISSIONS)).write(Admissions::new(unit)) };
+    let mut controller =
+        unsafe { Controller::admit(unit, window, storage, &mut *(&raw mut BINDINGS), admissions) }
+            .unwrap();
     let result = controller.install_blocked();
     settle(&mut controller, result);
     unsafe {
@@ -148,7 +155,50 @@ pub(super) fn check(unit: Ivhd<'_>) {
             assert_eq!(controller.observe_change(ticket), BindingProgress::Stale);
         });
     }
+    nest(&boot, unit, controller, endpoint);
     boot_diagnostic::write(
         "PASS amdvi-dma requester=00:06.0 denied=1 translated=1 unbound=1 stale-rejected=1\n",
+    );
+}
+
+fn nest(
+    boot: &Boot<'_>,
+    unit: limen_server::metal::platform::description::treaty::acpi::Ivhd<'_>,
+    controller: Controller<'static>,
+    endpoint: Endpoint,
+) {
+    static mut SLOT: MaybeUninit<RequesterSlot> = MaybeUninit::uninit();
+    static mut DRIVER: MaybeUninit<Endpoint> = MaybeUninit::uninit();
+    let (function, driver) = endpoint.into_stopped(boot, REQUESTER);
+    let acpi = boot.acpi().unwrap();
+    let ecam = acpi.pci_ecam_function(0, REQUESTER).unwrap().unwrap();
+    let control = RequesterControl {
+        controller,
+        function,
+    };
+    // The same original gate cannot represent a different PCI segment.
+    let (control, error) = unsafe { RequesterSlot::admit_amdvi(acpi, 1, REQUESTER, control) }
+        .err()
+        .expect("foreign segment rejected");
+    assert_eq!(error, limen_server::basis::nest::Error::Scope);
+    // All raw commands above have completed. This physical endpoint and IVHD
+    // stay exclusively with their resident slot while the Nest is using them.
+    let slot = unsafe { RequesterSlot::admit_amdvi(acpi, 0, REQUESTER, control) }
+        .map_err(|(_, error)| error)
+        .unwrap();
+    let slot = unsafe { (&mut *(&raw mut SLOT)).write(slot) };
+    let driver = unsafe { (&mut *(&raw mut DRIVER)).write(driver) };
+    unsafe { slot.attach_dma(driver) }
+        .map_err(|(_, error)| error)
+        .unwrap();
+    crate::external_context::check(boot, slot, Format::new(1).unwrap());
+    slot.detach_dma().unwrap();
+    let mut returned = slot.reclaim_amdvi().unwrap();
+    assert!(returned.controller.matches(unit));
+    assert_eq!(returned.controller.binding(REQUESTER), None);
+    assert_eq!(returned.function.physical(), ecam);
+    assert!(!returned.function.enabled().unwrap());
+    boot_diagnostic::write(
+        "PASS amdvi-nest source=ivhd root-levels=1 unbound=1 stopped=1 original=1\n",
     );
 }

@@ -103,7 +103,7 @@ impl Controller<'_> {
                 .ok_or(Error::Root)?;
             self.root = Some(physical);
             self.state = State::LoadingRoot;
-            self.storage.publish_root(target, &self.visibility);
+            self.storage.publish_root(target, &self.format.visibility);
             self.registers.write(ROOT, physical.get());
             self.registers.command(ROOT_POINTER);
         }

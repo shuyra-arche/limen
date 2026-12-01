@@ -267,7 +267,7 @@ impl<M: TableMaterial, F: TableFormat> Position<M, F> {
 
                 let (parent, mut cell) = M::together(parent_slot, held, &self.store.state);
                 let page = retiring(&mut parent.node, root).expect("original retiring parent");
-                F::write_private(
+                self.store.format.publish_private(
                     page.entry(&mut cell, format, level, branch.index)
                         .expect("original entry"),
                     format.empty(level),

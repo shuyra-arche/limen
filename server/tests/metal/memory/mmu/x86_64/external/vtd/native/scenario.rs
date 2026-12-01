@@ -5,13 +5,17 @@ use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 mod binding;
 
 use super::edu::{Endpoint, REQUESTER};
-use core::arch::x86_64::{__cpuid, _mm_clflush, _mm_mfence};
+use core::{
+    arch::x86_64::{__cpuid, _mm_clflush, _mm_mfence},
+    mem::MaybeUninit,
+};
+use limen_server::entry::boot::Boot;
 use limen_server::metal::{
     memory::access::treaty::device::DeviceWindow,
     memory::mmu::{
         external::vtd::{
             Controller, Error,
-            binding::{Context, Refresh, Sequence},
+            binding::{Binding, Context, Refresh, Sequence},
             command::{Change, CommandId},
             directory::{Storage, Table},
             translation::{Format, Visibility},
@@ -58,6 +62,10 @@ static mut PRIMARY_TABLES: Tables = Tables::EMPTY;
 static mut SECOND_TABLES: Tables = Tables::EMPTY;
 static mut PRIMARY_PAYLOAD: DataPage = DataPage([0; 1024]);
 static mut SECOND_PAYLOAD: DataPage = DataPage([0; 1024]);
+static mut BINDINGS: [Option<Binding>; 2] = [None, None];
+static mut SEQUENCE: Sequence = Sequence::FRESH;
+static mut REGISTERS: MaybeUninit<DeviceWindow<'static>> = MaybeUninit::uninit();
+static mut SCOPES: [u8; 256] = [0; 256];
 
 fn physical<T>(page: *mut T) -> PhysicalAddress {
     PhysicalAddress::new(page.addr() as u64)
@@ -144,7 +152,11 @@ fn prove_fault(controller: &mut Controller<'_>, requester: u16, reason: u8) {
     assert_eq!(controller.primary_fault().unwrap(), None);
 }
 
-pub(super) fn check(unit: RemappingUnit<'_>, registers: &mut DeviceWindow<'_>) {
+fn check(
+    boot: &Boot<'_>,
+    unit: RemappingUnit<'static>,
+    registers: &'static mut DeviceWindow<'static>,
+) {
     let mut primary = Endpoint::open();
     let mut secondary = Endpoint::open_at(SECOND);
     let first_word = (&raw mut PRIMARY_PAYLOAD).cast::<u32>();
@@ -154,14 +166,12 @@ pub(super) fn check(unit: RemappingUnit<'_>, registers: &mut DeviceWindow<'_>) {
 
     let root = &raw mut ROOT;
     let contexts = &raw mut CONTEXTS;
-    let mut slots = [None, None];
-    let mut sequence = Sequence::FRESH;
     let storage = Storage {
         bus: 0,
         root: (unsafe { &mut *root }, physical(root)),
         contexts: (unsafe { &mut *contexts }, physical(contexts)),
-        bindings: &mut slots,
-        sequence: &mut sequence,
+        bindings: unsafe { &mut *(&raw mut BINDINGS) },
+        sequence: unsafe { &mut *(&raw mut SEQUENCE) },
     };
     let visibility = Visibility::native().expect("q35 CLFLUSH discovery");
     let mut controller =
@@ -266,13 +276,21 @@ pub(super) fn check(unit: RemappingUnit<'_>, registers: &mut DeviceWindow<'_>) {
     boot_diagnostic::write(
         "PASS vtd-dma requesters=2 translated=2 downgraded=1 unbound=1 stale=1 faults=2\n",
     );
+    let (mut peer, _peer_driver) = secondary.into_stopped(boot, SECOND);
+    assert!(!peer.enabled().unwrap());
+    super::context::check(boot, controller, primary);
 }
 
-pub(super) fn check_firmware(boot: &limen_server::entry::boot::Boot<'_>) {
+pub(super) fn check_firmware(boot: &Boot<'_>) {
     let acpi = boot.acpi().expect("real firmware ACPI");
     let dmar = acpi.dmar().unwrap().expect("q35 intel-iommu DMAR");
     let mut units = dmar.units();
-    let unit = units.next().expect("q35 DRHD");
+    assert!(!dmar.has_reserved_memory());
+    let unit = units
+        .next()
+        .expect("q35 DRHD")
+        .retain_scopes(unsafe { &mut *(&raw mut SCOPES) })
+        .expect("resident DRHD scopes");
     assert!(
         units.next().is_none()
             && unit.segment() == 0
@@ -286,8 +304,9 @@ pub(super) fn check_firmware(boot: &limen_server::entry::boot::Boot<'_>) {
         unit.registers(),
         address.range(ByteLength::new(4096)).unwrap()
     );
-    let mut registers =
+    let registers =
         unsafe { DeviceWindow::admit(unit.registers(), InternalAddress::new(address.get())) }
             .unwrap();
-    check(unit, &mut registers);
+    let registers = unsafe { &mut *(&raw mut REGISTERS) }.write(registers);
+    check(boot, unit, registers);
 }

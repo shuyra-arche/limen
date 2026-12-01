@@ -1,8 +1,9 @@
 //! A fixed pair of independently stopped RIDs in one translated source group.
 //! Both bindings use the original Context root and tag. The second directory
 //! use must return before its primary owner can withdraw and return the tree.
+use super::super::device::{Bound, DeviceRoot};
 use super::*;
-use crate::metal::memory::mmu::external::iommu::{Command, Effect};
+use crate::metal::memory::mmu::external::iommu::{self, Binding, Command, Effect};
 use limen_treaty::model::{ByteLength, ExternalAddress};
 
 /// Original PCI enable and DMA drain controls for the second physical member.
@@ -35,6 +36,37 @@ enum Native {
 }
 
 impl Peer {
+    pub(super) fn check(
+        &self,
+        controller: &NativeController,
+        primary: u32,
+        root: &DeviceRoot,
+        tag: u32,
+    ) -> Result<(), Error> {
+        match (controller, root) {
+            (NativeController::Riscv(controller), DeviceRoot::Riscv(tree)) => controller
+                .check_pair(primary, self.input, tree.physical(), tag)
+                .map_err(Error::Iommu),
+            #[cfg(not(target_arch = "riscv64"))]
+            _ => Err(Error::Scope),
+        }
+    }
+
+    pub(super) fn advance_bound(
+        &mut self,
+        controller: &mut NativeController,
+        usage: &Bound,
+        closing: bool,
+    ) -> Result<bool, iommu::Error> {
+        match (controller, usage) {
+            (NativeController::Riscv(controller), Bound::Riscv(usage)) => {
+                self.advance(controller, usage.binding(), closing)
+            }
+            #[cfg(not(target_arch = "riscv64"))]
+            _ => Err(iommu::Error::Stale),
+        }
+    }
+
     pub(super) fn ready(&self) -> bool {
         matches!(self.native, Native::Active(_))
     }
@@ -126,6 +158,29 @@ impl Peer {
     }
 }
 
+impl RequesterControl<NativeController> {
+    fn rv_route(
+        &self,
+        tree: &DeviceTree<'_>,
+        host: NodeId<'_>,
+        rid: u16,
+        function: &EcamBusMaster<'_>,
+    ) -> Result<u32, Error> {
+        match &self.controller {
+            NativeController::Riscv(controller) => native::dt_input(
+                tree,
+                host,
+                rid,
+                function.physical(),
+                controller.registers(),
+                |node| iommu::registers(node).ok().flatten(),
+            ),
+            #[cfg(not(target_arch = "riscv64"))]
+            _ => Err(Error::Scope),
+        }
+    }
+}
+
 impl RequesterSlot {
     /// Form the complete group before exposing its stable source identity or
     /// issuing any physical audience. Membership is immutable thereafter.
@@ -146,12 +201,16 @@ impl RequesterSlot {
             if !local.qualified || local.peer.is_some() {
                 return Err(Error::State);
             }
-            if local.control.singleton_input(tree, host, requesters[0]) != Ok(local.input) {
+            if local
+                .control
+                .rv_route(tree, host, requesters[0], &local.control.function)
+                != Ok(local.input)
+            {
                 return Err(Error::Scope);
             }
             let input = local
                 .control
-                .route_input(tree, host, requesters[1], &peer.function)?;
+                .rv_route(tree, host, requesters[1], &peer.function)?;
             if input == local.input || peer.function.physical() == local.control.function.physical()
             {
                 return Err(Error::Scope);
@@ -191,10 +250,13 @@ impl RequesterSlot {
             local.withdraw_qualification();
             return Err(Error::Scope);
         };
-        if local.control.singleton_input(tree, host, requesters[0]) == Ok(local.input)
+        if local
+            .control
+            .rv_route(tree, host, requesters[0], &local.control.function)
+            == Ok(local.input)
             && local
                 .control
-                .route_input(tree, host, requesters[1], &peer.control.function)
+                .rv_route(tree, host, requesters[1], &peer.control.function)
                 == Ok(peer.input)
         {
             return Ok(());
@@ -243,6 +305,17 @@ impl RequesterSlot {
             return Err(Error::Busy);
         }
         let local = slot.take().expect("checked group");
-        Ok((local.control, local.peer.expect("original peer").control))
+        let controller = match local.control.controller {
+            NativeController::Riscv(c) => c,
+            #[cfg(not(target_arch = "riscv64"))]
+            _ => unreachable!("only a RISC-V route admits a peer"),
+        };
+        Ok((
+            RequesterControl {
+                controller,
+                function: local.control.function,
+            },
+            local.peer.expect("original peer").control,
+        ))
     }
 }

@@ -9,9 +9,65 @@ use super::{
 };
 use crate::metal::memory::{
     access::treaty::device::DeviceWindow,
-    mmu::treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
+    mmu::{
+        external::table::DeviceBinding,
+        treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
+    },
 };
 use limen_treaty::model::{InternalAddress, PhysicalAddress};
+
+#[test]
+fn retained_drhd_keeps_its_original_scopes_after_the_firmware_read_scope_ends() {
+    let mut storage = [0xff; 12];
+    let retained = {
+        let mut bytes = [0; 72];
+        bytes[..4].copy_from_slice(b"DMAR");
+        bytes[36] = 47;
+        bytes[50..52].copy_from_slice(&24u16.to_le_bytes());
+        bytes[54..56].copy_from_slice(&3u16.to_le_bytes());
+        bytes[56..64].copy_from_slice(&0xfed9_0000u64.to_le_bytes());
+        bytes[64..].copy_from_slice(&[1, 8, 0, 0, 0, 0, 6, 0]);
+        let firmware = Firmware::new(bytes);
+        let original = firmware
+            .acpi()
+            .dmar()
+            .unwrap()
+            .unwrap()
+            .units()
+            .next()
+            .unwrap();
+        assert!(original.retain_scopes(&mut storage[..7]).is_err());
+        assert_eq!(storage, [0xff; 12]);
+        original.retain_scopes(&mut storage).unwrap()
+    };
+    assert_eq!(retained.segment(), 3);
+    assert_eq!(retained.host_address_bits(), 48);
+    assert_eq!(retained.registers().start().get(), 0xfed9_0000);
+    assert!(!retained.includes_all_pci());
+    assert!(retained.lists_root_endpoint(0, 6, 0));
+    assert!(!retained.lists_root_endpoint(0, 7, 0));
+    assert_eq!(&storage[8..], &[0xff; 4]);
+}
+
+#[test]
+fn reserved_memory_records_exclude_the_restricted_requester_profile() {
+    let mut bytes = [0; 72];
+    bytes[..4].copy_from_slice(b"DMAR");
+    bytes[36] = 47;
+    bytes[48..50].copy_from_slice(&1u16.to_le_bytes());
+    bytes[50..52].copy_from_slice(&24u16.to_le_bytes());
+    bytes[56..64].copy_from_slice(&0x8000u64.to_le_bytes());
+    bytes[64..].copy_from_slice(&0x8fffu64.to_le_bytes());
+    let firmware = Firmware::new(bytes);
+    assert!(
+        firmware
+            .acpi()
+            .dmar()
+            .unwrap()
+            .unwrap()
+            .has_reserved_memory()
+    );
+}
 
 #[test]
 fn binding_keeps_its_retirement_number_when_the_sequence_is_exhausted() {
@@ -100,6 +156,21 @@ fn check_retirement(uncertain_at_start: bool) {
         domain: 1,
         root: PhysicalAddress::new(0xa000),
     };
+    let format = controller.format39().unwrap();
+    assert_eq!(
+        controller.tree_context(format, context.root, 0x30, 1),
+        Ok(context)
+    );
+    for (rid, tag) in [(0x1_0030, 1), (0x30, 0x1_0001)] {
+        assert_eq!(
+            controller.tree_context(format, context.root, rid, tag),
+            Err(Error::Unsupported)
+        );
+    }
+    assert_eq!(
+        controller.tree_context(format, controller.storage.root.1, 0x30, 1),
+        Err(Error::Root)
+    );
     let original = controller
         .storage
         .sequence
@@ -176,7 +247,7 @@ fn capability_description_retains_words_and_legacy_limits() {
     );
     for nd in 0..7 {
         let description = Description::describe(0x10, capability | nd, extended).unwrap();
-        let format = description.format(48);
+        let format = description.format(48, Visibility { line: 64 });
         assert_eq!(format.domain_limit, 1u32 << (4 + 2 * nd).min(16));
         assert_eq!(format.address_mask, ((1u64 << 48) - 1) & !0xfff);
     }

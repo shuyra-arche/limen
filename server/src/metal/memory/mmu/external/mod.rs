@@ -4,6 +4,7 @@ pub mod amdvi;
 mod binding;
 pub mod iommu;
 pub mod smmu;
+pub mod table;
 pub mod vtd;
 
 #[cfg(test)]

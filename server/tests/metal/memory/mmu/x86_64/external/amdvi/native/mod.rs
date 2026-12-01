@@ -8,11 +8,5 @@ mod scenario;
 
 pub fn check(boot: boot::Boot<'_>) {
     fixture::check_handoff(&boot, None);
-    scenario::check(
-        boot.acpi()
-            .unwrap()
-            .ivhd()
-            .expect("valid IVRS")
-            .expect("AMD remapping hardware"),
-    );
+    scenario::check(boot);
 }
