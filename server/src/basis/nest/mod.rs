@@ -19,6 +19,7 @@ pub use context::{
     RequesterProgress, RequesterSlot,
 };
 mod mapping;
+pub(crate) use mapping::MappingSource;
 mod retirement;
 mod span;
 pub use authority::{NestIssuer, NestReserve, RevocationProgress};
