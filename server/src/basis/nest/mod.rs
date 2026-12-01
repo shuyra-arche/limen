@@ -55,7 +55,7 @@ use crate::basis::{
 use crate::metal::{
     identity::treaty::{Generation, Key},
     memory::mmu::{
-        internal::{LocalRoot, LocalTableError, OwnedTable, PAGE_BYTES},
+        internal::{LocalTableError, OwnedTable, PAGE_BYTES, Usage},
         table::{TableId, TableProgress},
         treaty::{Context, SwitchError},
     },
@@ -121,6 +121,23 @@ pub enum Error {
     Scope,
     State,
     Exhausted,
+}
+
+impl From<crate::metal::memory::mmu::external::usage::controller::Error> for Error {
+    fn from(error: crate::metal::memory::mmu::external::usage::controller::Error) -> Self {
+        use crate::metal::memory::mmu::external::usage::controller::Error as Native;
+        match error {
+            Native::Iommu(e) => Self::Iommu(e),
+            #[cfg(not(target_arch = "riscv64"))]
+            Native::Scope => Self::Scope,
+            #[cfg(target_arch = "aarch64")]
+            Native::Smmu(e) => Self::Smmu(e),
+            #[cfg(target_arch = "x86_64")]
+            Native::Vtd(e) => Self::Vtd(e),
+            #[cfg(target_arch = "x86_64")]
+            Native::Amdvi(e) => Self::Amdvi(e),
+        }
+    }
 }
 
 impl From<TurnAcquireError> for Error {
@@ -371,8 +388,8 @@ impl Nest {
     /// address or merely prepared tree can establish this relation.
     pub fn publish<'control, 'scope>(
         &'static self,
-        root: LocalRoot<'control, 'scope, CellPage>,
-    ) -> Result<LocalNest<'control, 'scope>, (LocalRoot<'control, 'scope, CellPage>, Error)> {
+        root: Usage<'control, 'scope, CellPage>,
+    ) -> Result<LocalNest<'control, 'scope>, (Usage<'control, 'scope, CellPage>, Error)> {
         if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
             return Err((root, Error::Busy));
         }
@@ -438,7 +455,7 @@ impl Nest {
 /// root installation, including any original inherited branch. Losing the
 /// handle does not reopen its table pages or erase the stable record.
 #[must_use]
-pub struct LocalNest<'control, 'scope, R = LocalRoot<'control, 'scope, CellPage>> {
+pub struct LocalNest<'control, 'scope, R = Usage<'control, 'scope, CellPage>> {
     context_material: Option<&'static mut [Option<Material>]>,
     binding: Binding,
     root: R,
@@ -489,7 +506,7 @@ impl LocalNest<'_, '_> {
             }
             state.check_reservation(range)
         })??;
-        // The exclusive LocalRoot keeps this layout check valid across the
+        // The exclusive Usage keeps this layout check valid across the
         // Nest Turn acquisition. Never acquire table Turns under the Nest.
         if !self
             .root

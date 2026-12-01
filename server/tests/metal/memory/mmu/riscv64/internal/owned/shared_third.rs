@@ -5,7 +5,7 @@ use core::sync::atomic::{
     Ordering::{Acquire, Release},
 };
 use limen_server::metal::{
-    memory::mmu::internal::SharedHart,
+    memory::mmu::internal::Peer,
     platform::description::treaty::devicetree::DeviceTree,
     processor::treaty::{LocalStorage, Minor, RiscvCpus, Stack, Startup},
     sync::treaty::Supply,
@@ -14,16 +14,16 @@ use limen_server::metal::{
 static STACK: Stack<{ 32 * 1024 }> = Stack::new();
 static LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
 static MINOR: Minor = Minor::new(&STACK, &LOCAL);
-static mut SLOT: MaybeUninit<SharedHart> = MaybeUninit::uninit();
+static mut SLOT: MaybeUninit<Peer> = MaybeUninit::uninit();
 struct Input {
-    original: &'static SharedHart,
+    original: &'static Peer,
     firmware: core::ops::Range<usize>,
     satp: Context,
 }
 static COMMAND: AtomicUsize = AtomicUsize::new(0);
 static DONE: AtomicUsize = AtomicUsize::new(0);
 
-pub(super) fn start(owner: &mut LocalNest<'_, '_>, boot: &Boot<'_>) -> &'static SharedHart {
+pub(super) fn start(owner: &mut LocalNest<'_, '_>, boot: &Boot<'_>) -> &'static Peer {
     let hart = (0..3)
         .find(|hart| {
             *hart != boot.processor()

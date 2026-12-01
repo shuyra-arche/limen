@@ -12,7 +12,7 @@ use limen_server::{
     },
     cross::execution::{self as handoff, Current},
     metal::{
-        memory::mmu::internal::SharedHart, platform::description::treaty::devicetree::DeviceTree,
+        memory::mmu::internal::Peer, platform::description::treaty::devicetree::DeviceTree,
         processor::treaty::RiscvCpus,
     },
 };
@@ -48,7 +48,7 @@ fn signal(step: Step) {
 
 type Grant = pend::HoldingAccess<nest::ContextPermit>;
 pub(super) struct Peer {
-    pub(super) original: &'static SharedHart,
+    pub(super) original: &'static Peer,
     firmware: core::ops::Range<usize>,
     pub(super) nest: &'static Nest,
     pub(super) id: nest::ContextId,
@@ -170,7 +170,7 @@ pub(super) fn check(
     static ACCESS: AccessPreparation = AccessPreparation::new();
     static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
-    static mut PEER: MaybeUninit<SharedHart> = MaybeUninit::uninit();
+    static mut PEER: MaybeUninit<Peer> = MaybeUninit::uninit();
     static PROTECT: nest::ProtectCompletion = nest::ProtectCompletion::new();
     static RETIRE: nest::MappingRetirement = nest::MappingRetirement::new();
     let start = BASE + (PAGES as u64 - 2) * PAGE;
@@ -207,7 +207,7 @@ pub(super) fn check(
     unsafe { (VA as *mut u64).write_volatile(WORD - 1) };
     let original =
         unsafe { owner.share_installed_context(smp::peer(), &mut *(&raw mut PEER)) }.unwrap();
-    static mut DUPLICATE: MaybeUninit<SharedHart> = MaybeUninit::uninit();
+    static mut DUPLICATE: MaybeUninit<Peer> = MaybeUninit::uninit();
     assert!(matches!(
         unsafe { owner.share_installed_context(smp::peer(), &mut *(&raw mut DUPLICATE)) },
         Err(nest::Error::Switch(_))

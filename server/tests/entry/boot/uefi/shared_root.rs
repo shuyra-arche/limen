@@ -7,14 +7,14 @@ use core::{
     },
 };
 use limen_server::metal::memory::mmu::{
-    internal::{LocalRoot, SharedHart},
+    internal::{Peer, Usage},
     treaty::TableMaterial,
 };
-static mut SLOT: MaybeUninit<SharedHart> = MaybeUninit::uninit();
+static mut SLOT: MaybeUninit<Peer> = MaybeUninit::uninit();
 static COMMAND: AtomicUsize = AtomicUsize::new(0);
 static DONE: AtomicUsize = AtomicUsize::new(0);
 struct Input {
-    peer: &'static SharedHart,
+    peer: &'static Peer,
     address: u64,
     original: u64,
     replacement: u64,
@@ -23,11 +23,11 @@ static INPUT: core::sync::atomic::AtomicPtr<Input> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 
 pub(crate) fn start<M: TableMaterial>(
-    root: &mut LocalRoot<'_, '_, M>,
+    root: &mut Usage<'_, '_, M>,
     address: u64,
     original: u64,
     replacement: u64,
-) -> &'static SharedHart {
+) -> &'static Peer {
     let peer =
         unsafe { root.share_processor(uefi_fixture::target(), &mut *(&raw mut SLOT)) }.unwrap();
     let input = Input {

@@ -521,7 +521,8 @@ pub(super) fn check_binding(
     assert_eq!(source.association(), Ok(None));
     assert_eq!(nest.context_requester(id), Ok(None));
     let first = owner.bind_requester(id, bind, source, 5, Fast).unwrap();
-    assert_eq!(first.binding.context().device, u32::from(RID));
+    let nest::RequesterBinding::Riscv(first_binding) = first.binding;
+    assert_eq!(first_binding.context().device, u32::from(RID));
     assert_eq!(source.association(), Ok(Some(first)));
     assert_eq!(
         owner.bind_requester(id, bind, source, 5, Fast),

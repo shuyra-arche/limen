@@ -276,7 +276,8 @@ pub(super) fn check(
         Err(nest::Error::Scope)
     );
     let old_peer = source.observe_pair(read).unwrap().peer.unwrap();
-    let primary_route = read.binding.context();
+    let nest::RequesterBinding::Riscv(read_binding) = read.binding;
+    let primary_route = read_binding.context();
     assert_eq!(primary_route.device, 0x30);
     assert_eq!(old_peer.context().device, 0x38);
     assert_eq!(old_peer.context().root, primary_route.root);
@@ -364,7 +365,8 @@ pub(super) fn check(
     assert_ne!(next_peer, old_peer);
     assert_eq!(next_peer.context(), old_peer.context());
     assert_ne!(next, read);
-    assert_eq!(next.binding.context(), read.binding.context());
+    let nest::RequesterBinding::Riscv(next_binding) = next.binding;
+    assert_eq!(next_binding.context(), read_binding.context());
     assert_eq!(
         source.observe_pair(read).map(|v| v.pending),
         Err(nest::Error::Gone)

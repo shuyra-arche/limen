@@ -1,8 +1,9 @@
 //! Generational Contexts and their separately retained native materials.
 
 mod authority;
-pub(super) mod device;
-pub use device::{DeviceRoot, RequesterBinding};
+use crate::metal::memory::mmu::external::usage::controller as device;
+pub use device::RequesterBinding;
+pub type DeviceRoot = device::DeviceRoot<CellPage>;
 mod processor;
 mod requester;
 use processor::ProcessorState;
@@ -39,7 +40,7 @@ pub struct ContextObservation {
 struct ContextRecord {
     view: ContextObservation,
     #[cfg(limen_cooperative)]
-    peers: [Option<&'static crate::metal::memory::mmu::internal::SharedHart>; 2],
+    peers: [Option<&'static crate::metal::memory::mmu::internal::Peer>; 2],
     initial_grant_due: bool,
     cpu: Option<ProcessorState>,
     requester: Option<requester::Member>,
@@ -54,8 +55,8 @@ pub(super) enum Material {
     Frozen(RetainedRoot<CellPage>),
     Retiring(RootRetirement<CellPage>),
     Device(DeviceRoot, Option<super::mapping::DeviceWork>),
-    DeviceRetiring(device::Retiring),
-    DeviceBound(device::Bound, Option<super::mapping::DeviceWork>),
+    DeviceRetiring(device::Retiring<CellPage>),
+    DeviceBound(device::Bound<CellPage>, Option<super::mapping::DeviceWork>),
 }
 
 type Materials = &'static mut [Option<Material>];
@@ -621,8 +622,8 @@ impl LocalNest<'_, '_> {
     pub unsafe fn share_installed_context(
         &mut self,
         processor: usize,
-        slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::SharedHart>,
-    ) -> Result<&'static crate::metal::memory::mmu::internal::SharedHart, Error> {
+        slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::Peer>,
+    ) -> Result<&'static crate::metal::memory::mmu::internal::Peer, Error> {
         let binding = self.binding;
         binding.state().acquire(|state| {
             if state.record(binding.id())?.phase != Phase::Open {

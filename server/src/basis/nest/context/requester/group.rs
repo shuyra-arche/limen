@@ -1,7 +1,7 @@
 //! A fixed pair of independently stopped RIDs in one translated source group.
 //! Both bindings use the original Context root and tag. The second directory
 //! use must return before its primary owner can withdraw and return the tree.
-use super::super::device::{Bound, DeviceRoot};
+use super::super::{CellPage, DeviceRoot, device::Bound};
 use super::*;
 use crate::metal::memory::mmu::external::iommu::{self, Binding, Command, Effect};
 use limen_treaty::model::{ByteLength, ExternalAddress};
@@ -55,7 +55,7 @@ impl Peer {
     pub(super) fn advance_bound(
         &mut self,
         controller: &mut NativeController,
-        usage: &Bound,
+        usage: &Bound<CellPage>,
         closing: bool,
     ) -> Result<bool, iommu::Error> {
         match (controller, usage) {

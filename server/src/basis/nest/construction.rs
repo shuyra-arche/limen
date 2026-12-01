@@ -333,12 +333,10 @@ impl Nest {
     pub fn attach_local_root<'control, 'scope>(
         &'static self,
         management: HoldingAccess<NestManagement>,
-        root: LocalRoot<'control, 'scope, CellPage>,
+        root: Usage<'control, 'scope, CellPage>,
         mode: TurnMode,
-    ) -> Result<
-        (LocalNest<'control, 'scope>, NestIssuer),
-        (LocalRoot<'control, 'scope, CellPage>, Error),
-    > {
+    ) -> Result<(LocalNest<'control, 'scope>, NestIssuer), (Usage<'control, 'scope, CellPage>, Error)>
+    {
         let accepted = (|| {
             let installed = root.installed().ok_or(Error::State)?;
             if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {

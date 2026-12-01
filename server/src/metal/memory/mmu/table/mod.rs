@@ -23,7 +23,7 @@ pub(super) mod path;
 #[cfg(limen_cooperative)]
 pub(super) mod retirement;
 #[cfg(limen_cooperative)]
-pub use retirement::{TableProgress, TreeRetirement};
+pub use retirement::{Retirement, TableProgress};
 #[cfg(limen_cooperative)]
 pub(super) mod subtree;
 

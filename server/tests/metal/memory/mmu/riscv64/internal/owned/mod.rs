@@ -4,7 +4,7 @@
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
-use limen_server::metal::memory::mmu::internal::{LocalRoot, RetainedRoot, map_leaf, read_private};
+use limen_server::metal::memory::mmu::internal::{RetainedRoot, Usage, map_leaf, read_private};
 use limen_server::metal::memory::mmu::table::TableId;
 
 use limen_server::cross::delivery::{
@@ -373,12 +373,7 @@ fn prepare_working_tree(
 }
 
 #[inline(never)]
-fn check_leaf(
-    active: &mut LocalRoot<'_, '_, CellPage>,
-    witness: u64,
-    read_only: u64,
-    writable: u64,
-) {
+fn check_leaf(active: &mut Usage<'_, '_, CellPage>, witness: u64, read_only: u64, writable: u64) {
     // Retain the actual live leaf slot, not a second private byte borrow.
     use limen_server::{
         metal::memory::mmu::internal::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
@@ -458,7 +453,7 @@ fn check_retained_root<'control, 'scope>(
     root: Node,
     control: &'control mut limen_server::metal::memory::mmu::treaty::LocalContext<'scope>,
     boot: &Boot<'_>,
-) -> LocalRoot<'control, 'scope, CellPage> {
+) -> Usage<'control, 'scope, CellPage> {
     let charged = tree.allowance.balance().unwrap();
     let physical = root.store.material(root.id).unwrap().1.start();
     // Two independently frozen roots. Retire the unused tree through its

@@ -10,7 +10,7 @@ use crate::{
         },
     },
     metal::{
-        memory::mmu::internal::LocalRoot,
+        memory::mmu::internal::Usage,
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
@@ -48,11 +48,9 @@ impl Nest {
     /// instance's reservation roots. The unique original root is consumed.
     pub fn publish_with_issuer<'control, 'scope>(
         &'static self,
-        root: LocalRoot<'control, 'scope, CellPage>,
-    ) -> Result<
-        (LocalNest<'control, 'scope>, NestIssuer),
-        (LocalRoot<'control, 'scope, CellPage>, Error),
-    > {
+        root: Usage<'control, 'scope, CellPage>,
+    ) -> Result<(LocalNest<'control, 'scope>, NestIssuer), (Usage<'control, 'scope, CellPage>, Error)>
+    {
         let local = self.publish(root)?;
         let issuer = NestIssuer(local.binding());
         Ok((local, issuer))

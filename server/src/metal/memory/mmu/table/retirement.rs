@@ -46,12 +46,12 @@ struct Pending<M: TableMaterial, F: TableFormat> {
     phase: Phase,
 }
 
-pub(in crate::metal::memory::mmu) struct Retirement<M: TableMaterial, F: TableFormat> {
+pub(in crate::metal::memory::mmu) struct Traversal<M: TableMaterial, F: TableFormat> {
     root: Position<M, F>,
     pending: Option<Pending<M, F>>,
 }
 
-impl<M: TableMaterial, F: TableFormat> Retirement<M, F> {
+impl<M: TableMaterial, F: TableFormat> Traversal<M, F> {
     pub(in crate::metal::memory::mmu) const fn new(
         store: &'static TableStore<M, F>,
         id: TableId,
@@ -400,14 +400,14 @@ impl<M: TableMaterial, F: TableFormat> Clone for Parent<M, F> {
 /// One durable cursor into the original tree. A completed return remains
 /// settled even after callers reuse the original node storage.
 #[must_use]
-pub struct TreeRetirement<M: TableMaterial, F: TableFormat>(Option<Retirement<M, F>>);
+pub struct Retirement<M: TableMaterial, F: TableFormat>(Option<Traversal<M, F>>);
 
-impl<M: TableMaterial, F: TableFormat> TreeRetirement<M, F> {
+impl<M: TableMaterial, F: TableFormat> Retirement<M, F> {
     pub(in crate::metal::memory::mmu) fn new(
         table: &'static TableStore<M, F>,
         id: TableId,
     ) -> Self {
-        Self(Some(Retirement::new(table, id)))
+        Self(Some(Traversal::new(table, id)))
     }
 
     pub fn advance(&mut self, mode: TurnMode) -> Result<TableProgress, TableError<M::Error>> {

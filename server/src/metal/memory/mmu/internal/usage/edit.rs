@@ -5,7 +5,7 @@ use limen_treaty::model::{
 };
 
 use super::{
-    LocalRoot, LocalTableError, TableError, TableId, TablePage,
+    LocalTableError, TableError, TableId, TablePage, Usage,
     path::{Path, Position},
 };
 use crate::metal::memory::mmu::internal::{
@@ -154,7 +154,7 @@ fn set_claim<M: TableMaterial>(page: &mut TablePage<M>, index: usize, value: boo
     }
 }
 
-impl<M: TableMaterial> LocalRoot<'_, '_, M> {
+impl<M: TableMaterial> Usage<'_, '_, M> {
     /// Prepare the complete contiguous base-page range. The original
     /// caller supplies all actual intermediate table paths before this
     /// operation. No descriptor or claim is changed if any check fails.

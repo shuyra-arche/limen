@@ -1,6 +1,6 @@
 //! A secondary processor using the original owned tree.
 //! The root remains the only editor and keeps the entire tree through withdrawal.
-use super::{LocalRoot, TableMaterial};
+use super::{TableMaterial, Usage};
 use crate::metal::memory::mmu::{
     internal::{InternalFormat, Native, native_installation::NativeInstallation},
     treaty::{Context, LocalContext, SwitchError},
@@ -23,7 +23,7 @@ const DIRTY: u8 = 1;
 const FENCING: u8 = 2;
 
 /// Original, single-use installation and completion position for one remote hart.
-pub struct SharedHart {
+pub struct Peer {
     native: Context,
     format: InternalFormat,
     #[cfg(target_arch = "x86_64")]
@@ -35,7 +35,7 @@ pub struct SharedHart {
     closing: AtomicBool,
 }
 
-impl SharedHart {
+impl Peer {
     fn target(&self) -> Context {
         #[cfg(target_arch = "x86_64")]
         {
@@ -120,7 +120,7 @@ impl SharedHart {
 /// leaves its root pinned. The platform retains this position until withdrawal.
 #[must_use]
 pub struct SharedInstallation<'peer, 'a, 'scope> {
-    peer: &'peer SharedHart,
+    peer: &'peer Peer,
     control: &'a mut LocalContext<'scope>,
     previous: Context,
     installed: bool,
@@ -200,7 +200,7 @@ impl SharedInstallation<'_, '_, '_> {
     }
 }
 
-impl<M: TableMaterial> LocalRoot<'_, '_, M> {
+impl<M: TableMaterial> Usage<'_, '_, M> {
     /// Retain a secondary installation of this unpublished owned root.
     ///
     /// # Safety
@@ -210,16 +210,16 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
     pub unsafe fn share_processor(
         &mut self,
         processor: usize,
-        slot: &'static mut MaybeUninit<SharedHart>,
-    ) -> Result<&'static SharedHart, SwitchError> {
+        slot: &'static mut MaybeUninit<Peer>,
+    ) -> Result<&'static Peer, SwitchError> {
         self.share(processor, slot).map(|(_, peer)| peer)
     }
 
     pub(crate) fn share(
         &mut self,
         processor: usize,
-        slot: &'static mut MaybeUninit<SharedHart>,
-    ) -> Result<(usize, &'static SharedHart), SwitchError> {
+        slot: &'static mut MaybeUninit<Peer>,
+    ) -> Result<(usize, &'static Peer), SwitchError> {
         let (_, local) = self.installed().ok_or(SwitchError::Current)?;
         if processor == local.processor()
             || self.has_pending_edit()
@@ -234,9 +234,9 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         let index = self
             .peers
             .iter()
-            .position(|p| p.is_none_or(SharedHart::returned))
+            .position(|p| p.is_none_or(Peer::returned))
             .ok_or(SwitchError::Scope)?;
-        let peer = slot.write(SharedHart {
+        let peer = slot.write(Peer {
             native: local.on_processor(processor),
             format: self.table.format,
             #[cfg(target_arch = "x86_64")]

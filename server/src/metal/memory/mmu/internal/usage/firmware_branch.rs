@@ -1,10 +1,10 @@
 //! An x86 CPU borrows its own preceding firmware branch for one local use.
 use super::{
-    BorrowedBranch, Exposure, LocalRoot, LocalTableError, Node, Stage, SwitchError, TableError,
-    TableMaterial, TurnMode,
+    BorrowedBranch, Exposure, LocalTableError, Node, Stage, SwitchError, TableError, TableMaterial,
+    TurnMode, Usage,
 };
 use crate::metal::memory::mmu::internal::table::live_entry;
-impl<M: TableMaterial> LocalRoot<'_, '_, M> {
+impl<M: TableMaterial> Usage<'_, '_, M> {
     /// The ready tree is still offline and was bound on this processor.
     pub(crate) unsafe fn borrow_predecessor(
         &mut self,

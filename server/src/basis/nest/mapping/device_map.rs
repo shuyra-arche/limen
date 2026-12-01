@@ -61,7 +61,7 @@ impl DeviceNest {
             return Err(Error::Busy);
         }
         source.while_reserved(reservation, || {
-            crate::basis::nest::context::device::with_root!(tree, |tree| {
+            crate::metal::memory::mmu::external::usage::controller::with_root!(tree, |tree| {
                 // Source quiescence and the idle original tree exclude any native walker.
                 let mut edit = unsafe { tree.edit_idle() };
                 let prepared = edit

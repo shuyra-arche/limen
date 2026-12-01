@@ -3,7 +3,7 @@ use core::cell::RefCell;
 
 use super::{CellPage, ContextId, Error, LocalNest, Material, Nest, Phase, TurnMode};
 use crate::metal::memory::mmu::{
-    internal::{LocalRoot, RetainedRoot},
+    internal::{RetainedRoot, Usage},
     treaty::{Context, LocalContext},
 };
 
@@ -97,7 +97,7 @@ impl Nest {
 }
 
 type Frozen = RetainedRoot<CellPage>;
-type Bound = LocalRoot<'static, 'static, CellPage>;
+type Bound = Usage<'static, 'static, CellPage>;
 type Control = &'static mut LocalContext<'static>;
 
 #[derive(Clone, Copy)]

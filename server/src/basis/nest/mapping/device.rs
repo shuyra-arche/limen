@@ -13,7 +13,7 @@ use crate::basis::{
 };
 use crate::metal::{
     memory::mmu::{
-        external::table::{DeviceAccess, DeviceLeaf},
+        external::{table::DeviceAccess, usage::DeviceLeaf},
         internal::PAGE_BYTES,
     },
     sync::treaty::{TurnMode, TurnWorkspace},
@@ -153,7 +153,7 @@ impl<W> LocalNest<'_, '_, W> {
         if work.is_some() {
             return Err(Error::Busy);
         }
-        super::super::context::device::with_root!(tree, |tree| {
+        crate::metal::memory::mmu::external::usage::controller::with_root!(tree, |tree| {
             // Exclusive idle custody excludes old uses, installations and table edits.
             let mut edit = unsafe { tree.edit_idle() };
             let prepared = edit
@@ -286,8 +286,9 @@ impl<W> LocalNest<'_, '_, W> {
         }
         if let Some(leaf) = work.leaf.take() {
             if let Err((original, error)) =
-                super::super::context::device::with_root!(tree, |tree| unsafe { tree.edit_idle() }
-                    .unmap_page(leaf, mode))
+                crate::metal::memory::mmu::external::usage::controller::with_root!(tree, |tree| {
+                    unsafe { tree.edit_idle() }.unmap_page(leaf, mode)
+                })
             {
                 work.leaf = Some(original);
                 return Err(Error::Table(error));

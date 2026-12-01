@@ -15,7 +15,7 @@ use limen_server::cross::delivery::{
 };
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
-use limen_server::metal::memory::mmu::internal::{LocalRoot, map_leaf, read_private};
+use limen_server::metal::memory::mmu::internal::{Usage, map_leaf, read_private};
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
     basis::{
@@ -524,9 +524,9 @@ unsafe fn prepare_borrowed<'control, 'scope>(
     root: tree::Node,
     control: &'control mut LocalContext<'scope>,
     old: NonNull<u64>,
-) -> LocalRoot<'control, 'scope, CellPage> {
+) -> Usage<'control, 'scope, CellPage> {
     let prepared =
-        unsafe { LocalRoot::prepare_shared(root.store, root.id, control, old, 0, Fast) }.unwrap();
+        unsafe { Usage::prepare_shared(root.store, root.id, control, old, 0, Fast) }.unwrap();
     let (prepared, failure) = prepared.detach(Fast).err().unwrap();
     assert_eq!(failure, TableError::Scope);
     prepared

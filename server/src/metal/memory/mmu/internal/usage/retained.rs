@@ -1,8 +1,8 @@
 //! A frozen CPU translation tree between exclusive native uses.
 
 use super::{
-    BorrowedBranch, Exposure, LocalRoot, LocalTableError, Node, Stage, TableError, TableId,
-    TableMaterial, TableStore, TurnMode, descriptor, private_entry,
+    BorrowedBranch, Exposure, LocalTableError, Node, Stage, TableError, TableId, TableMaterial,
+    TableStore, TurnMode, Usage, descriptor, private_entry,
 };
 use crate::metal::memory::mmu::treaty::{LocalContext, SwitchError};
 #[cfg(limen_cooperative)]
@@ -110,7 +110,7 @@ impl<M: TableMaterial> RetainedRoot<M> {
         self,
         control: &'control mut LocalContext<'scope>,
         mode: TurnMode,
-    ) -> Result<LocalRoot<'control, 'scope, M>, (Self, LocalTableError<M::Error>)> {
+    ) -> Result<Usage<'control, 'scope, M>, (Self, LocalTableError<M::Error>)> {
         unsafe { self.bind_control(control, mode) }.map_err(|(tree, _, error)| (tree, error))
     }
 
@@ -121,7 +121,7 @@ impl<M: TableMaterial> RetainedRoot<M> {
         control: &'control mut LocalContext<'scope>,
         mode: TurnMode,
     ) -> Result<
-        LocalRoot<'control, 'scope, M>,
+        Usage<'control, 'scope, M>,
         (
             Self,
             &'control mut LocalContext<'scope>,
@@ -141,7 +141,7 @@ impl<M: TableMaterial> RetainedRoot<M> {
             Ok(unsafe { control.prepare_table(self.table.format, page.physical().start()) })
         });
         match next {
-            Ok(Ok(next)) => Ok(LocalRoot::from_tree(self, control, previous, next)),
+            Ok(Ok(next)) => Ok(Usage::from_tree(self, control, previous, next)),
             Ok(Err(e)) => Err((self, control, e.into())),
             Err(e) => Err((self, control, e.into())),
         }
@@ -160,9 +160,9 @@ impl<M: TableMaterial> RetainedRoot<M> {
 }
 
 #[cfg(limen_cooperative)]
-pub type RootRetirement<M> = crate::metal::memory::mmu::table::TreeRetirement<M, InternalFormat>;
+pub type RootRetirement<M> = crate::metal::memory::mmu::table::Retirement<M, InternalFormat>;
 
-impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
+impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     /// Transfer a never-installed or fully withdrawn private tree. A live
     /// installation, pending write or borrowed predecessor stays with its
     /// original local owner. Failure returns that owner for retry/retirement.

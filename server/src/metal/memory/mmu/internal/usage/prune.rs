@@ -3,7 +3,7 @@
 use limen_treaty::model::InternalAddress;
 
 use super::{
-    Exposure, LocalRoot, LocalTableError, TableError, TableId,
+    Exposure, LocalTableError, TableError, TableId, Usage,
     path::{Path, Position},
 };
 use crate::metal::memory::mmu::{
@@ -32,7 +32,7 @@ pub(super) struct Pruning<M: TableMaterial> {
     phase: Phase,
 }
 
-impl<M: TableMaterial> LocalRoot<'_, '_, M> {
+impl<M: TableMaterial> Usage<'_, '_, M> {
     pub(crate) fn has_pending_prune(&self) -> bool {
         self.pruning.is_some()
     }

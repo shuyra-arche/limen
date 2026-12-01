@@ -18,7 +18,7 @@ use limen_server::{
     entry::boot::{Boot, Retirement},
     metal::{
         memory::mmu::{
-            internal::{InternalFormat, LocalRoot, RetainedRoot, map_leaf},
+            internal::{InternalFormat, RetainedRoot, Usage, map_leaf},
             treaty::{LeafAccess, LocalContext, Memory},
         },
         sync::treaty::TurnMode::Fast,
@@ -178,12 +178,11 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     #[cfg(target_arch = "x86_64")]
     let mut active = {
         let old = firmware(&control);
-        unsafe { LocalRoot::prepare_shared(root.store, root.id, &mut control, old, 0, Fast) }
+        unsafe { Usage::prepare_shared(root.store, root.id, &mut control, old, 0, Fast) }
     }
     .unwrap();
     #[cfg(target_arch = "aarch64")]
-    let mut active =
-        unsafe { LocalRoot::prepare(root.store, root.id, &mut control, Fast) }.unwrap();
+    let mut active = unsafe { Usage::prepare(root.store, root.id, &mut control, Fast) }.unwrap();
     unsafe { active.install() }.unwrap();
     let major_root = actual_root();
     assert_ne!(major_root, remote_root.get());

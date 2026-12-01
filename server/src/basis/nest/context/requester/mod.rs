@@ -510,7 +510,7 @@ impl<W> LocalNest<'_, '_, W> {
                 }
                 Err((tree, e)) => {
                     *slot = Some(Material::Device(tree, work));
-                    Err(e)
+                    Err(e.into())
                 }
             }
         })?

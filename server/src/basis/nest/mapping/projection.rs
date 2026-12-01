@@ -1,4 +1,4 @@
-//! The one inline LocalRoot projection and its native access lifecycle.
+//! The one inline Usage projection and its native access lifecycle.
 
 use super::super::{Binding, ContextId, Error, LocalNest, NestId, Phase};
 use super::super::{ContextPermit, ProtectCompletion, ProtectId, ProtectOutcome, State};
@@ -520,7 +520,7 @@ impl ProjectionAdmission {
 pub(in super::super) struct Editor<'a, 'control, 'scope> {
     pub(in super::super) binding: Binding,
     pub(in super::super) root:
-        &'a mut crate::metal::memory::mmu::internal::LocalRoot<'control, 'scope, CellPage>,
+        &'a mut crate::metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
     pub(in super::super) work: &'a mut super::Work,
 }
 

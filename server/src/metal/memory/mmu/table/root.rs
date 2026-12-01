@@ -1,7 +1,7 @@
 //! Exposure changes of an original initialized root in its material Turn.
 use super::{Exposure, TableError, TableFormat, TableMaterial, TablePage};
 #[cfg(limen_cooperative)]
-use super::{Node, TableId, TableStore, TreeRetirement, TurnMode};
+use super::{Node, Retirement, TableId, TableStore, TurnMode};
 
 impl<M: TableMaterial, F: TableFormat> TablePage<M, F> {
     pub(in crate::metal::memory::mmu) fn freeze_root(
@@ -28,7 +28,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
         id: TableId,
         no_borrow: F::RootBorrow,
         mode: TurnMode,
-    ) -> Result<TreeRetirement<M, F>, TableError<M::Error>> {
+    ) -> Result<Retirement<M, F>, TableError<M::Error>> {
         self.with_node(id, mode, |node, held| {
             let Node::Admitted(page) = node else {
                 return Err(TableError::State);
@@ -40,6 +40,6 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
             page.exposure = Exposure::Retiring(id);
             Ok(())
         })?;
-        Ok(TreeRetirement::new(self, id))
+        Ok(Retirement::new(self, id))
     }
 }

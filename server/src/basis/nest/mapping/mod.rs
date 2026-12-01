@@ -1,4 +1,4 @@
-//! Address ownership and retirement of ordinary LocalRoot Mappings.
+//! Address ownership and retirement of ordinary Usage Mappings.
 
 mod device;
 mod directory;

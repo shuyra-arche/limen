@@ -2,7 +2,7 @@
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
-use limen_server::metal::memory::mmu::internal::{LocalRoot, map_leaf};
+use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
 
 use limen_server::{
     basis::nest::{MappingStorage, Nest, Progress, SpanStorage},
@@ -103,8 +103,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     let charged = tree.allowance.balance().unwrap();
 
     let root_address = root.store.material(root.id).unwrap().1.start().get();
-    let mut active =
-        unsafe { LocalRoot::prepare(root.store, root.id, &mut control, Fast) }.unwrap();
+    let mut active = unsafe { Usage::prepare(root.store, root.id, &mut control, Fast) }.unwrap();
     let mut retired = None;
     assert!(
         unsafe { root.store.retire_private(root.id, &mut retired, Fast) }.is_err()

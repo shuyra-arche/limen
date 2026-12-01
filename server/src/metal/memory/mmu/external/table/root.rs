@@ -14,7 +14,7 @@ use limen_treaty::model::PhysicalAddress;
 /// address is never evidence that an IOMMU finished using the tree.
 #[must_use]
 pub struct FrozenTree<M: TableMaterial, F: DeviceFormat = Sv39> {
-    pub(super) table: &'static TableStore<M, F>,
+    pub(in crate::metal::memory::mmu::external) table: &'static TableStore<M, F>,
     id: TableId,
     root: PhysicalAddress,
 }
@@ -58,9 +58,9 @@ impl<M: TableMaterial, F: DeviceFormat> FrozenTree<M, F> {
     pub unsafe fn begin_retirement(
         self,
         mode: TurnMode,
-    ) -> Result<TreeRetirement<M, F>, (Self, TableError<M::Error>)> {
+    ) -> Result<Retirement<M, F>, (Self, TableError<M::Error>)> {
         unsafe { self.table.retire_unbound_root(self.id, (), mode) }.map_err(|error| (self, error))
     }
 }
 
-pub type TreeRetirement<M, F = Sv39> = crate::metal::memory::mmu::table::TreeRetirement<M, F>;
+pub type Retirement<M, F = Sv39> = crate::metal::memory::mmu::table::Retirement<M, F>;
