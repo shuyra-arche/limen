@@ -1,4 +1,4 @@
-//! One cooperative second hart using the original ASID-zero tree.
+//! A secondary processor using the original owned tree.
 //! The root remains the only editor and keeps the entire tree through withdrawal.
 use super::{LocalRoot, TableMaterial};
 use crate::metal::memory::mmu::{
@@ -26,14 +26,34 @@ const FENCING: u8 = 2;
 pub struct SharedHart {
     native: Context,
     format: InternalFormat,
+    #[cfg(target_arch = "x86_64")]
+    predecessor: Option<limen_treaty::model::PhysicalAddress>,
+    #[cfg(target_arch = "x86_64")]
+    local_cr4: AtomicU8,
     stage: AtomicU8,
     fence: AtomicU8,
     closing: AtomicBool,
 }
 
 impl SharedHart {
+    fn target(&self) -> Context {
+        #[cfg(target_arch = "x86_64")]
+        {
+            self.native
+                .with_local_cr4_flags(self.local_cr4.load(Acquire))
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            self.native
+        }
+    }
+
     pub(crate) fn native_here(&self) -> Option<Context> {
-        (self.stage.load(Acquire) == INSTALLED && self.native.is_current()).then_some(self.native)
+        if self.stage.load(Acquire) != INSTALLED {
+            return None;
+        }
+        let target = self.target();
+        target.is_current().then_some(target)
     }
 
     /// Close the offer and ask an installed peer to leave its original root.
@@ -58,7 +78,7 @@ impl SharedHart {
         self.returned() || self.fence.load(Acquire) == CLEAN
     }
 
-    /// Bind the sole target's actual SATP control before the first native write.
+    /// Bind the target processor's actual translation control before the first native write.
     ///
     /// # Safety
     /// The platform retains both working environments, excludes other users
@@ -68,15 +88,25 @@ impl SharedHart {
         control: &'a mut LocalContext<'scope>,
     ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
         let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
+        // The x86 successor can borrow the original firmware branch.
+        #[cfg(target_arch = "x86_64")]
+        if previous.root() != self.predecessor {
+            return Err(SwitchError::Scope);
+        }
         let candidate = unsafe {
             control.prepare_table(self.format, self.native.root().ok_or(SwitchError::Scope)?)
         }?;
-        if !previous.is_current() || candidate != self.native || self.closing() {
+        let expected = self.native;
+        #[cfg(target_arch = "x86_64")]
+        let expected = expected.with_local_cr4_flags(candidate.local_cr4_flags());
+        if !previous.is_current() || candidate != expected || self.closing() {
             return Err(SwitchError::Scope);
         }
         self.stage
             .compare_exchange(OFFERED, CLAIMED, AcqRel, Acquire)
             .map_err(|_| SwitchError::Current)?;
+        #[cfg(target_arch = "x86_64")]
+        self.local_cr4.store(candidate.local_cr4_flags(), Release);
         Ok(SharedInstallation {
             peer: self,
             control,
@@ -103,7 +133,7 @@ impl SharedInstallation<'_, '_, '_> {
         if self.peer.stage.load(Acquire) != CLAIMED || self.peer.closing() {
             return Err(SwitchError::Current);
         }
-        unsafe { self.switch(self.previous, self.peer.native) }?;
+        unsafe { self.switch(self.previous, self.peer.target()) }?;
         unsafe { Native::synchronize_instructions() };
         self.installed = true;
         self.peer.stage.store(INSTALLED, Release);
@@ -123,7 +153,7 @@ impl SharedInstallation<'_, '_, '_> {
         // sets DIRTY again and defeats the acknowledgment below.
         self.peer.fence.swap(FENCING, AcqRel);
         unsafe {
-            self.control.synchronize_tree(self.peer.native)?;
+            self.control.synchronize_tree(self.peer.target())?;
             Native::synchronize_instructions();
         }
         Ok(self
@@ -142,11 +172,11 @@ impl SharedInstallation<'_, '_, '_> {
         }
         self.peer.close();
         if !self.installed && self.control.pending().is_some() {
-            unsafe { self.switch(self.previous, self.peer.native) }?;
+            unsafe { self.switch(self.previous, self.peer.target()) }?;
             self.installed = true;
         }
         if self.installed {
-            unsafe { self.switch(self.peer.native, self.previous) }?;
+            unsafe { self.switch(self.peer.target(), self.previous) }?;
             self.installed = false;
         }
         // Drain the previous root's accesses and table walks on this hart
@@ -171,23 +201,53 @@ impl SharedInstallation<'_, '_, '_> {
 }
 
 impl<M: TableMaterial> LocalRoot<'_, '_, M> {
-    pub(crate) fn share(
+    /// Retain a secondary installation of this unpublished owned root.
+    ///
+    /// # Safety
+    /// The platform qualifies every mapping, memory attribute, stack and
+    /// handler for the target. Quiesce accesses across edits, drive local
+    /// fences and preserve the original working environments through withdrawal.
+    pub unsafe fn share_processor(
         &mut self,
         processor: usize,
         slot: &'static mut MaybeUninit<SharedHart>,
     ) -> Result<&'static SharedHart, SwitchError> {
+        self.share(processor, slot).map(|(_, peer)| peer)
+    }
+
+    pub(crate) fn share(
+        &mut self,
+        processor: usize,
+        slot: &'static mut MaybeUninit<SharedHart>,
+    ) -> Result<(usize, &'static SharedHart), SwitchError> {
         let (_, local) = self.installed().ok_or(SwitchError::Current)?;
-        if processor == local.processor() || self.has_live_peer() || self.has_pending_edit() {
+        if processor == local.processor()
+            || self.has_pending_edit()
+            || self
+                .peers
+                .iter()
+                .flatten()
+                .any(|p| !p.returned() && p.native.processor() == processor)
+        {
             return Err(SwitchError::Scope);
         }
+        let index = self
+            .peers
+            .iter()
+            .position(|p| p.is_none_or(SharedHart::returned))
+            .ok_or(SwitchError::Scope)?;
         let peer = slot.write(SharedHart {
             native: local.on_processor(processor),
             format: self.table.format,
+            #[cfg(target_arch = "x86_64")]
+            predecessor: self.previous.root(),
+            #[cfg(target_arch = "x86_64")]
+            local_cr4: AtomicU8::new(0),
             stage: AtomicU8::new(OFFERED),
             fence: AtomicU8::new(CLEAN),
             closing: AtomicBool::new(false),
         });
-        self.peer = Some(peer);
-        Ok(peer)
+        self.peers[index] = Some(peer);
+        Ok((index, peer))
     }
 }

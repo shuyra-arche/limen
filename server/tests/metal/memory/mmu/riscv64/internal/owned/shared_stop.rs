@@ -1,0 +1,152 @@
+//! A remotely issued SSIP stops a fixed-local Unit inside a non-yielding span.
+use super::*;
+use core::{
+    arch::naked_asm,
+    cell::UnsafeCell,
+    sync::atomic::{
+        AtomicBool,
+        Ordering::{Acquire, Release},
+    },
+};
+use guest::execution::Resident;
+use limen_server::{
+    basis::{room::Occupancy, unit::End},
+    cross::execution::{self as handoff, Current},
+    entry::hook::Binding,
+    metal::{
+        interrupt::{
+            riscv64::internal::ipi::{Receiver, SendState, Sender, Target},
+            treaty::{Issuance, NotifyProcessor},
+        },
+        processor::treaty::{Interrupt, RuntimeTrap, Sources},
+    },
+};
+
+struct Local {
+    receiver: Option<Receiver>,
+    resident: Option<&'static Resident>,
+    occupied: Option<Occupancy>,
+}
+// Only the receiving hart accesses this position. Masking or native capture
+// separates the ordinary mutation from the interrupt handler.
+struct Slot(UnsafeCell<Local>);
+unsafe impl Sync for Slot {}
+static HOOK: Binding<Slot> = Binding::new(
+    Slot(UnsafeCell::new(Local {
+        receiver: None,
+        resident: None,
+        occupied: None,
+    })),
+    interrupt,
+);
+static TRAP: RuntimeTrap = RuntimeTrap::new(HOOK.entry(), Sources::Software);
+static READY: AtomicBool = AtomicBool::new(false);
+static REQUESTED: AtomicBool = AtomicBool::new(false);
+static CAPTURED: AtomicBool = AtomicBool::new(false);
+
+fn interrupt(slot: &Slot, interrupt: Interrupt<'_>) {
+    assert!(REQUESTED.load(Acquire));
+    let local = unsafe { &mut *slot.0.get() };
+    let exec = local.resident.unwrap();
+    let occupied = local.occupied.unwrap();
+    exec.dispatchers
+        .request_ipi_stop(local.receiver.as_mut().unwrap(), interrupt, occupied)
+        .unwrap();
+    CAPTURED.store(true, Release);
+}
+
+unsafe extern "C" {
+    static n11_wait_begin: u8;
+    static n11_wait_end: u8;
+}
+#[unsafe(naked)]
+unsafe extern "C" fn await_irq() -> ! {
+    naked_asm!(
+        ".global n11_wait_begin",
+        "n11_wait_begin:",
+        "csrsi sstatus,2",
+        "2: j 2b",
+        ".global n11_wait_end",
+        "n11_wait_end:"
+    );
+}
+
+fn run(current: &mut Current) -> u64 {
+    let occupied = unsafe {
+        current.allow_stop_in((&raw const n11_wait_begin).addr()..(&raw const n11_wait_end).addr())
+    }
+    .unwrap();
+    let slot = unsafe { &mut *HOOK.owner().0.get() };
+    // The Unit holds only plain local values before authorizing abandonment.
+    slot.occupied = Some(occupied);
+    slot.receiver.as_mut().unwrap().open().unwrap();
+    READY.store(true, Release);
+    unsafe { await_irq() }
+}
+
+pub(super) fn dispatch(exec: &'static Resident, input: &shared::Peer) {
+    unsafe { TRAP.install() }.unwrap();
+    let cpu = smp::peer();
+    unsafe {
+        *HOOK.owner().0.get() = Local {
+            receiver: Some(Receiver::admit(cpu).unwrap()),
+            resident: Some(exec),
+            occupied: None,
+        };
+    }
+    let unit = unsafe {
+        handoff::create_with_context_permit(
+            &exec.units,
+            run,
+            input.nest,
+            input.id,
+            input.permit,
+            None,
+        )
+    }
+    .unwrap();
+    handoff::submit(&exec.units, &exec.room, unit).unwrap();
+    let leave = handoff::enter(&exec.units, &exec.room, &exec.dispatchers, exec.terminal)
+        .unwrap()
+        .unwrap();
+    assert_eq!(leave.unit(), unit);
+    assert!(CAPTURED.load(Acquire));
+    assert!(input.original.closing());
+    unsafe {
+        (&mut *HOOK.owner().0.get())
+            .receiver
+            .as_mut()
+            .unwrap()
+            .shut()
+    }
+    .unwrap();
+    handoff::vacate(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
+    handoff::finish_end(&exec.units, &exec.room, unit).unwrap();
+    assert_eq!(exec.units.reap(unit), Ok(End::Cancelled));
+}
+
+pub(super) fn stop(
+    boot: &Boot<'_>,
+    peer: &'static limen_server::metal::memory::mmu::internal::SharedHart,
+) {
+    smp::await_condition(|| READY.load(Acquire), "remote Unit stop window");
+    peer.close();
+    assert!(!peer.returned());
+    let cpus = boot.riscv_cpus();
+    let sbi = boot.sbi_services();
+    let mut state = SendState::FRESH;
+    let mut sender = unsafe {
+        Sender::bind(
+            cpus,
+            boot.processor(),
+            &mut state,
+            sbi.hart_state_management().unwrap().unwrap(),
+            sbi.ipi().unwrap().unwrap(),
+        )
+    }
+    .unwrap();
+    let target = Target::describe(&cpus.cpu(smp::peer() as u64).unwrap()).unwrap();
+    let mut route = unsafe { sender.bind_ipi(&target) }.unwrap();
+    REQUESTED.store(true, Release);
+    assert!(matches!(route.notify().unwrap(), Issuance::Confirmed(_)));
+}

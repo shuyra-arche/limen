@@ -187,6 +187,42 @@ impl<Occupancy: Copy + Eq + 'static> DispatchSet<Occupancy> {
             .ok_or(DispatchError::Unsupported)
     }
 
+    /// Consume an actual RV64 software interrupt to leave the exact running
+    /// occupancy in its admitted discardable span. The sender's notification
+    /// alone cannot settle a Leave or release the retained root.
+    #[cfg(all(target_arch = "riscv64", limen_firmware = "sbi"))]
+    pub fn request_ipi_stop(
+        &self,
+        receiver: &mut crate::metal::interrupt::riscv64::internal::ipi::Receiver,
+        interrupt: Interrupt<'_>,
+        occupancy: Occupancy,
+    ) -> Result<(), DispatchError> {
+        let local = interrupt_dispatcher(self.records, &interrupt).ok_or(DispatchError::Context)?;
+        receiver
+            .acknowledge_interrupt(&interrupt)
+            .map_err(|_| DispatchError::Context)?;
+        if local.running() != Some(occupancy) {
+            return Err(DispatchError::Gone);
+        }
+        let Stop::Allowed {
+            start,
+            end,
+            retain: None,
+        } = local.record.stop.get()
+        else {
+            return Err(DispatchError::Unsupported);
+        };
+        if !super::backend::runtime::request_ipi_return(
+            interrupt,
+            &(start..end),
+            &local.record.dispatcher,
+        ) {
+            return Err(DispatchError::Unsupported);
+        }
+        local.record.stop.set(Stop::Returning(Departure::Discarded));
+        Ok(())
+    }
+
     /// Accept the original local comparator interrupt for an attached
     /// accounting record. Every active measurement must leave on this receipt.
     pub fn funded_interrupt(

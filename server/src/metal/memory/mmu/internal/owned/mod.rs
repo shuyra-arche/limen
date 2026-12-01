@@ -19,9 +19,9 @@ use limen_treaty::model::{InternalAddress, InternalRange};
 
 #[cfg(limen_cooperative)]
 mod path;
-#[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+#[cfg(limen_cooperative)]
 mod shared_hart;
-#[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+#[cfg(limen_cooperative)]
 pub use shared_hart::{SharedHart, SharedInstallation};
 mod retained;
 pub use retained::RetainedRoot;
@@ -81,8 +81,8 @@ pub struct LocalRoot<'control, 'scope, M: TableMaterial> {
     previous: Context,
     next: Context,
     stage: Stage,
-    #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
-    peer: Option<&'static SharedHart>,
+    #[cfg(limen_cooperative)]
+    peers: [Option<&'static SharedHart>; 2],
     #[cfg(limen_cooperative)]
     available: [u64; super::format::CLAIM_WORDS],
     #[cfg(limen_cooperative)]
@@ -181,8 +181,8 @@ impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
             previous,
             next,
             stage: Stage::Prepared,
-            #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
-            peer: None,
+            #[cfg(limen_cooperative)]
+            peers: [None; 2],
             #[cfg(limen_cooperative)]
             available,
             #[cfg(limen_cooperative)]
@@ -200,11 +200,7 @@ impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
 impl<M: TableMaterial> LocalRoot<'_, '_, M> {
     #[cfg(limen_cooperative)]
     pub(crate) fn has_live_peer(&self) -> bool {
-        #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
-        if let Some(peer) = self.peer {
-            return !peer.returned();
-        }
-        false
+        self.peers.iter().flatten().any(|peer| !peer.returned())
     }
 
     /// Evidence from this original installed and retained root.
@@ -272,12 +268,11 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         &mut self,
         mode: TurnMode,
     ) -> Result<TableProgress, LocalTableError<M::Error>> {
-        #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
-        if let Some(peer) = self.peer {
+        for peer in self.peers.iter().flatten() {
             peer.close();
-            if !peer.returned() {
-                return Ok(TableProgress::Pending);
-            }
+        }
+        if self.has_live_peer() {
+            return Ok(TableProgress::Pending);
         }
         if self.has_pending_supply() {
             unsafe { self.advance_supply(mode) }?;

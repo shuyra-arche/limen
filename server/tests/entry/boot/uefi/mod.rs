@@ -20,6 +20,7 @@ mod foundation;
 #[path = "../material/memory.rs"]
 mod memory;
 mod ram;
+mod shared_root;
 #[path = "../../../metal/sync/native.rs"]
 mod synchronization;
 #[path = "../material/window.rs"]
@@ -75,6 +76,7 @@ fn check_retention(boot: &boot::Boot<'_>) {
 
 fn minor(processor: usize, _: usize) -> ! {
     observe_minor(processor);
+    shared_root::run(processor);
     loop {
         core::hint::spin_loop();
     }
@@ -132,7 +134,7 @@ pub fn check(boot: boot::Boot<'_>, complete: fn() -> !) -> ! {
     let view = fixture::check_handoff(&boot, Some(&MINOR));
     check_retention(&boot);
     let mut startup = fixture::inspect(&boot, &view);
-    ram::check(&boot);
     start_minor(boot.processor(), fixture::target(), &mut startup);
+    ram::check(&boot);
     complete()
 }

@@ -95,7 +95,7 @@ impl Current {
         self.occupancy().expect("original running Unit").processor()
     }
 
-    /// Allow the original accepted local timer to stop this dispatch while
+    /// Allow an accepted local stop interrupt to stop this dispatch while
     /// executing in the half-open native instruction span. A native return
     /// outside the span preserves the current Unit; the caller still owns
     /// ordinary progress and any unsettled timer effects.
@@ -113,7 +113,7 @@ impl Current {
         if self.funded.is_some() {
             return Err(Error::Unsupported);
         }
-        if !treaty::cooperative_ready() || !treaty::can_switch() {
+        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
             return Err(Error::Protection);
         }
         // The integer-only stop contract cannot abandon a native segment.

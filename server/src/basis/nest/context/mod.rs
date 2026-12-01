@@ -36,8 +36,8 @@ pub struct ContextObservation {
 
 struct ContextRecord {
     view: ContextObservation,
-    #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
-    peer: Option<&'static crate::metal::memory::mmu::internal::SharedHart>,
+    #[cfg(limen_cooperative)]
+    peers: [Option<&'static crate::metal::memory::mmu::internal::SharedHart>; 2],
     initial_grant_due: bool,
     cpu: Option<ProcessorState>,
     requester: Option<requester::Member>,
@@ -135,8 +135,8 @@ impl ContextIndex {
                 phase: Phase::Open,
             },
             cpu: None,
-            #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
-            peer: None,
+            #[cfg(limen_cooperative)]
+            peers: [None; 2],
             initial_grant_due: false,
             requester: None,
             units: 0,
@@ -238,14 +238,14 @@ impl super::State {
         _admitting: bool,
     ) -> Result<(Phase, crate::metal::memory::mmu::treaty::Context), Error> {
         let original = self.active_context(id)?;
-        #[cfg(target_arch = "riscv64")]
-        if let Some(peer) = self
-            .context_record(id)?
-            .peer
-            .filter(|peer| !peer.returned())
-        {
+        let peers = self.context_record(id)?.peers;
+        if peers.iter().flatten().any(|peer| !peer.returned()) {
             self.check_shared_dispatch(id)?;
-            if let Some(native) = peer.native_here() {
+            if let Some((peer, native)) = peers
+                .iter()
+                .flatten()
+                .find_map(|peer| peer.native_here().map(|native| (peer, native)))
+            {
                 if _admitting && peer.closing() {
                     return Err(Error::Shut);
                 }
@@ -298,16 +298,14 @@ impl super::State {
         self.bootstrap.settle(key);
         Ok(())
     }
-    #[cfg(target_arch = "riscv64")]
     pub(super) fn close_shared_hart(&mut self, id: ContextId) -> Result<(), Error> {
-        if let Some(peer) = self.context_record(id)?.peer {
+        for peer in self.context_record(id)?.peers.iter().flatten() {
             peer.close();
         }
         Ok(())
     }
 
     fn close_context(&mut self, id: ContextId) -> Result<(), Error> {
-        #[cfg(target_arch = "riscv64")]
         self.close_shared_hart(id)?;
         let record = self.context_record(id)?;
         if record.view.phase == Phase::Open {
@@ -558,14 +556,14 @@ impl LocalNest<'_, '_> {
         result.map_err(|e| (original.expect("rejected Context retains original root"), e))
     }
 
-    /// Offer the installed ASID-zero CPU tree to one cooperative second hart.
+    /// Offer the installed tree to an additional CPU. The root retains two secondary positions.
     ///
     /// # Safety
     /// Qualify the peer for all trusted mappings, attributes and code in the
-    /// original tree. Preserve both harts' working environments. The peer
+    /// original tree. Preserve every resident CPU working environment. The peer
     /// runs admitted Units only and can fence and stop independently. Quiesce
     /// users across native edits until the original revision commits.
-    #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+    #[cfg(limen_cooperative)]
     pub unsafe fn share_installed_context(
         &mut self,
         processor: usize,
@@ -581,8 +579,8 @@ impl LocalNest<'_, '_> {
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            let peer = self.root.share(processor, slot).map_err(Error::Switch)?;
-            record.peer = Some(peer);
+            let (index, peer) = self.root.share(processor, slot).map_err(Error::Switch)?;
+            record.peers[index] = Some(peer);
             Ok(peer)
         })?
     }
