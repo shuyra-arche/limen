@@ -686,6 +686,9 @@ impl LocalNest<'_, '_> {
         let (mapping, span, indexed) = self.binding.state().acquire(|state| {
             state.record(self.id())?;
             let mapping = state.mappings.next_retirement();
+            if let Some(id) = mapping {
+                state.mappings.close(id)?;
+            }
             let span = state
                 .spans
                 .next_retirement()

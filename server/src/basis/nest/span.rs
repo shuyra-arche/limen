@@ -2,7 +2,7 @@
 
 use core::{cmp::Ordering, ptr};
 
-use limen_treaty::model::InternalRange;
+use limen_treaty::model::{InternalAddress, InternalRange};
 
 use crate::{
     basis::pend::{LeafAuthorization, Registration},

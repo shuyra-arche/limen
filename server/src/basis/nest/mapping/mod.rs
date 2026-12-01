@@ -201,6 +201,11 @@ impl MappingIndex {
         self.tree.is_empty()
     }
 
+    pub(super) fn close(&mut self, id: MappingId) -> Result<(), Error> {
+        self.original(id)?.accepting = 0;
+        Ok(())
+    }
+
     pub(super) fn next_retirement(&mut self) -> Option<MappingId> {
         let slot = self
             .tree
@@ -622,9 +627,7 @@ impl LocalNest<'_, '_> {
     pub fn begin_unmap(&mut self, id: MappingId) -> Result<(), Error> {
         self.binding.state().acquire(|state| {
             state.record(self.id())?;
-            let mapping = state.mappings.original(id)?;
-            mapping.accepting = 0;
-            Ok(())
+            state.mappings.close(id)
         })?
     }
 
