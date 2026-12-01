@@ -296,15 +296,44 @@ pub fn end_page_fault(
         .filter(|r| r.occupancy() == occupancy)
         .ok_or(Error::Gone)?;
     let report = receipt.page_fault().ok_or(Error::State)?;
-    with_unit_room(units, room, |units, room| {
+    let origin = units.state.acquire(|u| {
+        let (binding, _) = u.live(occupancy.unit())?;
+        Ok::<_, Error>(
+            binding
+                .fault
+                .zip(binding.memory.as_ref().map(ExecutionRef::binding)),
+        )
+    })??;
+    let mut space = TurnWorkspace::<4>::new();
+    let mut plan = space.plan();
+    plan.insert(&room.state).expect("Room");
+    plan.insert(&units.state).expect("Unit");
+    if let Some((slot, binding)) = origin {
+        plan.insert(&slot.0).expect("original fault");
+        plan.insert(binding.state()).expect("original Nest");
+    }
+    plan.acquire(TurnMode::Slow, |held| {
+        let (units, room) = held
+            .access_pair(&units.state, &room.state)
+            .expect("Room and Unit");
         room.check_unfunded(occupancy)?;
-        units.live(occupancy.unit())?;
+        let (b, _) = units.live(occupancy.unit())?;
+        if b.fault.map(core::ptr::from_ref) != origin.map(|(slot, _)| core::ptr::from_ref(slot)) {
+            return Err(Error::Gone);
+        }
         room.request_leave(occupancy, LeaveDestination::Release)?;
         units
             .begin_end(occupancy.unit(), End::Faulted(report))
             .expect("original stopped Unit");
         room.vacate(receipt).expect("original fault departure");
+        if let Some((slot, binding)) = origin
+            && let Some(notice) = held.access(&slot.0).expect("fault").and_then(|s| s.notice)
+        {
+            binding
+                .owner()
+                .close_fault_attempt(notice.attempt.request, held);
+        }
         local.settle(receipt);
         Ok(())
-    })
+    })?
 }

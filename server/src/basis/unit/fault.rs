@@ -5,6 +5,7 @@ use crate::{
         copy::FaultNotice,
         nest::{ContextPermit, RecoveryAttempt},
         pend::HoldingAccess,
+        sign::{SignId, TockId},
     },
     metal::sync::treaty::TurnLock,
 };
@@ -16,6 +17,8 @@ pub(crate) struct FaultContinuation {
     pub span: crate::basis::nest::SpanId,
     pub permit: HoldingAccess<ContextPermit>,
     pub deadline: u64,
+    pub sign: SignId,
+    pub wait: Option<(TockId, crate::metal::processor::treaty::PageFaultReport)>,
     pub notice: Option<FaultNotice>,
 }
 impl FaultSlot {

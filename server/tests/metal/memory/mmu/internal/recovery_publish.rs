@@ -50,13 +50,14 @@ pub(super) fn check(
         reserve,
         peer,
         page,
-        |inspect| {
+        |request, inspect| {
             use super::super::super::projections as remote;
             static RACING: AccessPreparation = AccessPreparation::new();
             let (context, permit) = peer;
-            let original = nest
-                .request_recovery(RecoveryAddress { context, ..terms }, permit, Fast)
-                .unwrap();
+            let original = request.unwrap_or_else(|| {
+                nest.request_recovery(RecoveryAddress { context, ..terms }, permit, Fast)
+                    .unwrap()
+            });
             let offered = RecoveryInput {
                 held,
                 publication,
@@ -75,20 +76,24 @@ pub(super) fn check(
             };
             let mapping = remote::publish(context, original, offered, &RACING, permit).unwrap();
             remote::advance(mapping.projection(), ProjectionProgress::Active);
-            inspect();
-            let view = mapping.projection();
-            let narrow = owner
-                .prepare_protect(view, 1, Rights::READ, permit)
-                .unwrap();
-            remote::narrow(narrow, 2);
-            remote::advance(view, ProjectionProgress::Pending);
-            // Between the native break and make the old leaf is absent, but
-            // its existing projection still owns the address and its change.
-            inspect();
-            remote::advance(view, ProjectionProgress::Active);
-            inspect();
+            inspect(true);
+            if request.is_none() {
+                let view = mapping.projection();
+                let narrow = owner
+                    .prepare_protect(view, 1, Rights::READ, permit)
+                    .unwrap();
+                remote::narrow(narrow, 2);
+                remote::advance(view, ProjectionProgress::Pending);
+                // The pending native change still owns the vacant address.
+                inspect(false);
+                remote::advance(view, ProjectionProgress::Active);
+                inspect(false);
+            }
             owner.retract_recovery(original, mapping).unwrap();
             remote::advance(mapping.projection(), ProjectionProgress::Removed);
+            if request.is_some() {
+                inspect(false);
+            }
             nest.acknowledge_recovery(
                 original,
                 Decision::Published {
@@ -99,6 +104,7 @@ pub(super) fn check(
             )
             .unwrap();
         },
+        INITIAL_WORD,
     );
     let first = nest.request_recovery(terms, pager, Fast).unwrap();
     let second = nest.request_recovery(terms, pager, Fast).unwrap();

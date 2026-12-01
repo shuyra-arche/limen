@@ -1,14 +1,19 @@
 //! Publish a trusted page-fault description after the exact native departure.
+mod parked;
+pub use parked::Parked;
+
 use super::{Current, Error, UnitPool, check_dispatchers};
 use crate::{
     basis::{
         copy::FaultNotice,
         nest::{ContextId, ContextPermit, CpuContextSlot, FaultTarget, LocalNest, RecoveryAttempt},
         pend::{self, HoldingAccess},
-        room::{Occupancy, Room},
+        room::{LeaveDestination, Occupancy, Room},
+        sign::Sign,
         unit::fault::{FaultContinuation, FaultSlot},
     },
     metal::{
+        chrono::treaty::Deadline,
         processor::treaty::{DispatchSet, PageFaultReport},
         sync::treaty::{TurnMode, TurnWorkspace},
     },
@@ -17,14 +22,22 @@ use crate::{
 impl Current {
     /// Pay for the original fault and fix its absolute deadline before executing
     /// the instruction. The dispatcher discovers the slot from this Unit.
-    pub fn bind_fault_source(
+    pub fn bind_fault_source<const N: usize>(
         &self,
         slot: &'static FaultSlot,
         span: crate::basis::nest::SpanId,
         permit: HoldingAccess<ContextPermit>,
-        deadline: u64,
+        sign: &'static Sign<'static, N, Occupancy>,
+        deadline: Deadline<'_>,
     ) -> Result<(), Error> {
         let occupancy = self.occupancy()?;
+        let deadline = sign.clock.count_for(deadline).ok_or(Error::Timing)?;
+        if sign.clock.processor() != occupancy.processor()
+            || deadline == u64::MAX
+            || sign.clock.sample().ok_or(Error::Timing)?.count() >= deadline
+        {
+            return Err(Error::Timing);
+        }
         let mut space = TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         plan.insert(&self.units.state).expect("Unit");
@@ -53,6 +66,8 @@ impl Current {
                 span,
                 permit,
                 deadline,
+                sign: sign.identity(),
+                wait: None,
                 notice: None,
             });
             Ok(())
@@ -101,9 +116,10 @@ impl<'a> Stopped<'a> {
         })
     }
     /// Submit using the address owner's own installed CPU tree.
-    pub fn deliver_local(
+    pub fn deliver_local<const N: usize>(
         &self,
         owner: &mut LocalNest<'_, '_>,
+        sign: &Sign<'_, N, Occupancy>,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
         if owner.context() != self.context {
@@ -112,18 +128,80 @@ impl<'a> Stopped<'a> {
         if let Some(old) = self.original()? {
             return Ok(old);
         }
-        self.deliver(owner.fault_target(self.report, mode)?, mode)
+        self.deliver(owner.fault_target(self.report, mode)?, sign, mode)
     }
     /// Submit from the independently installed additional CPU Context.
-    pub fn deliver_peer(
+    pub fn deliver_peer<const N: usize>(
         &self,
         owner: &CpuContextSlot,
+        sign: &Sign<'_, N, Occupancy>,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
         if let Some(old) = self.original()? {
             return Ok(old);
         }
-        self.deliver(owner.fault_target(self.context, self.report, mode)?, mode)
+        self.deliver(
+            owner.fault_target(self.context, self.report, mode)?,
+            sign,
+            mode,
+        )
+    }
+    /// Transfer the captured departure into the ordinary Room wait. The
+    /// continuation remains with the Unit and the dispatcher becomes available.
+    pub fn arm<const N: usize>(&self, sign: &Sign<'_, N, Occupancy>) -> Result<(), Error> {
+        let (_, local) = self.dispatchers.resident_dispatcher()?;
+        let receipt = local
+            .stopped()
+            .filter(|r| r.occupancy() == self.occupancy && r.page_fault() == Some(self.report))
+            .ok_or(Error::Gone)?;
+        let mut space = TurnWorkspace::<4>::new();
+        let mut plan = space.plan();
+        plan.insert(&self.units.state).expect("Unit");
+        plan.insert(&self.room.state).expect("Room");
+        plan.insert(&sign.deadlines).expect("Sign");
+        plan.insert(&self.slot.0).expect("fault");
+        plan.acquire(TurnMode::Slow, |held| {
+            let (binding, _) = held
+                .access(&self.units.state)
+                .expect("Unit")
+                .live(self.occupancy.unit())?;
+            if !binding.fault.is_some_and(|f| core::ptr::eq(f, self.slot)) {
+                return Err(Error::Gone);
+            }
+            let state = held
+                .access(&self.slot.0)
+                .expect("fault")
+                .as_ref()
+                .copied()
+                .ok_or(Error::Gone)?;
+            if state.sign != sign.identity()
+                || sign.clock.sample().ok_or(Error::Timing)?.count() >= state.deadline
+            {
+                return Err(Error::Timing);
+            }
+            if state.wait.is_some() || state.notice.is_none_or(|n| n.occupancy != self.occupancy) {
+                return Err(Error::State);
+            }
+            let (room, deadlines) = held
+                .access_pair(&self.room.state, &sign.deadlines)
+                .expect("Room and Sign");
+            room.check_unfunded(self.occupancy)?;
+            let tock = deadlines
+                .arm(self.occupancy, state.deadline)
+                .map_err(|_| Error::Capacity)?;
+            if let Err(e) = room.request_leave(self.occupancy, LeaveDestination::Wait(tock)) {
+                deadlines.unarm(tock, self.occupancy).expect("just armed");
+                return Err(e.into());
+            }
+            room.vacate(receipt).expect("original fault receipt");
+            held.access(&self.slot.0)
+                .expect("fault")
+                .as_mut()
+                .expect("original Unit")
+                .wait = Some((tock, self.report));
+            local.settle(receipt);
+            Ok(())
+        })?
     }
     fn original(&self) -> Result<Option<RecoveryAttempt>, Error> {
         if self.dispatchers.pending_page_fault(self.occupancy)? != Some(self.report) {
@@ -139,7 +217,12 @@ impl<'a> Stopped<'a> {
             }
         })?
     }
-    fn deliver(&self, target: FaultTarget, mode: TurnMode) -> Result<RecoveryAttempt, Error> {
+    fn deliver<const N: usize>(
+        &self,
+        target: FaultTarget,
+        sign: &Sign<'_, N, Occupancy>,
+        mode: TurnMode,
+    ) -> Result<RecoveryAttempt, Error> {
         let continuation = self.slot.0.acquire(|s| {
             s.filter(|r| r.unit == self.occupancy.unit())
                 .ok_or(Error::Gone)
@@ -182,6 +265,11 @@ impl<'a> Stopped<'a> {
             held.access(&self.room.state)
                 .expect("Room")
                 .check_occupied(self.occupancy)?;
+            if slot.sign != sign.identity()
+                || sign.clock.sample().ok_or(Error::Timing)?.count() >= slot.deadline
+            {
+                return Err(Error::Timing);
+            }
             target.validate(held)?;
             let attempt = request.commit(held)?;
             let notice = FaultNotice {

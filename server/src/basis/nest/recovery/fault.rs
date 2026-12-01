@@ -111,6 +111,66 @@ impl FaultTarget {
         current.check(held)
     }
     pub(crate) fn publish(&self, held: &mut TurnAccess<'_>, notice: FaultNotice) {
+        held.access(self.binding.state())
+            .expect("Nest")
+            .request(notice.attempt)
+            .expect("accepted original request")
+            .delivered = true;
         self.route.queue.publish(held, notice);
+    }
+}
+
+pub(crate) struct FaultRetry<'a> {
+    retry: request::Retry<'a>,
+    route: route::FaultRoute,
+    nest: &'a Nest,
+}
+impl Nest {
+    pub(crate) fn prepare_fault_retry(&self, notice: FaultNotice) -> Result<FaultRetry<'_>, Error> {
+        let retry = self.prepare_retry(notice.attempt)?;
+        if !retry.original.delivered || retry.original.terms != notice.target {
+            return Err(Error::Scope);
+        }
+        let route = self.state.acquire(|s| {
+            s.check_recovery_address(notice.target)?
+                .route
+                .ok_or(Error::Shut)
+        })??;
+        Ok(FaultRetry {
+            retry,
+            route,
+            nest: self,
+        })
+    }
+}
+impl<'a> FaultRetry<'a> {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'a, '_>) -> Result<(), Error> {
+        self.retry.plan(plan)?;
+        plan.insert(&self.route.queue.0)
+            .map_err(|_| Error::Capacity)?;
+        self.route.grant.plan_admission(plan).map_err(Error::Pend)
+    }
+    pub(crate) fn publish(
+        &self,
+        held: &mut TurnAccess<'_>,
+        previous: FaultNotice,
+    ) -> Result<FaultNotice, Error> {
+        let route = held
+            .access(&self.nest.state)
+            .expect("Nest")
+            .check_recovery_address(previous.target)?
+            .route
+            .ok_or(Error::Shut)?;
+        if route.grant != self.route.grant {
+            return Err(Error::Shut);
+        }
+        route.check(held)?;
+        let attempt = self.retry.commit(held)?;
+        let next = FaultNotice {
+            attempt,
+            ..previous
+        };
+        route.queue.publish(held, next);
+        Ok(next)
     }
 }
