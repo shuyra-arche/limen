@@ -23,6 +23,8 @@ pub enum ContextRights {
     BindRequester,
     /// Inspect, Shut and admission of an independently controlled requester.
     ManageDeviceContext,
+    /// Inspect, Shut, Project, Unproject and BindRequester on a device Context.
+    ManageDeviceProjections,
 }
 
 impl ContextRights {
@@ -42,6 +44,7 @@ impl ContextRights {
                 ContextRights::ManageCpuContext => 63,
                 ContextRights::BindRequester => 64,
                 ContextRights::ManageDeviceContext => 67,
+                ContextRights::ManageDeviceProjections => 107,
             }
         }
         bits(self) & bits(required) == bits(required)

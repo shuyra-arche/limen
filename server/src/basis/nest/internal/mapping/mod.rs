@@ -1,7 +1,9 @@
 //! Address ownership and retirement of ordinary LocalRoot Mappings.
 
+mod device;
 mod projection;
 mod secondary;
+pub(super) use device::DeviceWork;
 pub(super) use secondary::Secondaries;
 pub use secondary::{ProjectRequest, ProjectionStorage};
 
@@ -39,6 +41,25 @@ impl MappingId {
 
     pub fn projection(self) -> ProjectionId {
         ProjectionId::primary(self)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Backend {
+    InstalledCpu,
+    IdleDevice,
+}
+
+impl Backend {
+    fn context_phase(
+        self,
+        state: &mut super::State,
+        context: super::ContextId,
+    ) -> Result<Phase, Error> {
+        match self {
+            Self::InstalledCpu => state.active_context(context).map(|(phase, _)| phase),
+            Self::IdleDevice => state.additional_phase(context),
+        }
     }
 }
 
@@ -537,7 +558,32 @@ impl Editor<'_, '_, '_> {
         id: ProjectionId,
         mode: TurnMode,
     ) -> Result<ProjectionProgress, Error> {
-        let binding = self.binding;
+        let work = self
+            .work
+            .active
+            .as_ref()
+            .filter(|work| work.id == id)
+            .ok_or(Error::State)?;
+        let result = self.binding.complete_projection_removal(
+            id,
+            work.translation.range(),
+            mode,
+            |view, cell| view.finish_access(cell, id, &work.translation),
+        )?;
+        self.work.active = None;
+        Ok(result)
+    }
+}
+
+impl super::Binding {
+    fn complete_projection_removal(
+        self,
+        id: ProjectionId,
+        range: InternalRange,
+        mode: TurnMode,
+        finish: impl FnOnce(&Projection, &mut cell::CellTurn<'_>) -> Result<(), Error>,
+    ) -> Result<ProjectionProgress, Error> {
+        let binding = self;
         let mapping_id = id.mapping();
         let (slot, retirement, grants) = binding.state().acquire(|state| {
             let retirement = state.mappings.original(mapping_id)?.retirement;
@@ -565,15 +611,7 @@ impl Editor<'_, '_, '_> {
                 Some(_) => matches!(mapping.primary, Inline::Settled(_)),
             };
             let view = state.view(id)?;
-            let work = self
-                .work
-                .active
-                .as_ref()
-                .filter(|work| work.id == id)
-                .ok_or(Error::State)?;
-            if view.projection.phase != ProjectionPhase::Removing
-                || view.range != work.translation.range()
-            {
+            if view.projection.phase != ProjectionPhase::Removing || view.range != range {
                 return Err(Error::State);
             }
             let snapshot = view.projection.observation(view.placement, view.range);
@@ -587,8 +625,7 @@ impl Editor<'_, '_, '_> {
             };
             let (state, mut cell) = slot.together(held, binding.state());
             let view = state.view(id)?;
-            view.projection
-                .finish_access(&mut cell, id, &work.translation)?;
+            finish(view.projection, &mut cell)?;
             let mapping = state
                 .mappings
                 .original(mapping_id)
@@ -633,7 +670,6 @@ impl Editor<'_, '_, '_> {
             if let Some((receiver, receipt)) = retirement.zip(receipt) {
                 receiver.complete(held, receipt);
             }
-            self.work.active = None;
             Ok(ProjectionProgress::Removed)
         })?
     }

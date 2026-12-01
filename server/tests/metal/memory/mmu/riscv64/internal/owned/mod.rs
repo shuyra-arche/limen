@@ -62,6 +62,7 @@ use memory::{extent, mapped, retirement};
 mod pool_material;
 
 mod device;
+mod device_projection;
 mod distinct;
 mod projections;
 mod smp;
@@ -993,9 +994,10 @@ pub fn check(boot: &mut Boot<'_>) {
     let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
     let issuer = unsafe { (&mut *(&raw mut ISSUER)).write(issuer) };
     distinct::check(&mut owner, &tree, boot, range);
-    device::with_controller(&device_tree, device_registers, |format, source| {
+    device::with_controller(&device_tree, device_registers, |format, source, prior| {
         check_contexts(nest, &mut owner, &tree, format);
         device::check_binding(nest, &mut owner, &tree, format, source);
+        device_projection::check(nest, &mut owner, &tree, format, source, prior);
     });
     check_processor_context(nest, &mut owner, &tree, boot, range, issuer);
     let other = retain_other_context(&mut owner, &tree);

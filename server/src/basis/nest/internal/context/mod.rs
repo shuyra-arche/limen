@@ -85,7 +85,7 @@ pub(super) enum Material {
     Processor,
     Frozen(RetainedRoot<CellPage>),
     Retiring(RootRetirement<CellPage>),
-    Device(FrozenTree<CellPage>),
+    Device(FrozenTree<CellPage>, Option<super::mapping::DeviceWork>),
     DeviceRetiring(TreeRetirement<CellPage>),
     DeviceBound(crate::metal::memory::mmu::external::iommu::table::TreeUse<CellPage>),
 }
@@ -163,6 +163,10 @@ impl super::State {
         let index = self.contexts.as_mut().ok_or(Error::Gone)?;
         let key = index.key(id)?;
         index.records.get_mut(key).ok_or(Error::Gone)
+    }
+
+    pub(super) fn additional_phase(&mut self, id: ContextId) -> Result<Phase, Error> {
+        Ok(self.additional(id)?.view.phase)
     }
 
     pub(super) fn active_context(
@@ -361,7 +365,7 @@ impl LocalNest<'_, '_> {
             receiver,
             ContextRights::InspectAndShut,
             mode,
-            |root| (root.id(), Material::Device(root)),
+            |root| (root.id(), Material::Device(root, None)),
         )
     }
 
@@ -384,7 +388,31 @@ impl LocalNest<'_, '_> {
             receiver,
             ContextRights::ManageDeviceContext,
             mode,
-            |root| (root.id(), Material::Device(root)),
+            |root| (root.id(), Material::Device(root, None)),
+        )
+    }
+
+    /// Create a device Context with explicit authority to add and remove
+    /// ordinary data projections on the idle tree.
+    ///
+    /// # Safety
+    /// Satisfy the same empty-tree, installation and settlement contract as
+    /// `create_device_context`. Supply a linked leaf path for each intended IOVA.
+    pub unsafe fn create_projectable_device_context(
+        &mut self,
+        root: FrozenTree<CellPage>,
+        receiver: &'static DirectSlot<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<
+        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
+        (FrozenTree<CellPage>, Error),
+    > {
+        self.publish_context(
+            root,
+            receiver,
+            ContextRights::ManageDeviceProjections,
+            mode,
+            |root| (root.id(), Material::Device(root, None)),
         )
     }
 
@@ -540,8 +568,13 @@ impl LocalNest<'_, '_> {
                 return Ok(Progress::Pending);
             }
             Material::DeviceBound(_) => return Ok(Progress::Pending),
-            Material::Device(_) => {
-                let Some(Material::Device(root)) = slot.take() else {
+            Material::Device(_, Some(work)) => {
+                let projection = work.id;
+                self.advance_device_projection(projection, mode)?;
+                return Ok(Progress::Pending);
+            }
+            Material::Device(_, None) => {
+                let Some(Material::Device(root, None)) = slot.take() else {
                     unreachable!()
                 };
                 // The idle tree was either surrendered at creation or returned
@@ -549,7 +582,7 @@ impl LocalNest<'_, '_> {
                 match unsafe { root.begin_retirement(mode) } {
                     Ok(retirement) => *slot = Some(Material::DeviceRetiring(retirement)),
                     Err((root, error)) => {
-                        *slot = Some(Material::Device(root));
+                        *slot = Some(Material::Device(root, None));
                         return Err(Error::Table(error));
                     }
                 }

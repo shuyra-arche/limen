@@ -98,6 +98,25 @@ impl PreparedAccess {
         owner: AccessConsumer,
         context: crate::basis::nest::ContextId,
     ) -> Result<AcceptedAccess, Error> {
+        self.accept_scoped(held, owner, super::Audience::Cpu(context))
+    }
+
+    pub(in crate::basis) fn accept_for_requester(
+        &self,
+        held: &mut TurnAccess<'_>,
+        owner: AccessConsumer,
+        context: crate::basis::nest::ContextId,
+        source: crate::basis::nest::RequesterSlotId,
+    ) -> Result<AcceptedAccess, Error> {
+        self.accept_scoped(held, owner, super::Audience::Requester(context, source))
+    }
+
+    fn accept_scoped(
+        &self,
+        held: &mut TurnAccess<'_>,
+        owner: AccessConsumer,
+        target: super::Audience,
+    ) -> Result<AcceptedAccess, Error> {
         let cell_id = self.id.0.scope();
         let source = held.access(&self.source.0).expect("original Cell holding");
         let original = CellConstruction::original(source, cell_id)?;
@@ -115,9 +134,9 @@ impl PreparedAccess {
             .as_ref()
             .filter(|p| p.access.id == self.id)
             .ok_or(Error::Scope)?;
-        let audience_matches = match original.context {
-            Some(allowed) => allowed == context,
-            None => context.is_local(),
+        let audience_matches = match original.audience {
+            Some(allowed) => allowed == target,
+            None => matches!(target, super::Audience::Cpu(context) if context.is_local()),
         };
         if !ptr::eq(original.slot, self.slot)
             || !ptr::eq(original.source, self.source)

@@ -260,10 +260,10 @@ impl LocalNest<'_, '_> {
             };
             let slot = &mut self.context_material.as_mut().expect("published Contexts")
                 [key.slot().index()];
-            if !matches!(slot, Some(Material::Device(_))) {
+            if !matches!(slot, Some(Material::Device(_, None))) {
                 return Err(Error::State);
             }
-            let Some(Material::Device(tree)) = slot.take() else {
+            let Some(Material::Device(tree, None)) = slot.take() else {
                 unreachable!()
             };
             // Every tree in this state is empty and idle. The native owner
@@ -292,7 +292,7 @@ impl LocalNest<'_, '_> {
                     Ok(original)
                 }
                 Err((tree, e)) => {
-                    *slot = Some(Material::Device(tree));
+                    *slot = Some(Material::Device(tree, None));
                     Err(Error::Iommu(e))
                 }
             }
@@ -384,6 +384,7 @@ impl LocalNest<'_, '_> {
                             .into_withdrawn_tree()
                             .ok()
                             .expect("confirmed withdrawal"),
+                        None,
                     ));
                     record.requester = None;
                     if let Some(grant) = grant {

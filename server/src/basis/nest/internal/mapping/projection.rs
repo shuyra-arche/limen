@@ -176,13 +176,13 @@ impl Projection {
         rights: Rights,
         access: AcceptedAccess,
         authorization: Option<Registration>,
-        translation: LocalTranslation<CellPage>,
+        translation: impl Into<Option<LocalTranslation<CellPage>>>,
     ) -> Self {
         Self {
             rights,
             access,
             authorization,
-            translation: Some(translation),
+            translation: translation.into(),
             revision: 1,
             target: None,
             phase: ProjectionPhase::Installing,
@@ -315,6 +315,16 @@ impl Binding {
         mode: TurnMode,
         operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
+        self.with_projection_gates(id, mode, super::Backend::InstalledCpu, operation)
+    }
+
+    pub(super) fn with_projection_gates<R>(
+        self,
+        id: ProjectionId,
+        mode: TurnMode,
+        backend: super::Backend,
+        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
         let (slot, grants) = self.state().acquire(|state| {
             let projection = state.view(id)?.projection;
             let slot = projection.access.slot();
@@ -352,8 +362,8 @@ impl Binding {
                 Err(Error::Shut) => false,
                 Err(error) => return Err(error),
             };
-            let context_open =
-                id.context().is_local() || state.active_context(id.context())?.0 == Phase::Open;
+            let context_open = id.context().is_local()
+                || backend.context_phase(state, id.context())? == Phase::Open;
             let mapping = state.view(id)?;
             if !context_open
                 || !grant_open
