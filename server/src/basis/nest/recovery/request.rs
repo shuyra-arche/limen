@@ -4,7 +4,7 @@ use super::*;
 use crate::basis::{
     cell::AccessId,
     flat::{ContentPublication, HeldAt},
-    nest::{ContextId, ContextPermit, MappingId},
+    nest::{ContextId, ContextPermit, MappingId, ProjectionId},
     pend::{Registration, UseTarget},
 };
 use crate::metal::identity::treaty::{Generation, Key, Slot};
@@ -40,7 +40,8 @@ pub enum RecoveryDecision {
     Cancelled,
     Published {
         input: RecoveryInput,
-        mapping: MappingId,
+        projection: ProjectionId,
+        revision: u64,
     },
 }
 

@@ -2,7 +2,7 @@
 use super::{request::Request, *};
 use crate::basis::{
     cell::{AccessPreparation, CellRegion},
-    nest::{Binding, ContextPermit, MappingId, MappingSource, Placement},
+    nest::{Binding, ContextPermit, MappingId, MappingSource, Placement, ProjectionId},
     pend::{MAX_DEPTH, Registration},
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
@@ -81,7 +81,12 @@ impl MappingSource for Publish {
 }
 
 impl Publish {
-    pub(in crate::basis::nest) fn record(&self, held: &mut TurnAccess<'_>, mapping: MappingId) {
+    pub(in crate::basis::nest) fn record(
+        &self,
+        held: &mut TurnAccess<'_>,
+        projection: ProjectionId,
+        revision: u64,
+    ) {
         if self.existing.is_none() {
             let state = held.access(self.binding.state()).expect("original Nest");
             state
@@ -89,7 +94,11 @@ impl Publish {
                 .iter_mut()
                 .find(|e| e.origin.is_none())
                 .expect("prepaid mapping origin")
-                .origin = Some((mapping, self.input.held, self.input.publication));
+                .origin = Some((
+                projection.mapping(),
+                self.input.held,
+                self.input.publication,
+            ));
         }
         let r = held
             .access(self.binding.state())
@@ -98,7 +107,8 @@ impl Publish {
             .expect("original attempt");
         r.decision = RecoveryDecision::Published {
             input: self.input,
-            mapping,
+            projection,
+            revision,
         };
     }
 }
@@ -117,16 +127,32 @@ impl LocalNest<'_, '_> {
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
     ) -> Result<MappingId, Error> {
+        unsafe {
+            self.projection_editor()
+                .publish_recovery(attempt, input, receiver, permit, mode)
+        }
+    }
+}
+impl super::super::mapping::Editor<'_, '_, '_> {
+    pub(in crate::basis::nest) unsafe fn publish_recovery(
+        &mut self,
+        attempt: RecoveryAttempt,
+        input: RecoveryInput,
+        receiver: &'static AccessPreparation,
+        permit: HoldingAccess<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<MappingId, Error> {
         let binding = self.binding;
         let original = binding.state().acquire(|s| s.request(attempt).copied())??;
-        if original.terms.context != self.context() {
+        if original.terms.context != binding.context() {
             return Err(Error::Scope);
         }
         match original.decision {
             RecoveryDecision::Published {
                 input: prior,
-                mapping,
-            } if prior == input => return Ok(mapping),
+                projection,
+                ..
+            } if prior == input => return Ok(projection.mapping()),
             RecoveryDecision::Published { .. } => return Err(Error::Conflict),
             RecoveryDecision::Cancelled => return Err(Error::Shut),
             RecoveryDecision::Waiting => {}
@@ -137,7 +163,9 @@ impl LocalNest<'_, '_> {
         let prepared = receiver.discover(input.access).map_err(Error::Cell)?;
         let address =
             InternalAddress::new(original.terms.address.get() & !(super::super::PAGE_BYTES - 1));
-        let existing = self.mapping_at(address)?.map(|m| m.id);
+        let existing = binding
+            .state()
+            .acquire(|state| state.mappings.at(address).map(|m| m.id))?;
         let work = Publish {
             binding,
             existing,
@@ -149,7 +177,22 @@ impl LocalNest<'_, '_> {
             permit,
         };
         if let Some(existing) = existing {
-            return self.observe_recovery_mapping(existing, &work, &prepared, mode);
+            let view = binding
+                .state()
+                .acquire(|state| state.at_endpoints(existing, binding.context()))??;
+            if let Some(view) = view {
+                return self.observe_recovery_mapping(view, &work, &prepared, mode);
+            }
+            let project = super::super::ProjectRequest {
+                mapping: existing,
+                context: binding.context(),
+                rights: work.rights,
+                permit,
+            };
+            unsafe {
+                self.project_checked(project, receiver, input.access, Some(&work), mode)?;
+            }
+            return Ok(existing);
         }
         unsafe {
             self.map_checked::<{ 7 + 2 * MAX_DEPTH + HOLDING_TURNS }>(
@@ -162,7 +205,9 @@ impl LocalNest<'_, '_> {
             )
         }
     }
+}
 
+impl LocalNest<'_, '_> {
     pub fn retract_recovery(
         &mut self,
         attempt: RecoveryAttempt,
@@ -170,8 +215,8 @@ impl LocalNest<'_, '_> {
     ) -> Result<(), Error> {
         self.binding.state().acquire(|state| {
             let r = state.request(attempt)?;
-            if r.terms.context != self.context()
-                || !matches!(r.decision,RecoveryDecision::Published{mapping:id,..} if id==mapping)
+            if r.terms.context.nest() != self.id()
+                || !matches!(r.decision,RecoveryDecision::Published{projection,..} if projection.mapping()==mapping)
             {
                 return Err(Error::Scope);
             }

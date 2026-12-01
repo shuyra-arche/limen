@@ -118,6 +118,15 @@ impl PreparedAccess {
         held: &mut TurnAccess<'_>,
         target: Audience,
     ) -> Result<Audience, Error> {
+        self.resolve_preparation(held, target, None)
+    }
+
+    fn resolve_preparation(
+        &self,
+        held: &mut TurnAccess<'_>,
+        target: Audience,
+        consumer: Option<AccessConsumer>,
+    ) -> Result<Audience, Error> {
         let cell_id = self.id.0.scope();
         let source = held.access(&self.source.0).expect("original Cell holding");
         let original = CellConstruction::original(source, cell_id)?;
@@ -157,13 +166,24 @@ impl PreparedAccess {
             return Err(Error::Scope);
         }
         let record = state.accesses.ordinary()?.original(self.id)?;
-        record.check_prepared_ordinary(
-            &original.access,
-            self.receiver,
-            self.source,
-            self.range,
-            self.rights,
-        )?;
+        if let Some(owner) = consumer {
+            record.accept_ordinary(
+                &original.access,
+                self.receiver,
+                self.source,
+                self.range,
+                self.rights,
+                owner,
+            )?;
+        } else {
+            record.check_prepared_ordinary(
+                &original.access,
+                self.receiver,
+                self.source,
+                self.range,
+                self.rights,
+            )?;
+        }
         Ok(audience)
     }
 
@@ -176,10 +196,8 @@ impl PreparedAccess {
         owner: AccessConsumer,
         target: Audience,
     ) -> Result<AcceptedAccess, Error> {
-        let audience = self.check_prepared(held, target)?;
-        let (receiver, locked) = self.slot.together(held, &self.receiver.0);
-        let record = locked.state.accesses.ordinary()?.original(self.id)?;
-        record.state = AccessState::Accepted(owner);
+        let audience = self.resolve_preparation(held, target, Some(owner))?;
+        let receiver = held.access(&self.receiver.0).expect("original receiver");
         let original = receiver.take().expect("validated prepared access");
         Ok(AcceptedAccess {
             slot: self.slot,

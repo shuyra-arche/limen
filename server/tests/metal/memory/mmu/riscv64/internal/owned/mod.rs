@@ -773,6 +773,22 @@ fn check_processor_context(
         .range(ByteLength::new(PAGE))
         .unwrap();
     check_private_image(owner, primary, &peer, id, address);
+    let data_start = BASE + (PAGES as u64 - 2) * PAGE;
+    unsafe {
+        mapping::flat_recoverable::check(
+            owner,
+            nest,
+            pager,
+            (id, edits),
+            issuer,
+            primary.allowance,
+            extent(data_start, data_start + 2 * PAGE),
+            mapped,
+            ALIAS + PAGE,
+            &|at| (at as *const u64).read_volatile(),
+            &|at, v| (at as *mut u64).write_volatile(v),
+        );
+    }
     let (project, project_revoker) = owner
         .derive_context(admin, &PROJECT, nest::ContextRights::Project, Fast)
         .unwrap();

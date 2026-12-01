@@ -25,7 +25,15 @@ static RECEIPT: MappingRetirement = MappingRetirement::new();
 const ADDRESS: u64 = ALIAS + PAGE;
 
 enum Command {
-    Project(ProjectRequest, AccessId),
+    Project(ProjectRequest, AccessId, &'static AccessPreparation),
+    Publish(
+        nest::ContextId,
+        nest::RecoveryAttempt,
+        nest::RecoveryInput,
+        &'static AccessPreparation,
+        HoldingAccess<nest::ContextPermit>,
+    ),
+    ReadWord(u64, u64),
     Protect(
         nest::ProtectRequest,
         Option<AccessId>,
@@ -48,17 +56,53 @@ fn issue(command: Command) {
 }
 
 fn project(request: ProjectRequest, access: AccessId) -> Result<ProjectionId, nest::Error> {
-    issue(Command::Project(request, access));
+    project_from(request, access, &PEER)
+}
+pub(super) fn project_from(
+    request: ProjectRequest,
+    access: AccessId,
+    receiver: &'static AccessPreparation,
+) -> Result<ProjectionId, nest::Error> {
+    issue(Command::Project(request, access, receiver));
     RESULT.acquire(|s| s.take().unwrap()).unwrap()
+}
+
+pub(super) fn publish(
+    context: nest::ContextId,
+    attempt: nest::RecoveryAttempt,
+    input: nest::RecoveryInput,
+    receiver: &'static AccessPreparation,
+    permit: HoldingAccess<nest::ContextPermit>,
+) -> Result<nest::MappingId, nest::Error> {
+    issue(Command::Publish(context, attempt, input, receiver, permit));
+    RESULT
+        .acquire(|s| s.take().unwrap().map(|id| id.mapping()))
+        .unwrap()
+}
+pub(super) fn advance(id: ProjectionId, progress: ProjectionProgress) {
+    issue(Command::Advance(id, progress));
+}
+pub(super) fn read_word(address: u64, value: u64) {
+    issue(Command::ReadWord(address, value));
 }
 
 pub(super) fn on_peer(slot: &CpuContextSlot) {
     match COMMAND.acquire(|s| s.take().unwrap()).unwrap() {
-        Command::Project(request, access) => {
-            let result = unsafe { slot.project(request, &PEER, access, Fast) };
+        Command::Project(request, access, receiver) => {
+            let result = unsafe { slot.project(request, receiver, access, Fast) };
             RESULT
                 .acquire(|s| assert!(s.replace(result).is_none()))
                 .unwrap();
+        }
+        Command::Publish(context, attempt, input, receiver, permit) => {
+            let result =
+                unsafe { slot.publish_recovery(context, attempt, input, receiver, permit, Fast) };
+            RESULT
+                .acquire(|s| assert!(s.replace(result.map(|m| m.projection())).is_none()))
+                .unwrap();
+        }
+        Command::ReadWord(address, expected) => {
+            assert_eq!(unsafe { (address as *const u64).read_volatile() }, expected);
         }
         Command::Advance(id, expected) => {
             assert_eq!(unsafe { slot.advance_projection(id, Fast) }, Ok(expected));

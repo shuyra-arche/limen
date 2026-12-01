@@ -401,7 +401,12 @@ impl Binding {
                 state.projection_grants(id)?
             };
             let placement = state.view(id)?.placement;
-            let recovery = state.placement_source(placement)?.map(|r| r.source);
+            let recovery = match placement {
+                super::Placement::Reserved(span) if state.spans.is_recoverable(span)? => {
+                    Some(self.nest)
+                }
+                _ => None,
+            };
             Ok::<_, Error>((slot, grants, recovery))
         })??;
         Ok(ProjectionAdmission {
@@ -420,7 +425,7 @@ pub(in crate::basis::nest) struct ProjectionAdmission {
     id: ProjectionId,
     slot: &'static cell::CellSlot,
     grants: [Option<Registration>; 2],
-    recovery: Option<crate::basis::flat::BoundSource>,
+    recovery: Option<&'static super::super::Nest>,
 }
 
 impl ProjectionAdmission {
@@ -428,8 +433,8 @@ impl ProjectionAdmission {
         &self,
         plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
-        if let Some(source) = self.recovery {
-            source.plan(plan).map_err(Error::Flat)?;
+        if let Some(nest) = self.recovery {
+            nest.plan_recovery_view(self.id, plan)?;
         }
         self.slot.plan(plan);
         for grant in self.grants.into_iter().flatten() {
@@ -471,7 +476,7 @@ impl ProjectionAdmission {
             recovery,
         } = *self;
         let mut grant_open = match recovery {
-            Some(source) => binding.recovery_content(id.mapping(), source, held)?,
+            Some(_) => binding.check_recovery_view(id, held)?,
             None => true,
         };
         for grant in grants.into_iter().flatten() {
@@ -520,7 +525,7 @@ pub(in super::super) struct Editor<'a, 'control, 'scope> {
 }
 
 impl<'control, 'scope> LocalNest<'control, 'scope> {
-    pub(super) fn projection_editor(&mut self) -> Editor<'_, 'control, 'scope> {
+    pub(in crate::basis::nest) fn projection_editor(&mut self) -> Editor<'_, 'control, 'scope> {
         Editor {
             binding: self.binding,
             root: &mut self.root,

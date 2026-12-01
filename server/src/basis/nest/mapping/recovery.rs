@@ -3,26 +3,23 @@
 use super::super::{
     Binding, Error, Nest, RecoveryAttempt, RecoveryDecision, recovery::publication::Publish,
 };
-use super::{Backend, LocalNest, MappingId, MappingSource, Placement, ProjectionPhase};
+use super::{Backend, Editor, MappingId, MappingSource, Placement, ProjectionPhase};
 use crate::basis::{
     cell::PreparedAccess,
     pend::{HOLDING_TURNS, MAX_DEPTH},
 };
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 
-impl LocalNest<'_, '_> {
+impl Editor<'_, '_, '_> {
     pub(in crate::basis::nest) fn observe_recovery_mapping(
         &self,
-        mapping: MappingId,
+        id: super::ProjectionId,
         publish: &Publish,
         input: &PreparedAccess,
         mode: TurnMode,
     ) -> Result<MappingId, Error> {
         let binding = self.binding;
-        let id = binding
-            .state()
-            .acquire(|s| s.at_endpoints(mapping, self.context()))??
-            .ok_or(Error::Scope)?;
+        let mapping = id.mapping();
         let admission = binding.projection_admission(id)?;
         let mut workspace = TurnWorkspace::<{ 12 + HOLDING_TURNS + 3 * MAX_DEPTH }>::new();
         let mut plan = workspace.plan();
@@ -42,24 +39,33 @@ impl LocalNest<'_, '_> {
             }
             state.allows_new_effect(range)?;
             let span = state.spans.observe(publish.original.terms.span)?.range;
-            let audience = state.cpu_audience(self.context(), input.audience)?;
+            let audience = state.cpu_audience(binding.context(), input.audience)?;
             input.check_prepared(held, audience).map_err(Error::Cell)?;
             publish.validate(held, span, range, target)?;
-            admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
-                if view.projection.phase != ProjectionPhase::Active
-                    || !view.projection.rights.covers(publish.rights)
-                {
-                    return Err(Error::Shut);
-                }
-                Ok(())
-            })?;
-            publish.record(held, mapping);
+            let revision =
+                admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
+                    if view.projection.phase != ProjectionPhase::Active
+                        || !view.projection.rights.covers(publish.rights)
+                    {
+                        return Err(Error::Shut);
+                    }
+                    Ok(view.projection.revision)
+                })?;
+            publish.record(held, id, revision);
             Ok(mapping)
         })?
     }
 }
 
 impl Nest {
+    pub(super) fn plan_recovery_view(
+        &self,
+        id: super::ProjectionId,
+        plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
+    ) -> Result<(), Error> {
+        let source = self.state.acquire(|s| s.view_source(id))??;
+        source.plan(plan).map_err(Error::Flat)
+    }
     /// Ready is a current joint observation of the original installed view.
     /// An old successful publication can still be read after Ready is lost.
     pub fn recovery_ready(
@@ -68,21 +74,19 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<bool, Error> {
         let r = self.state.acquire(|s| s.request(attempt).copied())??;
-        let RecoveryDecision::Published { input, mapping } = r.decision else {
+        let RecoveryDecision::Published {
+            input,
+            projection: id,
+            revision,
+        } = r.decision
+        else {
             return Ok(false);
         };
         let Some(grant) = r.grant else {
             return Ok(false);
         };
         let binding = Binding::candidate(self, r.terms.context);
-        let candidate = binding
-            .state()
-            .acquire(|state| state.at_endpoints(mapping, r.terms.context))?;
-        let id = match candidate {
-            Ok(Some(id)) => id,
-            Ok(None) | Err(Error::Gone) => return Ok(false),
-            Err(e) => return Err(e),
-        };
+        let mapping = id.mapping();
         let admission = match binding.projection_admission(id) {
             Ok(a) => a,
             Err(Error::Gone) => return Ok(false),
@@ -116,7 +120,8 @@ impl Nest {
                 .check_resident(held, span, range, target, input.held, input.publication)
                 .map_err(Error::Flat)?;
             admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
-                Ok(view.projection.phase == ProjectionPhase::Active
+                Ok(view.projection.revision == revision
+                    && view.projection.phase == ProjectionPhase::Active
                     && view.projection.rights.covers(r.terms.access))
             })
         })?;
@@ -139,6 +144,16 @@ impl Nest {
 }
 
 impl super::super::State {
+    fn view_source(
+        &mut self,
+        id: super::ProjectionId,
+    ) -> Result<crate::basis::flat::BoundSource, Error> {
+        let placement = self.view(id)?.placement;
+        Ok(self
+            .placement_source(placement)?
+            .ok_or(Error::State)?
+            .source)
+    }
     pub(in crate::basis::nest) fn content_origin(
         &self,
         mapping: MappingId,
@@ -154,6 +169,18 @@ impl super::super::State {
     }
 }
 impl Binding {
+    pub(super) fn check_recovery_view(
+        self,
+        id: super::ProjectionId,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+    ) -> Result<bool, Error> {
+        let source = held
+            .access(self.state())
+            .expect("original Nest")
+            .view_source(id)?;
+        self.recovery_content(id.mapping(), source, held)
+    }
+
     pub(super) fn recovery_content(
         self,
         id: MappingId,

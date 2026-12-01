@@ -255,7 +255,7 @@ impl MappingIndex {
         Some(mapping.id)
     }
 
-    fn at(&self, address: InternalAddress) -> Option<MappingObservation> {
+    pub(super) fn at(&self, address: InternalAddress) -> Option<MappingObservation> {
         let slot = self.tree.find(|slot| {
             let (_, mapping) = self
                 .entries
@@ -448,6 +448,23 @@ impl LocalNest<'_, '_> {
         source: Option<&dyn MappingSource>,
         mode: TurnMode,
     ) -> Result<MappingId, Error> {
+        unsafe {
+            self.projection_editor()
+                .map_checked::<TURNS>(placement, address, receiver, access, source, mode)
+        }
+    }
+}
+
+impl Editor<'_, '_, '_> {
+    pub(crate) unsafe fn map_checked<const TURNS: usize>(
+        &mut self,
+        placement: Placement,
+        address: InternalAddress,
+        receiver: &'static AccessPreparation,
+        access: AccessId,
+        source: Option<&dyn MappingSource>,
+        mode: TurnMode,
+    ) -> Result<MappingId, Error> {
         if self.work.prepared.is_some() {
             return Err(Error::Busy);
         }
@@ -478,7 +495,14 @@ impl LocalNest<'_, '_> {
                 Placement::Standalone => Ok(None),
             }
         })??;
-        self.check_layout(placement, range, mode)?;
+        if self.root.has_pending_edit() {
+            return Err(Error::Table(super::TableError::State));
+        }
+        if (placement == Placement::Standalone || !binding.context().in_bootstrap_position())
+            && !self.root.admits_span(range, mode).map_err(Error::Table)?
+        {
+            return Err(Error::Scope);
+        }
         let mut workspace = TurnWorkspace::<TURNS>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
@@ -577,7 +601,7 @@ impl LocalNest<'_, '_> {
                     span_registration,
                 );
                 if let Some(publish) = recovery {
-                    publish.record(held, id);
+                    publish.record(held, projection, 1);
                 }
                 Ok(id)
             })

@@ -363,6 +363,20 @@ impl AccessRecord {
         }
     }
 
+    fn accept_ordinary(
+        &mut self,
+        access: &CellAccess,
+        receiver: &AccessPreparation,
+        source: &CellConstruction,
+        range: ByteRange,
+        rights: Rights,
+        consumer: AccessConsumer,
+    ) -> Result<(), Error> {
+        self.check_prepared_ordinary(access, receiver, source, range, rights)?;
+        self.state = AccessState::Accepted(consumer);
+        Ok(())
+    }
+
     fn check_prepared_ordinary(
         &self,
         access: &CellAccess,

@@ -111,7 +111,7 @@ static MAINTENANCE_ZERO: MaintenanceZero = MaintenanceZero::new();
 #[path = "flat_conversion.rs"]
 mod flat_conversion;
 #[path = "flat_recoverable.rs"]
-mod flat_recoverable;
+pub(super) mod flat_recoverable;
 #[path = "mapping_target.rs"]
 mod mapping_target;
 
@@ -330,6 +330,9 @@ pub(super) unsafe fn check(
         )
     };
     unsafe { flat_conversion::check(owner, allowance, physical, mapped, address, &load, &store) };
+    #[cfg(target_arch = "riscv64")]
+    let _ = (nest, pager);
+    #[cfg(not(target_arch = "riscv64"))]
     unsafe {
         flat_recoverable::check(
             owner,
