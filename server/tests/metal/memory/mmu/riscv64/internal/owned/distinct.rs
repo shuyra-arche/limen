@@ -112,10 +112,12 @@ static mut CONTROL: MaybeUninit<limen_server::metal::memory::mmu::treaty::LocalC
     MaybeUninit::uninit();
 static mut OWNER: MaybeUninit<LocalNest<'static, 'static>> = MaybeUninit::uninit();
 
-pub(super) fn start(root: RetainedRoot<CellPage>, firmware: core::ops::Range<usize>) {
-    use limen_server::metal::{
-        platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus,
-    };
+#[inline(never)]
+fn check_empty_domain() -> (
+    &'static Nest,
+    nest::NestId,
+    limen_server::basis::pend::HoldingAccess<nest::NestManagement>,
+) {
     static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
@@ -175,6 +177,14 @@ pub(super) fn start(root: RetainedRoot<CellPage>, firmware: core::ops::Range<usi
     let (next, management, _, _) = nest.publish_empty(window, &NEXT, Fast).unwrap();
     assert_ne!(next, id);
     assert_eq!(closer.shut(), Err(nest::Error::Gone));
+    (nest, next, management)
+}
+
+pub(super) fn start(root: RetainedRoot<CellPage>, firmware: core::ops::Range<usize>) {
+    use limen_server::metal::{
+        platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus,
+    };
+    let (nest, next, management) = check_empty_domain();
     // Both working trees map the firmware bytes throughout this handshake.
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
     let tree = DeviceTree::new(bytes).unwrap();
@@ -185,10 +195,14 @@ pub(super) fn start(root: RetainedRoot<CellPage>, firmware: core::ops::Range<usi
     let control = unsafe { (&mut *(&raw mut CONTROL)).write(admit_context(mmu).unwrap()) };
     let mut bound = unsafe { root.bind(control, Fast) }.ok().unwrap();
     unsafe { bound.install() }.unwrap();
-    let (mut owner, _) = nest
-        .attach_local_root(management, bound, Fast)
-        .ok()
-        .unwrap();
+    let owner = unsafe {
+        (&mut *(&raw mut OWNER)).write(
+            nest.attach_local_root(management, bound, Fast)
+                .ok()
+                .unwrap()
+                .0,
+        )
+    };
     assert_eq!(owner.id(), next);
     assert!(nest.observe(next).unwrap().root.is_some());
     let outside = InternalAddress::new(ADDRESS + PAGE)
@@ -196,7 +210,6 @@ pub(super) fn start(root: RetainedRoot<CellPage>, firmware: core::ops::Range<usi
         .unwrap();
     assert_eq!(owner.reserve_span(outside), Err(nest::Error::Scope));
     management.release().unwrap();
-    unsafe { (&mut *(&raw mut OWNER)).write(owner) };
 }
 
 pub(super) fn map_peer(test: Peer) {
