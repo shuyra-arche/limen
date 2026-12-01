@@ -2,6 +2,8 @@
 use crate::metal::memory::access::treaty::device::DeviceWindow;
 use limen_treaty::model::PhysicalRange;
 
+pub mod memory_decode;
+
 const COMMAND: usize = 4;
 const BUS_MASTER: u8 = 1 << 2;
 
@@ -10,6 +12,7 @@ pub enum Error {
     Window,
     Function,
     Unconfirmed,
+    Unavailable,
 }
 
 /// Holds the configuration window independently of the endpoint's DMA maps.
@@ -103,5 +106,5 @@ impl<'a> EcamBusMaster<'a> {
 }
 
 #[cfg(test)]
-#[path = "../../../tests/metal/platform/pci.rs"]
+#[path = "../../../../tests/metal/platform/pci.rs"]
 mod tests;
