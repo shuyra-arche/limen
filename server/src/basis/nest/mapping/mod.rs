@@ -713,7 +713,7 @@ impl super::Binding {
     ) -> Result<ProjectionProgress, Error> {
         let binding = self;
         let mapping_id = id.mapping();
-        let (slot, retirement, projection_retirement, grants) =
+        let (slot, retirement, projection_retirement, protect_result, grants) =
             binding.state().acquire(|state| {
                 let retirement = state.mappings.original(mapping_id)?.retirement;
                 let view = state.view(id)?.projection;
@@ -721,10 +721,11 @@ impl super::Binding {
                     view.access.slot(),
                     retirement,
                     view.retirement,
+                    view.protect_completion(id),
                     state.projection_grants(id)?,
                 ))
             })??;
-        let mut workspace = TurnWorkspace::<6>::new();
+        let mut workspace = TurnWorkspace::<7>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         slot.plan(&mut plan);
@@ -732,6 +733,9 @@ impl super::Binding {
             receiver.plan(&mut plan);
         }
         if let Some(receiver) = projection_retirement {
+            receiver.plan(&mut plan);
+        }
+        if let Some((_, receiver)) = protect_result {
             receiver.plan(&mut plan);
         }
         for grant in grants.into_iter().flatten() {
@@ -751,6 +755,10 @@ impl super::Binding {
             if view.projection.retirement.map(ptr::from_ref)
                 != projection_retirement.map(ptr::from_ref)
             {
+                return Err(Error::Busy);
+            }
+            let key = |(ticket, receiver)| (ticket, ptr::from_ref(receiver));
+            if view.projection.protect_completion(id).map(key) != protect_result.map(key) {
                 return Err(Error::Busy);
             }
             let mapping_receipt = MappingRetired {
@@ -803,6 +811,9 @@ impl super::Binding {
                 grant
                     .unregister(held)
                     .expect("original Projection registration");
+            }
+            if let Some((ticket, receiver)) = protect_result {
+                receiver.complete(held, ticket, super::ProtectOutcome::Withdrawn(ticket));
             }
             if let Some((receiver, receipt)) = projection_retirement.zip(projection_receipt) {
                 receiver.complete(held, id, receipt);
