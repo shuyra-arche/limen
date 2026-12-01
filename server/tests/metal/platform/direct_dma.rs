@@ -44,6 +44,7 @@ const PAGE: u64 = 4096;
 const DATA: u64 = START + 63 * PAGE;
 const RID: u16 = 6 << 3;
 static COMMANDS: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static SAW_RUNNING: AtomicBool = AtomicBool::new(false);
 static HOLD: AtomicBool = AtomicBool::new(false);
 static LOSE_ACK: AtomicBool = AtomicBool::new(false);
 fn order() {
@@ -87,6 +88,11 @@ unsafe impl RequesterDma for Driver {
         };
         COMMANDS.fetch_add(1, Ordering::Relaxed);
         unsafe { edu::start(&mut self.0, order, base.get() as u32, direction) };
+        // The device's 100 ms virtual timer can have fired by the next MMIO
+        // read. Record a live RUN observation whenever execution reaches it.
+        if !edu::drained(&mut self.0, order) {
+            SAW_RUNNING.store(true, Ordering::Relaxed);
+        }
         !LOSE_ACK.swap(false, Ordering::AcqRel)
     }
     fn drained(&mut self) -> bool {
@@ -440,6 +446,12 @@ pub(super) fn check(boot: &Boot<'_>) {
     unsafe { registers.write_u32(0x10, config.bar) }.unwrap();
     order();
     assert_eq!(unsafe { registers.read_u32(0x10) }.unwrap(), config.bar);
+    let observation = if SAW_RUNNING.load(Ordering::Relaxed) {
+        "OBS direct-pci-dma EDU RUN observed before drain\n"
+    } else {
+        "OBS direct-pci-dma first command reads already drained\n"
+    };
+    limen_server::metal::platform::boot::treaty::write(observation);
     limen_server::metal::platform::boot::treaty::write(
         "PASS direct-pci-dma no-iommu=1 from-ram=1 to-ram=1 wrong-range=1 wrong-direction=1 wrong-audience=1 closed-grant=1 capacity=1 delayed-drain=1 unknown-ack=1 revoke-settled=1 no-replay=1 ecam-returned=1 original-refund=1\n",
     );
