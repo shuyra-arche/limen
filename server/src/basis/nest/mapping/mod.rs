@@ -779,7 +779,7 @@ impl super::Binding {
             match id.secondary {
                 None => mapping.primary = Inline::Settled,
                 Some(_) => {
-                    let next = state
+                    let (next, context_next) = state
                         .secondaries
                         .as_mut()
                         .expect("original directory")
@@ -787,7 +787,10 @@ impl super::Binding {
                     if mapping.first_peer == Some(id) {
                         mapping.first_peer = next;
                     }
-                    state.clear_context_projection(id);
+                    let head = state.context_head(id.context());
+                    if *head == Some(id) {
+                        *head = context_next;
+                    }
                 }
             }
             if last {
