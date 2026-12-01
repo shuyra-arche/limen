@@ -58,15 +58,15 @@ pub struct ContextPermit {
 }
 
 impl ContextPermit {
-    pub(in crate::basis::nest::internal) fn admits_project(self, context: ContextId) -> bool {
+    pub(in crate::basis::nest) fn admits_project(self, context: ContextId) -> bool {
         self.id == context && self.rights.covers(ContextRights::Project)
     }
 
-    pub(in crate::basis::nest::internal) fn admits_protect(self, context: ContextId) -> bool {
+    pub(in crate::basis::nest) fn admits_protect(self, context: ContextId) -> bool {
         self.id == context && self.rights.covers(ContextRights::Protect)
     }
 
-    pub(in crate::basis::nest::internal) fn admits_unproject(self, context: ContextId) -> bool {
+    pub(in crate::basis::nest) fn admits_unproject(self, context: ContextId) -> bool {
         self.id == context && self.rights.covers(ContextRights::Unproject)
     }
 

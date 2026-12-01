@@ -28,12 +28,12 @@ impl<const N: usize> Default for MemberStorage<N> {
     }
 }
 
-pub(in crate::basis::nest::internal) struct Members {
+pub(in crate::basis::nest) struct Members {
     records: GenerationTable<'static, usize, Member>,
 }
 
 impl Members {
-    pub(in crate::basis::nest::internal) fn insert(
+    pub(in crate::basis::nest) fn insert(
         &mut self,
         context: ContextId,
         unit: UnitId,
@@ -49,7 +49,7 @@ impl Members {
         Ok(key)
     }
 
-    pub(in crate::basis::nest::internal) fn remove(
+    pub(in crate::basis::nest) fn remove(
         &mut self,
         key: Key<usize>,
         context: ContextId,

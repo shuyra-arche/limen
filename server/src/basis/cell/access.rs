@@ -96,26 +96,7 @@ impl PreparedAccess {
         &self,
         held: &mut TurnAccess<'_>,
         owner: AccessConsumer,
-        context: crate::basis::nest::ContextId,
-    ) -> Result<AcceptedAccess, Error> {
-        self.accept_scoped(held, owner, super::Audience::Cpu(context))
-    }
-
-    pub(in crate::basis) fn accept_for_requester(
-        &self,
-        held: &mut TurnAccess<'_>,
-        owner: AccessConsumer,
-        context: crate::basis::nest::ContextId,
-        source: crate::basis::nest::RequesterSlotId,
-    ) -> Result<AcceptedAccess, Error> {
-        self.accept_scoped(held, owner, super::Audience::Requester(context, source))
-    }
-
-    fn accept_scoped(
-        &self,
-        held: &mut TurnAccess<'_>,
-        owner: AccessConsumer,
-        target: super::Audience,
+        target: Audience,
     ) -> Result<AcceptedAccess, Error> {
         let cell_id = self.id.0.scope();
         let source = held.access(&self.source.0).expect("original Cell holding");
@@ -189,8 +170,8 @@ pub(in crate::basis) struct AcceptedAccess {
 impl AcceptedAccess {
     pub(in crate::basis) fn requester(
         &self,
-        context: crate::basis::nest::ContextId,
-    ) -> Option<crate::basis::nest::RequesterSlotId> {
+        context: crate::basis::nest::identity::ContextId,
+    ) -> Option<crate::basis::nest::identity::RequesterSlotId> {
         match self.audience {
             Audience::Requester(original, source) if original == context => Some(source),
             _ => None,

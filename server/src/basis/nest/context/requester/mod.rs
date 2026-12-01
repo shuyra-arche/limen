@@ -2,8 +2,8 @@
 mod dma;
 use super::super::ProjectionId;
 use super::{
-    ContextId, ContextPermit, ContextRights, Error, Identity, LocalNest, Material, Nest, NestId,
-    Phase, TurnMode,
+    ContextId, ContextPermit, ContextRights, Error, LocalNest, Material, Nest, NestId, Phase,
+    RequesterSlotId, TurnMode,
 };
 use crate::{
     basis::pend::{self, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
@@ -40,10 +40,6 @@ pub enum RequesterProgress {
     Returned,
 }
 
-/// Names the original resident control slot for bounded worker discovery.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RequesterSlotId(NonZeroUsize);
-
 #[derive(Clone, Copy)]
 struct Association {
     original: RequesterAssociation,
@@ -72,7 +68,10 @@ impl super::super::State {
             return Ok(false);
         };
         let member = self
-            .additional(ContextId(Identity::Additional(key)))?
+            .additional(ContextId::at(
+                key.scope(),
+                Key::new((), key.slot(), key.generation()),
+            ))?
             .requester
             .as_mut()
             .filter(|member| member.grant == Some(grant))
