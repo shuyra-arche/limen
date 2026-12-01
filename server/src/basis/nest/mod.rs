@@ -10,7 +10,7 @@ mod authority;
 mod construction;
 mod exclusion;
 pub use construction::{NestClose, NestManagement};
-pub use exclusion::{Exclusion, ExclusionStorage};
+pub use exclusion::{Exclusion, ExclusionStorage, FixedExclusion};
 pub(in crate::basis) mod identity;
 pub use identity::{ContextId, NestId, RequesterReservation, RequesterSlotId};
 mod context;
@@ -130,6 +130,7 @@ pub struct Nest {
 }
 
 pub(crate) struct State {
+    fixed_exclusion: Option<FixedExclusion>,
     exclusions: &'static mut [Option<Exclusion>],
     generation: Option<Generation>,
     record: Option<Record>,
@@ -142,6 +143,7 @@ pub(crate) struct State {
 }
 
 struct Record {
+    original: &'static Nest,
     id: NestId,
     owner_context: Option<ContextId>,
     worker_attached: bool,
@@ -328,6 +330,7 @@ impl Nest {
         let (mappings, views, bootstrap) = MappingIndex::new(mappings)?;
         Ok(Self {
             state: TurnLock::new(State {
+                fixed_exclusion: None,
                 exclusions: &mut [],
                 generation: None,
                 record: None,
@@ -358,7 +361,7 @@ impl Nest {
             .acquire(|state| {
                 let id = state.next_nest(self)?;
                 state.bootstrap.next_id(id)?;
-                state.publish_nest(id, None);
+                state.publish_nest(self, id, None);
                 let context = state
                     .attach_bootstrap(id, (table, context))
                     .expect("preflighted Context");

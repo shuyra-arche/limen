@@ -163,6 +163,9 @@ impl ContextIndex {
         if record.view.phase == Phase::Open || record.view.root.is_some() {
             return Err(Error::State);
         }
+        if record.units != 0 || record.projections != 0 {
+            return Err(Error::Busy);
+        }
         self.settle(key);
         Ok(())
     }
@@ -175,7 +178,9 @@ impl ContextIndex {
         self.cursor = (cursor + 1) % self.records.capacity();
         if let Some((key, record)) = self.records.published_at(cursor) {
             assert!(record.view.root.is_none());
-            self.settle(key);
+            if record.units == 0 && record.projections == 0 {
+                self.settle(key);
+            }
         }
         true
     }
@@ -215,6 +220,27 @@ impl super::State {
         index.records.get_mut(key).ok_or(Error::Gone)
     }
 
+    pub(super) fn bind_fixed_processor(
+        &mut self,
+        id: ContextId,
+        native: crate::metal::memory::mmu::treaty::Context,
+    ) {
+        self.context_record(id).expect("new fixed Context").cpu =
+            Some(ProcessorState::Installed(native));
+        self.record(id.nest()).expect("original Nest").owner_context = Some(id);
+    }
+
+    pub(crate) fn fixed_processor(
+        &mut self,
+        id: ContextId,
+    ) -> Result<crate::metal::memory::mmu::treaty::Context, Error> {
+        let record = self.record(id.nest())?;
+        if record.worker_attached || record.owner_context != Some(id) {
+            return Err(Error::Scope);
+        }
+        Ok(self.active_context(id)?.1)
+    }
+
     pub(super) fn context_root(&mut self, id: ContextId) -> Result<Option<TableId>, Error> {
         Ok(self.context_record(id)?.view.root)
     }
@@ -238,6 +264,13 @@ impl super::State {
         _admitting: bool,
     ) -> Result<(Phase, crate::metal::memory::mmu::treaty::Context), Error> {
         let original = self.active_context(id)?;
+        let nest = self.record(id.nest())?;
+        if !nest.worker_attached && nest.owner_context == Some(id) {
+            if nest.phase != Phase::Open || original.0 != Phase::Open {
+                return Err(Error::Shut);
+            }
+            self.check_shared_dispatch(id)?;
+        }
         let peers = self.context_record(id)?.peers;
         if peers.iter().flatten().any(|peer| !peer.returned()) {
             self.check_shared_dispatch(id)?;
@@ -305,7 +338,7 @@ impl super::State {
         Ok(())
     }
 
-    fn close_context(&mut self, id: ContextId) -> Result<(), Error> {
+    pub(super) fn close_context(&mut self, id: ContextId) -> Result<(), Error> {
         self.close_shared_hart(id)?;
         let record = self.context_record(id)?;
         if record.view.phase == Phase::Open {

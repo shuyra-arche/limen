@@ -2,6 +2,7 @@
 
 mod device;
 mod directory;
+mod fixed;
 mod project;
 mod projection;
 pub(super) use device::DeviceWork;

@@ -7,6 +7,12 @@ use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess
 #[derive(Clone, Copy)]
 pub struct NestManagement(NestId);
 
+impl NestManagement {
+    pub(super) fn owns(self, nest: NestId) -> bool {
+        self.0 == nest
+    }
+}
+
 /// A stable, prepaid successor position. Publication installs the original
 /// close duty here before any ordinary rights can be exercised.
 pub struct NestClose(TurnLock<Option<NestId>>);
@@ -99,9 +105,15 @@ impl State {
         })
     }
 
-    pub(super) fn publish_nest(&mut self, id: NestId, domain: Option<InternalRange>) {
+    pub(super) fn publish_nest(
+        &mut self,
+        original: &'static Nest,
+        id: NestId,
+        domain: Option<InternalRange>,
+    ) {
         self.generation = Some(id.generation);
         self.record = Some(Record {
+            original,
             id,
             domain,
             owner_context: None,
@@ -144,7 +156,7 @@ impl Nest {
                 .map_err(Error::Pend)?;
             held.access(&self.state)
                 .expect("original Nest")
-                .publish_nest(id, Some(domain));
+                .publish_nest(self, id, Some(domain));
             *held.access(&close.0).expect("preflighted close position") = Some(id);
             Ok((id, grant, revoker))
         })?
@@ -155,6 +167,34 @@ impl Nest {
         &self,
         management: HoldingAccess<NestManagement>,
         receiver: &'static DirectSlot<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), Error> {
+        self.create_rootless_context(management, receiver, None, mode)
+    }
+
+    /// Publish a Fixed Context on its original RV64 Bare processor.
+    ///
+    /// # Safety
+    /// The trusted platform reserves this CPU and domain for cooperative
+    /// entries which honor each physical grant. Exclude bypassing users and
+    /// retain all code, stack, RAM attributes and independent stop duties.
+    #[cfg(target_arch = "riscv64")]
+    pub unsafe fn create_fixed_context(
+        &self,
+        management: HoldingAccess<NestManagement>,
+        receiver: &'static DirectSlot<ContextPermit>,
+        control: &crate::metal::memory::mmu::treaty::LocalContext<'_>,
+        mode: TurnMode,
+    ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), Error> {
+        let native = control.current().ok_or(Error::Scope)?;
+        self.create_rootless_context(management, receiver, Some(native), mode)
+    }
+
+    fn create_rootless_context(
+        &self,
+        management: HoldingAccess<NestManagement>,
+        receiver: &'static DirectSlot<ContextPermit>,
+        fixed: Option<Context>,
         mode: TurnMode,
     ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), Error> {
         let mut space = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
@@ -168,13 +208,29 @@ impl Nest {
             if state.record(nest)?.phase != Phase::Open {
                 return Err(Error::Shut);
             }
+            if let Some(native) = fixed {
+                let record = state.record(nest)?;
+                if record.worker_attached || record.owner_context.is_some() {
+                    return Err(Error::Busy);
+                }
+                if native.root().is_some() || !native.is_current() {
+                    return Err(Error::Scope);
+                }
+            }
             let id = state
                 .contexts
                 .as_ref()
                 .ok_or(Error::Capacity)?
                 .next_id(nest)?;
             let (grant, revoker) = receiver
-                .publish(held, ContextPermit::empty_management(id))
+                .publish(
+                    held,
+                    if fixed.is_some() {
+                        ContextPermit::fixed_management(id)
+                    } else {
+                        ContextPermit::empty_management(id)
+                    },
+                )
                 .map_err(Error::Pend)?;
             held.access(&self.state)
                 .expect("original Nest")
@@ -182,6 +238,10 @@ impl Nest {
                 .as_mut()
                 .expect("preflighted directory")
                 .publish(id, None);
+            if let Some(native) = fixed {
+                let state = held.access(&self.state).expect("original Nest");
+                state.bind_fixed_processor(id, native);
+            }
             Ok((id, grant, revoker))
         })?
     }
@@ -190,7 +250,22 @@ impl Nest {
     pub fn retire_empty_context(&self, id: ContextId) -> Result<(), Error> {
         self.state.acquire(|state| {
             state.record(id.nest())?;
-            state.contexts.as_mut().ok_or(Error::Gone)?.settle_empty(id)
+            if state
+                .fixed_exclusion
+                .is_some_and(|duty| duty.projection.context() == id)
+            {
+                return Err(Error::Busy);
+            }
+            state
+                .contexts
+                .as_mut()
+                .ok_or(Error::Gone)?
+                .settle_empty(id)?;
+            let record = state.record(id.nest())?;
+            if record.owner_context == Some(id) {
+                record.owner_context = None;
+            }
+            Ok(())
         })?
     }
 
@@ -213,21 +288,44 @@ impl Nest {
 
     /// Inspect one prepaid position per step. Closing survives loss of its initiator.
     pub fn advance_empty_retirement(&self, id: NestId) -> Result<Progress, Error> {
-        self.state.acquire(|state| {
+        let (progress, next) = self.state.acquire(|state| {
             let record = state.record(id)?;
             if record.worker_attached || record.phase != Phase::Draining {
                 return Err(Error::State);
+            }
+            let original = record.original;
+            if let Some(context) = record.owner_context {
+                state.close_context(context)?;
+                if let Some(view) = state.context_projection(context)? {
+                    return Ok((Progress::Pending, Some((original, view))));
+                }
+                if *state.context_unit_count(context)? != 0 || state.has_exclusions() {
+                    return Ok((Progress::Pending, None));
+                }
+                state
+                    .contexts
+                    .as_mut()
+                    .expect("original Context")
+                    .settle_empty(context)?;
+                state.record(id)?.owner_context = None;
             }
             if state
                 .contexts
                 .as_mut()
                 .is_some_and(ContextIndex::drain_empty)
             {
-                return Ok(Progress::Pending);
+                return Ok((Progress::Pending, None));
             }
             state.record = None;
-            Ok(Progress::Retired)
-        })?
+            Ok((Progress::Retired, None))
+        })??;
+        if let Some((original, view)) = next {
+            match original.advance_fixed(view, TurnMode::Fast) {
+                Ok(_) | Err(Error::Gone) => (),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(progress)
     }
 
     /// Add a real installed root to the published domain. Existing exact Context
@@ -257,7 +355,7 @@ impl Nest {
                 if record.phase != Phase::Open {
                     return Err(Error::Shut);
                 }
-                if record.worker_attached {
+                if record.worker_attached || record.owner_context.is_some() {
                     return Err(Error::Busy);
                 }
                 if !root.supports_window(record.domain.ok_or(Error::State)?) {

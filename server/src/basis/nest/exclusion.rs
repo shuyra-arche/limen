@@ -57,10 +57,13 @@ impl Nest {
 impl State {
     pub(super) fn allows_new_effect(&self, range: InternalRange) -> Result<(), Error> {
         if self
-            .exclusions
-            .iter()
-            .flatten()
-            .any(|duty| duty.range.overlaps(range))
+            .fixed_exclusion
+            .is_some_and(|duty| duty.range.overlaps(range))
+            || self
+                .exclusions
+                .iter()
+                .flatten()
+                .any(|duty| duty.range.overlaps(range))
         {
             return Err(Error::Conflict);
         }
@@ -68,6 +71,44 @@ impl State {
     }
 
     pub(super) fn has_exclusions(&self) -> bool {
-        self.exclusions.iter().any(Option::is_some)
+        self.fixed_exclusion.is_some() || self.exclusions.iter().any(Option::is_some)
+    }
+}
+
+/// One separately reserved range for the original Fixed processor. Its
+/// lifetime may extend past both the original Cell use and its Mapping.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FixedExclusion {
+    pub projection: ProjectionId,
+    pub range: InternalRange,
+}
+
+impl Nest {
+    pub fn fixed_exclusion(&self, id: NestId) -> Result<Option<FixedExclusion>, Error> {
+        self.state.acquire(|state| {
+            state.record(id)?;
+            Ok(state.fixed_exclusion)
+        })?
+    }
+
+    /// After the exact original native member has left, only its local CPU
+    /// may confirm that the independent address hold can be released.
+    pub fn settle_fixed_exclusion(&self, duty: FixedExclusion) -> Result<(), Error> {
+        self.state.acquire(|state| {
+            if state.fixed_exclusion != Some(duty) {
+                return Err(Error::Gone);
+            }
+            let context = duty.projection.context();
+            if !state.fixed_processor(context)?.is_current() {
+                return Err(Error::Scope);
+            }
+            if state.projection_retained(duty.projection)?
+                || *state.context_unit_count(context)? != 0
+            {
+                return Err(Error::Busy);
+            }
+            state.fixed_exclusion = None;
+            Ok(())
+        })?
     }
 }

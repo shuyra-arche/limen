@@ -19,7 +19,7 @@ pub use fund::{
     service_funded_deadlines, vacate_funded,
 };
 pub use segment::create_segment;
-pub use termination::{finish_end, stop_dormant};
+pub use termination::{finish_end, stop_dormant, stop_ready_fixed};
 pub use wait::{DeadlineError, DeadlineProgress, service_deadlines};
 
 use crate::{

@@ -65,6 +65,7 @@ mod device;
 mod device_projection;
 mod direct_bytes;
 mod distinct;
+mod fixed;
 mod projections;
 mod shared;
 mod shared_stop;
@@ -981,6 +982,7 @@ pub fn check(boot: &mut Boot<'_>) {
         count: 0,
     };
     direct_bytes::check(&tree);
+    fixed::check(&tree, boot);
     let root = prepare_working_tree(&mut tree, boot, range, Some(device_registers));
     let text = (&raw const limen_test_text_start).addr() as u64;
     let read_only = (&raw const limen_test_read_only).addr() as u64;

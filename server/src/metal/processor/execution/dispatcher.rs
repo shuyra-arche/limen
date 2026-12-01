@@ -101,7 +101,7 @@ impl<T: 'static> RuntimeEntry<T> {
 }
 
 impl<Occupancy: 'static> DispatchSet<Occupancy> {
-    /// Transfer once to the current Executor's resident 32 KiB dispatcher stack.
+    /// Transfer once to the current Executor's resident dispatcher stack.
     /// The entry can then attach this Executor to Room. Success never returns.
     ///
     /// # Safety
@@ -297,6 +297,12 @@ enum State<Occupancy> {
     Stopped(LeaveReceipt<Occupancy>),
 }
 
+// The RV64 Fixed profile revalidates the original Cell and Pend branches
+// on the resident dispatcher. Its Debug integration also exercises original
+// receipt withdrawal on this stack before the next translated Unit enters.
+#[cfg(target_arch = "riscv64")]
+const DISPATCH_BYTES: usize = 64 * 1024;
+#[cfg(not(target_arch = "riscv64"))]
 const DISPATCH_BYTES: usize = 32 * 1024;
 
 #[derive(Clone, Copy)]

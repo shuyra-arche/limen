@@ -26,8 +26,7 @@ pub(in crate::metal::processor::execution) fn ready() -> bool {
 pub(in crate::metal::processor::execution) fn ready_in(
     context: crate::metal::memory::mmu::treaty::Context,
 ) -> bool {
-    context.root().is_some()
-        && context.is_current()
+    context.is_current()
         && profile::integer(crate::metal::processor::executor::riscv64::entry::status())
         && supervisor::all_masked()
 }
