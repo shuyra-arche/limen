@@ -1,7 +1,7 @@
 //! The one inline LocalRoot projection and its native access lifecycle.
 
 use super::super::{Binding, ContextId, Error, LocalNest, NestId, Phase};
-use super::super::{ContextPermit, State};
+use super::super::{ContextPermit, ProtectCompletion, ProtectId, ProtectOutcome, State};
 use super::{ActiveWork, Inline, MappingId, Placement};
 use crate::{
     basis::{
@@ -29,6 +29,7 @@ use limen_treaty::model::InternalRange;
 /// together with the live projection dependencies when admitting the change.
 #[derive(Clone, Copy)]
 pub struct ProtectRequest {
+    completion: Option<&'static ProtectCompletion>,
     id: ProjectionId,
     revision: u64,
     rights: Rights,
@@ -36,6 +37,13 @@ pub struct ProtectRequest {
 }
 
 impl ProtectRequest {
+    pub fn with_completion(self, receiver: &'static ProtectCompletion) -> Self {
+        Self {
+            completion: Some(receiver),
+            ..self
+        }
+    }
+
     pub fn context(self) -> ContextId {
         self.id.context()
     }
@@ -154,6 +162,7 @@ pub struct ProjectionObservation {
 }
 
 struct Protection {
+    completion: Option<&'static ProtectCompletion>,
     revision: u64,
     rights: Rights,
     replacement: Option<AcceptedAccess>,
@@ -189,6 +198,20 @@ impl Projection {
             retirement: None,
             phase: ProjectionPhase::Installing,
         }
+    }
+
+    pub(super) fn protect_completion(
+        &self,
+        id: ProjectionId,
+    ) -> Option<(ProtectId, &'static ProtectCompletion)> {
+        let target = self.target.as_ref()?;
+        Some((
+            ProtectId {
+                projection: id,
+                revision: target.revision,
+            },
+            target.completion?,
+        ))
     }
 
     pub(super) fn finish_access(
@@ -315,6 +338,41 @@ impl Binding {
     // Order each native step claim and each positive completion against the
     // original Cell and the whole continuous grant. A step claimed before a
     // close stays covered by the retained access until native withdrawal.
+    fn finish_protect(
+        self,
+        id: ProjectionId,
+        mode: TurnMode,
+        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<ProjectionProgress, Error>,
+    ) -> Result<ProjectionProgress, Error> {
+        let admission = self.projection_admission(id)?;
+        let completion = self
+            .state()
+            .acquire(|state| Ok::<_, Error>(state.view(id)?.projection.protect_completion(id)))??;
+        let mut workspace = TurnWorkspace::<{ 3 + 2 * MAX_DEPTH }>::new();
+        let mut plan = workspace.plan();
+        plan.insert(self.state()).expect("original Nest");
+        admission.plan(&mut plan)?;
+        if let Some((_, receiver)) = completion {
+            receiver.plan(&mut plan);
+        }
+        plan.acquire(mode, |held| {
+            let state = held.access(self.state()).expect("original Nest");
+            let current = state.view(id)?.projection.protect_completion(id);
+            let key = |(ticket, receiver)| (ticket, ptr::from_ref(receiver));
+            if current.map(key) != completion.map(key) {
+                return Err(Error::Busy);
+            }
+            let progress =
+                admission.with_view(self, super::Backend::InstalledCpu, held, operation)?;
+            if progress == ProjectionProgress::Active
+                && let Some((ticket, receiver)) = completion
+            {
+                receiver.complete(held, ticket, ProtectOutcome::Applied(ticket));
+            }
+            Ok(progress)
+        })?
+    }
+
     fn with_projection<R>(
         self,
         id: ProjectionId,
@@ -610,6 +668,7 @@ impl LocalNest<'_, '_> {
             return Err(Error::State);
         }
         Ok(ProtectRequest {
+            completion: None,
             id,
             revision,
             rights,
@@ -635,8 +694,36 @@ impl LocalNest<'_, '_> {
             rights,
             replacement,
             None,
+            None,
             mode,
         )
+    }
+
+    /// Reserve a durable one-shot result in the same commit as both revisions.
+    pub fn begin_protect_observed(
+        &mut self,
+        id: ProjectionId,
+        revision: u64,
+        rights: Rights,
+        replacement: Option<(&'static AccessPreparation, AccessId)>,
+        receiver: &'static ProtectCompletion,
+        mode: TurnMode,
+    ) -> Result<ProtectId, Error> {
+        let revision = self
+            .projection_editor()
+            .begin_protect::<{ 5 + MAX_DEPTH }>(
+                id,
+                revision,
+                rights,
+                replacement,
+                None,
+                Some(receiver),
+                mode,
+            )?;
+        Ok(ProtectId {
+            projection: id,
+            revision,
+        })
     }
 
     /// Accept one discovered use of an exactly closed Cell into the same
@@ -732,12 +819,13 @@ impl Editor<'_, '_, '_> {
         replacement: Option<(&'static AccessPreparation, AccessId)>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
-        self.begin_protect::<{ 4 + 2 * MAX_DEPTH + HOLDING_TURNS }>(
+        self.begin_protect::<{ 5 + 2 * MAX_DEPTH + HOLDING_TURNS }>(
             request.id,
             request.revision,
             request.rights,
             replacement,
             Some(request.permit),
+            request.completion,
             mode,
         )
     }
@@ -749,6 +837,7 @@ impl Editor<'_, '_, '_> {
         rights: Rights,
         replacement: Option<(&'static AccessPreparation, AccessId)>,
         operation: Option<HoldingAccess<ContextPermit>>,
+        completion: Option<&'static ProtectCompletion>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
         if id.context() != self.binding.context() {
@@ -784,6 +873,9 @@ impl Editor<'_, '_, '_> {
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         slot.plan(&mut plan);
+        if let Some(receiver) = completion {
+            receiver.plan(&mut plan);
+        }
         if let Some(input) = input.as_ref() {
             input.plan(&mut plan);
         }
@@ -806,6 +898,9 @@ impl Editor<'_, '_, '_> {
             }
             for authorization in grants.into_iter().flatten() {
                 authorization.check_admission(held).map_err(Error::Pend)?;
+            }
+            if let Some(receiver) = completion {
+                receiver.require_empty(held)?;
             }
             let (next, protection) = {
                 let (state, mut cell) = slot.together(held, binding.state());
@@ -882,6 +977,18 @@ impl Editor<'_, '_, '_> {
                 .map(|input| input.accept(held, id.consumer(), cell::Audience::Cpu(id.context())))
                 .transpose()
                 .map_err(Error::Cell)?;
+            if let Some(receiver) = completion {
+                receiver
+                    .attach(
+                        held,
+                        ProtectId {
+                            projection: id,
+                            revision: next,
+                        },
+                        (),
+                    )
+                    .expect("preflighted operation result");
+            }
             let state = held.access(binding.state()).expect("original Nest");
             let original = state.view(id).expect("validated Mapping");
             original
@@ -891,6 +998,7 @@ impl Editor<'_, '_, '_> {
                 .expect("original Translation")
                 .begin_protection(protection);
             original.projection.target = Some(Protection {
+                completion,
                 revision: next,
                 rights,
                 replacement,
@@ -995,7 +1103,7 @@ impl Editor<'_, '_, '_> {
             if work.translation.phase() != TranslationPhase::Active {
                 return Ok(ProjectionProgress::Pending);
             }
-            return binding.with_projection(id, mode, |original, cell| {
+            return binding.finish_protect(id, mode, |original, cell| {
                 if original.projection.phase != ProjectionPhase::Protecting {
                     return Ok(ProjectionProgress::Pending);
                 }
