@@ -1,0 +1,116 @@
+//! Qualify an actual fault against this processor's native tree and the live
+//! address owner. A present leaf, a closing view or insufficient rights denies recovery.
+use super::*;
+use crate::{
+    basis::{
+        copy::FaultNotice,
+        nest::{Binding, ContextId, CpuContextSlot, mapping::Editor},
+    },
+    metal::{
+        processor::treaty::{PageFaultCause, PageFaultReport},
+        sync::treaty::{TurnAccess, TurnPlan},
+    },
+};
+use limen_treaty::model::{ByteLength, InternalAddress};
+
+pub(crate) struct FaultTarget {
+    pub terms: RecoveryAddress,
+    binding: Binding,
+    route: route::FaultRoute,
+}
+impl LocalNest<'_, '_> {
+    pub(crate) fn fault_target(
+        &mut self,
+        report: PageFaultReport,
+        mode: TurnMode,
+    ) -> Result<FaultTarget, Error> {
+        self.projection_editor().fault_target(report, mode)
+    }
+}
+impl CpuContextSlot {
+    pub(crate) fn fault_target(
+        &self,
+        context: ContextId,
+        report: PageFaultReport,
+        mode: TurnMode,
+    ) -> Result<FaultTarget, Error> {
+        self.with_editor(context, |editor| editor.fault_target(report, mode))
+    }
+}
+impl Editor<'_, '_, '_> {
+    fn fault_target(&self, report: PageFaultReport, mode: TurnMode) -> Result<FaultTarget, Error> {
+        use crate::metal::memory::mmu::internal::riscv64::context::Context;
+        let (_, native) = self.root.installed().ok_or(Error::Shut)?;
+        if !native.is_current()
+            || native.processor() != report.processor.get()
+            || native.root().is_none()
+            || Context::current()
+                .is_none_or(|r| r.bits() != report.satp || r.root() != native.root())
+        {
+            return Err(Error::Scope);
+        }
+        let page = InternalAddress::new(report.address.get() & !(super::super::PAGE_BYTES - 1))
+            .range(ByteLength::new(super::super::PAGE_BYTES))
+            .ok_or(Error::Scope)?;
+        if !self.root.admits_span(page, mode).map_err(Error::Table)? {
+            return Err(Error::Scope);
+        }
+        let binding = self.binding;
+        binding.state().acquire(|state| {
+            let span = state
+                .recovery
+                .iter()
+                .flatten()
+                .map(|r| r.id)
+                .find(|id| state.spans.observe(*id).is_ok_and(|s| s.range.covers(page)))
+                .ok_or(Error::Scope)?;
+            let access = match report.cause {
+                PageFaultCause::Load => Rights::READ,
+                PageFaultCause::Store => Rights::WRITE,
+                PageFaultCause::Instruction => Rights::EXECUTE,
+            };
+            let terms = RecoveryAddress {
+                context: binding.context(),
+                span,
+                address: report.address,
+                access,
+            };
+            let route = state
+                .check_recovery_address(terms)?
+                .route
+                .ok_or(Error::Shut)?;
+            state.check_fault_position(terms)?;
+            Ok(FaultTarget {
+                binding,
+                terms,
+                route,
+            })
+        })?
+    }
+}
+impl FaultTarget {
+    pub(crate) fn nest(&self) -> &'static Nest {
+        self.binding.nest
+    }
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        plan.insert(&self.route.queue.0)
+            .map_err(|_| Error::Capacity)?;
+        self.route.grant.plan_admission(plan).map_err(Error::Pend)
+    }
+    pub(crate) fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.binding.check_current(held)?;
+        let state = held.access(self.binding.state()).expect("original Nest");
+        let current = state
+            .check_recovery_address(self.terms)?
+            .route
+            .ok_or(Error::Shut)?;
+        if self.route.grant != current.grant {
+            return Err(Error::Shut);
+        }
+        state.check_fault_position(self.terms)?;
+        current.check(held)
+    }
+    pub(crate) fn publish(&self, held: &mut TurnAccess<'_>, notice: FaultNotice) {
+        self.route.queue.publish(held, notice);
+    }
+}

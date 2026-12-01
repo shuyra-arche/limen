@@ -25,6 +25,13 @@ pub struct NestReserve {
     window: InternalRange,
 }
 
+#[cfg(target_arch = "riscv64")]
+impl NestReserve {
+    pub(super) fn admits(self, nest: NestId, range: InternalRange) -> bool {
+        self.nest == nest && self.window.covers(range)
+    }
+}
+
 /// The original installed Nest constructor's root-issuance authority.
 /// A Nest observation or Span reservation cannot construct an issuer.
 pub struct NestIssuer(Binding);
@@ -252,6 +259,11 @@ impl super::Nest {
             } else if !state.revoke_recovery(id_nest, target, use_record)?
                 && !state.revoke_requester(id_nest, target, use_record)?
             {
+                #[cfg(target_arch = "riscv64")]
+                if !state.revoke_fault_route(id_nest, target, use_record)? {
+                    return Err(Error::Scope);
+                }
+                #[cfg(not(target_arch = "riscv64"))]
                 return Err(Error::Scope);
             }
             use_record.acknowledge_handoff(held);

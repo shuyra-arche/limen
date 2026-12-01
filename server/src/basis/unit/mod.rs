@@ -2,6 +2,8 @@
 
 use core::num::NonZeroU64;
 
+#[cfg(target_arch = "riscv64")]
+pub mod fault;
 mod stack;
 use crate::metal::{
     processor::treaty::Continuation,
@@ -116,6 +118,8 @@ pub(crate) enum Queue {
 
 /// Trusted entry and actual execution binding retained by one Unit.
 pub struct KernelBinding<Entry> {
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fault: Option<&'static fault::FaultSlot>,
     pub(crate) entry: Entry,
     pub(crate) affinity: Option<ProcessorId>,
     pub(crate) queue: Queue,
@@ -294,6 +298,20 @@ impl<Binding: 'static> Units<Binding> {
         })
     }
 
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn ending_binding_mut(&mut self, id: UnitId) -> Result<&mut Binding, Error> {
+        match self.record(id)? {
+            State::Ending { binding, .. } => Ok(&mut binding.binding),
+            _ => Err(Error::NotEnding),
+        }
+    }
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn live_binding_mut(&mut self, id: UnitId) -> Result<&mut Binding, Error> {
+        match self.record(id)? {
+            State::Live(bound) => Ok(&mut bound.binding),
+            _ => Err(Error::NotLive),
+        }
+    }
     pub(crate) fn live(&mut self, id: UnitId) -> Result<(&Binding, &'static Continuation), Error> {
         match self.record(id)? {
             State::Live(bound) => Ok((&bound.binding, bound.stack.context())),

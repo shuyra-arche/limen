@@ -226,6 +226,8 @@ fn create_unit(
 
 fn ordinary_binding(entry: Entry, affinity: Option<ProcessorId>) -> KernelBinding {
     KernelBinding {
+        #[cfg(target_arch = "riscv64")]
+        fault: None,
         entry,
         affinity,
         queue: Queue::Ordinary,

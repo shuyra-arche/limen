@@ -24,6 +24,8 @@ pub use context::{
 mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
 mod recovery;
+#[cfg(target_arch = "riscv64")]
+pub(crate) use recovery::FaultTarget;
 pub use recovery::{
     RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryObservation,
     RecoveryRequestId, RecoveryRequests, RecoveryStorage,
@@ -97,6 +99,8 @@ pub struct Observation {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
+    #[cfg(target_arch = "riscv64")]
+    Copy(crate::basis::copy::Error),
     Acquire(TurnAcquireError),
     Table(TableError),
     Switch(SwitchError),
@@ -299,6 +303,10 @@ impl Binding {
         &self.nest.state
     }
 
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn owner(self) -> &'static Nest {
+        self.nest
+    }
     pub(crate) fn native(self) -> Result<Context, Error> {
         self.state()
             .acquire(|state| Ok(state.execution_context(self.context, false)?.1))?

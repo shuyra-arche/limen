@@ -208,3 +208,26 @@ impl Binding {
         }
     }
 }
+
+#[cfg(target_arch = "riscv64")]
+impl super::super::State {
+    pub(in crate::basis::nest) fn check_fault_position(
+        &mut self,
+        terms: super::super::RecoveryAddress,
+    ) -> Result<(), Error> {
+        use limen_treaty::model::{ByteLength, InternalAddress};
+        let page = InternalAddress::new(terms.address.get() & !(super::super::PAGE_BYTES - 1))
+            .range(ByteLength::new(super::super::PAGE_BYTES))
+            .ok_or(Error::Scope)?;
+        self.allows_new_effect(page)?;
+        if let Some(mapping) = self.mappings.at(terms.address) {
+            if mapping.placement != super::super::Placement::Reserved(terms.span)
+                || !self.mappings.original(mapping.id)?.admits_project()
+                || self.at_endpoints(mapping.id, terms.context)?.is_some()
+            {
+                return Err(Error::Shut);
+            }
+        }
+        Ok(())
+    }
+}
