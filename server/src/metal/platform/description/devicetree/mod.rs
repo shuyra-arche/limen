@@ -4,7 +4,9 @@ use core::{fmt, ops::Range};
 
 pub mod memory;
 mod pci;
+mod pci_window;
 mod registers;
+pub use pci_window::PciMemoryWindow;
 
 pub use pci::PciIommuRoute;
 

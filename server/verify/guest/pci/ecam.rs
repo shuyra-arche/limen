@@ -41,12 +41,7 @@ impl Edu {
         let mut cfg = unsafe {
             DeviceWindow::admit(function, InternalAddress::new(function.start().get())).unwrap()
         };
-        let bar = aperture::prepare(
-            &mut cfg,
-            host.property(b"ranges").unwrap().unwrap(),
-            aperture_slot,
-            order,
-        );
+        let bar = aperture::prepare(&mut cfg, host, aperture_slot, order);
         let original = cfg.physical();
         let mut source = unsafe { EcamBusMaster::admit(cfg, order) }
             .map_err(|(_, error)| error)

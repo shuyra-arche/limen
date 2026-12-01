@@ -87,18 +87,28 @@ impl<'a> Node<'_, 'a> {
         if tuples.len() == 0 || !tuples.remainder().is_empty() {
             return Err(Error::Format);
         }
-        Ok(tuples.map(move |tuple| {
-            let mut range = cells.decode(tuple)?;
-            let mut bus = bus;
-            while let Some(parent) = bus.parent()? {
-                range = translate(&bus, &parent, range)?;
-                bus = parent;
-            }
-            // The complete chain reached the physical root of this tree.
-            PhysicalAddress::new(range.start().get())
-                .range(range.length())
-                .ok_or(Error::Range)
-        }))
+        Ok(tuples.map(move |tuple| bus.resolve_range(cells.decode(tuple)?)))
+    }
+
+    pub(super) fn resolve_child_range(
+        &self,
+        start: u64,
+        length: ByteLength,
+    ) -> Result<PhysicalRange, Error> {
+        let cells = Cells::read(self)?;
+        let range = BusAddress::new(start).range(length).ok_or(Error::Range)?;
+        self.resolve_range(within_address_cells(range, cells.address)?)
+    }
+
+    fn resolve_range(&self, mut range: BusRange) -> Result<PhysicalRange, Error> {
+        let mut bus = *self;
+        while let Some(parent) = bus.parent()? {
+            range = translate(&bus, &parent, range)?;
+            bus = parent;
+        }
+        PhysicalAddress::new(range.start().get())
+            .range(range.length())
+            .ok_or(Error::Range)
     }
 }
 
@@ -164,7 +174,7 @@ fn within_address_cells(range: BusRange, address_cells: usize) -> Result<BusRang
     Ok(range)
 }
 
-fn number(bytes: &[u8]) -> u64 {
+pub(super) fn number(bytes: &[u8]) -> u64 {
     bytes
         .iter()
         .fold(0, |value, byte| (value << 8) | u64::from(*byte))

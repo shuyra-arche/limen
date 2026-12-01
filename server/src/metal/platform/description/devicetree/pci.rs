@@ -184,7 +184,7 @@ impl<'tree, 'a> Node<'tree, 'a> {
     }
 }
 
-fn enabled_path(mut node: Node<'_, '_>) -> Result<bool, Error> {
+pub(super) fn enabled_path(mut node: Node<'_, '_>) -> Result<bool, Error> {
     loop {
         if !node.enabled()? {
             return Ok(false);
