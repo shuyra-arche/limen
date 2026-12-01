@@ -10,7 +10,10 @@ use guest::platform;
 mod native;
 
 guest::entry! {
-    platform: platform::Platform::native(2),
+    platform: platform::Platform {
+        iommu: platform::Iommu::Riscv,
+        ..platform::Platform::native(2)
+    },
     // The Debug owned-root scenario now includes a second Cell and a
     // nested maintenance-copy fixture. Its previous 64 KiB image stack
     // timed out during ordinary Mapping. Provision a separate larger
