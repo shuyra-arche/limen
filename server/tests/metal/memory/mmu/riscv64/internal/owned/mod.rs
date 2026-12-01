@@ -65,6 +65,7 @@ mod device;
 mod device_projection;
 mod distinct;
 mod projections;
+mod shared;
 mod smp;
 
 #[path = "../../../internal/mapping.rs"]
@@ -675,6 +676,13 @@ fn check_processor_context(
     range: PhysicalRange,
     issuer: &'static NestIssuer,
 ) {
+    static BOOTSTRAP: limen_server::basis::pend::DirectSlot<nest::ContextPermit> =
+        limen_server::basis::pend::DirectSlot::new();
+    let bootstrap = owner
+        .initial_context_grant(owner.context(), &BOOTSTRAP, Fast)
+        .unwrap()
+        .0;
+    shared::check(nest, owner, primary, boot, bootstrap);
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static BIND: DirectSlot<nest::ContextPermit> = DirectSlot::new();
@@ -762,6 +770,7 @@ fn check_processor_context(
         inspect,
         edits,
         project_revoker,
+        bootstrap,
         |owner, additional, change, input| {
             smp::check_unit_commit(issuer, window, id);
             let unit = smp::start_ending_unit(smp::UnitGrants {

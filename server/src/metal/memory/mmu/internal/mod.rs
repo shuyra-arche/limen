@@ -20,6 +20,8 @@ mod owned;
 pub use owned::{LocalRoot, LocalTableError, RetainedRoot};
 #[cfg(limen_cooperative)]
 pub use owned::{LocalTranslation, RootRetirement, TranslationPhase};
+#[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+pub use owned::{SharedHart, SharedInstallation};
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 type Native<'scope> = aarch64::installation::NativeRoot;

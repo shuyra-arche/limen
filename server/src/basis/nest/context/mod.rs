@@ -36,6 +36,8 @@ pub struct ContextObservation {
 
 struct ContextRecord {
     view: ContextObservation,
+    #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+    peer: Option<&'static crate::metal::memory::mmu::internal::SharedHart>,
     initial_grant_due: bool,
     cpu: Option<ProcessorState>,
     requester: Option<requester::Member>,
@@ -133,6 +135,8 @@ impl ContextIndex {
                 phase: Phase::Open,
             },
             cpu: None,
+            #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+            peer: None,
             initial_grant_due: false,
             requester: None,
             units: 0,
@@ -227,6 +231,30 @@ impl super::State {
         };
         Ok((r.view.phase, native))
     }
+
+    pub(super) fn execution_context(
+        &mut self,
+        id: ContextId,
+        _admitting: bool,
+    ) -> Result<(Phase, crate::metal::memory::mmu::treaty::Context), Error> {
+        let original = self.active_context(id)?;
+        #[cfg(target_arch = "riscv64")]
+        if let Some(peer) = self
+            .context_record(id)?
+            .peer
+            .filter(|peer| !peer.returned())
+        {
+            self.check_shared_dispatch(id)?;
+            if let Some(native) = peer.native_here() {
+                if _admitting && peer.closing() {
+                    return Err(Error::Shut);
+                }
+                return Ok((original.0, native));
+            }
+        }
+        Ok(original)
+    }
+
     pub(super) fn context_unit_count(&mut self, id: ContextId) -> Result<&mut usize, Error> {
         Ok(&mut self.context_record(id)?.units)
     }
@@ -270,7 +298,17 @@ impl super::State {
         self.bootstrap.settle(key);
         Ok(())
     }
+    #[cfg(target_arch = "riscv64")]
+    pub(super) fn close_shared_hart(&mut self, id: ContextId) -> Result<(), Error> {
+        if let Some(peer) = self.context_record(id)?.peer {
+            peer.close();
+        }
+        Ok(())
+    }
+
     fn close_context(&mut self, id: ContextId) -> Result<(), Error> {
+        #[cfg(target_arch = "riscv64")]
+        self.close_shared_hart(id)?;
         let record = self.context_record(id)?;
         if record.view.phase == Phase::Open {
             record.view.phase = Phase::Shutting;
@@ -518,6 +556,35 @@ impl LocalNest<'_, '_> {
             .map_err(Error::from)
             .and_then(core::convert::identity);
         result.map_err(|e| (original.expect("rejected Context retains original root"), e))
+    }
+
+    /// Offer the installed ASID-zero CPU tree to one cooperative second hart.
+    ///
+    /// # Safety
+    /// Qualify the peer for all trusted mappings, attributes and code in the
+    /// original tree. Preserve both harts' working environments. The peer
+    /// runs admitted Units only and can fence and stop independently. Quiesce
+    /// users across native edits until the original revision commits.
+    #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+    pub unsafe fn share_installed_context(
+        &mut self,
+        processor: usize,
+        slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::SharedHart>,
+    ) -> Result<&'static crate::metal::memory::mmu::internal::SharedHart, Error> {
+        let binding = self.binding;
+        binding.state().acquire(|state| {
+            if state.record(binding.id())?.phase != Phase::Open {
+                return Err(Error::Shut);
+            }
+            state.check_shared_dispatch(binding.context())?;
+            let record = state.context_record(binding.context())?;
+            if record.view.phase != Phase::Open {
+                return Err(Error::Shut);
+            }
+            let peer = self.root.share(processor, slot).map_err(Error::Switch)?;
+            record.peer = Some(peer);
+            Ok(peer)
+        })?
     }
 
     /// Close the exact Context independently of its parent and other endpoints.

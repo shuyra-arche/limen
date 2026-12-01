@@ -177,6 +177,14 @@ pub(super) fn check_private_fetch(id: ContextId, root: PhysicalAddress, address:
     );
 }
 
+pub(super) fn start_shared(input: super::shared::Peer) {
+    issue(Work::Shared(input));
+}
+
+pub(super) fn finish_shared() {
+    await_flag(&DONE, "peer returned its shared root installation");
+}
+
 pub(super) fn run_projection() {
     issue(Work::Projection);
     await_flag(&DONE, "peer completed the original projection step");
@@ -385,6 +393,7 @@ fn return_context(id: ContextId) {
 }
 
 enum Work {
+    Shared(super::shared::Peer),
     DistinctStart(FrozenRoot, core::ops::Range<usize>, super::distinct::Domain),
     DistinctMap(super::distinct::Peer),
     DistinctClose,
@@ -505,6 +514,7 @@ fn dispatch(_: &'static ()) -> ! {
         }
         let work = WORK.acquire(|slot| slot.take().unwrap()).unwrap();
         match work {
+            Work::Shared(input) => super::shared::on_peer(input, execution),
             Work::StartContext(nest, id, firmware, address) => {
                 install_context(nest, id, firmware, address)
             }

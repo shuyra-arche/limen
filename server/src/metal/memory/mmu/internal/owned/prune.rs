@@ -53,6 +53,9 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         address: InternalAddress,
         mode: TurnMode,
     ) -> Result<Option<TableId>, TableError<M::Error>> {
+        if self.has_live_peer() {
+            return Err(TableError::State);
+        }
         let (path, previous) = self.walk(address, mode)?;
         let child = match path {
             Path::Missing { parent, .. } => parent,

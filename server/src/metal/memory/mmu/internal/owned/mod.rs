@@ -19,6 +19,10 @@ use limen_treaty::model::{InternalAddress, InternalRange};
 
 #[cfg(limen_cooperative)]
 mod path;
+#[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+mod shared_hart;
+#[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+pub use shared_hart::{SharedHart, SharedInstallation};
 mod retained;
 pub use retained::RetainedRoot;
 #[cfg(limen_cooperative)]
@@ -77,6 +81,8 @@ pub struct LocalRoot<'control, 'scope, M: TableMaterial> {
     previous: Context,
     next: Context,
     stage: Stage,
+    #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+    peer: Option<&'static SharedHart>,
     #[cfg(limen_cooperative)]
     available: [u64; super::format::CLAIM_WORDS],
     #[cfg(limen_cooperative)]
@@ -96,7 +102,7 @@ impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
     /// The caller keeps the original working mappings of every table page,
     /// the original context and all affected leaves valid. This processor
     /// exclusively owns the local installation and no other processor or
-    /// device walks this tree. The actual mappings preserve code, stacks,
+    /// device walks this tree except a secondary hart subsequently admitted by the original owner. The actual mappings preserve code, stacks,
     /// handlers, tables and live data across both switches; executable and
     /// writable image ranges must retain their distinct permissions.
     pub unsafe fn prepare(
@@ -175,6 +181,8 @@ impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
             previous,
             next,
             stage: Stage::Prepared,
+            #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+            peer: None,
             #[cfg(limen_cooperative)]
             available,
             #[cfg(limen_cooperative)]
@@ -190,6 +198,15 @@ impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
 }
 
 impl<M: TableMaterial> LocalRoot<'_, '_, M> {
+    #[cfg(limen_cooperative)]
+    pub(crate) fn has_live_peer(&self) -> bool {
+        #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+        if let Some(peer) = self.peer {
+            return !peer.returned();
+        }
+        false
+    }
+
     /// Evidence from this original installed and retained root.
     #[cfg(limen_cooperative)]
     pub(crate) fn installed(&self) -> Option<(TableId, Context)> {
@@ -255,6 +272,13 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         &mut self,
         mode: TurnMode,
     ) -> Result<TableProgress, LocalTableError<M::Error>> {
+        #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+        if let Some(peer) = self.peer {
+            peer.close();
+            if !peer.returned() {
+                return Ok(TableProgress::Pending);
+            }
+        }
         if self.has_pending_supply() {
             unsafe { self.advance_supply(mode) }?;
             return Ok(TableProgress::Pending);
@@ -307,7 +331,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
     /// Continue both trees and their mappings through actual settlement.
     pub unsafe fn restore(&mut self) -> Result<(), SwitchError> {
         #[cfg(limen_cooperative)]
-        if self.translations != 0 || self.has_pending_edit() {
+        if self.has_live_peer() || self.translations != 0 || self.has_pending_edit() {
             return Err(SwitchError::Current);
         }
         match self.stage {

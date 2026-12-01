@@ -89,6 +89,7 @@ pub(super) fn check(
     inspect: HoldingAccess<nest::ContextPermit>,
     admin: HoldingAccess<nest::ContextPermit>,
     revoker: BranchRevoker,
+    bootstrap: HoldingAccess<nest::ContextPermit>,
     close_context: impl FnOnce(&mut LocalNest<'_, '_>, ProjectionId, nest::ProtectRequest, AccessId),
 ) {
     let start = BASE + (PAGES as u64 - 2) * PAGE;
@@ -114,12 +115,6 @@ pub(super) fn check(
     let primary_table = tree.find(0, ADDRESS).unwrap();
     let peer_table = other.find(0, ADDRESS).unwrap();
     let descriptor = |table: Node| unsafe { mapping::descriptor((table.store, table.id), ADDRESS) };
-    static BOOTSTRAP: limen_server::basis::pend::DirectSlot<nest::ContextPermit> =
-        limen_server::basis::pend::DirectSlot::new();
-    let bootstrap = owner
-        .initial_context_grant(owner.context(), &BOOTSTRAP, Fast)
-        .unwrap()
-        .0;
     check_reserved(owner, issuer, cell, context, grant, admin, peer_table);
     for primary_first in [true, false] {
         let access = SOURCE
