@@ -110,6 +110,7 @@ impl Rights {
 #[cfg(limen_cooperative)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::basis) enum Audience {
+    Direct(usize),
     Cpu(crate::basis::nest::identity::ContextId),
     Units(
         crate::basis::nest::identity::ContextId,
@@ -419,6 +420,8 @@ struct OrdinaryAccesses {
     scope: usize,
     entries: GenerationTable<'static, usize, AccessRecord>,
     active: usize,
+    #[cfg(limen_cooperative)]
+    direct: bool,
     // The exclusive maintenance exception is prepaid independently of
     // ordinary access capacity, including a completely full ordinary store.
     #[cfg(any(limen_cooperative, test))]
@@ -445,6 +448,8 @@ impl OrdinaryAccesses {
             scope,
             entries,
             active: 0,
+            #[cfg(limen_cooperative)]
+            direct: false,
             #[cfg(any(limen_cooperative, test))]
             exception: None,
             #[cfg(any(limen_cooperative, test))]
@@ -460,6 +465,10 @@ impl OrdinaryAccesses {
         receiver: &'static AccessPreparation,
         source: &'static CellConstruction,
     ) -> Result<CellAccess, Error> {
+        #[cfg(limen_cooperative)]
+        if self.direct {
+            return Err(Error::Occupied);
+        }
         let reservation = self.entries.reserve().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
@@ -513,6 +522,11 @@ impl OrdinaryAccesses {
             .release(reclamation)
             .expect("settled access position");
         self.active -= 1;
+        #[cfg(limen_cooperative)]
+        if self.direct {
+            assert_eq!(self.active, 0);
+            self.direct = false;
+        }
     }
 }
 
@@ -1394,6 +1408,8 @@ pub use maintenance::{MaintenanceId, MaintenanceMode, MaintenancePhase};
 
 #[cfg(limen_cooperative)]
 mod access;
+#[cfg(limen_cooperative)]
+pub mod direct;
 #[cfg(limen_cooperative)]
 pub(super) use access::{AcceptedAccess, PreparedAccess};
 

@@ -65,6 +65,9 @@ impl AccessPreparation {
 }
 
 impl PreparedAccess {
+    pub(super) fn source(&self) -> &'static CellConstruction {
+        self.source
+    }
     pub(in crate::basis) fn region(&self) -> super::CellRegion {
         super::CellRegion {
             cell: self.id.0.scope(),

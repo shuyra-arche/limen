@@ -79,6 +79,20 @@ pub(crate) struct RetainedBytes {
 
 #[cfg(any(limen_cooperative, test))]
 impl RetainedBytes {
+    /// Read the initialized byte under its original exclusive claim.
+    #[cfg(limen_cooperative)]
+    pub(crate) unsafe fn read_byte(self) -> u8 {
+        assert_eq!(self.bytes.len(), 1);
+        unsafe { self.bytes.cast::<u8>().as_ptr().read_volatile() }
+    }
+
+    /// Write the byte under its original exclusive claim.
+    #[cfg(limen_cooperative)]
+    pub(crate) unsafe fn write_byte(self, value: u8) {
+        assert_eq!(self.bytes.len(), 1);
+        unsafe { self.bytes.cast::<u8>().as_ptr().write_volatile(value) }
+    }
+
     /// # Safety
     /// The original address relationship is retained and every conflicting access
     /// is excluded.
