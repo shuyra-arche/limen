@@ -75,7 +75,7 @@ pub struct ContextObservation {
 struct ContextRecord {
     view: ContextObservation,
     cpu: Option<ProcessorState>,
-    requester: Option<RequesterSlotId>,
+    requester: Option<requester::Member>,
     units: usize,
     projection: Option<super::ProjectionId>,
     transfer: Option<RetainedRoot<CellPage>>,
@@ -544,8 +544,8 @@ impl LocalNest<'_, '_> {
                 let Some(Material::Device(root)) = slot.take() else {
                     unreachable!()
                 };
-                // The founding owner surrendered an idle tree. This material
-                // has never been offered to a native binding by the Nest.
+                // The idle tree was either surrendered at creation or returned
+                // after its last original binding confirmed withdrawal.
                 match unsafe { root.begin_retirement(mode) } {
                     Ok(retirement) => *slot = Some(Material::DeviceRetiring(retirement)),
                     Err((root, error)) => {

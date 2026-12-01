@@ -194,7 +194,7 @@ impl LocalNest<'_, '_> {
         self.advance_revoke(revocation, mode)
     }
 
-    /// Hand an original Span or Projection registration to its resident owner.
+    /// Hand an original Span, Projection or Requester registration to its resident owner.
     /// The logical and native retirement paths retain their own obligations.
     pub fn advance_revoke(
         &self,
@@ -227,7 +227,7 @@ impl LocalNest<'_, '_> {
                 state.spans.close(id)?;
             } else if let Some(id) = state.projection_target(binding.id(), target) {
                 state.revoke_projection(id, use_record)?;
-            } else {
+            } else if !state.revoke_requester(binding.id(), target, use_record)? {
                 return Err(Error::Scope);
             }
             use_record.acknowledge_handoff(held);

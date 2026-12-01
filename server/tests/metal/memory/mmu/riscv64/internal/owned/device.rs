@@ -387,10 +387,98 @@ pub(super) fn check_binding(
     }
     assert_eq!(source.association(), Ok(None));
     assert_eq!(nest.inspect_context(inspect, Fast).unwrap().root, original);
-    revoker.revoke().unwrap();
+    // An accepted continuous use outlives its caller. Its exact original
+    // branch remains registered while the hardware withdrawal is pending.
+    static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static LATE: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let (child, child_revoker) = owner
+        .derive_context(bind, &CHILD, nest::ContextRights::BindRequester, Fast)
+        .unwrap();
+    let active = owner
+        .bind_requester_continuous(id, child, source, 5, Fast)
+        .unwrap();
+    for _ in 0..100_000 {
+        if owner.advance_requester(active, source, Fast).unwrap()
+            == nest::RequesterProgress::Installed
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        owner.advance_requester(active, source, Fast),
+        Ok(nest::RequesterProgress::Installed)
+    );
+    let sweep = revoker.revoke().unwrap();
+    child.release().unwrap();
+    for _ in 0..32 {
+        let progress = owner.advance_revoke(&sweep, Fast).unwrap();
+        assert_ne!(progress, nest::RevocationProgress::Settled);
+        if progress == nest::RevocationProgress::Discovered {
+            break;
+        }
+    }
+    // Observing the same child directly finds the handed-off edge already
+    // acknowledged but still registered until the original native return.
+    let child_sweep = child_revoker.revoke().unwrap();
+    assert_eq!(
+        owner.advance_revoke(&child_sweep, Fast),
+        Ok(nest::RevocationProgress::Discovered)
+    );
+    assert_eq!(
+        nest.inspect_context(inspect, Fast).unwrap().phase,
+        nest::Phase::Open
+    );
+    assert_eq!(nest.context_requester(id), Ok(Some(source.id())));
+    for _ in 0..100_000 {
+        match owner.advance_requester(active, source, Fast).unwrap() {
+            nest::RequesterProgress::Returned => break,
+            nest::RequesterProgress::Pending => {}
+            nest::RequesterProgress::Installed => panic!("revoked requester reported installed"),
+        }
+    }
+    assert_eq!(source.association(), Ok(None));
+    for _ in 0..32 {
+        if owner.advance_revoke(&sweep, Fast).unwrap() == nest::RevocationProgress::Settled {
+            break;
+        }
+    }
+    assert_eq!(
+        owner.advance_revoke(&sweep, Fast),
+        Ok(nest::RevocationProgress::Settled)
+    );
+
     assert_eq!(
         owner.bind_requester(id, bind, source, 5, Fast),
         Err(nest::Error::Pend(pend::Error::Revoked))
+    );
+    let (late, close) = owner
+        .derive_context(admin, &LATE, nest::ContextRights::BindRequester, Fast)
+        .unwrap();
+    let installing = owner
+        .bind_requester_continuous(id, late, source, 5, Fast)
+        .unwrap();
+    let late_sweep = close.revoke().unwrap();
+    late.release().unwrap();
+    // No sweep is delivered. The native owner checks the entire chain
+    // before a late hardware acknowledgement can become a positive result.
+    for _ in 0..100_000 {
+        match owner.advance_requester(installing, source, Fast).unwrap() {
+            nest::RequesterProgress::Returned => break,
+            nest::RequesterProgress::Pending => {}
+            nest::RequesterProgress::Installed => panic!("late revoked installation"),
+        }
+    }
+    assert_eq!(nest.context_requester(id), Ok(None));
+    assert_eq!(
+        owner.advance_revoke(&late_sweep, Fast),
+        Ok(nest::RevocationProgress::Settled)
+    );
+    assert_eq!(
+        owner.advance_requester(installing, source, Fast),
+        Err(nest::Error::Gone)
+    );
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS nest-requester-revoke ancestor=1 branch-handoff=1 active-withdrawn=1 late-withdrawn=1 caller-released=1 context-open=1\n",
     );
     let second = owner.bind_requester(id, admin, source, 5, Fast).unwrap();
     assert_ne!(first, second);

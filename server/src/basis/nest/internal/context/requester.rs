@@ -1,10 +1,12 @@
 //! Exclusive admission of a stopped PCI function into an empty device Context.
 use super::{
-    ContextId, ContextPermit, ContextRights, Error, LocalNest, Material, Nest, Phase, TurnMode,
+    ContextId, ContextPermit, ContextRights, Error, Identity, LocalNest, Material, Nest, NestId,
+    Phase, TurnMode,
 };
 use crate::{
-    basis::pend::{HOLDING_TURNS, HoldingAccess},
+    basis::pend::{self, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
     metal::{
+        identity::treaty::Key,
         memory::mmu::external::iommu::{self, Binding, Controller, table::TreeUsePhase},
         platform::{
             description::treaty::devicetree::{DeviceTree, NodeId},
@@ -43,6 +45,36 @@ pub struct RequesterSlotId(NonZeroUsize);
 struct Association {
     original: RequesterAssociation,
     withdrawing: bool,
+}
+
+/// The Nest side of the exact stopped association. At most one source
+/// occupies this Context, and each continuous bind has its own Pend ordinal.
+#[derive(Clone, Copy)]
+pub(super) struct Member {
+    source: RequesterSlotId,
+    grant: Option<Registration>,
+    revoking: bool,
+}
+
+impl super::super::State {
+    pub(in super::super) fn revoke_requester(
+        &mut self,
+        nest: NestId,
+        target: UseTarget,
+        grant: Registration,
+    ) -> Result<bool, Error> {
+        let Some(key) = nest.use_identity::<RequesterAssociation>(target) else {
+            return Ok(false);
+        };
+        let member = self
+            .additional(ContextId(Identity::Additional(key)))?
+            .requester
+            .as_mut()
+            .filter(|member| member.grant == Some(grant))
+            .ok_or(Error::Scope)?;
+        member.revoking = true;
+        Ok(true)
+    }
 }
 
 struct Resident {
@@ -141,8 +173,12 @@ impl RequesterSlot {
 impl Nest {
     /// Bounded discovery even after the initiating Context holding is gone.
     pub fn context_requester(&self, context: ContextId) -> Result<Option<RequesterSlotId>, Error> {
-        self.state
-            .acquire(|state| Ok(state.additional(context)?.requester))?
+        self.state.acquire(|state| {
+            Ok(state
+                .additional(context)?
+                .requester
+                .map(|member| member.source))
+        })?
     }
 }
 
@@ -155,6 +191,31 @@ impl LocalNest<'_, '_> {
         permit: HoldingAccess<ContextPermit>,
         source: &'static RequesterSlot,
         pscid: u32,
+        mode: TurnMode,
+    ) -> Result<RequesterAssociation, Error> {
+        self.bind_stopped(context, permit, source, pscid, false, mode)
+    }
+
+    /// Keep the original BindRequester grant registered through native
+    /// withdrawal. Closing any ancestor also withdraws a late installation.
+    pub fn bind_requester_continuous(
+        &mut self,
+        context: ContextId,
+        permit: HoldingAccess<ContextPermit>,
+        source: &'static RequesterSlot,
+        pscid: u32,
+        mode: TurnMode,
+    ) -> Result<RequesterAssociation, Error> {
+        self.bind_stopped(context, permit, source, pscid, true, mode)
+    }
+
+    fn bind_stopped(
+        &mut self,
+        context: ContextId,
+        permit: HoldingAccess<ContextPermit>,
+        source: &'static RequesterSlot,
+        pscid: u32,
+        continuous: bool,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
         if context.nest() != self.id() {
@@ -187,6 +248,16 @@ impl LocalNest<'_, '_> {
                 return Err(Error::Shut);
             }
             let key = context.directory_position().ok_or(Error::Scope)?;
+            let edge = if continuous {
+                let target = NestId::use_target::<RequesterAssociation>(Key::new(
+                    context.nest(),
+                    key.slot(),
+                    key.generation(),
+                ));
+                Some(permit.prepare_use(held, target).map_err(Error::Pend)?)
+            } else {
+                None
+            };
             let slot = &mut self.context_material.as_mut().expect("published Contexts")
                 [key.slot().index()];
             if !matches!(slot, Some(Material::Device(_))) {
@@ -204,7 +275,16 @@ impl LocalNest<'_, '_> {
                         binding: usage.binding(),
                     };
                     *slot = Some(Material::DeviceBound(usage));
-                    record.requester = Some(source.id());
+                    let grant = edge.map(|prepared| prepared.publish(held));
+                    let state = held.access(nesting.state()).expect("original Nest");
+                    state
+                        .additional(context)
+                        .expect("validated Context")
+                        .requester = Some(Member {
+                        source: source.id(),
+                        grant,
+                        revoking: false,
+                    });
                     local.current = Some(Association {
                         original,
                         withdrawing: false,
@@ -240,14 +320,33 @@ impl LocalNest<'_, '_> {
         if local.control.function.enabled().map_err(|_| Error::State)? {
             return Err(Error::Busy);
         }
-        let mut space = TurnWorkspace::<1>::new();
+        let grant = nesting.state().acquire(|state| {
+            let member = state.additional(context)?.requester.ok_or(Error::Gone)?;
+            if member.source != source.id() {
+                return Err(Error::Scope);
+            }
+            Ok(member.grant)
+        })??;
+        let mut space = TurnWorkspace::<{ 1 + pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(nesting.state()).expect("original Nest");
+        if let Some(grant) = grant {
+            grant.plan_admission(&mut plan).map_err(Error::Pend)?;
+        }
         plan.acquire(mode, |held| {
+            let open = match grant
+                .map(|original| original.check_admission(held))
+                .transpose()
+            {
+                Ok(_) => true,
+                Err(pend::Error::Revoked) => false,
+                Err(error) => return Err(Error::Pend(error)),
+            };
             let state = held.access(nesting.state()).expect("original Nest");
             let parent = state.record(context.nest())?.phase;
             let record = state.additional(context)?;
-            if record.requester != Some(source.id()) {
+            let member = record.requester.ok_or(Error::Gone)?;
+            if member.source != source.id() || member.grant != grant {
                 return Err(Error::Scope);
             }
             let key = context.directory_position().ok_or(Error::Scope)?;
@@ -258,7 +357,10 @@ impl LocalNest<'_, '_> {
             };
             assert_eq!(usage.binding(), original.binding);
             let association = local.current.as_mut().expect("checked source association");
-            association.withdrawing |= parent != Phase::Open || record.view.phase != Phase::Open;
+            association.withdrawing |= !open
+                || member.revoking
+                || parent != Phase::Open
+                || record.view.phase != Phase::Open;
             let controller = &mut local.control.controller;
             let phase = match usage.observe(controller) {
                 Ok(phase) => phase,
@@ -284,6 +386,11 @@ impl LocalNest<'_, '_> {
                             .expect("confirmed withdrawal"),
                     ));
                     record.requester = None;
+                    if let Some(grant) = grant {
+                        grant
+                            .unregister(held)
+                            .expect("original requester registration");
+                    }
                     local.current = None;
                     Ok(RequesterProgress::Returned)
                 }
