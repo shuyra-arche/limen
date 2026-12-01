@@ -19,18 +19,18 @@ use limen_treaty::model::{ExternalAddress, InternalRange, PhysicalRange};
 
 pub(in crate::basis::nest::internal) struct DeviceWork {
     pub(in crate::basis::nest::internal) id: ProjectionId,
-    source: RequesterSlotId,
-    range: InternalRange,
+    pub(in crate::basis::nest::internal) source: RequesterSlotId,
+    pub(in crate::basis::nest::internal) range: InternalRange,
     physical: PhysicalRange,
-    rights: Rights,
+    pub(in crate::basis::nest::internal) rights: Rights,
     leaf: Option<DeviceLeaf>,
 }
 
 impl LocalNest<'_, '_> {
     /// Project one page of an existing ordinary Mapping. The closed physical
     /// audience and the Context grant join the original Nest, target Cell,
-    /// descriptor and any Span branch before publication. The device tree
-    /// stays unavailable for installation throughout this offline profile.
+    /// descriptor and any Span branch before publication. A subsequent
+    /// projected bind independently checks all those gates and the source.
     pub fn project_device(
         &mut self,
         mapping: MappingId,
@@ -59,7 +59,7 @@ impl LocalNest<'_, '_> {
         };
         let (relation, _, span) = binding
             .state()
-            .acquire(|state| state.project_position(request, super::Backend::IdleDevice))??;
+            .acquire(|state| state.project_position(request, super::Backend::Device))??;
         let physical = input.physical();
         if input.region() != relation.target
             || physical.length().get() != PAGE_BYTES
@@ -109,7 +109,7 @@ impl LocalNest<'_, '_> {
             }
             let state = held.access(binding.state()).expect("original Nest");
             let (current, id, current_span) =
-                state.project_position(request, super::Backend::IdleDevice)?;
+                state.project_position(request, super::Backend::Device)?;
             if current != relation || current_span != span {
                 return Err(Error::Busy);
             }
@@ -157,7 +157,11 @@ impl LocalNest<'_, '_> {
             .and_then(|slots| slots.get(key.slot().index()))
             .and_then(Option::as_ref)
         {
-            Some(Material::Device(_, Some(work))) if work.id == id => Ok(work.source),
+            Some(Material::Device(_, Some(work)) | Material::DeviceBound(_, Some(work)))
+                if work.id == id =>
+            {
+                Ok(work.source)
+            }
             _ => Err(Error::Gone),
         }
     }
@@ -181,6 +185,20 @@ impl LocalNest<'_, '_> {
             .and_then(|slots| slots.get_mut(key.slot().index()))
             .and_then(Option::as_mut)
             .ok_or(Error::Gone)?;
+        if let Material::DeviceBound(_, Some(work)) = slot {
+            if work.id != id {
+                return Err(Error::Gone);
+            }
+            let active =
+                binding.with_projection_gates(id, mode, super::Backend::Device, |view, _| {
+                    Ok(view.projection.phase == ProjectionPhase::Active)
+                })?;
+            return Ok(if active {
+                ProjectionProgress::Active
+            } else {
+                ProjectionProgress::Pending
+            });
+        }
         let Material::Device(tree, position) = slot else {
             return Err(Error::Scope);
         };
@@ -189,7 +207,7 @@ impl LocalNest<'_, '_> {
             .filter(|work| work.id == id)
             .ok_or(Error::Gone)?;
         let phase =
-            binding.with_projection_gates(id, mode, super::Backend::IdleDevice, |view, _| {
+            binding.with_projection_gates(id, mode, super::Backend::Device, |view, _| {
                 Ok(view.projection.phase)
             })?;
         match phase {

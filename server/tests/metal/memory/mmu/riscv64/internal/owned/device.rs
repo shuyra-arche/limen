@@ -4,11 +4,16 @@ use limen_server::metal::platform::{
     description::treaty::devicetree::{DeviceTree, NodeId},
     pci::EcamBusMaster,
 };
+#[path = "../../../../../../../verify/guest/pci/aperture.rs"]
+mod aperture;
+#[path = "../../../../../../../verify/guest/pci/edu_request.rs"]
+mod edu_request;
 const RID: u16 = 6 << 3;
 #[derive(Clone, Copy)]
 pub(super) struct Controls<'a> {
     pub(super) controller: PhysicalRange,
     pub(super) config: PhysicalRange,
+    pub(super) bar: PhysicalRange,
     host: NodeId<'a>,
 }
 pub(super) use iommu::translation::Sv39;
@@ -34,10 +39,61 @@ pub(super) fn registers<'a>(tree: &DeviceTree<'a>) -> Controls<'a> {
     let controller = iommu::registers(tree.node(route.controller).unwrap())
         .unwrap()
         .unwrap();
+    let config = host.pci_ecam_function(RID).unwrap();
+    let mut ecam =
+        unsafe { DeviceWindow::admit(config, InternalAddress::new(config.start().get())).unwrap() };
+    let bar = aperture::prepare(
+        &mut ecam,
+        host.property(b"ranges").unwrap().unwrap(),
+        Some(0),
+        order,
+    );
     Controls {
         controller,
-        config: host.pci_ecam_function(RID).unwrap(),
+        config,
+        bar: PhysicalAddress::new(bar)
+            .range(ByteLength::new(PAGE))
+            .unwrap(),
         host: host.id(),
+    }
+}
+
+fn order() {
+    unsafe { asm!("fence iorw, iorw", options(nostack)) };
+}
+
+use core::sync::atomic::{AtomicBool, Ordering};
+pub(super) static HOLD_DRAIN: AtomicBool = AtomicBool::new(false);
+pub(super) static LOSE_SUBMIT_ACK: AtomicBool = AtomicBool::new(false);
+struct Traffic(DeviceWindow<'static>);
+// The QEMU EDU completes its one synchronous guest-memory transaction
+// before clearing START. Its coherent virt RAM has no posted PCI fabric,
+// autonomous traffic or endpoint translations requiring a separate drain.
+unsafe impl nest::RequesterDma for Traffic {
+    fn supports(
+        &self,
+        start: limen_treaty::model::ExternalAddress,
+        bytes: ByteLength,
+        _: nest::DmaDirection,
+    ) -> bool {
+        bytes.get() == u64::from(edu_request::BYTES)
+            && start.get() <= u64::from(u32::MAX - (edu_request::BYTES - 1))
+    }
+    unsafe fn submit(
+        &mut self,
+        start: limen_treaty::model::ExternalAddress,
+        _: ByteLength,
+        dir: nest::DmaDirection,
+    ) -> bool {
+        let dir = match dir {
+            nest::DmaDirection::ReadMemory => edu_request::Direction::FromRam,
+            nest::DmaDirection::WriteMemory => edu_request::Direction::ToRam,
+        };
+        unsafe { edu_request::start(&mut self.0, order, start.get() as u32, dir) };
+        !LOSE_SUBMIT_ACK.swap(false, Ordering::AcqRel)
+    }
+    fn drained(&mut self) -> bool {
+        edu_request::drained(&mut self.0, order) && !HOLD_DRAIN.load(Ordering::Acquire)
     }
 }
 
@@ -192,7 +248,21 @@ pub(super) fn with_controller(
                 .unwrap(),
         )
     };
+    static mut TRAFFIC: MaybeUninit<Traffic> = MaybeUninit::uninit();
+    let mut bar = unsafe {
+        DeviceWindow::admit(
+            controls.bar,
+            InternalAddress::new(controls.bar.start().get()),
+        )
+        .unwrap()
+    };
+    assert_eq!(unsafe { bar.read_u32(0) }.unwrap() & 0xffff, 0xed);
+    let driver = unsafe { (&mut *(&raw mut TRAFFIC)).write(Traffic(bar)) };
+    unsafe { slot.attach_dma(driver) }
+        .map_err(|(_, e)| e)
+        .unwrap();
     check(profile, slot, prior.id());
+    slot.detach_dma().unwrap();
     let nest::RequesterControl {
         mut controller,
         mut function,

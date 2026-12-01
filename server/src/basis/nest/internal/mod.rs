@@ -10,8 +10,8 @@ mod authority;
 mod context;
 pub use context::{
     ContextId, ContextObservation, ContextPermit, ContextRights, ContextStorage, CpuContextSlot,
-    CpuProgress, CpuUse, MemberStorage, RequesterAssociation, RequesterControl, RequesterProgress,
-    RequesterSlot, RequesterSlotId,
+    CpuProgress, CpuUse, DmaDirection, MemberStorage, RequesterAssociation, RequesterControl,
+    RequesterDma, RequesterProgress, RequesterSlot, RequesterSlotId,
 };
 use context::{ContextIndex, Material};
 mod mapping;
