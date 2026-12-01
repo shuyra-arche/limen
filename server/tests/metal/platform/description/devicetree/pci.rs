@@ -219,3 +219,63 @@ fn ecam_addresses_are_relative_to_the_first_bus_and_within_the_aperture() {
     }
     assert_eq!(resolve(&[4], 0x200000, 0x400), Err(Error::Format));
 }
+
+#[test]
+fn resolves_nonidentity_pci_memory_and_rejects_ambiguous_windows() {
+    use limen_treaty::model::{ByteLength, ExternalAddress, PhysicalAddress};
+    fn tree_bytes(windows: &[u32]) -> Vec<u8> {
+        let mut f = Fixture::root();
+        f.node(b"pci");
+        f.property(b"device_type", b"pci\0");
+        f.property(b"compatible", b"pci-host-ecam-generic\0");
+        f.cells(b"#address-cells", &[3]);
+        f.cells(b"#size-cells", &[2]);
+        f.cells(b"ranges", windows);
+        f.end();
+        f.finish()
+    }
+    let mem = [0x0200_0000, 0, 0x1000, 0x9000, 0, 0x1000];
+    let bytes = tree_bytes(&mem);
+    let tree = DeviceTree::new(&bytes).unwrap();
+    let host = tree.find_path(b"/pci").unwrap().unwrap();
+    let window = host.pci_memory_window().unwrap();
+    assert_eq!(window.host(), host.id());
+    let bus = |base, len| {
+        ExternalAddress::new(base)
+            .range(ByteLength::new(len))
+            .unwrap()
+    };
+    let physical = |base, len| {
+        PhysicalAddress::new(base)
+            .range(ByteLength::new(len))
+            .unwrap()
+    };
+    assert_eq!(
+        window.resolve(bus(0x1800, 0x800)),
+        Ok(physical(0x9800, 0x800))
+    );
+    assert_eq!(
+        window.locate(physical(0x9800, 0x800)),
+        Ok(bus(0x1800, 0x800))
+    );
+    assert_eq!(window.resolve(bus(0x1800, 0x801)), Err(Error::Range));
+    assert_eq!(window.locate(physical(0x1000, 4)), Err(Error::Range));
+    for (sibling, err) in [
+        (mem, Error::Conflict),
+        ([0x0100_0000, 0, 0, 0x9800, 0, 4], Error::Conflict),
+        ([0x4300_0000, 0, 0x1000, 0, 0, 4], Error::Conflict),
+        ([0x0200_0000, 0, u32::MAX, 0, 0, 4], Error::Range),
+        ([0x4200_1234, 0, 0, 0, 0, 4], Error::Unsupported),
+    ] {
+        let data = tree_bytes(&[mem, sibling].concat());
+        let dt = DeviceTree::new(&data).unwrap();
+        assert_eq!(
+            dt.find_path(b"/pci")
+                .unwrap()
+                .unwrap()
+                .pci_memory_window()
+                .unwrap_err(),
+            err
+        );
+    }
+}

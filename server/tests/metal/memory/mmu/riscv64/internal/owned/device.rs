@@ -45,12 +45,7 @@ pub(super) fn registers<'a>(tree: &DeviceTree<'a>) -> Controls<'a> {
     let config = host.pci_ecam_function(RID).unwrap();
     let mut ecam =
         unsafe { DeviceWindow::admit(config, InternalAddress::new(config.start().get())).unwrap() };
-    let bar = aperture::prepare(
-        &mut ecam,
-        host.property(b"ranges").unwrap().unwrap(),
-        Some(0),
-        order,
-    );
+    let bar = aperture::prepare(&mut ecam, host, Some(0), order);
     Controls {
         controller,
         config,
