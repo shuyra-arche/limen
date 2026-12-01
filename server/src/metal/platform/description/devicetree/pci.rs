@@ -12,24 +12,106 @@ pub struct PciIommuRoute<'a> {
     pub input: u32,
 }
 
-impl<'a> Node<'_, 'a> {
+struct MapEntry<'tree, 'a> {
+    mask: u16,
+    base: u32,
+    controller: Node<'tree, 'a>,
+    input: u32,
+    last_offset: u32,
+}
+
+impl<'tree, 'a> Node<'tree, 'a> {
     /// Resolve one PCI host's one-cell IOMMU map. An absent map or an unmatched
     /// requester yields no route. An observation confers no device authority.
     pub fn pci_iommu_route(&self, requester: u16) -> Result<Option<PciIommuRoute<'a>>, Error> {
         if self.string(b"device_type")? != Some(b"pci") {
             return Err(Error::Unsupported);
         }
-        require_enabled_path(*self)?;
-        let Some(map) = self.property(b"iommu-map")? else {
+        if !enabled_path(*self)? {
+            return Err(Error::Unsupported);
+        }
+        let mut route = None;
+        self.visit_pci_map(|entry| {
+            let masked = u32::from(requester & entry.mask);
+            if let Some(offset) = masked
+                .checked_sub(entry.base)
+                .filter(|offset| *offset <= entry.last_offset)
+            {
+                if route.is_some() {
+                    return Err(Error::Conflict);
+                }
+                if !enabled_path(entry.controller)? {
+                    return Err(Error::Unsupported);
+                }
+                route = Some(PciIommuRoute {
+                    host: self.id(),
+                    requester,
+                    mask: entry.mask,
+                    controller: entry.controller.id(),
+                    input: entry.input + offset,
+                });
+            }
+            Ok(())
+        })?;
+        Ok(route)
+    }
+
+    /// Resolve the source and exclude other RIDs reaching its controller node
+    /// and input through the enabled PCI maps in this tree. An incomplete map
+    /// description or an alias prevents singleton admission. The full 16-bit
+    /// RID space is considered even if some functions are currently absent.
+    /// This observation alone proves neither physical isolation nor ownership.
+    pub fn pci_singleton_iommu_route(
+        &self,
+        requester: u16,
+    ) -> Result<Option<PciIommuRoute<'a>>, Error> {
+        let Some(route) = self.pci_iommu_route(requester)? else {
             return Ok(None);
         };
+        if route.mask != u16::MAX {
+            return Err(Error::Conflict);
+        }
+        for host in self.tree.nodes() {
+            if host.string(b"device_type")? != Some(b"pci") || !enabled_path(host)? {
+                continue;
+            }
+            let present = host.visit_pci_map(|entry| {
+                if entry.controller.id() != route.controller {
+                    return Ok(());
+                }
+                if let Some(offset) = route
+                    .input
+                    .checked_sub(entry.input)
+                    .filter(|offset| *offset <= entry.last_offset)
+                {
+                    let rid = (entry.base + offset) as u16;
+                    // A sparse mask can make an interior map coordinate
+                    // unreachable. Every reachable one has a raw preimage.
+                    if rid & entry.mask == rid && (host.id() != route.host || rid != requester) {
+                        return Err(Error::Conflict);
+                    }
+                }
+                Ok(())
+            })?;
+            if !present {
+                return Err(Error::Missing);
+            }
+        }
+        Ok(Some(route))
+    }
+
+    fn visit_pci_map(
+        &self,
+        mut visit: impl FnMut(MapEntry<'tree, 'a>) -> Result<(), Error>,
+    ) -> Result<bool, Error> {
+        let Some(map) = self.property(b"iommu-map")? else {
+            return Ok(false);
+        };
         let mask = cell(self.property(b"iommu-map-mask")?)?.unwrap_or(u32::MAX) as u16;
-        let masked = u32::from(requester & mask);
         let (entries, trailing) = map.as_chunks::<16>();
         if entries.is_empty() || !trailing.is_empty() {
             return Err(Error::Format);
         }
-        let mut route = None;
         let mut previous = None;
         for entry in entries {
             let [base, handle, input, length] = entry
@@ -57,32 +139,26 @@ impl<'a> Node<'_, 'a> {
                     node
                 }
             };
-            if let Some(offset) = masked.checked_sub(base).filter(|offset| *offset <= last) {
-                if route.is_some() {
-                    return Err(Error::Conflict);
-                }
-                require_enabled_path(controller)?;
-                route = Some(PciIommuRoute {
-                    host: self.id(),
-                    requester,
-                    mask,
-                    controller: controller.id(),
-                    input: input + offset,
-                });
-            }
+            visit(MapEntry {
+                mask,
+                base,
+                controller,
+                input,
+                last_offset: last,
+            })?;
         }
-        Ok(route)
+        Ok(true)
     }
 }
 
-fn require_enabled_path(mut node: Node<'_, '_>) -> Result<(), Error> {
+fn enabled_path(mut node: Node<'_, '_>) -> Result<bool, Error> {
     loop {
         if !node.enabled()? {
-            return Err(Error::Unsupported);
+            return Ok(false);
         }
         match node.parent()? {
             Some(parent) => node = parent,
-            None => return Ok(()),
+            None => return Ok(true),
         }
     }
 }

@@ -35,7 +35,7 @@ impl Edu {
         });
         let host = hosts.next().unwrap();
         assert!(hosts.next().is_none());
-        let route = host.pci_iommu_route(requester).unwrap().unwrap();
+        let route = host.pci_singleton_iommu_route(requester).unwrap().unwrap();
         let controller = tree.node(route.controller).unwrap();
         assert_eq!(controller.register(0).unwrap(), expected);
         let ecam = host.register(0).unwrap();
