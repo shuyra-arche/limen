@@ -224,7 +224,7 @@ impl Projection {
 }
 
 pub(super) struct View<'a> {
-    accepting: &'a mut usize,
+    not_removing: &'a mut usize,
     pub(super) placement: Placement,
     pub(super) range: InternalRange,
     pub(super) projection: &'a mut Projection,
@@ -234,7 +234,7 @@ impl View<'_> {
     pub(super) fn remove(&mut self) {
         if self.projection.phase != ProjectionPhase::Removing {
             self.projection.phase = ProjectionPhase::Removing;
-            *self.accepting -= 1;
+            *self.not_removing -= 1;
         }
     }
 }
@@ -278,15 +278,16 @@ impl State {
         let mapping = self.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
         let projection = &mut self.views.original_mut(id)?.projection;
-        if mapping.accepting == 0 {
-            projection.phase = ProjectionPhase::Removing;
-        }
-        Ok(View {
-            accepting: &mut mapping.accepting,
+        let mut view = View {
+            not_removing: &mut mapping.not_removing,
             placement,
             range,
             projection,
-        })
+        };
+        if mapping.explicitly_closed {
+            view.remove();
+        }
+        Ok(view)
     }
 
     pub(in super::super) fn revoke_projection(
@@ -530,13 +531,13 @@ impl LocalNest<'_, '_> {
         Ok(views.into_iter().flatten())
     }
 
-    /// Return K (admitting projections) and R (all unsettled projections)
+    /// Return K (projections yet to enter Removing) and R (all unsettled projections)
     /// from one observation of the original address relation.
     pub fn mapping_projection_counts(&self, id: MappingId) -> Result<(usize, usize), Error> {
         self.binding.state().acquire(|state| {
             state.record(self.id())?;
             let mapping = state.mappings.original(id)?;
-            Ok((mapping.accepting, mapping.retained))
+            Ok((mapping.not_removing, mapping.retained))
         })?
     }
 
@@ -1221,7 +1222,7 @@ impl State {
             return Err(Error::Scope);
         }
         let mapping = self.mappings.original(id.mapping())?;
-        if mapping.accepting == 0 {
+        if !mapping.admits_project() {
             return Err(Error::Shut);
         }
         let mut next = mapping.first_view;

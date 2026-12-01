@@ -220,7 +220,7 @@ impl State {
         if previous.is_none() {
             mapping.first_view = Some(id);
         }
-        mapping.accepting += 1;
+        mapping.not_removing += 1;
         mapping.retained += 1;
         let context_next = self.context_head(id.context()).replace(id);
         *self.view_count(id.context()).expect("original Context") += 1;
