@@ -23,6 +23,8 @@ mod path;
 mod shared_hart;
 #[cfg(limen_cooperative)]
 pub use shared_hart::{SharedHart, SharedInstallation};
+#[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+mod firmware_branch;
 mod retained;
 pub use retained::RetainedRoot;
 #[cfg(limen_cooperative)]

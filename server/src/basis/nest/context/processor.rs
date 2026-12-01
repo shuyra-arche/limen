@@ -102,6 +102,8 @@ type Control = &'static mut LocalContext<'static>;
 
 #[derive(Clone, Copy)]
 enum Step {
+    #[cfg(target_arch = "x86_64")]
+    Borrowing,
     Prepared,
     Installing,
     Installed,
@@ -164,22 +166,50 @@ struct Resident {
 /// Prepaid processor-local storage. The scheduler retains this static slot,
 /// including the control during unconfirmed writes, independently of a Unit.
 /// RefCell and the native control keep it local to the original processor.
-pub struct CpuContextSlot(RefCell<Resident>);
+pub struct CpuContextSlot {
+    resident: RefCell<Resident>,
+    #[cfg(target_arch = "x86_64")]
+    firmware_branch: Option<(core::ptr::NonNull<u64>, usize)>,
+}
 
 impl CpuContextSlot {
     pub fn new(control: Control) -> Self {
-        Self(RefCell::new(Resident {
-            control: Some(control),
-            owner: None,
-            native: None,
-            work: super::super::Work::new(),
-        }))
+        Self {
+            resident: RefCell::new(Resident {
+                control: Some(control),
+                owner: None,
+                native: None,
+                work: super::super::Work::new(),
+            }),
+            #[cfg(target_arch = "x86_64")]
+            firmware_branch: None,
+        }
+    }
+
+    /// Keep one supervisor firmware subtree resident during this CPU's use
+    /// of an independent owned tree. The target acquires and removes the
+    /// loan locally while its successor is inactive.
+    ///
+    /// # Safety
+    /// The pointer names the identity-mapped original CR3 page. Its
+    /// selected subtree and effective attributes preserve code, stacks,
+    /// exception entries and all working data through every installation.
+    /// The platform keeps it stable until the last withdrawal on this slot.
+    #[cfg(target_arch = "x86_64")]
+    pub unsafe fn with_firmware_branch(
+        control: Control,
+        original: core::ptr::NonNull<u64>,
+        index: usize,
+    ) -> Self {
+        let mut slot = Self::new(control);
+        slot.firmware_branch = Some((original, index));
+        slot
     }
 
     /// Receive an offered frozen tree into the resident slot. No native write
     /// is attempted here. The caller must own the original processor control.
     pub fn claim(&'static self, nest: &'static Nest, id: ContextId) -> Result<(), Error> {
-        let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
+        let mut local = self.resident.try_borrow_mut().map_err(|_| Error::Busy)?;
         if local.owner.is_some() {
             return Err(Error::Busy);
         }
@@ -222,7 +252,7 @@ impl CpuContextSlot {
         context: ContextId,
         apply: impl FnOnce(&mut super::super::mapping::Editor<'_, '_, '_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
+        let mut local = self.resident.try_borrow_mut().map_err(|_| Error::Busy)?;
         let Resident {
             owner,
             native,
@@ -302,7 +332,7 @@ impl CpuContextSlot {
     }
 
     pub(crate) fn execution_binding(&self, id: ContextId) -> Result<super::super::Binding, Error> {
-        let local = self.0.try_borrow().map_err(|_| Error::Busy)?;
+        let local = self.resident.try_borrow().map_err(|_| Error::Busy)?;
         let original = local
             .owner
             .as_ref()
@@ -330,7 +360,7 @@ impl CpuContextSlot {
         id: ContextId,
         mode: TurnMode,
     ) -> Result<CpuProgress, Error> {
-        let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
+        let mut local = self.resident.try_borrow_mut().map_err(|_| Error::Busy)?;
         let Resident {
             owner,
             control,
@@ -371,13 +401,14 @@ impl CpuContextSlot {
             }
             return Ok(CpuProgress::Pending);
         }
-        unsafe { Self::advance_control(owner, native, control, mode) }
+        unsafe { self.advance_control(owner, native, control, mode) }
     }
 
     // Tree ownership transitions move the native root by value. Keep those
     // stack frames off the installed processor's projection-drain path.
     #[inline(never)]
     unsafe fn advance_control(
+        &self,
         owner: &mut Option<Original>,
         native: &mut Option<Native>,
         control: &mut Option<Control>,
@@ -396,7 +427,16 @@ impl CpuContextSlot {
                 } else {
                     let cpu = control.take().expect("unbound CPU control");
                     match unsafe { tree.bind_control(cpu, mode) } {
-                        Ok(bound) => *native = Some(Native::Bound(bound, Step::Prepared)),
+                        Ok(bound) => {
+                            let step = Step::Prepared;
+                            #[cfg(target_arch = "x86_64")]
+                            let step = if self.firmware_branch.is_some() {
+                                Step::Borrowing
+                            } else {
+                                step
+                            };
+                            *native = Some(Native::Bound(bound, step));
+                        }
                         Err((tree, cpu, e)) => {
                             *control = Some(cpu);
                             *native = Some(Native::Frozen(tree));
@@ -406,6 +446,16 @@ impl CpuContextSlot {
                 }
             }
             Native::Bound(root, step) => match step {
+                #[cfg(target_arch = "x86_64")]
+                Step::Borrowing => {
+                    if matches!(original.gate(None, None)?, Gate::Open) {
+                        let (page, index) = self.firmware_branch.expect("local firmware loan");
+                        unsafe { root.borrow_predecessor(page, index, mode) }?;
+                        *step = Step::Prepared;
+                    } else {
+                        *step = Step::Restored;
+                    }
+                }
                 Step::Prepared | Step::Installing => {
                     if matches!(step, Step::Prepared)
                         && !matches!(original.gate(None, None)?, Gate::Open)
@@ -426,6 +476,10 @@ impl CpuContextSlot {
                     *step = Step::Restored;
                 }
                 Step::Restored => {
+                    #[cfg(target_arch = "x86_64")]
+                    if self.firmware_branch.is_some() {
+                        root.release_predecessor(mode).map_err(Error::Table)?;
+                    }
                     let Some(Native::Bound(bound, _)) = native.take() else {
                         unreachable!()
                     };

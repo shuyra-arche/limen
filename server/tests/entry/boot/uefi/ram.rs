@@ -17,7 +17,7 @@ use super::{foundation, window::Window};
 )]
 mod owned;
 
-const PAGES: usize = foundation::PAGES + owned::PAGES;
+const PAGES: usize = foundation::PAGES + owned::PAGES + super::independent::PAGES;
 static WINDOW: Window<PAGES> = Window::new();
 
 pub(super) fn prepare() -> Result<(), Status> {
@@ -67,7 +67,10 @@ pub(super) fn check(boot: &Boot<'_>) {
 
     unsafe { foundation::check(boot, scope.start().get(), &evidence) };
 
-    let range = limen_treaty::model::PhysicalRange::new(scope.end(), window.end()).unwrap();
+    let range = scope
+        .end()
+        .range(ByteLength::new((owned::PAGES * PAGE_SIZE) as u64))
+        .unwrap();
     let mut evidence = Retirement::new(range);
     // The original allocator never admitted these independently
     // inspected pages of the same private conventional RAM extent.
@@ -76,5 +79,13 @@ pub(super) fn check(boot: &Boot<'_>) {
         evidence.record(Condition::TranslationRetired);
         evidence.record(Condition::DevicesIsolated);
         owned::check(boot, range, &evidence);
+    }
+    let independent = limen_treaty::model::PhysicalRange::new(range.end(), window.end()).unwrap();
+    let mut evidence = Retirement::new(independent);
+    unsafe {
+        evidence.record(Condition::NoEarlyBorrow);
+        evidence.record(Condition::TranslationRetired);
+        evidence.record(Condition::DevicesIsolated);
+        super::independent::check(boot, independent, &evidence);
     }
 }
