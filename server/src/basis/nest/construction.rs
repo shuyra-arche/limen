@@ -7,23 +7,71 @@ use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess
 #[derive(Clone, Copy)]
 pub struct NestManagement(NestId);
 
-/// The constructor can transfer this independent close duty before admission.
-pub struct NestClose {
-    nest: &'static Nest,
-    id: NestId,
-}
+/// A stable, prepaid successor position. Publication installs the original
+/// close duty here before any ordinary rights can be exercised.
+pub struct NestClose(TurnLock<Option<NestId>>);
 
 impl NestClose {
-    pub fn shut(&self) -> Result<(), Error> {
-        self.nest.state.acquire(|state| {
-            let record = state.record(self.id)?;
+    pub const fn new() -> Self {
+        Self(TurnLock::new(None))
+    }
+
+    pub fn original(&self) -> Result<Option<NestId>, Error> {
+        Ok(self.0.acquire(|original| *original)?)
+    }
+
+    fn with_original<R>(
+        &self,
+        nest: &Nest,
+        id: NestId,
+        mode: TurnMode,
+        action: impl FnOnce(&mut Option<NestId>, &mut State) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let mut space = TurnWorkspace::<2>::new();
+        let mut plan = space.plan();
+        plan.insert(&self.0).expect("original close duty");
+        plan.insert(&nest.state).expect("original Nest");
+        plan.acquire(mode, |held| {
+            if id.scope != ptr::from_ref(nest).addr() {
+                return Err(Error::Scope);
+            }
+            let (original, state) = held
+                .access_pair(&self.0, &nest.state)
+                .expect("paid close duty and Nest");
+            if *original != Some(id) {
+                return Err(Error::Gone);
+            }
+            action(original, state)
+        })?
+    }
+
+    pub fn shut(&self, nest: &Nest, id: NestId, mode: TurnMode) -> Result<(), Error> {
+        self.with_original(nest, id, mode, |_, state| {
+            let record = state.record(id)?;
             if record.installed.is_none() {
                 record.phase = Phase::Draining;
             } else if record.phase == Phase::Open {
                 record.phase = Phase::Shutting;
             }
             Ok(())
-        })?
+        })
+    }
+
+    /// Only retirement of the original generation frees this position.
+    pub fn acknowledge(&self, nest: &Nest, id: NestId, mode: TurnMode) -> Result<(), Error> {
+        self.with_original(nest, id, mode, |original, state| {
+            if state.record(id).is_ok() {
+                return Err(Error::Busy);
+            }
+            *original = None;
+            Ok(())
+        })
+    }
+}
+
+impl Default for NestClose {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -70,22 +118,23 @@ impl Nest {
         &'static self,
         domain: InternalRange,
         receiver: &'static DirectSlot<NestManagement>,
+        close: &'static NestClose,
         mode: TurnMode,
-    ) -> Result<
-        (
-            NestId,
-            HoldingAccess<NestManagement>,
-            BranchRevoker,
-            NestClose,
-        ),
-        Error,
-    > {
+    ) -> Result<(NestId, HoldingAccess<NestManagement>, BranchRevoker), Error> {
         check_span_alignment(domain)?;
-        let mut space = TurnWorkspace::<3>::new();
+        let mut space = TurnWorkspace::<4>::new();
         let mut plan = space.plan();
         plan.insert(&self.state).expect("original Nest");
         receiver.plan_publication(&mut plan);
+        plan.insert(&close.0).expect("original close position");
         plan.acquire(mode, |held| {
+            if held
+                .access(&close.0)
+                .expect("prepaid close position")
+                .is_some()
+            {
+                return Err(Error::Busy);
+            }
             let id = held
                 .access(&self.state)
                 .expect("original Nest")
@@ -96,7 +145,8 @@ impl Nest {
             held.access(&self.state)
                 .expect("original Nest")
                 .publish_nest(id, Some(domain), None);
-            Ok((id, grant, revoker, NestClose { nest: self, id }))
+            *held.access(&close.0).expect("preflighted close position") = Some(id);
+            Ok((id, grant, revoker))
         })?
     }
 

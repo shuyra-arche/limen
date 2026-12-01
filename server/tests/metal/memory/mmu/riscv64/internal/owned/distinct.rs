@@ -124,6 +124,7 @@ pub(super) fn check_empty_domain() -> Domain {
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
     static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
+    static CLOSE: nest::NestClose = nest::NestClose::new();
     static MANAGEMENT: DirectSlot<nest::NestManagement> = DirectSlot::new();
     static NEXT: DirectSlot<nest::NestManagement> = DirectSlot::new();
     static CONTROLS: [DirectSlot<nest::ContextPermit>; 4] = [const { DirectSlot::new() }; 4];
@@ -140,7 +141,9 @@ pub(super) fn check_empty_domain() -> Domain {
     let window = InternalAddress::new(ADDRESS)
         .range(limen_treaty::model::ByteLength::new(PAGE))
         .unwrap();
-    let (id, grant, _, closer) = nest.publish_empty(window, &MANAGEMENT, Fast).unwrap();
+    let (id, grant, _) = nest
+        .publish_empty(window, &MANAGEMENT, &CLOSE, Fast)
+        .unwrap();
     assert_eq!(nest.observe(id).unwrap().root, None);
     assert_eq!(nest.observe(id).unwrap().domain, Some(window));
     let ids = [0, 1, 2].map(|i| {
@@ -164,7 +167,9 @@ pub(super) fn check_empty_domain() -> Domain {
     assert_eq!(nest.inspect_context(ids[1].1, Fast), Err(nest::Error::Gone));
     assert!(nest.inspect_context(ids[0].1, Fast).is_ok());
     grant.release().unwrap();
-    closer.shut().unwrap();
+    assert_eq!(CLOSE.original(), Ok(Some(id)));
+    assert_eq!(CLOSE.acknowledge(nest, id, Fast), Err(nest::Error::Busy));
+    CLOSE.shut(nest, id, Fast).unwrap();
     for _ in 0..4 {
         if nest.advance_empty_retirement(id).unwrap() == nest::Progress::Retired {
             break;
@@ -176,9 +181,14 @@ pub(super) fn check_empty_domain() -> Domain {
     for (_, admin) in ids {
         admin.release().unwrap();
     }
-    let (next, management, _, _) = nest.publish_empty(window, &NEXT, Fast).unwrap();
+    assert!(matches!(
+        nest.publish_empty(window, &NEXT, &CLOSE, Fast),
+        Err(nest::Error::Busy)
+    ));
+    CLOSE.acknowledge(nest, id, Fast).unwrap();
+    let (next, management, _) = nest.publish_empty(window, &NEXT, &CLOSE, Fast).unwrap();
     assert_ne!(next, id);
-    assert_eq!(closer.shut(), Err(nest::Error::Gone));
+    assert_eq!(CLOSE.shut(nest, id, Fast), Err(nest::Error::Gone));
     Domain {
         nest,
         id: next,
