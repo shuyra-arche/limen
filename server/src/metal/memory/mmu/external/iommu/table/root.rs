@@ -38,6 +38,10 @@ impl<M: TableMaterial> FrozenTree<M> {
         Ok(Self { table, id, root })
     }
 
+    pub(super) fn format(&self) -> Sv39 {
+        self.table.format
+    }
+
     pub fn id(&self) -> TableId {
         self.id
     }
