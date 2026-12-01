@@ -87,8 +87,12 @@ impl LocalNest<'_, '_> {
 
 impl Nest {
     pub fn context_cpu_use(&self, id: ContextId) -> Result<Option<CpuUse>, Error> {
-        self.state
-            .acquire(|state| Ok(state.additional(id)?.cpu.map(ProcessorState::observation)))?
+        self.state.acquire(|state| {
+            Ok(state
+                .context_record(id)?
+                .cpu
+                .map(ProcessorState::observation))
+        })?
     }
 }
 
@@ -121,7 +125,7 @@ impl Original {
     ) -> Result<Gate, Error> {
         self.nest.state.acquire(|state| {
             let parent = state.record(self.id.nest())?.phase;
-            let record = state.additional(self.id)?;
+            let record = state.context_record(self.id)?;
             if parent == Phase::Open && record.view.phase == Phase::Open {
                 record.cpu = Some(match installed {
                     Some(context) => ProcessorState::Installed(context),
@@ -193,7 +197,7 @@ impl CpuContextSlot {
             if state.record(id.nest())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            let record = state.additional(id)?;
+            let record = state.context_record(id)?;
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
@@ -439,7 +443,7 @@ impl CpuContextSlot {
             },
             Native::Returning(_) => {
                 original.nest.state.acquire(|state| {
-                    let record = state.additional(id)?;
+                    let record = state.context_record(id)?;
                     let Some(Native::Returning(tree)) = native.take() else {
                         unreachable!()
                     };

@@ -59,10 +59,11 @@ impl Binding {
         if record.phase != Phase::Open {
             return Err(Error::Shut);
         }
-        if !record
-            .installed
-            .is_some_and(|(_, context)| context.is_current())
-        {
+        let (phase, native) = state.active_context(self.context())?;
+        if phase != Phase::Open {
+            return Err(Error::Shut);
+        }
+        if !native.is_current() {
             return Err(Error::Scope);
         }
         Ok(())

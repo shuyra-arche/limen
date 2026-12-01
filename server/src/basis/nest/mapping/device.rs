@@ -111,7 +111,7 @@ impl LocalNest<'_, '_> {
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
         let binding = self.binding;
-        if mapping.nest() != self.id() || context.nest() != self.id() || context.is_local() {
+        if mapping.nest() != self.id() || context.nest() != self.id() {
             return Err(Error::Scope);
         }
         let (input, _) = projection_input(receiver, access).map_err(Error::Cell)?;

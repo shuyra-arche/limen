@@ -83,6 +83,50 @@ impl ContextPermit {
 }
 
 impl LocalNest<'_, '_> {
+    /// Claim the initial holding for an installed Context whose constructor
+    /// published it before a grant receiver was attached. This can succeed once.
+    pub fn initial_context_grant(
+        &self,
+        id: ContextId,
+        receiver: &'static DirectSlot<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
+        if id.nest() != self.id() {
+            return Err(Error::Scope);
+        }
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        plan.insert(self.binding.state()).expect("original Nest");
+        receiver.plan_publication(&mut plan);
+        plan.acquire(mode, |held| {
+            let state = held.access(self.binding.state()).expect("original Nest");
+            if state.record(self.id())?.phase != Phase::Open {
+                return Err(Error::Shut);
+            }
+            let c = state.context_record(id)?;
+            if c.view.phase != Phase::Open {
+                return Err(Error::Shut);
+            }
+            if !c.initial_grant_due {
+                return Err(Error::Busy);
+            }
+            let grant = receiver
+                .publish(
+                    held,
+                    ContextPermit {
+                        id,
+                        rights: ContextRights::ManageCpuContext,
+                    },
+                )
+                .map_err(Error::Pend)?;
+            held.access(self.binding.state())
+                .expect("original Nest")
+                .context_record(id)
+                .expect("original Context")
+                .initial_grant_due = false;
+            Ok(grant)
+        })?
+    }
     /// Issue only a subset of the exact parent's operations and retain its
     /// full ancestry in Pend. A closed Context cannot issue new grants.
     pub fn derive_context(
@@ -105,7 +149,7 @@ impl LocalNest<'_, '_> {
             }
             let state = held.access(binding.state()).expect("original Nest");
             if state.record(binding.id())?.phase != Phase::Open
-                || state.additional(parent.id)?.view.phase != Phase::Open
+                || state.context_record(parent.id)?.view.phase != Phase::Open
             {
                 return Err(Error::Shut);
             }
@@ -135,7 +179,7 @@ impl Nest {
             Ok(held
                 .access(&self.state)
                 .expect("original Nest")
-                .additional(grant.id)?
+                .context_record(grant.id)?
                 .view)
         })?
     }
