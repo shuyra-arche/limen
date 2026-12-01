@@ -226,24 +226,11 @@ impl super::State {
         Ok(self.additional(id)?.projection)
     }
 
-    pub(super) fn set_context_projection(&mut self, id: super::ProjectionId) {
-        assert!(
-            self.additional(id.context())
-                .expect("original Context")
-                .projection
-                .replace(id)
-                .is_none()
-        );
-    }
-
-    pub(super) fn clear_context_projection(&mut self, id: super::ProjectionId) {
-        assert_eq!(
-            self.additional(id.context())
-                .expect("original Context")
-                .projection
-                .take(),
-            Some(id)
-        );
+    pub(super) fn context_head(&mut self, id: ContextId) -> &mut Option<super::ProjectionId> {
+        &mut self
+            .additional(id)
+            .expect("retained original Context")
+            .projection
     }
 
     fn close_context(&mut self, id: ContextId) -> Result<(), Error> {
