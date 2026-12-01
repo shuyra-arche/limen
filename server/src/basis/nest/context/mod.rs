@@ -837,16 +837,14 @@ impl<W> LocalNest<'_, '_, W> {
             if index.live == usize::from(owner.is_some()) {
                 return Ok(None);
             }
-            let step = index
-                .records
-                .published_at(index.cursor)
-                .map(|(key, record)| {
-                    (
-                        ContextId::at(binding.id(), Key::new((), key.slot(), key.generation())),
-                        record.view.phase,
-                    )
-                })
-                .filter(|(id, _)| Some(*id) != owner);
+            // The attached processor worker advances its original material separately.
+            // Skip that one occupied position without consuming another worker turn.
+            if owner.is_some_and(|id| id.directory_position().slot().index() == index.cursor) {
+                index.cursor = (index.cursor + 1) % index.records.capacity();
+            }
+            let step = index.records.published_at(index.cursor).map(|(key, record)| {
+                (ContextId::at(binding.id(), Key::new((), key.slot(), key.generation())), record.view.phase)
+            });
             index.cursor = (index.cursor + 1) % index.records.capacity();
             Ok::<_, Error>(Some(step))
         })??;
