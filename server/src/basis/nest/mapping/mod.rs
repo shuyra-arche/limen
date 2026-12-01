@@ -163,6 +163,7 @@ impl<const CAPACITY: usize> Default for MappingStorage<CAPACITY> {
 }
 
 pub(super) struct MappingIndex {
+    retirement_after: InternalAddress,
     scope: usize,
     entries: GenerationTable<'static, usize, Mapping>,
     tree: Tree,
@@ -189,6 +190,7 @@ impl MappingIndex {
         let entries =
             GenerationTable::new(scope, &mut storage.entries).map_err(|_| Error::Capacity)?;
         Ok(Self {
+            retirement_after: InternalAddress::new(0),
             scope,
             entries,
             tree: Tree::new(&mut storage.links),
@@ -199,15 +201,23 @@ impl MappingIndex {
         self.tree.is_empty()
     }
 
-    pub(super) fn first(&self) -> Option<MappingId> {
-        let slot = self.tree.first()?;
-        Some(
-            self.entries
-                .published_at(slot.index())
-                .expect("indexed Mapping")
-                .1
-                .id,
-        )
+    pub(super) fn next_retirement(&mut self) -> Option<MappingId> {
+        let slot = self
+            .tree
+            .lower_bound(|slot| {
+                let (_, mapping) = self
+                    .entries
+                    .published_at(slot.index())
+                    .expect("indexed Mapping");
+                self.retirement_after.cmp(&mapping.range.start())
+            })
+            .or_else(|| self.tree.first())?;
+        let (_, mapping) = self
+            .entries
+            .published_at(slot.index())
+            .expect("indexed Mapping");
+        self.retirement_after = mapping.range.end();
+        Some(mapping.id)
     }
 
     fn at(&self, address: InternalAddress) -> Option<MappingObservation> {
@@ -634,9 +644,22 @@ impl LocalNest<'_, '_> {
             if span.phase != SpanPhase::Shutting {
                 return Err(Error::State);
             }
-            Ok(state.mappings.first_in(id, span.range))
+            if state.mappings.first_in(id, span.range).is_none() {
+                return Ok((false, None));
+            }
+            let slot = state
+                .spans
+                .next_mapping_slot(id, state.mappings.entries.capacity())?;
+            let next = state
+                .mappings
+                .entries
+                .published_at(slot)
+                .and_then(|(_, mapping)| {
+                    (mapping.placement == Placement::Reserved(id)).then_some(mapping.id)
+                });
+            Ok((true, next))
         })??;
-        if let Some(mapping) = mapping {
+        if let Some(mapping) = mapping.1 {
             self.begin_unmap(mapping)?;
             if self
                 .binding
@@ -645,6 +668,9 @@ impl LocalNest<'_, '_> {
             {
                 unsafe { self.advance_projection(mapping.projection(), mode) }?;
             }
+            return Ok(Progress::Pending);
+        }
+        if mapping.0 {
             return Ok(Progress::Pending);
         }
         self.finish_release_span(id)?;
