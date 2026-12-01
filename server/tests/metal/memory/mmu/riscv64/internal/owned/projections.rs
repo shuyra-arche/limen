@@ -114,6 +114,12 @@ pub(super) fn check(
     let primary_table = tree.find(0, ADDRESS).unwrap();
     let peer_table = other.find(0, ADDRESS).unwrap();
     let descriptor = |table: Node| unsafe { mapping::descriptor((table.store, table.id), ADDRESS) };
+    static BOOTSTRAP: limen_server::basis::pend::DirectSlot<nest::ContextPermit> =
+        limen_server::basis::pend::DirectSlot::new();
+    let bootstrap = owner
+        .initial_context_grant(owner.context(), &BOOTSTRAP, Fast)
+        .unwrap()
+        .0;
     check_reserved(owner, issuer, cell, context, grant, admin, peer_table);
     for primary_first in [true, false] {
         let access = SOURCE
@@ -225,6 +231,33 @@ pub(super) fn check(
             assert_eq!(removal.projection, first);
             assert!(RECEIPT.observe(mapping).unwrap().is_none());
             issue(Command::Read(value));
+            let restore = owner
+                .prepare_project(mapping, owner.context(), bootstrap, Rights::READ_WRITE)
+                .unwrap();
+            let input = SOURCE
+                .prepare(
+                    cell,
+                    bytes,
+                    cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                    &PRIMARY,
+                    Fast,
+                )
+                .unwrap();
+            let rebuilt = unsafe { owner.project(restore, &PRIMARY, input, Fast) }.unwrap();
+            assert_ne!(rebuilt, inline);
+            assert_eq!(
+                unsafe { owner.advance_projection(rebuilt, Fast) },
+                Ok(ProjectionProgress::Active)
+            );
+            assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, value);
+            assert_eq!(owner.unproject(inline, 1), Err(nest::Error::Gone));
+            owner
+                .unproject_authorized(rebuilt, 1, bootstrap, Fast)
+                .unwrap();
+            assert_eq!(
+                unsafe { owner.advance_projection(rebuilt, Fast) },
+                Ok(ProjectionProgress::Removed)
+            );
             let widen = owner
                 .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
                 .unwrap();
@@ -376,6 +409,7 @@ pub(super) fn check(
         unsafe { owner.advance_projection(inline, Fast) },
         Ok(ProjectionProgress::Removed)
     );
+    bootstrap.release().unwrap();
     SOURCE.shut(cell, Fast).unwrap();
     SOURCE.release(cell).unwrap();
     let mut material = None;

@@ -48,7 +48,7 @@ pub(crate) trait MappingSource {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MappingId(Key<NestId>, Key<()>);
+pub struct MappingId(Key<NestId>, Key<()>, super::ContextId);
 
 impl MappingId {
     pub fn nest(self) -> NestId {
@@ -58,7 +58,7 @@ impl MappingId {
     pub fn projection(self) -> ProjectionId {
         ProjectionId {
             mapping: self,
-            context: super::ContextId::local(self.nest()),
+            context: self.2,
             position: self.1,
         }
     }
@@ -78,7 +78,7 @@ impl Backend {
     ) -> Result<Phase, Error> {
         match self {
             Self::InstalledCpu => state.active_context(context).map(|(phase, _)| phase),
-            Self::Device => state.additional_phase(context),
+            Self::Device => state.context_phase(context),
         }
     }
 }
@@ -162,6 +162,7 @@ impl Mapping {
 pub struct MappingStorage<const CAPACITY: usize> {
     entries: [Entry<Mapping>; CAPACITY],
     views: ProjectionStorage<CAPACITY>,
+    bootstrap: super::ContextStorage<1>,
     links: [Link; CAPACITY],
 }
 
@@ -170,6 +171,7 @@ impl<const CAPACITY: usize> MappingStorage<CAPACITY> {
         Self {
             entries: [const { Entry::EMPTY }; CAPACITY],
             views: ProjectionStorage::new(),
+            bootstrap: super::ContextStorage::new(),
             links: [Link::EMPTY; CAPACITY],
         }
     }
@@ -201,7 +203,7 @@ fn compare(range: InternalRange, existing: InternalRange) -> Ordering {
 impl MappingIndex {
     pub(super) fn new<const CAPACITY: usize>(
         storage: &'static mut MappingStorage<CAPACITY>,
-    ) -> Result<(Self, Views), Error> {
+    ) -> Result<(Self, Views, super::ContextIndex), Error> {
         if CAPACITY == 0 {
             return Err(Error::Capacity);
         }
@@ -216,6 +218,7 @@ impl MappingIndex {
                 tree: Tree::new(&mut storage.links),
             },
             Views::new(&mut storage.views)?,
+            super::ContextIndex::new(&mut storage.bootstrap, true)?,
         ))
     }
 
@@ -306,7 +309,7 @@ impl MappingIndex {
 
     fn prepare(
         &self,
-        nest: NestId,
+        context: super::ContextId,
         range: InternalRange,
         views: &Views,
     ) -> Result<(Insertion, MappingId), Error> {
@@ -318,8 +321,9 @@ impl MappingIndex {
         Ok((
             position,
             MappingId(
-                Key::new(nest, key.slot(), key.generation()),
+                Key::new(context.nest(), key.slot(), key.generation()),
                 views.prepare()?,
+                context,
             ),
         ))
     }
@@ -448,9 +452,14 @@ impl LocalNest<'_, '_> {
             if state.record(binding.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
             }
+            if state.context_phase(binding.context())? != Phase::Open {
+                return Err(Error::Shut);
+            }
             state.allows_new_effect(range)?;
             placement.check(state, binding.id(), range)?;
-            state.mappings.prepare(binding.id(), range, &state.views)?;
+            state
+                .mappings
+                .prepare(binding.context(), range, &state.views)?;
             match placement {
                 Placement::Reserved(span) => state.spans.authorization(span),
                 Placement::Standalone => Ok(None),
@@ -481,9 +490,15 @@ impl LocalNest<'_, '_> {
                 if state.record(binding.id())?.phase == Phase::Draining {
                     return Err(Error::Shut);
                 }
+                if state.context_phase(binding.context())? != Phase::Open {
+                    return Err(Error::Shut);
+                }
                 state.allows_new_effect(range)?;
                 placement.check(state, binding.id(), range)?;
-                let (position, id) = state.mappings.prepare(binding.id(), range, &state.views)?;
+                let (position, id) =
+                    state
+                        .mappings
+                        .prepare(binding.context(), range, &state.views)?;
                 let audience = state.cpu_audience(id.projection().context(), input.audience)?;
                 if let Some(source) = source {
                     let Placement::Reserved(span) = placement else {

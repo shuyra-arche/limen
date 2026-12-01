@@ -28,6 +28,32 @@ pub struct RequesterControl {
     pub function: EcamBusMaster<'static>,
 }
 
+impl RequesterControl {
+    fn singleton_input(
+        &self,
+        tree: &DeviceTree<'_>,
+        host: NodeId<'_>,
+        requester: u16,
+    ) -> Result<u32, Error> {
+        let host = tree.node(host).ok_or(Error::Scope)?;
+        let route = host
+            .pci_singleton_iommu_route(requester)
+            .map_err(|_| Error::Scope)?
+            .ok_or(Error::Scope)?;
+        let config = host
+            .pci_ecam_function(requester)
+            .map_err(|_| Error::Scope)?;
+        let registers = tree
+            .node(route.controller)
+            .and_then(|node| iommu::registers(node).ok().flatten())
+            .ok_or(Error::Scope)?;
+        if config != self.function.physical() || registers != self.controller.registers() {
+            return Err(Error::Scope);
+        }
+        Ok(route.input)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequesterAssociation {
     pub context: ContextId,
@@ -70,7 +96,7 @@ impl super::super::State {
             return Ok(false);
         };
         let member = self
-            .additional(ContextId::at(
+            .context_record(ContextId::at(
                 key.scope(),
                 Key::new((), key.slot(), key.generation()),
             ))?
@@ -87,11 +113,21 @@ struct Resident {
     generation: Option<Generation>,
     reservation: Option<RequesterReservation>,
     qualified: bool,
-    exclusion: Option<super::super::Exclusion>,
+    guarded_nest: Option<NestId>,
     control: RequesterControl,
     dma: Option<&'static mut dyn RequesterDma>,
     input: u32,
     current: Option<Association>,
+}
+
+impl Resident {
+    fn withdraw_qualification(&mut self) {
+        self.qualified = false;
+        self.reservation = None;
+        if let Some(active) = self.current.as_mut() {
+            active.withdrawing = true;
+        }
+    }
 }
 
 /// Prepaid original stop and directory controls retained independently of
@@ -111,33 +147,18 @@ impl RequesterSlot {
         mut control: RequesterControl,
     ) -> Result<Self, (RequesterControl, Error)> {
         let mut validate = || -> Result<u32, Error> {
-            let host = tree.node(host).ok_or(Error::Scope)?;
-            let route = host
-                .pci_singleton_iommu_route(requester)
-                .map_err(|_| Error::Scope)?
-                .ok_or(Error::Scope)?;
-            let config = host
-                .pci_ecam_function(requester)
-                .map_err(|_| Error::Scope)?;
-            let registers = tree
-                .node(route.controller)
-                .and_then(|node| iommu::registers(node).ok().flatten())
-                .ok_or(Error::Scope)?;
-            if config != control.function.physical() || registers != control.controller.registers()
-            {
-                return Err(Error::Scope);
-            }
+            let input = control.singleton_input(tree, host, requester)?;
             if control.function.enabled().map_err(|_| Error::State)? {
                 return Err(Error::Busy);
             }
-            Ok(route.input)
+            Ok(input)
         };
         match validate() {
             Ok(input) => Ok(Self(RefCell::new(Some(Resident {
                 generation: None,
                 reservation: None,
                 qualified: true,
-                exclusion: None,
+                guarded_nest: None,
                 control,
                 dma: None,
                 input,
@@ -195,16 +216,34 @@ impl RequesterSlot {
         Ok(())
     }
 
+    /// Check a proposed firmware route against the original physical controls
+    /// before permitting an owner to change the topology. A widening or
+    /// mismatch closes new admission. The owner must keep the original routes
+    /// in force until all commands have drained and the controls are reclaimed.
+    pub fn recheck_topology(
+        &self,
+        tree: &DeviceTree<'_>,
+        host: NodeId<'_>,
+        requester: u16,
+    ) -> Result<(), Error> {
+        let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
+        let local = inner.as_mut().ok_or(Error::Gone)?;
+        if !local.qualified {
+            return Err(Error::Shut);
+        }
+        if local.control.singleton_input(tree, host, requester) == Ok(local.input) {
+            return Ok(());
+        }
+        local.withdraw_qualification();
+        Err(Error::Scope)
+    }
+
     /// Close qualification before any topology change, keeping the original
     /// routes stopped and exclusively controlled until withdrawal and reclaim.
     pub fn withdraw_qualification(&self) -> Result<(), Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        local.qualified = false;
-        local.reservation = None;
-        if let Some(active) = local.current.as_mut() {
-            active.withdrawing = true;
-        }
+        local.withdraw_qualification();
         Ok(())
     }
 
@@ -237,7 +276,7 @@ impl RequesterSlot {
     pub fn reclaim(&self) -> Result<RequesterControl, Error> {
         let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let resident = local.as_ref().ok_or(Error::Gone)?;
-        if resident.exclusion.is_some()
+        if resident.guarded_nest.is_some()
             || resident.current.is_some()
             || resident.dma.is_some()
             || resident.reservation.is_some()
@@ -253,7 +292,7 @@ impl Nest {
     pub fn context_requester(&self, context: ContextId) -> Result<Option<RequesterSlotId>, Error> {
         self.state.acquire(|state| {
             Ok(state
-                .additional(context)?
+                .context_record(context)?
                 .requester
                 .map(|member| member.source))
         })?
@@ -349,10 +388,7 @@ impl LocalNest<'_, '_> {
         }
         let mut inner = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if local
-            .exclusion
-            .is_some_and(|duty| Some(duty.projection) != projection)
-        {
+        if local.guarded_nest.is_some_and(|id| id != context.nest()) {
             return Err(Error::Busy);
         }
         if !local.qualified {
@@ -388,7 +424,14 @@ impl LocalNest<'_, '_> {
             if state.record(context.nest())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            let record = state.additional(context)?;
+            if local.guarded_nest.is_some()
+                && !state.exclusions.iter().flatten().any(|duty| {
+                    duty.source == source.id() && Some(duty.projection) == projection
+                })
+            {
+                return Err(Error::Busy);
+            }
+            let record = state.context_record(context)?;
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
@@ -423,7 +466,7 @@ impl LocalNest<'_, '_> {
                     let grant = edge.map(|prepared| prepared.publish(held));
                     let state = held.access(nesting.state()).expect("original Nest");
                     state
-                        .additional(context)
+                        .context_record(context)
                         .expect("validated Context")
                         .requester = Some(Member {
                         source: source.id(),
@@ -492,7 +535,10 @@ impl LocalNest<'_, '_> {
             return Err(Error::Busy);
         }
         let grant = nesting.state().acquire(|state| {
-            let member = state.additional(context)?.requester.ok_or(Error::Gone)?;
+            let member = state
+                .context_record(context)?
+                .requester
+                .ok_or(Error::Gone)?;
             if member.source != source.id() {
                 return Err(Error::Scope);
             }
@@ -534,7 +580,7 @@ impl LocalNest<'_, '_> {
             };
             let state = held.access(nesting.state()).expect("original Nest");
             let parent = state.record(context.nest())?.phase;
-            let record = state.additional(context)?;
+            let record = state.context_record(context)?;
             let member = record.requester.ok_or(Error::Gone)?;
             if member.source != source.id() || member.grant != grant {
                 return Err(Error::Scope);
@@ -620,7 +666,7 @@ impl LocalNest<'_, '_> {
         let mut local = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = local.as_mut().ok_or(Error::Gone)?;
         if local.current.is_some()
-            || local.exclusion.is_some()
+            || local.guarded_nest.is_some_and(|id| id != self.id())
             || !local.qualified
             || local.control.function.enabled().map_err(|_| Error::State)?
         {
@@ -628,9 +674,17 @@ impl LocalNest<'_, '_> {
         }
         self.binding.state().acquire(|state| {
             if state.record(self.id())?.phase != Phase::Open
-                || state.additional(context)?.view.phase != Phase::Open
+                || state.context_record(context)?.view.phase != Phase::Open
             {
                 return Err(Error::Shut);
+            }
+            if state
+                .exclusions
+                .iter()
+                .flatten()
+                .any(|duty| duty.source == source.id() && duty.projection == projection)
+            {
+                return Err(Error::Busy);
             }
             let range = state.exclusion_range(projection, source.id(), local.reservation)?;
             let slot = state
@@ -644,7 +698,7 @@ impl LocalNest<'_, '_> {
                 source: source.id(),
             };
             *slot = Some(duty);
-            local.exclusion = Some(duty);
+            local.guarded_nest = Some(self.id());
             Ok(duty)
         })?
     }
@@ -663,7 +717,7 @@ impl Nest {
         }
         let mut local = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = local.as_mut().ok_or(Error::Gone)?;
-        if local.exclusion != Some(duty) {
+        if local.guarded_nest != Some(duty.projection.mapping().nest()) {
             return Err(Error::Gone);
         }
         if local.current.is_some() || local.control.function.enabled().map_err(|_| Error::State)? {
@@ -680,7 +734,14 @@ impl Nest {
                 .find(|slot| **slot == Some(duty))
                 .ok_or(Error::Gone)?;
             *slot = None;
-            local.exclusion = None;
+            if !state
+                .exclusions
+                .iter()
+                .flatten()
+                .any(|record| record.source == source.id())
+            {
+                local.guarded_nest = None;
+            }
             Ok(())
         })?
     }

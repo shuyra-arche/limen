@@ -789,6 +789,11 @@ fn check_processor_context(
                 nest::Phase::Shutting
             );
             assert_eq!(nest.context_projection(id), Ok(Some(additional)));
+            assert_eq!(nest.next_context_projection(id, Some(additional)), Ok(None));
+            assert_eq!(
+                nest.next_context_projection(owner.context(), Some(additional)),
+                Err(nest::Error::Scope)
+            );
             assert_eq!(
                 owner.observe_projection(additional).unwrap().phase,
                 nest::ProjectionPhase::Active
@@ -1016,7 +1021,9 @@ pub fn check(boot: &mut Boot<'_>) {
     device::with_controller(&device_tree, device_registers, |format, source, prior| {
         check_contexts(nest, &mut owner, &tree, format);
         device::check_binding(nest, &mut owner, &tree, format, source);
-        device_projection::check(nest, &mut owner, &tree, format, source, prior);
+        device_projection::check(nest, &mut owner, &tree, format, source, prior, || {
+            device::check_group_expansion(&device_tree, device_registers, source);
+        });
     });
     check_processor_context(nest, &mut owner, &tree, boot, range, issuer);
     let other = retain_other_context(&mut owner, &tree);

@@ -107,9 +107,7 @@ impl LocalNest<'_, '_> {
         let binding = self.binding;
         binding.state().acquire(|state| {
             state.record(binding.id())?;
-            if !context.is_local() {
-                state.additional(context)?;
-            }
+            state.context_record(context)?;
             let members = state.members.as_ref().ok_or(Error::Scope)?;
             if slot >= members.records.capacity() {
                 return Err(Error::Scope);
@@ -137,11 +135,7 @@ impl super::super::State {
         if context != id {
             return Err(Error::Cell(crate::basis::cell::Error::Scope));
         }
-        let count = if id.is_local() {
-            self.inline_units
-        } else {
-            self.additional(id)?.units
-        };
+        let count = self.context_record(id)?.units;
         if count != 0 {
             let members = self.members.as_ref().ok_or(Error::Scope)?;
             if members.records.capacity() > AccessRequest::MAX_RESERVATIONS {

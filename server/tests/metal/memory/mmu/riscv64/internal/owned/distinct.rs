@@ -112,6 +112,8 @@ static mut CONTROL: MaybeUninit<limen_server::metal::memory::mmu::treaty::LocalC
     MaybeUninit::uninit();
 static mut OWNER: MaybeUninit<LocalNest<'static, 'static>> = MaybeUninit::uninit();
 
+static mut PEER_NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+
 pub(super) struct Domain {
     nest: &'static Nest,
     id: nest::NestId,
@@ -120,7 +122,6 @@ pub(super) struct Domain {
 
 #[inline(never)]
 pub(super) fn check_empty_domain() -> Domain {
-    static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<3> = MappingStorage::new();
     static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
@@ -129,7 +130,7 @@ pub(super) fn check_empty_domain() -> Domain {
     static NEXT: DirectSlot<nest::NestManagement> = DirectSlot::new();
     static CONTROLS: [DirectSlot<nest::ContextPermit>; 4] = [const { DirectSlot::new() }; 4];
     let nest = unsafe {
-        (&mut *(&raw mut NEST)).write(
+        (&mut *(&raw mut PEER_NEST)).write(
             Nest::new_with_contexts(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
@@ -272,7 +273,19 @@ pub(super) fn close() {
         .mapping_at(InternalAddress::new(ADDRESS))
         .unwrap()
         .unwrap();
-    unmap(owner, mapping.id);
+    let original = owner.context();
+    let nest = unsafe { (&*(&raw const PEER_NEST)).assume_init_ref() };
+    owner.shut_context(original).unwrap();
+    assert!((0..(CAPACITY * 8 + 16)).any(|_| {
+        unsafe { owner.advance_installed_context_retirement(original, Fast) }.unwrap()
+            == Progress::Retired
+    }));
+    assert_eq!(owner.observe_mapping(mapping.id), Err(nest::Error::Gone));
+    assert_eq!(nest.observe_context(original), Err(nest::Error::Gone));
+    let logical = nest.observe(owner.id()).unwrap();
+    assert_eq!(logical.phase, nest::Phase::Open);
+    assert_eq!(logical.root, None);
+    assert_eq!(Context::current(), Some(Context::BARE));
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
     assert!(

@@ -25,12 +25,16 @@ impl ContextId {
         Self(Key::new(nest, slot, position.generation()))
     }
 
-    pub(super) fn local(nest: NestId) -> Self {
-        Self(Key::new(nest, Slot::new(0).unwrap(), Generation::FIRST))
+    pub(super) fn bootstrap(nest: NestId, generation: Generation) -> Self {
+        Self(Key::new(nest, Slot::new(0).unwrap(), generation))
     }
 
-    pub(in crate::basis) fn is_local(self) -> bool {
+    pub(in crate::basis) fn in_bootstrap_position(self) -> bool {
         self.0.slot().index() == 0
+    }
+
+    pub(super) fn position(self) -> Key<NestId> {
+        self.0
     }
 
     pub fn nest(self) -> NestId {
