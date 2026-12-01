@@ -382,14 +382,13 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             // Either the native write never started, or the original control
             // has completed maintenance and confirmed withdrawal. Detach the
             // inherited descriptor before reopening ordinary root operations.
-            unsafe { page.material.thaw(held) }.map_err(TableError::Material)?;
+            unsafe { page.thaw_root(held, borrowed, next) }?;
             if let Some(branch) = borrowed {
                 descriptor::encode(
                     private_entry(page, held, branch.index).expect("original retained branch"),
                     0,
                 );
             }
-            page.exposure = next;
             Ok(())
         })
     }

@@ -117,9 +117,6 @@ impl ContextIndex {
         storage: &'static mut ContextStorage<N>,
         material: &'static mut NativeStorage<M>,
     ) -> Result<Self, Error> {
-        if N == 0 || crate::metal::identity::treaty::Slot::new(N).is_none() {
-            return Err(Error::Capacity);
-        }
         let scope = core::ptr::from_ref(storage).addr();
         Ok(Self {
             scope,

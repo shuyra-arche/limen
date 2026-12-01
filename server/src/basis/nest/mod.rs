@@ -509,7 +509,7 @@ impl NestWorker<'_, '_> {
     }
 
     pub(crate) fn check_span_reservation(&self, range: NestRange) -> Result<(), Error> {
-        check_span_alignment(range)?;
+        check_cpu_span_alignment(range)?;
         self.binding.state().acquire(|state| {
             let record = state.record(self.id())?;
             if record.phase != Phase::Open {
@@ -559,7 +559,7 @@ impl NestWorker<'_, '_> {
         if self.work.prepared.is_some() || self.work.active.is_some() {
             return Err(Error::Busy);
         }
-        check_span_alignment(range)?;
+        check_cpu_span_alignment(range)?;
         self.binding.state().acquire(|state| {
             if state.record(self.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
@@ -856,7 +856,7 @@ impl NestWorker<'_, '_> {
     }
 }
 
-pub(crate) fn check_span_alignment(range: NestRange) -> Result<(), Error> {
+fn check_cpu_span_alignment(range: NestRange) -> Result<(), Error> {
     if !range.start().get().is_multiple_of(PAGE_BYTES)
         || !range.end().get().is_multiple_of(PAGE_BYTES)
     {

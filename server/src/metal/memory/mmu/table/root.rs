@@ -16,6 +16,22 @@ impl<M: TableMaterial, F: TableFormat> TablePage<M, F> {
         self.exposure = Exposure::Root(borrow);
         Ok(())
     }
+    /// # Safety
+    /// The actual usage owner has excluded all hardware walks and edits. Any
+    /// borrowed descriptor must be detached under this same material Turn.
+    pub(in crate::metal::memory::mmu) unsafe fn thaw_root(
+        &mut self,
+        held: &mut M::Turn<'_>,
+        original: F::RootBorrow,
+        next: Exposure<F::RootBorrow>,
+    ) -> Result<(), TableError<M::Error>> {
+        if self.exposure != Exposure::Root(original) {
+            return Err(TableError::State);
+        }
+        unsafe { self.material.thaw(held) }.map_err(TableError::Material)?;
+        self.exposure = next;
+        Ok(())
+    }
 }
 
 #[cfg(limen_cooperative)]
@@ -33,12 +49,7 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
             let Node::Admitted(page) = node else {
                 return Err(TableError::State);
             };
-            if page.exposure != Exposure::Root(no_borrow) {
-                return Err(TableError::State);
-            }
-            unsafe { page.material.thaw(held) }.map_err(TableError::Material)?;
-            page.exposure = Exposure::Retiring(id);
-            Ok(())
+            unsafe { page.thaw_root(held, no_borrow, Exposure::Retiring(id)) }
         })?;
         Ok(Retirement::new(self, id))
     }

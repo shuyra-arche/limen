@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-use super::{Binding, Error, Nest, NestId, NestWorker, Phase, SpanId, check_span_alignment};
+use super::{Binding, Error, Nest, NestId, NestWorker, Phase, SpanId};
 
 /// RESERVE for one address window on one exact installed Internal Nest.
 /// This role grants address reservation only.
@@ -90,7 +90,6 @@ impl NestIssuer {
         window: NestRange,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
-        check_span_alignment(window)?;
         let binding = self.0;
         let permit = NestReserve {
             nest: binding.id(),
@@ -185,7 +184,6 @@ impl NestIssuer {
         window: NestRange,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
-        check_span_alignment(window)?;
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
         let mut plan = workspace.plan();
         self.plan_reserve_issuer(&mut plan);

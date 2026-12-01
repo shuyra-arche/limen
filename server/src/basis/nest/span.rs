@@ -70,9 +70,6 @@ impl SpanIndex {
     pub(super) fn new<const CAPACITY: usize>(
         storage: &'static mut SpanStorage<CAPACITY>,
     ) -> Result<Self, Error> {
-        if CAPACITY == 0 {
-            return Err(Error::Capacity);
-        }
         let scope = ptr::from_ref(storage).addr();
         let entries =
             GenerationTable::new(scope, &mut storage.entries).map_err(|_| Error::Capacity)?;

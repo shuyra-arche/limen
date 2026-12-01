@@ -133,7 +133,6 @@ impl Nest {
         close: &'static NestClose,
         mode: TurnMode,
     ) -> Result<(NestId, HoldingAccess<NestManagement>, BranchRevoker), Error> {
-        check_span_alignment(domain)?;
         let mut space = TurnWorkspace::<4>::new();
         let mut plan = space.plan();
         plan.insert(&self.state).expect("original Nest");

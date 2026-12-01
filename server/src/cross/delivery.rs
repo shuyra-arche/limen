@@ -133,7 +133,6 @@ pub fn derive_reserve_to_cage(
     window: NestRange,
     mode: TurnMode,
 ) -> Result<(LocalHandle, BranchRevoker), Error> {
-    nest::check_span_alignment(window)?;
     let delivery = owner.delivery(receive)?;
     let mut workspace = TurnWorkspace::<{ 1 + HOLDING_TURNS + 1 + 2 }>::new();
     let mut plan = workspace.plan();

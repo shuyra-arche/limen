@@ -155,11 +155,14 @@ pub(super) fn check_empty_domain() -> Domain {
     let window = InternalAddress::new(ADDRESS)
         .range(limen_treaty::model::ByteLength::new(3 * PAGE))
         .unwrap();
+    // An empty logical domain need not satisfy a CPU leaf geometry.
+    let domain = limen_treaty::model::NestAddress::new(ADDRESS + 1)
+        .range(limen_treaty::model::ByteLength::new(3 * PAGE - 2)).unwrap();
     let (id, grant, _) = nest
-        .publish_empty(window.into(), &MANAGEMENT, &CLOSE, Fast)
+        .publish_empty(domain, &MANAGEMENT, &CLOSE, Fast)
         .unwrap();
     assert_eq!(nest.observe(id).unwrap().root, None);
-    assert_eq!(nest.observe(id).unwrap().domain, Some(window.into()));
+    assert_eq!(nest.observe(id).unwrap().domain, Some(domain));
     let ids = [0, 1, 2].map(|i| {
         let (context, admin, _) = nest
             .create_empty_context(grant, &CONTROLS[i], Fast)
@@ -172,14 +175,14 @@ pub(super) fn check_empty_domain() -> Domain {
         nest.create_empty_context(grant, &CONTROLS[3], Fast),
         Err(nest::Error::Capacity)
     ));
-    nest.shut_context_authorized(ids[1].1, Fast).unwrap();
-    nest.retire_empty_context(ids[1].0).unwrap();
+    nest.shut_context_authorized(ids[0].1, Fast).unwrap();
+    nest.retire_empty_context(ids[0].0).unwrap();
     let (reused, admin, _) = nest
         .create_empty_context(grant, &CONTROLS[3], Fast)
         .unwrap();
-    assert_ne!(reused, ids[1].0);
-    assert_eq!(nest.inspect_context(ids[1].1, Fast), Err(nest::Error::Gone));
-    assert!(nest.inspect_context(ids[0].1, Fast).is_ok());
+    assert_ne!(reused, ids[0].0);
+    assert_eq!(nest.inspect_context(ids[0].1, Fast), Err(nest::Error::Gone));
+    assert!(nest.inspect_context(ids[1].1, Fast).is_ok());
     grant.release().unwrap();
     assert_eq!(CLOSE.original(), Ok(Some(id)));
     assert_eq!(CLOSE.acknowledge(nest, id, Fast), Err(nest::Error::Busy));
