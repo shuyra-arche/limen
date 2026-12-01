@@ -5,7 +5,7 @@ use super::{
     ProjectionProgress, projection_input,
 };
 use crate::basis::{
-    cell::{AccessId, AccessPreparation, Rights},
+    cell::{AccessId, AccessPreparation, Audience, Rights},
     pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
 };
 use crate::metal::{
@@ -30,12 +30,82 @@ impl LocalNest<'_, '_> {
     /// audience and the Context grant join the original Nest, target Cell,
     /// descriptor and any Span branch before publication. A subsequent
     /// projected bind independently checks all those gates and the source.
+    pub fn project_qualified_device(
+        &mut self,
+        mapping: MappingId,
+        context: ContextId,
+        permit: HoldingAccess<ContextPermit>,
+        receiver: &'static AccessPreparation,
+        access: AccessId,
+        mode: TurnMode,
+    ) -> Result<ProjectionId, Error> {
+        self.project_device_audience(
+            mapping,
+            context,
+            permit,
+            Audience::Qualified(context),
+            receiver,
+            access,
+            mode,
+        )
+    }
+
+    /// Select one original physical isolation group.
     pub fn project_device(
         &mut self,
         mapping: MappingId,
         context: ContextId,
         permit: HoldingAccess<ContextPermit>,
         source: RequesterSlotId,
+        receiver: &'static AccessPreparation,
+        access: AccessId,
+        mode: TurnMode,
+    ) -> Result<ProjectionId, Error> {
+        self.project_device_audience(
+            mapping,
+            context,
+            permit,
+            Audience::Requester(context, source),
+            receiver,
+            access,
+            mode,
+        )
+    }
+
+    /// The original prepaid association must stay current through publication.
+    pub fn project_reserved_device(
+        &mut self,
+        mapping: MappingId,
+        context: ContextId,
+        permit: HoldingAccess<ContextPermit>,
+        source: &'static super::super::RequesterSlot,
+        reservation: super::super::RequesterReservation,
+        receiver: &'static AccessPreparation,
+        access: AccessId,
+        mode: TurnMode,
+    ) -> Result<ProjectionId, Error> {
+        if reservation.source != source.id() || reservation.context != context {
+            return Err(Error::Scope);
+        }
+        source.while_reserved(reservation, || {
+            self.project_device_audience(
+                mapping,
+                context,
+                permit,
+                Audience::Reserved(reservation),
+                receiver,
+                access,
+                mode,
+            )
+        })
+    }
+
+    fn project_device_audience(
+        &mut self,
+        mapping: MappingId,
+        context: ContextId,
+        permit: HoldingAccess<ContextPermit>,
+        audience: Audience,
         receiver: &'static AccessPreparation,
         access: AccessId,
         mode: TurnMode,
@@ -119,11 +189,7 @@ impl LocalNest<'_, '_> {
                 .transpose()
                 .map_err(Error::Pend)?;
             let accepted = input
-                .accept(
-                    held,
-                    id.consumer(),
-                    crate::basis::cell::Audience::Requester(context, source),
-                )
+                .accept(held, id.consumer(), audience)
                 .map_err(Error::Cell)?;
             let authorization = branch.publish(held);
             let span_registration = span_use.map(|branch| branch.publish(held));

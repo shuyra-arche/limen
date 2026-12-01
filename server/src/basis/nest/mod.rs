@@ -10,7 +10,7 @@ mod authority;
 mod construction;
 pub use construction::{NestClose, NestManagement};
 pub(in crate::basis) mod identity;
-pub use identity::{ContextId, NestId, RequesterSlotId};
+pub use identity::{ContextId, NestId, RequesterReservation, RequesterSlotId};
 mod context;
 use context::{ContextIndex, Material};
 pub use context::{
