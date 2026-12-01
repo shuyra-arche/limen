@@ -1,0 +1,74 @@
+//! An x86 CPU borrows its own preceding firmware branch for one local use.
+use super::{
+    BorrowedBranch, Exposure, LocalRoot, LocalTableError, Node, Stage, SwitchError, TableError,
+    TableMaterial, TurnMode,
+};
+use crate::metal::memory::mmu::internal::table::live_entry;
+impl<M: TableMaterial> LocalRoot<'_, '_, M> {
+    /// The ready tree is still offline and was bound on this processor.
+    pub(crate) unsafe fn borrow_predecessor(
+        &mut self,
+        original: core::ptr::NonNull<u64>,
+        index: usize,
+        mode: TurnMode,
+    ) -> Result<(), LocalTableError<M::Error>> {
+        if self.stage != Stage::Prepared || !self.previous.is_current() {
+            return Err(SwitchError::Current.into());
+        }
+        let branch = BorrowedBranch {
+            descriptor: unsafe { self.control.original_branch(original, index) }?,
+            original: self.previous.root().ok_or(SwitchError::Scope)?,
+            index,
+        };
+        self.table.with_node(self.id, mode, |node, held| {
+            let Node::Admitted(page) = node else {
+                return Err(TableError::State);
+            };
+            if page.exposure != Exposure::Root(None) {
+                return Err(TableError::State);
+            }
+            let entry = live_entry(page, held, index)?;
+            let bit = 1 << (index % 64);
+            if self.available[index / 64] & bit == 0 || unsafe { entry.read() } != 0 {
+                return Err(TableError::Occupied);
+            }
+            unsafe { entry.write(branch.descriptor) };
+            self.available[index / 64] &= !bit;
+            page.exposure = Exposure::Root(Some(branch));
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Remove the local firmware loan before the independent tree can be
+    /// returned for transfer. This operation never runs with a live successor.
+    pub(crate) fn release_predecessor(
+        &mut self,
+        mode: TurnMode,
+    ) -> Result<(), TableError<M::Error>> {
+        if !matches!(self.stage, Stage::Prepared | Stage::Restored) || !self.previous.is_current() {
+            return Err(TableError::State);
+        }
+        self.table.with_node(self.id, mode, |node, held| {
+            let Node::Admitted(page) = node else {
+                return Err(TableError::State);
+            };
+            let Exposure::Root(loan) = page.exposure else {
+                return Err(TableError::State);
+            };
+            let Some(branch) = loan else { return Ok(()) };
+            if self.previous.root() != Some(branch.original) {
+                return Err(TableError::Scope);
+            }
+            let entry = live_entry(page, held, branch.index)?;
+            // A hardware traversal can set Accessed on this non-leaf.
+            if unsafe { entry.read() } & !(1 << 5) != branch.descriptor & !(1 << 5) {
+                return Err(TableError::State);
+            }
+            unsafe { entry.write(0) };
+            self.available[branch.index / 64] |= 1 << (branch.index % 64);
+            page.exposure = Exposure::Root(None);
+            Ok(())
+        })
+    }
+}

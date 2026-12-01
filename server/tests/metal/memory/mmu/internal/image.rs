@@ -8,6 +8,11 @@ mod riscv64;
 #[cfg(target_arch = "riscv64")]
 pub(crate) use riscv64::{expect_fetch_fault, expect_store_fault};
 
+#[cfg_attr(target_arch = "aarch64", path = "../aarch64/fetch.rs")]
+#[cfg_attr(target_arch = "x86_64", path = "../x86_64/fetch.rs")]
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+mod uefi_fetch;
+
 macro_rules! witness {
     ($result:literal) => {
         core::arch::global_asm!(
@@ -144,6 +149,10 @@ pub(crate) unsafe fn check(
     unsafe {
         expect_fetch_fault(address)
     };
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    unsafe {
+        uefi_fetch::expect_fetch_fault(address, true);
+    }
     assert!(
         owner
             .begin_protect(id, second, Rights::READ_EXECUTE, None, Fast)
@@ -180,6 +189,10 @@ pub(crate) unsafe fn check(
     unsafe {
         expect_fetch_fault(address)
     };
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    unsafe {
+        uefi_fetch::expect_fetch_fault(address, false);
+    }
     fixture.source.shut(cell, Fast).unwrap();
     fixture.source.release(cell).unwrap();
     let mut retired = None;
@@ -192,9 +205,8 @@ pub(crate) unsafe fn check(
     assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
     receipt.acknowledge().unwrap();
     assert_eq!(allowance.balance(), Ok(balance));
-    #[cfg(target_arch = "riscv64")]
     limen_server::metal::platform::boot::treaty::write(
-        "PASS sv39 ordinary-rx revoked-fetch-fault=1 unmapped-fetch-fault=1\n",
+        "PASS ordinary-rx revoked-fetch-fault=1 unmapped-fetch-fault=1\n",
     );
     limen_server::metal::platform::boot::treaty::write(
         "PASS ordinary-rx fetch=2 no-write=1 narrow=1 reauthorize=1 refund=1\n",

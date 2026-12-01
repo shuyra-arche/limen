@@ -17,6 +17,7 @@ use limen_treaty::model::ByteLength;
 
 #[path = "../foundation.rs"]
 mod foundation;
+mod independent;
 #[path = "../material/memory.rs"]
 mod memory;
 mod ram;
@@ -26,7 +27,8 @@ mod synchronization;
 #[path = "../material/window.rs"]
 mod window;
 
-static MINOR_STACK: Stack<{ 32 * 1024 }> = Stack::new();
+// The peer now drives full independent Context installation and retirement.
+static MINOR_STACK: Stack<{ 128 * 1024 }> = Stack::new();
 static MINOR_LOCAL: LocalStorage<5> = LocalStorage::new(Supply::new());
 static MINOR: Minor = Minor::new(&MINOR_STACK, &MINOR_LOCAL);
 static OBSERVED: AtomicUsize = AtomicUsize::new(usize::MAX);
@@ -77,6 +79,7 @@ fn check_retention(boot: &boot::Boot<'_>) {
 fn minor(processor: usize, _: usize) -> ! {
     observe_minor(processor);
     shared_root::run(processor);
+    independent::run(processor);
     loop {
         core::hint::spin_loop();
     }
