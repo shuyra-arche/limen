@@ -1,4 +1,4 @@
-//! Additional logical contexts and the native trees retained on their behalf.
+//! Generational Contexts and their separately retained native materials.
 
 mod authority;
 mod processor;
@@ -36,6 +36,7 @@ pub struct ContextObservation {
 
 struct ContextRecord {
     view: ContextObservation,
+    initial_grant_due: bool,
     cpu: Option<ProcessorState>,
     requester: Option<requester::Member>,
     units: usize,
@@ -85,11 +86,13 @@ pub(super) struct ContextIndex {
     materials: Option<Materials>,
     live: usize,
     cursor: usize,
+    bootstrap: bool,
 }
 
 impl ContextIndex {
     pub(super) fn new<const N: usize>(
         storage: &'static mut ContextStorage<N>,
+        bootstrap: bool,
     ) -> Result<Self, Error> {
         if N == 0 || crate::metal::identity::treaty::Slot::new(N).is_none() {
             return Err(Error::Capacity);
@@ -102,6 +105,7 @@ impl ContextIndex {
             materials: Some(&mut storage.material),
             live: 0,
             cursor: 0,
+            bootstrap,
         })
     }
 
@@ -110,6 +114,9 @@ impl ContextIndex {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
         })?;
+        if self.bootstrap {
+            return Ok(ContextId::bootstrap(nest, key.generation()));
+        }
         Ok(ContextId::at(
             nest,
             Key::new((), key.slot(), key.generation()),
@@ -126,6 +133,7 @@ impl ContextIndex {
                 phase: Phase::Open,
             },
             cpu: None,
+            initial_grant_due: false,
             requester: None,
             units: 0,
             projection: None,
@@ -179,82 +187,91 @@ impl ContextIndex {
     }
 
     fn key(&self, id: ContextId) -> Result<Key<usize>, Error> {
+        if self.bootstrap {
+            let key = id.position();
+            if key.slot().index() != 0 {
+                return Err(Error::Scope);
+            }
+            return Ok(Key::new(self.scope, key.slot(), key.generation()));
+        }
         let key = id.directory_position().ok_or(Error::Scope)?;
         Ok(Key::new(self.scope, key.slot(), key.generation()))
     }
 }
 
 impl super::State {
-    fn additional(&mut self, id: ContextId) -> Result<&mut ContextRecord, Error> {
+    fn context_record(&mut self, id: ContextId) -> Result<&mut ContextRecord, Error> {
         self.record(id.nest())?;
-        let index = self.contexts.as_mut().ok_or(Error::Gone)?;
+        let index = if id.in_bootstrap_position() {
+            &mut self.bootstrap
+        } else {
+            self.contexts.as_mut().ok_or(Error::Gone)?
+        };
         let key = index.key(id)?;
         index.records.get_mut(key).ok_or(Error::Gone)
     }
 
-    pub(super) fn additional_phase(&mut self, id: ContextId) -> Result<Phase, Error> {
-        Ok(self.additional(id)?.view.phase)
+    pub(super) fn context_root(&mut self, id: ContextId) -> Result<Option<TableId>, Error> {
+        Ok(self.context_record(id)?.view.root)
     }
-
+    pub(super) fn context_phase(&mut self, id: ContextId) -> Result<Phase, Error> {
+        Ok(self.context_record(id)?.view.phase)
+    }
     pub(super) fn active_context(
         &mut self,
         id: ContextId,
     ) -> Result<(Phase, crate::metal::memory::mmu::treaty::Context), Error> {
-        if id.is_local() {
-            let r = self.record(id.nest())?;
-            return Ok((r.phase, r.installed.ok_or(Error::Gone)?.1));
-        }
-        let r = self.additional(id)?;
+        let r = self.context_record(id)?;
         let Some(ProcessorState::Installed(native)) = r.cpu else {
             return Err(Error::Scope);
         };
         Ok((r.view.phase, native))
     }
-
-    pub(super) fn context_unit_count(
-        &mut self,
-        id: ContextId,
-    ) -> Result<Option<&mut usize>, Error> {
-        if id.is_local() {
-            return Ok(None);
-        }
-        Ok(Some(&mut self.additional(id)?.units))
+    pub(super) fn context_unit_count(&mut self, id: ContextId) -> Result<&mut usize, Error> {
+        Ok(&mut self.context_record(id)?.units)
     }
-
     pub(super) fn view_count(&mut self, id: ContextId) -> Result<&mut usize, Error> {
-        self.record(id.nest())?;
-        if id.is_local() {
-            Ok(&mut self.inline_projections)
-        } else {
-            Ok(&mut self.additional(id)?.projections)
-        }
+        Ok(&mut self.context_record(id)?.projections)
     }
-
     pub(super) fn context_projection(
         &mut self,
         id: ContextId,
     ) -> Result<Option<super::ProjectionId>, Error> {
-        self.record(id.nest())?;
-        if id.is_local() {
-            Ok(self.local_head)
-        } else {
-            Ok(self.additional(id)?.projection)
-        }
+        Ok(self.context_record(id)?.projection)
     }
-
     pub(super) fn context_head(&mut self, id: ContextId) -> &mut Option<super::ProjectionId> {
-        if id.is_local() {
-            &mut self.local_head
-        } else {
-            &mut self
-                .additional(id)
-                .expect("retained original Context")
-                .projection
-        }
+        &mut self
+            .context_record(id)
+            .expect("retained Context")
+            .projection
     }
-
+    pub(super) fn attach_bootstrap(
+        &mut self,
+        nest: NestId,
+        installed: (TableId, crate::metal::memory::mmu::treaty::Context),
+    ) -> Result<ContextId, Error> {
+        let id = self.bootstrap.next_id(nest)?;
+        self.bootstrap.publish(id, Some(installed.0));
+        let c = self.context_record(id).expect("original Context");
+        c.cpu = Some(ProcessorState::Installed(installed.1));
+        c.initial_grant_due = true;
+        let r = self.record(nest).expect("original Nest");
+        r.owner_context = Some(id);
+        r.worker_attached = true;
+        Ok(id)
+    }
+    pub(super) fn detach_bootstrap(&mut self, id: ContextId) -> Result<(), Error> {
+        let r = self.record(id.nest())?;
+        if r.owner_context != Some(id) {
+            return Err(Error::Gone);
+        }
+        r.owner_context = None;
+        let key = self.bootstrap.key(id)?;
+        self.bootstrap.settle(key);
+        Ok(())
+    }
     fn close_context(&mut self, id: ContextId) -> Result<(), Error> {
-        let record = self.additional(id)?;
+        let record = self.context_record(id)?;
         if record.view.phase == Phase::Open {
             record.view.phase = Phase::Shutting;
         }
@@ -263,29 +280,15 @@ impl super::State {
 }
 
 impl Nest {
-    /// Inspect the one independently funded additional Projection of this
-    /// fixed-local CPU Context, including any pending native retirement.
+    /// Return the head of this Context’s retained Projection list.
     pub fn context_projection(&self, id: ContextId) -> Result<Option<super::ProjectionId>, Error> {
         self.state.acquire(|state| state.context_projection(id))?
     }
 
     /// Observe the exact logical Context. An open, unbound root has no installed use.
     pub fn observe_context(&self, id: ContextId) -> Result<ContextObservation, Error> {
-        self.state.acquire(|state| {
-            let parent = state.record(id.nest())?;
-            if id.is_local() {
-                return Ok(ContextObservation {
-                    root: Some(parent.installed.ok_or(Error::Gone)?.0),
-                    phase: parent.phase,
-                });
-            }
-            let index = state.contexts.as_ref().ok_or(Error::Gone)?;
-            index
-                .records
-                .get(index.key(id)?)
-                .map(|record| record.view)
-                .ok_or(Error::Gone)
-        })?
+        self.state
+            .acquire(|state| Ok(state.context_record(id)?.view))?
     }
 }
 
@@ -500,8 +503,7 @@ impl LocalNest<'_, '_> {
         result.map_err(|e| (original.expect("rejected Context retains original root"), e))
     }
 
-    /// Close the exact additional Context. Closing the primary installation
-    /// uses the existing whole-Nest protocol.
+    /// Close the exact Context independently of its parent and other endpoints.
     pub fn shut_context(&mut self, id: ContextId) -> Result<(), Error> {
         if id.nest() != self.id() {
             return Err(Error::Scope);
@@ -509,6 +511,59 @@ impl LocalNest<'_, '_> {
         self.binding
             .state()
             .acquire(|state| state.close_context(id))?
+    }
+
+    /// Advance the exact CPU root held by this original worker independently of
+    /// the parent Nest and other Contexts. Return duties remain with this worker.
+    ///
+    /// # Safety
+    /// End all independent platform use before restoring the original control.
+    /// Retain the working mappings, native scope and table-return path until completion.
+    pub unsafe fn advance_installed_context_retirement(
+        &mut self,
+        id: ContextId,
+        mode: TurnMode,
+    ) -> Result<Progress, Error> {
+        if id != self.context() {
+            return Err(Error::Scope);
+        }
+        let (units, view) = self.binding.state().acquire(|state| {
+            let c = state.context_record(id)?;
+            if c.view.phase == Phase::Open {
+                return Err(Error::State);
+            }
+            c.view.phase = Phase::Draining;
+            Ok::<_, Error>((c.units, c.projection))
+        })??;
+        if units != 0 {
+            return Ok(Progress::Pending);
+        }
+        if self.root.has_pending_supply() {
+            unsafe { self.advance_supply(mode) }?;
+            return Ok(Progress::Pending);
+        }
+        if self.root.has_pending_prune() {
+            unsafe { self.advance_prune(mode) }?;
+            return Ok(Progress::Pending);
+        }
+        if self.work.prepared.is_some() {
+            self.cancel_preparation(mode)?;
+            return Ok(Progress::Pending);
+        }
+        if let Some(view) = self.work.active.as_ref().map(|work| work.id).or(view) {
+            self.binding
+                .state()
+                .acquire(|state| state.remove_cpu_projection(view))??;
+            unsafe { self.advance_projection(view, mode) }?;
+            return Ok(Progress::Pending);
+        }
+        if unsafe { self.root.advance_retirement(mode) }? == TableProgress::Pending {
+            return Ok(Progress::Pending);
+        }
+        self.binding
+            .state()
+            .acquire(|state| state.detach_bootstrap(id))??;
+        Ok(Progress::Retired)
     }
 
     /// Advance at most one native return operation. The linear material
@@ -553,7 +608,7 @@ impl LocalNest<'_, '_> {
         match slot.as_mut().expect("retained native Context material") {
             Material::Processor => {
                 binding.state().acquire(|state| {
-                    let record = state.additional(id)?;
+                    let record = state.context_record(id)?;
                     // A claimed use stays with the native processor until its
                     // original control has confirmed withdrawal.
                     if matches!(record.cpu, None | Some(ProcessorState::Offered(_))) {

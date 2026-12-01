@@ -442,9 +442,11 @@ impl ProjectionAdmission {
             }
         }
         let (state, mut cell) = slot.together(held, binding.state());
-        let parent = state.record(binding.id())?.phase;
-        let nest_open =
-            parent == Phase::Open || (id.context().is_local() && parent == Phase::Shutting);
+        let parent = state.record(binding.id())?;
+        // The legacy installed-root constructor permits existing reserved work
+        // through Shutting until the owner closes its Span or starts Draining.
+        let nest_open = parent.phase == Phase::Open
+            || (parent.domain.is_none() && parent.phase == Phase::Shutting);
         let mapping = state.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
         let placement_open = match placement.check(state, binding.id(), range) {
@@ -452,8 +454,7 @@ impl ProjectionAdmission {
             Err(Error::Shut) => false,
             Err(error) => return Err(error),
         };
-        let context_open =
-            id.context().is_local() || backend.context_phase(state, id.context())? == Phase::Open;
+        let context_open = backend.context_phase(state, id.context())? == Phase::Open;
         let mut mapping = state.view(id)?;
         if !context_open
             || !grant_open
@@ -479,7 +480,7 @@ pub(in super::super) struct Editor<'a, 'control, 'scope> {
 }
 
 impl<'control, 'scope> LocalNest<'control, 'scope> {
-    fn projection_editor(&mut self) -> Editor<'_, 'control, 'scope> {
+    pub(super) fn projection_editor(&mut self) -> Editor<'_, 'control, 'scope> {
         Editor {
             binding: self.binding,
             root: &mut self.root,
@@ -579,7 +580,7 @@ impl LocalNest<'_, '_> {
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        if id.mapping().nest() != self.id() || id.context().is_local() {
+        if id.mapping().nest() != self.id() {
             return Err(Error::Scope);
         }
         let binding = self.binding;
@@ -609,7 +610,7 @@ impl LocalNest<'_, '_> {
         rights: Rights,
         permit: HoldingAccess<ContextPermit>,
     ) -> Result<ProtectRequest, Error> {
-        if id.mapping().nest() != self.id() || id.context().is_local() {
+        if id.mapping().nest() != self.id() {
             return Err(Error::Scope);
         }
         let observed = self.observe_projection(id)?;
@@ -862,7 +863,9 @@ impl Editor<'_, '_, '_> {
                     if !native.is_current() {
                         return Err(Error::Scope);
                     }
-                } else if parent == Phase::Draining {
+                } else if parent == Phase::Draining
+                    || state.context_phase(id.context())? != Phase::Open
+                {
                     return Err(Error::Shut);
                 }
                 let original = state.view(id)?;

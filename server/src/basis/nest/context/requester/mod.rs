@@ -70,7 +70,7 @@ impl super::super::State {
             return Ok(false);
         };
         let member = self
-            .additional(ContextId::at(
+            .context_record(ContextId::at(
                 key.scope(),
                 Key::new((), key.slot(), key.generation()),
             ))?
@@ -253,7 +253,7 @@ impl Nest {
     pub fn context_requester(&self, context: ContextId) -> Result<Option<RequesterSlotId>, Error> {
         self.state.acquire(|state| {
             Ok(state
-                .additional(context)?
+                .context_record(context)?
                 .requester
                 .map(|member| member.source))
         })?
@@ -388,7 +388,7 @@ impl LocalNest<'_, '_> {
             if state.record(context.nest())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            let record = state.additional(context)?;
+            let record = state.context_record(context)?;
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
@@ -423,7 +423,7 @@ impl LocalNest<'_, '_> {
                     let grant = edge.map(|prepared| prepared.publish(held));
                     let state = held.access(nesting.state()).expect("original Nest");
                     state
-                        .additional(context)
+                        .context_record(context)
                         .expect("validated Context")
                         .requester = Some(Member {
                         source: source.id(),
@@ -492,7 +492,10 @@ impl LocalNest<'_, '_> {
             return Err(Error::Busy);
         }
         let grant = nesting.state().acquire(|state| {
-            let member = state.additional(context)?.requester.ok_or(Error::Gone)?;
+            let member = state
+                .context_record(context)?
+                .requester
+                .ok_or(Error::Gone)?;
             if member.source != source.id() {
                 return Err(Error::Scope);
             }
@@ -534,7 +537,7 @@ impl LocalNest<'_, '_> {
             };
             let state = held.access(nesting.state()).expect("original Nest");
             let parent = state.record(context.nest())?.phase;
-            let record = state.additional(context)?;
+            let record = state.context_record(context)?;
             let member = record.requester.ok_or(Error::Gone)?;
             if member.source != source.id() || member.grant != grant {
                 return Err(Error::Scope);
@@ -628,7 +631,7 @@ impl LocalNest<'_, '_> {
         }
         self.binding.state().acquire(|state| {
             if state.record(self.id())?.phase != Phase::Open
-                || state.additional(context)?.view.phase != Phase::Open
+                || state.context_record(context)?.view.phase != Phase::Open
             {
                 return Err(Error::Shut);
             }

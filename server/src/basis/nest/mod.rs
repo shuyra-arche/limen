@@ -136,16 +136,15 @@ pub(crate) struct State {
     contexts: Option<ContextIndex>,
     members: Option<context::members::Members>,
     views: Views,
-    local_head: Option<ProjectionId>,
-    inline_projections: usize,
-    inline_units: usize,
+    bootstrap: ContextIndex,
     spans: SpanIndex,
     mappings: MappingIndex,
 }
 
 struct Record {
     id: NestId,
-    installed: Option<(TableId, Context)>,
+    owner_context: Option<ContextId>,
+    worker_attached: bool,
     domain: Option<InternalRange>,
     phase: Phase,
     recoverable_refs: usize,
@@ -204,14 +203,9 @@ impl State {
         self.record(binding.id())
             .expect("checked Nest")
             .recoverable_refs = count;
-        if let Some(refs) = self
+        *self
             .context_unit_count(binding.context())
-            .expect("retained Context")
-        {
-            *refs += 1;
-        } else {
-            self.inline_units += 1;
-        }
+            .expect("original Context") += 1;
         Ok(ExecutionRef { binding, position })
     }
 
@@ -226,7 +220,7 @@ impl State {
             .recoverable_refs
             .checked_sub(1)
             .ok_or(Error::State)?;
-        if self.context_unit_count(id)?.is_some_and(|refs| *refs == 0) {
+        if *self.context_unit_count(id)? == 0 {
             return Err(Error::State);
         }
         match (&mut self.members, position) {
@@ -234,11 +228,7 @@ impl State {
             (None, None) => {}
             _ => return Err(Error::State),
         }
-        if let Some(refs) = self.context_unit_count(id).expect("original Context") {
-            *refs -= 1;
-        } else {
-            self.inline_units -= 1;
-        }
+        *self.context_unit_count(id).expect("original Context") -= 1;
         self.record(id.nest())
             .expect("checked Nest")
             .recoverable_refs = count;
@@ -327,7 +317,7 @@ impl Nest {
         mappings: &'static mut MappingStorage<MAPPINGS>,
         contexts: &'static mut ContextStorage<CONTEXTS>,
     ) -> Result<Self, Error> {
-        Self::with_storage(spans, mappings, Some(ContextIndex::new(contexts)?))
+        Self::with_storage(spans, mappings, Some(ContextIndex::new(contexts, false)?))
     }
 
     fn with_storage<const SPANS: usize, const MAPPINGS: usize>(
@@ -335,7 +325,7 @@ impl Nest {
         mappings: &'static mut MappingStorage<MAPPINGS>,
         contexts: Option<ContextIndex>,
     ) -> Result<Self, Error> {
-        let (mappings, views) = MappingIndex::new(mappings)?;
+        let (mappings, views, bootstrap) = MappingIndex::new(mappings)?;
         Ok(Self {
             state: TurnLock::new(State {
                 exclusions: &mut [],
@@ -344,9 +334,7 @@ impl Nest {
                 contexts,
                 members: None,
                 views,
-                local_head: None,
-                inline_projections: 0,
-                inline_units: 0,
+                bootstrap,
                 spans: SpanIndex::new(spans)?,
                 mappings,
             }),
@@ -369,9 +357,13 @@ impl Nest {
             .state
             .acquire(|state| {
                 let id = state.next_nest(self)?;
-                state.publish_nest(id, None, Some((table, context)));
+                state.bootstrap.next_id(id)?;
+                state.publish_nest(id, None);
+                let context = state
+                    .attach_bootstrap(id, (table, context))
+                    .expect("preflighted Context");
                 Ok((
-                    id,
+                    context,
                     state.contexts.as_mut().map(ContextIndex::take_materials),
                 ))
             })
@@ -382,7 +374,7 @@ impl Nest {
                 context_material,
                 binding: Binding {
                     nest: self,
-                    context: ContextId::local(id),
+                    context: id,
                 },
                 root,
                 work: Work::new(),
@@ -395,11 +387,21 @@ impl Nest {
     pub fn observe(&self, id: NestId) -> Result<Observation, Error> {
         self.state.acquire(|state| {
             let record = state.record(id)?;
+            let (context, domain, phase, recoverable_refs) = (
+                record.owner_context,
+                record.domain,
+                record.phase,
+                record.recoverable_refs,
+            );
+            let root = context
+                .map(|id| state.context_root(id))
+                .transpose()?
+                .flatten();
             Ok(Observation {
-                root: record.installed.map(|(root, _)| root),
-                domain: record.domain,
-                phase: record.phase,
-                recoverable_refs: record.recoverable_refs,
+                root,
+                domain,
+                phase,
+                recoverable_refs,
             })
         })?
     }
@@ -771,6 +773,9 @@ impl LocalNest<'_, '_> {
                     .as_mut()
                     .expect("original Context directory")
                     .return_materials(material);
+            }
+            if state.record(self.id())?.owner_context == Some(self.context()) {
+                state.detach_bootstrap(self.context())?;
             }
             state.record = None;
             self.retired = true;
