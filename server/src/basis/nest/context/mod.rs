@@ -7,13 +7,16 @@ use processor::ProcessorState;
 pub use processor::{CpuContextSlot, CpuProgress, CpuUse};
 pub use requester::{
     DmaDirection, RequesterAssociation, RequesterControl, RequesterDma, RequesterProgress,
-    RequesterSlot, RequesterSlotId,
+    RequesterSlot,
 };
 pub(super) mod members;
 pub use authority::{ContextPermit, ContextRights};
 pub use members::MemberStorage;
 
-use super::{CellPage, Error, LocalNest, Nest, NestId, Phase, Progress, TableId, TurnMode};
+use super::{
+    CellPage, ContextId, Error, LocalNest, Nest, NestId, Phase, Progress, RequesterSlotId, TableId,
+    TurnMode,
+};
 use crate::basis::pend::{BranchRevoker, DirectSlot, HoldingAccess};
 use crate::metal::sync::treaty::TurnWorkspace;
 use crate::metal::{
@@ -24,48 +27,6 @@ use crate::metal::{
         table::TableProgress,
     },
 };
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Identity {
-    Local(NestId),
-    Additional(Key<NestId>),
-}
-
-/// A logical Context belongs to exactly one original Nest generation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ContextId(Identity);
-
-impl ContextId {
-    pub(super) fn directory_position(self) -> Option<Key<()>> {
-        match self.0 {
-            Identity::Additional(key) => Some(Key::new((), key.slot(), key.generation())),
-            Identity::Local(_) => None,
-        }
-    }
-
-    pub(super) fn at(nest: NestId, position: Key<()>) -> Self {
-        Self(Identity::Additional(Key::new(
-            nest,
-            position.slot(),
-            position.generation(),
-        )))
-    }
-
-    pub(super) fn local(nest: NestId) -> Self {
-        Self(Identity::Local(nest))
-    }
-
-    pub(in crate::basis) fn is_local(self) -> bool {
-        matches!(self.0, Identity::Local(_))
-    }
-
-    pub fn nest(self) -> NestId {
-        match self.0 {
-            Identity::Local(nest) => nest,
-            Identity::Additional(key) => key.scope(),
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContextObservation {
@@ -129,7 +90,7 @@ impl ContextIndex {
     pub(super) fn new<const N: usize>(
         storage: &'static mut ContextStorage<N>,
     ) -> Result<Self, Error> {
-        if N == 0 {
+        if N == 0 || crate::metal::identity::treaty::Slot::new(N).is_none() {
             return Err(Error::Capacity);
         }
         let scope = core::ptr::from_ref(storage).addr();
@@ -154,10 +115,8 @@ impl ContextIndex {
     }
 
     fn key(&self, id: ContextId) -> Result<Key<usize>, Error> {
-        match id.0 {
-            Identity::Additional(key) => Ok(Key::new(self.scope, key.slot(), key.generation())),
-            Identity::Local(_) => Err(Error::Scope),
-        }
+        let key = id.directory_position().ok_or(Error::Scope)?;
+        Ok(Key::new(self.scope, key.slot(), key.generation()))
     }
 }
 
@@ -245,7 +204,7 @@ impl Nest {
     pub fn observe_context(&self, id: ContextId) -> Result<ContextObservation, Error> {
         self.state.acquire(|state| {
             let parent = state.record(id.nest())?;
-            if matches!(id.0, Identity::Local(_)) {
+            if id.is_local() {
                 return Ok(ContextObservation {
                     root: parent.root,
                     phase: parent.phase,
@@ -445,11 +404,7 @@ impl LocalNest<'_, '_> {
                     ReserveError::IdentityExhausted => Error::Exhausted,
                     _ => Error::Capacity,
                 })?;
-                let id = ContextId(Identity::Additional(Key::new(
-                    binding.id(),
-                    key.slot(),
-                    key.generation(),
-                )));
+                let id = ContextId::at(binding.id(), Key::new((), key.slot(), key.generation()));
                 let (holding, revoker) = receiver
                     .publish(held, ContextPermit { id, rights })
                     .map_err(Error::Pend)?;
@@ -630,11 +585,7 @@ impl LocalNest<'_, '_> {
                 .published_at(index.cursor)
                 .map(|(key, record)| {
                     (
-                        ContextId(Identity::Additional(Key::new(
-                            binding.id(),
-                            key.slot(),
-                            key.generation(),
-                        ))),
+                        ContextId::at(binding.id(), Key::new((), key.slot(), key.generation())),
                         record.view.phase,
                     )
                 });

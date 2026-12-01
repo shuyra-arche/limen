@@ -109,11 +109,11 @@ impl Rights {
 
 #[cfg(limen_cooperative)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Audience {
-    Cpu(crate::basis::nest::ContextId),
+pub(in crate::basis) enum Audience {
+    Cpu(crate::basis::nest::identity::ContextId),
     Requester(
-        crate::basis::nest::ContextId,
-        crate::basis::nest::RequesterSlotId,
+        crate::basis::nest::identity::ContextId,
+        crate::basis::nest::identity::RequesterSlotId,
     ),
 }
 
@@ -144,8 +144,8 @@ impl AccessRequest {
     /// Authorize the one separately qualified isolation group in this exact
     /// device Context. The resulting access cannot be consumed by a CPU.
     pub fn for_requester(
-        context: crate::basis::nest::ContextId,
-        source: crate::basis::nest::RequesterSlotId,
+        context: crate::basis::nest::identity::ContextId,
+        source: crate::basis::nest::identity::RequesterSlotId,
         rights: Rights,
     ) -> Self {
         Self {
@@ -154,7 +154,7 @@ impl AccessRequest {
         }
     }
 
-    pub fn for_context(context: crate::basis::nest::ContextId, rights: Rights) -> Self {
+    pub fn for_context(context: crate::basis::nest::identity::ContextId, rights: Rights) -> Self {
         Self {
             rights,
             audience: Some(Audience::Cpu(context)),

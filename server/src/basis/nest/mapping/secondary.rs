@@ -380,7 +380,11 @@ impl Editor<'_, '_, '_> {
                     .transpose()
                     .map_err(Error::Pend)?;
                 let accepted = input
-                    .accept(held, id.consumer(), request.context)
+                    .accept(
+                        held,
+                        id.consumer(),
+                        crate::basis::cell::Audience::Cpu(request.context),
+                    )
                     .map_err(Error::Cell)?;
                 let registration = branch.publish(held);
                 let span_registration = span_use.map(|prepared| prepared.publish(held));

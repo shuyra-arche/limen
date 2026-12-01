@@ -335,7 +335,7 @@ impl Binding {
         })?
     }
 
-    pub(in crate::basis::nest::internal) fn projection_admission(
+    pub(in crate::basis::nest) fn projection_admission(
         self,
         id: ProjectionId,
     ) -> Result<ProjectionAdmission, Error> {
@@ -355,14 +355,14 @@ impl Binding {
 
 /// Discover the original physical and grant Turns once; revalidate their
 /// authority together with the caller's other admission and hardware state.
-pub(in crate::basis::nest::internal) struct ProjectionAdmission {
+pub(in crate::basis::nest) struct ProjectionAdmission {
     id: ProjectionId,
     slot: &'static cell::CellSlot,
     grants: [Option<Registration>; 2],
 }
 
 impl ProjectionAdmission {
-    pub(in crate::basis::nest::internal) fn plan(
+    pub(in crate::basis::nest) fn plan(
         &self,
         plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
@@ -373,7 +373,7 @@ impl ProjectionAdmission {
         Ok(())
     }
 
-    pub(in crate::basis::nest::internal) fn device_active(
+    pub(in crate::basis::nest) fn device_active(
         &self,
         binding: Binding,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
@@ -810,7 +810,7 @@ impl Editor<'_, '_, '_> {
             // commit write; nothing fallible follows.
             let replacement = input
                 .as_ref()
-                .map(|input| input.accept(held, id.consumer(), id.context()))
+                .map(|input| input.accept(held, id.consumer(), cell::Audience::Cpu(id.context())))
                 .transpose()
                 .map_err(Error::Cell)?;
             let state = held.access(binding.state()).expect("original Nest");

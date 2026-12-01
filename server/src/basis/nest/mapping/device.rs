@@ -17,11 +17,11 @@ use crate::metal::{
 };
 use limen_treaty::model::{ExternalAddress, InternalRange, PhysicalRange};
 
-pub(in crate::basis::nest::internal) struct DeviceWork {
-    pub(in crate::basis::nest::internal) id: ProjectionId,
-    pub(in crate::basis::nest::internal) range: InternalRange,
+pub(in crate::basis::nest) struct DeviceWork {
+    pub(in crate::basis::nest) id: ProjectionId,
+    pub(in crate::basis::nest) range: InternalRange,
     physical: PhysicalRange,
-    pub(in crate::basis::nest::internal) rights: Rights,
+    pub(in crate::basis::nest) rights: Rights,
     leaf: Option<DeviceLeaf>,
 }
 
@@ -119,7 +119,11 @@ impl LocalNest<'_, '_> {
                 .transpose()
                 .map_err(Error::Pend)?;
             let accepted = input
-                .accept_for_requester(held, id.consumer(), context, source)
+                .accept(
+                    held,
+                    id.consumer(),
+                    crate::basis::cell::Audience::Requester(context, source),
+                )
                 .map_err(Error::Cell)?;
             let authorization = branch.publish(held);
             let span_registration = span_use.map(|branch| branch.publish(held));
