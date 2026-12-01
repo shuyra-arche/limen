@@ -165,11 +165,7 @@ fn transfer(
     };
     let context = owner.context();
     let reserve = source.reserve(context).unwrap();
-    let rights = if read {
-        Rights::READ
-    } else {
-        Rights::READ_WRITE
-    };
+    let rights = if read { Rights::READ } else { Rights::WRITE };
     let access = SOURCE
         .prepare(
             cell,
@@ -179,7 +175,7 @@ fn transfer(
             Fast,
         )
         .unwrap();
-    let map = owner
+    let view = owner
         .map_reserved_device(
             grants.management,
             grants.admin,
@@ -191,13 +187,14 @@ fn transfer(
             Fast,
         )
         .unwrap();
-    let view = map;
     let exclusion = owner.prepay_requester_exclusion(view, source).unwrap();
     assert_eq!(
         grants.nest.settle_requester_exclusion(exclusion, source),
         Err(nest::Error::Busy)
     );
-    owner.observe_retirement(map.mapping(), &MAP, Fast).unwrap();
+    owner
+        .observe_retirement(view.mapping(), &MAP, Fast)
+        .unwrap();
     owner
         .observe_projection_retirement(view, 1, &VIEW, Fast)
         .unwrap();
@@ -210,24 +207,23 @@ fn transfer(
         .bind_reserved_requester(view, grants.admin, source, reserve, 1, Fast)
         .unwrap();
     wait(owner, original, source, RequesterProgress::Installed);
-    if read {
+    {
+        let denied = if read {
+            DmaDirection::WriteMemory
+        } else {
+            DmaDirection::ReadMemory
+        };
         assert_eq!(
             unsafe {
-                owner.submit_requester_dma(
-                    original,
-                    source,
-                    ByteLength::new(4),
-                    DmaDirection::WriteMemory,
-                    Fast,
-                )
+                owner.submit_requester_dma(original, source, ByteLength::new(4), denied, Fast)
             },
             Err(nest::Error::Scope)
         );
     }
     unsafe { owner.submit_requester_dma(original, source, ByteLength::new(4), direction, Fast) }
         .unwrap();
-    owner.begin_unmap(map.mapping()).unwrap();
-    assert_eq!(MAP.observe(map.mapping()), Ok(None));
+    owner.begin_unmap(view.mapping()).unwrap();
+    assert_eq!(MAP.observe(view.mapping()), Ok(None));
     assert_eq!(VIEW.observe(view), Ok(None));
     wait(owner, original, source, RequesterProgress::Returned);
     assert_eq!(
@@ -240,7 +236,7 @@ fn transfer(
     );
     VIEW.acknowledge(VIEW.observe(view).unwrap().unwrap())
         .unwrap();
-    MAP.acknowledge(MAP.observe(map.mapping()).unwrap().unwrap())
+    MAP.acknowledge(MAP.observe(view.mapping()).unwrap().unwrap())
         .unwrap();
     grants
         .nest

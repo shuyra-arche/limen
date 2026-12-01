@@ -23,6 +23,9 @@ impl MappingSource for ResidentPage<'_> {
         target: NestRange,
         region: CellRegion,
     ) -> Result<(), Error> {
+        if self.granule().get() != crate::metal::memory::mmu::internal::PAGE_BYTES {
+            return Err(Error::Scope);
+        }
         let selected = crate::basis::nest::relative_source_range(span, target, self.granule())?;
         self.validate(held, span.length(), selected, region)
             .map_err(Error::Flat)

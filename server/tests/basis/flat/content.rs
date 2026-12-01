@@ -339,6 +339,10 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             index.replay(restored, first, Phase::Open),
             Err(ContentError::Scope)
         );
+        assert!(matches!(
+            index.evidence(restored, Phase::Shutting),
+            Err(ContentError::Action)
+        ));
         let bound = index.evidence(restored, Phase::Open).unwrap();
         let (unrelated, revoker) = issue(second, |_, _| {});
         assert_eq!(
