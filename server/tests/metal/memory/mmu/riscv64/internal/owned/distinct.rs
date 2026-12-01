@@ -112,12 +112,14 @@ static mut CONTROL: MaybeUninit<limen_server::metal::memory::mmu::treaty::LocalC
     MaybeUninit::uninit();
 static mut OWNER: MaybeUninit<LocalNest<'static, 'static>> = MaybeUninit::uninit();
 
+pub(super) struct Domain {
+    nest: &'static Nest,
+    id: nest::NestId,
+    management: pend::HoldingAccess<nest::NestManagement>,
+}
+
 #[inline(never)]
-fn check_empty_domain() -> (
-    &'static Nest,
-    nest::NestId,
-    limen_server::basis::pend::HoldingAccess<nest::NestManagement>,
-) {
+pub(super) fn check_empty_domain() -> Domain {
     static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
@@ -177,14 +179,26 @@ fn check_empty_domain() -> (
     let (next, management, _, _) = nest.publish_empty(window, &NEXT, Fast).unwrap();
     assert_ne!(next, id);
     assert_eq!(closer.shut(), Err(nest::Error::Gone));
-    (nest, next, management)
+    Domain {
+        nest,
+        id: next,
+        management,
+    }
 }
 
-pub(super) fn start(root: RetainedRoot<CellPage>, firmware: core::ops::Range<usize>) {
+pub(super) fn start(
+    root: RetainedRoot<CellPage>,
+    firmware: core::ops::Range<usize>,
+    domain: Domain,
+) {
     use limen_server::metal::{
         platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus,
     };
-    let (nest, next, management) = check_empty_domain();
+    let Domain {
+        nest,
+        id: next,
+        management,
+    } = domain;
     // Both working trees map the firmware bytes throughout this handshake.
     let bytes = unsafe { core::slice::from_raw_parts(firmware.start as *const u8, firmware.len()) };
     let tree = DeviceTree::new(bytes).unwrap();
