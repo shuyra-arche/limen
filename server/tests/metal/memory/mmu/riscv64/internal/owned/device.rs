@@ -1,5 +1,16 @@
 //! A CPU and an unbound device use successive slots in one Nest directory.
 use super::*;
+use limen_server::metal::platform::{
+    description::treaty::devicetree::{DeviceTree, NodeId},
+    pci::EcamBusMaster,
+};
+const RID: u16 = 6 << 3;
+#[derive(Clone, Copy)]
+pub(super) struct Controls<'a> {
+    pub(super) controller: PhysicalRange,
+    pub(super) config: PhysicalRange,
+    host: NodeId<'a>,
+}
 pub(super) use iommu::translation::Sv39;
 use limen_server::metal::memory::{
     access::treaty::device::DeviceWindow,
@@ -13,14 +24,21 @@ static CELL: CellSlot = CellSlot::new();
 static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static RECEIVER: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 
-pub(super) fn registers(boot: &Boot<'_>) -> PhysicalRange {
-    let tree = boot.device_tree_description().unwrap();
-    let mut ranges = tree
-        .nodes()
-        .filter_map(|node| iommu::registers(node).unwrap());
-    let range = ranges.next().unwrap();
-    assert!(ranges.next().is_none());
-    range
+pub(super) fn registers<'a>(tree: &DeviceTree<'a>) -> Controls<'a> {
+    let mut hosts = tree.nodes().filter(|node| {
+        node.compatible(b"pci-host-ecam-generic").unwrap() && node.enabled().unwrap()
+    });
+    let host = hosts.next().unwrap();
+    assert!(hosts.next().is_none());
+    let route = host.pci_singleton_iommu_route(RID).unwrap().unwrap();
+    let controller = iommu::registers(tree.node(route.controller).unwrap())
+        .unwrap()
+        .unwrap();
+    Controls {
+        controller,
+        config: host.pci_ecam_function(RID).unwrap(),
+        host: host.id(),
+    }
 }
 
 // The QEMU virt IOMMU registers have device PMAs. Retain their identity
@@ -89,23 +107,31 @@ fn observe<T>(mut check: impl FnMut() -> Result<T, iommu::Error>) -> T {
     panic!("device control did not settle")
 }
 
-pub(super) fn with_controller(range: PhysicalRange, check: impl FnOnce(Sv39)) {
+pub(super) fn with_controller(
+    tree: &DeviceTree<'_>,
+    controls: Controls<'_>,
+    check: impl FnOnce(Sv39, &'static nest::RequesterSlot),
+) {
+    let range = controls.controller;
     // The major now uses the installed Nest root. No native directory is
     // installed and this independent control page is still accessible.
     assert_ne!(Context::current(), Some(Context::BARE));
-    let mut window =
-        unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() };
+    static mut WINDOW: MaybeUninit<DeviceWindow<'static>> = MaybeUninit::uninit();
+    let window = unsafe {
+        (&mut *(&raw mut WINDOW))
+            .write(DeviceWindow::admit(range, InternalAddress::new(range.start().get())).unwrap())
+    };
     static mut DIRECTORY: iommu::directory::Page = iommu::directory::Page::EMPTY;
     static mut SEQUENCE: iommu::Sequence = iommu::Sequence::FRESH;
+    static mut BINDINGS: [Option<iommu::Binding>; 1] = [None];
     let storage = iommu::Storage {
         physical: PhysicalAddress::new((&raw mut DIRECTORY).addr() as u64),
         page: unsafe { &mut *(&raw mut DIRECTORY) },
-        bindings: &mut [None],
+        bindings: unsafe { &mut *(&raw mut BINDINGS) },
         sequence: unsafe { &mut *(&raw mut SEQUENCE) },
     };
     let mut controller =
-        unsafe { iommu::Controller::admit(&mut window, iommu::DeviceOrder::native(), storage) }
-            .unwrap();
+        unsafe { iommu::Controller::admit(window, iommu::DeviceOrder::native(), storage) }.unwrap();
     let profile = Sv39::from_profile(controller.profile()).unwrap();
     unsafe { controller.begin_shut() }.unwrap();
     assert_eq!(
@@ -120,7 +146,49 @@ pub(super) fn with_controller(range: PhysicalRange, check: impl FnOnce(Sv39)) {
     static mut QUEUE: iommu::queue::Page = iommu::queue::Page::EMPTY;
     let address = PhysicalAddress::new((&raw mut QUEUE).addr() as u64);
     unsafe { controller.open_queue(&mut *(&raw mut QUEUE), address) }.unwrap();
-    check(profile);
+    let config = unsafe {
+        DeviceWindow::admit(
+            controls.config,
+            InternalAddress::new(controls.config.start().get()),
+        )
+    }
+    .unwrap();
+    let source =
+        unsafe { EcamBusMaster::admit(config, || asm!("fence iorw, iorw", options(nostack))) }
+            .ok()
+            .unwrap();
+    let mut original = nest::RequesterControl {
+        controller,
+        function: source,
+    };
+    assert!(!original.function.enabled().unwrap());
+    let (mut original, rejection) =
+        unsafe { nest::RequesterSlot::admit(tree, controls.host, RID + 8, original) }
+            .err()
+            .unwrap();
+    assert_eq!(rejection, nest::Error::Scope);
+    // This EDU has no queued work and the installed directory is empty.
+    unsafe { original.function.enable() }.unwrap();
+    let (mut original, rejection) =
+        unsafe { nest::RequesterSlot::admit(tree, controls.host, RID, original) }
+            .err()
+            .unwrap();
+    assert_eq!(rejection, nest::Error::Busy);
+    original.function.stop().unwrap();
+    static mut SLOT: MaybeUninit<nest::RequesterSlot> = MaybeUninit::uninit();
+    let slot = unsafe {
+        (&mut *(&raw mut SLOT)).write(
+            nest::RequesterSlot::admit(tree, controls.host, RID, original)
+                .ok()
+                .unwrap(),
+        )
+    };
+    check(profile, slot);
+    let nest::RequesterControl {
+        mut controller,
+        mut function,
+    } = slot.reclaim().unwrap();
+    assert!(!function.enabled().unwrap());
     let (page, returned) = observe(|| controller.shut_queue());
     assert_eq!(returned, address);
     assert_eq!(ptr::from_ref(page).addr() as u64, address.get());
@@ -146,10 +214,25 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn prepare(tree: &Tree<'_>, format: Sv39) -> Self {
-        let material = tree.table_page(TABLE_SLOTS, &CONSTRUCTION);
+        Self::allocate(
+            tree,
+            format,
+            unsafe { &mut *(&raw mut TABLE) },
+            &CONSTRUCTION,
+            &CELL,
+        )
+    }
+    fn allocate(
+        tree: &Tree<'_>,
+        format: Sv39,
+        storage: &'static mut MaybeUninit<DeviceTable>,
+        construction: &'static AllocationConstruction,
+        cell: &'static CellSlot,
+    ) -> Self {
+        let material = tree.table_page(TABLE_SLOTS, construction);
         let allocation = material.id();
-        let store = unsafe { (&mut *(&raw mut TABLE)).write(DeviceTable::new(format, 2)) };
-        let id = publish_table_cell(store, &CELL, tree.handle, material, Fast)
+        let store = storage.write(DeviceTable::new(format, 2));
+        let id = publish_table_cell(store, cell, tree.handle, material, Fast)
             .ok()
             .unwrap();
         store.prepare(id, Fast).unwrap();
@@ -231,4 +314,117 @@ impl Fixture {
         );
         id
     }
+}
+
+pub(super) fn check_binding(
+    nest: &Nest,
+    owner: &mut LocalNest<'_, '_>,
+    tree: &Tree<'_>,
+    format: Sv39,
+    source: &'static nest::RequesterSlot,
+) {
+    static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
+    static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
+    static CELL: CellSlot = CellSlot::new();
+    static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static BIND: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let before = tree.allowance.balance().unwrap();
+    let page = Fixture::allocate(
+        tree,
+        format,
+        unsafe { &mut *(&raw mut TABLE) },
+        &CONSTRUCTION,
+        &CELL,
+    );
+    let original = page.root.id();
+    let (id, admin, _) = unsafe { owner.create_bindable_device_context(page.root, &ADMIN, Fast) }
+        .ok()
+        .unwrap();
+    let (bind, revoker) = owner
+        .derive_context(admin, &BIND, nest::ContextRights::BindRequester, Fast)
+        .unwrap();
+    let (inspect, _) = owner
+        .derive_context(admin, &INSPECT, nest::ContextRights::Inspect, Fast)
+        .unwrap();
+    assert_eq!(
+        owner.bind_requester(id, inspect, source, 5, Fast),
+        Err(nest::Error::Scope)
+    );
+    assert_eq!(
+        owner.bind_requester(id, bind, source, 1 << 20, Fast),
+        Err(nest::Error::Iommu(iommu::Error::Address))
+    );
+    assert_eq!(source.association(), Ok(None));
+    assert_eq!(nest.context_requester(id), Ok(None));
+    let first = owner.bind_requester(id, bind, source, 5, Fast).unwrap();
+    assert_eq!(first.binding.context().device, u32::from(RID));
+    assert_eq!(source.association(), Ok(Some(first)));
+    assert_eq!(
+        owner.bind_requester(id, bind, source, 5, Fast),
+        Err(nest::Error::Busy)
+    );
+    assert_eq!(nest.context_requester(id), Ok(Some(source.id())));
+    assert!(matches!(source.reclaim(), Err(nest::Error::Busy)));
+    for _ in 0..100_000 {
+        if owner.advance_requester(first, source, Fast).unwrap()
+            == nest::RequesterProgress::Installed
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        owner.advance_requester(first, source, Fast),
+        Ok(nest::RequesterProgress::Installed)
+    );
+    source.begin_unbind(first).unwrap();
+    for _ in 0..100_000 {
+        if owner.advance_requester(first, source, Fast).unwrap()
+            == nest::RequesterProgress::Returned
+        {
+            break;
+        }
+    }
+    assert_eq!(source.association(), Ok(None));
+    assert_eq!(nest.inspect_context(inspect, Fast).unwrap().root, original);
+    revoker.revoke().unwrap();
+    assert_eq!(
+        owner.bind_requester(id, bind, source, 5, Fast),
+        Err(nest::Error::Pend(pend::Error::Revoked))
+    );
+    let second = owner.bind_requester(id, admin, source, 5, Fast).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(source.begin_unbind(first), Err(nest::Error::Gone));
+    assert_eq!(
+        owner.advance_requester(first, source, Fast),
+        Err(nest::Error::Gone)
+    );
+    bind.release().unwrap();
+    nest.shut_context_authorized(admin, Fast).unwrap();
+    admin.release().unwrap();
+    assert_eq!(
+        owner.advance_context_retirement(id, Fast),
+        Ok(Progress::Pending)
+    );
+    assert_eq!(page.store.locate(page.allocation), Ok(Some(original)));
+    for _ in 0..100_000 {
+        match owner.advance_requester(second, source, Fast).unwrap() {
+            nest::RequesterProgress::Returned => break,
+            nest::RequesterProgress::Pending => continue,
+            nest::RequesterProgress::Installed => panic!("closed context reported installed"),
+        }
+    }
+    assert_eq!(source.association(), Ok(None));
+    for _ in 0..16 {
+        if owner.advance_context_retirement(id, Fast).unwrap() == Progress::Retired {
+            break;
+        }
+    }
+    assert_eq!(nest.inspect_context(inspect, Fast), Err(nest::Error::Gone));
+    inspect.release().unwrap();
+    assert_eq!(page.store.locate(page.allocation), Ok(None));
+    assert_eq!(tree.allowance.balance(), Ok(before));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS nest-requester stopped=1 scoped-bind=1 real-install=1 unbind=1 stale=1 close-during-publish=1 original-refund=1\n",
+    );
 }

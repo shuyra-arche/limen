@@ -2,8 +2,12 @@
 
 mod authority;
 mod processor;
+mod requester;
 use processor::ProcessorState;
 pub use processor::{CpuContextSlot, CpuProgress, CpuUse};
+pub use requester::{
+    RequesterAssociation, RequesterControl, RequesterProgress, RequesterSlot, RequesterSlotId,
+};
 pub(super) mod members;
 pub use authority::{ContextPermit, ContextRights};
 pub use members::MemberStorage;
@@ -71,6 +75,7 @@ pub struct ContextObservation {
 struct ContextRecord {
     view: ContextObservation,
     cpu: Option<ProcessorState>,
+    requester: Option<RequesterSlotId>,
     units: usize,
     projection: Option<super::ProjectionId>,
     transfer: Option<RetainedRoot<CellPage>>,
@@ -82,6 +87,7 @@ pub(super) enum Material {
     Retiring(RootRetirement<CellPage>),
     Device(FrozenTree<CellPage>),
     DeviceRetiring(TreeRetirement<CellPage>),
+    DeviceBound(crate::metal::memory::mmu::external::iommu::table::TreeUse<CellPage>),
 }
 
 type Materials = &'static mut [Option<Material>];
@@ -326,7 +332,7 @@ impl LocalNest<'_, '_> {
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
         (RetainedRoot<CellPage>, Error),
     > {
-        if !rights.covers(ContextRights::Shut) {
+        if !rights.covers(ContextRights::Shut) || rights.covers(ContextRights::BindRequester) {
             return Err((root, Error::Scope));
         }
         self.publish_context(root, receiver, rights, mode, |root| {
@@ -354,6 +360,29 @@ impl LocalNest<'_, '_> {
             root,
             receiver,
             ContextRights::InspectAndShut,
+            mode,
+            |root| (root.id(), Material::Device(root)),
+        )
+    }
+
+    /// Create an empty device Context and explicitly permit requester admission.
+    ///
+    /// # Safety
+    /// The same exclusive original-tree and settlement requirements apply as
+    /// for `create_device_context`.
+    pub unsafe fn create_bindable_device_context(
+        &mut self,
+        root: FrozenTree<CellPage>,
+        receiver: &'static DirectSlot<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<
+        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
+        (FrozenTree<CellPage>, Error),
+    > {
+        self.publish_context(
+            root,
+            receiver,
+            ContextRights::ManageDeviceContext,
             mode,
             |root| (root.id(), Material::Device(root)),
         )
@@ -421,6 +450,7 @@ impl LocalNest<'_, '_> {
                             ContextRecord {
                                 view: observation,
                                 cpu: None,
+                                requester: None,
                                 units: 0,
                                 projection: None,
                                 transfer: None
@@ -509,6 +539,7 @@ impl LocalNest<'_, '_> {
                 }
                 return Ok(Progress::Pending);
             }
+            Material::DeviceBound(_) => return Ok(Progress::Pending),
             Material::Device(_) => {
                 let Some(Material::Device(root)) = slot.take() else {
                     unreachable!()

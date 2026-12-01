@@ -23,7 +23,7 @@ use directory::Table;
 use queue::Queue;
 use registers::Registers;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Window,
     Version,
@@ -76,6 +76,10 @@ impl<'a> Controller<'a> {
             sequence,
             commands: None,
         })
+    }
+
+    pub fn registers(&self) -> limen_treaty::model::PhysicalRange {
+        self.registers.scope()
     }
 
     pub fn profile(&self) -> Profile {
