@@ -98,7 +98,7 @@ impl State {
         }
         let mapping = self.mappings.original(request.mapping)?;
         let relation = mapping.relation();
-        if mapping.accepting == 0 {
+        if !mapping.admits_project() {
             return Err(Error::Shut);
         }
         if self.at_endpoints(request.mapping, context)?.is_some() {

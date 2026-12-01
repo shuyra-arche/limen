@@ -320,6 +320,13 @@ pub(super) fn check(
             assert!(matches!(project(request, read), Err(nest::Error::Pend(_))));
             PEER.cancel(read, Fast).unwrap();
             owner.begin_unmap(mapping).unwrap();
+            owner.begin_unmap(mapping).unwrap();
+            assert_eq!(owner.mapping_projection_counts(mapping), Ok((1, 1)));
+            assert_eq!(
+                owner.observe_projection(inline).unwrap().phase,
+                nest::ProjectionPhase::Removing
+            );
+            assert_eq!(owner.mapping_projection_counts(mapping), Ok((0, 1)));
             assert_eq!(
                 unsafe { owner.advance_projection(inline, Fast) },
                 Ok(ProjectionProgress::Removed)

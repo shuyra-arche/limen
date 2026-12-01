@@ -134,8 +134,9 @@ pub struct MappingObservation {
 struct Mapping {
     target: cell::CellRegion,
     first_view: Option<ProjectionId>,
-    /// K counts views still admitting work. R includes those withdrawing.
-    accepting: usize,
+    /// K counts original views that have not entered Removing. R includes all.
+    explicitly_closed: bool,
+    not_removing: usize,
     retained: usize,
     id: MappingId,
     placement: Placement,
@@ -144,6 +145,10 @@ struct Mapping {
 }
 
 impl Mapping {
+    fn admits_project(&self) -> bool {
+        !self.explicitly_closed && self.not_removing != 0
+    }
+
     fn relation(&self) -> MappingObservation {
         MappingObservation {
             id: self.id,
@@ -222,7 +227,7 @@ impl MappingIndex {
     }
 
     pub(super) fn close(&mut self, id: MappingId) -> Result<(), Error> {
-        self.original(id)?.accepting = 0;
+        self.original(id)?.explicitly_closed = true;
         Ok(())
     }
 
@@ -529,7 +534,8 @@ impl LocalNest<'_, '_> {
                     Mapping {
                         target: input.region(),
                         first_view: None,
-                        accepting: 0,
+                        explicitly_closed: false,
+                        not_removing: 0,
                         retained: 0,
                         id,
                         placement,
