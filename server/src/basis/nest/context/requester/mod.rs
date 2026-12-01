@@ -87,7 +87,7 @@ struct Resident {
     generation: Option<Generation>,
     reservation: Option<RequesterReservation>,
     qualified: bool,
-    exclusion: Option<super::super::Exclusion>,
+    guarded_nest: Option<NestId>,
     control: RequesterControl,
     dma: Option<&'static mut dyn RequesterDma>,
     input: u32,
@@ -137,7 +137,7 @@ impl RequesterSlot {
                 generation: None,
                 reservation: None,
                 qualified: true,
-                exclusion: None,
+                guarded_nest: None,
                 control,
                 dma: None,
                 input,
@@ -237,7 +237,7 @@ impl RequesterSlot {
     pub fn reclaim(&self) -> Result<RequesterControl, Error> {
         let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let resident = local.as_ref().ok_or(Error::Gone)?;
-        if resident.exclusion.is_some()
+        if resident.guarded_nest.is_some()
             || resident.current.is_some()
             || resident.dma.is_some()
             || resident.reservation.is_some()
@@ -349,10 +349,7 @@ impl LocalNest<'_, '_> {
         }
         let mut inner = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if local
-            .exclusion
-            .is_some_and(|duty| Some(duty.projection) != projection)
-        {
+        if local.guarded_nest.is_some_and(|id| id != context.nest()) {
             return Err(Error::Busy);
         }
         if !local.qualified {
@@ -387,6 +384,13 @@ impl LocalNest<'_, '_> {
             let state = held.access(nesting.state()).expect("original Nest");
             if state.record(context.nest())?.phase != Phase::Open {
                 return Err(Error::Shut);
+            }
+            if local.guarded_nest.is_some()
+                && !state.exclusions.iter().flatten().any(|duty| {
+                    duty.source == source.id() && Some(duty.projection) == projection
+                })
+            {
+                return Err(Error::Busy);
             }
             let record = state.additional(context)?;
             if record.view.phase != Phase::Open {
@@ -620,7 +624,7 @@ impl LocalNest<'_, '_> {
         let mut local = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = local.as_mut().ok_or(Error::Gone)?;
         if local.current.is_some()
-            || local.exclusion.is_some()
+            || local.guarded_nest.is_some_and(|id| id != self.id())
             || !local.qualified
             || local.control.function.enabled().map_err(|_| Error::State)?
         {
@@ -631,6 +635,14 @@ impl LocalNest<'_, '_> {
                 || state.additional(context)?.view.phase != Phase::Open
             {
                 return Err(Error::Shut);
+            }
+            if state
+                .exclusions
+                .iter()
+                .flatten()
+                .any(|duty| duty.source == source.id() && duty.projection == projection)
+            {
+                return Err(Error::Busy);
             }
             let range = state.exclusion_range(projection, source.id(), local.reservation)?;
             let slot = state
@@ -644,7 +656,7 @@ impl LocalNest<'_, '_> {
                 source: source.id(),
             };
             *slot = Some(duty);
-            local.exclusion = Some(duty);
+            local.guarded_nest = Some(self.id());
             Ok(duty)
         })?
     }
@@ -663,7 +675,7 @@ impl Nest {
         }
         let mut local = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = local.as_mut().ok_or(Error::Gone)?;
-        if local.exclusion != Some(duty) {
+        if local.guarded_nest != Some(duty.projection.mapping().nest()) {
             return Err(Error::Gone);
         }
         if local.current.is_some() || local.control.function.enabled().map_err(|_| Error::State)? {
@@ -680,7 +692,14 @@ impl Nest {
                 .find(|slot| **slot == Some(duty))
                 .ok_or(Error::Gone)?;
             *slot = None;
-            local.exclusion = None;
+            if !state
+                .exclusions
+                .iter()
+                .flatten()
+                .any(|record| record.source == source.id())
+            {
+                local.guarded_nest = None;
+            }
             Ok(())
         })?
     }
