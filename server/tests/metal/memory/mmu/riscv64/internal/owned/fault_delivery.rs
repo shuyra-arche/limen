@@ -191,6 +191,6 @@ pub(super) fn check(
     push.release().unwrap();
     pull.release().unwrap();
     limen_server::metal::platform::boot::treaty::write(
-        "PASS fault-copy trusted-unit=1 wrong-route=1 stale-span=1 late-publish=1 full=1 exact-replay=1 claim-takeover=1 revoked-push=1 revoke-discovery=1 descriptor=1 cleanup=1\n",
+        "PASS fault-copy trusted-unit=1 wrong-route=1 stale-span=1 late-publish=1 protect-break=1 full=1 exact-replay=1 claim-takeover=1 revoked-push=1 revoke-discovery=1 descriptor=1 cleanup=1\n",
     );
 }

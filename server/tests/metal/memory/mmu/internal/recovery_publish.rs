@@ -67,7 +67,7 @@ pub(super) fn check(
                         &select,
                         &RECOVERED_CELL,
                         bytes,
-                        cell::AccessRequest::for_context(context, Rights::READ),
+                        cell::AccessRequest::for_context(context, Rights::READ_WRITE),
                         &RACING,
                         Fast,
                     )
@@ -75,6 +75,15 @@ pub(super) fn check(
             };
             let mapping = remote::publish(context, original, offered, &RACING, permit).unwrap();
             remote::advance(mapping.projection(), ProjectionProgress::Active);
+            inspect();
+            let view = mapping.projection();
+            let narrow = owner.prepare_protect(view, 1, Rights::READ, permit).unwrap();
+            remote::narrow(narrow, 2);
+            remote::advance(view, ProjectionProgress::Pending);
+            // Between the native break and make the old leaf is absent, but
+            // its existing projection still owns the address and its change.
+            inspect();
+            remote::advance(view, ProjectionProgress::Active);
             inspect();
             owner.retract_recovery(original, mapping).unwrap();
             remote::advance(mapping.projection(), ProjectionProgress::Removed);
