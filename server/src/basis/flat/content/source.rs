@@ -81,11 +81,11 @@ impl RecoveryWindow<'_> {
 }
 
 impl ResidentPage<'_> {
-    pub(in crate::basis) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.window.plan(plan)
     }
 
-    pub(in crate::basis) fn validate(
+    pub(crate) fn validate(
         &self,
         held: &mut TurnAccess<'_>,
         span: InternalRange,
