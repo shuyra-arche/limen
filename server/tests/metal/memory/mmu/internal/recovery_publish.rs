@@ -77,7 +77,9 @@ pub(super) fn check(
             remote::advance(mapping.projection(), ProjectionProgress::Active);
             inspect();
             let view = mapping.projection();
-            let narrow = owner.prepare_protect(view, 1, Rights::READ, permit).unwrap();
+            let narrow = owner
+                .prepare_protect(view, 1, Rights::READ, permit)
+                .unwrap();
             remote::narrow(narrow, 2);
             remote::advance(view, ProjectionProgress::Pending);
             // Between the native break and make the old leaf is absent, but
