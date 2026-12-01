@@ -115,7 +115,10 @@ pub struct MappingObservation {
 
 struct Mapping {
     target: cell::CellRegion,
-    secondary: Option<ProjectionId>,
+    first_peer: Option<ProjectionId>,
+    /// K counts views still admitting work. R includes those withdrawing.
+    accepting: usize,
+    retained: usize,
     id: MappingId,
     placement: Placement,
     range: InternalRange,
@@ -503,7 +506,9 @@ impl LocalNest<'_, '_> {
                     position,
                     Mapping {
                         target: input.region(),
-                        secondary: None,
+                        first_peer: None,
+                        accepting: 1,
+                        retained: 1,
                         id,
                         placement,
                         range,
@@ -608,12 +613,7 @@ impl LocalNest<'_, '_> {
         self.binding.state().acquire(|state| {
             state.record(self.id())?;
             let mapping = state.mappings.original(id)?;
-            if let Inline::Live(projection) = &mut mapping.primary {
-                projection.phase = ProjectionPhase::Removing;
-            }
-            if let Some(peer) = mapping.secondary {
-                state.view(peer)?.projection.phase = ProjectionPhase::Removing;
-            }
+            mapping.accepting = 0;
             Ok(())
         })?
     }
@@ -717,10 +717,7 @@ impl super::Binding {
             if mapping.retirement.map(ptr::from_ref) != retirement.map(ptr::from_ref) {
                 return Err(Error::Busy);
             }
-            let last = match id.secondary {
-                None => mapping.secondary.is_none(),
-                Some(_) => matches!(mapping.primary, Inline::Settled),
-            };
+            let last = mapping.retained == 1;
             let view = state.view(id)?;
             if view.projection.phase != ProjectionPhase::Removing || view.range != range {
                 return Err(Error::State);
@@ -758,15 +755,18 @@ impl super::Binding {
                 .mappings
                 .original(mapping_id)
                 .expect("retained address");
+            mapping.retained -= 1;
             match id.secondary {
                 None => mapping.primary = Inline::Settled,
                 Some(_) => {
-                    mapping.secondary = None;
-                    state
+                    let next = state
                         .secondaries
                         .as_mut()
                         .expect("original directory")
                         .reclaim(id);
+                    if mapping.first_peer == Some(id) {
+                        mapping.first_peer = next;
+                    }
                     state.clear_context_projection(id);
                 }
             }

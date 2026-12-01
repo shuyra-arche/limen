@@ -8,13 +8,14 @@ use crate::{
 
 pub(super) struct Secondary {
     span_grant: Option<crate::basis::pend::Registration>,
+    previous: Option<ProjectionId>,
+    pub(super) next: Option<ProjectionId>,
     id: ProjectionId,
     pub(super) projection: Projection,
 }
 
 /// Pay for simultaneous additional projections independently of the Mapping directory.
-/// The fixed-local profile supports one additional view per ordinary Mapping
-/// and one ordinary view per additional CPU Context.
+/// Each live or withdrawing extra view occupies one position until settlement.
 pub struct ProjectionStorage<const N: usize>([Entry<Secondary>; N]);
 
 impl<const N: usize> ProjectionStorage<N> {
@@ -57,6 +58,7 @@ impl Secondaries {
         &mut self,
         id: ProjectionId,
         projection: Projection,
+        next: Option<ProjectionId>,
         span_grant: Option<crate::basis::pend::Registration>,
     ) {
         let reservation = self
@@ -75,11 +77,16 @@ impl Secondaries {
                     Secondary {
                         id,
                         projection,
-                        span_grant
+                        span_grant,
+                        previous: None,
+                        next,
                     }
                 )
                 .is_ok()
         );
+        if let Some(next) = next {
+            self.original(next).expect("original Mapping list").previous = Some(id);
+        }
     }
 
     pub(super) fn original(&mut self, id: ProjectionId) -> Result<&mut Secondary, Error> {
@@ -90,7 +97,16 @@ impl Secondaries {
             .ok_or(Error::Gone)
     }
 
-    pub(super) fn reclaim(&mut self, id: ProjectionId) {
+    pub(super) fn reclaim(&mut self, id: ProjectionId) -> Option<ProjectionId> {
+        let record = self.original(id).expect("settled Projection");
+        let (previous, next) = (record.previous, record.next);
+        if let Some(previous) = previous {
+            self.original(previous).expect("original predecessor").next = next;
+        }
+        if let Some(next) = next {
+            self.original(next).expect("original successor").previous = previous;
+        }
+
         let (_, key) = id.secondary.expect("additional Projection");
         let key = Key::new(self.scope, key.slot(), key.generation());
         self.records
@@ -103,6 +119,7 @@ impl Secondaries {
         self.records
             .release(reclaim)
             .expect("settled additional Projection");
+        next
     }
 }
 
@@ -162,10 +179,7 @@ impl Nest {
     }
 }
 
-use super::{
-    Editor, Inline, LocalNest, MappingObservation, Phase, Placement, ProjectionPhase,
-    projection_input,
-};
+use super::{Editor, LocalNest, MappingObservation, Phase, Placement, projection_input};
 use crate::basis::{
     cell::{AccessId, AccessPreparation},
     nest::ContextPermit,
@@ -221,7 +235,7 @@ impl State {
         &mut self,
         id: ProjectionId,
     ) -> Result<(), Error> {
-        self.view(id)?.projection.phase = ProjectionPhase::Removing;
+        self.view(id)?.remove();
         Ok(())
     }
 
@@ -245,17 +259,7 @@ impl State {
         }
         let mapping = self.mappings.original(request.mapping)?;
         let relation = mapping.relation();
-        let secondary = mapping.secondary;
-        let primary_open = matches!(&mapping.primary, Inline::Live(view) if view.phase != ProjectionPhase::Removing);
-        if !primary_open
-            && !secondary
-                .map(|id| {
-                    self.view(id)
-                        .map(|view| view.projection.phase != ProjectionPhase::Removing)
-                })
-                .transpose()?
-                .unwrap_or(false)
-        {
+        if mapping.accepting == 0 {
             return Err(Error::Shut);
         }
         if let Some(current) = self.context_projection(context)? {
@@ -264,9 +268,6 @@ impl State {
             } else {
                 Error::Capacity
             });
-        }
-        if secondary.is_some() {
-            return Err(Error::Capacity);
         }
         relation
             .placement
@@ -417,14 +418,17 @@ impl State {
         projection: Projection,
         span: Option<crate::basis::pend::Registration>,
     ) {
+        let mapping = self
+            .mappings
+            .original(id.mapping())
+            .expect("original Mapping");
+        let next = mapping.first_peer.replace(id);
+        mapping.accepting += 1;
+        mapping.retained += 1;
         self.secondaries
             .as_mut()
             .expect("original directory")
-            .publish(id, projection, span);
-        self.mappings
-            .original(id.mapping())
-            .expect("original Mapping")
-            .secondary = Some(id);
+            .publish(id, projection, next, span);
         self.set_context_projection(id);
     }
 }
