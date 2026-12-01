@@ -72,7 +72,7 @@ impl Nest {
         receiver: &'static AccessPreparation,
         access: AccessId,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         let input = receiver.discover(access).map_err(Error::Cell)?;
         let physical = input.physical();
         if address.get() != physical.start().get()
@@ -116,9 +116,8 @@ impl Nest {
             }
             state.allows_new_effect(range)?;
             Placement::Standalone.check(state, context.nest(), range)?;
-            let (position, id) = state.mappings.prepare(context, range, &state.views)?;
+            let (position, projection) = state.mappings.prepare(context, range, &state.views)?;
             let audience = state.cpu_audience(context, input.audience)?;
-            let projection = id.projection();
             let edge = permit
                 .prepare_use(held, projection.target())
                 .map_err(Error::Pend)?;
@@ -137,14 +136,14 @@ impl Nest {
                     explicitly_closed: false,
                     not_removing: 0,
                     retained: 0,
-                    id,
+                    id: projection.mapping(),
                     placement: Placement::Standalone,
                     range,
                     retirement: None,
                 },
             );
             state.publish_view(projection, view, None);
-            Ok(id)
+            Ok(projection)
         })?
     }
 
@@ -253,16 +252,17 @@ impl Nest {
         receipt.plan(&mut plan);
         management.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
-            let context = id.projection().context();
             if !management
                 .resolve(held)
                 .map_err(Error::Pend)?
-                .owns(context.nest())
+                .owns(id.nest())
             {
                 return Err(Error::Scope);
             }
             let state = held.access(&self.state).expect("Nest");
+            let context = state.record(id.nest())?.owner_context.ok_or(Error::Scope)?;
             state.fixed_processor(context)?;
+            let projection = state.at_endpoints(id, context)?.ok_or(Error::Gone)?;
             let record = state.mappings.original(id)?;
             if record.retirement.is_some_and(|r| !ptr::eq(r, receipt)) {
                 return Err(Error::Busy);
@@ -275,7 +275,7 @@ impl Nest {
                 .expect("original Mapping")
                 .retirement = Some(receipt);
             state.mappings.close(id)?;
-            state.view(id.projection())?.remove();
+            state.view(projection)?.remove();
             Ok(())
         })?
     }

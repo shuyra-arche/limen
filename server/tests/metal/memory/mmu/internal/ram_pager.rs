@@ -132,7 +132,7 @@ pub(super) fn start(
     }
     .unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Active)
     );
     let route = Route {
@@ -147,7 +147,7 @@ pub(super) fn start(
     check_cancelled_wait(route);
     assert_material_busy(fill);
     let project = owner
-        .prepare_project(mapping, peer.0, peer.1, Rights::READ_WRITE)
+        .prepare_project(mapping.mapping(), peer.0, peer.1, Rights::READ_WRITE)
         .unwrap();
     let second = projections::project_from(project, select(peer.0, &PEER), &PEER).unwrap();
     projections::advance(second, ProjectionProgress::Active);
@@ -242,7 +242,7 @@ impl Eviction {
 }
 
 static ROUTE: TurnLock<Option<Route>> = TurnLock::new(None);
-static OUTPUT: TurnLock<Option<(RecoveryAttempt, MappingId, recovery_fill::Restored)>> =
+static OUTPUT: TurnLock<Option<(RecoveryAttempt, ProjectionId, recovery_fill::Restored)>> =
     TurnLock::new(None);
 // One synchronously lent, immutable offer. The major retains this value and
 // every reference in it until the peer has returned and reaped the Pager.
@@ -294,7 +294,7 @@ fn publish(
     attempt: RecoveryAttempt,
     fill: &recovery_fill::Fill<'_>,
     page: &recovery_fill::Restored,
-) -> MappingId {
+) -> ProjectionId {
     let access = fill
         .flat
         .select_recoverable(
@@ -395,12 +395,12 @@ pub(super) fn restore(
     let (attempt, mapping, page) = OUTPUT.acquire(|r| r.take().unwrap()).unwrap();
     assert_eq!(attempt, request);
     assert!(!r.nest.recovery_ready(attempt, Fast).unwrap());
-    projections::advance(mapping.projection(), ProjectionProgress::Active);
+    projections::advance(mapping, ProjectionProgress::Active);
     smp::fault_work(Step::Wake(true));
     smp::fault_work(Step::Resume(Some(UPDATED_WORD)));
     let decision = r.nest.recovery_decision(attempt).unwrap();
-    owner.retract_recovery(attempt, mapping).unwrap();
-    projections::advance(mapping.projection(), ProjectionProgress::Removed);
+    owner.retract_recovery(attempt, mapping.mapping()).unwrap();
+    projections::advance(mapping, ProjectionProgress::Removed);
     let RecoveryDecision::Published { input, .. } = decision else {
         panic!("accepted restore");
     };

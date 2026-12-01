@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::basis::{
     cell::{AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin, Rights},
-    nest::{MappingId, Placement, ProjectionProgress},
+    nest::{Placement, ProjectionId, ProjectionProgress},
 };
 use limen_treaty::model::{ByteOffset, ByteRange};
 
@@ -48,7 +48,12 @@ impl Data {
         }
     }
 
-    fn map(&'static self, owner: &mut LocalNest<'_, '_>, cell: CellId, address: u64) -> MappingId {
+    fn map(
+        &'static self,
+        owner: &mut LocalNest<'_, '_>,
+        cell: CellId,
+        address: u64,
+    ) -> ProjectionId {
         let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
         let input = self
             .cell
@@ -64,11 +69,11 @@ impl Data {
         let id =
             unsafe { owner.map(Placement::Standalone, address, &self.input, input, Fast) }.unwrap();
         assert_eq!(
-            unsafe { owner.advance_projection(id.projection(), Fast) },
+            unsafe { owner.advance_projection(id, Fast) },
             Ok(ProjectionProgress::Active)
         );
         let observed = owner.mapping_at(address).unwrap().unwrap();
-        assert_eq!(observed.id, id);
+        assert_eq!(observed.id, id.mapping());
         assert_eq!(observed.target.cell, cell);
         assert_eq!(observed.target.bytes, bytes);
         id
@@ -94,13 +99,13 @@ static PEER: Data = Data::new();
 
 pub(super) struct Peer {
     cell: CellId,
-    major: MappingId,
+    major: ProjectionId,
 }
 
-fn unmap(owner: &mut LocalNest<'_, '_>, id: MappingId) {
-    owner.begin_unmap(id).unwrap();
+fn unmap(owner: &mut LocalNest<'_, '_>, id: ProjectionId) {
+    owner.begin_unmap(id.mapping()).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(id.projection(), Fast) },
+        unsafe { owner.advance_projection(id, Fast) },
         Ok(ProjectionProgress::Removed)
     );
     assert_eq!(owner.mapping_at(InternalAddress::new(ADDRESS)), Ok(None));
@@ -239,23 +244,26 @@ pub(super) fn start(
 
 pub(super) fn map_peer(test: Peer) {
     let owner = unsafe { (&mut *(&raw mut OWNER)).assume_init_mut() };
-    assert_ne!(owner.id(), test.major.nest());
+    assert_ne!(owner.id(), test.major.mapping().nest());
     let ids = [0, 1, 2].map(|i| PEER.map(owner, test.cell, ADDRESS + i * PAGE));
     for (i, id) in ids.iter().enumerate() {
         let at = InternalAddress::new(ADDRESS + i as u64 * PAGE);
-        assert_eq!(owner.mapping_at(at).unwrap().unwrap().id, *id);
-        assert_eq!(owner.mapping_projection_counts(*id), Ok((1, 1)));
+        assert_eq!(owner.mapping_at(at).unwrap().unwrap().id, id.mapping());
+        assert_eq!(owner.mapping_projection_counts(id.mapping()), Ok((1, 1)));
     }
     for id in [ids[1], ids[2]] {
-        owner.begin_unmap(id).unwrap();
+        owner.begin_unmap(id.mapping()).unwrap();
         assert_eq!(
-            unsafe { owner.advance_projection(id.projection(), Fast) },
+            unsafe { owner.advance_projection(id, Fast) },
             Ok(ProjectionProgress::Removed)
         );
     }
-    assert_eq!(owner.observe_mapping(test.major), Err(nest::Error::Gone));
+    assert_eq!(
+        owner.observe_mapping(test.major.mapping()),
+        Err(nest::Error::Gone)
+    );
     assert!(matches!(
-        owner.mapping_projections(test.major),
+        owner.mapping_projections(test.major.mapping()),
         Err(nest::Error::Gone)
     ));
     let word = ADDRESS as *mut u64;

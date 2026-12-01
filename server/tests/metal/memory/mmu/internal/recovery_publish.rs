@@ -73,10 +73,10 @@ pub(super) fn check(
                     .unwrap(),
             };
             let mapping = remote::publish(context, original, offered, &RACING, permit).unwrap();
-            remote::advance(mapping.projection(), ProjectionProgress::Active);
+            remote::advance(mapping, ProjectionProgress::Active);
             inspect(true);
             if request.is_none() {
-                let view = mapping.projection();
+                let view = mapping;
                 let narrow = owner
                     .prepare_protect(view, 1, Rights::READ, permit)
                     .unwrap();
@@ -87,8 +87,8 @@ pub(super) fn check(
                 remote::advance(view, ProjectionProgress::Active);
                 inspect(false);
             }
-            owner.retract_recovery(original, mapping).unwrap();
-            remote::advance(mapping.projection(), ProjectionProgress::Removed);
+            owner.retract_recovery(original, mapping.mapping()).unwrap();
+            remote::advance(mapping, ProjectionProgress::Removed);
             if request.is_some() {
                 inspect(false);
             }
@@ -96,7 +96,7 @@ pub(super) fn check(
                 original,
                 Decision::Published {
                     input: offered,
-                    projection: mapping.projection(),
+                    projection: mapping,
                     revision: 1,
                 },
             )
@@ -197,7 +197,7 @@ fn check_publication(
     );
     assert!(!nest.recovery_ready(retry, Fast).unwrap());
     assert_eq!(
-        unsafe { owner.advance_projection(map.projection(), Fast) },
+        unsafe { owner.advance_projection(map, Fast) },
         Ok(ProjectionProgress::Active)
     );
     assert!(nest.recovery_ready(retry, Fast).unwrap());
@@ -237,7 +237,7 @@ fn check_publication(
             Ok(map)
         );
         let view = owner
-            .mapping_projections(map)
+            .mapping_projections(map.mapping())
             .unwrap()
             .find(|v| v.context() == context)
             .unwrap();
@@ -263,7 +263,7 @@ fn check_publication(
             )
             .unwrap();
         let select_view = owner
-            .prepare_project(map, context, peer_permit, Rights::READ)
+            .prepare_project(map.mapping(), context, peer_permit, Rights::READ)
             .unwrap();
         let replaced = remote::project_from(select_view, replacement, &PEER_INPUT).unwrap();
         assert_ne!(view, replaced);
@@ -300,11 +300,11 @@ fn check_publication(
         .derive_context(pager, &CONSUMER, nest::ContextRights::Recover, Fast)
         .unwrap();
     let waiting = nest.request_recovery(terms, consumer, Fast).unwrap();
-    owner.retract_recovery(retry, map).unwrap();
+    owner.retract_recovery(retry, map.mapping()).unwrap();
     assert!(!nest.recovery_ready(second, Fast).unwrap());
     assert!(unsafe { owner.publish_recovery(waiting, other, &SECOND, pager, Fast) }.is_err());
     assert_eq!(
-        unsafe { owner.advance_projection(map.projection(), Fast) },
+        unsafe { owner.advance_projection(map, Fast) },
         Ok(ProjectionProgress::Removed)
     );
     assert_eq!(
@@ -315,10 +315,10 @@ fn check_publication(
     let later = unsafe { owner.publish_recovery(waiting, other, &SECOND, pager, Fast) }.unwrap();
     assert_ne!(map, later);
     assert_eq!(
-        unsafe { owner.advance_projection(later.projection(), Fast) },
+        unsafe { owner.advance_projection(later, Fast) },
         Ok(ProjectionProgress::Active)
     );
-    owner.retract_recovery(retry, map).unwrap();
+    owner.retract_recovery(retry, map.mapping()).unwrap();
     assert!(nest.recovery_ready(waiting, Fast).unwrap());
     close.revoke().unwrap();
     assert!(!nest.recovery_ready(waiting, Fast).unwrap());
@@ -326,13 +326,13 @@ fn check_publication(
         nest.recovery_decision(waiting).unwrap(),
         Decision::Published {
             input: other,
-            projection: later.projection(),
+            projection: later,
             revision: 1
         }
     );
-    owner.retract_recovery(waiting, later).unwrap();
+    owner.retract_recovery(waiting, later.mapping()).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(later.projection(), Fast) },
+        unsafe { owner.advance_projection(later, Fast) },
         Ok(ProjectionProgress::Removed)
     );
     for (attempt, input, mapping) in [
@@ -344,7 +344,7 @@ fn check_publication(
             attempt,
             Decision::Published {
                 input,
-                projection: mapping.projection(),
+                projection: mapping,
                 revision: 1,
             },
         )
@@ -375,17 +375,19 @@ fn check_publication(
             ..input
         };
         let relation = remote::publish(context, original, offered, &FIRST_ON_PEER, permit).unwrap();
-        assert_eq!(relation.projection().context(), context);
-        remote::advance(relation.projection(), ProjectionProgress::Active);
+        assert_eq!(relation.context(), context);
+        remote::advance(relation, ProjectionProgress::Active);
         remote::read_word(page + 8, INITIAL_WORD);
         assert!(nest.recovery_ready(original, Fast).unwrap());
-        owner.retract_recovery(original, relation).unwrap();
-        remote::advance(relation.projection(), ProjectionProgress::Removed);
+        owner
+            .retract_recovery(original, relation.mapping())
+            .unwrap();
+        remote::advance(relation, ProjectionProgress::Removed);
         nest.acknowledge_recovery(
             original,
             Decision::Published {
                 input: offered,
-                projection: relation.projection(),
+                projection: relation,
                 revision: 1,
             },
         )

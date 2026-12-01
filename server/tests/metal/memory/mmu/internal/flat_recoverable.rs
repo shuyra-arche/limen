@@ -20,7 +20,7 @@ use limen_server::{
             MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt, MaintenanceRequest,
             MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
         },
-        nest::{LocalNest, MappingId, ProjectionProgress, SpanId},
+        nest::{LocalNest, ProjectionId, ProjectionProgress, SpanId},
         pend::{
             self, DirectSlot,
             first_issue::{ReceiveId, Receiver},
@@ -144,7 +144,7 @@ fn confirm(
 
 struct NativeView {
     span: SpanId,
-    mapping: MappingId,
+    mapping: ProjectionId,
     access: AccessId,
 }
 
@@ -161,7 +161,7 @@ unsafe fn map(owner: &mut LocalNest<'_, '_>, address: u64, access: AccessId) -> 
     }
     .unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Active)
     );
     NativeView {
@@ -173,7 +173,7 @@ unsafe fn map(owner: &mut LocalNest<'_, '_>, address: u64, access: AccessId) -> 
 
 unsafe fn finish_unmap(owner: &mut LocalNest<'_, '_>, view: NativeView) {
     assert_eq!(
-        unsafe { owner.advance_projection(view.mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(view.mapping, Fast) },
         Ok(ProjectionProgress::Removed)
     );
     owner.begin_release_span(view.span).unwrap();
@@ -200,17 +200,12 @@ unsafe fn drain(
     assert_eq!(
         next(&mut cursor),
         Ok(AccessDiscovery::Accepted {
-            consumer: view.mapping.projection().consumer(),
+            consumer: view.mapping.consumer(),
             access: view.access
         })
     );
     owner
-        .accept_closed_access(
-            &mut cursor,
-            view.mapping.projection().consumer(),
-            view.access,
-            Fast,
-        )
+        .accept_closed_access(&mut cursor, view.mapping.consumer(), view.access, Fast)
         .unwrap();
     assert_eq!(next(&mut cursor), Ok(AccessDiscovery::End));
     #[cfg(target_arch = "riscv64")]
@@ -219,7 +214,7 @@ unsafe fn drain(
     let retained = false;
     if retained {
         assert_eq!(
-            unsafe { owner.advance_projection(view.mapping.projection(), Fast) },
+            unsafe { owner.advance_projection(view.mapping, Fast) },
             Ok(ProjectionProgress::Removed)
         );
     } else {
@@ -793,7 +788,7 @@ pub(crate) unsafe fn check(
         }
         .unwrap();
         assert_eq!(
-            unsafe { owner.advance_projection(mapping.projection(), Fast) },
+            unsafe { owner.advance_projection(mapping, Fast) },
             Ok(ProjectionProgress::Active)
         );
         let first_view = NativeView {
@@ -818,7 +813,7 @@ pub(crate) unsafe fn check(
         let resident_view = if cycle == 0 {
             #[cfg(target_arch = "riscv64")]
             {
-                owner.begin_unmap(first_view.mapping).unwrap();
+                owner.begin_unmap(first_view.mapping.mapping()).unwrap();
                 unsafe { finish_unmap(owner, first_view) };
                 let (active, view) = ram_pager::start(
                     nest,
@@ -839,7 +834,7 @@ pub(crate) unsafe fn check(
             #[cfg(not(target_arch = "riscv64"))]
             first_view
         } else {
-            owner.begin_unmap(mapping).unwrap();
+            owner.begin_unmap(mapping.mapping()).unwrap();
             unsafe { finish_unmap(owner, first_view) };
             let next = flat
                 .select_recoverable(
@@ -887,7 +882,7 @@ pub(crate) unsafe fn check(
                 unsafe { owner.publish_recovery(accepted, accepted_input, &ACTIVE, pager, Fast) }
                     .unwrap();
             assert_eq!(
-                unsafe { owner.advance_projection(accepted_mapping.projection(), Fast) },
+                unsafe { owner.advance_projection(accepted_mapping, Fast) },
                 Ok(ProjectionProgress::Active)
             );
             assert!(nest.recovery_ready(accepted, Fast).unwrap());
@@ -934,7 +929,7 @@ pub(crate) unsafe fn check(
                 Err(NestError::Busy)
             );
             assert_eq!(
-                unsafe { owner.advance_projection(accepted_mapping.projection(), Fast) },
+                unsafe { owner.advance_projection(accepted_mapping, Fast) },
                 Ok(ProjectionProgress::Removed)
             );
             nest.acknowledge_recovery(pending, RecoveryDecision::Cancelled)
@@ -943,7 +938,7 @@ pub(crate) unsafe fn check(
                 accepted,
                 RecoveryDecision::Published {
                     input: accepted_input,
-                    projection: accepted_mapping.projection(),
+                    projection: accepted_mapping,
                     revision: 1,
                 },
             )
@@ -1131,7 +1126,7 @@ pub(crate) unsafe fn check(
             .unwrap();
     }
 
-    owner.begin_unmap(stage_view.mapping).unwrap();
+    owner.begin_unmap(stage_view.mapping.mapping()).unwrap();
     unsafe { finish_unmap(owner, stage_view) };
     stage.begin_delete(stage_delete, Fast).unwrap();
     assert_eq!(

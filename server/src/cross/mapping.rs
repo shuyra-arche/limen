@@ -4,7 +4,7 @@ use crate::{
     basis::{
         cell::{AccessId, AccessPreparation, CellRegion},
         flat::ResidentPage,
-        nest::{Error, LocalNest, MappingId, MappingSource, Placement, SpanId},
+        nest::{Error, LocalNest, MappingSource, Placement, ProjectionId, SpanId},
         pend::MAX_DEPTH,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
@@ -43,7 +43,7 @@ impl LocalNest<'_, '_> {
         access: AccessId,
         page: &ResidentPage<'_>,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         unsafe {
             self.map_checked::<{ 7 + MAX_DEPTH }>(
                 Placement::Reserved(span),

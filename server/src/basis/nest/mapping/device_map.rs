@@ -3,8 +3,8 @@ use super::{DeviceAccess, DeviceWork, Material, Projection, ProjectionPhase};
 use crate::basis::{
     cell::{AccessId, AccessPreparation, Audience, Rights},
     nest::{
-        ContextPermit, DeviceNest, Error, MappingId, NestManagement, Phase, RequesterReservation,
-        RequesterSlot,
+        ContextPermit, DeviceNest, Error, NestManagement, Phase, ProjectionId,
+        RequesterReservation, RequesterSlot,
         mapping::{Mapping, Placement},
     },
     pend::{HOLDING_TURNS, HoldingAccess},
@@ -26,7 +26,7 @@ impl DeviceNest {
         receiver: &'static AccessPreparation,
         access: AccessId,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         let binding = self.binding;
         let context = binding.context();
         if reservation.context != context || reservation.source != source.id() {
@@ -92,8 +92,8 @@ impl DeviceNest {
                     }
                     state.allows_new_effect(range)?;
                     Placement::Standalone.check(state, context.nest(), range)?;
-                    let (at, id) = state.mappings.prepare(context, range, &state.views)?;
-                    let view = id.projection();
+                    let (at, view) = state.mappings.prepare(context, range, &state.views)?;
+
                     let checked = prepared.check(held).map_err(Error::Table)?;
                     let grant = permit
                         .prepare_use(held, view.target())
@@ -116,7 +116,7 @@ impl DeviceNest {
                     state.mappings.publish(
                         at,
                         Mapping {
-                            id,
+                            id: view.mapping(),
                             target: input.region(),
                             placement: Placement::Standalone,
                             range,
@@ -128,7 +128,7 @@ impl DeviceNest {
                         },
                     );
                     state.publish_view(view, projection, None);
-                    Ok(id)
+                    Ok(view)
                 })?
             })
         })

@@ -12,8 +12,8 @@ use limen_server::{
     },
     cross::execution::{self as handoff, Current},
     metal::{
-        memory::mmu::internal::Peer, platform::description::treaty::devicetree::DeviceTree,
-        processor::treaty::RiscvCpus,
+        memory::mmu::internal::Peer as HartPeer,
+        platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus,
     },
 };
 use limen_treaty::model::{ByteOffset, ByteRange};
@@ -48,7 +48,7 @@ fn signal(step: Step) {
 
 type Grant = pend::HoldingAccess<nest::ContextPermit>;
 pub(super) struct Peer {
-    pub(super) original: &'static Peer,
+    pub(super) original: &'static HartPeer,
     firmware: core::ops::Range<usize>,
     pub(super) nest: &'static Nest,
     pub(super) id: nest::ContextId,
@@ -170,7 +170,7 @@ pub(super) fn check(
     static ACCESS: AccessPreparation = AccessPreparation::new();
     static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
-    static mut PEER: MaybeUninit<Peer> = MaybeUninit::uninit();
+    static mut PEER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     static PROTECT: nest::ProtectCompletion = nest::ProtectCompletion::new();
     static RETIRE: nest::MappingRetirement = nest::MappingRetirement::new();
     let start = BASE + (PAGES as u64 - 2) * PAGE;
@@ -201,13 +201,15 @@ pub(super) fn check(
         .unwrap();
     let addr = InternalAddress::new(VA);
     let mapping = unsafe { owner.map(Placement::Standalone, addr, &ACCESS, access, Fast) }.unwrap();
-    let view = mapping.projection();
+    let view = mapping;
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Active));
-    owner.observe_retirement(mapping, &RETIRE, Fast).unwrap();
+    owner
+        .observe_retirement(mapping.mapping(), &RETIRE, Fast)
+        .unwrap();
     unsafe { (VA as *mut u64).write_volatile(WORD - 1) };
     let original =
         unsafe { owner.share_installed_context(smp::peer(), &mut *(&raw mut PEER)) }.unwrap();
-    static mut DUPLICATE: MaybeUninit<Peer> = MaybeUninit::uninit();
+    static mut DUPLICATE: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     assert!(matches!(
         unsafe { owner.share_installed_context(smp::peer(), &mut *(&raw mut DUPLICATE)) },
         Err(nest::Error::Switch(_))
@@ -261,21 +263,21 @@ pub(super) fn check(
     signal(Step::ResumeUnit);
     shared_stop::stop(boot, original);
     wait(Step::UnitEnded);
-    owner.begin_unmap(mapping).unwrap();
+    owner.begin_unmap(mapping.mapping()).unwrap();
     for _ in 0..2 {
         assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
-        assert_eq!(RETIRE.observe(mapping), Ok(None));
+        assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
         assert!(owner.mapping_at(addr).unwrap().is_some());
         assert_eq!(tree.allowance.balance(), Ok(charged));
     }
     signal(Step::CheckUnmap);
     wait(Step::UnmapFenced);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Pending));
-    assert_eq!(RETIRE.observe(mapping), Ok(None));
+    assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
     shared_third::advance(4);
     assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Removed));
     RETIRE
-        .acknowledge(RETIRE.observe(mapping).unwrap().unwrap())
+        .acknowledge(RETIRE.observe(mapping.mapping()).unwrap().unwrap())
         .unwrap();
     original.close();
     assert!(!original.returned());

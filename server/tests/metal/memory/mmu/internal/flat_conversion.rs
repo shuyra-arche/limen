@@ -183,11 +183,11 @@ pub(super) unsafe fn check(
     let mapping =
         unsafe { owner.map(span, InternalAddress::new(address), &ACCESS, access, Fast) }.unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Active)
     );
     for (index, witness) in WITNESSES.into_iter().enumerate() {
@@ -248,20 +248,20 @@ pub(super) unsafe fn check(
     assert_eq!(
         cursor.advance(Fast),
         Ok(AccessDiscovery::Accepted {
-            consumer: mapping.projection().consumer(),
+            consumer: mapping.consumer(),
             access
         })
     );
     owner
-        .accept_closed_access(&mut cursor, mapping.projection().consumer(), access, Fast)
+        .accept_closed_access(&mut cursor, mapping.consumer(), access, Fast)
         .unwrap();
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(
-        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Removed)
     );
     owner.begin_release_span(span).unwrap();

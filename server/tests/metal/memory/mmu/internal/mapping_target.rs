@@ -37,12 +37,12 @@ pub(super) unsafe fn check(
         .unwrap();
     let id = unsafe { owner.map(span, address, &FIRST_ACCESS, access, Fast) }.unwrap();
     let relation = nest::MappingObservation {
-        id,
+        id: id.mapping(),
         placement: nest::Placement::Reserved(span),
         range: address.range(bytes.length()).unwrap(),
         target: cell::CellRegion { cell, bytes },
     };
-    assert_eq!(owner.observe_mapping(id), Ok(relation));
+    assert_eq!(owner.observe_mapping(id.mapping()), Ok(relation));
     for byte in [start, start + PAGE, start + 2 * PAGE - 1] {
         assert_eq!(
             owner.mapping_at(InternalAddress::new(byte)),
@@ -53,17 +53,17 @@ pub(super) unsafe fn check(
         assert_eq!(owner.mapping_at(InternalAddress::new(byte)), Ok(None));
     }
     assert_eq!(
-        unsafe { owner.advance_projection(id.projection(), Fast) },
+        unsafe { owner.advance_projection(id, Fast) },
         Ok(ProjectionProgress::Pending)
     );
-    owner.unproject(id.projection(), 1).unwrap();
+    owner.unproject(id, 1).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(id.projection(), Fast) },
+        unsafe { owner.advance_projection(id, Fast) },
         Ok(ProjectionProgress::Pending)
     );
     assert_eq!(owner.mapping_at(address), Ok(Some(relation)));
     assert_eq!(
-        unsafe { owner.advance_projection(id.projection(), Fast) },
+        unsafe { owner.advance_projection(id, Fast) },
         Ok(ProjectionProgress::Removed)
     );
     assert_eq!(owner.mapping_at(address), Ok(None));
@@ -81,13 +81,13 @@ pub(super) unsafe fn check(
         .unwrap();
     let replacement = unsafe { owner.map(span, address, &FIRST_ACCESS, access, Fast) }.unwrap();
     assert_ne!(replacement, id);
-    assert_eq!(owner.observe_mapping(id), Err(nest::Error::Gone));
+    assert_eq!(owner.observe_mapping(id.mapping()), Err(nest::Error::Gone));
     let observed = owner.mapping_at(address).unwrap().unwrap();
-    assert_eq!(observed.id, replacement);
+    assert_eq!(observed.id, replacement.mapping());
     assert_eq!(observed.target, cell::CellRegion { cell, bytes });
     assert_eq!(observed.range, address.range(bytes.length()).unwrap());
     assert_eq!(
-        unsafe { owner.advance_projection(replacement.projection(), Fast) },
+        unsafe { owner.advance_projection(replacement, Fast) },
         Ok(ProjectionProgress::Active)
     );
     let original_page = cell_base.advance(ByteLength::new(PAGE)).unwrap();
@@ -98,9 +98,9 @@ pub(super) unsafe fn check(
         unsafe { (start as *const u64).read_volatile() },
         second_word
     );
-    owner.begin_unmap(replacement).unwrap();
+    owner.begin_unmap(replacement.mapping()).unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(replacement.projection(), Fast) },
+        unsafe { owner.advance_projection(replacement, Fast) },
         Ok(ProjectionProgress::Removed)
     );
     assert_eq!(owner.mapping_at(address), Ok(None));

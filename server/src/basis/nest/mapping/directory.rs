@@ -208,10 +208,7 @@ impl State {
             .mappings
             .original(id.mapping())
             .expect("retained address");
-        // Preserve historical enumeration order for the first view of a Mapping.
-        let previous = mapping
-            .first_view
-            .filter(|head| *head == mapping.id.projection());
+        let previous = mapping.first_view;
         let next = if let Some(previous) = previous {
             self.views.original(previous).expect("original head").next
         } else {

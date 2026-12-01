@@ -310,7 +310,7 @@ impl CpuContextSlot {
         receiver: &'static crate::basis::cell::AccessPreparation,
         permit: crate::basis::pend::HoldingAccess<super::super::ContextPermit>,
         mode: TurnMode,
-    ) -> Result<super::super::MappingId, Error> {
+    ) -> Result<super::super::ProjectionId, Error> {
         self.with_editor(context, |editor| unsafe {
             editor.publish_recovery(attempt, input, receiver, permit, mode)
         })

@@ -121,8 +121,7 @@ pub(crate) unsafe fn check(
             Fast,
         )
     }
-    .unwrap()
-    .projection();
+    .unwrap();
     let active = |owner: &mut LocalNest<'_, '_>| {
         for _ in 0..8 {
             if unsafe { owner.advance_projection(id, Fast) }.unwrap() == ProjectionProgress::Active

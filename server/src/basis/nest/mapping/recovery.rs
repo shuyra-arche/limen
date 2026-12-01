@@ -17,7 +17,7 @@ impl Editor<'_, '_, '_> {
         publish: &Publish,
         input: &PreparedAccess,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<super::ProjectionId, Error> {
         let binding = self.binding;
         let mapping = id.mapping();
         let admission = binding.projection_admission(id)?;
@@ -52,7 +52,7 @@ impl Editor<'_, '_, '_> {
                     Ok(view.projection.revision)
                 })?;
             publish.record(held, id, revision);
-            Ok(mapping)
+            Ok(id)
         })?
     }
 }

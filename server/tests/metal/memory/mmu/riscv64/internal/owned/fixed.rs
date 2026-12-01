@@ -123,7 +123,7 @@ fn map(
     fixed: Fixed,
     cell: CellId,
 ) -> (
-    nest::MappingId,
+    nest::ProjectionId,
     limen_server::basis::cell::AccessId,
     pend::BranchRevoker,
 ) {
@@ -179,7 +179,7 @@ fn map(
         )
     }
     .unwrap();
-    let view = mapping.projection();
+    let view = mapping;
     assert_eq!(
         nest.advance_fixed(view, Fast),
         Ok(nest::ProjectionProgress::Active)
@@ -240,7 +240,7 @@ fn withdraw(
     revoke: pend::BranchRevoker,
     fixed: Fixed,
     execution: &'static Resident,
-    mapping: nest::MappingId,
+    mapping: nest::ProjectionId,
     unit: limen_server::basis::unit::UnitId,
     (read, byte_permit): (AccessId, BytePermit),
 ) -> nest::FixedExclusion {
@@ -250,7 +250,7 @@ fn withdraw(
         permit,
         ..
     } = fixed;
-    let view = mapping.projection();
+    let view = mapping;
     let bind = || unsafe {
         handoff::create_with_context_permit(&execution.units, use_byte, nest, context, permit, None)
     };
@@ -282,7 +282,7 @@ fn withdraw(
     );
     nest.unproject_fixed(view, 1, permit, &WITHDRAW, Fast)
         .unwrap();
-    nest.unmap_fixed(fixed.management, mapping, &RETIRE, Fast)
+    nest.unmap_fixed(fixed.management, mapping.mapping(), &RETIRE, Fast)
         .unwrap();
     assert!(bind().is_err());
     assert!(enter().is_err());
@@ -290,7 +290,7 @@ fn withdraw(
         nest.advance_fixed(view, Fast),
         Ok(nest::ProjectionProgress::Pending)
     );
-    assert_eq!(RETIRE.observe(mapping), Ok(None));
+    assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
     assert_eq!(
         DIRECT.submit(&BYTE_INPUT, read, byte_permit, Operation::Read, Fast),
         Err(cell::Error::Occupied)
@@ -298,7 +298,7 @@ fn withdraw(
     assert_eq!(BYTE_INPUT.observe(), Ok(Some(read)));
     unsafe { handoff::stop_ready_fixed(&execution.units, &execution.room, nest, context, unit) }
         .unwrap();
-    assert_eq!(RETIRE.observe(mapping), Ok(None));
+    assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
@@ -315,7 +315,7 @@ fn withdraw(
 fn retire(
     fixed: Fixed,
     cell: CellId,
-    mapping: nest::MappingId,
+    mapping: nest::ProjectionId,
     access: limen_server::basis::cell::AccessId,
     exclusion: nest::FixedExclusion,
 ) {
@@ -326,7 +326,7 @@ fn retire(
         owner,
         management,
     } = fixed;
-    let view = mapping.projection();
+    let view = mapping;
     let region = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
     assert_eq!(nest.fixed_exclusion(owner), Ok(Some(exclusion)));
     let retry = DATA
@@ -377,8 +377,8 @@ fn retire(
             break;
         }
     }
-    let receipt = RETIRE.observe(mapping).unwrap().unwrap();
-    assert_eq!(receipt.mapping, mapping);
+    let receipt = RETIRE.observe(mapping.mapping()).unwrap().unwrap();
+    assert_eq!(receipt.mapping, mapping.mapping());
     assert_eq!(
         receipt.range,
         InternalAddress::new(BYTE)
@@ -400,7 +400,7 @@ fn retire(
 fn map_neighbor(
     fixed: Fixed,
     cell: CellId,
-) -> (nest::MappingId, limen_server::basis::cell::AccessId) {
+) -> (nest::ProjectionId, limen_server::basis::cell::AccessId) {
     static ADMIT: AccessPreparation = AccessPreparation::new();
     let bytes = ByteOffset::new(NEIGHBOR - START)
         .range(ByteLength::new(1))
@@ -427,19 +427,15 @@ fn map_neighbor(
     }
     .unwrap();
     assert_eq!(
-        fixed.nest.protect_fixed(
-            mapping.projection(),
-            1,
-            Rights::READ_WRITE,
-            fixed.permit,
-            Fast
-        ),
+        fixed
+            .nest
+            .protect_fixed(mapping, 1, Rights::READ_WRITE, fixed.permit, Fast),
         Err(nest::Error::Scope)
     );
     assert_eq!(
         fixed
             .nest
-            .protect_fixed(mapping.projection(), 1, Rights::READ, fixed.permit, Fast),
+            .protect_fixed(mapping, 1, Rights::READ, fixed.permit, Fast),
         Ok(())
     );
     (mapping, access)
@@ -457,11 +453,11 @@ fn read_neighbor(current: &mut Current) -> u64 {
 fn settle_neighbor(
     fixed: Fixed,
     execution: &'static Resident,
-    mapping: nest::MappingId,
+    mapping: nest::ProjectionId,
     access: limen_server::basis::cell::AccessId,
 ) {
     static RECEIPT: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
-    let view = mapping.projection();
+    let view = mapping;
     assert_eq!(fixed.nest.context_projection(fixed.context), Ok(Some(view)));
     assert_eq!(
         fixed.nest.advance_fixed(view, Fast),

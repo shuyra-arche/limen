@@ -187,13 +187,13 @@ fn transfer(
             Fast,
         )
         .unwrap();
-    let view = map.projection();
+    let view = map;
     let exclusion = owner.prepay_requester_exclusion(view, source).unwrap();
     assert_eq!(
         grants.nest.settle_requester_exclusion(exclusion, source),
         Err(nest::Error::Busy)
     );
-    owner.observe_retirement(map, &MAP, Fast).unwrap();
+    owner.observe_retirement(map.mapping(), &MAP, Fast).unwrap();
     owner
         .observe_projection_retirement(view, 1, &VIEW, Fast)
         .unwrap();
@@ -222,8 +222,8 @@ fn transfer(
     }
     unsafe { owner.submit_requester_dma(original, source, ByteLength::new(4), direction, Fast) }
         .unwrap();
-    owner.begin_unmap(map).unwrap();
-    assert_eq!(MAP.observe(map), Ok(None));
+    owner.begin_unmap(map.mapping()).unwrap();
+    assert_eq!(MAP.observe(map.mapping()), Ok(None));
     assert_eq!(VIEW.observe(view), Ok(None));
     wait(owner, original, source, RequesterProgress::Returned);
     assert_eq!(
@@ -236,7 +236,8 @@ fn transfer(
     );
     VIEW.acknowledge(VIEW.observe(view).unwrap().unwrap())
         .unwrap();
-    MAP.acknowledge(MAP.observe(map).unwrap().unwrap()).unwrap();
+    MAP.acknowledge(MAP.observe(map.mapping()).unwrap().unwrap())
+        .unwrap();
     grants
         .nest
         .settle_requester_exclusion(exclusion, source)

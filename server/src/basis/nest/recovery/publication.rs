@@ -126,7 +126,7 @@ impl LocalNest<'_, '_> {
         receiver: &'static AccessPreparation,
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         unsafe {
             self.projection_editor()
                 .publish_recovery(attempt, input, receiver, permit, mode)
@@ -141,7 +141,7 @@ impl super::super::mapping::Editor<'_, '_, '_> {
         receiver: &'static AccessPreparation,
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         let binding = self.binding;
         let original = binding.state().acquire(|s| s.request(attempt).copied())??;
         if original.terms.context != binding.context() {
@@ -152,7 +152,7 @@ impl super::super::mapping::Editor<'_, '_, '_> {
                 input: prior,
                 projection,
                 ..
-            } if prior == input => return Ok(projection.mapping()),
+            } if prior == input => return Ok(projection),
             RecoveryDecision::Published { .. } => return Err(Error::Conflict),
             RecoveryDecision::Cancelled => return Err(Error::Shut),
             RecoveryDecision::Waiting => {}
@@ -189,10 +189,9 @@ impl super::super::mapping::Editor<'_, '_, '_> {
                 rights: work.rights,
                 permit,
             };
-            unsafe {
-                self.project_checked(project, receiver, input.access, Some(&work), mode)?;
-            }
-            return Ok(existing);
+            return unsafe {
+                self.project_checked(project, receiver, input.access, Some(&work), mode)
+            };
         }
         unsafe {
             self.map_checked::<{ 7 + 2 * MAX_DEPTH + HOLDING_TURNS }>(

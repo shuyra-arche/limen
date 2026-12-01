@@ -53,19 +53,11 @@ pub(crate) trait MappingSource {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MappingId(Key<NestId>, Key<()>, super::ContextId);
+pub struct MappingId(Key<NestId>);
 
 impl MappingId {
     pub fn nest(self) -> NestId {
         self.0.scope()
-    }
-
-    pub fn projection(self) -> ProjectionId {
-        ProjectionId {
-            mapping: self,
-            context: self.2,
-            position: self.1,
-        }
     }
 }
 
@@ -317,7 +309,7 @@ impl MappingIndex {
         context: super::ContextId,
         range: InternalRange,
         views: &Views,
-    ) -> Result<(Insertion, MappingId), Error> {
+    ) -> Result<(Insertion, ProjectionId), Error> {
         let position = self.position(range)?;
         let key = self.entries.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
@@ -325,11 +317,11 @@ impl MappingIndex {
         })?;
         Ok((
             position,
-            MappingId(
-                Key::new(context.nest(), key.slot(), key.generation()),
-                views.prepare()?,
+            ProjectionId {
+                mapping: MappingId(Key::new(context.nest(), key.slot(), key.generation())),
                 context,
-            ),
+                position: views.prepare()?,
+            },
         ))
     }
 
@@ -426,7 +418,7 @@ impl LocalNest<'_, '_> {
         receiver: &'static AccessPreparation,
         access: AccessId,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         unsafe {
             self.map_checked::<{ 4 + MAX_DEPTH }>(
                 placement.into(),
@@ -447,7 +439,7 @@ impl LocalNest<'_, '_> {
         access: AccessId,
         source: Option<&dyn MappingSource>,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         unsafe {
             self.projection_editor()
                 .map_checked::<TURNS>(placement, address, receiver, access, source, mode)
@@ -464,7 +456,7 @@ impl Editor<'_, '_, '_> {
         access: AccessId,
         source: Option<&dyn MappingSource>,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         if self.work.prepared.is_some() {
             return Err(Error::Busy);
         }
@@ -532,11 +524,11 @@ impl Editor<'_, '_, '_> {
                 }
                 state.allows_new_effect(range)?;
                 placement.check(state, binding.id(), range)?;
-                let (position, id) =
+                let (position, projection) =
                     state
                         .mappings
                         .prepare(binding.context(), range, &state.views)?;
-                let audience = state.cpu_audience(id.projection().context(), input.audience)?;
+                let audience = state.cpu_audience(projection.context(), input.audience)?;
                 if let Some(source) = source {
                     let Placement::Reserved(span) = placement else {
                         return Err(Error::Scope);
@@ -544,7 +536,7 @@ impl Editor<'_, '_, '_> {
                     let interval = state.spans.observe(span)?.range;
                     source.validate(held, interval, range, input.region())?;
                 }
-                let projection = id.projection();
+
                 let prepared_authorization = authorization
                     .map(|source| source.prepare_use(held, projection.target()))
                     .transpose()
@@ -584,7 +576,7 @@ impl Editor<'_, '_, '_> {
                         explicitly_closed: false,
                         not_removing: 0,
                         retained: 0,
-                        id,
+                        id: projection.mapping(),
                         placement,
                         range,
                         retirement: None,
@@ -603,7 +595,7 @@ impl Editor<'_, '_, '_> {
                 if let Some(publish) = recovery {
                     publish.record(held, projection, 1);
                 }
-                Ok(id)
+                Ok(projection)
             })
             .map_err(Error::from)
             .and_then(core::convert::identity);
