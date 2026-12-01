@@ -15,12 +15,16 @@ use limen_treaty::model::{ByteOffset, ByteRange};
 const ADDRESS: u64 = PEND_BASE + 3 * PAGE;
 type Table = TableStore<CellPage, Sv39>;
 type Link = TableBranch<CellPage, Sv39>;
-static mut NODES: [MaybeUninit<Table>; 6] = [const { MaybeUninit::uninit() }; 6];
-static mut LINKS: [[Link; 1]; 6] = [const { [Link::EMPTY] }; 6];
-static BUILD: [AllocationConstruction; 6] = [const { AllocationConstruction::new() }; 6];
-static CELLS: [CellSlot; 6] = [const { CellSlot::new() }; 6];
+static mut NODES: [MaybeUninit<Table>; 9] = [const { MaybeUninit::uninit() }; 9];
+static mut LINKS: [[Link; 1]; 9] = [const { [Link::EMPTY] }; 9];
+static BUILD: [AllocationConstruction; 9] = [const { AllocationConstruction::new() }; 9];
+static CELLS: [CellSlot; 9] = [const { CellSlot::new() }; 9];
 
-fn empty_path(tree: &Tree<'_>, format: Sv39, offset: usize) -> (FrozenTree<CellPage>, *const u64) {
+pub(super) fn empty_path(
+    tree: &Tree<'_>,
+    format: Sv39,
+    offset: usize,
+) -> (FrozenTree<CellPage>, *const u64) {
     let pages = [0, 1, 2].map(|level| {
         let slot = offset + level;
         let page = tree.table_page(TABLE_SLOTS + slot, &BUILD[slot]);

@@ -520,8 +520,10 @@ fn check_contexts(
         Err(nest::Error::State)
     );
     static FILL: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    let (_, other_root) = retained_node(tree, CAPACITY - 5);
-    let (other, other_admin, _) = owner.create_context(other_root, &FILL, Fast).ok().unwrap();
+    let (other_root, _) = device_projection::empty_path(tree, format, 6);
+    let (other, other_admin, _) = unsafe { owner.create_device_context(other_root, &FILL, Fast) }
+        .ok()
+        .unwrap();
     let device = device::Fixture::prepare(tree, format);
     let device = device.reject_full(owner);
     let (second, root) = retained_node(tree, CAPACITY - 3);
@@ -606,7 +608,7 @@ fn check_contexts(
     );
     next_admin.release().unwrap();
     owner.shut_context(other).unwrap();
-    for _ in 0..16 {
+    for _ in 0..64 {
         if owner.advance_context_retirement(other, Fast).unwrap() == Progress::Retired {
             break;
         }
