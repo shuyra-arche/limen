@@ -59,7 +59,7 @@ impl<const CAPACITY: usize> Default for SpanStorage<CAPACITY> {
 }
 
 pub(super) struct SpanIndex {
-    retirement_cursor: usize,
+    retirement_after: InternalAddress,
     scope: usize,
     entries: GenerationTable<'static, usize, Span>,
     tree: Tree,
@@ -76,7 +76,7 @@ impl SpanIndex {
         let entries =
             GenerationTable::new(scope, &mut storage.entries).map_err(|_| Error::Capacity)?;
         Ok(Self {
-            retirement_cursor: 0,
+            retirement_after: InternalAddress::new(0),
             scope,
             entries,
             tree: Tree::new(&mut storage.links),
@@ -220,10 +220,21 @@ impl SpanIndex {
     }
 
     pub(super) fn next_retirement(&mut self) -> Option<(SpanId, SpanPhase, InternalRange)> {
-        let slot = self.retirement_cursor;
-        self.retirement_cursor = (slot + 1) % self.entries.capacity();
-        self.entries
-            .published_at(slot)
-            .map(|(_, span)| (span.id, span.phase, span.range))
+        let slot = self
+            .tree
+            .lower_bound(|slot| {
+                let (_, span) = self
+                    .entries
+                    .published_at(slot.index())
+                    .expect("indexed Span");
+                self.retirement_after.cmp(&span.range.start())
+            })
+            .or_else(|| self.tree.first())?;
+        let (_, span) = self
+            .entries
+            .published_at(slot.index())
+            .expect("indexed Span");
+        self.retirement_after = span.range.end();
+        Some((span.id, span.phase, span.range))
     }
 }
