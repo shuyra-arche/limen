@@ -1,5 +1,5 @@
 //! Build an owned Sv39 successor of the real Bare boot environment.
-//! The guest maps only its retained image, qualified RAM and original DTB.
+//! The guest maps only its retained image, qualified RAM, original DTB and the major's IOMMU control window.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::cross::cage::{CageSource, SourceError};
@@ -74,7 +74,7 @@ const BASE: u64 = 0x8460_0000;
 const PEND_BASE: u64 = 0x8430_0000;
 const PAGES: usize = 128;
 const BACKING: usize = 16;
-const CAPACITY: usize = 19;
+const CAPACITY: usize = 21;
 // Each independently constructed root has its own stable receiving slots.
 const TABLE_SLOTS: usize = 3 * CAPACITY;
 const FORMAT: Format = Format::Sv39;
@@ -310,7 +310,12 @@ impl Tree<'_> {
 }
 
 #[inline(never)]
-fn prepare_working_tree(tree: &mut Tree<'_>, boot: &Boot<'_>, range: PhysicalRange) -> Node {
+fn prepare_working_tree(
+    tree: &mut Tree<'_>,
+    boot: &Boot<'_>,
+    range: PhysicalRange,
+    control: Option<PhysicalRange>,
+) -> Node {
     let image = boot.image();
     let text = (&raw const limen_test_text_start).addr() as u64;
     let read_only = (&raw const limen_test_read_only).addr() as u64;
@@ -346,6 +351,9 @@ fn prepare_working_tree(tree: &mut Tree<'_>, boot: &Boot<'_>, range: PhysicalRan
     let witness = ptr::from_ref(&WITNESS).addr() as u64;
     assert!(extent(read_only, writable).covers(extent(witness, witness + PAGE)));
     tree.map(ALIAS, PhysicalAddress::new(witness), LeafAccess::ReadOnly);
+    if let Some(control) = control {
+        device::map_registers(tree, control);
+    }
     tree.link();
     tree.find(2, text).unwrap()
 }
@@ -663,7 +671,7 @@ fn check_processor_context(
         nodes: [None; CAPACITY],
         count: 0,
     };
-    let node = prepare_working_tree(&mut peer, boot, range);
+    let node = prepare_working_tree(&mut peer, boot, range, None);
     let address = node.store.material(node.id).unwrap().1.start();
     let root = unsafe { RetainedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     let (root, failure) = owner
@@ -855,7 +863,7 @@ pub fn check(boot: &mut Boot<'_>) {
     smp::check_pool(boot);
     limen_server::metal::platform::boot::treaty::write("BEGIN owned root construction\n");
     assert_eq!(Context::current(), Some(Context::BARE));
-    let device_format = device::format(boot);
+    let device_registers = device::registers(boot);
     let cpu = boot.riscv_cpus().cpu(boot.processor() as u64).unwrap();
     let mmu = RiscvMmu::describe(&cpu).unwrap().unwrap();
     assert!(matches!(mmu.maximum(), MaximumMode::Paged(mode) if mode >= FORMAT));
@@ -936,7 +944,7 @@ pub fn check(boot: &mut Boot<'_>) {
         nodes: [None; CAPACITY],
         count: 0,
     };
-    let root = prepare_working_tree(&mut tree, boot, range);
+    let root = prepare_working_tree(&mut tree, boot, range, Some(device_registers));
     let text = (&raw const limen_test_text_start).addr() as u64;
     let read_only = (&raw const limen_test_read_only).addr() as u64;
     let writable = (&raw const limen_test_writable).addr() as u64;
@@ -983,7 +991,9 @@ pub fn check(boot: &mut Boot<'_>) {
     let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
     let issuer = unsafe { (&mut *(&raw mut ISSUER)).write(issuer) };
     distinct::check(&mut owner, &tree, boot, range);
-    check_contexts(nest, &mut owner, &tree, device_format);
+    device::with_controller(device_registers, |format| {
+        check_contexts(nest, &mut owner, &tree, format);
+    });
     check_processor_context(nest, &mut owner, &tree, boot, range, issuer);
     let other = retain_other_context(&mut owner, &tree);
     let charged = allowance.balance().unwrap();

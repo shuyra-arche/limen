@@ -67,6 +67,16 @@ pub unsafe fn map_leaf<M: TableMaterial>(
         .format
         .leaf(physical, table.level, access, memory)
         .ok_or(TableError::Layout)?;
+    install_private(table, id, index, leaf, mode)
+}
+
+pub(super) fn install_private<M: TableMaterial>(
+    table: &OwnedTable<M>,
+    id: TableId,
+    index: usize,
+    leaf: u64,
+    mode: TurnMode,
+) -> Result<(), TableError<M::Error>> {
     table.with_node(id, mode, |node, held| {
         let entry = private_entry(node.private()?, held, index)?;
         if unsafe { descriptor::decode(entry) } != 0 {

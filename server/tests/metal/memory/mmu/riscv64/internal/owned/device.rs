@@ -13,15 +13,86 @@ static CELL: CellSlot = CellSlot::new();
 static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static RECEIVER: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 
-pub(super) fn format(boot: &Boot<'_>) -> Sv39 {
+pub(super) fn registers(boot: &Boot<'_>) -> PhysicalRange {
     let tree = boot.device_tree_description().unwrap();
     let mut ranges = tree
         .nodes()
         .filter_map(|node| iommu::registers(node).unwrap());
     let range = ranges.next().unwrap();
     assert!(ranges.next().is_none());
-    // Boot still uses Bare identity addressing. No requesters are enabled,
-    // the major alone owns the controller and no directory is installed.
+    range
+}
+
+// The QEMU virt IOMMU registers have device PMAs. Retain their identity
+// mapping only in the major's trusted fixed kernel layout.
+pub(super) fn map_registers(tree: &mut Tree<'_>, range: PhysicalRange) {
+    use limen_server::metal::memory::mmu::internal::riscv64::map_io_page;
+    assert!(range.start().get().is_multiple_of(PAGE));
+    assert!(range.end().get().is_multiple_of(PAGE));
+    for address in (range.start().get()..range.end().get()).step_by(PAGE as usize) {
+        let leaf = tree.node(0, address);
+        tree.node(1, address);
+        tree.node(2, address);
+        let index = FORMAT.index(InternalAddress::new(address), 0).unwrap();
+        let physical = PhysicalAddress::new(address);
+        assert_eq!(
+            unsafe {
+                map_io_page(
+                    leaf.store,
+                    leaf.id,
+                    index,
+                    range,
+                    physical,
+                    LeafAccess::ReadExecute,
+                    Fast,
+                )
+            },
+            Err(TableError::Layout)
+        );
+        assert_eq!(
+            unsafe {
+                map_io_page(
+                    leaf.store,
+                    leaf.id,
+                    index,
+                    range,
+                    range.end(),
+                    LeafAccess::ReadWrite,
+                    Fast,
+                )
+            },
+            Err(TableError::Layout)
+        );
+        unsafe {
+            map_io_page(
+                leaf.store,
+                leaf.id,
+                index,
+                range,
+                physical,
+                LeafAccess::ReadWrite,
+                Fast,
+            )
+        }
+        .unwrap();
+    }
+}
+
+fn observe<T>(mut check: impl FnMut() -> Result<T, iommu::Error>) -> T {
+    for _ in 0..100_000 {
+        match check() {
+            Ok(value) => return value,
+            Err(iommu::Error::Busy) => core::hint::spin_loop(),
+            Err(error) => panic!("device control: {error:?}"),
+        }
+    }
+    panic!("device control did not settle")
+}
+
+pub(super) fn with_controller(range: PhysicalRange, check: impl FnOnce(Sv39)) {
+    // The major now uses the installed Nest root. No native directory is
+    // installed and this independent control page is still accessible.
+    assert_ne!(Context::current(), Some(Context::BARE));
     let mut window =
         unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() };
     static mut DIRECTORY: iommu::directory::Page = iommu::directory::Page::EMPTY;
@@ -32,10 +103,39 @@ pub(super) fn format(boot: &Boot<'_>) -> Sv39 {
         bindings: &mut [None],
         sequence: unsafe { &mut *(&raw mut SEQUENCE) },
     };
-    let controller =
+    let mut controller =
         unsafe { iommu::Controller::admit(&mut window, iommu::DeviceOrder::native(), storage) }
             .unwrap();
-    Sv39::from_profile(controller.profile()).unwrap()
+    let profile = Sv39::from_profile(controller.profile()).unwrap();
+    unsafe { controller.begin_shut() }.unwrap();
+    assert_eq!(
+        observe(|| controller.observe_directory()),
+        iommu::Directory::Off
+    );
+    unsafe { controller.begin_install() }.unwrap();
+    assert_eq!(
+        observe(|| controller.observe_directory()),
+        iommu::Directory::One
+    );
+    static mut QUEUE: iommu::queue::Page = iommu::queue::Page::EMPTY;
+    let address = PhysicalAddress::new((&raw mut QUEUE).addr() as u64);
+    unsafe { controller.open_queue(&mut *(&raw mut QUEUE), address) }.unwrap();
+    check(profile);
+    let (page, returned) = observe(|| controller.shut_queue());
+    assert_eq!(returned, address);
+    assert_eq!(ptr::from_ref(page).addr() as u64, address.get());
+    unsafe { controller.begin_shut() }.unwrap();
+    assert_eq!(
+        observe(|| controller.observe_directory()),
+        iommu::Directory::Off
+    );
+    assert_eq!(
+        controller.retained_root().unwrap().get(),
+        (&raw mut DIRECTORY).addr() as u64
+    );
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS nest-device-control translated-mmio=1 directory-off=1 queue-returned=1 original-directory-retained=1\n",
+    );
 }
 
 pub(super) struct Fixture {
