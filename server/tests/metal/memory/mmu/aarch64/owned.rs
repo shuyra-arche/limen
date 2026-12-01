@@ -229,8 +229,10 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         (&mut *(&raw mut NEST))
             .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap())
     };
-    static mut RECOVERY_SOURCES: limen_server::basis::nest::RecoveryStorage<1> = limen_server::basis::nest::RecoveryStorage::new();
-    nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) }).unwrap();
+    static mut RECOVERY_SOURCES: limen_server::basis::nest::RecoveryStorage<1> =
+        limen_server::basis::nest::RecoveryStorage::new();
+    nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) })
+        .unwrap();
     let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
     let spare_start = range.start().get() + 6 * PAGE;
     let data_start = (spare_start + 3 * PAGE).next_multiple_of(2 * PAGE);

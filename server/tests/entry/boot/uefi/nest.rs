@@ -577,8 +577,11 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     unsafe {
         let first = (&mut *(&raw mut NEST))
             .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap());
-    static mut RECOVERY_SOURCES: limen_server::basis::nest::RecoveryStorage<1> = limen_server::basis::nest::RecoveryStorage::new();
-    first.track_recovery_sources(&mut *(&raw mut RECOVERY_SOURCES)).unwrap();
+        static mut RECOVERY_SOURCES: limen_server::basis::nest::RecoveryStorage<1> =
+            limen_server::basis::nest::RecoveryStorage::new();
+        first
+            .track_recovery_sources(&mut *(&raw mut RECOVERY_SOURCES))
+            .unwrap();
         first.track_members(&mut *(&raw mut MEMBERS)).unwrap();
     }
     // A prepared root is not a real installed Nest.
