@@ -210,9 +210,7 @@ pub(super) fn check(
         owner.advance_device_projection(first, Fast),
         Err(nest::Error::Gone)
     );
-    owner
-        .observe_retirement(mapping, 1, &RECEIPT, Fast)
-        .unwrap();
+    owner.observe_retirement(mapping, &RECEIPT, Fast).unwrap();
     unsafe { word.write_volatile(0) };
     let write = arm(owner, second, admin, source);
     assert_eq!(

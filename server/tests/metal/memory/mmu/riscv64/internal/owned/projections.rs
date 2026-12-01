@@ -20,6 +20,7 @@ static PRIMARY: AccessPreparation = AccessPreparation::new();
 static PEER: AccessPreparation = AccessPreparation::new();
 static mut ACCESSES: AccessStorage<3> = AccessStorage::new();
 static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+static FIRST_REMOVAL: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
 static RECEIPT: MappingRetirement = MappingRetirement::new();
 const ADDRESS: u64 = ALIAS + PAGE;
 
@@ -189,9 +190,16 @@ pub(super) fn check(
         unsafe { (ADDRESS as *mut u64).write_volatile(value) };
         assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, value);
         issue(Command::Read(value));
+        owner.observe_retirement(mapping, &RECEIPT, Fast).unwrap();
+        let first = if primary_first { inline } else { additional };
+        assert_eq!(
+            owner.observe_projection_retirement(first, 2, &FIRST_REMOVAL, Fast),
+            Err(nest::Error::Scope)
+        );
         owner
-            .observe_retirement(mapping, 1, &RECEIPT, Fast)
+            .observe_projection_retirement(first, 1, &FIRST_REMOVAL, Fast)
             .unwrap();
+        assert_eq!(FIRST_REMOVAL.observe(first), Ok(None));
         if primary_first {
             owner.unproject(inline, 1).unwrap();
             assert_eq!(
@@ -201,6 +209,8 @@ pub(super) fn check(
             assert_eq!(owner.observe_projection(inline), Err(nest::Error::Gone));
             assert_eq!(descriptor(primary_table), 0);
             assert!(owner.mapping_at(address).unwrap().is_some());
+            let removal = FIRST_REMOVAL.observe(first).unwrap().unwrap();
+            assert_eq!(removal.projection, first);
             assert!(RECEIPT.observe(mapping).unwrap().is_none());
             issue(Command::Read(value));
             let widen = owner
@@ -253,6 +263,8 @@ pub(super) fn check(
             issue(Command::Advance(additional, ProjectionProgress::Removed));
             assert_eq!(owner.observe_projection(additional), Err(nest::Error::Gone));
             assert_eq!(descriptor(peer_table), 0);
+            let removal = FIRST_REMOVAL.observe(first).unwrap().unwrap();
+            assert_eq!(removal.projection, first);
             assert!(RECEIPT.observe(mapping).unwrap().is_none());
             unsafe { (ADDRESS as *mut u64).write_volatile(value + 1) };
             assert_eq!(
@@ -278,6 +290,9 @@ pub(super) fn check(
         let receipt = RECEIPT.observe(mapping).unwrap().unwrap();
         assert_eq!(receipt.mapping, mapping);
         RECEIPT.acknowledge(receipt).unwrap();
+        FIRST_REMOVAL
+            .acknowledge(FIRST_REMOVAL.observe(first).unwrap().unwrap())
+            .unwrap();
     }
     limen_server::metal::platform::boot::treaty::write(
         "PASS cpu-protect-standalone primary-first=1 peer-write=1 project-ancestor-denied=1 replacement-returned=1\n",
