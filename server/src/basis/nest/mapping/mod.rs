@@ -1,11 +1,13 @@
 //! Address ownership and retirement of ordinary LocalRoot Mappings.
 
 mod device;
+mod directory;
+mod project;
 mod projection;
-mod secondary;
 pub(super) use device::DeviceWork;
-pub(super) use secondary::Secondaries;
-pub use secondary::{ProjectRequest, ProjectionStorage};
+pub use directory::ProjectionStorage;
+pub(super) use directory::Views;
+pub use project::ProjectRequest;
 
 pub(super) use projection::Editor;
 pub(crate) use projection::UNIT_VIEW_LIMIT;
@@ -46,7 +48,7 @@ pub(crate) trait MappingSource {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MappingId(Key<NestId>);
+pub struct MappingId(Key<NestId>, Key<()>);
 
 impl MappingId {
     pub fn nest(self) -> NestId {
@@ -54,7 +56,11 @@ impl MappingId {
     }
 
     pub fn projection(self) -> ProjectionId {
-        ProjectionId::primary(self)
+        ProjectionId {
+            mapping: self,
+            context: super::ContextId::local(self.nest()),
+            position: self.1,
+        }
     }
 }
 
@@ -127,7 +133,7 @@ pub struct MappingObservation {
 
 struct Mapping {
     target: cell::CellRegion,
-    first_peer: Option<ProjectionId>,
+    first_view: Option<ProjectionId>,
     /// K counts views still admitting work. R includes those withdrawing.
     accepting: usize,
     retained: usize,
@@ -135,12 +141,6 @@ struct Mapping {
     placement: Placement,
     range: InternalRange,
     retirement: Option<&'static MappingRetirement>,
-    primary: Inline,
-}
-
-enum Inline {
-    Live(Projection),
-    Settled,
 }
 
 impl Mapping {
@@ -156,6 +156,7 @@ impl Mapping {
 
 pub struct MappingStorage<const CAPACITY: usize> {
     entries: [Entry<Mapping>; CAPACITY],
+    views: ProjectionStorage<CAPACITY>,
     links: [Link; CAPACITY],
 }
 
@@ -163,6 +164,7 @@ impl<const CAPACITY: usize> MappingStorage<CAPACITY> {
     pub const fn new() -> Self {
         Self {
             entries: [const { Entry::EMPTY }; CAPACITY],
+            views: ProjectionStorage::new(),
             links: [Link::EMPTY; CAPACITY],
         }
     }
@@ -194,19 +196,22 @@ fn compare(range: InternalRange, existing: InternalRange) -> Ordering {
 impl MappingIndex {
     pub(super) fn new<const CAPACITY: usize>(
         storage: &'static mut MappingStorage<CAPACITY>,
-    ) -> Result<Self, Error> {
+    ) -> Result<(Self, Views), Error> {
         if CAPACITY == 0 {
             return Err(Error::Capacity);
         }
         let scope = ptr::from_ref(storage).addr();
         let entries =
             GenerationTable::new(scope, &mut storage.entries).map_err(|_| Error::Capacity)?;
-        Ok(Self {
-            retirement_after: InternalAddress::new(0),
-            scope,
-            entries,
-            tree: Tree::new(&mut storage.links),
-        })
+        Ok((
+            Self {
+                retirement_after: InternalAddress::new(0),
+                scope,
+                entries,
+                tree: Tree::new(&mut storage.links),
+            },
+            Views::new(&mut storage.views)?,
+        ))
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -294,7 +299,12 @@ impl MappingIndex {
         self.position(range).is_err()
     }
 
-    fn prepare(&self, nest: NestId, range: InternalRange) -> Result<(Insertion, MappingId), Error> {
+    fn prepare(
+        &self,
+        nest: NestId,
+        range: InternalRange,
+        views: &Views,
+    ) -> Result<(Insertion, MappingId), Error> {
         let position = self.position(range)?;
         let key = self.entries.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
@@ -302,7 +312,10 @@ impl MappingIndex {
         })?;
         Ok((
             position,
-            MappingId(Key::new(nest, key.slot(), key.generation())),
+            MappingId(
+                Key::new(nest, key.slot(), key.generation()),
+                views.prepare()?,
+            ),
         ))
     }
 
@@ -326,10 +339,6 @@ impl MappingIndex {
             .get_mut(key)
             .filter(|mapping| mapping.id == id)
             .ok_or(Error::Gone)
-    }
-
-    pub(super) fn has_primary(&mut self, id: MappingId) -> Result<bool, Error> {
-        Ok(matches!(self.original(id)?.primary, Inline::Live(_)))
     }
 
     fn settle(&mut self, id: MappingId) {
@@ -436,7 +445,7 @@ impl LocalNest<'_, '_> {
             }
             state.allows_new_effect(range)?;
             placement.check(state, binding.id(), range)?;
-            state.mappings.prepare(binding.id(), range)?;
+            state.mappings.prepare(binding.id(), range, &state.views)?;
             match placement {
                 Placement::Reserved(span) => state.spans.authorization(span),
                 Placement::Standalone => Ok(None),
@@ -469,7 +478,7 @@ impl LocalNest<'_, '_> {
                 }
                 state.allows_new_effect(range)?;
                 placement.check(state, binding.id(), range)?;
-                let (position, id) = state.mappings.prepare(binding.id(), range)?;
+                let (position, id) = state.mappings.prepare(binding.id(), range, &state.views)?;
                 let audience = state.cpu_audience(id.projection().context(), input.audience)?;
                 if let Some(source) = source {
                     let Placement::Reserved(span) = placement else {
@@ -500,28 +509,28 @@ impl LocalNest<'_, '_> {
                     .map_err(Error::Cell)?;
                 let authorization = prepared_authorization.map(|prepared| prepared.publish(held));
                 let state = held.access(binding.state()).expect("original Nest");
-                state.inline_projections += 1;
                 state.mappings.publish(
                     position,
                     Mapping {
                         target: input.region(),
-                        first_peer: None,
-                        accepting: 1,
-                        retained: 1,
+                        first_view: None,
+                        accepting: 0,
+                        retained: 0,
                         id,
                         placement,
                         range,
                         retirement: None,
-                        primary: Inline::Live(Projection::installing(
-                            input.rights(),
-                            accepted,
-                            authorization,
-                            self.work
-                                .prepared
-                                .take()
-                                .expect("original leaf preparation"),
-                        )),
                     },
+                );
+                let native = self
+                    .work
+                    .prepared
+                    .take()
+                    .expect("original leaf preparation");
+                state.publish_view(
+                    projection,
+                    Projection::installing(input.rights(), accepted, authorization, native),
+                    None,
                 );
                 Ok(id)
             })
@@ -648,12 +657,12 @@ impl LocalNest<'_, '_> {
         })??;
         if let Some(mapping) = mapping.1 {
             self.begin_unmap(mapping)?;
-            if self
+            if let Some(id) = self
                 .binding
                 .state()
-                .acquire(|state| state.mappings.has_primary(mapping))??
+                .acquire(|state| state.at_endpoints(mapping, self.context()))??
             {
-                unsafe { self.advance_projection(mapping.projection(), mode) }?;
+                unsafe { self.advance_projection(id, mode) }?;
             }
             return Ok(Progress::Pending);
         }
@@ -772,29 +781,7 @@ impl super::Binding {
             let (state, mut cell) = slot.together(held, binding.state());
             let view = state.view(id)?;
             finish(view.projection, &mut cell)?;
-            *state.view_count(id.context()).expect("retained Context") -= 1;
-            let mapping = state
-                .mappings
-                .original(mapping_id)
-                .expect("retained address");
-            mapping.retained -= 1;
-            match id.secondary {
-                None => mapping.primary = Inline::Settled,
-                Some(_) => {
-                    let (next, context_next) = state
-                        .secondaries
-                        .as_mut()
-                        .expect("original directory")
-                        .reclaim(id);
-                    if mapping.first_peer == Some(id) {
-                        mapping.first_peer = next;
-                    }
-                    let head = state.context_head(id.context());
-                    if *head == Some(id) {
-                        *head = context_next;
-                    }
-                }
-            }
+            state.unlink_view(id);
             if last {
                 state.mappings.settle(mapping_id);
             }

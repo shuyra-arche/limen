@@ -234,14 +234,23 @@ impl super::State {
         &mut self,
         id: ContextId,
     ) -> Result<Option<super::ProjectionId>, Error> {
-        Ok(self.additional(id)?.projection)
+        self.record(id.nest())?;
+        if id.is_local() {
+            Ok(self.local_head)
+        } else {
+            Ok(self.additional(id)?.projection)
+        }
     }
 
     pub(super) fn context_head(&mut self, id: ContextId) -> &mut Option<super::ProjectionId> {
-        &mut self
-            .additional(id)
-            .expect("retained original Context")
-            .projection
+        if id.is_local() {
+            &mut self.local_head
+        } else {
+            &mut self
+                .additional(id)
+                .expect("retained original Context")
+                .projection
+        }
     }
 
     fn close_context(&mut self, id: ContextId) -> Result<(), Error> {

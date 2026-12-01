@@ -208,7 +208,7 @@ impl LocalNest<'_, '_> {
             projection.phase = ProjectionPhase::Active;
             held.access(binding.state())
                 .expect("original Nest")
-                .publish_secondary(id, projection, span_registration);
+                .publish_view(id, projection, span_registration);
             Ok(id)
         })?
     }
