@@ -363,6 +363,8 @@ fn prepare_working_tree(
         device::map_registers(tree, control.controller);
         device::map_registers(tree, control.config);
         device::map_registers(tree, control.bar);
+        device::map_registers(tree, control.peer_config);
+        device::map_registers(tree, control.peer_bar);
     }
     tree.link();
     tree.find(2, text).unwrap()

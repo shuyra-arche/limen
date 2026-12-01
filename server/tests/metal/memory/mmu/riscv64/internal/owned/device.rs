@@ -11,12 +11,17 @@ mod edu_request;
 #[path = "device_topology.rs"]
 mod topology;
 pub(super) use topology::check_group_expansion;
+#[path = "../../external/iommu/fixed_topology.rs"]
+mod census;
 const RID: u16 = 6 << 3;
+const PEER_RID: u16 = 7 << 3;
 #[derive(Clone, Copy)]
 pub(super) struct Controls<'a> {
     pub(super) controller: PhysicalRange,
     pub(super) config: PhysicalRange,
     pub(super) bar: PhysicalRange,
+    pub(super) peer_config: PhysicalRange,
+    pub(super) peer_bar: PhysicalRange,
     host: NodeId<'a>,
 }
 pub(super) use iommu::translation::Sv39;
@@ -42,6 +47,13 @@ pub(super) fn registers<'a>(tree: &DeviceTree<'a>) -> Controls<'a> {
     let controller = iommu::registers(tree.node(route.controller).unwrap())
         .unwrap()
         .unwrap();
+    census::check(host);
+    let peer_config = host.pci_ecam_function(PEER_RID).unwrap();
+    let mut peer_ecam = unsafe {
+        DeviceWindow::admit(peer_config, InternalAddress::new(peer_config.start().get()))
+    }
+    .unwrap();
+    let peer_bar = aperture::prepare(&mut peer_ecam, host, PEER_RID, Some(1), order);
     let config = host.pci_ecam_function(RID).unwrap();
     let mut ecam =
         unsafe { DeviceWindow::admit(config, InternalAddress::new(config.start().get())).unwrap() };
@@ -50,6 +62,10 @@ pub(super) fn registers<'a>(tree: &DeviceTree<'a>) -> Controls<'a> {
         controller,
         config,
         bar: PhysicalAddress::new(bar)
+            .range(ByteLength::new(PAGE))
+            .unwrap(),
+        peer_config,
+        peer_bar: PhysicalAddress::new(peer_bar)
             .range(ByteLength::new(PAGE))
             .unwrap(),
         host: host.id(),
@@ -63,7 +79,13 @@ fn order() {
 use core::sync::atomic::{AtomicBool, Ordering};
 pub(super) static HOLD_DRAIN: AtomicBool = AtomicBool::new(false);
 pub(super) static LOSE_SUBMIT_ACK: AtomicBool = AtomicBool::new(false);
-struct Traffic(DeviceWindow<'static>);
+pub(super) static PEER_HOLD_DRAIN: AtomicBool = AtomicBool::new(false);
+pub(super) static NATIVE_RUNNING: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
+struct Traffic {
+    registers: DeviceWindow<'static>,
+    peer: bool,
+}
+
 // The QEMU EDU completes its one synchronous guest-memory transaction
 // before clearing START. Its coherent virt RAM has no posted PCI fabric,
 // autonomous traffic or endpoint translations requiring a separate drain.
@@ -87,11 +109,18 @@ unsafe impl nest::RequesterDma for Traffic {
             nest::DmaDirection::ReadMemory => edu_request::Direction::FromRam,
             nest::DmaDirection::WriteMemory => edu_request::Direction::ToRam,
         };
-        unsafe { edu_request::start(&mut self.0, order, start.get() as u32, dir) };
+        unsafe { edu_request::start(&mut self.registers, order, start.get() as u32, dir) };
         !LOSE_SUBMIT_ACK.swap(false, Ordering::AcqRel)
     }
     fn drained(&mut self) -> bool {
-        edu_request::drained(&mut self.0, order) && !HOLD_DRAIN.load(Ordering::Acquire)
+        let hold = if self.peer {
+            &PEER_HOLD_DRAIN
+        } else {
+            &HOLD_DRAIN
+        };
+        let drained = edu_request::drained(&mut self.registers, order);
+        NATIVE_RUNNING[usize::from(self.peer)].store(!drained, Ordering::Release);
+        drained && !hold.load(Ordering::Acquire)
     }
 }
 
@@ -177,7 +206,7 @@ pub(super) fn with_controller(
     };
     static mut DIRECTORY: iommu::directory::Page = iommu::directory::Page::EMPTY;
     static mut SEQUENCE: iommu::Sequence = iommu::Sequence::FRESH;
-    static mut BINDINGS: [Option<iommu::Binding>; 1] = [None];
+    static mut BINDINGS: [Option<iommu::Binding>; 2] = [None; 2];
     let storage = iommu::Storage {
         physical: PhysicalAddress::new((&raw mut DIRECTORY).addr() as u64),
         page: unsafe { &mut *(&raw mut DIRECTORY) },
@@ -237,15 +266,56 @@ pub(super) fn with_controller(
                 .unwrap(),
         )
     };
+    assert_eq!(
+        prior.recheck_pair(tree, controls.host, [RID, PEER_RID]),
+        Err(nest::Error::Scope)
+    );
+    assert_eq!(
+        prior.recheck_topology(tree, controls.host, RID),
+        Err(nest::Error::Shut)
+    );
     let original = prior.reclaim().unwrap();
-    static mut SLOT: MaybeUninit<nest::RequesterSlot> = MaybeUninit::uninit();
-    let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(
-            nest::RequesterSlot::admit(tree, controls.host, RID, original)
-                .ok()
-                .unwrap(),
+    let primary = unsafe { nest::RequesterSlot::admit(tree, controls.host, RID, original) }
+        .ok()
+        .unwrap();
+    let peer_config = unsafe {
+        DeviceWindow::admit(
+            controls.peer_config,
+            InternalAddress::new(controls.peer_config.start().get()),
         )
+    }
+    .unwrap();
+    let peer_function = unsafe { EcamBusMaster::admit(peer_config, order) }
+        .ok()
+        .unwrap();
+    let registers = unsafe {
+        DeviceWindow::admit(
+            controls.peer_bar,
+            InternalAddress::new(controls.peer_bar.start().get()),
+        )
+    }
+    .unwrap();
+    static mut PEER: MaybeUninit<Traffic> = MaybeUninit::uninit();
+    let driver = unsafe {
+        (&mut *(&raw mut PEER)).write(Traffic {
+            registers,
+            peer: true,
+        })
     };
+    let peer = nest::RequesterPeer {
+        function: peer_function,
+        driver,
+    };
+    let (primary, peer, error) =
+        unsafe { primary.with_peer(tree, controls.host, [RID, RID], peer) }
+            .err()
+            .unwrap();
+    assert_eq!(error, nest::Error::Scope);
+    let group = unsafe { primary.with_peer(tree, controls.host, [RID, PEER_RID], peer) }
+        .ok()
+        .unwrap();
+    static mut SLOT: MaybeUninit<nest::RequesterSlot> = MaybeUninit::uninit();
+    let slot = unsafe { (&mut *(&raw mut SLOT)).write(group) };
     static mut TRAFFIC: MaybeUninit<Traffic> = MaybeUninit::uninit();
     let mut bar = unsafe {
         DeviceWindow::admit(
@@ -255,16 +325,28 @@ pub(super) fn with_controller(
         .unwrap()
     };
     assert_eq!(unsafe { bar.read_u32(0) }.unwrap() & 0xffff, 0xed);
-    let driver = unsafe { (&mut *(&raw mut TRAFFIC)).write(Traffic(bar)) };
+    let driver = unsafe {
+        (&mut *(&raw mut TRAFFIC)).write(Traffic {
+            registers: bar,
+            peer: false,
+        })
+    };
     unsafe { slot.attach_dma(driver) }
         .map_err(|(_, e)| e)
         .unwrap();
     check(profile, slot, prior.id());
     slot.detach_dma().unwrap();
-    let nest::RequesterControl {
-        mut controller,
-        mut function,
-    } = slot.reclaim().unwrap();
+    assert!(matches!(slot.reclaim(), Err(nest::Error::Busy)));
+    let (
+        nest::RequesterControl {
+            mut controller,
+            mut function,
+        },
+        mut peer,
+    ) = slot.reclaim_pair().unwrap();
+    assert_eq!(function.physical(), controls.config);
+    assert_eq!(peer.function.physical(), controls.peer_config);
+    assert!(!peer.function.enabled().unwrap());
     assert!(!function.enabled().unwrap());
     let (page, returned) = observe(|| controller.shut_queue());
     assert_eq!(returned, address);

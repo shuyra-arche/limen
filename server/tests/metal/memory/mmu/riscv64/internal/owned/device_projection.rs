@@ -1,5 +1,7 @@
 //! A shared ordinary Mapping with independently authorized CPU and PCI EDU accesses.
 use super::*;
+#[path = "device_group.rs"]
+mod group;
 use limen_server::{
     basis::{
         cell::{self, AccessPreparation, AccessRequest, AccessStorage, CellConstruction, Rights},
@@ -266,19 +268,33 @@ pub(super) fn check(
         },
         Err(nest::Error::Scope)
     );
-    unsafe { owner.submit_requester_dma(read, source, size, ReadMemory, Fast) }.unwrap();
+    use core::sync::atomic::Ordering;
+    use nest::RequesterMembers::{Both, Peer};
+    assert_eq!(
+        unsafe { owner.submit_requester_group_dma(read, source, size, WriteMemory, Both, Fast) },
+        Err(nest::Error::Scope)
+    );
+    let old_peer = source.observe_pair(read).unwrap().peer.unwrap();
+    let primary_route = read.binding.context();
+    assert_eq!(primary_route.device, 0x30);
+    assert_eq!(old_peer.context().device, 0x38);
+    assert_eq!(old_peer.context().root, primary_route.root);
+    assert_eq!(old_peer.context().pscid, primary_route.pscid);
+    device::PEER_HOLD_DRAIN.store(true, Ordering::Release);
+    unsafe { owner.submit_requester_group_dma(read, source, size, ReadMemory, Both, Fast) }
+        .unwrap();
+    assert_eq!(
+        source.observe_pair(read).map(|v| v.pending),
+        Ok([true, true])
+    );
     assert_eq!(
         unsafe { owner.submit_requester_dma(read, source, size, ReadMemory, Fast) },
         Err(nest::Error::Shut)
     );
     let _sweep = revoke.revoke().unwrap();
     grant.release().unwrap();
-    assert_eq!(
-        owner.advance_device_projection(first, Fast),
-        Ok(ProjectionProgress::Pending)
-    );
     assert_eq!(unsafe { pte.read_volatile() }, entry);
-    returned(owner, read, source);
+    assert_eq!(group::recover(nest, owner, context, source), old_peer);
     assert_eq!(
         owner.advance_device_projection(first, Fast),
         Ok(ProjectionProgress::Removed)
@@ -330,6 +346,42 @@ pub(super) fn check(
     }
     assert_eq!(nest.observe_context(other), Err(nest::Error::Gone));
     other_admin.release().unwrap();
+    // The independently stopped peer writes back its own EDU data. The primary
+    // will do the same under a fresh reservation after this projection retires.
+    let witness = project(owner, admin, Rights::READ_WRITE);
+    assert_eq!(
+        owner.advance_device_projection(witness, Fast),
+        Ok(ProjectionProgress::Active)
+    );
+    static SUCCESSOR: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let (successor, _) = owner
+        .derive_context(admin, &SUCCESSOR, nest::ContextRights::BindRequester, Fast)
+        .unwrap();
+    let next = arm(owner, witness, successor, source);
+    successor.release().unwrap();
+    let next_peer = source.observe_pair(next).unwrap().peer.unwrap();
+    assert_ne!(next_peer, old_peer);
+    assert_eq!(next_peer.context(), old_peer.context());
+    assert_ne!(next, read);
+    assert_eq!(next.binding.context(), read.binding.context());
+    assert_eq!(
+        source.observe_pair(read).map(|v| v.pending),
+        Err(nest::Error::Gone)
+    );
+    unsafe { word.write_volatile(0) };
+    unsafe { owner.submit_requester_group_dma(next, source, size, WriteMemory, Peer, Fast) }
+        .unwrap();
+    assert_eq!(
+        source.observe_pair(next).map(|v| v.pending),
+        Ok([false, true])
+    );
+    returned(owner, next, source);
+    assert_eq!(unsafe { word.read_volatile() }, TAG);
+    owner.unproject(witness, 1).unwrap();
+    assert_eq!(
+        owner.advance_device_projection(witness, Fast),
+        Ok(ProjectionProgress::Removed)
+    );
     let stale = source.reserve(context).unwrap();
     source.cancel_reservation(stale).unwrap();
     let reserved = source.reserve(context).unwrap();
@@ -394,7 +446,6 @@ pub(super) fn check(
         unsafe { owner.submit_requester_dma(read, source, size, WriteMemory, Fast) },
         Err(nest::Error::Gone)
     );
-    use core::sync::atomic::Ordering;
     device::LOSE_SUBMIT_ACK.store(true, Ordering::Release);
     device::HOLD_DRAIN.store(true, Ordering::Release);
     assert_eq!(
@@ -402,6 +453,10 @@ pub(super) fn check(
         Err(nest::Error::State)
     );
     assert_eq!(source.association(), Ok(Some(write)));
+    assert_eq!(
+        source.observe_pair(write).map(|v| v.pending),
+        Ok([true, false])
+    );
     assert_eq!(
         unsafe { owner.submit_requester_dma(write, source, size, WriteMemory, Fast) },
         Err(nest::Error::Shut)
@@ -441,6 +496,9 @@ pub(super) fn check(
         TAG
     );
 
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS nest-requester-group sources=2 concurrent-reads=2 rediscovered=1 successor-grant=1 independent-drain=1 original-peer-readback=1 original-primary-readback=1 retained-exclusion=1 tag-reuse=1\n",
+    );
     for _ in 0..32 {
         if owner.advance_context_retirement(context, Fast).unwrap() == Progress::Retired {
             break;

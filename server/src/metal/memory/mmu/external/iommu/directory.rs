@@ -243,6 +243,14 @@ impl<'a> Table<'a> {
             .copied()
     }
 
+    #[cfg(limen_cooperative)]
+    pub(super) fn free_bindings(&self) -> usize {
+        self.bindings
+            .iter()
+            .filter(|binding| binding.is_none())
+            .count()
+    }
+
     pub(super) fn occupied(&self) -> bool {
         self.bindings.iter().any(Option::is_some)
     }

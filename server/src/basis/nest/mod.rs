@@ -18,7 +18,7 @@ use context::{ContextIndex, Material};
 pub use context::{
     ContextObservation, ContextPermit, ContextRights, ContextStorage, CpuContextSlot, CpuProgress,
     CpuUse, DmaDirection, MemberStorage, RequesterAssociation, RequesterControl, RequesterDma,
-    RequesterProgress, RequesterSlot,
+    RequesterMembers, RequesterPairObservation, RequesterPeer, RequesterProgress, RequesterSlot,
 };
 mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};

@@ -12,6 +12,15 @@ pub enum DmaDirection {
     WriteMemory,
 }
 
+/// Select the original issuing functions of a fixed group. Both members can
+/// read the same authorized range concurrently. A writer must be exclusive.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RequesterMembers {
+    Primary,
+    Peer,
+    Both,
+}
+
 /// Independent control of one exclusive, coherent source. Every method
 /// performs bounded work and never acquires a Nest or Cell Turn.
 ///
@@ -85,6 +94,37 @@ impl LocalNest<'_, '_> {
         direction: DmaDirection,
         mode: TurnMode,
     ) -> Result<(), Error> {
+        unsafe {
+            self.submit_requester_group_dma(
+                original,
+                source,
+                bytes,
+                direction,
+                RequesterMembers::Primary,
+                mode,
+            )
+        }
+    }
+
+    /// Claim one command per physical member of a prequalified pair, addressing
+    /// the same original grant. Both source controls remain recoverable after
+    /// partial submission or an unconfirmed acknowledgement.
+    ///
+    /// # Safety
+    /// Meet the source and buffer synchronization contract of `submit_requester_dma`
+    /// for both original functions. Serialize external access to the projected range.
+    pub unsafe fn submit_requester_group_dma(
+        &mut self,
+        original: RequesterAssociation,
+        source: &'static RequesterSlot,
+        bytes: ByteLength,
+        direction: DmaDirection,
+        members: RequesterMembers,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        if members == RequesterMembers::Both && direction == DmaDirection::WriteMemory {
+            return Err(Error::Scope);
+        }
         if original.context.nest() != self.id() || bytes.get() == 0 {
             return Err(Error::Scope);
         }
@@ -143,9 +183,22 @@ impl LocalNest<'_, '_> {
             if work.id != projection
                 || bytes.get() > work.range.length().get()
                 || (direction == DmaDirection::WriteMemory && work.rights != Rights::READ_WRITE)
-                || !driver.supports(start, bytes, direction)
+                || (members != RequesterMembers::Peer && !driver.supports(start, bytes, direction))
             {
                 return Err(Error::Scope);
+            }
+            if members != RequesterMembers::Primary {
+                let peer = resident.peer.as_mut().ok_or(Error::Scope)?;
+                if !peer.ready() || !peer.supports(start, bytes, direction) {
+                    return Err(Error::Scope);
+                }
+                if !peer.stopped()? {
+                    return Err(Error::Busy);
+                }
+            }
+            // Both directory selections must have finished before enabling even one member.
+            if resident.peer.as_ref().is_some_and(|peer| !peer.ready()) {
+                return Err(Error::Busy);
             }
             if resident
                 .control
@@ -157,11 +210,22 @@ impl LocalNest<'_, '_> {
             }
             // First potentially visible hardware write already has a unique
             // worker, original data access and unconditional retirement path.
-            run.dma_pending = true;
             run.withdrawing = true;
-            unsafe { resident.control.function.enable() }.map_err(|_| Error::State)?;
-            if !unsafe { driver.submit(start, bytes, direction) } {
-                return Err(Error::State);
+            if members != RequesterMembers::Peer {
+                run.dma_pending = true;
+                unsafe { resident.control.function.enable() }.map_err(|_| Error::State)?;
+                if !unsafe { driver.submit(start, bytes, direction) } {
+                    return Err(Error::State);
+                }
+            }
+            if members != RequesterMembers::Primary {
+                unsafe {
+                    resident
+                        .peer
+                        .as_mut()
+                        .expect("validated pair")
+                        .submit(start, bytes, direction)
+                }?;
             }
             Ok(())
         })?

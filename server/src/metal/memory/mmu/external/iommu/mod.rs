@@ -173,6 +173,41 @@ impl<'a> Controller<'a> {
         Ok(self.registers.profile(Directory::One))
     }
 
+    /// Check both original positions and tag compatibility before writing either entry.
+    #[cfg(limen_cooperative)]
+    pub(crate) fn check_pair(
+        &self,
+        first: u32,
+        second: u32,
+        root: PhysicalAddress,
+        pscid: u32,
+    ) -> Result<(), Error> {
+        if first == second {
+            return Err(Error::Address);
+        }
+        if self.directory.free_bindings() < 2 {
+            return Err(Error::Capacity);
+        }
+        // Each original binding carries its own retirement identity. This group
+        // owns the controller exclusively until both native uses return.
+        self.sequence
+            .next_available()?
+            .checked_add(1)
+            .ok_or(Error::Exhausted)?;
+        let profile = self.installed()?;
+        for device in [first, second] {
+            self.directory.entry(
+                profile,
+                Context {
+                    device,
+                    root,
+                    pscid,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
     /// Reserve and publish a new directory entry, to be confirmed by its
     /// exact directory and translation invalidations.
     ///

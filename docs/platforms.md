@@ -242,6 +242,23 @@ These tests exercise individual controller and translation backends.
 Delivery to a waiting Unit, system-wide retirement of mappings and physical
 boards require separate integration and verification.
 
+### Translated requester group on RV64 virt
+
+The three-hart `owned-root` guest inventories the GPEX host and two EDU
+functions, 00:06.0 and 00:07.0. The Nest retains two original PCI stop
+controls, two independently observable one-command DMA engines and two
+RISC-V directory entries for one Sv39 root and PSCID. The group can issue
+one read per member concurrently on the same granted range. A write goes
+to one selected member. A submitted epoch closes to new commands.
+
+The source worker discovers the old binding after the caller releases its
+holding. It stops each member after its own drain and withdraws both native
+entries before returning the root. The test withholds one drain witness,
+checks that the other member settles independently, and reads each EDU's
+saved data back through a later binding. QEMU completes its synchronous
+PCI transaction before clearing the EDU RUN bit. Endpoint caches, posted
+fabric and physical boards need their own drain evidence.
+
 ### Fixed DMA protection on the RV64 virt PCI bus
 
 QEMU 11.1.3 `virt,iommu-sys=on` exposes one system RISC-V IOMMU to

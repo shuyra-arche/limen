@@ -6,8 +6,8 @@ mod requester;
 use processor::ProcessorState;
 pub use processor::{CpuContextSlot, CpuProgress, CpuUse};
 pub use requester::{
-    DmaDirection, RequesterAssociation, RequesterControl, RequesterDma, RequesterProgress,
-    RequesterSlot,
+    DmaDirection, RequesterAssociation, RequesterControl, RequesterDma, RequesterMembers,
+    RequesterPairObservation, RequesterPeer, RequesterProgress, RequesterSlot,
 };
 pub(super) mod members;
 pub use authority::{ContextPermit, ContextRights};

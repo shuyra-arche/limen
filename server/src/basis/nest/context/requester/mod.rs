@@ -1,5 +1,6 @@
 //! Exclusive admission, bounded DMA and original withdrawal of a PCI source.
 mod dma;
+mod group;
 use super::super::{ProjectionId, RequesterReservation};
 use super::{
     ContextId, ContextPermit, ContextRights, Error, LocalNest, Material, Nest, NestId, Phase,
@@ -19,7 +20,8 @@ use crate::{
     },
 };
 use core::{cell::RefCell, num::NonZeroUsize, ptr};
-pub use dma::{DmaDirection, RequesterDma};
+pub use dma::{DmaDirection, RequesterDma, RequesterMembers};
+pub use group::{RequesterPairObservation, RequesterPeer};
 
 /// The source owner retains both independent controls. The first supported
 /// profile dedicates this controller to the slot until it is reclaimed.
@@ -35,6 +37,16 @@ impl RequesterControl {
         host: NodeId<'_>,
         requester: u16,
     ) -> Result<u32, Error> {
+        self.route_input(tree, host, requester, &self.function)
+    }
+
+    fn route_input(
+        &self,
+        tree: &DeviceTree<'_>,
+        host: NodeId<'_>,
+        requester: u16,
+        function: &EcamBusMaster<'_>,
+    ) -> Result<u32, Error> {
         let host = tree.node(host).ok_or(Error::Scope)?;
         let route = host
             .pci_singleton_iommu_route(requester)
@@ -47,7 +59,7 @@ impl RequesterControl {
             .node(route.controller)
             .and_then(|node| iommu::registers(node).ok().flatten())
             .ok_or(Error::Scope)?;
-        if config != self.function.physical() || registers != self.controller.registers() {
+        if config != function.physical() || registers != self.controller.registers() {
             return Err(Error::Scope);
         }
         Ok(route.input)
@@ -116,6 +128,7 @@ struct Resident {
     guarded_nest: Option<NestId>,
     control: RequesterControl,
     dma: Option<&'static mut dyn RequesterDma>,
+    peer: Option<group::Peer>,
     input: u32,
     current: Option<Association>,
 }
@@ -161,6 +174,7 @@ impl RequesterSlot {
                 guarded_nest: None,
                 control,
                 dma: None,
+                peer: None,
                 input,
                 current: None,
             })))),
@@ -231,6 +245,10 @@ impl RequesterSlot {
         if !local.qualified {
             return Err(Error::Shut);
         }
+        if local.peer.is_some() {
+            local.withdraw_qualification();
+            return Err(Error::Scope);
+        }
         if local.control.singleton_input(tree, host, requester) == Ok(local.input) {
             return Ok(());
         }
@@ -276,7 +294,8 @@ impl RequesterSlot {
     pub fn reclaim(&self) -> Result<RequesterControl, Error> {
         let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let resident = local.as_ref().ok_or(Error::Gone)?;
-        if resident.guarded_nest.is_some()
+        if resident.peer.is_some()
+            || resident.guarded_nest.is_some()
             || resident.current.is_some()
             || resident.dma.is_some()
             || resident.reservation.is_some()
@@ -403,6 +422,11 @@ impl LocalNest<'_, '_> {
         if local.control.function.enabled().map_err(|_| Error::State)? {
             return Err(Error::Busy);
         }
+        if let Some(peer) = &mut local.peer
+            && !peer.stopped()?
+        {
+            return Err(Error::Busy);
+        }
         let nesting = self.binding;
         let admission = projection
             .map(|id| nesting.projection_admission(id))
@@ -450,6 +474,9 @@ impl LocalNest<'_, '_> {
                 [key.slot().index()];
             if !matches!(slot, Some(Material::Device(_, work)) if work.as_ref().map(|w| w.id) == projection) {
                 return Err(Error::State);
+            }
+            if let Some(peer) = &local.peer && let Some(Material::Device(tree, _)) = slot.as_ref() {
+                local.control.controller.check_pair(local.input, peer.input, tree.physical(), pscid).map_err(Error::Iommu)?;
             }
             let Some(Material::Device(tree, work)) = slot.take() else {
                 unreachable!()
@@ -511,28 +538,30 @@ impl LocalNest<'_, '_> {
         // An accepted aperture belongs to exactly one preclaimed device
         // request. Keep its driver, tree and data exposure until all effects
         // settle, including an uncertain enable or a partial submission.
-        if local
-            .current
-            .as_ref()
-            .expect("checked association")
-            .dma_pending
-        {
-            if !local
+        let primary = local.current.as_mut().expect("checked association");
+        let primary_drained = if primary.dma_pending {
+            if local
                 .dma
                 .as_mut()
                 .expect("retained device worker")
                 .drained()
             {
-                return Ok(RequesterProgress::Pending);
+                local.control.function.stop().map_err(|_| Error::State)?;
+                primary.dma_pending = false;
             }
-            local.control.function.stop().map_err(|_| Error::State)?;
-            local
-                .current
-                .as_mut()
-                .expect("original DMA use")
-                .dma_pending = false;
-        } else if local.control.function.enabled().map_err(|_| Error::State)? {
-            return Err(Error::Busy);
+            !primary.dma_pending
+        } else {
+            if local.control.function.enabled().map_err(|_| Error::State)? {
+                return Err(Error::Busy);
+            }
+            true
+        };
+        let peer_drained = match &mut local.peer {
+            Some(peer) => peer.drain()?,
+            None => true,
+        };
+        if !primary_drained || !peer_drained {
+            return Ok(RequesterProgress::Pending);
         }
         let grant = nesting.state().acquire(|state| {
             let member = state
@@ -607,6 +636,18 @@ impl LocalNest<'_, '_> {
                 Err(iommu::Error::Busy) => return Ok(RequesterProgress::Pending),
                 Err(error) => return Err(Error::Iommu(error)),
             };
+            if phase == TreeUsePhase::Active
+                && let Some(peer) = &mut local.peer
+            {
+                match peer.advance(controller, original.binding, association.withdrawing) {
+                    Ok(true) => {}
+                    Ok(false) | Err(iommu::Error::Busy) => return Ok(RequesterProgress::Pending),
+                    Err(error) => {
+                        association.withdrawing = true;
+                        return Err(Error::Iommu(error));
+                    }
+                }
+            }
             match phase {
                 TreeUsePhase::Active if association.withdrawing => {
                     // The original source is stopped. Any accepted request
@@ -665,6 +706,11 @@ impl LocalNest<'_, '_> {
         }
         let mut local = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = local.as_mut().ok_or(Error::Gone)?;
+        if let Some(peer) = &mut local.peer
+            && !peer.stopped()?
+        {
+            return Err(Error::Busy);
+        }
         if local.current.is_some()
             || local.guarded_nest.is_some_and(|id| id != self.id())
             || !local.qualified
@@ -719,6 +765,11 @@ impl Nest {
         let local = local.as_mut().ok_or(Error::Gone)?;
         if local.guarded_nest != Some(duty.projection.mapping().nest()) {
             return Err(Error::Gone);
+        }
+        if let Some(peer) = &mut local.peer
+            && !peer.stopped()?
+        {
+            return Err(Error::Busy);
         }
         if local.current.is_some() || local.control.function.enabled().map_err(|_| Error::State)? {
             return Err(Error::Busy);

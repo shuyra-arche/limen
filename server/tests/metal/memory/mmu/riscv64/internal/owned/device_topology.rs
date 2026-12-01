@@ -14,7 +14,9 @@ pub(in super::super) fn check_group_expansion(
     controls: Controls<'_>,
     source: &nest::RequesterSlot,
 ) {
-    source.recheck_topology(tree, controls.host, RID).unwrap();
+    source
+        .recheck_pair(tree, controls.host, [RID, super::PEER_RID])
+        .unwrap();
     let host = tree.node(controls.host).unwrap();
     let map = host.property(b"iommu-map").unwrap().unwrap();
     assert_eq!(map.len(), 16);
@@ -53,11 +55,11 @@ pub(in super::super) fn check_group_expansion(
         (peer.controller, peer.input)
     );
     assert_eq!(
-        source.recheck_topology(&proposal, pci.id(), RID),
+        source.recheck_pair(&proposal, pci.id(), [RID, super::PEER_RID]),
         Err(nest::Error::Scope)
     );
     assert_eq!(
-        source.recheck_topology(tree, controls.host, RID),
+        source.recheck_pair(tree, controls.host, [RID, super::PEER_RID]),
         Err(nest::Error::Shut)
     );
 }
