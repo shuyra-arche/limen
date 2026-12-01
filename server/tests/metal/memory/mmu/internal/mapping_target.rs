@@ -16,8 +16,24 @@ pub(super) unsafe fn check(
     let start = address.get();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     assert_eq!(owner.mapping_at(address), Ok(None));
-    let access = DATA_CONSTRUCTION
+    let unscoped = DATA_CONSTRUCTION
         .prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast)
+        .unwrap();
+    assert_eq!(
+        unsafe { owner.map(span, address, &FIRST_ACCESS, unscoped, Fast) },
+        Err(nest::Error::Cell(cell::Error::Scope))
+    );
+    assert_eq!(FIRST_ACCESS.observe(), Ok(Some(unscoped)));
+    assert_eq!(owner.mapping_at(address), Ok(None));
+    FIRST_ACCESS.cancel(unscoped, Fast).unwrap();
+    let access = DATA_CONSTRUCTION
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            &FIRST_ACCESS,
+            Fast,
+        )
         .unwrap();
     let id = unsafe { owner.map(span, address, &FIRST_ACCESS, access, Fast) }.unwrap();
     let relation = nest::MappingObservation {
@@ -55,7 +71,13 @@ pub(super) unsafe fn check(
     // Reuse the starting address for just the original second Cell page.
     let bytes = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
     let access = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast)
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            &FIRST_ACCESS,
+            Fast,
+        )
         .unwrap();
     let replacement = unsafe { owner.map(span, address, &FIRST_ACCESS, access, Fast) }.unwrap();
     assert_ne!(replacement, id);
