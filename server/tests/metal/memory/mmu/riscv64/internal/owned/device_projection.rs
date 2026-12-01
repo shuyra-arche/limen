@@ -239,6 +239,14 @@ pub(super) fn check(
         owner.bind_requester(context, admin, source, 3, Fast),
         Err(nest::Error::State)
     );
+    let first_duty = owner.prepay_requester_exclusion(first, source).unwrap();
+    let third_duty = owner.prepay_requester_exclusion(third, source).unwrap();
+    assert_eq!(first_duty.range, third_duty.range);
+    assert_eq!(nest.exclusion_at(owner.id(), 1), Ok(Some(third_duty)));
+    assert_eq!(
+        owner.prepay_requester_exclusion(first, source),
+        Err(nest::Error::Busy)
+    );
     const TAG: u32 = 0x1cfe_a941;
     let word = ADDRESS as *mut u32;
     unsafe { word.write_volatile(TAG) };
@@ -290,6 +298,19 @@ pub(super) fn check(
         owner.next_mapping_projection(mapping, Some(third)),
         Ok(None)
     );
+    nest.settle_requester_exclusion(first_duty, source).unwrap();
+    assert_eq!(nest.exclusion_at(owner.id(), 0), Ok(None));
+    assert_eq!(nest.exclusion_at(owner.id(), 1), Ok(Some(third_duty)));
+    let denied = prepare(bytes, device_access(source.id()));
+    assert_eq!(
+        owner.project_device(mapping, context, admin, source.id(), &DEVICE, denied, Fast),
+        Err(nest::Error::Conflict)
+    );
+    DEVICE.cancel(denied, Fast).unwrap();
+    assert_eq!(
+        nest.settle_requester_exclusion(first_duty, source),
+        Err(nest::Error::Gone)
+    );
     assert_eq!(unsafe { other_pte.read_volatile() }, entry);
     assert_eq!(owner.mapping_projection_counts(mapping), Ok((2, 2)));
     owner.unproject(third, 1).unwrap();
@@ -299,6 +320,7 @@ pub(super) fn check(
         Ok(ProjectionProgress::Removed)
     );
     assert_eq!(unsafe { other_pte.read_volatile() }, 0);
+    nest.settle_requester_exclusion(third_duty, source).unwrap();
     owner.shut_context(other).unwrap();
     for _ in 0..64 {
         if owner.advance_context_retirement(other, Fast).unwrap() == Progress::Retired {
