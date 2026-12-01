@@ -1,0 +1,172 @@
+//! Fixed recovery sources. Ordinary address reservations need no source slot.
+use super::{Error, LocalNest, Nest, NestId, NestReserve, Phase, SpanId, SpanPhase};
+use crate::{
+    basis::{
+        cell::Rights,
+        flat::{self, BoundSource, FlatId, RecoveryWindow},
+        pend::{self, HOLDING_TURNS, HoldingAccess},
+    },
+    metal::sync::treaty::{TurnMode, TurnWorkspace},
+};
+use limen_treaty::model::{InternalRange, PageRange};
+
+#[derive(Clone, Copy)]
+pub(super) struct Recovery {
+    pub(super) id: SpanId,
+    source: BoundSource,
+    ceiling: Rights,
+}
+
+pub struct RecoveryStorage<const N: usize>([Option<Recovery>; N]);
+impl<const N: usize> RecoveryStorage<N> {
+    pub const fn new() -> Self {
+        Self([None; N])
+    }
+}
+impl<const N: usize> Default for RecoveryStorage<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RecoveryObservation {
+    pub span: SpanId,
+    pub flat: FlatId,
+    pub pages: PageRange,
+    pub ceiling: Rights,
+}
+
+impl Nest {
+    pub fn track_recovery_sources<const N: usize>(
+        &mut self,
+        storage: &'static mut RecoveryStorage<N>,
+    ) -> Result<(), Error> {
+        if N == 0 {
+            return Err(Error::Capacity);
+        }
+        let state = self.state.get_mut();
+        if state.generation.is_some() || !state.recovery.is_empty() {
+            return Err(Error::State);
+        }
+        state.recovery = &mut storage.0;
+        Ok(())
+    }
+
+    pub fn recovery_source_at(
+        &self,
+        nest: NestId,
+        position: usize,
+    ) -> Result<Option<RecoveryObservation>, Error> {
+        self.state.acquire(|state| {
+            state.record(nest)?;
+            Ok(state
+                .recovery
+                .get(position)
+                .ok_or(Error::Capacity)?
+                .map(|r| RecoveryObservation {
+                    span: r.id,
+                    flat: r.source.flat_id(),
+                    pages: r.source.pages(),
+                    ceiling: r.ceiling,
+                }))
+        })?
+    }
+}
+
+impl LocalNest<'_, '_> {
+    /// Jointly publish the previously qualified range, its two live Flat roles
+    /// and its original Nest reservation branch. The creator can then leave.
+    pub fn reserve_recoverable_span(
+        &mut self,
+        range: InternalRange,
+        grant: HoldingAccess<NestReserve>,
+        window: &RecoveryWindow<'_>,
+        ceiling: Rights,
+        mode: TurnMode,
+    ) -> Result<SpanId, Error> {
+        if !matches!(
+            ceiling,
+            Rights::READ | Rights::READ_WRITE | Rights::READ_EXECUTE
+        ) {
+            return Err(Error::Scope);
+        }
+        self.check_span_reservation(range)?;
+        let source = window.for_span(range).map_err(Error::Flat)?;
+        let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
+        let mut plan = space.plan();
+        self.plan_span_reservation(&mut plan);
+        grant.plan(&mut plan).map_err(Error::Pend)?;
+        source.plan(&mut plan).map_err(Error::Flat)?;
+        plan.acquire(mode, |held| {
+            source.preflight(held).map_err(Error::Flat)?;
+            let at = held
+                .access(self.binding.state())
+                .expect("original Nest")
+                .recovery
+                .iter()
+                .position(Option::is_none)
+                .ok_or(Error::Capacity)?;
+            let id = self.reserve_span_held(held, range, grant)?;
+            source.register(held, id, NestId::use_target::<SpanId>(id.0));
+            let state = held.access(self.binding.state()).expect("reserved Nest");
+            state.spans.mark_recoverable(id);
+            state.recovery[at] = Some(Recovery {
+                id,
+                source,
+                ceiling,
+            });
+            Ok(id)
+        })?
+    }
+
+    /// Independent source owner advances one original binding. Once the
+    /// source or Span closes, its address stays reserved even after its roles
+    /// and Flat slot are returned. Existing physical accesses must exit first.
+    pub fn settle_recovery_source(&mut self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
+        let binding = self.binding;
+        let (at, original) = binding.state().acquire(|state| {
+            state.spans.observe(id)?;
+            state
+                .recovery
+                .iter()
+                .enumerate()
+                .find_map(|(i, r)| r.filter(|r| r.id == id).map(|r| (i, r.source)))
+                .ok_or(Error::Gone)
+        })??;
+        let mut space = TurnWorkspace::<4>::new();
+        let mut plan = space.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        original.plan(&mut plan).map_err(Error::Flat)?;
+        plan.acquire(mode, |held| {
+            let state = held.access(binding.state()).expect("original Nest");
+            if state.recovery[at].is_none_or(|r| r.id != id) {
+                return Err(Error::Gone);
+            }
+            let span = state.spans.observe(id)?;
+            let open =
+                span.phase == SpanPhase::Open && state.record(binding.id())?.phase == Phase::Open;
+            if open {
+                match original.validate(held) {
+                    Ok(()) => return Err(Error::Busy),
+                    Err(
+                        flat::Error::Shut
+                        | flat::Error::Pend(pend::Error::Revoked | pend::Error::Exhausted),
+                    ) => {}
+                    Err(e) => return Err(Error::Flat(e)),
+                }
+            }
+            let state = held.access(binding.state()).expect("original Nest");
+            if state.mappings.overlaps(span.range) {
+                return Err(Error::Busy);
+            }
+            original
+                .unregister(held, id, NestId::use_target::<SpanId>(id.0))
+                .map_err(Error::Flat)?;
+            held.access(binding.state())
+                .expect("original Nest")
+                .recovery[at] = None;
+            Ok(())
+        })?
+    }
+}

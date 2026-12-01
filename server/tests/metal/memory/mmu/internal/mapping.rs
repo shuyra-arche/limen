@@ -328,7 +328,18 @@ pub(super) unsafe fn check(
         )
     };
     unsafe { flat_conversion::check(owner, allowance, physical, mapped, address, &load, &store) };
-    unsafe { flat_recoverable::check(owner, allowance, physical, mapped, address, &load, &store) };
+    unsafe {
+        flat_recoverable::check(
+            owner,
+            nest_issuer,
+            allowance,
+            physical,
+            mapped,
+            address,
+            &load,
+            &store,
+        )
+    };
     static IMAGE: image::Image = image::Image::new();
     unsafe {
         image::check(

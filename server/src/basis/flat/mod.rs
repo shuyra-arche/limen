@@ -23,6 +23,8 @@ pub(crate) use maintenance::PAIR_MAINTENANCE_TURNS;
 mod retirement;
 
 pub use authority::{FlatIssuer, FlatPermit, FlatRight};
+#[cfg(limen_cooperative)]
+pub(in crate::basis) use content::BoundSource;
 use content::Disposition;
 pub use content::{
     ContentAction, ContentBoundary, ContentConfirmation, ContentConfirmationReceipt,
