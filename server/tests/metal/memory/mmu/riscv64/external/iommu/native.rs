@@ -1,3 +1,5 @@
+#[path = "fixed.rs"]
+mod fixed;
 #[path = "nested.rs"]
 mod nested;
 #[path = "owned.rs"]
@@ -100,7 +102,8 @@ pub fn check(boot: Boot<'_>) {
         .unwrap()
         .unwrap()
         .hertz();
-    let mut endpoints = [
+    fixed::check_topology(&tree);
+    let endpoints = [
         pci::Edu::open(
             &tree,
             range,
@@ -120,8 +123,19 @@ pub fn check(boot: Boot<'_>) {
             u64::from(hertz),
         ),
     ];
-    let mut window =
+    let window =
         unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() };
+    let (window, endpoints) = fixed::check(&tree, window, endpoints);
+    translated(&boot, window, endpoints);
+}
+
+#[inline(never)]
+fn translated(boot: &Boot<'_>, mut window: DeviceWindow<'static>, mut endpoints: [pci::Edu; 2]) {
+    for endpoint in &mut endpoints {
+        // The fixed group returned each original PCI control in Off. The
+        // original translated fixture now owns both stopped, idle devices.
+        unsafe { endpoint.source.enable() }.unwrap();
+    }
     let root = physical(&raw mut DIRECTORY);
     let storage = Storage {
         page: unsafe { &mut *(&raw mut DIRECTORY) },
@@ -312,7 +326,7 @@ pub fn check(boot: Boot<'_>) {
     endpoints[0].source.stop().unwrap();
     endpoints[1].source.stop().unwrap();
     unsafe { binding::retire(&mut controller, other, |_| {}) };
-    owned::check(&boot, &mut controller, &mut endpoints[0]);
+    owned::check(boot, &mut controller, &mut endpoints[0]);
     let (returned, original) = retry(|| controller.shut_queue());
     assert_eq!(original, address);
     assert_eq!(core::ptr::from_ref(returned).addr() as u64, original.get());
