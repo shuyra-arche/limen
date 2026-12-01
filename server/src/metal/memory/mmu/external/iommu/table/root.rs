@@ -1,0 +1,76 @@
+//! An immutable first-stage tree retained across directory and command use.
+use super::Sv39;
+use crate::metal::{
+    memory::mmu::{
+        table::{Exposure, Node, TableError, TableId, TableStore},
+        treaty::TableMaterial,
+    },
+    sync::treaty::TurnMode,
+};
+use limen_treaty::model::PhysicalAddress;
+
+/// Dropping this handle leaves the original material retained. A copied root
+/// address is never evidence that an IOMMU finished using the tree.
+#[must_use]
+pub struct FrozenTree<M: TableMaterial> {
+    table: &'static TableStore<M, Sv39>,
+    id: TableId,
+    root: PhysicalAddress,
+}
+
+impl<M: TableMaterial> FrozenTree<M> {
+    /// Freeze the initialized root. Linked children already retain their
+    /// original material and exclude private writers under their parent.
+    pub fn prepare(
+        table: &'static TableStore<M, Sv39>,
+        id: TableId,
+        mode: TurnMode,
+    ) -> Result<Self, TableError<M::Error>> {
+        if table.level != 2 {
+            return Err(TableError::Layout);
+        }
+        let root = table.with_node(id, mode, |node, held| {
+            let page = node.private()?;
+            page.material.freeze(held).map_err(TableError::Material)?;
+            page.exposure = Exposure::Root(());
+            Ok(page.physical().start())
+        })?;
+        Ok(Self { table, id, root })
+    }
+
+    pub fn id(&self) -> TableId {
+        self.id
+    }
+
+    pub fn physical(&self) -> PhysicalAddress {
+        self.root
+    }
+
+    /// # Safety
+    /// Exclude future installations of this original root. All directory
+    /// entries, cached translations and walks that could still reach its
+    /// material must have retired, including every uncertain command. Stop
+    /// and settle the original source and interconnect obligations separately.
+    pub unsafe fn begin_retirement(
+        self,
+        mode: TurnMode,
+    ) -> Result<TreeRetirement<M>, (Self, TableError<M::Error>)> {
+        let result = self.table.with_node(self.id, mode, |node, held| {
+            let Node::Admitted(page) = node else {
+                return Err(TableError::State);
+            };
+            if page.exposure != Exposure::Root(()) {
+                return Err(TableError::State);
+            }
+            unsafe { page.material.thaw(held) }.map_err(TableError::Material)?;
+            page.exposure = Exposure::Retiring(self.id);
+            Ok(())
+        });
+        match result {
+            Ok(()) => Ok(TreeRetirement::new(self.table, self.id)),
+            Err(e) => Err((self, e)),
+        }
+    }
+}
+
+pub type TreeRetirement<M> = crate::metal::memory::mmu::table::TreeRetirement<M, Sv39>;

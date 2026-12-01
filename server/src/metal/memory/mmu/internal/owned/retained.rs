@@ -6,11 +6,7 @@ use super::{
 };
 use crate::metal::memory::mmu::treaty::{LocalContext, SwitchError};
 #[cfg(limen_cooperative)]
-use crate::metal::memory::mmu::{
-    internal::InternalFormat,
-    internal::format::CLAIM_WORDS,
-    table::retirement::{Retirement, TableProgress},
-};
+use crate::metal::memory::mmu::{internal::InternalFormat, internal::format::CLAIM_WORDS};
 use limen_treaty::model::PhysicalAddress;
 
 /// Linear ownership of a frozen tree with no outstanding installation.
@@ -173,31 +169,14 @@ impl<M: TableMaterial> RetainedRoot<M> {
             Ok(())
         });
         match result {
-            Ok(()) => Ok(RootRetirement(Some(Retirement::new(self.table, self.id)))),
+            Ok(()) => Ok(RootRetirement::new(self.table, self.id)),
             Err(e) => Err((self, e)),
         }
     }
 }
 
 #[cfg(limen_cooperative)]
-#[must_use]
-pub struct RootRetirement<M: TableMaterial>(Option<Retirement<M, InternalFormat>>);
-
-#[cfg(limen_cooperative)]
-impl<M: TableMaterial> RootRetirement<M> {
-    /// Advance one original return. Completion is idempotent even after
-    /// reuse of the original storage has started.
-    pub fn advance(&mut self, mode: TurnMode) -> Result<TableProgress, TableError<M::Error>> {
-        let Some(original) = self.0.as_mut() else {
-            return Ok(TableProgress::Complete);
-        };
-        let progress = original.advance(mode)?;
-        if progress == TableProgress::Complete {
-            self.0 = None;
-        }
-        Ok(progress)
-    }
-}
+pub type RootRetirement<M> = crate::metal::memory::mmu::table::TreeRetirement<M, InternalFormat>;
 
 impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
     /// Transfer a never-installed or fully withdrawn private tree. A live

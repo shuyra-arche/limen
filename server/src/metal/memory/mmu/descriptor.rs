@@ -1,4 +1,4 @@
-//! Private descriptor layout for the admitted 4 KiB CPU table formats.
+//! Aligned 64-bit little-endian descriptors in the admitted 4 KiB formats.
 
 use core::mem::{MaybeUninit, size_of};
 #[cfg(limen_cooperative)]

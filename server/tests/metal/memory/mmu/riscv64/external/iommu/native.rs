@@ -1,5 +1,7 @@
 #[path = "nested.rs"]
 mod nested;
+#[path = "owned.rs"]
+mod owned;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 #[path = "../../../external/binding.rs"]
 mod binding;
@@ -303,7 +305,10 @@ pub fn check(boot: Boot<'_>) {
     }
     unsafe { endpoints[0].source.enable() }.unwrap();
     nested::check(&mut controller, &mut endpoints[0]);
+    endpoints[0].source.stop().unwrap();
+    endpoints[1].source.stop().unwrap();
     unsafe { binding::retire(&mut controller, other, |_| {}) };
+    owned::check(&boot, &mut controller, &mut endpoints[0]);
     let (returned, original) = retry(|| controller.shut_queue());
     assert_eq!(original, address);
     assert_eq!(core::ptr::from_ref(returned).addr() as u64, original.get());

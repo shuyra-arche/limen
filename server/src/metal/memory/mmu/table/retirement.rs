@@ -147,8 +147,8 @@ impl<M: TableMaterial, F: TableFormat> Retirement<M, F> {
     }
 
     /// One bounded step, with no Turn held across an Allocator call.
-    /// The original local owner has already restored the native context
-    /// and closed the root to editing and native reinstallation.
+    /// The original owner has already closed the root to editing and new
+    /// users, and confirmed withdrawal of its native accesses and walks.
     pub(in crate::metal::memory::mmu) fn advance(
         &mut self,
         mode: TurnMode,
@@ -394,5 +394,30 @@ impl<M: TableMaterial, F: TableFormat> Copy for Parent<M, F> {}
 impl<M: TableMaterial, F: TableFormat> Clone for Parent<M, F> {
     fn clone(&self) -> Self {
         *self
+    }
+}
+
+/// One durable cursor into the original tree. A completed return remains
+/// settled even after callers reuse the original node storage.
+#[must_use]
+pub struct TreeRetirement<M: TableMaterial, F: TableFormat>(Option<Retirement<M, F>>);
+
+impl<M: TableMaterial, F: TableFormat> TreeRetirement<M, F> {
+    pub(in crate::metal::memory::mmu) fn new(
+        table: &'static TableStore<M, F>,
+        id: TableId,
+    ) -> Self {
+        Self(Some(Retirement::new(table, id)))
+    }
+
+    pub fn advance(&mut self, mode: TurnMode) -> Result<TableProgress, TableError<M::Error>> {
+        let Some(current) = self.0.as_mut() else {
+            return Ok(TableProgress::Complete);
+        };
+        let progress = current.advance(mode)?;
+        if progress == TableProgress::Complete {
+            self.0 = None;
+        }
+        Ok(progress)
     }
 }
