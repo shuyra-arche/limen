@@ -433,6 +433,7 @@ impl LocalNest<'_, '_> {
             if state.record(binding.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
             }
+            state.allows_new_effect(range)?;
             placement.check(state, binding.id(), range)?;
             state.mappings.prepare(binding.id(), range)?;
             match placement {
@@ -465,6 +466,7 @@ impl LocalNest<'_, '_> {
                 if state.record(binding.id())?.phase == Phase::Draining {
                     return Err(Error::Shut);
                 }
+                state.allows_new_effect(range)?;
                 placement.check(state, binding.id(), range)?;
                 let (position, id) = state.mappings.prepare(binding.id(), range)?;
                 if let Some(source) = source {

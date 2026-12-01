@@ -931,6 +931,9 @@ impl Editor<'_, '_, '_> {
                     return Err(Error::Cell(cell::Error::Shut));
                 }
                 let (placement, range) = (original.placement, original.range);
+                if input.is_some() {
+                    state.allows_new_effect(range)?;
+                }
                 placement.check(state, binding.id(), range)?;
                 let original = state.view(id)?;
                 if original.projection.phase != ProjectionPhase::Active {
@@ -1161,5 +1164,59 @@ impl Editor<'_, '_, '_> {
             return Ok(ProjectionProgress::Pending);
         }
         self.settle_projection(id, mode)
+    }
+}
+
+impl State {
+    pub(in super::super) fn projection_retained(
+        &mut self,
+        id: ProjectionId,
+    ) -> Result<bool, Error> {
+        match self.view(id) {
+            Ok(_) => Ok(true),
+            Err(Error::Gone) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// All current leaves at this address must be stable before we promise
+    /// that no later installation or expansion can bypass the exclusion.
+    pub(in super::super) fn exclusion_range(
+        &mut self,
+        id: ProjectionId,
+        source: super::super::RequesterSlotId,
+        reservation: Option<super::super::RequesterReservation>,
+    ) -> Result<InternalRange, Error> {
+        let original = self.view(id)?;
+        let range = original.range;
+        if !original
+            .projection
+            .access
+            .admits_requester(id.context(), source, reservation)
+        {
+            return Err(Error::Scope);
+        }
+        let mapping = self.mappings.original(id.mapping())?;
+        if mapping.accepting == 0 {
+            return Err(Error::Shut);
+        }
+        if let Inline::Live(view) = &mapping.primary
+            && view.phase != ProjectionPhase::Active
+        {
+            return Err(Error::Busy);
+        }
+        let mut next = mapping.first_peer;
+        while let Some(id) = next {
+            let view = self
+                .secondaries
+                .as_mut()
+                .expect("retained peer directory")
+                .original(id)?;
+            if view.projection.phase != ProjectionPhase::Active {
+                return Err(Error::Busy);
+            }
+            next = view.next;
+        }
+        Ok(range)
     }
 }
