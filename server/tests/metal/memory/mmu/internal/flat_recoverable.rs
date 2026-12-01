@@ -68,16 +68,17 @@ static STAGE_HOLD: DirectSlot<flat::FlatPermit> = DirectSlot::new();
 static STAGE_CONTROL: [DirectSlot<flat::FlatPermit>; 2] = [const { DirectSlot::new() }; 2];
 static STAGE_HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
 static STAGE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
-static CANDIDATE_SPENDING: InitialSpend = InitialSpend::for_cells();
-static CANDIDATE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
+static CANDIDATE_SPENDING: [InitialSpend; 2] = [const { InitialSpend::for_cells() }; 2];
+static CANDIDATE_ALLOCATION: [AllocationConstruction; 2] =
+    [const { AllocationConstruction::new() }; 2];
 static RECOVERED_CELL: CellConstruction = CellConstruction::new();
 static CANDIDATE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static RESIDENT_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static NATIVE_ACCESS: AccessPreparation = AccessPreparation::new();
 static COPY: MaintenanceCopy = MaintenanceCopy::new();
-static EVIDENCE: [ContentEvidenceIssue; 2] = [const { ContentEvidenceIssue::new() }; 2];
-static PROOFS: [ContentEvidenceReceiver; 2] = [const { ContentEvidenceReceiver::new() }; 2];
-static CONFIRMATIONS: [ContentConfirmation; 2] = [const { ContentConfirmation::new() }; 2];
+static EVIDENCE: [ContentEvidenceIssue; 4] = [const { ContentEvidenceIssue::new() }; 4];
+static PROOFS: [ContentEvidenceReceiver; 4] = [const { ContentEvidenceReceiver::new() }; 4];
+static CONFIRMATIONS: [ContentConfirmation; 4] = [const { ContentConfirmation::new() }; 4];
 
 struct Confirmation {
     decision: ContentDecisionId,
@@ -240,6 +241,8 @@ fn maintenance_done(
 }
 
 unsafe fn candidate_input(
+    funding: &'static InitialSpend,
+    receiving: &'static AllocationConstruction,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -249,7 +252,7 @@ unsafe fn candidate_input(
     let mut spending = None;
     let mut closing = None;
     unsafe {
-        CANDIDATE_SPENDING.publish_initial(
+        funding.publish_initial(
             allowance,
             length,
             alignment,
@@ -276,12 +279,10 @@ unsafe fn candidate_input(
         }
     };
     assert_eq!(candidate.physical(), physical);
-    let allocation = spending
-        .reserve(candidate, &CANDIDATE_ALLOCATION, Fast)
-        .unwrap();
-    assert_eq!(spending.issue(&CANDIDATE_ALLOCATION, Fast), Ok(allocation));
+    let allocation = spending.reserve(candidate, receiving, Fast).unwrap();
+    assert_eq!(spending.issue(receiving, Fast), Ok(allocation));
     let mut material = None;
-    unsafe { CANDIDATE_ALLOCATION.take(&mut material) }.unwrap();
+    unsafe { receiving.take(&mut material) }.unwrap();
     let material = unsafe { MappedStorage::prepare(material.unwrap(), mapped(physical)) }
         .ok()
         .unwrap();
@@ -471,270 +472,379 @@ pub(super) unsafe fn check(
     ] = roles;
     issuer.acknowledge(offer, receipts).unwrap();
     let control = flat.recovery_maintenance_control(current, Fast).unwrap();
-    let (spending, closing, allocation, material) =
-        unsafe { candidate_input(allowance, candidate_ram, mapped) };
-    let (held, round, ticket) = flat
-        .create_candidate(
-            page,
-            &RECOVERED_CELL,
-            candidate_cell_slot,
-            spending,
-            material,
-            &candidate_hold,
-            &authority,
-            &current,
-            settlement_release.reference(),
-            &CANDIDATE_MAINTENANCE,
-            Fast,
-        )
-        .unwrap_or_else(|(_, error)| panic!("original closed Candidate: {error:?}"));
-    closing.revoke().unwrap();
-    spending.release().unwrap();
-    let original = flat.inspect(page).unwrap().unwrap();
-    assert_eq!(original.held, held);
-    let cell = original.cell;
-    assert_eq!(original.physical, candidate_ram);
-    assert_eq!(
-        flat.maintenance_phase(held, round, Fast),
-        Ok(MaintenancePhase::Quiescent { after: None })
-    );
-    assert_eq!(
-        RECOVERED_CELL.prepare(cell, bytes, Rights::READ, &NATIVE_ACCESS, Fast),
-        Err(cell::Error::Shut)
-    );
-    assert_eq!(NATIVE_ACCESS.observe(), Ok(None));
-
-    let input = MaintenanceSlice {
-        held,
-        round,
-        after: None,
-        control,
-        authority: &RECOVERED_CELL,
-        range: bytes,
-    };
-    let restored = unsafe { copy(&stage, backing, &flat, input) };
-    backing.after = Some(restored[0]);
-    let restore_boundary = ContentBoundary {
-        held,
-        maintenance: round,
-        after: Some(restored[1]),
-    };
-    let version = NonZeroU64::new(1).unwrap();
-    let restore = confirm(
-        &flat,
-        &authority,
-        ContentSpec {
-            boundary: restore_boundary,
-            action: ContentAction::Restore(version),
-        },
-        0,
-    );
-    let publication = ContentPublication {
-        decision: restore.decision,
-        version,
-    };
-    assert!(
-        flat.select_recoverable(
-            held,
-            publication,
-            &select,
-            &RECOVERED_CELL,
-            bytes,
-            Rights::READ,
-            &NATIVE_ACCESS,
-            Fast
-        )
-        .is_err()
-    );
-    assert!(
-        flat.open_content(
-            ContentBoundary {
-                after: Some(restored[0]),
-                ..restore_boundary
-            },
-            ticket,
-            &current,
-            restore.decision,
-            &restore.evidence,
-            Fast
-        )
-        .is_err()
-    );
-    assert_eq!(
-        RECOVERED_CELL.prepare(cell, bytes, Rights::READ, &NATIVE_ACCESS, Fast),
-        Err(cell::Error::Shut)
-    );
-    flat.open_content(
-        restore_boundary,
-        ticket,
-        &current,
-        restore.decision,
-        &restore.evidence,
-        Fast,
-    )
-    .unwrap();
-    maintenance_done(restore_boundary, ticket, MaintenanceResult::Opened);
-    let restored_decision = flat
-        .inspect_content(&authority, restore.decision, Fast)
-        .unwrap();
-    assert_eq!(restored_decision.state, ContentState::Restored(publication));
-    restore.release();
-    let resident_access = flat
-        .select_recoverable(
-            held,
-            publication,
-            &select,
-            &RECOVERED_CELL,
-            bytes,
-            Rights::READ_WRITE,
-            &NATIVE_ACCESS,
-            Fast,
-        )
-        .unwrap();
-    let resident_address = address + PAGE;
     assert!(
         flat.recovery_window(source_range, select, source, Fast)
-            .is_err()
-    );
-    assert!(
-        flat.recovery_window(page.range(recovery_pages).unwrap(), source, select, Fast)
             .is_err()
     );
     let window = flat
         .recovery_window(source_range, source, select, Fast)
         .unwrap();
-    let resident = window.page(held, publication);
-    let obsolete = window.page(
-        held,
-        ContentPublication {
-            version: NonZeroU64::new(2).unwrap(),
-            ..publication
-        },
-    );
-    let span = owner
-        .reserve_span(range(address, address + 2 * PAGE))
-        .unwrap();
-    for (destination, proposed) in [(address, &resident), (resident_address, &obsolete)] {
+    // Keep the same Flat, window, virtual address and RAM staging cell across both
+    // residencies. The first Cell and its physical allocation must be returned
+    // before the same physical page can back the second, independently issued Cell.
+    let mut previous = None;
+    for cycle in 0..2 {
+        let (spending, closing, allocation, material) = unsafe {
+            candidate_input(
+                &CANDIDATE_SPENDING[cycle],
+                &CANDIDATE_ALLOCATION[cycle],
+                allowance,
+                candidate_ram,
+                mapped,
+            )
+        };
+        let (held, round, ticket) = flat
+            .create_candidate(
+                page,
+                &RECOVERED_CELL,
+                candidate_cell_slot,
+                spending,
+                material,
+                &candidate_hold,
+                &authority,
+                &current,
+                settlement_release.reference(),
+                &CANDIDATE_MAINTENANCE,
+                Fast,
+            )
+            .unwrap_or_else(|(_, error)| panic!("original closed Candidate: {error:?}"));
+        closing.revoke().unwrap();
+        spending.release().unwrap();
+        let original = flat.inspect(page).unwrap().unwrap();
+        assert_eq!(original.held, held);
+        let cell = original.cell;
+        assert_eq!(original.physical, candidate_ram);
         assert_eq!(
-            unsafe {
-                owner.map_resident(
-                    span,
-                    InternalAddress::new(destination),
-                    &NATIVE_ACCESS,
-                    resident_access,
-                    proposed,
-                    Fast,
-                )
-            },
-            Err(limen_server::basis::nest::Error::Flat(flat::Error::Scope))
+            flat.maintenance_phase(held, round, Fast),
+            Ok(MaintenancePhase::Quiescent { after: None })
         );
-        assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
         assert_eq!(
-            owner.mapping_at(InternalAddress::new(destination)),
-            Ok(None)
+            RECOVERED_CELL.prepare(cell, bytes, Rights::READ, &NATIVE_ACCESS, Fast),
+            Err(cell::Error::Shut)
         );
-    }
-    let mapping = unsafe {
-        owner.map_resident(
-            span,
-            InternalAddress::new(resident_address),
-            &NATIVE_ACCESS,
-            resident_access,
-            &resident,
-            Fast,
-        )
-    }
-    .unwrap();
-    assert_eq!(
-        unsafe { owner.advance_projection(mapping.projection(), Fast) },
-        Ok(ProjectionProgress::Active)
-    );
-    let first_view = NativeView {
-        span,
-        mapping,
-        access: resident_access,
-    };
-    assert_eq!(load(resident_address + 8), INITIAL_WORD);
-    assert_eq!(load(resident_address + PAGE - 8), FAR_WORD);
-    store(resident_address + 8, UPDATED_WORD);
-    assert_eq!(load(resident_address + 8), UPDATED_WORD);
+        assert_eq!(NATIVE_ACCESS.observe(), Ok(None));
 
-    owner.begin_unmap(mapping).unwrap();
-    unsafe { finish_unmap(owner, first_view) };
-    let next = flat
-        .select_recoverable(
+        let input = MaintenanceSlice {
             held,
-            publication,
-            &select,
-            &RECOVERED_CELL,
-            bytes,
-            Rights::READ_WRITE,
-            &NATIVE_ACCESS,
+            round,
+            after: None,
+            control,
+            authority: &RECOVERED_CELL,
+            range: bytes,
+        };
+        let restored = unsafe { copy(&stage, backing, &flat, input) };
+        backing.after = Some(restored[0]);
+        let restore_boundary = ContentBoundary {
+            held,
+            maintenance: round,
+            after: Some(restored[1]),
+        };
+        let version = NonZeroU64::new(1).unwrap();
+        let wrong_version = NonZeroU64::new(2).unwrap();
+        let restore = confirm(
+            &flat,
+            &authority,
+            ContentSpec {
+                boundary: restore_boundary,
+                action: ContentAction::Restore(version),
+            },
+            2 * cycle,
+        );
+        let publication = ContentPublication {
+            decision: restore.decision,
+            version,
+        };
+        assert!(
+            flat.select_recoverable(
+                held,
+                publication,
+                &select,
+                &RECOVERED_CELL,
+                bytes,
+                Rights::READ,
+                &NATIVE_ACCESS,
+                Fast
+            )
+            .is_err()
+        );
+        assert!(
+            flat.open_content(
+                ContentBoundary {
+                    after: Some(restored[0]),
+                    ..restore_boundary
+                },
+                ticket,
+                &current,
+                restore.decision,
+                &restore.evidence,
+                Fast
+            )
+            .is_err()
+        );
+        assert_eq!(
+            RECOVERED_CELL.prepare(cell, bytes, Rights::READ, &NATIVE_ACCESS, Fast),
+            Err(cell::Error::Shut)
+        );
+        flat.open_content(
+            restore_boundary,
+            ticket,
+            &current,
+            restore.decision,
+            &restore.evidence,
             Fast,
         )
         .unwrap();
-    let span = owner
-        .reserve_span(range(address, address + 2 * PAGE))
-        .unwrap();
-    recipients[1]
-        .read(receipts[1])
-        .unwrap()
-        .unwrap()
-        .1
-        .revoke()
-        .unwrap();
-    assert!(matches!(
-        unsafe {
+        maintenance_done(restore_boundary, ticket, MaintenanceResult::Opened);
+        let restored_decision = flat
+            .inspect_content(&authority, restore.decision, Fast)
+            .unwrap();
+        assert_eq!(restored_decision.state, ContentState::Restored(publication));
+        restore.release();
+        let resident_access = flat
+            .select_recoverable(
+                held,
+                publication,
+                &select,
+                &RECOVERED_CELL,
+                bytes,
+                Rights::READ_WRITE,
+                &NATIVE_ACCESS,
+                Fast,
+            )
+            .unwrap();
+        let resident_address = address + PAGE;
+        assert!(
+            flat.recovery_window(page.range(recovery_pages).unwrap(), source, select, Fast)
+                .is_err()
+        );
+        let resident = window.page(held, publication);
+        let obsolete = window.page(
+            held,
+            ContentPublication {
+                version: wrong_version,
+                ..publication
+            },
+        );
+        let span = owner
+            .reserve_span(range(address, address + 2 * PAGE))
+            .unwrap();
+        for (destination, proposed) in [(address, &resident), (resident_address, &obsolete)] {
+            assert_eq!(
+                unsafe {
+                    owner.map_resident(
+                        span,
+                        InternalAddress::new(destination),
+                        &NATIVE_ACCESS,
+                        resident_access,
+                        proposed,
+                        Fast,
+                    )
+                },
+                Err(limen_server::basis::nest::Error::Flat(flat::Error::Scope))
+            );
+            assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
+            assert_eq!(
+                owner.mapping_at(InternalAddress::new(destination)),
+                Ok(None)
+            );
+        }
+        if let Some((old_held, old_publication, old_cell, old_allocation)) = previous {
+            assert_ne!(old_held, held);
+            assert_ne!(old_cell, cell);
+            assert_ne!(old_allocation, allocation);
+            for old in [
+                window.page(old_held, old_publication),
+                window.page(held, old_publication),
+            ] {
+                assert!(
+                    unsafe {
+                        owner.map_resident(
+                            span,
+                            InternalAddress::new(resident_address),
+                            &NATIVE_ACCESS,
+                            resident_access,
+                            &old,
+                            Fast,
+                        )
+                    }
+                    .is_err()
+                );
+                assert_eq!(
+                    owner.mapping_at(InternalAddress::new(resident_address)),
+                    Ok(None)
+                );
+                assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
+            }
+        }
+        let mapping = unsafe {
             owner.map_resident(
                 span,
                 InternalAddress::new(resident_address),
                 &NATIVE_ACCESS,
-                next,
+                resident_access,
                 &resident,
                 Fast,
             )
-        },
-        Err(limen_server::basis::nest::Error::Flat(flat::Error::Pend(_)))
-    ));
-    assert_eq!(
-        owner.mapping_at(InternalAddress::new(resident_address)),
-        Ok(None)
-    );
-    assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(next)));
-    owner.begin_release_span(span).unwrap();
-    owner.finish_release_span(span).unwrap();
-    // The preparation still belongs to its caller. Exercise the preexisting
-    // ordinary mapping and maintenance path with that independent Cell grant.
-    let resident_view = unsafe { map(owner, resident_address, next) };
-    let residency = flat
-        .prepare_resident_maintenance(
+        }
+        .unwrap();
+        assert_eq!(
+            unsafe { owner.advance_projection(mapping.projection(), Fast) },
+            Ok(ProjectionProgress::Active)
+        );
+        let first_view = NativeView {
+            span,
+            mapping,
+            access: resident_access,
+        };
+        assert_eq!(
+            load(resident_address + 8),
+            if cycle == 0 {
+                INITIAL_WORD
+            } else {
+                UPDATED_WORD
+            }
+        );
+        assert_eq!(load(resident_address + PAGE - 8), FAR_WORD);
+        store(resident_address + 8, UPDATED_WORD);
+        assert_eq!(load(resident_address + 8), UPDATED_WORD);
+
+        let resident_view = if cycle == 0 {
+            first_view
+        } else {
+            owner.begin_unmap(mapping).unwrap();
+            unsafe { finish_unmap(owner, first_view) };
+            let next = flat
+                .select_recoverable(
+                    held,
+                    publication,
+                    &select,
+                    &RECOVERED_CELL,
+                    bytes,
+                    Rights::READ_WRITE,
+                    &NATIVE_ACCESS,
+                    Fast,
+                )
+                .unwrap();
+            let span = owner
+                .reserve_span(range(address, address + 2 * PAGE))
+                .unwrap();
+            recipients[1]
+                .read(receipts[1])
+                .unwrap()
+                .unwrap()
+                .1
+                .revoke()
+                .unwrap();
+            assert!(matches!(
+                unsafe {
+                    owner.map_resident(
+                        span,
+                        InternalAddress::new(resident_address),
+                        &NATIVE_ACCESS,
+                        next,
+                        &resident,
+                        Fast,
+                    )
+                },
+                Err(limen_server::basis::nest::Error::Flat(flat::Error::Pend(_)))
+            ));
+            assert_eq!(
+                owner.mapping_at(InternalAddress::new(resident_address)),
+                Ok(None)
+            );
+            assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(next)));
+            owner.begin_release_span(span).unwrap();
+            owner.finish_release_span(span).unwrap();
+            // The preparation still belongs to its caller. Exercise the preexisting
+            // ordinary mapping and maintenance path with that independent Cell grant.
+            unsafe { map(owner, resident_address, next) }
+        };
+        let residency = flat
+            .prepare_resident_maintenance(
+                held,
+                &current,
+                settlement_maintain.reference(),
+                &RESIDENT_MAINTENANCE,
+                Fast,
+            )
+            .unwrap();
+        flat.accept_resident_maintenance(held, residency, &settlement_maintain, Fast)
+            .unwrap();
+        let resident_round = flat
+            .begin_resident_maintenance(held, residency, &current, Fast)
+            .unwrap();
+        unsafe { drain(owner, &flat, held, resident_round, resident_view) };
+        let resident = MaintenanceSlice {
+            round: resident_round,
+            ..input
+        };
+        let saved = unsafe { copy(&flat, resident, &stage, backing) };
+        let preserve_boundary = ContentBoundary {
             held,
+            maintenance: resident_round,
+            after: Some(saved[0]),
+        };
+        backing.after = Some(saved[1]);
+        let preserve = confirm(
+            &flat,
+            &authority,
+            ContentSpec {
+                boundary: preserve_boundary,
+                action: ContentAction::Preserve(version),
+            },
+            2 * cycle + 1,
+        );
+        let balance_before_release = allowance.balance().unwrap();
+        assert!(
+            flat.release_content(
+                preserve_boundary,
+                residency,
+                &current,
+                &select,
+                preserve.decision,
+                &preserve.evidence,
+                Fast
+            )
+            .is_err()
+        );
+        flat.release_content(
+            preserve_boundary,
+            residency,
             &current,
-            settlement_maintain.reference(),
-            &RESIDENT_MAINTENANCE,
+            &release,
+            preserve.decision,
+            &preserve.evidence,
             Fast,
         )
         .unwrap();
-    flat.accept_resident_maintenance(held, residency, &settlement_maintain, Fast)
-        .unwrap();
-    let resident_round = flat
-        .begin_resident_maintenance(held, residency, &current, Fast)
-        .unwrap();
-    unsafe { drain(owner, &flat, held, resident_round, resident_view) };
-    let resident = MaintenanceSlice {
-        round: resident_round,
-        ..input
-    };
-    let saved = unsafe { copy(&flat, resident, &stage, backing) };
-    let preserve_boundary = ContentBoundary {
-        held,
-        maintenance: resident_round,
-        after: Some(saved[0]),
-    };
+        maintenance_done(preserve_boundary, residency, MaintenanceResult::Released);
+        assert_eq!(flat.inspect(page), Ok(None));
+        assert_eq!(allowance.balance(), Ok(balance_before_release));
+        unsafe { refund(delete, &RECOVERED_CELL, cell, candidate_ram, allocation) };
+        if cycle == 1 {
+            authority.release().unwrap();
+            recipients[0].acknowledge(receipts[0]).unwrap();
+            assert_eq!(
+                flat.inspect_content(&authority, preserve.decision, Fast),
+                Err(flat::Error::Pend(pend::Error::Receiver))
+            );
+        }
+        let preserved_decision = flat
+            .inspect_content(&history, preserve.decision, Fast)
+            .unwrap();
+        assert_eq!(preserved_decision.state, ContentState::Preserved(version));
+        preserve.release();
+
+        flat.acknowledge_content(&history, preserved_decision, Fast)
+            .unwrap();
+        flat.acknowledge_content(&history, restored_decision, Fast)
+            .unwrap();
+        previous = Some((held, publication, cell, allocation));
+    }
     let stage_boundary = ContentBoundary {
         held: stage_held,
         maintenance: stage_round,
-        after: Some(saved[1]),
+        after: backing.after,
     };
     stage
         .open_maintained(
@@ -755,60 +865,6 @@ pub(super) unsafe fn check(
     let stage_view = unsafe { map(owner, address, stage_read) };
     assert_eq!(load(address + 8), UPDATED_WORD);
     assert_eq!(load(address + PAGE - 8), FAR_WORD);
-    let preserve = confirm(
-        &flat,
-        &authority,
-        ContentSpec {
-            boundary: preserve_boundary,
-            action: ContentAction::Preserve(version),
-        },
-        1,
-    );
-    let balance_before_release = allowance.balance().unwrap();
-    assert!(
-        flat.release_content(
-            preserve_boundary,
-            residency,
-            &current,
-            &select,
-            preserve.decision,
-            &preserve.evidence,
-            Fast
-        )
-        .is_err()
-    );
-    flat.release_content(
-        preserve_boundary,
-        residency,
-        &current,
-        &release,
-        preserve.decision,
-        &preserve.evidence,
-        Fast,
-    )
-    .unwrap();
-    maintenance_done(preserve_boundary, residency, MaintenanceResult::Released);
-    assert_eq!(flat.inspect(page), Ok(None));
-    assert_eq!(allowance.balance(), Ok(balance_before_release));
-    unsafe { refund(delete, &RECOVERED_CELL, cell, candidate_ram, allocation) };
-    authority.release().unwrap();
-    recipients[0].acknowledge(receipts[0]).unwrap();
-    assert_eq!(
-        flat.inspect_content(&authority, preserve.decision, Fast),
-        Err(flat::Error::Pend(pend::Error::Receiver))
-    );
-    let preserved_decision = flat
-        .inspect_content(&history, preserve.decision, Fast)
-        .unwrap();
-    assert_eq!(preserved_decision.state, ContentState::Preserved(version));
-    assert_eq!(load(address + 8), UPDATED_WORD);
-    assert_eq!(load(address + PAGE - 8), FAR_WORD);
-    preserve.release();
-
-    flat.acknowledge_content(&history, preserved_decision, Fast)
-        .unwrap();
-    flat.acknowledge_content(&history, restored_decision, Fast)
-        .unwrap();
     flat.begin_delete(delete, Fast).unwrap();
     assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
     assert_eq!(flat.phase(), Ok(Phase::Retired));
@@ -843,8 +899,11 @@ pub(super) unsafe fn check(
         .acknowledge(stage_delete.receipt().unwrap().unwrap(), Fast)
         .unwrap();
     assert_eq!(allowance.balance(), Ok(before));
+    write(
+        "PASS resident-roundtrip native-copies=4 same-physical=1 new-cell=1 stale-publication-denied=1 updated-bytes=1 exact-refunds=3\n",
+    );
     write("PASS resident-source offset=1 version=1 revoked-reentry=1 preparation-retained=1\n");
     write(
-        "PASS recoverable-flat candidate-closed=1 restore=1 resident=1 preserve=1 native-copy=2 return=2\n",
+        "PASS recoverable-flat candidate-closed=1 restore=1 resident=1 preserve=1 native-copy=4 return=3\n",
     );
 }
