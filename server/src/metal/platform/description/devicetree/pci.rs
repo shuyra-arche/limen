@@ -1,5 +1,6 @@
 //! PCI requester routes in a retained firmware description.
 use super::{Error, Node, NodeId, cell};
+use limen_treaty::model::{ByteLength, PhysicalRange};
 
 /// The host and controller identities belong to the same immutable tree.
 /// The effective mask may make several requesters share the same input.
@@ -21,6 +22,38 @@ struct MapEntry<'tree, 'a> {
 }
 
 impl<'tree, 'a> Node<'tree, 'a> {
+    /// Resolve a generic ECAM function against this host's declared bus range
+    /// and translated register aperture. Each bus occupies 1 MiB.
+    pub fn pci_ecam_function(&self, requester: u16) -> Result<PhysicalRange, Error> {
+        if self.string(b"device_type")? != Some(b"pci")
+            || !self.compatible(b"pci-host-ecam-generic")?
+            || !enabled_path(*self)?
+        {
+            return Err(Error::Unsupported);
+        }
+        let buses = self.property(b"bus-range")?.ok_or(Error::Missing)?;
+        let ([first, last], []) = buses.as_chunks::<4>() else {
+            return Err(Error::Format);
+        };
+        let first = u32::from_be_bytes(*first);
+        let last = u32::from_be_bytes(*last);
+        let bus = u32::from(requester >> 8);
+        if last > 255 || !(first..=last).contains(&bus) {
+            return Err(Error::Range);
+        }
+        let aperture = self.register(0)?;
+        let offset = u64::from(u32::from(requester) - (first << 8)) << 12;
+        let page = aperture
+            .start()
+            .advance(ByteLength::new(offset))
+            .and_then(|start| start.range(ByteLength::new(4096)))
+            .ok_or(Error::Range)?;
+        if !aperture.covers(page) || !page.start().get().is_multiple_of(4096) {
+            return Err(Error::Range);
+        }
+        Ok(page)
+    }
+
     /// Resolve one PCI host's one-cell IOMMU map. An absent map or an unmatched
     /// requester yields no route. An observation confers no device authority.
     pub fn pci_iommu_route(&self, requester: u16) -> Result<Option<PciIommuRoute<'a>>, Error> {

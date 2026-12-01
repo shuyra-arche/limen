@@ -192,3 +192,30 @@ fn singleton_checks_routes_in_other_enabled_hosts() {
         );
     }
 }
+
+#[test]
+fn ecam_addresses_are_relative_to_the_first_bus_and_within_the_aperture() {
+    let resolve = |buses: &[u32], size, requester| {
+        let mut f = Fixture::root();
+        f.node(b"pci");
+        f.property(b"device_type", b"pci\0");
+        f.property(b"compatible", b"pci-host-ecam-generic\0");
+        f.cells(b"bus-range", buses);
+        f.cells(b"reg", &[0x8000_0000, size]);
+        f.end();
+        let bytes = f.finish();
+        let tree = DeviceTree::new(&bytes).unwrap();
+        tree.find_path(b"/pci")
+            .unwrap()
+            .unwrap()
+            .pci_ecam_function(requester)
+            .map(|range| (range.start().get(), range.length().get()))
+    };
+    assert_eq!(resolve(&[4, 5], 0x200000, 0x417), Ok((0x80017000, 4096)));
+    assert_eq!(resolve(&[4, 5], 0x200000, 0x5ff), Ok((0x801ff000, 4096)));
+    assert_eq!(resolve(&[4, 5], 0x1fffff, 0x5ff), Err(Error::Range));
+    for buses in [&[4, 4][..], &[7, 3], &[4, 256]] {
+        assert_eq!(resolve(buses, 0x200000, 0x500), Err(Error::Range));
+    }
+    assert_eq!(resolve(&[4], 0x200000, 0x400), Err(Error::Format));
+}

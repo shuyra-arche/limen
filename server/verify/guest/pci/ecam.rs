@@ -38,13 +38,10 @@ impl Edu {
         let route = host.pci_singleton_iommu_route(requester).unwrap().unwrap();
         let controller = tree.node(route.controller).unwrap();
         assert_eq!(controller.register(0).unwrap(), expected);
-        let ecam = host.register(0).unwrap();
-        let reg = ecam.start().get() + u64::from(requester) * 4096;
-        let cfg = PhysicalAddress::new(reg)
-            .range(ByteLength::new(4096))
-            .unwrap();
-        assert!(ecam.covers(cfg));
-        let mut cfg = unsafe { DeviceWindow::admit(cfg, InternalAddress::new(reg)).unwrap() };
+        let function = host.pci_ecam_function(requester).unwrap();
+        let mut cfg = unsafe {
+            DeviceWindow::admit(function, InternalAddress::new(function.start().get())).unwrap()
+        };
         assert_eq!(unsafe { cfg.read_u32(0) }.unwrap(), 0x11e8_1234);
         let saved = unsafe { cfg.read_u32(0x10) }.unwrap();
         assert_eq!(saved & 15, 0);
