@@ -204,6 +204,11 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
         self.translations != 0
     }
 
+    #[cfg(limen_cooperative)]
+    pub(crate) fn supports_window(&self, range: InternalRange) -> bool {
+        self.table.format.is_canonical_range(range)
+    }
+
     /// Admit an original vacant layout range or an exactly checked vacant
     /// interval of one already owned leaf table. Borrowed firmware paths
     /// never qualify. The exclusive LocalRoot owner preserves the layout

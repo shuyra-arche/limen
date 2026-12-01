@@ -1,0 +1,237 @@
+//! Publication of an Internal address domain before native installation.
+use super::*;
+use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
+
+/// Initial authority to create logical Contexts, attach the installed profile
+/// and close this exact Nest. Its stable storage pays for closure at publication.
+#[derive(Clone, Copy)]
+pub struct NestManagement(NestId);
+
+/// The constructor can transfer this independent close duty before admission.
+pub struct NestClose {
+    nest: &'static Nest,
+    id: NestId,
+}
+
+impl NestClose {
+    pub fn shut(&self) -> Result<(), Error> {
+        self.nest.state.acquire(|state| {
+            let record = state.record(self.id)?;
+            if record.installed.is_none() {
+                record.phase = Phase::Draining;
+            } else if record.phase == Phase::Open {
+                record.phase = Phase::Shutting;
+            }
+            Ok(())
+        })?
+    }
+}
+
+impl State {
+    fn shut_empty(&mut self, id: NestId) -> Result<(), Error> {
+        let record = self.record(id)?;
+        if record.installed.is_some() {
+            return Err(Error::State);
+        }
+        record.phase = Phase::Draining;
+        Ok(())
+    }
+
+    pub(super) fn next_nest(&self, nest: &Nest) -> Result<NestId, Error> {
+        if self.record.is_some() || !self.spans.is_empty() || !self.mappings.is_empty() {
+            return Err(Error::Busy);
+        }
+        Ok(NestId {
+            scope: ptr::from_ref(nest).addr(),
+            generation: Generation::next(self.generation).ok_or(Error::Exhausted)?,
+        })
+    }
+
+    pub(super) fn publish_nest(
+        &mut self,
+        id: NestId,
+        domain: Option<InternalRange>,
+        installed: Option<(TableId, Context)>,
+    ) {
+        self.generation = Some(id.generation);
+        self.record = Some(Record {
+            id,
+            domain,
+            installed,
+            phase: Phase::Open,
+            recoverable_refs: 0,
+        });
+    }
+}
+
+impl Nest {
+    /// Publish a page-aligned Internal domain and its first grant in one Turn.
+    pub fn publish_empty(
+        &'static self,
+        domain: InternalRange,
+        receiver: &'static DirectSlot<NestManagement>,
+        mode: TurnMode,
+    ) -> Result<
+        (
+            NestId,
+            HoldingAccess<NestManagement>,
+            BranchRevoker,
+            NestClose,
+        ),
+        Error,
+    > {
+        check_span_alignment(domain)?;
+        let mut space = TurnWorkspace::<3>::new();
+        let mut plan = space.plan();
+        plan.insert(&self.state).expect("original Nest");
+        receiver.plan_publication(&mut plan);
+        plan.acquire(mode, |held| {
+            let id = held
+                .access(&self.state)
+                .expect("original Nest")
+                .next_nest(self)?;
+            let (grant, revoker) = receiver
+                .publish(held, NestManagement(id))
+                .map_err(Error::Pend)?;
+            held.access(&self.state)
+                .expect("original Nest")
+                .publish_nest(id, Some(domain), None);
+            Ok((id, grant, revoker, NestClose { nest: self, id }))
+        })?
+    }
+
+    /// Publish an empty Context and its initial independent Inspect/Shut grant.
+    pub fn create_empty_context(
+        &self,
+        management: HoldingAccess<NestManagement>,
+        receiver: &'static DirectSlot<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), Error> {
+        let mut space = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
+        let mut plan = space.plan();
+        plan.insert(&self.state).expect("original Nest");
+        management.plan(&mut plan).map_err(Error::Pend)?;
+        receiver.plan_publication(&mut plan);
+        plan.acquire(mode, |held| {
+            let nest = management.resolve(held).map_err(Error::Pend)?.0;
+            let state = held.access(&self.state).expect("original Nest");
+            if state.record(nest)?.phase != Phase::Open {
+                return Err(Error::Shut);
+            }
+            let id = state
+                .contexts
+                .as_ref()
+                .ok_or(Error::Capacity)?
+                .next_id(nest)?;
+            let (grant, revoker) = receiver
+                .publish(held, ContextPermit::empty_management(id))
+                .map_err(Error::Pend)?;
+            held.access(&self.state)
+                .expect("original Nest")
+                .contexts
+                .as_mut()
+                .expect("preflighted directory")
+                .publish(id, None);
+            Ok((id, grant, revoker))
+        })?
+    }
+
+    /// After the exact Context closes, any successor can return its logical slot.
+    pub fn retire_empty_context(&self, id: ContextId) -> Result<(), Error> {
+        self.state.acquire(|state| {
+            state.record(id.nest())?;
+            state.contexts.as_mut().ok_or(Error::Gone)?.settle_empty(id)
+        })?
+    }
+
+    pub fn shut_empty(
+        &self,
+        management: HoldingAccess<NestManagement>,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
+        let mut plan = space.plan();
+        plan.insert(&self.state).expect("original Nest");
+        management.plan(&mut plan).map_err(Error::Pend)?;
+        plan.acquire(mode, |held| {
+            let id = management.resolve(held).map_err(Error::Pend)?.0;
+            held.access(&self.state)
+                .expect("original Nest")
+                .shut_empty(id)
+        })?
+    }
+
+    /// Inspect one prepaid position per step. Closing survives loss of its initiator.
+    pub fn advance_empty_retirement(&self, id: NestId) -> Result<Progress, Error> {
+        self.state.acquire(|state| {
+            let record = state.record(id)?;
+            if record.installed.is_some() || record.phase != Phase::Draining {
+                return Err(Error::State);
+            }
+            if state
+                .contexts
+                .as_mut()
+                .is_some_and(ContextIndex::drain_empty)
+            {
+                return Ok(Progress::Pending);
+            }
+            state.record = None;
+            Ok(Progress::Retired)
+        })?
+    }
+
+    /// Add a real installed root to the published domain. Existing exact Context
+    /// identities and the initial management grant retain their generations.
+    pub fn attach_local_root<'control, 'scope>(
+        &'static self,
+        management: HoldingAccess<NestManagement>,
+        root: LocalRoot<'control, 'scope, CellPage>,
+        mode: TurnMode,
+    ) -> Result<
+        (LocalNest<'control, 'scope>, NestIssuer),
+        (LocalRoot<'control, 'scope, CellPage>, Error),
+    > {
+        let accepted = (|| {
+            let installed = root.installed().ok_or(Error::State)?;
+            if root.has_translations() || root.has_pending_edit() {
+                return Err(Error::Busy);
+            }
+            let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
+            let mut plan = space.plan();
+            plan.insert(&self.state).expect("original Nest");
+            management.plan(&mut plan).map_err(Error::Pend)?;
+            plan.acquire(mode, |held| {
+                let id = management.resolve(held).map_err(Error::Pend)?.0;
+                let state = held.access(&self.state).expect("original Nest");
+                let record = state.record(id)?;
+                if record.phase != Phase::Open {
+                    return Err(Error::Shut);
+                }
+                if record.installed.is_some() {
+                    return Err(Error::Busy);
+                }
+                if !root.supports_window(record.domain.ok_or(Error::State)?) {
+                    return Err(Error::Scope);
+                }
+                record.installed = Some(installed);
+                Ok((
+                    Binding::candidate(self, ContextId::local(id)),
+                    state.contexts.as_mut().map(ContextIndex::take_materials),
+                ))
+            })?
+        })();
+        match accepted {
+            Ok((binding, context_material)) => Ok((
+                LocalNest {
+                    binding,
+                    context_material,
+                    root,
+                    work: Work::new(),
+                    retired: false,
+                },
+                NestIssuer::for_binding(binding),
+            )),
+            Err(error) => Err((root, error)),
+        }
+    }
+}

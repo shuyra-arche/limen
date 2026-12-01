@@ -349,7 +349,10 @@ impl Fixture {
             .ok()
             .unwrap();
         assert_eq!(id.nest(), owner.id());
-        assert_eq!(nest.inspect_context(admin, Fast).unwrap().root, original);
+        assert_eq!(
+            nest.inspect_context(admin, Fast).unwrap().root,
+            Some(original)
+        );
         assert_eq!(
             owner.offer_cpu_context(id, smp::peer()),
             Err(nest::Error::Scope)
@@ -465,7 +468,10 @@ pub(super) fn check_binding(
         }
     }
     assert_eq!(source.association(), Ok(None));
-    assert_eq!(nest.inspect_context(inspect, Fast).unwrap().root, original);
+    assert_eq!(
+        nest.inspect_context(inspect, Fast).unwrap().root,
+        Some(original)
+    );
     // An accepted continuous use outlives its caller. Its exact original
     // branch remains registered while the hardware withdrawal is pending.
     static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();

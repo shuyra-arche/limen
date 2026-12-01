@@ -514,7 +514,7 @@ fn check_contexts(
     let (id, admin, revoker) = owner.create_context(root, &ADMIN, Fast).ok().unwrap();
     assert_ne!(id, primary);
     assert_eq!(id.nest(), primary.nest());
-    assert_eq!(nest.observe_context(id).unwrap().root, first.id);
+    assert_eq!(nest.observe_context(id).unwrap().root, Some(first.id));
     assert_eq!(
         owner.advance_context_retirement(id, Fast),
         Err(nest::Error::State)
@@ -589,7 +589,7 @@ fn check_contexts(
     assert_ne!(id, next);
     assert_eq!(owner.shut_context(old_device), Err(nest::Error::Gone));
     assert_eq!(owner.shut_context(id), Err(nest::Error::Gone));
-    assert_eq!(nest.observe_context(next).unwrap().root, second.id);
+    assert_eq!(nest.observe_context(next).unwrap().root, Some(second.id));
     nest.shut_context_authorized(next_admin, Fast).unwrap();
     for _ in 0..16 {
         if owner.advance_context_retirement(next, Fast).unwrap() == Progress::Retired {
