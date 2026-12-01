@@ -107,6 +107,16 @@ impl Rights {
     }
 }
 
+#[cfg(limen_cooperative)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Audience {
+    Cpu(crate::basis::nest::ContextId),
+    Requester(
+        crate::basis::nest::ContextId,
+        crate::basis::nest::RequesterSlotId,
+    ),
+}
+
 /// Scope selected by the original physical access issuer. An explicit
 /// projection request permits the eligible members of one exact Context
 /// to use these bytes under the supplied rights.
@@ -114,7 +124,7 @@ impl Rights {
 pub struct AccessRequest {
     rights: Rights,
     #[cfg(limen_cooperative)]
-    context: Option<crate::basis::nest::ContextId>,
+    audience: Option<Audience>,
 }
 
 impl From<Rights> for AccessRequest {
@@ -124,17 +134,30 @@ impl From<Rights> for AccessRequest {
         Self {
             rights,
             #[cfg(limen_cooperative)]
-            context: None,
+            audience: None,
         }
     }
 }
 
 #[cfg(limen_cooperative)]
 impl AccessRequest {
+    /// Authorize the one separately qualified isolation group in this exact
+    /// device Context. The resulting access cannot be consumed by a CPU.
+    pub fn for_requester(
+        context: crate::basis::nest::ContextId,
+        source: crate::basis::nest::RequesterSlotId,
+        rights: Rights,
+    ) -> Self {
+        Self {
+            rights,
+            audience: Some(Audience::Requester(context, source)),
+        }
+    }
+
     pub fn for_context(context: crate::basis::nest::ContextId, rights: Rights) -> Self {
         Self {
             rights,
-            context: Some(context),
+            audience: Some(Audience::Cpu(context)),
         }
     }
 }
@@ -1022,7 +1045,7 @@ impl CellConstruction {
             #[cfg(limen_cooperative)]
             source: self,
             #[cfg(limen_cooperative)]
-            context: request.context,
+            audience: request.audience,
             access,
         });
         Ok(id)
@@ -1106,7 +1129,7 @@ impl Default for CellConstruction {
 
 struct Preparation {
     #[cfg(limen_cooperative)]
-    context: Option<crate::basis::nest::ContextId>,
+    audience: Option<Audience>,
     slot: &'static CellSlot,
     // The direct root belongs to this exact construction and Cell generation.
     // No additional authority or independent holding is created by preparation.

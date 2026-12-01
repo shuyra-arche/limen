@@ -1,0 +1,214 @@
+//! One closed-audience, ordinary data projection in an idle device tree.
+use super::super::{ContextId, ContextPermit, Error, Material, RequesterSlotId};
+use super::{
+    LocalNest, MappingId, ProjectRequest, Projection, ProjectionId, ProjectionPhase,
+    ProjectionProgress, projection_input,
+};
+use crate::basis::{
+    cell::{AccessId, AccessPreparation, Rights},
+    pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
+};
+use crate::metal::{
+    memory::mmu::{
+        external::iommu::{table::DeviceLeaf, translation::Access},
+        internal::PAGE_BYTES,
+    },
+    sync::treaty::{TurnMode, TurnWorkspace},
+};
+use limen_treaty::model::{ExternalAddress, InternalRange, PhysicalRange};
+
+pub(in crate::basis::nest::internal) struct DeviceWork {
+    pub(in crate::basis::nest::internal) id: ProjectionId,
+    source: RequesterSlotId,
+    range: InternalRange,
+    physical: PhysicalRange,
+    rights: Rights,
+    leaf: Option<DeviceLeaf>,
+}
+
+impl LocalNest<'_, '_> {
+    /// Project one page of an existing ordinary Mapping. The closed physical
+    /// audience and the Context grant join the original Nest, target Cell,
+    /// descriptor and any Span branch before publication. The device tree
+    /// stays unavailable for installation throughout this offline profile.
+    pub fn project_device(
+        &mut self,
+        mapping: MappingId,
+        context: ContextId,
+        permit: HoldingAccess<ContextPermit>,
+        source: RequesterSlotId,
+        receiver: &'static AccessPreparation,
+        access: AccessId,
+        mode: TurnMode,
+    ) -> Result<ProjectionId, Error> {
+        let binding = self.binding;
+        if mapping.nest() != self.id() || context.nest() != self.id() || context.is_local() {
+            return Err(Error::Scope);
+        }
+        let (input, _) = projection_input(receiver, access).map_err(Error::Cell)?;
+        let native = match input.rights() {
+            Rights::READ => Access::Read,
+            Rights::READ_WRITE => Access::ReadWrite,
+            _ => return Err(Error::Scope),
+        };
+        let request = ProjectRequest {
+            mapping,
+            context,
+            rights: input.rights(),
+            permit,
+        };
+        let (relation, _, span) = binding
+            .state()
+            .acquire(|state| state.project_position(request, super::Backend::IdleDevice))??;
+        let physical = input.physical();
+        if input.region() != relation.target
+            || physical.length().get() != PAGE_BYTES
+            || relation.range.length() != physical.length()
+        {
+            return Err(Error::Scope);
+        }
+        let key = context.directory_position().ok_or(Error::Scope)?;
+        let slot = self
+            .context_material
+            .as_mut()
+            .and_then(|slots| slots.get_mut(key.slot().index()))
+            .and_then(Option::as_mut)
+            .ok_or(Error::Gone)?;
+        let Material::Device(tree, work) = slot else {
+            return Err(Error::Scope);
+        };
+        if work.is_some() {
+            return Err(Error::Busy);
+        }
+        // Exclusive idle custody excludes old uses, installations and table edits.
+        let mut edit = unsafe { tree.edit_idle() };
+        let prepared = edit
+            .prepare_page(
+                ExternalAddress::new(relation.range.start().get()),
+                physical.start(),
+                native,
+                mode,
+            )
+            .map_err(Error::Table)?;
+        let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS + MAX_DEPTH }>::new();
+        let mut plan = workspace.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        permit.plan(&mut plan).map_err(Error::Pend)?;
+        input.plan(&mut plan);
+        prepared.plan(&mut plan);
+        if let Some(span) = span {
+            span.plan_admission(&mut plan).map_err(Error::Pend)?;
+        }
+        plan.acquire(mode, |held| {
+            if !permit
+                .resolve(held)
+                .map_err(Error::Pend)?
+                .admits_project(context)
+            {
+                return Err(Error::Scope);
+            }
+            let state = held.access(binding.state()).expect("original Nest");
+            let (current, id, current_span) =
+                state.project_position(request, super::Backend::IdleDevice)?;
+            if current != relation || current_span != span {
+                return Err(Error::Busy);
+            }
+            let checked = prepared.check(held).map_err(Error::Table)?;
+            let branch = permit.prepare_use(held, id.target()).map_err(Error::Pend)?;
+            let span_use = span
+                .map(|original| original.prepare_use(held, id.target()))
+                .transpose()
+                .map_err(Error::Pend)?;
+            let accepted = input
+                .accept_for_requester(held, id.consumer(), context, source)
+                .map_err(Error::Cell)?;
+            let authorization = branch.publish(held);
+            let span_registration = span_use.map(|branch| branch.publish(held));
+            // No writer or walker can intervene. The original data Cell and
+            // the table page are both retained in this same publication Turn.
+            let leaf = unsafe { checked.publish(held) };
+            *work = Some(DeviceWork {
+                id,
+                source,
+                range: relation.range,
+                physical,
+                rights: input.rights(),
+                leaf: Some(leaf),
+            });
+            let mut projection =
+                Projection::installing(input.rights(), accepted, Some(authorization), None);
+            projection.phase = ProjectionPhase::Active;
+            held.access(binding.state())
+                .expect("original Nest")
+                .publish_secondary(id, projection, span_registration);
+            Ok(id)
+        })?
+    }
+
+    /// Inspect the closed physical audience for this original device view.
+    pub fn device_projection_requester(&self, id: ProjectionId) -> Result<RequesterSlotId, Error> {
+        if id.mapping().nest() != self.id() {
+            return Err(Error::Scope);
+        }
+        let key = id.context().directory_position().ok_or(Error::Scope)?;
+        match self
+            .context_material
+            .as_ref()
+            .and_then(|slots| slots.get(key.slot().index()))
+            .and_then(Option::as_ref)
+        {
+            Some(Material::Device(_, Some(work))) if work.id == id => Ok(work.source),
+            _ => Err(Error::Gone),
+        }
+    }
+
+    /// Check continuous admission or remove the original offline descriptor
+    /// and settle just its physical access. Partial retirement stays in the
+    /// original Context position until the final joint settlement succeeds.
+    pub fn advance_device_projection(
+        &mut self,
+        id: ProjectionId,
+        mode: TurnMode,
+    ) -> Result<ProjectionProgress, Error> {
+        let binding = self.binding;
+        if id.mapping().nest() != self.id() {
+            return Err(Error::Scope);
+        }
+        let key = id.context().directory_position().ok_or(Error::Scope)?;
+        let slot = self
+            .context_material
+            .as_mut()
+            .and_then(|slots| slots.get_mut(key.slot().index()))
+            .and_then(Option::as_mut)
+            .ok_or(Error::Gone)?;
+        let Material::Device(tree, position) = slot else {
+            return Err(Error::Scope);
+        };
+        let work = position
+            .as_mut()
+            .filter(|work| work.id == id)
+            .ok_or(Error::Gone)?;
+        let phase =
+            binding.with_projection_gates(id, mode, super::Backend::IdleDevice, |view, _| {
+                Ok(view.projection.phase)
+            })?;
+        match phase {
+            ProjectionPhase::Active => return Ok(ProjectionProgress::Active),
+            ProjectionPhase::Removing => {}
+            _ => return Err(Error::State),
+        }
+        if let Some(leaf) = work.leaf.take() {
+            if let Err((original, error)) = unsafe { tree.edit_idle() }.unmap_page(leaf, mode) {
+                work.leaf = Some(original);
+                return Err(Error::Table(error));
+            }
+        }
+        let result = binding.complete_projection_removal(id, work.range, mode, |view, cell| {
+            view.access
+                .finish_locked(cell, id.consumer(), work.physical, work.rights, None)
+                .map_err(Error::Cell)
+        })?;
+        *position = None;
+        Ok(result)
+    }
+}

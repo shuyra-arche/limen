@@ -177,10 +177,10 @@ use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 /// must still join the original Context branch and Cell in the publication.
 #[derive(Clone, Copy)]
 pub struct ProjectRequest {
-    mapping: MappingId,
-    context: ContextId,
-    rights: crate::basis::cell::Rights,
-    permit: HoldingAccess<ContextPermit>,
+    pub(super) mapping: MappingId,
+    pub(super) context: ContextId,
+    pub(super) rights: crate::basis::cell::Rights,
+    pub(super) permit: HoldingAccess<ContextPermit>,
 }
 
 impl ProjectRequest {
@@ -208,9 +208,11 @@ impl LocalNest<'_, '_> {
             rights,
             permit,
         };
-        self.binding
-            .state()
-            .acquire(|state| state.project_position(request).map(|_| request))?
+        self.binding.state().acquire(|state| {
+            state
+                .project_position(request, super::Backend::InstalledCpu)
+                .map(|_| request)
+        })?
     }
 }
 
@@ -223,9 +225,10 @@ impl State {
         Ok(())
     }
 
-    fn project_position(
+    pub(super) fn project_position(
         &mut self,
         request: ProjectRequest,
+        backend: super::Backend,
     ) -> Result<
         (
             MappingObservation,
@@ -236,7 +239,7 @@ impl State {
     > {
         let context = request.context;
         if self.record(context.nest())?.phase != Phase::Open
-            || self.active_context(context)?.0 != Phase::Open
+            || backend.context_phase(self, context)? != Phase::Open
         {
             return Err(Error::Shut);
         }
@@ -302,7 +305,7 @@ impl Editor<'_, '_, '_> {
         let (input, leaf) = projection_input(receiver, access).map_err(Error::Cell)?;
         let (relation, _, span) = binding
             .state()
-            .acquire(|state| state.project_position(request))??;
+            .acquire(|state| state.project_position(request, super::Backend::InstalledCpu))??;
         if input.rights() != request.rights
             || input.region() != relation.target
             || !self
@@ -344,7 +347,8 @@ impl Editor<'_, '_, '_> {
                     return Err(Error::Scope);
                 }
                 let state = held.access(binding.state()).expect("original Nest");
-                let (current, id, current_span) = state.project_position(request)?;
+                let (current, id, current_span) =
+                    state.project_position(request, super::Backend::InstalledCpu)?;
                 if current_span != span {
                     return Err(Error::Busy);
                 }
@@ -390,17 +394,7 @@ impl Editor<'_, '_, '_> {
                         .expect("accepted native preparation"),
                 );
                 let state = held.access(binding.state()).expect("original Nest");
-                state
-                    .secondaries
-                    .as_mut()
-                    .expect("original directory")
-                    .publish(id, projection, span_registration);
-                state
-                    .mappings
-                    .original(request.mapping)
-                    .expect("original Mapping")
-                    .secondary = Some(id);
-                state.set_context_projection(id);
+                state.publish_secondary(id, projection, span_registration);
                 Ok(id)
             })
             .map_err(Error::from)
@@ -409,5 +403,24 @@ impl Editor<'_, '_, '_> {
             self.cancel_preparation(mode)?;
         }
         result
+    }
+}
+
+impl State {
+    pub(super) fn publish_secondary(
+        &mut self,
+        id: ProjectionId,
+        projection: Projection,
+        span: Option<crate::basis::pend::Registration>,
+    ) {
+        self.secondaries
+            .as_mut()
+            .expect("original directory")
+            .publish(id, projection, span);
+        self.mappings
+            .original(id.mapping())
+            .expect("original Mapping")
+            .secondary = Some(id);
+        self.set_context_projection(id);
     }
 }

@@ -110,7 +110,7 @@ fn observe<T>(mut check: impl FnMut() -> Result<T, iommu::Error>) -> T {
 pub(super) fn with_controller(
     tree: &DeviceTree<'_>,
     controls: Controls<'_>,
-    check: impl FnOnce(Sv39, &'static nest::RequesterSlot),
+    check: impl FnOnce(Sv39, &'static nest::RequesterSlot, nest::RequesterSlotId),
 ) {
     let range = controls.controller;
     // The major now uses the installed Nest root. No native directory is
@@ -175,6 +175,15 @@ pub(super) fn with_controller(
             .unwrap();
     assert_eq!(rejection, nest::Error::Busy);
     original.function.stop().unwrap();
+    static mut PRIOR: MaybeUninit<nest::RequesterSlot> = MaybeUninit::uninit();
+    let prior = unsafe {
+        (&mut *(&raw mut PRIOR)).write(
+            nest::RequesterSlot::admit(tree, controls.host, RID, original)
+                .ok()
+                .unwrap(),
+        )
+    };
+    let original = prior.reclaim().unwrap();
     static mut SLOT: MaybeUninit<nest::RequesterSlot> = MaybeUninit::uninit();
     let slot = unsafe {
         (&mut *(&raw mut SLOT)).write(
@@ -183,7 +192,7 @@ pub(super) fn with_controller(
                 .unwrap(),
         )
     };
-    check(profile, slot);
+    check(profile, slot, prior.id());
     let nest::RequesterControl {
         mut controller,
         mut function,
