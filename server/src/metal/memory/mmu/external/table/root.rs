@@ -3,7 +3,7 @@ use super::DeviceFormat;
 use crate::metal::memory::mmu::external::iommu::translation::Sv39;
 use crate::metal::{
     memory::mmu::{
-        table::{Exposure, Node, TableError, TableId, TableStore},
+        table::{TableError, TableId, TableStore},
         treaty::TableMaterial,
     },
     sync::treaty::TurnMode,
@@ -32,8 +32,7 @@ impl<M: TableMaterial, F: DeviceFormat> FrozenTree<M, F> {
         }
         let root = table.with_node(id, mode, |node, held| {
             let page = node.private()?;
-            page.material.freeze(held).map_err(TableError::Material)?;
-            page.exposure = Exposure::Root(());
+            page.freeze_root(held, ())?;
             Ok(page.physical().start())
         })?;
         Ok(Self { table, id, root })
@@ -60,21 +59,7 @@ impl<M: TableMaterial, F: DeviceFormat> FrozenTree<M, F> {
         self,
         mode: TurnMode,
     ) -> Result<TreeRetirement<M, F>, (Self, TableError<M::Error>)> {
-        let result = self.table.with_node(self.id, mode, |node, held| {
-            let Node::Admitted(page) = node else {
-                return Err(TableError::State);
-            };
-            if page.exposure != Exposure::Root(()) {
-                return Err(TableError::State);
-            }
-            unsafe { page.material.thaw(held) }.map_err(TableError::Material)?;
-            page.exposure = Exposure::Retiring(self.id);
-            Ok(())
-        });
-        match result {
-            Ok(()) => Ok(TreeRetirement::new(self.table, self.id)),
-            Err(e) => Err((self, e)),
-        }
+        unsafe { self.table.retire_unbound_root(self.id, (), mode) }.map_err(|error| (self, error))
     }
 }
 

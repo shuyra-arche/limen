@@ -12,6 +12,9 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
+#[cfg(limen_target)]
+mod root;
+
 pub(super) mod branch;
 pub use branch::TableBranch;
 

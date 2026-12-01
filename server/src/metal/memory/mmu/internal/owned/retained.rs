@@ -47,7 +47,7 @@ impl<M: TableMaterial> RetainedRoot<M> {
         borrowed: Option<BorrowedBranch>,
         qualify: impl FnOnce(PhysicalAddress) -> Result<R, SwitchError>,
     ) -> Result<(Self, R), LocalTableError<M::Error>> {
-        if table.level + 1 != table.format.levels() {
+        if table.level.checked_add(1) != Some(table.format.levels()) {
             return Err(TableError::Layout.into());
         }
         #[cfg(limen_cooperative)]
@@ -77,16 +77,15 @@ impl<M: TableMaterial> RetainedRoot<M> {
                 }
                 descriptor::encode(entry, branch.descriptor);
             }
-            if let Err(error) = page.material.freeze(held) {
+            if let Err(error) = page.freeze_root(held, borrowed) {
                 if let Some(branch) = borrowed {
                     descriptor::encode(
                         private_entry(page, held, branch.index).expect("unchanged private root"),
                         0,
                     );
                 }
-                return Err(TableError::Material(error));
+                return Err(error);
             }
-            page.exposure = Exposure::Root(borrowed);
             Ok(Ok(qualification))
         })??;
         Ok((
@@ -155,23 +154,8 @@ impl<M: TableMaterial> RetainedRoot<M> {
         self,
         mode: TurnMode,
     ) -> Result<RootRetirement<M>, (Self, TableError<M::Error>)> {
-        let result = self.table.with_node(self.id, mode, |node, held| {
-            let Node::Admitted(page) = node else {
-                return Err(TableError::State);
-            };
-            if page.exposure != Exposure::Root(None) {
-                return Err(TableError::State);
-            }
-            // This linear owner can only exist before installation or after
-            // the previous native use confirmed withdrawal and synchronization.
-            unsafe { page.material.thaw(held) }.map_err(TableError::Material)?;
-            page.exposure = Exposure::Retiring(self.id);
-            Ok(())
-        });
-        match result {
-            Ok(()) => Ok(RootRetirement::new(self.table, self.id)),
-            Err(e) => Err((self, e)),
-        }
+        unsafe { self.table.retire_unbound_root(self.id, None, mode) }
+            .map_err(|error| (self, error))
     }
 }
 
