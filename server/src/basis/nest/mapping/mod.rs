@@ -20,18 +20,29 @@ use super::{
 use crate::{
     basis::{
         cell::{self, AccessId, AccessPreparation, table::CellPage},
-        flat::ResidentPage,
         pend::MAX_DEPTH,
     },
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Insertion, Link, Tree},
         memory::mmu::internal::{LocalTranslation, TranslationPhase},
-        sync::treaty::{TurnMode, TurnWorkspace},
+        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
 use core::{cmp::Ordering, ptr};
 use limen_treaty::model::{InternalAddress, InternalRange};
+
+/// Additional source obligations held through the same Mapping publication.
+pub(crate) trait MappingSource {
+    fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error>;
+    fn validate(
+        &self,
+        held: &mut TurnAccess<'_>,
+        span: InternalRange,
+        target: InternalRange,
+        region: cell::CellRegion,
+    ) -> Result<(), Error>;
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MappingId(Key<NestId>);
@@ -387,40 +398,13 @@ impl LocalNest<'_, '_> {
         }
     }
 
-    /// Map one original Resident source page into an ordinary reserved CPU span.
-    /// Both original roles, the publication and the Cell are checked in the
-    /// same Turn that accepts the access. This is a one-shot source selection.
-    ///
-    /// # Safety
-    /// The local native mapping requirements of [Self::map] apply.
-    pub unsafe fn map_resident(
-        &mut self,
-        span: SpanId,
-        address: InternalAddress,
-        receiver: &'static AccessPreparation,
-        access: AccessId,
-        page: &ResidentPage<'_>,
-        mode: TurnMode,
-    ) -> Result<MappingId, Error> {
-        unsafe {
-            self.map_checked::<{ 7 + MAX_DEPTH }>(
-                Placement::Reserved(span),
-                address,
-                receiver,
-                access,
-                Some(page),
-                mode,
-            )
-        }
-    }
-
-    unsafe fn map_checked<const TURNS: usize>(
+    pub(crate) unsafe fn map_checked<const TURNS: usize>(
         &mut self,
         placement: Placement,
         address: InternalAddress,
         receiver: &'static AccessPreparation,
         access: AccessId,
-        resident: Option<&ResidentPage<'_>>,
+        source: Option<&dyn MappingSource>,
         mode: TurnMode,
     ) -> Result<MappingId, Error> {
         if self.work.prepared.is_some() {
@@ -446,8 +430,8 @@ impl LocalNest<'_, '_> {
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         input.plan(&mut plan);
-        if let Some(page) = resident {
-            page.plan(&mut plan).map_err(Error::Flat)?;
+        if let Some(source) = source {
+            source.plan(&mut plan)?;
         }
         if let Some(authorization) = authorization {
             authorization
@@ -468,13 +452,12 @@ impl LocalNest<'_, '_> {
                 }
                 placement.check(state, binding.id(), range)?;
                 let (position, id) = state.mappings.prepare(binding.id(), range)?;
-                if let Some(page) = resident {
+                if let Some(source) = source {
                     let Placement::Reserved(span) = placement else {
                         return Err(Error::Scope);
                     };
                     let interval = state.spans.observe(span)?.range;
-                    page.validate(held, interval, range, input.region())
-                        .map_err(Error::Flat)?;
+                    source.validate(held, interval, range, input.region())?;
                 }
                 let projection = id.projection();
                 let prepared_authorization = authorization
