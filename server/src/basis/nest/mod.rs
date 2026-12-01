@@ -23,6 +23,8 @@ pub use context::{
 };
 mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
+mod recovery;
+pub use recovery::{RecoveryObservation, RecoveryStorage};
 mod retirement;
 mod span;
 pub use authority::{NestIssuer, NestReserve, RevocationProgress};
@@ -139,6 +141,7 @@ pub struct Nest {
 pub(crate) struct State {
     fixed_exclusion: Option<FixedExclusion>,
     exclusions: &'static mut [Option<Exclusion>],
+    recovery: &'static mut [Option<recovery::Recovery>],
     generation: Option<Generation>,
     record: Option<Record>,
     contexts: Option<ContextIndex>,
@@ -339,6 +342,7 @@ impl Nest {
             state: TurnLock::new(State {
                 fixed_exclusion: None,
                 exclusions: &mut [],
+                recovery: &mut [],
                 generation: None,
                 record: None,
                 contexts,
@@ -617,6 +621,14 @@ impl LocalNest<'_, '_> {
     }
 
     pub fn finish_release_span(&mut self, id: SpanId) -> Result<(), Error> {
+        if self.binding.state().acquire(|state| {
+            if state.spans.observe(id)?.phase != SpanPhase::Shutting {
+                return Err(Error::State);
+            }
+            Ok(state.recovery.iter().flatten().any(|r| r.id == id))
+        })?? {
+            self.settle_recovery_source(id, TurnMode::Slow)?;
+        }
         let authorization = self.binding.state().acquire(|state| {
             state.record(self.id())?;
             state.spans.authorization(id)

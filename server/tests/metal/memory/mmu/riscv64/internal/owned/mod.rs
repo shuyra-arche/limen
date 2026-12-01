@@ -1026,6 +1026,8 @@ pub fn check(boot: &mut Boot<'_>) {
     };
     static mut PROJECTIONS: nest::ProjectionStorage<2> = nest::ProjectionStorage::new();
     static mut EXCLUSIONS: nest::ExclusionStorage<2> = nest::ExclusionStorage::new();
+    static mut RECOVERY_SOURCES: limen_server::basis::nest::RecoveryStorage<1> = limen_server::basis::nest::RecoveryStorage::new();
+    nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) }).unwrap();
     nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
         .unwrap();
     nest.track_projections(unsafe { &mut *(&raw mut PROJECTIONS) })

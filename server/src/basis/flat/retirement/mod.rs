@@ -209,6 +209,10 @@ impl Flat {
                 if matches!(&state.disposition, Disposition::Recoverable { content, .. } if !content.is_empty()) {
                     return Err(Error::Conflict);
                 }
+                #[cfg(limen_cooperative)]
+                if matches!(state.disposition, Disposition::Recoverable { span: Some(_), .. }) {
+                    return Err(Error::Conflict);
+                }
                 state.phase = Phase::Retired;
                 let receipt = DeleteReceipt { flat: self.id };
                 *delete.record(held).expect("preflighted retirement record") =

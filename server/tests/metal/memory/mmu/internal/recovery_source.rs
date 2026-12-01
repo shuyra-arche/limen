@@ -1,0 +1,70 @@
+//! Settling an exact Select holding and a closing Flat before address reuse.
+use super::*;
+use limen_server::basis::nest::{Error as NestError, NestIssuer, NestReserve, SpanPhase};
+
+struct Funding {
+    issue: RecoveryIssue,
+    roles: [RecoveryReceiver; ROLES],
+    retire: FlatRetirement,
+    content: ContentStorage<1>,
+    holdings: HoldingStorage<1>,
+    flat: MaybeUninit<FlatSlot>,
+}
+impl Funding {
+    const fn new() -> Self { Self {
+        issue: RecoveryIssue::new(), roles: [const { RecoveryReceiver::new() }; ROLES],
+        retire: FlatRetirement::new(), content: ContentStorage::new(), holdings: HoldingStorage::new(),
+        flat: MaybeUninit::uninit(),
+    }}
+}
+
+#[inline(never)]
+pub(super) fn closures(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, address: u64) {
+    static mut FUNDING: [Funding; 2] = [const { Funding::new() }; 2];
+    static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
+    let range = range(address, address + PAGE);
+    let (grant, _) = issuer.issue_reserve(&RESERVE, range, Fast).unwrap();
+    for (i, fund) in unsafe { &mut *(&raw mut FUNDING) }.iter_mut().enumerate() {
+        let slot = fund.flat.write(FlatSlot::new(&mut fund.holdings).unwrap());
+        let pages = PageCount::new(1);
+        let construct = slot.prepare_recoverable(pages, PageSize::new(PAGE).unwrap(), false, &mut fund.content)
+            .map_err(|(e,_)|e).unwrap();
+        let founding = fund.issue.claim().unwrap();
+        let offer = construct.offer(&founding).unwrap();
+        let delete = fund.retire.claim_recoverable().unwrap();
+        let receivers = fund.roles.each_ref().map(|r| r.claim().unwrap());
+        let consents = core::array::from_fn(|idx| {
+            let (flat, terms) = offer.terms(idx).unwrap();
+            if idx==ROLES { delete.consent(offer, flat, terms, Fast).unwrap() }
+            else { receivers[idx].consent(offer, idx, flat, terms, Fast).unwrap() }
+        });
+        let (flat,retirement,ids) = construct.publish(&founding, offer, consents, &fund.retire, Fast).unwrap();
+        founding.acknowledge(offer,ids).unwrap();
+        let roles: [RecoveryHolding; ROLES] = core::array::from_fn(|idx| receivers[idx].read(ids[idx]).unwrap().unwrap().0);
+        let selection = flat.recovery_window(PageOffset::new(0).range(pages).unwrap(), roles[1], roles[6], Fast).unwrap();
+        let span = owner.reserve_recoverable_span(range, grant, &selection, Rights::READ, Fast).unwrap();
+        if i==0 {
+            roles[6].release().unwrap();
+            assert_eq!(receivers[6].acknowledge(ids[6]),Err(pend::Error::References));
+        } else {
+            flat.begin_delete(retirement, Fast).unwrap();
+            assert_eq!(flat.advance_retirement(retirement,Fast),Err(flat::Error::Conflict));
+        }
+        assert_eq!(flat.recovery_span(),Ok(Some(span)));
+        owner.settle_recovery_source(span,Fast).unwrap();
+        assert_eq!(owner.settle_recovery_source(span,Fast),Err(NestError::Gone));
+        assert_eq!(flat.recovery_span(),Ok(None));
+        assert_eq!(owner.observe_span(span).unwrap().phase,SpanPhase::Open);
+        flat.begin_delete(retirement,Fast).unwrap();
+        assert_eq!(flat.advance_retirement(retirement, Fast),Ok(None));
+        retirement.acknowledge(retirement.receipt().unwrap().unwrap(),Fast).unwrap();
+        for (idx,role) in roles.into_iter().enumerate() {
+            if i!=0 || idx!=6 { role.release().unwrap(); }
+            receivers[idx].acknowledge(ids[idx]).unwrap();
+        }
+        owner.begin_release_span(span).unwrap();
+        owner.finish_release_span(span).unwrap();
+    }
+    grant.release().unwrap();
+    write("PASS recoverable-source select-release=1 flat-close=1 original-roles=1 reservation-retained=1\n");
+}

@@ -45,6 +45,8 @@ use limen_treaty::model::{
 };
 
 use super::{publish_data, range};
+#[path = "recovery_source.rs"]
+mod recovery_source;
 
 const PAGE: u64 = 4096;
 const ROLES: usize = RECOVERY_ROLE_COUNT - 1;
@@ -318,6 +320,7 @@ unsafe fn refund(
 #[inline(never)]
 pub(super) unsafe fn check(
     owner: &mut LocalNest<'_, '_>,
+    issuer: &limen_server::basis::nest::NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -326,7 +329,13 @@ pub(super) unsafe fn check(
     store: &impl Fn(u64, u64),
 ) {
     write("BEGIN recoverable flat\n");
+    recovery_source::closures(owner, issuer, address);
     let before = allowance.balance().unwrap();
+    use limen_server::basis::nest::{Error as NestError, NestReserve};
+    static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
+    let domain = range(address, address + 2 * PAGE);
+    let (reserve, _) = issuer.issue_reserve(&RESERVE, domain, Fast).unwrap();
+    let mut old_source = None;
     let boundary = physical.start().advance(ByteLength::new(PAGE)).unwrap();
     let (stage_ram, candidate_ram) = physical.split(boundary).unwrap();
     assert_eq!(candidate_ram.length(), ByteLength::new(PAGE));
@@ -643,6 +652,22 @@ pub(super) unsafe fn check(
                 ..publication
             },
         );
+        assert_eq!(owner.reserve_recoverable_span(range(address, address+PAGE), reserve, &window, Rights::READ, Fast), Err(NestError::Flat(flat::Error::Scope)));
+        let bound = owner.reserve_recoverable_span(domain, reserve, &window, Rights::READ, Fast).unwrap();
+        assert_eq!(flat.recovery_span(), Ok(Some(bound)));
+        assert_eq!(owner.reserve_recoverable_span(domain, reserve, &window, Rights::READ, Fast), Err(NestError::Flat(flat::Error::Capacity)));
+        if let Some(prior) = old_source {
+            assert_ne!(prior, bound);
+            assert_eq!(owner.settle_recovery_source(prior, Fast), Err(NestError::Gone));
+        }
+        assert_eq!(unsafe { owner.map(bound, InternalAddress::new(resident_address), &NATIVE_ACCESS, resident_access, Fast) }, Err(NestError::Scope));
+        assert_eq!(unsafe { owner.map_resident(bound, InternalAddress::new(resident_address), &NATIVE_ACCESS, resident_access, &resident, Fast) }, Err(NestError::Scope));
+        assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
+        assert_eq!(owner.settle_recovery_source(bound, Fast), Err(NestError::Busy));
+        owner.begin_release_span(bound).unwrap();
+        owner.finish_release_span(bound).unwrap();
+        assert_eq!(flat.recovery_span(), Ok(None));
+        old_source = Some(bound);
         let span = owner
             .reserve_span(range(address, address + 2 * PAGE))
             .unwrap();
@@ -743,9 +768,7 @@ pub(super) unsafe fn check(
                     Fast,
                 )
                 .unwrap();
-            let span = owner
-                .reserve_span(range(address, address + 2 * PAGE))
-                .unwrap();
+            let bound = owner.reserve_recoverable_span(domain, reserve, &window, Rights::READ_WRITE, Fast).unwrap();
             recipients[1]
                 .read(receipts[1])
                 .unwrap()
@@ -753,6 +776,15 @@ pub(super) unsafe fn check(
                 .1
                 .revoke()
                 .unwrap();
+            assert_eq!(recipients[1].acknowledge(receipts[1]), Err(pend::Error::References));
+            owner.settle_recovery_source(bound, Fast).unwrap();
+            assert_eq!(flat.recovery_span(), Ok(None));
+            assert_eq!(owner.observe_span(bound).unwrap().phase, limen_server::basis::nest::SpanPhase::Open);
+            assert_eq!(unsafe { owner.map(bound, InternalAddress::new(resident_address), &NATIVE_ACCESS, next, Fast) }, Err(NestError::Scope));
+            owner.begin_release_span(bound).unwrap();
+            owner.finish_release_span(bound).unwrap();
+            let span = owner.reserve_span(domain).unwrap();
+            assert_ne!(bound, span);
             assert!(matches!(
                 unsafe {
                     owner.map_resident(
@@ -859,6 +891,8 @@ pub(super) unsafe fn check(
             .unwrap();
         previous = Some((held, publication, cell, allocation));
     }
+    reserve.release().unwrap();
+    write("PASS recoverable-span fixed-window=1 capacity=1 source-before-span=1 stale=1 ordinary-map-denied=1\n");
     let stage_boundary = ContentBoundary {
         held: stage_held,
         maintenance: stage_round,

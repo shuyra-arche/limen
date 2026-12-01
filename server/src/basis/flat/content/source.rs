@@ -47,14 +47,14 @@ impl Flat {
 }
 
 impl RecoveryWindow<'_> {
-    fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+    pub(in crate::basis) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         plan.insert(&self.flat.slot.state)
             .map_err(|_| Error::Capacity)?;
         self.source.plan(plan)?;
         Ok(self.select.plan(plan)?)
     }
 
-    fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    pub(in crate::basis) fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.flat.locked(held)?.check_open()?;
         self.flat.check_recovery_role_locked(
             held,
@@ -132,5 +132,139 @@ impl ResidentPage<'_> {
             return Err(Error::Scope);
         }
         Ok(())
+    }
+}
+
+/// Immutable participants retained by one Recoverable Span. Copying this
+/// record conveys no new role or ability to publish a replacement source.
+#[derive(Clone, Copy)]
+pub(in crate::basis) struct BoundSource {
+    flat: crate::basis::flat::FlatId,
+    slot: &'static crate::basis::flat::FlatSlot,
+    extent: PageCount,
+    granule: limen_treaty::model::PageSize,
+    pages: PageRange,
+    source: RecoveryHolding,
+    select: RecoveryHolding,
+}
+
+impl RecoveryWindow<'_> {
+    pub(in crate::basis) fn for_span(&self, range: InternalRange) -> Result<BoundSource, Error> {
+        let granule = self.flat.granule;
+        if !range.start().get().is_multiple_of(granule.get())
+            || self.pages.length().get().checked_mul(granule.get()) != Some(range.length().get())
+        {
+            return Err(Error::Scope);
+        }
+        Ok(BoundSource {
+            flat: self.flat.id,
+            slot: self.flat.slot,
+            extent: self.flat.pages,
+            granule,
+            pages: self.pages,
+            source: self.source,
+            select: self.select,
+        })
+    }
+}
+
+impl Flat {
+    /// The original Flat owns the discoverable position even after its gate
+    /// closes. One slot is prepaid in this profile for each Recoverable Flat.
+    pub fn recovery_span(&self) -> Result<Option<crate::basis::nest::SpanId>, Error> {
+        self.slot.state.acquire(|state| {
+            state.check_instance(self.id)?;
+            match &state.disposition {
+                super::recoverable::Disposition::Recoverable { span, .. } => Ok(*span),
+                _ => Err(Error::Scope),
+            }
+        })?
+    }
+}
+
+impl BoundSource {
+    fn flat(&self) -> Flat {
+        Flat {
+            id: self.flat,
+            pages: self.extent,
+            granule: self.granule,
+            slot: self.slot,
+        }
+    }
+    pub(in crate::basis) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        plan.insert(&self.slot.state).map_err(|_| Error::Capacity)?;
+        self.source.plan(plan)?;
+        Ok(self.select.plan(plan)?)
+    }
+    pub(in crate::basis) fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let flat = self.flat();
+        RecoveryWindow {
+            flat: &flat,
+            pages: self.pages,
+            source: self.source,
+            select: self.select,
+        }
+        .validate(held)
+    }
+    fn original<'a>(
+        &self,
+        held: &'a mut TurnAccess<'_>,
+    ) -> Result<&'a mut Option<crate::basis::nest::SpanId>, Error> {
+        let state = held.access(&self.slot.state).ok_or(Error::Scope)?;
+        state.check_instance(self.flat)?;
+        match &mut state.disposition {
+            super::recoverable::Disposition::Recoverable { span, .. } => Ok(span),
+            _ => Err(Error::Scope),
+        }
+    }
+
+    pub(in crate::basis) fn preflight(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.validate(held)?;
+        if self.original(held)?.is_some()
+            || self.source.continuous(held)?.is_some()
+            || self.select.continuous(held)?.is_some()
+        {
+            return Err(Error::Capacity);
+        }
+        Ok(())
+    }
+
+    pub(in crate::basis) fn register(
+        &self,
+        held: &mut TurnAccess<'_>,
+        span: crate::basis::nest::SpanId,
+        target: crate::basis::pend::UseTarget,
+    ) {
+        *self.original(held).expect("preflighted Flat") = Some(span);
+        *self
+            .source
+            .continuous(held)
+            .expect("preflighted RecoverySource") = Some(target);
+        *self.select.continuous(held).expect("preflighted Select") = Some(target);
+    }
+
+    pub(in crate::basis) fn unregister(
+        &self,
+        held: &mut TurnAccess<'_>,
+        span: crate::basis::nest::SpanId,
+        target: crate::basis::pend::UseTarget,
+    ) -> Result<(), Error> {
+        if *self.original(held)? != Some(span)
+            || *self.source.continuous(held)? != Some(target)
+            || *self.select.continuous(held)? != Some(target)
+        {
+            return Err(Error::Gone);
+        }
+        *self.original(held).expect("checked Flat") = None;
+        *self.source.continuous(held).expect("checked source") = None;
+        *self.select.continuous(held).expect("checked selection") = None;
+        Ok(())
+    }
+
+    pub fn flat_id(&self) -> crate::basis::flat::FlatId {
+        self.flat
+    }
+    pub fn pages(&self) -> PageRange {
+        self.pages
     }
 }
