@@ -496,7 +496,13 @@ unsafe fn check_translations(
     limen_server::metal::platform::boot::treaty::write("PASS ordinary cell publication\n");
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(LENGTH)).unwrap();
     assert_eq!(
-        DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ_EXECUTE, &FIRST_ACCESS, Fast),
+        DATA_CONSTRUCTION.prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_EXECUTE),
+            &FIRST_ACCESS,
+            Fast
+        ),
         Err(cell::Error::Scope)
     );
     let virtual_range = range(address, address + 2 * LENGTH);
@@ -538,7 +544,13 @@ unsafe fn check_translations(
         )
         .unwrap();
     let second = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ, &SECOND_ACCESS, Fast)
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            &SECOND_ACCESS,
+            Fast,
+        )
         .unwrap();
     let virtual_address = InternalAddress::new(address);
     let other_address = InternalAddress::new(address + LENGTH);
@@ -746,7 +758,13 @@ unsafe fn check_translations(
         Err(nest::Error::Gone)
     );
     let first = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            &FIRST_ACCESS,
+            Fast,
+        )
         .unwrap();
     let complete = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, first, Fast) }.unwrap();
     assert_ne!(complete, mapping);
@@ -904,7 +922,13 @@ unsafe fn check_translations(
     // Both the old and possible target effects must be retired by the
     // original Mapping; the target revision must never become Active.
     let fresh = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            &FIRST_ACCESS,
+            Fast,
+        )
         .unwrap();
     let changed = unsafe { owner.map(span, virtual_address, &FIRST_ACCESS, fresh, Fast) }.unwrap();
     assert_eq!(
@@ -980,7 +1004,13 @@ unsafe fn check_translations(
         )
     };
     let late = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            &FIRST_ACCESS,
+            Fast,
+        )
         .unwrap();
     DATA_CONSTRUCTION.revoke(cell).unwrap();
     let projection = replacement.projection();
@@ -1161,10 +1191,22 @@ unsafe fn check_cell_closure(
     let reserved = owner.reserve_span(interval).unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
     let read = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            &FIRST_ACCESS,
+            Fast,
+        )
         .unwrap();
     let write = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ_WRITE, &SECOND_ACCESS, Fast)
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            &SECOND_ACCESS,
+            Fast,
+        )
         .unwrap();
     let at = InternalAddress::new(address);
     assert_eq!(
@@ -1471,7 +1513,13 @@ unsafe fn check_cell_closure(
         ProjectionPhase::Protecting
     );
     assert_eq!(
-        DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
+        DATA_CONSTRUCTION.prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            &FIRST_ACCESS,
+            Fast
+        ),
         Err(cell::Error::Shut)
     );
     // Before any discovery handoff, closure wins over the remaining Make.
@@ -1741,7 +1789,13 @@ unsafe fn check_maintenance(
         .unwrap();
     let round = begin_flat_maintenance(source, flat, held, ticket, Fast).unwrap();
     assert_eq!(
-        DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
+        DATA_CONSTRUCTION.prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            &FIRST_ACCESS,
+            Fast
+        ),
         Err(cell::Error::Shut)
     );
     assert_eq!(
@@ -1869,10 +1923,22 @@ unsafe fn check_maintenance(
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
     assert_eq!(resumed.advance(Fast), Err(cell::Error::Scope));
     let read = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast)
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            &FIRST_ACCESS,
+            Fast,
+        )
         .unwrap();
     let next_write = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ_WRITE, &SECOND_ACCESS, Fast)
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            &SECOND_ACCESS,
+            Fast,
+        )
         .unwrap();
     assert_ne!(read, original.access);
     assert_ne!(next_write, write);
@@ -2570,7 +2636,13 @@ unsafe fn check_expansion(
 
     let short = ByteRange::new(bytes.start(), ByteOffset::new(4096)).unwrap();
     let wrong = DATA_CONSTRUCTION
-        .prepare(cell, short, Rights::READ_WRITE, &SECOND_ACCESS, Fast)
+        .prepare(
+            cell,
+            short,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            &SECOND_ACCESS,
+            Fast,
+        )
         .unwrap();
     assert_eq!(
         owner.begin_protect(
@@ -2586,7 +2658,13 @@ unsafe fn check_expansion(
     SECOND_ACCESS.cancel(wrong, Fast).unwrap();
 
     let new = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ_WRITE, &SECOND_ACCESS, Fast)
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            &SECOND_ACCESS,
+            Fast,
+        )
         .unwrap();
     let revision = owner
         .begin_protect(
@@ -2608,7 +2686,13 @@ unsafe fn check_expansion(
         // Both accepted records occupy real Cell access slots until the
         // last target leaf and original joint revision commit settle.
         assert_eq!(
-            DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
+            DATA_CONSTRUCTION.prepare(
+                cell,
+                bytes,
+                cell::AccessRequest::for_context(owner.context(), Rights::READ),
+                &FIRST_ACCESS,
+                Fast
+            ),
             Err(cell::Error::Capacity)
         );
         let progress = unsafe { owner.advance_projection(projection, Fast) }.unwrap();
@@ -2635,11 +2719,23 @@ unsafe fn check_expansion(
     // The original old slot is actually free, not just absent from an
     // observation. The new accepted use still occupies its own slot.
     let next = DATA_CONSTRUCTION
-        .prepare(cell, bytes, Rights::READ, &SECOND_ACCESS, Fast)
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            &SECOND_ACCESS,
+            Fast,
+        )
         .unwrap();
     assert_ne!(next, before.access);
     assert_eq!(
-        DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast),
+        DATA_CONSTRUCTION.prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            &FIRST_ACCESS,
+            Fast
+        ),
         Err(cell::Error::Capacity)
     );
     next
@@ -2670,7 +2766,13 @@ unsafe fn check_expansion_retirement(
             assert_eq!(RECEIPT.acknowledge(earlier), Err(nest::Error::Gone));
         }
         let target = DATA_CONSTRUCTION
-            .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
+            .prepare(
+                cell,
+                bytes,
+                cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                &FIRST_ACCESS,
+                Fast,
+            )
             .unwrap();
         assert_eq!(
             owner.begin_protect(
@@ -2700,7 +2802,13 @@ unsafe fn check_expansion_retirement(
         assert_eq!(closing.access, before.access);
         assert_eq!(closing.target_access, Some(target));
         assert_eq!(
-            DATA_CONSTRUCTION.prepare(cell, bytes, Rights::READ, &SECOND_ACCESS, Fast),
+            DATA_CONSTRUCTION.prepare(
+                cell,
+                bytes,
+                cell::AccessRequest::for_context(owner.context(), Rights::READ),
+                &SECOND_ACCESS,
+                Fast
+            ),
             Err(cell::Error::Capacity)
         );
         assert_eq!(
@@ -2728,10 +2836,22 @@ unsafe fn check_expansion_retirement(
         // Both original access slots must be reclaimed. Occupy both
         // again before remapping the next ordinary read-only revision.
         let read = DATA_CONSTRUCTION
-            .prepare(cell, bytes, Rights::READ, &SECOND_ACCESS, Fast)
+            .prepare(
+                cell,
+                bytes,
+                cell::AccessRequest::for_context(owner.context(), Rights::READ),
+                &SECOND_ACCESS,
+                Fast,
+            )
             .unwrap();
         let other = DATA_CONSTRUCTION
-            .prepare(cell, bytes, Rights::READ_WRITE, &FIRST_ACCESS, Fast)
+            .prepare(
+                cell,
+                bytes,
+                cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                &FIRST_ACCESS,
+                Fast,
+            )
             .unwrap();
         FIRST_ACCESS.cancel(other, Fast).unwrap();
         mapping = unsafe {
