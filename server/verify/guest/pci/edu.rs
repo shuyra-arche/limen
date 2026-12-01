@@ -54,7 +54,7 @@ impl Edu {
 
 mod dma {
     use super::{BYTES, Direction, Edu, request};
-    use limen_server::basis::nest::{DmaDirection, RequesterDma};
+    use limen_server::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
     use limen_treaty::model::{ByteLength, ExternalAddress};
 
     // A single bounded EDU command. The QEMU timer completes its PCI memory

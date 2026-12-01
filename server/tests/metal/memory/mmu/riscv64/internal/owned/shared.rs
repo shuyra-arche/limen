@@ -7,7 +7,7 @@ use core::sync::atomic::{
 use guest::execution::Resident;
 use limen_server::{
     basis::{
-        cell::{self, AccessPreparation, AccessStorage, CellConstruction, Rights},
+        cell::{self, AccessPreparation, AccessStorage, CellOrigin, Rights},
         unit::End,
     },
     cross::execution::{self as handoff, Current},
@@ -164,7 +164,7 @@ pub(super) fn check(
         Placement,
         ProjectionProgress::{Active, Pending, Removed},
     };
-    static SOURCE: CellConstruction = CellConstruction::new();
+    static SOURCE: CellOrigin = CellOrigin::new();
     static ALLOC: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ACCESS: AccessPreparation = AccessPreparation::new();
@@ -176,7 +176,7 @@ pub(super) fn check(
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     let balance = tree.allowance.balance().unwrap();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let (cell, allocation) = unsafe {
         mapping::publish_data(
@@ -291,7 +291,7 @@ pub(super) fn check(
     shared_third::advance(5);
     assert!(third.returned());
     SOURCE.shut(cell, Fast).unwrap();
-    SOURCE.release(cell).unwrap();
+    SOURCE.release_grant(cell).unwrap();
     let mut material = None;
     unsafe { SOURCE.retire(cell, &mut material, Fast) }.unwrap();
     let mut receipt = None;

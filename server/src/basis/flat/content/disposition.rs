@@ -15,7 +15,7 @@ use super::{
 use crate::{
     basis::{
         cell::{
-            AccessId, AccessPreparation, AccessRequest, CellConstruction, CellSlot, MaintenanceId,
+            AccessId, AccessPreparation, AccessRequest, CellOrigin, CellSlot, MaintenanceId,
             construction::InitializedCell,
         },
         pend::initial::Handle,
@@ -60,7 +60,7 @@ impl Flat {
     pub fn create_candidate(
         &self,
         page: PageOffset,
-        construction: &'static CellConstruction,
+        construction: &'static CellOrigin,
         slot: &'static CellSlot,
         spending: Handle,
         material: MappedStorage<'static>,
@@ -171,7 +171,7 @@ impl Flat {
         at: HeldAt,
         publication: ContentPublication,
         select: &RecoveryHolding,
-        authority: &'static CellConstruction,
+        authority: &'static CellOrigin,
         range: ByteRange,
         request: impl Into<AccessRequest>,
         receiver: &'static AccessPreparation,

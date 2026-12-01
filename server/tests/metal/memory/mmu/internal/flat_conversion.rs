@@ -5,7 +5,7 @@ use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
         cell::{
-            self, AccessDiscovery, AccessPreparation, AccessStorage, CellConstruction, CellSlot,
+            self, AccessDiscovery, AccessPreparation, AccessStorage, CellOrigin, CellSlot,
             MaintenanceMode, MaintenancePhase, Rights,
         },
         flat::ConversionSource,
@@ -41,7 +41,7 @@ const WITNESSES: [u64; 2] = [0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
 
 static SPENDING: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static CONSTRUCTION: CellConstruction = CellConstruction::new();
+static CONSTRUCTION: CellOrigin = CellOrigin::new();
 static ACCESS: AccessPreparation = AccessPreparation::new();
 static mut ACCESS_STORES: [AccessStorage<1>; 4] = [const { AccessStorage::new() }; 4];
 static mut CELLS: [MaybeUninit<CellSlot>; 4] = [const { MaybeUninit::uninit() }; 4];
@@ -135,7 +135,7 @@ unsafe fn cell_slots() -> [&'static CellSlot; 4] {
     let mut pairs = stores.into_iter().zip(slots);
     core::array::from_fn(|_| {
         let (storage, slot) = pairs.next().unwrap();
-        &*slot.write(CellSlot::for_cells(storage).unwrap())
+        &*slot.write(CellSlot::for_ordinary(storage).unwrap())
     })
 }
 

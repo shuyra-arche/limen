@@ -20,7 +20,7 @@ use limen_server::{
         cell::table::{CellPage, TableError},
         cell::{
             self, AccessCursor, AccessDiscovery, AccessId, AccessPreparation, AccessStorage,
-            CellConstruction, CellId, CellReturn, CellSlot, MaintenanceId, MaintenanceMode,
+            CellId, CellOrigin, CellReturn, CellSlot, MaintenanceId, MaintenanceMode,
             MaintenancePhase, Rights,
         },
         flat::MaintenanceSlice,
@@ -61,12 +61,12 @@ static DATA_SPENDING: InitialSpend = InitialSpend::for_cells();
 static DATA_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static CLOSING_SPENDING: InitialSpend = InitialSpend::for_cells();
 static CLOSING_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static DATA_CONSTRUCTION: CellConstruction = CellConstruction::new();
+static DATA_CONSTRUCTION: CellOrigin = CellOrigin::new();
 static STAGING_SPENDING: InitialSpend = InitialSpend::for_cells();
 static STAGING_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static REISSUE_SPENDING: InitialSpend = InitialSpend::for_cells();
 static REISSUE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static STAGING_CONSTRUCTION: CellConstruction = CellConstruction::new();
+static STAGING_CONSTRUCTION: CellOrigin = CellOrigin::new();
 static mut STAGING_ACCESSES: AccessStorage<1> = AccessStorage::new();
 static mut STAGING_CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
 static mut DATA_ACCESSES: AccessStorage<2> = AccessStorage::new();
@@ -154,7 +154,7 @@ fn settle_holding(ticket: HoldingRequestId, expected: Option<HoldingResult>) {
 fn hold(
     flat: &Flat,
     at: PageOffset,
-    source: &'static CellConstruction,
+    source: &'static CellOrigin,
     cell: CellId,
     grant: HoldingAccess<FlatPermit>,
 ) -> Result<HeldAt, flat::Error> {
@@ -394,7 +394,7 @@ unsafe fn check_translations(
     let balance = allowance.balance().unwrap();
     let slot: &'static CellSlot = unsafe {
         (&mut *(&raw mut DATA_CELL))
-            .write(CellSlot::for_cells(&mut *(&raw mut DATA_ACCESSES)).unwrap())
+            .write(CellSlot::for_ordinary(&mut *(&raw mut DATA_ACCESSES)).unwrap())
     };
     limen_server::metal::platform::boot::treaty::write("BEGIN ordinary cell publication\n");
     let (cell, allocation) = unsafe {
@@ -1040,7 +1040,7 @@ unsafe fn check_translations(
     // The rejected accept must also have released the actual leaf claim.
     owner.cancel_preparation(Fast).unwrap();
     DATA_CONSTRUCTION.shut(cell, Fast).unwrap();
-    DATA_CONSTRUCTION.release(cell).unwrap();
+    DATA_CONSTRUCTION.release_grant(cell).unwrap();
     let mut cursor = DATA_CONSTRUCTION.closed_accesses(cell).unwrap();
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::More));
@@ -1512,7 +1512,7 @@ unsafe fn check_cell_closure(
         "PASS standalone-mapping reserved-conflict=1 native-rw=1 retired-reuse=1\n",
     );
     DATA_CONSTRUCTION.revoke(cell).unwrap();
-    DATA_CONSTRUCTION.release(cell).unwrap();
+    DATA_CONSTRUCTION.release_grant(cell).unwrap();
     unsafe { cell_return.retire(cell, &mut retired, Fast) }.unwrap();
     assert_eq!(cell_return.observe(), Ok(None));
     assert_eq!(cursor.advance(Fast), Err(cell::Error::Scope));
@@ -1923,7 +1923,7 @@ unsafe fn check_copy_and_zero(
     limen_server::metal::platform::boot::treaty::write("BEGIN maintenance staging publication\n");
     let slot: &'static CellSlot = unsafe {
         (&mut *(&raw mut STAGING_CELL))
-            .write(CellSlot::for_cells(&mut *(&raw mut STAGING_ACCESSES)).unwrap())
+            .write(CellSlot::for_ordinary(&mut *(&raw mut STAGING_ACCESSES)).unwrap())
     };
     let (staging, allocation) = unsafe {
         publish_data(

@@ -1,7 +1,8 @@
 //! A Cell-backed Nest Context on the virt SMMUv3 and its original EDU stream.
 use core::{arch::asm, mem::MaybeUninit, ptr};
+use limen_server::metal::memory::access::treaty::dma::RequesterDma;
 use limen_server::{
-    basis::nest::{self, RequesterDma},
+    basis::nest,
     entry::boot::Boot,
     metal::{
         memory::{

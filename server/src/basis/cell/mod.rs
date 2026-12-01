@@ -89,181 +89,6 @@ pub struct AccessId(Key<CellId>);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AccessConsumer(pub(in crate::basis) pend::UseTarget);
 
-/// Physical byte access rights; the original issuer chooses the ceiling at Cell publication.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Rights(u8);
-
-impl Rights {
-    pub const READ: Self = Self(1);
-    pub const WRITE: Self = Self(2);
-    pub const EXECUTE: Self = Self(4);
-    pub const READ_WRITE: Self = Self(3);
-    pub const READ_EXECUTE: Self = Self(5);
-
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    pub(in crate::basis) fn covers(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-}
-
-#[cfg(limen_cooperative)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::basis) enum Audience {
-    Direct(usize),
-    DirectDma(usize),
-    Cpu(crate::basis::nest::identity::ContextId),
-    Units(
-        crate::basis::nest::identity::ContextId,
-        &'static [crate::basis::unit::UnitId],
-    ),
-    Requester(
-        crate::basis::nest::identity::ContextId,
-        crate::basis::nest::identity::RequesterSlotId,
-    ),
-    Reserved(crate::basis::nest::identity::RequesterReservation),
-    Closed(
-        crate::basis::nest::identity::ContextId,
-        &'static [crate::basis::nest::identity::RequesterReservation],
-    ),
-    Qualified(crate::basis::nest::identity::ContextId),
-}
-
-#[cfg(limen_cooperative)]
-impl Audience {
-    fn covers(self, child: Self) -> bool {
-        use Audience::*;
-        match (self, child) {
-            (Cpu(parent), Units(context, _)) => parent == context,
-            (Units(parent, allowed), Units(context, selected)) => {
-                parent == context && selected.iter().all(|id| allowed.contains(id))
-            }
-            (Qualified(parent), Qualified(id) | Requester(id, _) | Closed(id, _)) => parent == id,
-            (Qualified(parent), Reserved(id)) => parent == id.context,
-            (Requester(parent, source), Reserved(id)) => {
-                parent == id.context && source == id.source
-            }
-            (Closed(parent, members), Reserved(id)) => {
-                parent == id.context && members.contains(&id)
-            }
-            (Closed(parent, allowed), Closed(id, selected)) => {
-                parent == id && selected.iter().all(|member| allowed.contains(member))
-            }
-            (Requester(parent, source), Closed(id, selected)) => {
-                parent == id && selected.iter().all(|member| member.source == source)
-            }
-            _ => self == child,
-        }
-    }
-}
-
-/// Scope selected by the original physical access issuer. An explicit
-/// projection request permits the eligible members of one exact Context
-/// to use these bytes under the supplied rights.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AccessRequest {
-    rights: Rights,
-    #[cfg(limen_cooperative)]
-    audience: Option<Audience>,
-}
-
-impl From<Rights> for AccessRequest {
-    /// A byte access without any projection audience.
-    fn from(rights: Rights) -> Self {
-        Self {
-            rights,
-            #[cfg(limen_cooperative)]
-            audience: None,
-        }
-    }
-}
-
-#[cfg(limen_cooperative)]
-impl AccessRequest {
-    /// Authorize the one separately qualified isolation group in this exact
-    /// device Context. The resulting access cannot be consumed by a CPU.
-    pub fn for_requester(
-        context: crate::basis::nest::identity::ContextId,
-        source: crate::basis::nest::identity::RequesterSlotId,
-        rights: Rights,
-    ) -> Self {
-        Self {
-            rights,
-            audience: Some(Audience::Requester(context, source)),
-        }
-    }
-
-    /// Permit future sources only after the device owner qualifies their entire
-    /// isolation group for the original Context's supported singleton profile.
-    pub fn for_qualified_requesters(
-        context: crate::basis::nest::identity::ContextId,
-        rights: Rights,
-    ) -> Self {
-        Self {
-            rights,
-            audience: Some(Audience::Qualified(context)),
-        }
-    }
-
-    /// Authorize exactly these Unit generations, including an empty population.
-    pub fn for_units(
-        context: crate::basis::nest::identity::ContextId,
-        members: &'static [crate::basis::unit::UnitId],
-        rights: Rights,
-    ) -> Result<Self, Error> {
-        if members.len() > Self::MAX_RESERVATIONS {
-            return Err(Error::Capacity);
-        }
-        Ok(Self {
-            rights,
-            audience: Some(Audience::Units(context, members)),
-        })
-    }
-
-    pub const MAX_RESERVATIONS: usize = 8;
-
-    /// The immutable caller-paid list names exact, previously reserved associations.
-    pub fn for_reservations(
-        context: crate::basis::nest::identity::ContextId,
-        members: &'static [crate::basis::nest::identity::RequesterReservation],
-        rights: Rights,
-    ) -> Result<Self, Error> {
-        if members.is_empty()
-            || members.len() > Self::MAX_RESERVATIONS
-            || members.iter().any(|m| m.context != context)
-        {
-            return Err(Error::Scope);
-        }
-        Ok(Self {
-            rights,
-            audience: Some(Audience::Closed(context, members)),
-        })
-    }
-
-    pub fn narrow(self, child: Self) -> Result<Self, Error> {
-        if self.rights.covers(child.rights)
-            && match (self.audience, child.audience) {
-                (Some(parent), Some(child)) => parent.covers(child),
-                (None, None) => true,
-                _ => false,
-            }
-        {
-            Ok(child)
-        } else {
-            Err(Error::Scope)
-        }
-    }
-
-    pub fn for_context(context: crate::basis::nest::identity::ContextId, rights: Rights) -> Self {
-        Self {
-            rights,
-            audience: Some(Audience::Cpu(context)),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum AccessPhase {
     Prepared,
@@ -272,40 +97,25 @@ enum AccessPhase {
 
 #[derive(Clone, Copy)]
 enum AccessState {
-    Table {
-        owner: TableOwner,
-        phase: AccessPhase,
-    },
     Prepared {
         receiver: &'static AccessPreparation,
-        source: &'static CellConstruction,
+        source: &'static CellOrigin,
     },
     #[cfg(any(limen_cooperative, test))]
     Accepted(AccessConsumer),
-    #[cfg(any(limen_cooperative, test))]
-    Maintenance {
-        round: MaintenanceId,
-        phase: AccessPhase,
-        source: &'static CellConstruction,
-    },
 }
 
 #[derive(Debug)]
-struct AccessRecord {
+struct AccessRecord<S = AccessState> {
     id: AccessId,
     range: ByteRange,
     rights: Rights,
-    state: AccessState,
+    state: S,
 }
 
 impl fmt::Debug for AccessState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::Table { owner, phase } => formatter
-                .debug_tuple("Table")
-                .field(&owner)
-                .field(&phase)
-                .finish(),
             Self::Prepared { receiver, source } => formatter
                 .debug_tuple("Prepared")
                 .field(&ptr::from_ref(receiver))
@@ -313,28 +123,12 @@ impl fmt::Debug for AccessState {
                 .finish(),
             #[cfg(any(limen_cooperative, test))]
             Self::Accepted(consumer) => formatter.debug_tuple("Accepted").field(&consumer).finish(),
-            #[cfg(any(limen_cooperative, test))]
-            Self::Maintenance {
-                round,
-                phase,
-                source,
-            } => formatter
-                .debug_tuple("Maintenance")
-                .field(&round)
-                .field(&phase)
-                .field(&ptr::from_ref(source))
-                .finish(),
         }
     }
 }
 
-impl AccessRecord {
-    fn prepare(
-        id: AccessId,
-        range: ByteRange,
-        rights: Rights,
-        state: AccessState,
-    ) -> (Self, CellAccess) {
+impl<S> AccessRecord<S> {
+    fn prepare(id: AccessId, range: ByteRange, rights: Rights, state: S) -> (Self, CellAccess) {
         (
             Self {
                 id,
@@ -369,7 +163,7 @@ impl AccessRecord {
         &mut self,
         access: &CellAccess,
         receiver: &AccessPreparation,
-        source: &CellConstruction,
+        source: &CellOrigin,
         range: ByteRange,
         rights: Rights,
         consumer: AccessConsumer,
@@ -383,7 +177,7 @@ impl AccessRecord {
         &self,
         access: &CellAccess,
         receiver: &AccessPreparation,
-        source: &CellConstruction,
+        source: &CellOrigin,
         range: ByteRange,
         rights: Rights,
     ) -> Result<(), Error> {
@@ -427,7 +221,7 @@ impl<const CAPACITY: usize> Default for AccessStorage<CAPACITY> {
 }
 
 enum AccessStore {
-    Table(Option<AccessRecord>),
+    Table(Option<AccessRecord<AccessPhase>>),
     Ordinary(OrdinaryAccesses),
 }
 
@@ -478,7 +272,7 @@ impl OrdinaryAccesses {
         range: ByteRange,
         rights: Rights,
         receiver: &'static AccessPreparation,
-        source: &'static CellConstruction,
+        source: &'static CellOrigin,
     ) -> Result<CellAccess, Error> {
         #[cfg(limen_cooperative)]
         if self.direct {
@@ -507,11 +301,10 @@ impl OrdinaryAccesses {
         let id = access.id.0;
         let key = Key::new(self.scope, id.slot(), id.generation());
         let record = self.entries.get(key).ok_or(Error::Scope)?;
-        let AccessState::Prepared {
-            receiver: original, ..
-        } = record.state
-        else {
-            return Err(Error::Scope);
+        let original = match record.state {
+            AccessState::Prepared { receiver, .. } => receiver,
+            #[cfg(any(limen_cooperative, test))]
+            AccessState::Accepted(_) => return Err(Error::Scope),
         };
         if !ptr::eq(original, receiver) {
             return Err(Error::Scope);
@@ -559,14 +352,14 @@ impl AccessStore {
         }
     }
 
-    fn table(&self) -> Result<&Option<AccessRecord>, Error> {
+    fn table(&self) -> Result<&Option<AccessRecord<AccessPhase>>, Error> {
         match self {
             Self::Table(record) => Ok(record),
             Self::Ordinary(_) => Err(Error::Scope),
         }
     }
 
-    fn table_mut(&mut self) -> Result<&mut Option<AccessRecord>, Error> {
+    fn table_mut(&mut self) -> Result<&mut Option<AccessRecord<AccessPhase>>, Error> {
         match self {
             Self::Table(record) => Ok(record),
             Self::Ordinary(_) => Err(Error::Scope),
@@ -580,16 +373,10 @@ impl AccessStore {
         }
     }
 
-    fn table_accepted(&self, access: &CellAccess) -> Result<&AccessRecord, Error> {
+    fn table_accepted(&self, access: &CellAccess) -> Result<&AccessRecord<AccessPhase>, Error> {
         let record = self.table()?.as_ref().ok_or(Error::Access)?;
         record.check(access)?;
-        if !matches!(
-            record.state,
-            AccessState::Table {
-                phase: AccessPhase::Accepted,
-                ..
-            }
-        ) {
+        if record.state != AccessPhase::Accepted {
             return Err(Error::Access);
         }
         Ok(record)
@@ -611,7 +398,7 @@ pub(crate) struct CellTurn<'held> {
 }
 
 impl CellSlot {
-    pub const fn new() -> Self {
+    pub const fn for_table() -> Self {
         Self(TurnLock::new(State {
             generation: None,
             cell: None,
@@ -619,7 +406,7 @@ impl CellSlot {
         }))
     }
 
-    pub fn for_cells<const CAPACITY: usize>(
+    pub fn for_ordinary<const CAPACITY: usize>(
         storage: &'static mut AccessStorage<CAPACITY>,
     ) -> Result<Self, Error> {
         Ok(Self(TurnLock::new(State {
@@ -731,12 +518,6 @@ impl CellSlot {
     }
 }
 
-impl Default for CellSlot {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     Occupied,
@@ -842,24 +623,13 @@ impl Cell {
     }
 }
 
-struct Construction {
-    cell: CellRef,
-    disposition: Option<Cell>,
-    holding: LeafAuthorization<CellPermit>,
-}
-
-/// Permanent receiving position for an ordinary RAM construction and its
-/// first direct Pend holding. The disposition can leave for a real Flat
-/// without moving or revoking that independent holding.
-pub struct CellConstruction(TurnLock<Option<Construction>>);
-
 /// A delegatable ceiling on one original ordinary Cell. A recipient can prepare
 /// the exact selection or narrow it again. The original construction and Cell
 /// still join every preparation and acceptance, including after a slot is reused.
 #[cfg(limen_cooperative)]
 #[derive(Clone, Copy)]
 pub struct PhysicalGrant {
-    source: &'static CellConstruction,
+    source: &'static CellOrigin,
     cell: CellId,
     range: ByteRange,
     request: AccessRequest,
@@ -889,7 +659,7 @@ impl PhysicalGrant {
 }
 
 #[cfg(limen_cooperative)]
-impl CellConstruction {
+impl CellOrigin {
     pub fn grant(
         &'static self,
         id: CellId,
@@ -935,283 +705,6 @@ impl CellConstruction {
     }
 }
 
-impl CellConstruction {
-    pub const fn new() -> Self {
-        Self(TurnLock::new(None))
-    }
-
-    /// Recover the original publication by its exact Allocation identity.
-    pub fn locate(&self, allocation: AllocationId) -> Result<Option<CellId>, Error> {
-        Ok(self.0.acquire(|state| {
-            state.as_ref().and_then(|record| {
-                (record.cell.allocation() == allocation).then_some(record.cell.id())
-            })
-        })?)
-    }
-
-    fn original(state: &mut Option<Construction>, id: CellId) -> Result<&mut Construction, Error> {
-        state
-            .as_mut()
-            .filter(|record| record.cell.id() == id)
-            .ok_or(Error::Scope)
-    }
-
-    /// Observe the direct holding's current ceiling, not access authority
-    /// that can be reused after dropping this protection.
-    pub fn initial_range(&self, id: CellId) -> Result<ByteRange, Error> {
-        self.0.acquire(|state| {
-            let record = Self::original(state, id)?;
-            let permit = record.holding.resolve()?;
-            Ok(permit.range)
-        })?
-    }
-
-    /// The trusted construction receiver closes its own first branch,
-    /// independently of the original Allocation spending branch.
-    pub fn revoke(&self, id: CellId) -> Result<(), Error> {
-        self.0.acquire(|state| {
-            Self::original(state, id)?.holding.shut();
-            Ok(())
-        })?
-    }
-
-    /// Settle the direct operation holding without releasing disposition.
-    pub fn release(&self, id: CellId) -> Result<(), Error> {
-        self.0.acquire(|state| {
-            Self::original(state, id)?.holding.consume()?;
-            Ok(())
-        })?
-    }
-
-    /// Register one physical byte access in the original supplied receiver.
-    /// No hardware or ordinary byte access is authorized by preparation.
-    pub fn prepare(
-        &'static self,
-        id: CellId,
-        range: ByteRange,
-        request: impl Into<AccessRequest>,
-        receiver: &'static AccessPreparation,
-        mode: TurnMode,
-    ) -> Result<AccessId, Error> {
-        let request = request.into();
-        let expected = self
-            .0
-            .acquire(|state| Ok::<_, Error>(Self::original(state, id)?.cell))??;
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
-        self.plan_access_preparation(&mut plan, expected, receiver);
-        plan.acquire(mode, |held| {
-            self.prepare_locked(held, expected, range, request, receiver)
-        })?
-    }
-
-    pub(in crate::basis) fn plan_access_preparation<'a>(
-        &'a self,
-        plan: &mut TurnPlan<'a, '_>,
-        expected: CellRef,
-        receiver: &'static AccessPreparation,
-    ) {
-        plan.insert(&self.0).expect("original construction");
-        expected.slot().plan(plan);
-        plan.insert(&receiver.0).expect("original access receiver");
-    }
-
-    /// Prepare access to the already selected Cell in the same Turn as its
-    /// caller's checks, using only the original live physical authorization.
-    pub(in crate::basis) fn prepare_locked(
-        &'static self,
-        held: &mut TurnAccess<'_>,
-        expected: CellRef,
-        range: ByteRange,
-        request: AccessRequest,
-        receiver: &'static AccessPreparation,
-    ) -> Result<AccessId, Error> {
-        let rights = request.rights;
-        if held.access(&receiver.0).ok_or(Error::Scope)?.is_some() {
-            return Err(Error::Occupied);
-        }
-        let slot = expected.slot();
-        let id = expected.id();
-        let (construction, state) = held.access_pair(&self.0, &slot.0).ok_or(Error::Scope)?;
-        let original = Self::original(construction, id)?;
-        let permit = original.holding.resolve()?;
-        if permit.cell != id
-            || permit.role != Role::Ordinary
-            || !permit.range.covers(range)
-            || !permit.rights.covers(rights)
-        {
-            return Err(Error::Scope);
-        }
-        let mut locked = CellTurn { slot, state };
-        let state = expected.state(&mut locked)?;
-        let record = state.cell.as_ref().expect("live Cell");
-        if record.admission != Admission::Open {
-            return Err(Error::Shut);
-        }
-        if record.role != Role::Ordinary || !matches!(record.storage, Storage::Retained(_)) {
-            return Err(Error::Access);
-        }
-        let access = state
-            .accesses
-            .ordinary()?
-            .prepare(id, range, rights, receiver, self)?;
-        let id = access.id;
-        *held.access(&receiver.0).expect("original access receiver") = Some(Preparation {
-            slot,
-            #[cfg(limen_cooperative)]
-            source: self,
-            #[cfg(limen_cooperative)]
-            audience: request.audience,
-            access,
-        });
-        Ok(id)
-    }
-
-    /// Permanently close physical admission independently of the first
-    /// authorization branch. Existing preparations and accepted uses retain
-    /// their original settlement paths.
-    pub fn shut(&self, id: CellId, mode: TurnMode) -> Result<(), Error> {
-        let slot = self
-            .0
-            .acquire(|state| Ok::<_, Error>(Self::original(state, id)?.cell.slot()))??;
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.0).expect("original construction");
-        slot.plan(&mut plan);
-        plan.acquire(mode, |held| {
-            let (construction, mut locked) = slot.together(held, &self.0);
-            let original = Self::original(construction, id)?;
-            if original.disposition.is_none() {
-                return Err(Error::Access);
-            }
-            let record = original
-                .cell
-                .state(&mut locked)?
-                .cell
-                .as_mut()
-                .expect("live Cell");
-            record.admission = Admission::Shut;
-            Ok(())
-        })?
-    }
-
-    /// Return the original Cell only after all access registrations settle.
-    /// The real receiver takes the exact original Allocation retirement;
-    /// refund remains an independent Allocator operation.
-    ///
-    /// # Safety
-    /// The receiver belongs to the actual durable return owner. Preserve
-    /// the backing storage and original mapping until this transfer.
-    pub unsafe fn retire(
-        &self,
-        id: CellId,
-        receiver: &mut Option<Retired>,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        if receiver.is_some() {
-            return Err(Error::Occupied);
-        }
-        let slot = self
-            .0
-            .acquire(|state| Ok::<_, Error>(Self::original(state, id)?.cell.slot()))??;
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.0).expect("original construction");
-        slot.plan(&mut plan);
-        plan.acquire(mode, |held| {
-            let (construction, mut cell_locked) = slot.together(held, &self.0);
-            let original = Self::original(construction, id)?;
-            let cell = original.disposition.as_ref().ok_or(Error::Access)?;
-            let retired = unsafe { cell.retire_ordinary(&mut cell_locked) }?;
-            // Every admitted preparation must be settled before transferring
-            // the original disposition to the return owner.
-            original.holding.shut();
-            match original.holding.consume() {
-                Ok(_) | Err(pend::Error::Exhausted) => {}
-                Err(_) => unreachable!("direct holding consumption"),
-            }
-            *receiver = Some(retired);
-            *construction = None;
-            Ok(())
-        })?
-    }
-}
-
-impl Default for CellConstruction {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-struct Preparation {
-    #[cfg(limen_cooperative)]
-    audience: Option<Audience>,
-    slot: &'static CellSlot,
-    // The direct root belongs to this exact construction and Cell generation.
-    // No additional authority or independent holding is created by preparation.
-    #[cfg(limen_cooperative)]
-    source: &'static CellConstruction,
-    access: CellAccess,
-}
-
-/// Actual durable receiving position for one ordinary prepared access. The
-/// original Cell and this receiver jointly publish and cancel its linear
-/// credential. An AccessId returned to an observer is not that credential.
-pub struct AccessPreparation(TurnLock<Option<Preparation>>);
-
-impl AccessPreparation {
-    pub const fn new() -> Self {
-        Self(TurnLock::new(None))
-    }
-
-    pub fn observe(&self) -> Result<Option<AccessId>, Error> {
-        Ok(self
-            .0
-            .acquire(|state| state.as_ref().map(|p| p.access.id))?)
-    }
-
-    /// Cancel only the exact unaccepted preparation. Revocation and release
-    /// of its source holding cannot invalidate this settlement path.
-    pub fn cancel(&self, id: AccessId, mode: TurnMode) -> Result<(), Error> {
-        let slot = self.0.acquire(|state| {
-            state
-                .as_ref()
-                .filter(|p| p.access.id == id)
-                .map(|p| p.slot)
-                .ok_or(Error::Scope)
-        })??;
-        let mut workspace = TurnWorkspace::<2>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.0).expect("original access receiver");
-        slot.plan(&mut plan);
-        plan.acquire(mode, |held| {
-            let (preparation, locked) = slot.together(held, &self.0);
-            let original = preparation
-                .as_ref()
-                .filter(|p| p.access.id == id)
-                .ok_or(Error::Scope)?;
-            let cell = id.0.scope();
-            let state = locked.state;
-            if !core::ptr::eq(slot, original.slot)
-                || cell.slot != core::ptr::from_ref(slot).addr()
-                || state.generation != Some(cell.generation)
-                || state.cell.is_none()
-            {
-                return Err(Error::Scope);
-            }
-            state.accesses.ordinary()?.cancel(&original.access, self)?;
-            *preparation = None;
-            Ok(())
-        })?
-    }
-}
-
-impl Default for AccessPreparation {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 mod closing;
 pub(super) mod construction;
 #[cfg(any(limen_cooperative, test))]
@@ -1228,8 +721,14 @@ pub(in crate::basis) use maintenance::{ControlRef, MaintenanceExit};
 #[cfg(any(limen_cooperative, test))]
 pub use maintenance::{MaintenanceId, MaintenanceMode, MaintenancePhase};
 
-#[cfg(limen_cooperative)]
 mod access;
+#[cfg(limen_cooperative)]
+pub(in crate::basis) use access::Audience;
+use access::Preparation;
+pub use access::{AccessPreparation, AccessRequest, Rights};
+mod origin;
+pub use origin::CellOrigin;
+use origin::Construction;
 #[cfg(limen_cooperative)]
 pub mod direct;
 #[cfg(limen_cooperative)]

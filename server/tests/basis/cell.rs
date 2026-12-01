@@ -2,8 +2,8 @@ use super::*;
 
 static FIRST: AccessPreparation = AccessPreparation::new();
 static SECOND: AccessPreparation = AccessPreparation::new();
-static SOURCE: CellConstruction = CellConstruction::new();
-static OTHER_SOURCE: CellConstruction = CellConstruction::new();
+static SOURCE: CellOrigin = CellOrigin::new();
+static OTHER_SOURCE: CellOrigin = CellOrigin::new();
 
 fn consumer() -> AccessConsumer {
     AccessConsumer(pend::UseTarget::new::<CellId>(

@@ -41,7 +41,7 @@ static SPENDING: InitialSpend = InitialSpend::for_page_tables();
 const SPARES: usize = 4;
 static CONSTRUCTION: [AllocationConstruction; LEVELS + SPARES] =
     [const { AllocationConstruction::new() }; LEVELS + SPARES];
-static CELLS: [CellSlot; LEVELS + SPARES] = [const { CellSlot::new() }; LEVELS + SPARES];
+static CELLS: [CellSlot; LEVELS + SPARES] = [const { CellSlot::for_table() }; LEVELS + SPARES];
 static mut BRANCHES: [[TableBranch; 2]; LEVELS] = [const { [TableBranch::EMPTY; 2] }; LEVELS];
 static mut SPARE_TABLES: [MaybeUninit<TableStore>; SPARES] =
     [const { MaybeUninit::uninit() }; SPARES];

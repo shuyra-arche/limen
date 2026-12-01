@@ -11,8 +11,7 @@ use super::{
 };
 use crate::basis::{
     cell::{
-        AccessId, AccessPreparation, AccessRequest, Cell, CellConstruction, CellId, CellRef,
-        CellReturn,
+        AccessId, AccessPreparation, AccessRequest, Cell, CellId, CellOrigin, CellRef, CellReturn,
     },
     pend::{HOLDING_TURNS, HoldingAccess},
 };
@@ -35,7 +34,7 @@ pub struct HeldAt {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct HoldingInfo {
+pub struct HoldingObservation {
     pub held: HeldAt,
     pub range: PageRange,
     pub cell: CellId,
@@ -97,7 +96,7 @@ impl Flat {
         Ok(self.prepare_holding(expected)?.reference())
     }
 
-    pub fn inspect(&self, at: PageOffset) -> Result<Option<HoldingInfo>, Error> {
+    pub fn inspect(&self, at: PageOffset) -> Result<Option<HoldingObservation>, Error> {
         if at.get() >= self.pages.get() {
             return Err(Error::Scope);
         }
@@ -112,7 +111,7 @@ impl Flat {
     pub fn hold(
         &self,
         at: PageOffset,
-        source: &'static CellConstruction,
+        source: &'static CellOrigin,
         id: CellId,
         hold: HoldingAccess<FlatPermit>,
         ticket: HoldingRequestId,
@@ -223,7 +222,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         select: HoldingAccess<FlatPermit>,
-        authority: &'static CellConstruction,
+        authority: &'static CellOrigin,
         range: ByteRange,
         request: impl Into<AccessRequest>,
         receiver: &'static AccessPreparation,

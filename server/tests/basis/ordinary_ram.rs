@@ -1,7 +1,7 @@
 //! Publish an exact ordinary Cell from a guest's retained RAM allocation.
 use limen_server::{
     basis::{
-        cell::{self, CellConstruction, CellId, CellSlot},
+        cell::{self, CellId, CellOrigin, CellSlot},
         pend::initial::{Initial as InitialPend, InitialSpend},
     },
     metal::{
@@ -28,7 +28,7 @@ pub(crate) unsafe fn publish_data(
     slot: &'static CellSlot,
     space: &'static InitialSpend,
     construction: &'static AllocationConstruction,
-    authority: &'static CellConstruction,
+    authority: &'static CellOrigin,
 ) -> (CellId, AllocationId) {
     unsafe {
         publish_initialized(
@@ -52,7 +52,7 @@ pub(crate) unsafe fn publish_initialized(
     slot: &'static CellSlot,
     space: &'static InitialSpend,
     construction: &'static AllocationConstruction,
-    authority: &'static CellConstruction,
+    authority: &'static CellOrigin,
     image: Option<&[u8]>,
 ) -> (CellId, AllocationId) {
     let length = physical.length().get();

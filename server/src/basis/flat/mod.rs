@@ -47,7 +47,7 @@ use holding::index::{HoldingIndex, HoldingInsertion};
 pub use holding::request::{
     HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
 };
-pub use holding::{HeldAt, HoldingId, HoldingInfo};
+pub use holding::{HeldAt, HoldingId, HoldingObservation};
 #[cfg(limen_cooperative)]
 pub(crate) use maintenance::maintenance_successor;
 #[cfg(test)]

@@ -7,7 +7,7 @@ use limen_treaty::model::{
 
 use crate::{
     basis::{
-        cell::{AccessStorage, CellConstruction, CellSlot, MaintenanceMode, MaintenancePhase},
+        cell::{AccessStorage, CellOrigin, CellSlot, MaintenanceMode, MaintenancePhase},
         flat::MaintenanceSlice,
         flat::{
             FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingStorage,
@@ -143,9 +143,9 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     let storage = unsafe { MappedStorage::prepare(material, mapped) }
         .ok()
         .unwrap();
-    let construction = Box::leak(Box::new(CellConstruction::new()));
+    let construction = Box::leak(Box::new(CellOrigin::new()));
     let accesses = Box::leak(Box::new(AccessStorage::<1>::new()));
-    let slot = Box::leak(Box::new(CellSlot::for_cells(accesses).unwrap()));
+    let slot = Box::leak(Box::new(CellSlot::for_ordinary(accesses).unwrap()));
     let cell = construction
         .publish(slot, spending, storage, Fast)
         .ok()

@@ -1,16 +1,14 @@
 //! Native UEFI device Context, with a Cell-funded table and two generations
 //! of fixture-owned ordinary RAM behind the same four-byte EDU transfer.
 use core::mem::MaybeUninit;
+use limen_server::metal::memory::access::treaty::dma::DmaDirection;
 use limen_server::{
     basis::{
-        cell::{
-            AccessPreparation, AccessRequest, AccessStorage, CellConstruction, CellSlot, Rights,
-        },
+        cell::{AccessPreparation, AccessRequest, AccessStorage, CellOrigin, CellSlot, Rights},
         nest::{
-            self, ContextPermit, ContextStorage, DeviceNest, DmaDirection, MappingRetirement,
-            MappingStorage, Nest, NestClose, NestManagement, Progress, ProjectionProgress,
-            ProjectionRetirement, RequesterAssociation, RequesterProgress, RequesterSlot,
-            SpanStorage,
+            self, ContextPermit, ContextStorage, DeviceNest, MappingRetirement, MappingStorage,
+            Nest, NestClose, NestManagement, Progress, ProjectionProgress, ProjectionRetirement,
+            RequesterAssociation, RequesterProgress, RequesterSlot, SpanStorage,
         },
         pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
     },
@@ -126,7 +124,7 @@ fn transfer(
     slot: &'static CellSlot,
     direction: DmaDirection,
 ) -> RequesterAssociation {
-    static SOURCE: CellConstruction = CellConstruction::new();
+    static SOURCE: CellOrigin = CellOrigin::new();
     static ALLOCATIONS: [AllocationConstruction; 2] = [const { AllocationConstruction::new() }; 2];
     static READ: InitialSpend = InitialSpend::for_executable_cells();
     static WRITE: InitialSpend = InitialSpend::for_cells();
@@ -248,7 +246,7 @@ fn transfer(
         Err(nest::Error::Gone)
     );
     SOURCE.shut(cell, Fast).unwrap();
-    SOURCE.release(cell).unwrap();
+    SOURCE.release_grant(cell).unwrap();
     let mut retired = None;
     unsafe { SOURCE.retire(cell, &mut retired, Fast) }.unwrap();
     let retired = retired.unwrap();
@@ -314,7 +312,7 @@ pub(crate) fn check(
     };
     let context = owner.context();
     let slot = unsafe {
-        (&mut *(&raw mut DATA)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut DATA)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let target = memory::extent(start + 12 * PAGE, start + 13 * PAGE);
     let first = transfer(

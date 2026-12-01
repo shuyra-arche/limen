@@ -2,8 +2,9 @@
 use super::edu::{Endpoint, REQUESTER};
 use crate::external_context;
 use core::{mem::MaybeUninit, ptr};
+use limen_server::metal::memory::access::treaty::dma::RequesterDma;
 use limen_server::{
-    basis::nest::{Error, RequesterControl, RequesterDma, RequesterSlot},
+    basis::nest::{Error, RequesterControl, RequesterSlot},
     entry::boot::Boot,
     metal::{
         memory::mmu::external::vtd::{Controller, State},

@@ -6,7 +6,7 @@ use limen_treaty::model::{PageOffset, PageRange, PhysicalAddress};
 
 use super::MaintenanceRequestId;
 use super::{
-    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, HoldingInfo, HoldingLocator,
+    Error, Flat, FlatPermit, FlatRight, HeldAt, HoldingAccess, HoldingLocator, HoldingObservation,
     TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, maintenance::control,
 };
 use crate::basis::cell::{AccessId, CellSlot, MaintenanceId, conversion};
@@ -123,11 +123,11 @@ impl<const N: usize> Operation<N> {
 pub enum ConversionReceipt<const N: usize = 2> {
     Split {
         original: HeldAt,
-        outputs: [HoldingInfo; N],
+        outputs: [HoldingObservation; N],
     },
     Merge {
         originals: [HeldAt; N],
-        output: HoldingInfo,
+        output: HoldingObservation,
     },
 }
 

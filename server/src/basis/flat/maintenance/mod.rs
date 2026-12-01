@@ -12,9 +12,8 @@ use crate::{
 use crate::{
     basis::{
         cell::{
-            AccessCursor, AccessId, CellConstruction, CellRef, CellReturn, ControlRef,
-            MaintenanceExit, MaintenanceId, MaintenanceMode, MaintenancePhase,
-            maintenance::access::AccessSpec,
+            AccessCursor, AccessId, CellOrigin, CellRef, CellReturn, ControlRef, MaintenanceExit,
+            MaintenanceId, MaintenanceMode, MaintenancePhase, maintenance::access::AccessSpec,
         },
         pend::{HOLDING_TURNS, HoldingAccess, HoldingLocator},
     },
@@ -61,7 +60,7 @@ struct ObservedSlice {
     round: MaintenanceId,
     after: Option<AccessId>,
     control: ControlRef,
-    authority: &'static CellConstruction,
+    authority: &'static CellOrigin,
     range: ByteRange,
 }
 
@@ -84,7 +83,7 @@ pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>> {
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
     pub control: C,
-    pub authority: &'static CellConstruction,
+    pub authority: &'static CellOrigin,
     pub range: ByteRange,
 }
 
@@ -213,7 +212,7 @@ impl Flat {
         current: ControlObservation,
         successor: ControlObservation,
     ) -> Result<MaintenanceId, Error> {
-        let offer = ticket.ready(held, at, cell.id(), current, successor)?;
+        let offer = ticket.consented_offer(held, at, cell.id(), current, successor)?;
         self.check_unmaintained(held, at)?;
         let round = cell.begin_maintenance(held, offer.mode, current.physical())?;
         self.bind_request(held, at, ticket);

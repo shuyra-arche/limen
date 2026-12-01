@@ -1,9 +1,9 @@
 //! One local, exclusive PCI source with a retained coherent DMA aperture.
 use super::*;
+use crate::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
 use crate::{
-    basis::{
-        nest::{DmaDirection, RequesterDma},
-        pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
+    basis::pend::{
+        BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, Registration, UseTarget,
     },
     metal::platform::pci::EcamBusMaster,
 };

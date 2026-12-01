@@ -2,7 +2,7 @@
 use super::*;
 use limen_server::{
     basis::{
-        cell::{self, AccessId, AccessPreparation, AccessStorage, CellConstruction, Rights},
+        cell::{self, AccessId, AccessPreparation, AccessStorage, CellOrigin, Rights},
         nest::{
             CpuContextSlot, MappingRetirement, Placement, ProjectRequest, ProjectionId,
             ProjectionProgress,
@@ -13,7 +13,7 @@ use limen_server::{
 };
 use limen_treaty::model::{ByteOffset, ByteRange};
 
-static SOURCE: CellConstruction = CellConstruction::new();
+static SOURCE: CellOrigin = CellOrigin::new();
 static SPEND: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
 static PRIMARY: AccessPreparation = AccessPreparation::new();
@@ -143,7 +143,7 @@ pub(super) fn check(
     assert!(start >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
     let before = tree.allowance.balance().unwrap();
     let cell_slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let (cell, allocation) = unsafe {
         mapping::publish_data(
@@ -453,7 +453,7 @@ pub(super) fn check(
     );
     bootstrap.release().unwrap();
     SOURCE.shut(cell, Fast).unwrap();
-    SOURCE.release(cell).unwrap();
+    SOURCE.release_grant(cell).unwrap();
     let mut material = None;
     unsafe { SOURCE.retire(cell, &mut material, Fast) }.unwrap();
     let mut receipt = None;

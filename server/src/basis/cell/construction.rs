@@ -5,9 +5,8 @@ use core::marker::PhantomData;
 use limen_treaty::model::PhysicalRange;
 
 use super::{
-    Admission, AllocationId, Cell, CellConstruction, CellId, CellPermit, CellSlot, Construction,
-    Error, Handle, LeafAuthorization, MappedStorage, Role, TurnAccess, TurnMode, TurnPlan,
-    TurnWorkspace,
+    Admission, AllocationId, Cell, CellId, CellOrigin, CellPermit, CellSlot, Construction, Error,
+    Handle, LeafAuthorization, MappedStorage, Role, TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
 };
 use crate::metal::memory::allocator::treaty::{InitialAccess, RamPurpose};
 
@@ -38,7 +37,7 @@ impl InitializedCell {
 /// Checked original material, receiving position and fresh exact CellId,
 /// all protected by the same joint Turn until publication.
 pub(in crate::basis) struct PreparedInitialCell<'held> {
-    construction: &'static CellConstruction,
+    construction: &'static CellOrigin,
     slot: &'static CellSlot,
     id: CellId,
     allocation: AllocationId,
@@ -46,7 +45,7 @@ pub(in crate::basis) struct PreparedInitialCell<'held> {
     turn: PhantomData<&'held mut ()>,
 }
 
-impl CellConstruction {
+impl CellOrigin {
     /// Publish the original cleared RAM and an independent first Read/Write
     /// holding. Failure returns the same original unpublished material.
     pub fn publish(

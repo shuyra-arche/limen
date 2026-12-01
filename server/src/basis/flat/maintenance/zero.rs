@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     basis::{
-        cell::{AccessId, CellConstruction, CellRef, MaintenanceId, Rights},
+        cell::{AccessId, CellOrigin, CellRef, MaintenanceId, Rights},
         pend::HOLDING_TURNS,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
@@ -78,7 +78,7 @@ impl Flat {
         &self,
         expected: HeldAt,
         control: MaintenanceControl,
-        authority: &CellConstruction,
+        authority: &CellOrigin,
         receiver: &'static MaintenanceZero,
         mode: TurnMode,
         apply: impl FnOnce(&mut TurnAccess<'_>, CellRef) -> Result<R, Error>,

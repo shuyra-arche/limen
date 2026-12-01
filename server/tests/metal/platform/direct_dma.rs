@@ -4,15 +4,15 @@ use core::{
     mem::MaybeUninit,
     sync::atomic::{AtomicBool, Ordering},
 };
+use limen_server::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
 use limen_server::{
     basis::{
         cell::{
-            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellConstruction,
-            CellId, CellSlot, Error, Rights,
+            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin,
+            CellSlot, Error, Rights,
             direct::{ByteRequest, Operation, Outcome as CpuOutcome, Permit as CpuPermit},
             dma::{CoherentWindow, DirectDma, DmaOwner, Outcome, Permit},
         },
-        nest::{DmaDirection, RequesterDma},
         pend::{DirectSlot, initial::InitialSpend},
     },
     entry::boot::Boot,
@@ -155,7 +155,7 @@ fn controller(boot: &Boot<'_>) -> (DmaOwner, OriginalConfig) {
 /// Exercise the original resident RAM through four independent CPU byte
 /// grants while the coherent device has no pending command.
 fn cpu_word(
-    cell: &'static CellConstruction,
+    cell: &'static CellOrigin,
     id: CellId,
     offset: u64,
     write: Option<u32>,
@@ -199,7 +199,7 @@ fn cpu_word(
 static CPU: ByteRequest = ByteRequest::new();
 
 pub(super) fn check(boot: &Boot<'_>) {
-    static CELL: CellConstruction = CellConstruction::new();
+    static CELL: CellOrigin = CellOrigin::new();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
@@ -249,7 +249,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     let allowance = allowance.as_ref().unwrap();
     let original = allowance.balance().unwrap();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let (cell, allocation) = unsafe {
         ordinary_ram::publish_data(
@@ -387,7 +387,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     admin.shut().unwrap();
     assert!(admin.detach().is_err());
     CELL.shut(cell, Fast).unwrap();
-    CELL.release(cell).unwrap();
+    CELL.release_grant(cell).unwrap();
     let mut cursor = CELL.closed_accesses(cell).unwrap();
     let accepted = (0..2).find_map(|_| match cursor.advance(Fast).unwrap() {
         AccessDiscovery::More => None,

@@ -9,7 +9,7 @@ use crate::metal::{
 };
 
 use super::super::{Error, FlatId};
-use super::{Cell, HeldAt, Holding, HoldingId, HoldingInfo};
+use super::{Cell, HeldAt, Holding, HoldingId, HoldingObservation};
 
 pub struct HoldingStorage<const CAPACITY: usize> {
     entries: [Entry<Holding>; CAPACITY],
@@ -106,7 +106,10 @@ impl HoldingIndex {
         }
     }
 
-    pub(in crate::basis::flat) fn containing(&self, offset: PageOffset) -> Option<HoldingInfo> {
+    pub(in crate::basis::flat) fn containing(
+        &self,
+        offset: PageOffset,
+    ) -> Option<HoldingObservation> {
         let slot = self.tree.find(|slot| {
             let range = self
                 .entries
@@ -126,7 +129,7 @@ impl HoldingIndex {
             .entries
             .published_at(slot.index())
             .expect("indexed Holding");
-        Some(HoldingInfo {
+        Some(HoldingObservation {
             held: Self::held_at(key, holding),
             range: holding.range,
             cell: holding.cell.id(),
@@ -257,12 +260,12 @@ impl HoldingIndex {
         &mut self,
         range: PageRange,
         cell: Cell,
-    ) -> HoldingInfo {
+    ) -> HoldingObservation {
         let insertion = self
             .prepare(range)
             .expect("preflighted replacement coverage");
         let (id, physical) = (cell.id(), cell.physical());
-        HoldingInfo {
+        HoldingObservation {
             held: self.publish(insertion, cell),
             range,
             cell: id,

@@ -1,5 +1,6 @@
 //! A CPU and an unbound device use successive slots in one Nest directory.
 use super::*;
+use limen_server::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
 use limen_server::metal::platform::{
     description::treaty::devicetree::{DeviceTree, NodeId},
     pci::EcamBusMaster,
@@ -33,7 +34,7 @@ use limen_server::metal::memory::{
 type DeviceTable = TableStore<CellPage, Sv39>;
 static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
-static CELL: CellSlot = CellSlot::new();
+static CELL: CellSlot = CellSlot::for_table();
 static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static RECEIVER: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 
@@ -89,12 +90,12 @@ struct Traffic {
 // The QEMU EDU completes its one synchronous guest-memory transaction
 // before clearing START. Its coherent virt RAM has no posted PCI fabric,
 // autonomous traffic or endpoint translations requiring a separate drain.
-unsafe impl nest::RequesterDma for Traffic {
+unsafe impl RequesterDma for Traffic {
     fn supports(
         &self,
         start: limen_treaty::model::ExternalAddress,
         bytes: ByteLength,
-        _: nest::DmaDirection,
+        _: DmaDirection,
     ) -> bool {
         bytes.get() == u64::from(edu_request::BYTES)
             && start.get() <= u64::from(u32::MAX - (edu_request::BYTES - 1))
@@ -103,11 +104,11 @@ unsafe impl nest::RequesterDma for Traffic {
         &mut self,
         start: limen_treaty::model::ExternalAddress,
         _: ByteLength,
-        dir: nest::DmaDirection,
+        dir: DmaDirection,
     ) -> bool {
         let dir = match dir {
-            nest::DmaDirection::ReadMemory => edu_request::Direction::FromRam,
-            nest::DmaDirection::WriteMemory => edu_request::Direction::ToRam,
+            DmaDirection::ReadMemory => edu_request::Direction::FromRam,
+            DmaDirection::WriteMemory => edu_request::Direction::ToRam,
         };
         unsafe { edu_request::start(&mut self.registers, order, start.get() as u32, dir) };
         !LOSE_SUBMIT_ACK.swap(false, Ordering::AcqRel)
@@ -487,7 +488,7 @@ pub(super) fn check_binding(
 ) {
     static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
     static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
-    static CELL: CellSlot = CellSlot::new();
+    static CELL: CellSlot = CellSlot::for_table();
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static BIND: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();

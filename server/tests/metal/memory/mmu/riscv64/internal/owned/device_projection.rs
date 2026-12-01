@@ -1,10 +1,11 @@
 //! A shared ordinary Mapping with independently authorized CPU and PCI EDU accesses.
 use super::*;
+use limen_server::metal::memory::access::treaty::dma::DmaDirection;
 #[path = "device_group.rs"]
 mod group;
 use limen_server::{
     basis::{
-        cell::{self, AccessPreparation, AccessRequest, AccessStorage, CellConstruction, Rights},
+        cell::{self, AccessPreparation, AccessRequest, AccessStorage, CellOrigin, Rights},
         nest::{MappingRetirement, Placement, ProjectionProgress},
     },
     metal::memory::mmu::{
@@ -20,7 +21,7 @@ type Link = TableBranch<CellPage, Sv39>;
 static mut NODES: [MaybeUninit<Table>; 9] = [const { MaybeUninit::uninit() }; 9];
 static mut LINKS: [[Link; 1]; 9] = [const { [Link::EMPTY] }; 9];
 static BUILD: [AllocationConstruction; 9] = [const { AllocationConstruction::new() }; 9];
-static CELLS: [CellSlot; 9] = [const { CellSlot::new() }; 9];
+static CELLS: [CellSlot; 9] = [const { CellSlot::for_table() }; 9];
 
 pub(super) fn empty_path(
     tree: &Tree<'_>,
@@ -56,7 +57,7 @@ fn third_view(
     tree: &Tree<'_>,
     format: Sv39,
     mapping: nest::MappingId,
-    construction: &'static CellConstruction,
+    construction: &'static CellOrigin,
     bytes: ByteRange,
     cell: cell::CellId,
     source: nest::RequesterSlotId,
@@ -103,7 +104,7 @@ pub(super) fn check(
 ) {
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static SOURCE: CellConstruction = CellConstruction::new();
+    static SOURCE: CellOrigin = CellOrigin::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static PRIMARY: AccessPreparation = AccessPreparation::new();
@@ -123,7 +124,7 @@ pub(super) fn check(
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     let range = extent(start, start + 2 * PAGE);
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let (cell, allocation) = unsafe {
         mapping::publish_data(
@@ -257,7 +258,7 @@ pub(super) fn check(
     assert_eq!(DEVICE.observe(), Ok(Some(unrelated)));
     DEVICE.cancel(unrelated, Fast).unwrap();
     let size = ByteLength::new(4);
-    use nest::DmaDirection::{ReadMemory, WriteMemory};
+    use DmaDirection::{ReadMemory, WriteMemory};
     assert_eq!(
         unsafe { owner.submit_requester_dma(read, source, size, WriteMemory, Fast) },
         Err(nest::Error::Scope)
@@ -511,7 +512,7 @@ pub(super) fn check(
     assert_eq!(owner.mapping_at(va), Ok(None));
     SOURCE.shut(cell, Fast).unwrap();
     assert_eq!(child.prepare(&DEVICE, Fast), Err(cell::Error::Shut));
-    SOURCE.release(cell).unwrap();
+    SOURCE.release_grant(cell).unwrap();
     let mut material = None;
     unsafe { SOURCE.retire(cell, &mut material, Fast) }.unwrap();
     let mut receipt = None;

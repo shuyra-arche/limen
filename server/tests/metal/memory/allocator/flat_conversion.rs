@@ -7,8 +7,8 @@ use super::{
 use crate::{
     basis::{
         cell::{
-            AccessPreparation, AccessStorage, CellConstruction, CellReturn, CellSlot,
-            Error as CellError, MaintenanceMode, MaintenancePhase, Rights,
+            AccessPreparation, AccessStorage, CellOrigin, CellReturn, CellSlot, Error as CellError,
+            MaintenanceMode, MaintenancePhase, Rights,
         },
         flat::ConversionSource,
         flat::{
@@ -28,7 +28,7 @@ use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageRang
 
 fn cell_slot() -> &'static CellSlot {
     let accesses = Box::leak(Box::new(AccessStorage::<1>::new()));
-    Box::leak(Box::new(CellSlot::for_cells(accesses).unwrap()))
+    Box::leak(Box::new(CellSlot::for_ordinary(accesses).unwrap()))
 }
 
 fn quiesce(
@@ -144,7 +144,7 @@ fn allocate(
 
 fn refund(
     receiver: &'static CellReturn,
-    expected: flat::HoldingInfo,
+    expected: flat::HoldingObservation,
     (allocation, id): (AllocationId, ReturnId),
 ) {
     let mut retired = None;
@@ -173,7 +173,7 @@ fn round_trip<const NODES: usize, const HOLDINGS: usize>() {
         .ok()
         .unwrap();
     let initial_slot = cell_slot();
-    let bytes = Box::leak(Box::new(CellConstruction::new()));
+    let bytes = Box::leak(Box::new(CellOrigin::new()));
     let original_cell = bytes
         .publish(initial_slot, spending, material, Fast)
         .ok()
@@ -433,7 +433,7 @@ fn multiway_conversion_preserves_order_and_refunds_the_original_source() {
         let material = unsafe { MappedStorage::prepare(allocation, mapped) }
             .ok()
             .unwrap();
-        let physical_owner = Box::leak(Box::new(CellConstruction::new()));
+        let physical_owner = Box::leak(Box::new(CellOrigin::new()));
         let original_slot = cell_slot();
         let original_cell = physical_owner
             .publish(original_slot, spending, material, Fast)

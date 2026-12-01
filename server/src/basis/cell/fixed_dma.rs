@@ -1,7 +1,7 @@
 //! Whole-group protection of fixed coherent DMA through RISC-V DDTP Off/Bare.
 //! The platform retains all affected sources and grants before selecting Bare.
 use crate::{
-    basis::nest::{DmaDirection, RequesterDma},
+    metal::memory::access::treaty::dma::{DmaDirection, RequesterDma},
     metal::{
         memory::{
             access::treaty::{

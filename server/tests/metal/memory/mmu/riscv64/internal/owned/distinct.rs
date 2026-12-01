@@ -1,7 +1,7 @@
 //! Two live Nests occupy the same virtual address with different ordinary Cells.
 use super::*;
 use limen_server::basis::{
-    cell::{AccessPreparation, AccessRequest, AccessStorage, CellConstruction, CellId, Rights},
+    cell::{AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin, Rights},
     nest::{MappingId, Placement, ProjectionProgress},
 };
 use limen_treaty::model::{ByteOffset, ByteRange};
@@ -11,7 +11,7 @@ const MAJOR_WORD: u64 = 0xabc0_0171;
 const PEER_WORD: u64 = 0xdef0_0282;
 
 struct Data {
-    cell: CellConstruction,
+    cell: CellOrigin,
     allocation: AllocationConstruction,
     spend: InitialSpend,
     input: AccessPreparation,
@@ -20,7 +20,7 @@ struct Data {
 impl Data {
     const fn new() -> Self {
         Self {
-            cell: CellConstruction::new(),
+            cell: CellOrigin::new(),
             allocation: AllocationConstruction::new(),
             spend: InitialSpend::for_cells(),
             input: AccessPreparation::new(),
@@ -34,7 +34,7 @@ impl Data {
         accesses: &'static mut AccessStorage<N>,
         start: u64,
     ) -> (CellId, AllocationId) {
-        let slot = slot.write(CellSlot::for_cells(accesses).unwrap());
+        let slot = slot.write(CellSlot::for_ordinary(accesses).unwrap());
         unsafe {
             mapping::publish_data(
                 tree.allowance,
@@ -76,7 +76,7 @@ impl Data {
 
     fn refund(&self, cell: CellId, expected: AllocationId) {
         self.cell.shut(cell, Fast).unwrap();
-        self.cell.release(cell).unwrap();
+        self.cell.release_grant(cell).unwrap();
         let mut material = None;
         unsafe { self.cell.retire(cell, &mut material, Fast) }.unwrap();
         let mut receipt = None;

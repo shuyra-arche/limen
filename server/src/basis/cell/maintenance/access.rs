@@ -7,8 +7,8 @@ use limen_treaty::model::ByteRange;
 use super::{ControlRef, MaintenanceId, MaintenanceMode, MaintenancePhase, phase, set_phase};
 use crate::{
     basis::cell::{
-        AccessId, AccessPhase, AccessRecord, AccessState, CellAccess, CellConstruction, CellRef,
-        Error, Generation, Key, Rights, Role, Slot, State, Storage, TurnAccess, full_range,
+        AccessId, AccessPhase, AccessRecord, CellAccess, CellOrigin, CellRef, Error, Generation,
+        Key, Rights, Role, Slot, State, Storage, TurnAccess, full_range,
     },
     metal::memory::access::treaty::ram::{RetainedBytes, RetainedRange},
 };
@@ -28,7 +28,7 @@ impl ReceiverId {
 }
 
 pub(in crate::basis::cell) struct Exception {
-    record: AccessRecord,
+    record: AccessRecord<&'static CellOrigin>,
     receiver: ReceiverId,
 }
 
@@ -37,7 +37,7 @@ pub(in crate::basis) struct AccessSpec {
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
     pub control: ControlRef,
-    pub authority: &'static CellConstruction,
+    pub authority: &'static CellOrigin,
     pub range: ByteRange,
 }
 
@@ -117,7 +117,7 @@ fn check_authority(
     rights: Rights,
 ) -> Result<(), Error> {
     let source = held.access(&spec.authority.0).ok_or(Error::Scope)?;
-    let original = CellConstruction::original(source, cell.id())?;
+    let original = CellOrigin::original(source, cell.id())?;
     let permit = original.holding.resolve()?;
     if !ptr::eq(original.cell.slot(), cell.slot())
         || permit.cell != cell.id()
@@ -138,7 +138,6 @@ fn check_record(
         id,
         receiver,
     }: Check,
-    expected: AccessPhase,
 ) -> Result<(), Error> {
     let store = state.accesses.ordinary()?;
     let exception = store.exception.as_ref().ok_or(Error::Scope)?;
@@ -147,8 +146,7 @@ fn check_record(
         return Err(Error::Scope);
     }
     if store.active != 0
-        || !matches!(record.state, AccessState::Maintenance { round, phase, source }
-            if round == spec.round && phase == expected && ptr::eq(source, spec.authority))
+        || !ptr::eq(record.state, spec.authority)
         || record.range != spec.range
         || record.rights != rights
     {
@@ -223,16 +221,7 @@ impl CellRef {
             .expect("preflighted round");
         let store = state.accesses.ordinary().expect("preflighted AccessStore");
         assert!(store.exception.is_none());
-        let (record, access) = AccessRecord::prepare(
-            id,
-            spec.range,
-            rights,
-            AccessState::Maintenance {
-                round: spec.round,
-                phase: AccessPhase::Prepared,
-                source: spec.authority,
-            },
-        );
+        let (record, access) = AccessRecord::prepare(id, spec.range, rights, spec.authority);
         store.exception_generation = Some(id.0.generation());
         store.exception = Some(Exception { record, receiver });
         set_phase(state, MaintenancePhase::Accessing { access: id });
@@ -256,7 +245,7 @@ impl CellRef {
         if phase(state) != (MaintenancePhase::Accessing { access: access.id }) {
             return Err(Error::Access);
         }
-        check_record(state, access, AccessPhase::Prepared)?;
+        check_record(state, access)?;
         check_mode(state, access.rights)
     }
 
@@ -269,18 +258,6 @@ impl CellRef {
         let state = self
             .maintained(held, prepared.spec().round)
             .expect("preflighted round");
-        let record = &mut state
-            .accesses
-            .ordinary()
-            .expect("ordinary Cell")
-            .exception
-            .as_mut()
-            .expect("original preparation")
-            .record;
-        let AccessState::Maintenance { phase, .. } = &mut record.state else {
-            unreachable!("preflighted maintenance access");
-        };
-        *phase = AccessPhase::Accepted;
         let cell = state.cell.as_mut().expect("live Cell");
         let Storage::Retained(storage) =
             mem::replace(&mut cell.storage, Storage::Maintaining(prepared.id()))
@@ -306,7 +283,7 @@ impl CellRef {
             (AccessPhase::Accepted, Storage::Maintaining(original)) if *original == id => {}
             _ => return Err(Error::Access),
         }
-        check_record(state, access, expected)
+        check_record(state, access)
     }
 
     pub(in crate::basis) fn check_cancellation(

@@ -4,8 +4,8 @@ use core::{mem::MaybeUninit, num::NonZeroU64};
 use limen_server::{
     basis::{
         cell::{
-            self, AccessDiscovery, AccessId, AccessPreparation, AccessStorage, CellConstruction,
-            CellId, CellSlot, MaintenanceId, MaintenanceMode, MaintenancePhase, Rights,
+            self, AccessDiscovery, AccessId, AccessPreparation, AccessStorage, CellId, CellOrigin,
+            CellSlot, MaintenanceId, MaintenanceMode, MaintenancePhase, Rights,
         },
         flat::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentDecisionId,
@@ -82,7 +82,7 @@ static mut ACCESSES: [AccessStorage<3>; 2] = [const { AccessStorage::new() }; 2]
 static mut CELLS: [MaybeUninit<CellSlot>; 2] = [const { MaybeUninit::uninit() }; 2];
 static STAGE_SPENDING: InitialSpend = InitialSpend::for_cells();
 static STAGE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static STAGE_CELL: CellConstruction = CellConstruction::new();
+static STAGE_CELL: CellOrigin = CellOrigin::new();
 static STAGE_HOLD: DirectSlot<flat::FlatPermit> = DirectSlot::new();
 static STAGE_CONTROL: [DirectSlot<flat::FlatPermit>; 2] = [const { DirectSlot::new() }; 2];
 static STAGE_HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
@@ -90,7 +90,7 @@ static STAGE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static CANDIDATE_SPENDING: [InitialSpend; 2] = [const { InitialSpend::for_cells() }; 2];
 static CANDIDATE_ALLOCATION: [AllocationConstruction; 2] =
     [const { AllocationConstruction::new() }; 2];
-static RECOVERED_CELL: CellConstruction = CellConstruction::new();
+static RECOVERED_CELL: CellOrigin = CellOrigin::new();
 static CANDIDATE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static RESIDENT_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static NATIVE_ACCESS: AccessPreparation = AccessPreparation::new();
@@ -371,7 +371,7 @@ unsafe fn candidate_input(
 
 unsafe fn refund(
     delete: FlatDelete,
-    construction: &CellConstruction,
+    construction: &CellOrigin,
     cell: CellId,
     physical: PhysicalRange,
     allocation: AllocationId,
@@ -434,9 +434,9 @@ pub(crate) unsafe fn check(
     let recovery_slot = recovery_slot.write(FlatSlot::new(recovery_holdings).unwrap());
     let [stage_cell_slot, candidate_cell_slot] = unsafe { &mut *(&raw mut CELLS) };
     let [stage_access, candidate_access] = unsafe { &mut *(&raw mut ACCESSES) };
-    let stage_cell_slot = stage_cell_slot.write(CellSlot::for_cells(stage_access).unwrap());
+    let stage_cell_slot = stage_cell_slot.write(CellSlot::for_ordinary(stage_access).unwrap());
     let candidate_cell_slot =
-        candidate_cell_slot.write(CellSlot::for_cells(candidate_access).unwrap());
+        candidate_cell_slot.write(CellSlot::for_ordinary(candidate_access).unwrap());
 
     let (stage, stage_issuer, stage_delete) = stage_slot
         .publish(pages, granule, &STAGE_RETURN, Fast)

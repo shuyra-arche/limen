@@ -4,8 +4,8 @@ use guest::execution::Resident;
 use limen_server::{
     basis::{
         cell::{
-            self, AccessId, AccessPreparation, AccessRequest, AccessStorage, CellConstruction,
-            CellId, Rights,
+            self, AccessId, AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin,
+            Rights,
             direct::{ByteRequest, Operation, Outcome, Permit},
         },
         unit::End,
@@ -19,7 +19,7 @@ const END: u64 = BASE + PAGES as u64 * PAGE;
 const START: u64 = END - PAGE;
 const BYTE: u64 = START + 11;
 const NEIGHBOR: u64 = BYTE - 1;
-static DATA: CellConstruction = CellConstruction::new();
+static DATA: CellOrigin = CellOrigin::new();
 static INPUT: AccessPreparation = AccessPreparation::new();
 static DIRECT: ByteRequest = ByteRequest::new();
 static BYTE_INPUT: AccessPreparation = AccessPreparation::new();
@@ -550,7 +550,7 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     let before = tree.allowance.balance().unwrap();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let (cell, allocation) = unsafe {
         mapping::publish_data(
@@ -583,7 +583,7 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
         firmware: boot.device_tree().unwrap(),
     });
     DATA.shut(cell, Fast).unwrap();
-    DATA.release(cell).unwrap();
+    DATA.release_grant(cell).unwrap();
     let mut material = None;
     unsafe { DATA.retire(cell, &mut material, Fast) }.unwrap();
     let mut receipt = None;

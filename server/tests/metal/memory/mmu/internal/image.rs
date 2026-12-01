@@ -57,7 +57,7 @@ unsafe extern "C" {
 pub(crate) struct Image {
     spend: InitialSpend,
     allocation: AllocationConstruction,
-    source: CellConstruction,
+    source: CellOrigin,
     access: AccessPreparation,
 }
 
@@ -66,7 +66,7 @@ impl Image {
         Self {
             spend: InitialSpend::for_executable_cells(),
             allocation: AllocationConstruction::new(),
-            source: CellConstruction::new(),
+            source: CellOrigin::new(),
             access: AccessPreparation::new(),
         }
     }
@@ -194,7 +194,7 @@ pub(crate) unsafe fn check(
         uefi_fetch::expect_fetch_fault(address, false);
     }
     fixture.source.shut(cell, Fast).unwrap();
-    fixture.source.release(cell).unwrap();
+    fixture.source.release_grant(cell).unwrap();
     let mut retired = None;
     unsafe { fixture.source.retire(cell, &mut retired, Fast) }.unwrap();
     let mut receipt = None;

@@ -3,8 +3,8 @@
 use core::mem::MaybeUninit;
 
 use super::{
-    AccessId, AccessPhase, AccessRecord, AccessState, Admission, Cell, CellAccess, CellId,
-    CellPermit, CellSlot, CellTurn, Error, Record, Rights, Role, Storage, TableOwner, full_range,
+    AccessId, AccessPhase, AccessRecord, Admission, Cell, CellAccess, CellId, CellPermit, CellSlot,
+    CellTurn, Error, Record, Rights, Role, Storage, TableOwner, full_range,
 };
 use crate::metal::identity::treaty::{Generation, Key, Slot};
 use crate::{
@@ -253,13 +253,13 @@ impl Cell {
         &self,
         held: &'held mut CellTurn<'_>,
         permit: CellPermit,
-    ) -> Result<(&'held mut Option<AccessRecord>, TableOwner), Error> {
+    ) -> Result<&'held mut Option<AccessRecord<AccessPhase>>, Error> {
         let state = self.state(held)?;
         let record = state.cell.as_ref().expect("live Cell");
         if record.admission != Admission::Open {
             return Err(Error::Shut);
         }
-        let Role::Table(table) = record.role else {
+        let Role::Table(_) = record.role else {
             return Err(Error::Scope);
         };
         if permit.cell != self.0.id
@@ -269,7 +269,7 @@ impl Cell {
         {
             return Err(Error::Scope);
         }
-        Ok((state.accesses.table_mut()?, table))
+        state.accesses.table_mut()
     }
 
     pub(crate) fn prepare(
@@ -277,7 +277,7 @@ impl Cell {
         held: &mut CellTurn<'_>,
         permit: CellPermit,
     ) -> Result<CellAccess, Error> {
-        let (record, table) = self.table_permit(held, permit)?;
+        let record = self.table_permit(held, permit)?;
         if record.is_some() {
             return Err(Error::Access);
         }
@@ -287,15 +287,8 @@ impl Cell {
             Slot::new(0).expect("dedicated access slot"),
             Generation::FIRST,
         ));
-        let (entry, access) = AccessRecord::prepare(
-            id,
-            permit.range,
-            permit.rights,
-            AccessState::Table {
-                owner: table,
-                phase: AccessPhase::Prepared,
-            },
-        );
+        let (entry, access) =
+            AccessRecord::prepare(id, permit.range, permit.rights, AccessPhase::Prepared);
         *record = Some(entry);
         Ok(access)
     }
@@ -306,22 +299,16 @@ impl Cell {
         permit: CellPermit,
         access: &CellAccess,
     ) -> Result<(), Error> {
-        let (record, table) = self.table_permit(held, permit)?;
+        let record = self.table_permit(held, permit)?;
         let record = record.as_mut().ok_or(Error::Access)?;
         record.check(access)?;
-        let AccessState::Table { owner, phase } = &mut record.state else {
-            return Err(Error::Scope);
-        };
-        if *owner != table {
-            return Err(Error::Scope);
-        }
-        if *phase != AccessPhase::Prepared {
+        if record.state != AccessPhase::Prepared {
             return Err(Error::Access);
         }
         if record.range != permit.range || record.rights != permit.rights {
             return Err(Error::Scope);
         }
-        *phase = AccessPhase::Accepted;
+        record.state = AccessPhase::Accepted;
         Ok(())
     }
 

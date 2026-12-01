@@ -9,6 +9,7 @@ use super::{
     RequesterSlotId, TurnMode,
 };
 use crate::metal::identity::treaty::Generation;
+use crate::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
 use crate::{
     basis::pend::{self, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
     metal::{
@@ -22,7 +23,7 @@ use crate::{
     },
 };
 use core::{cell::RefCell, num::NonZeroUsize, ptr};
-pub use dma::{DmaDirection, RequesterDma, RequesterMembers};
+pub use dma::RequesterMembers;
 pub use group::{RequesterPairObservation, RequesterPeer};
 
 /// The source owner retains both independent controls. The first supported

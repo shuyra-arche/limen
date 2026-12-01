@@ -126,7 +126,7 @@ static PEER_SPACE: CageStorage = CageStorage::new();
 static SPENDING: InitialSpend = InitialSpend::for_page_tables();
 static CONSTRUCTION: [AllocationConstruction; TABLE_SLOTS] =
     [const { AllocationConstruction::new() }; TABLE_SLOTS];
-static CELLS: [CellSlot; TABLE_SLOTS] = [const { CellSlot::new() }; TABLE_SLOTS];
+static CELLS: [CellSlot; TABLE_SLOTS] = [const { CellSlot::for_table() }; TABLE_SLOTS];
 static mut BRANCHES: [[TableBranch; CAPACITY]; TABLE_SLOTS] =
     [const { [const { TableBranch::EMPTY }; CAPACITY] }; TABLE_SLOTS];
 static mut TABLES: [MaybeUninit<TableStore>; TABLE_SLOTS] =
@@ -644,7 +644,7 @@ fn check_private_image(
     static mut ACCESSES: AccessStorage<2> = AccessStorage::new();
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let address = ALIAS + PAGE;
     let table = tree.find(0, address).unwrap();

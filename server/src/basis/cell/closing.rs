@@ -5,8 +5,8 @@ use super::AccessConsumer;
 #[cfg(any(limen_cooperative, test))]
 use super::maintenance::{MaintenanceId, MaintenancePhase};
 use super::{
-    AccessId, AccessPreparation, AccessState, Admission, CellConstruction, CellId, CellSlot, Error,
-    Role, State, TurnMode,
+    AccessId, AccessPreparation, AccessState, Admission, CellId, CellOrigin, CellSlot, Error, Role,
+    State, TurnMode,
 };
 
 /// A single original position is examined per discovery step. End means
@@ -53,7 +53,7 @@ pub struct AccessCursor {
     gate: Gate,
 }
 
-impl CellConstruction {
+impl CellOrigin {
     /// Discover the original accepted and prepared uses without reopening
     /// physical admission or relying on the first holding remaining live.
     pub fn closed_accesses(&self, id: CellId) -> Result<AccessCursor, Error> {
@@ -166,7 +166,8 @@ impl AccessCursor {
                 consumer,
                 access: record.id,
             }),
-            _ => Err(Error::Access),
+            #[cfg(all(test, not(limen_cooperative)))]
+            AccessState::Accepted(_) => Err(Error::Access),
         }
     }
 
