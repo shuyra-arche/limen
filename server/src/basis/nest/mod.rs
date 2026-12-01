@@ -17,8 +17,9 @@ mod context;
 use context::{ContextIndex, Material};
 pub use context::{
     ContextObservation, ContextPermit, ContextRights, ContextStorage, CpuContextSlot, CpuProgress,
-    CpuUse, DmaDirection, MemberStorage, RequesterAssociation, RequesterControl, RequesterDma,
-    RequesterMembers, RequesterPairObservation, RequesterPeer, RequesterProgress, RequesterSlot,
+    CpuUse, DeviceRoot, DmaDirection, MemberStorage, RequesterAssociation, RequesterBinding,
+    RequesterControl, RequesterDma, RequesterMembers, RequesterPairObservation, RequesterPeer,
+    RequesterProgress, RequesterSlot,
 };
 mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
@@ -95,6 +96,12 @@ pub enum Error {
     Table(TableError),
     Switch(SwitchError),
     Iommu(crate::metal::memory::mmu::external::iommu::Error),
+    #[cfg(target_arch = "aarch64")]
+    Smmu(crate::metal::memory::mmu::external::smmu::Error),
+    #[cfg(target_arch = "x86_64")]
+    Vtd(crate::metal::memory::mmu::external::vtd::Error),
+    #[cfg(target_arch = "x86_64")]
+    Amdvi(crate::metal::memory::mmu::external::amdvi::Error),
     Cell(cell::Error),
     Flat(crate::basis::flat::Error),
     Pend(pend::Error),
@@ -382,6 +389,7 @@ impl Nest {
                 root,
                 work: Work::new(),
                 retired: false,
+                scope: core::marker::PhantomData,
             }),
             Err(error) => Err((root, error)),
         }
@@ -414,15 +422,19 @@ impl Nest {
 /// root installation, including any original inherited branch. Losing the
 /// handle does not reopen its table pages or erase the stable record.
 #[must_use]
-pub struct LocalNest<'control, 'scope> {
+pub struct LocalNest<'control, 'scope, R = LocalRoot<'control, 'scope, CellPage>> {
     context_material: Option<&'static mut [Option<Material>]>,
     binding: Binding,
-    root: LocalRoot<'control, 'scope, CellPage>,
+    root: R,
+    scope: core::marker::PhantomData<(&'control (), &'scope ())>,
     work: Work,
     retired: bool,
 }
 
-impl LocalNest<'_, '_> {
+/// An exclusive worker over a Nest with only external device material.
+pub type DeviceNest = LocalNest<'static, 'static, ()>;
+
+impl<R> LocalNest<'_, '_, R> {
     pub fn id(&self) -> NestId {
         self.binding.id()
     }
@@ -434,7 +446,9 @@ impl LocalNest<'_, '_> {
     pub(crate) fn binding(&self) -> Binding {
         self.binding
     }
+}
 
+impl LocalNest<'_, '_> {
     /// Reserve a page-aligned ordinary interval in the exact owned local
     /// root's original unoccupied layout. This trusted owner does not imply
     /// a public NestPermit or a Recoverable Span.

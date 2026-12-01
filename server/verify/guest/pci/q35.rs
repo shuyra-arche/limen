@@ -1,7 +1,11 @@
 //! QEMU EDU endpoints at the PCI functions wired by the q35 launcher.
 use core::arch::{asm, x86_64::_mm_mfence};
-use limen_server::metal::memory::access::treaty::device::DeviceWindow;
-use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress};
+use limen_server::{
+    basis::nest::{DmaDirection, RequesterDma},
+    entry::boot::Boot,
+    metal::{memory::access::treaty::device::DeviceWindow, platform::pci::EcamBusMaster},
+};
+use limen_treaty::model::{ByteLength, ExternalAddress, InternalAddress, PhysicalAddress};
 use uefi_fixture::q35;
 
 pub(super) const REQUESTER: u16 = 6 << 3;
@@ -26,7 +30,7 @@ pub(super) fn config(device: u16, offset: u16) -> u32 {
     value
 }
 
-pub(super) struct Endpoint(Edu);
+pub(super) struct Endpoint(Edu, u16);
 
 impl Endpoint {
     pub(super) fn open() -> Self {
@@ -54,7 +58,43 @@ impl Endpoint {
         fn order() {
             unsafe { _mm_mfence() };
         }
-        Self(Edu::admit(registers, order, q35::tsc, hertz, DMA_MASK))
+        Self(
+            Edu::admit(registers, order, q35::tsc, hertz, DMA_MASK),
+            requester,
+        )
+    }
+
+    /// Transfer original configuration and BAR ownership to the Nest fixture.
+    /// All older transfers issued through this endpoint were synchronous.
+    pub(super) fn into_stopped(
+        mut self,
+        boot: &Boot<'_>,
+        requester: u16,
+    ) -> (EcamBusMaster<'static>, Self) {
+        assert_eq!(self.1, requester);
+        assert!(self.drained());
+        let acpi = boot.acpi().expect("original firmware ACPI");
+        let function = acpi
+            .pci_ecam_function(0, requester)
+            .unwrap()
+            .expect("q35 MCFG function");
+        let mut cfg =
+            unsafe { DeviceWindow::admit(function, InternalAddress::new(function.start().get())) }
+                .unwrap();
+        assert_eq!(
+            u32::from_le(unsafe { cfg.read_u32(0) }.unwrap()),
+            0x11e8_1234
+        );
+        assert_eq!(
+            u32::from_le(unsafe { cfg.read_u32(0x10) }.unwrap()),
+            config(requester, 0x10)
+        );
+        let mut gate = unsafe { EcamBusMaster::admit(cfg, || _mm_mfence()) }
+            .map_err(|(_, e)| e)
+            .unwrap();
+        gate.stop().unwrap();
+        assert_eq!(config(requester, 4) & 4, 0);
+        (gate, self)
     }
 
     /// The caller retains initialized source storage with exclusive DMA ownership
@@ -67,5 +107,26 @@ impl Endpoint {
     /// The caller excludes CPU references until the device completes.
     pub(super) unsafe fn write_to_ram(&mut self, address: u32) {
         unsafe { self.0.transfer(address, Direction::ToRam) };
+    }
+}
+
+// The retained, exclusive BAR and the fixed q35 EDU have the same bounded
+// command and synchronous completion semantics as the virt PCI fixture.
+unsafe impl RequesterDma for Endpoint {
+    fn supports(&self, start: ExternalAddress, bytes: ByteLength, direction: DmaDirection) -> bool {
+        self.0.supports(start, bytes, direction)
+    }
+
+    unsafe fn submit(
+        &mut self,
+        start: ExternalAddress,
+        bytes: ByteLength,
+        direction: DmaDirection,
+    ) -> bool {
+        unsafe { self.0.submit(start, bytes, direction) }
+    }
+
+    fn drained(&mut self) -> bool {
+        self.0.drained()
     }
 }

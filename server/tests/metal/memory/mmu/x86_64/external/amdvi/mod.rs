@@ -159,7 +159,32 @@ fn only_the_original_running_batch_can_release_the_binding() {
     controller.progress = Progress::Ready;
     controller.registers.write(STATUS, RUNNING);
 
-    let publication = unsafe { controller.begin_binding(context(0x30, 1)) }.unwrap();
+    use crate::metal::memory::mmu::external::table::DeviceBinding;
+    let mut short = [0; 3];
+    assert!(unit.retain_in(&mut short).is_err());
+    let mut retained = [0; 4];
+    assert!(controller.matches(unit.retain_in(&mut retained).unwrap()));
+    let format = super::translation::Format::new(1).unwrap();
+    let root = PhysicalAddress::new(0x1000);
+    let admitted = controller.tree_context(format, root, 0x30, 1).unwrap();
+    assert_eq!(admitted, context(0x30, 1));
+    assert_eq!(
+        controller.tree_context(format, root, 0x31, 1),
+        Err(Error::Unsupported)
+    );
+    assert_eq!(
+        controller.tree_context(format, root, 0x10030, 1),
+        Err(Error::Unsupported)
+    );
+    assert_eq!(
+        controller.tree_context(format, root, 0x30, 0x10001),
+        Err(Error::Address)
+    );
+    assert_eq!(
+        controller.tree_context(format, root, 0x30, 0),
+        Err(Error::Address)
+    );
+    let publication = unsafe { controller.begin_binding(admitted) }.unwrap();
     let original = controller.bindings[0].unwrap();
     assert_eq!(publication.effect(), BindingEffect::Bound(original));
     assert_eq!(controller.pending_change(original), Some(publication));

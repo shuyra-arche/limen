@@ -42,6 +42,19 @@ impl<'a> RemappingUnit<'a> {
         self.scopes
     }
 
+    /// Preserve this DRHD after the firmware read scope ends. Only its
+    /// original device-scope bytes need caller-owned storage.
+    pub fn retain_scopes(self, storage: &mut [u8]) -> Result<RemappingUnit<'_>, Error> {
+        let copy = storage
+            .get_mut(..self.scopes.len())
+            .ok_or(Error::Capacity)?;
+        copy.copy_from_slice(self.scopes);
+        Ok(RemappingUnit {
+            scopes: copy,
+            ..self
+        })
+    }
+
     /// Matches an explicitly listed endpoint on the starting bus. Bridge
     /// paths and segment-wide defaults require separate topology resolution.
     pub fn lists_root_endpoint(self, bus: u8, device: u8, function: u8) -> bool {
@@ -134,6 +147,20 @@ impl<'a> Dmar<'a> {
 
     pub fn table(self) -> Table<'a> {
         self.0
+    }
+
+    /// A restricted requester profile without reserved-memory handling must
+    /// decline the board if firmware declares an RMRR.
+    pub fn has_reserved_memory(self) -> bool {
+        let mut rest = &self.0.bytes()[HEADER..];
+        while !rest.is_empty() {
+            let (record, next) = split(rest).expect("validated DMAR record");
+            if field::<2>(record, 0) == [1, 0] {
+                return true;
+            }
+            rest = next;
+        }
+        false
     }
 
     pub fn units(self) -> impl Iterator<Item = RemappingUnit<'a>> {

@@ -7,6 +7,7 @@ pub mod directory;
 pub mod fault;
 mod registers;
 pub mod translation;
+mod tree;
 
 use crate::metal::{
     memory::access::treaty::device::DeviceWindow, platform::description::acpi::RemappingUnit,
@@ -49,7 +50,6 @@ pub struct Controller<'a> {
     registers: Registers<'a>,
     unit: RemappingUnit<'a>,
     storage: Storage<'a>,
-    visibility: Visibility,
     pending: Option<(CommandId, Operation)>,
     format: Format,
     state: State,
@@ -75,14 +75,15 @@ impl<'a> Controller<'a> {
         visibility: Visibility,
     ) -> Result<Self, Error> {
         let registers = unsafe { Registers::admit(window, unit.registers()) }?;
-        let format = registers.description().format(unit.host_address_bits());
+        let format = registers
+            .description()
+            .format(unit.host_address_bits(), visibility);
         storage.validate(format)?;
         registers.validate_faults()?;
         let mut unit = Self {
             registers,
             unit,
             storage,
-            visibility,
             pending: None,
             format,
             state: State::Idle,
@@ -101,6 +102,11 @@ impl<'a> Controller<'a> {
 
     pub fn description(&self) -> Description {
         self.registers.description()
+    }
+
+    /// Original firmware identity and device scopes of the admitted controller.
+    pub fn unit(&self) -> RemappingUnit<'_> {
+        self.unit
     }
 
     pub fn format39(&self) -> Option<Format> {

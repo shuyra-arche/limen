@@ -1,6 +1,8 @@
 //! Native AMD-Vi host translation root and 4 KiB leaf encoding.
 
-use limen_treaty::model::PhysicalAddress;
+use crate::metal::memory::mmu::external::table::{DeviceAccess, DeviceFormat};
+use core::sync::atomic::{Ordering, fence};
+use limen_treaty::model::{ExternalAddress, PhysicalAddress};
 
 const ADDRESS: u64 = 0x000f_ffff_ffff_f000;
 
@@ -31,7 +33,45 @@ impl Format {
     /// A present, readable and writable 4 KiB terminal entry in the existing
     /// host translation format. The owner supplies and retains the actual page.
     pub fn read_write_leaf(self, frame: PhysicalAddress) -> Option<u64> {
-        Some(Self::page(frame)? | (3 << 61) | 1)
+        self.leaf_word(frame, DeviceAccess::ReadWrite)
+    }
+}
+
+// The admitted AMD host table uses coherent, 4 KiB pages and nine index
+// bits per level. The next-level field in a directory entry is the number
+// of levels still to walk. A zero next level denotes a terminal page.
+unsafe impl DeviceFormat for Format {
+    fn levels(self) -> usize {
+        usize::from(self.levels)
+    }
+
+    fn accepts_iova(self, address: ExternalAddress) -> bool {
+        address.get() >> (12 + 9 * self.levels) == 0
+    }
+
+    fn table_page(self, address: PhysicalAddress) -> bool {
+        Self::page(address).is_some()
+    }
+
+    fn branch_word(self, level: usize, child: PhysicalAddress) -> Option<u64> {
+        if level == 0 || level >= self.levels() {
+            return None;
+        }
+        Some(Self::page(child)? | ((level as u64) << 9) | (3 << 61) | 1)
+    }
+
+    fn leaf_word(self, frame: PhysicalAddress, access: DeviceAccess) -> Option<u64> {
+        let rights: u64 = match access {
+            DeviceAccess::Read => 1,
+            DeviceAccess::Write => 2,
+            DeviceAccess::ReadWrite => 3,
+        };
+        Some(Self::page(frame)? | (rights << 61) | 1)
+    }
+
+    unsafe fn publish(self, _: *const u8, _: usize) {
+        // The controller admits only coherent RAM, including page tables.
+        fence(Ordering::SeqCst);
     }
 }
 

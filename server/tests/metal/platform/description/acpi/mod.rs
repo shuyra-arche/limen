@@ -488,3 +488,5 @@ fn hpet_rejects_invalid_identity_gas_and_extent_before_mapping() {
         );
     }
 }
+
+mod mcfg;

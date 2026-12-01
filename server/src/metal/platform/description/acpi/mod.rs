@@ -8,6 +8,7 @@ pub(super) mod ivrs;
 pub(crate) use ivrs::DeviceSelections;
 pub use ivrs::Ivhd;
 mod madt;
+pub(super) mod mcfg;
 pub use dmar::{Dmar, RemappingUnit};
 pub use hpet::Hpet;
 pub use madt::{IoApic, Madt, Polarity, Processor, Record, SourceOverride, Trigger};

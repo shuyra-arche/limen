@@ -1,7 +1,9 @@
 //! Exclusive admission, bounded DMA and original withdrawal of a PCI source.
 mod dma;
 mod group;
+mod native;
 use super::super::{ProjectionId, RequesterReservation};
+use super::device::{Controller as NativeController, RequesterBinding, UsePhase};
 use super::{
     ContextId, ContextPermit, ContextRights, Error, LocalNest, Material, Nest, NestId, Phase,
     RequesterSlotId, TurnMode,
@@ -11,7 +13,7 @@ use crate::{
     basis::pend::{self, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
     metal::{
         identity::treaty::Key,
-        memory::mmu::external::iommu::{self, Binding, Controller, table::TreeUsePhase},
+        memory::mmu::external::iommu::{self, Controller},
         platform::{
             description::treaty::devicetree::{DeviceTree, NodeId},
             pci::EcamBusMaster,
@@ -25,51 +27,15 @@ pub use group::{RequesterPairObservation, RequesterPeer};
 
 /// The source owner retains both independent controls. The first supported
 /// profile dedicates this controller to the slot until it is reclaimed.
-pub struct RequesterControl {
-    pub controller: Controller<'static>,
+pub struct RequesterControl<C = Controller<'static>> {
+    pub controller: C,
     pub function: EcamBusMaster<'static>,
-}
-
-impl RequesterControl {
-    fn singleton_input(
-        &self,
-        tree: &DeviceTree<'_>,
-        host: NodeId<'_>,
-        requester: u16,
-    ) -> Result<u32, Error> {
-        self.route_input(tree, host, requester, &self.function)
-    }
-
-    fn route_input(
-        &self,
-        tree: &DeviceTree<'_>,
-        host: NodeId<'_>,
-        requester: u16,
-        function: &EcamBusMaster<'_>,
-    ) -> Result<u32, Error> {
-        let host = tree.node(host).ok_or(Error::Scope)?;
-        let route = host
-            .pci_singleton_iommu_route(requester)
-            .map_err(|_| Error::Scope)?
-            .ok_or(Error::Scope)?;
-        let config = host
-            .pci_ecam_function(requester)
-            .map_err(|_| Error::Scope)?;
-        let registers = tree
-            .node(route.controller)
-            .and_then(|node| iommu::registers(node).ok().flatten())
-            .ok_or(Error::Scope)?;
-        if config != function.physical() || registers != self.controller.registers() {
-            return Err(Error::Scope);
-        }
-        Ok(route.input)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequesterAssociation {
     pub context: ContextId,
-    pub binding: Binding,
+    pub binding: RequesterBinding,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -126,7 +92,7 @@ struct Resident {
     reservation: Option<RequesterReservation>,
     qualified: bool,
     guarded_nest: Option<NestId>,
-    control: RequesterControl,
+    control: RequesterControl<NativeController>,
     dma: Option<&'static mut dyn RequesterDma>,
     peer: Option<group::Peer>,
     input: u32,
@@ -157,29 +123,40 @@ impl RequesterSlot {
         tree: &DeviceTree<'_>,
         host: NodeId<'_>,
         requester: u16,
-        mut control: RequesterControl,
+        control: RequesterControl,
     ) -> Result<Self, (RequesterControl, Error)> {
-        let mut validate = || -> Result<u32, Error> {
-            let input = control.singleton_input(tree, host, requester)?;
-            if control.function.enabled().map_err(|_| Error::State)? {
-                return Err(Error::Busy);
-            }
-            Ok(input)
+        let input = control.singleton_input(tree, host, requester);
+        Self::admit_input(input, control, NativeController::Riscv)
+    }
+
+    fn admit_input<C>(
+        input: Result<u32, Error>,
+        mut control: RequesterControl<C>,
+        retain: impl FnOnce(C) -> NativeController,
+    ) -> Result<Self, (RequesterControl<C>, Error)> {
+        let input = match input {
+            Ok(input) => input,
+            Err(e) => return Err((control, e)),
         };
-        match validate() {
-            Ok(input) => Ok(Self(RefCell::new(Some(Resident {
-                generation: None,
-                reservation: None,
-                qualified: true,
-                guarded_nest: None,
-                control,
-                dma: None,
-                peer: None,
-                input,
-                current: None,
-            })))),
-            Err(e) => Err((control, e)),
+        match control.function.enabled() {
+            Ok(false) => (),
+            Ok(true) => return Err((control, Error::Busy)),
+            Err(_) => return Err((control, Error::State)),
         }
+        Ok(Self(RefCell::new(Some(Resident {
+            generation: None,
+            reservation: None,
+            qualified: true,
+            guarded_nest: None,
+            control: RequesterControl {
+                controller: retain(control.controller),
+                function: control.function,
+            },
+            dma: None,
+            peer: None,
+            input,
+            current: None,
+        }))))
     }
 
     pub fn id(&'static self) -> RequesterSlotId {
@@ -249,7 +226,7 @@ impl RequesterSlot {
             local.withdraw_qualification();
             return Err(Error::Scope);
         }
-        if local.control.singleton_input(tree, host, requester) == Ok(local.input) {
+        if local.control.dt_input(tree, host, requester) == Ok(local.input) {
             return Ok(());
         }
         local.withdraw_qualification();
@@ -292,6 +269,20 @@ impl RequesterSlot {
     /// Recover the original independent controls only after the last binding
     /// has returned its exact tree. Reclamation permanently closes this slot.
     pub fn reclaim(&self) -> Result<RequesterControl, Error> {
+        self.reclaim_native(
+            |c| matches!(c, NativeController::Riscv(_)),
+            |c| match c {
+                NativeController::Riscv(c) => c,
+                #[cfg(not(target_arch = "riscv64"))]
+                _ => unreachable!(),
+            },
+        )
+    }
+    fn reclaim_native<C>(
+        &self,
+        matches: impl FnOnce(&NativeController) -> bool,
+        extract: impl FnOnce(NativeController) -> C,
+    ) -> Result<RequesterControl<C>, Error> {
         let mut local = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let resident = local.as_ref().ok_or(Error::Gone)?;
         if resident.peer.is_some()
@@ -302,7 +293,14 @@ impl RequesterSlot {
         {
             return Err(Error::Busy);
         }
-        Ok(local.take().expect("checked controls").control)
+        if !matches(&resident.control.controller) {
+            return Err(Error::Scope);
+        }
+        let control = local.take().expect("checked controls").control;
+        Ok(RequesterControl {
+            controller: extract(control.controller),
+            function: control.function,
+        })
     }
 }
 
@@ -318,7 +316,7 @@ impl Nest {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl<W> LocalNest<'_, '_, W> {
     /// The exclusive, previously qualified source and the complete target
     /// holding chain admit one original binding. The source stays stopped.
     pub fn bind_requester(
@@ -476,7 +474,7 @@ impl LocalNest<'_, '_> {
                 return Err(Error::State);
             }
             if let Some(peer) = &local.peer && let Some(Material::Device(tree, _)) = slot.as_ref() {
-                local.control.controller.check_pair(local.input, peer.input, tree.physical(), pscid).map_err(Error::Iommu)?;
+                peer.check(&local.control.controller, local.input, tree, pscid)?;
             }
             let Some(Material::Device(tree, work)) = slot.take() else {
                 unreachable!()
@@ -511,7 +509,7 @@ impl LocalNest<'_, '_> {
                 }
                 Err((tree, e)) => {
                     *slot = Some(Material::Device(tree, work));
-                    Err(Error::Iommu(e))
+                    Err(e)
                 }
             }
         })?
@@ -631,17 +629,15 @@ impl LocalNest<'_, '_> {
                 || parent != Phase::Open
                 || record.view.phase != Phase::Open;
             let controller = &mut local.control.controller;
-            let phase = match usage.observe(controller) {
-                Ok(phase) => phase,
-                Err(iommu::Error::Busy) => return Ok(RequesterProgress::Pending),
-                Err(error) => return Err(Error::Iommu(error)),
-            };
-            if phase == TreeUsePhase::Active
+            let phase = usage.observe(controller)?;
+            if phase == UsePhase::Active
                 && let Some(peer) = &mut local.peer
             {
-                match peer.advance(controller, original.binding, association.withdrawing) {
+                match peer.advance_bound(controller, usage, association.withdrawing) {
                     Ok(true) => {}
-                    Ok(false) | Err(iommu::Error::Busy) => return Ok(RequesterProgress::Pending),
+                    Ok(false) | Err(iommu::Error::Busy) => {
+                        return Ok(RequesterProgress::Pending);
+                    }
                     Err(error) => {
                         association.withdrawing = true;
                         return Err(Error::Iommu(error));
@@ -649,14 +645,14 @@ impl LocalNest<'_, '_> {
                 }
             }
             match phase {
-                TreeUsePhase::Active if association.withdrawing => {
+                UsePhase::Active if association.withdrawing => {
                     // The original source is stopped. Any accepted request
                     // has passed its independent retained drain above.
-                    unsafe { usage.begin_withdrawal(controller) }.map_err(Error::Iommu)?;
+                    unsafe { usage.begin_withdrawal(controller) }?;
                     Ok(RequesterProgress::Pending)
                 }
-                TreeUsePhase::Active => Ok(RequesterProgress::Installed),
-                TreeUsePhase::Withdrawn => {
+                UsePhase::Active => Ok(RequesterProgress::Installed),
+                UsePhase::Withdrawn => {
                     let Some(Material::DeviceBound(usage, work)) = slot.take() else {
                         unreachable!()
                     };
@@ -682,7 +678,7 @@ impl LocalNest<'_, '_> {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl<W> LocalNest<'_, '_, W> {
     /// Fund independent address exclusion before the selected device can
     /// issue a request. This profile conservatively reserves the address
     /// across the whole Nest. The native singleton owner retains both controls.

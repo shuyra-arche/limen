@@ -126,6 +126,11 @@ impl<'a> Controller<'a> {
         Ok(controller)
     }
 
+    /// Whether the supplied firmware scope describes this admitted controller.
+    pub fn matches(&self, unit: Ivhd<'_>) -> bool {
+        self.unit == unit
+    }
+
     pub fn description(&self) -> Description {
         self.registers.description()
     }

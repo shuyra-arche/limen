@@ -4,6 +4,7 @@ use limen_treaty::model::PhysicalAddress;
 #[test]
 fn directory_admission_and_changed_entry_preserve_the_original_pages() {
     let format = Format {
+        visibility: Visibility { line: 64 },
         domain_limit: 16,
         address_mask: ((1u64 << 48) - 1) & !0xfff,
     };

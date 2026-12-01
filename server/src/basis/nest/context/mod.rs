@@ -1,6 +1,8 @@
 //! Generational Contexts and their separately retained native materials.
 
 mod authority;
+pub(super) mod device;
+pub use device::{DeviceRoot, RequesterBinding};
 mod processor;
 mod requester;
 use processor::ProcessorState;
@@ -22,7 +24,7 @@ use crate::metal::sync::treaty::TurnWorkspace;
 use crate::metal::{
     identity::treaty::{Entry, GenerationTable, Key, ReserveError},
     memory::mmu::{
-        external::iommu::table::{FrozenTree, TreeRetirement},
+        external::table::{DeviceFormat, FrozenTree},
         internal::{RetainedRoot, RootRetirement},
         table::TableProgress,
     },
@@ -51,12 +53,9 @@ pub(super) enum Material {
     Processor,
     Frozen(RetainedRoot<CellPage>),
     Retiring(RootRetirement<CellPage>),
-    Device(FrozenTree<CellPage>, Option<super::mapping::DeviceWork>),
-    DeviceRetiring(TreeRetirement<CellPage>),
-    DeviceBound(
-        crate::metal::memory::mmu::external::iommu::table::TreeUse<CellPage>,
-        Option<super::mapping::DeviceWork>,
-    ),
+    Device(DeviceRoot, Option<super::mapping::DeviceWork>),
+    DeviceRetiring(device::Retiring),
+    DeviceBound(device::Bound, Option<super::mapping::DeviceWork>),
 }
 
 type Materials = &'static mut [Option<Material>];
@@ -464,29 +463,37 @@ impl LocalNest<'_, '_> {
             (root.id(), Material::Frozen(root))
         })
     }
+}
 
-    /// Publish an initially unbound Sv39 device Context in this Nest. Its
+impl<W> LocalNest<'_, '_, W> {
+    /// Publish an initially unbound native device Context in this Nest. Its
     /// first grant permits inspection and shutdown.
     ///
     /// # Safety
     /// Supply an empty original tree with no reachable device leaves. All
     /// previous walks, bindings, transactions and commands must have settled.
     /// Surrender exclusive installation authority for the tree to this Nest.
-    pub unsafe fn create_device_context(
+    pub unsafe fn create_device_context<F: DeviceFormat>(
         &mut self,
-        root: FrozenTree<CellPage>,
+        root: FrozenTree<CellPage, F>,
         receiver: &'static DirectSlot<ContextPermit>,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
-        (FrozenTree<CellPage>, Error),
-    > {
+        (FrozenTree<CellPage, F>, Error),
+    >
+    where
+        DeviceRoot: From<FrozenTree<CellPage, F>>,
+    {
         self.publish_context(
             root,
             receiver,
             ContextRights::InspectAndShut,
             mode,
-            |root| (root.id(), Material::Device(root, None)),
+            |root| {
+                let root = DeviceRoot::from(root);
+                (root.id(), Material::Device(root, None))
+            },
         )
     }
 
@@ -495,21 +502,27 @@ impl LocalNest<'_, '_> {
     /// # Safety
     /// The same exclusive original-tree and settlement requirements apply as
     /// for `create_device_context`.
-    pub unsafe fn create_bindable_device_context(
+    pub unsafe fn create_bindable_device_context<F: DeviceFormat>(
         &mut self,
-        root: FrozenTree<CellPage>,
+        root: FrozenTree<CellPage, F>,
         receiver: &'static DirectSlot<ContextPermit>,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
-        (FrozenTree<CellPage>, Error),
-    > {
+        (FrozenTree<CellPage, F>, Error),
+    >
+    where
+        DeviceRoot: From<FrozenTree<CellPage, F>>,
+    {
         self.publish_context(
             root,
             receiver,
             ContextRights::ManageDeviceContext,
             mode,
-            |root| (root.id(), Material::Device(root, None)),
+            |root| {
+                let root = DeviceRoot::from(root);
+                (root.id(), Material::Device(root, None))
+            },
         )
     }
 
@@ -519,21 +532,27 @@ impl LocalNest<'_, '_> {
     /// # Safety
     /// Satisfy the same empty-tree, installation and settlement contract as
     /// `create_device_context`. Supply a linked leaf path for each intended IOVA.
-    pub unsafe fn create_projectable_device_context(
+    pub unsafe fn create_projectable_device_context<F: DeviceFormat>(
         &mut self,
-        root: FrozenTree<CellPage>,
+        root: FrozenTree<CellPage, F>,
         receiver: &'static DirectSlot<ContextPermit>,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
-        (FrozenTree<CellPage>, Error),
-    > {
+        (FrozenTree<CellPage, F>, Error),
+    >
+    where
+        DeviceRoot: From<FrozenTree<CellPage, F>>,
+    {
         self.publish_context(
             root,
             receiver,
             ContextRights::ManageDeviceProjections,
             mode,
-            |root| (root.id(), Material::Device(root, None)),
+            |root| {
+                let root = DeviceRoot::from(root);
+                (root.id(), Material::Device(root, None))
+            },
         )
     }
 
@@ -588,7 +607,9 @@ impl LocalNest<'_, '_> {
             .and_then(core::convert::identity);
         result.map_err(|e| (original.expect("rejected Context retains original root"), e))
     }
+}
 
+impl LocalNest<'_, '_> {
     /// Offer the installed tree to an additional CPU. The root retains two secondary positions.
     ///
     /// # Safety
@@ -616,16 +637,6 @@ impl LocalNest<'_, '_> {
             record.peers[index] = Some(peer);
             Ok(peer)
         })?
-    }
-
-    /// Close the exact Context independently of its parent and other endpoints.
-    pub fn shut_context(&mut self, id: ContextId) -> Result<(), Error> {
-        if id.nest() != self.id() {
-            return Err(Error::Scope);
-        }
-        self.binding
-            .state()
-            .acquire(|state| state.close_context(id))?
     }
 
     /// Advance the exact CPU root held by this original worker independently of
@@ -682,9 +693,20 @@ impl LocalNest<'_, '_> {
             .acquire(|state| state.detach_bootstrap(id))??;
         Ok(Progress::Retired)
     }
+}
 
-    /// Advance at most one native return operation. The linear material
-    /// stays in its caller-paid position across retries and admission checks.
+impl<W> LocalNest<'_, '_, W> {
+    /// Close the exact Context independently of its parent and other endpoints.
+    pub fn shut_context(&mut self, id: ContextId) -> Result<(), Error> {
+        if id.nest() != self.id() {
+            return Err(Error::Scope);
+        }
+        self.binding
+            .state()
+            .acquire(|state| state.close_context(id))?
+    }
+
+    /// The original material stays in its caller-paid position across retries and admission checks.
     pub fn advance_context_retirement(
         &mut self,
         id: ContextId,
@@ -827,5 +849,146 @@ impl LocalNest<'_, '_> {
             }
         }
         Ok(true)
+    }
+}
+
+impl Nest {
+    /// Attach an external-only worker to an existing empty Nest. The first
+    /// Context contains the original device tree and has no CPU installation.
+    ///
+    /// # Safety
+    /// Surrender the idle, empty tree and its exclusive installation authority
+    /// after all previous native commands, walks and accesses have retired.
+    pub unsafe fn attach_device_context<F: DeviceFormat>(
+        &'static self,
+        management: HoldingAccess<super::NestManagement>,
+        root: FrozenTree<CellPage, F>,
+        receiver: &'static DirectSlot<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<
+        (
+            super::DeviceNest,
+            HoldingAccess<ContextPermit>,
+            BranchRevoker,
+        ),
+        (FrozenTree<CellPage, F>, Error),
+    >
+    where
+        DeviceRoot: From<FrozenTree<CellPage, F>>,
+    {
+        let mut original = Some(root);
+        let mut space = TurnWorkspace::<{ 3 + crate::basis::pend::HOLDING_TURNS }>::new();
+        let mut plan = space.plan();
+        plan.insert(&self.state).expect("original Nest");
+        management
+            .plan(&mut plan)
+            .map_err(Error::Pend)
+            .map_err(|e| (original.take().unwrap(), e))?;
+        receiver.plan_publication(&mut plan);
+        let result = plan
+            .acquire(mode, |held| {
+                let grant = management.resolve(held).map_err(Error::Pend)?;
+                let state = held.access(&self.state).expect("original Nest");
+                let record = state.record.as_ref().ok_or(Error::Gone)?;
+                if !grant.owns(record.id) {
+                    return Err(Error::Scope);
+                }
+                if record.phase != Phase::Open {
+                    return Err(Error::Shut);
+                }
+                if record.worker_attached || record.owner_context.is_some() {
+                    return Err(Error::Busy);
+                }
+                let id = state
+                    .contexts
+                    .as_ref()
+                    .ok_or(Error::Capacity)?
+                    .next_id(record.id)?;
+                let (permit, revoker) = receiver
+                    .publish(
+                        held,
+                        ContextPermit {
+                            id,
+                            rights: ContextRights::ManageDeviceProjections,
+                        },
+                    )
+                    .map_err(Error::Pend)?;
+                let state = held.access(&self.state).expect("original Nest");
+                let index = state.contexts.as_mut().expect("checked directory");
+                let tree: DeviceRoot = original.take().expect("original device tree").into();
+                index.publish(id, Some(tree.id()));
+                let material = index.take_materials();
+                let pos = id
+                    .directory_position()
+                    .expect("directory Context")
+                    .slot()
+                    .index();
+                assert!(
+                    material[pos]
+                        .replace(Material::Device(tree, None))
+                        .is_none()
+                );
+                state
+                    .record(id.nest())
+                    .expect("original Nest")
+                    .worker_attached = true;
+                Ok((
+                    LocalNest {
+                        context_material: Some(material),
+                        binding: super::Binding::candidate(self, id),
+                        root: (),
+                        work: super::Work::new(),
+                        retired: false,
+                        scope: core::marker::PhantomData,
+                    },
+                    permit,
+                    revoker,
+                ))
+            })
+            .map_err(Error::from)
+            .and_then(core::convert::identity);
+        result.map_err(|e| (original.expect("original tree retained on rejection"), e))
+    }
+}
+
+impl super::DeviceNest {
+    /// Return the original material directory once its device Contexts and
+    /// external address duties have all settled. Failure retains the worker.
+    pub fn detach_external(mut self) -> Result<(), (Self, Error)> {
+        let result = self
+            .binding
+            .state()
+            .acquire(|state| {
+                let id = self.id();
+                let record = state.record(id)?;
+                if !record.worker_attached || record.owner_context.is_some() {
+                    return Err(Error::State);
+                }
+                if record.recoverable_refs != 0
+                    || !state.mappings.is_empty()
+                    || !state.spans.is_empty()
+                    || state.has_exclusions()
+                {
+                    return Err(Error::Busy);
+                }
+                let index = state.contexts.as_mut().ok_or(Error::Gone)?;
+                if index.live != 0 {
+                    return Err(Error::Busy);
+                }
+                index.return_materials(
+                    self.context_material
+                        .take()
+                        .expect("original device worker"),
+                );
+                let record = state.record(id).expect("original Nest");
+                record.worker_attached = false;
+                if record.phase == Phase::Shutting {
+                    record.phase = Phase::Draining;
+                }
+                Ok(())
+            })
+            .map_err(Error::from)
+            .and_then(core::convert::identity);
+        result.map_err(|e| (self, e))
     }
 }

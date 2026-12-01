@@ -8,7 +8,7 @@ pub use command::{Command, Effect, Refresh, Sequence};
 pub use description::{Description, Profile, registers};
 pub use directory::StreamTable;
 use directory::{Directory, Entry};
-use limen_treaty::model::PhysicalAddress;
+use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 use queue::Queue;
 
 pub use registers::DeviceOrder;
@@ -111,6 +111,11 @@ impl<'a> Controller<'a> {
             state: State::Disabled,
             queue: None,
         })
+    }
+
+    /// Physical Non-secure register file retained by the original controller.
+    pub fn registers(&self) -> PhysicalRange {
+        self.registers.physical()
     }
 
     pub fn profile(&self) -> Profile {
@@ -323,6 +328,7 @@ mod description;
 pub mod directory;
 pub mod queue;
 mod registers;
+mod table;
 pub mod translation;
 
 #[cfg(test)]

@@ -376,6 +376,7 @@ impl Nest {
                     root,
                     work: Work::new(),
                     retired: false,
+                    scope: core::marker::PhantomData,
                 },
                 NestIssuer::for_binding(binding),
             )),

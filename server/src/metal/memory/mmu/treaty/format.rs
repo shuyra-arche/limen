@@ -44,6 +44,11 @@ pub unsafe trait TableFormat: Copy + Eq + 'static {
     unsafe fn read_private(entry: &Self::PrivateEntry) -> Self::Entry;
     fn write_private(entry: &mut Self::PrivateEntry, value: Self::Entry);
 
+    /// Publish a private descriptor using the visibility of the admitted format.
+    fn publish_private(self, entry: &mut Self::PrivateEntry, value: Self::Entry) {
+        Self::write_private(entry, value);
+    }
+
     /// # Safety
     /// The material keeps the original aligned live mapping retained and
     /// the caller excludes software edits for the duration of this read.

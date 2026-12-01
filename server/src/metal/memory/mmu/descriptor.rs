@@ -49,6 +49,10 @@ impl LiveEntry {
         NonNull::new(word.cast()).map(Self)
     }
 
+    pub(crate) fn address(self) -> *const u8 {
+        self.0.as_ptr().cast()
+    }
+
     /// # Safety
     /// Preserve the original retained mapping and exclude software writers.
     /// The native walker may update the admitted hardware-managed bits.

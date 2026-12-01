@@ -3,7 +3,7 @@
 use super::{Error, Profile};
 use limen_treaty::model::PhysicalAddress;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Format(());
 #[derive(Clone, Copy, Debug)]
 pub enum Access {
