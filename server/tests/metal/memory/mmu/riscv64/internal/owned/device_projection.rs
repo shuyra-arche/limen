@@ -321,10 +321,14 @@ pub(super) fn check(
     let qualified = AccessRequest::for_qualified_requesters(context, Rights::READ_WRITE);
     assert!(selected.narrow(closed).is_err());
     assert!(closed.narrow(qualified).is_err());
-    let access = prepare(
-        bytes,
-        qualified.narrow(closed).unwrap().narrow(selected).unwrap(),
-    );
+    let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
+    let original_grant = SOURCE.grant(cell, full, qualified, Fast).unwrap();
+    let frozen = original_grant.narrow(bytes, closed).unwrap();
+    assert!(frozen.narrow(full, selected).is_err());
+    assert!(frozen.narrow(bytes, qualified).is_err());
+    assert!(frozen.narrow(bytes, Rights::READ.into()).is_err());
+    let child = frozen.narrow(bytes, selected).unwrap();
+    let access = child.prepare(&DEVICE, Fast).unwrap();
     assert_eq!(
         owner.project_reserved_device(
             mapping, context, admin, source, stale, &DEVICE, access, Fast
@@ -425,6 +429,7 @@ pub(super) fn check(
         .unwrap();
     assert_eq!(owner.mapping_at(va), Ok(None));
     SOURCE.shut(cell, Fast).unwrap();
+    assert_eq!(child.prepare(&DEVICE, Fast), Err(cell::Error::Shut));
     SOURCE.release(cell).unwrap();
     let mut material = None;
     unsafe { SOURCE.retire(cell, &mut material, Fast) }.unwrap();
