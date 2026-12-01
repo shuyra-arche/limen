@@ -10,7 +10,7 @@ mod authority;
 mod construction;
 mod exclusion;
 pub use construction::{NestClose, NestManagement};
-pub use exclusion::{Exclusion, ExclusionStorage};
+pub use exclusion::{Exclusion, ExclusionStorage, FixedExclusion};
 pub(in crate::basis) mod identity;
 pub use identity::{ContextId, NestId, RequesterReservation, RequesterSlotId};
 mod context;
@@ -130,6 +130,7 @@ pub struct Nest {
 }
 
 pub(crate) struct State {
+    fixed_exclusion: Option<FixedExclusion>,
     exclusions: &'static mut [Option<Exclusion>],
     generation: Option<Generation>,
     record: Option<Record>,
@@ -328,6 +329,7 @@ impl Nest {
         let (mappings, views, bootstrap) = MappingIndex::new(mappings)?;
         Ok(Self {
             state: TurnLock::new(State {
+                fixed_exclusion: None,
                 exclusions: &mut [],
                 generation: None,
                 record: None,

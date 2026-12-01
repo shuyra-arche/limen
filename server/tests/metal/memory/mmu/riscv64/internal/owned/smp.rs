@@ -177,6 +177,11 @@ pub(super) fn check_private_fetch(id: ContextId, root: PhysicalAddress, address:
     );
 }
 
+pub(super) fn run_fixed(input: super::fixed::Input) {
+    issue(Work::Fixed(input));
+    await_flag(&DONE, "peer retired its original Fixed Context");
+}
+
 pub(super) fn start_shared(input: super::shared::Peer) {
     issue(Work::Shared(input));
 }
@@ -394,6 +399,7 @@ fn return_context(id: ContextId) {
 
 enum Work {
     Shared(super::shared::Peer),
+    Fixed(super::fixed::Input),
     DistinctStart(FrozenRoot, core::ops::Range<usize>, super::distinct::Domain),
     DistinctMap(super::distinct::Peer),
     DistinctClose,
@@ -514,6 +520,7 @@ fn dispatch(_: &'static ()) -> ! {
         }
         let work = WORK.acquire(|slot| slot.take().unwrap()).unwrap();
         match work {
+            Work::Fixed(input) => super::fixed::on_peer(input, execution),
             Work::Shared(input) => super::shared::on_peer(input, execution),
             Work::StartContext(nest, id, firmware, address) => {
                 install_context(nest, id, firmware, address)

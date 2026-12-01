@@ -348,6 +348,25 @@ impl RoomState {
             .store(revision.saturating_add(1), Release);
     }
 
+    /// A Ready placement exists only before first entry or after its original
+    /// dispatcher confirmed the departure. An occupied or waiting Unit keeps
+    /// its own outstanding leave or wake duty.
+    pub(crate) fn cancel_ready(&mut self, unit: UnitId) -> Result<(), Error> {
+        let index = self.ready[..self.ready_len]
+            .iter()
+            .position(|&slot| {
+                self.units[slot]
+                    .as_ref()
+                    .is_some_and(|entry| entry.unit == unit)
+            })
+            .ok_or(Error::Busy)?;
+        let slot = self.ready[index];
+        self.units[slot] = None;
+        self.ready.copy_within(index + 1..self.ready_len, index);
+        self.ready_len -= 1;
+        Ok(())
+    }
+
     pub(crate) fn admitted(&self, unit: UnitId) -> bool {
         self.units.iter().flatten().any(|entry| entry.unit == unit)
     }

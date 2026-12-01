@@ -135,7 +135,7 @@ impl ByteRequest {
             };
             if !storage
                 .bytes_in(region.bytes)
-                .is_some_and(|bytes| bytes.is_bare_byte(input.physical()))
+                .is_some_and(|bytes| bytes.is_bare_range(input.physical()))
             {
                 return Err(Error::Scope);
             }
@@ -229,7 +229,7 @@ impl ByteRequest {
                 return Err(Error::Access);
             };
             let bytes = storage.bytes_in(p.range).ok_or(Error::Scope)?;
-            if run && p.operation.is_some() && !bytes.is_bare_byte(p.extent) {
+            if run && p.operation.is_some() && !bytes.is_bare_range(p.extent) {
                 return Err(Error::Scope);
             }
             // This registration reserves the complete original Cell against

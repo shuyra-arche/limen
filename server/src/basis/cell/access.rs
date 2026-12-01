@@ -65,6 +65,25 @@ impl AccessPreparation {
 }
 
 impl PreparedAccess {
+    pub(in crate::basis) fn check_fixed_ram(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let cell = held
+            .access(&self.slot.0)
+            .ok_or(Error::Scope)?
+            .cell
+            .as_ref()
+            .ok_or(Error::Scope)?;
+        let super::Storage::Retained(ram) = &cell.storage else {
+            return Err(Error::Access);
+        };
+        if ram
+            .bytes_in(self.range)
+            .is_some_and(|bytes| bytes.is_bare_range(self.physical))
+        {
+            Ok(())
+        } else {
+            Err(Error::Scope)
+        }
+    }
     pub(super) fn source(&self) -> &'static CellConstruction {
         self.source
     }

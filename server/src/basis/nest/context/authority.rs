@@ -58,6 +58,12 @@ pub struct ContextPermit {
 }
 
 impl ContextPermit {
+    pub(in crate::basis::nest) fn fixed_management(id: ContextId) -> Self {
+        Self {
+            id,
+            rights: ContextRights::ManageCpuContext,
+        }
+    }
     pub(in crate::basis::nest) fn empty_management(id: ContextId) -> Self {
         Self {
             id,

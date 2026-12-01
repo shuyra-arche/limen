@@ -150,7 +150,7 @@ struct Protection {
 }
 
 pub(in super::super) struct Projection {
-    rights: Rights,
+    pub(super) rights: Rights,
     pub(super) access: AcceptedAccess,
     pub(super) revision: u64,
     target: Option<Protection>,
@@ -446,7 +446,7 @@ impl ProjectionAdmission {
         })
     }
 
-    fn with_view<R>(
+    pub(super) fn with_view<R>(
         &self,
         binding: Binding,
         backend: super::Backend,

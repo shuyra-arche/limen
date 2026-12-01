@@ -82,12 +82,11 @@ impl RetainedBytes {
     /// This profile supports a real RV64 Bare byte through its identity-mapped
     /// original borrow. A retained physical allocation alone is insufficient.
     #[cfg(limen_cooperative)]
-    pub(crate) fn is_bare_byte(&self, physical: PhysicalRange) -> bool {
+    pub(crate) fn is_bare_range(&self, physical: PhysicalRange) -> bool {
         #[cfg(target_arch = "riscv64")]
         {
             use crate::metal::memory::mmu::internal::riscv64::context::Context;
-            self.bytes.len() == 1
-                && physical.length().get() == 1
+            physical.length().as_usize() == Some(self.bytes.len())
                 && self.bytes.cast::<u8>().as_ptr().addr() as u64 == physical.start().get()
                 && Context::current() == Some(Context::BARE)
         }

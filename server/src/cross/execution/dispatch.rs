@@ -4,11 +4,11 @@ use crate::{
     basis::{
         nest::{Binding as NestBinding, ExecutionRef},
         room::{LeaveDestination, Occupancy, Room},
-        unit::{End, KernelProfile},
+        unit::{End, KernelProfile, UnitId},
     },
     metal::{
         processor::treaty::{DispatchSet, LocalExecution, ProcessorId, Terminal},
-        sync::treaty::{TurnMode, TurnWorkspace},
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
 use core::ops::Range;
@@ -54,14 +54,7 @@ pub fn enter(
     if native.is_some() && !crate::metal::processor::treaty::cooperative_ready_in(native) {
         return Err(Error::Unsupported);
     }
-    let mut workspace = TurnWorkspace::<3>::new();
-    let mut plan = workspace.plan();
-    plan.insert(&units.state).expect("Unit owner");
-    plan.insert(&room.state).expect("Room owner");
-    if let Some(nest) = memory {
-        plan.insert(nest.state()).expect("original Nest owner");
-    }
-    let (occupancy, context, entry, segment) = plan.acquire(TurnMode::Slow, |held| {
+    let occupy = |held: &mut TurnAccess<'_>| {
         if let Some(nest) = memory {
             nest.check_current(held)?;
         }
@@ -90,7 +83,22 @@ pub fn enter(
             entry,
             binding.extension.is_some(),
         ))
-    })??;
+    };
+    let (occupancy, context, entry, segment) = match (memory, native) {
+        (Some(binding), Some(native)) if native.root().is_none() => {
+            occupy_fixed(units, room, binding, unit, occupy)?
+        }
+        _ => {
+            let mut workspace = TurnWorkspace::<3>::new();
+            let mut plan = workspace.plan();
+            plan.insert(&units.state).expect("Unit owner");
+            plan.insert(&room.state).expect("Room owner");
+            if let Some(nest) = memory {
+                plan.insert(nest.state()).expect("original Nest owner");
+            }
+            plan.acquire(TurnMode::Slow, occupy)??
+        }
+    };
     let start = Start {
         native,
         units,
@@ -105,6 +113,28 @@ pub fn enter(
     // leave. The initial continuation copies Start before it can suspend.
     unsafe { local.enter(occupancy, context, (&raw const start).cast()) };
     Ok(Some(occupancy))
+}
+
+// Keep the bounded projection plan off the ordinary dispatcher's stack.
+#[inline(never)]
+fn occupy_fixed<R>(
+    units: &UnitPool,
+    room: &Room,
+    binding: NestBinding,
+    unit: UnitId,
+    occupy: impl FnOnce(&mut TurnAccess<'_>) -> Result<R, Error>,
+) -> Result<R, Error> {
+    let views = binding.unit_views()?;
+    let mut workspace = TurnWorkspace::<{ 3 + super::admission::UNIT_PROJECTION_TURNS }>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&units.state).expect("Unit owner");
+    plan.insert(&room.state).expect("Room owner");
+    plan.insert(binding.state()).expect("original Nest");
+    views.plan(&mut plan)?;
+    plan.acquire(TurnMode::Slow, |held| {
+        views.validate(binding, held, unit)?;
+        occupy(held)
+    })?
 }
 
 /// Enter one fixed-local ordinary Unit with a recoverable native span.

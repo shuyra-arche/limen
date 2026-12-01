@@ -24,6 +24,45 @@ pub fn stop_dormant(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), E
     })
 }
 
+/// End an original Fixed Unit whose native execution has left the CPU.
+/// Its member and Cell obligations stay live until the normal Ended commit.
+///
+/// # Safety
+/// The trusted entry can abandon its parked continuation. Its stack holds
+/// no outstanding cleanup, borrowed resource, or independent native effect.
+pub unsafe fn stop_ready_fixed(
+    units: &UnitPool,
+    room: &Room,
+    nest: &'static crate::basis::nest::Nest,
+    context: crate::basis::nest::ContextId,
+    unit: UnitId,
+) -> Result<(), Error> {
+    room.check_scope(units.scope)?;
+    let original = crate::basis::nest::Binding::candidate(nest, context);
+    let mut workspace = TurnWorkspace::<3>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&units.state).expect("Unit owner");
+    plan.insert(&room.state).expect("Room owner");
+    plan.insert(original.state()).expect("Nest owner");
+    plan.acquire(TurnMode::Slow, |held| {
+        held.access(original.state())
+            .expect("Nest")
+            .fixed_processor(context)?;
+        let (units, room) = held
+            .access_pair(&units.state, &room.state)
+            .expect("original owners");
+        let (binding, _) = units.live(unit)?;
+        if binding.memory.as_ref().map(ExecutionRef::context) != Some(context) {
+            return Err(Error::State);
+        }
+        room.cancel_ready(unit)?;
+        units
+            .begin_end(unit, End::Cancelled)
+            .expect("original live Unit");
+        Ok(())
+    })?
+}
+
 pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Error> {
     room.check_scope(units.scope)?;
     let (memory, space) = units.state.acquire(|units| {
