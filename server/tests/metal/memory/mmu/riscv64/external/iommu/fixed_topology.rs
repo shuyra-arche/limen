@@ -4,7 +4,7 @@ use limen_server::metal::{
 };
 use limen_treaty::model::InternalAddress;
 
-/// The one-hart fixture owns the GPEX host before opening any ECAM window.
+/// The boot processor owns the GPEX host before opening the endpoint controls.
 /// QEMU launches it with bypass-iommu=false, no NIC, hotplug or passthrough.
 /// Count every function on bus 0, including extra functions of known devices.
 /// A PCI-PCI bridge would introduce another bus and fails the inventory.
