@@ -2,7 +2,7 @@
 use super::*;
 use crate::basis::{
     cell::Rights,
-    nest::{ContextId, ContextPermit, ContextRef, FixedExclusion, Nest, NestManagement},
+    nest::{ContextId, ContextPermit, FixedExclusion, Nest, NestLocator, NestManagement},
     pend::{HOLDING_TURNS, HoldingAccess},
 };
 use limen_treaty::model::{ByteLength, PhysicalAddress};
@@ -150,7 +150,7 @@ impl Nest {
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let binding = ContextRef::candidate(self, id.context());
+        let binding = NestLocator::new(self, id.context().nest());
         let admission = binding.projection_admission(id)?;
         let mut workspace = TurnWorkspace::<{ 2 + 2 * MAX_DEPTH + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
@@ -284,7 +284,7 @@ impl Nest {
         id: ProjectionId,
         mode: TurnMode,
     ) -> Result<ProjectionProgress, Error> {
-        let binding = ContextRef::candidate(self, id.context());
+        let binding = NestLocator::new(self, id.context().nest());
         let range = self.state.acquire(|state| {
             state.fixed_processor(id.context())?;
             Ok::<_, Error>(state.mappings.original(id.mapping())?.range)

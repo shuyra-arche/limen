@@ -331,40 +331,64 @@ impl ExecutionRef {
     }
 }
 
+/// Locates the Nest itself, independently of its Contexts and native owners.
+#[derive(Clone, Copy)]
+pub(crate) struct NestLocator {
+    slot: &'static Nest,
+    id: NestId,
+}
+
+impl NestLocator {
+    fn new(slot: &'static Nest, id: NestId) -> Self {
+        Self { slot, id }
+    }
+
+    fn id(self) -> NestId {
+        self.id
+    }
+
+    fn state(self) -> &'static TurnLock<State> {
+        &self.slot.state
+    }
+}
+
 /// Copyable locator for one generational Context in its original Nest.
 /// Actual execution requires a live association and an admitted Unit.
 #[derive(Clone, Copy)]
 pub(crate) struct ContextRef {
-    nest: &'static Nest,
-    context: ContextId,
+    nest: NestLocator,
+    position: Key<()>,
 }
 
 impl ContextRef {
     /// Only a candidate until the original Bind grant, Unit and Nest are
     /// checked jointly. A caller-supplied identity alone does not admit a Unit.
     pub(crate) fn candidate(nest: &'static Nest, context: ContextId) -> Self {
-        Self { nest, context }
+        Self {
+            nest: NestLocator::new(nest, context.nest()),
+            position: context.directory_position(),
+        }
     }
 
     pub(crate) fn id(self) -> NestId {
-        self.context.nest()
+        self.nest.id()
     }
 
     pub(crate) fn context(self) -> ContextId {
-        self.context
+        ContextId::at(self.nest.id(), self.position)
     }
 
     pub(crate) fn state(self) -> &'static TurnLock<State> {
-        &self.nest.state
+        self.nest.state()
     }
 
     #[cfg(target_arch = "riscv64")]
     pub(crate) fn owner(self) -> &'static Nest {
-        self.nest
+        self.nest.slot
     }
     pub(crate) fn native(self) -> Result<Context, Error> {
         self.state()
-            .acquire(|state| Ok(state.execution_context(self.context, false)?.1))?
+            .acquire(|state| Ok(state.execution_context(self.context(), false)?.1))?
     }
 
     pub(crate) fn check_current(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -372,7 +396,7 @@ impl ContextRef {
         if state.record(self.id())?.phase == Phase::Draining {
             return Err(Error::Shut);
         }
-        let (phase, native) = state.execution_context(self.context, false)?;
+        let (phase, native) = state.execution_context(self.context(), false)?;
         if phase == Phase::Draining {
             return Err(Error::Shut);
         }
@@ -459,11 +483,8 @@ impl Nest {
             Ok((id, context_material, permit, revoker)) => Ok((
                 NestWorker {
                     context_material,
-                    binding: ContextRef {
-                        nest: self,
-                        context: id,
-                    },
-                    native: InstalledCpu::new(root),
+                    locator: NestLocator::new(self, id.nest()),
+                    native: InstalledCpu::new(root, id.directory_position()),
                     scope: core::marker::PhantomData,
                 },
                 permit,
@@ -488,14 +509,16 @@ impl Nest {
 /// The installed CPU usage and its outstanding local translation work move
 /// together. External-only workers do not reserve a CPU edit or CPU exit flag.
 pub struct InstalledCpu<'control, 'scope> {
+    context: Key<()>,
     root: Usage<'control, 'scope, CellPage>,
     work: Work,
     retired: bool,
 }
 
 impl<'control, 'scope> InstalledCpu<'control, 'scope> {
-    fn new(root: Usage<'control, 'scope, CellPage>) -> Self {
+    fn new(root: Usage<'control, 'scope, CellPage>, context: Key<()>) -> Self {
         Self {
+            context,
             root,
             work: Work::new(),
             retired: false,
@@ -511,32 +534,35 @@ impl<'control, 'scope> InstalledCpu<'control, 'scope> {
 #[must_use]
 pub struct NestWorker<'control, 'scope, R = InstalledCpu<'control, 'scope>> {
     context_material: Option<&'static mut [Option<Material>]>,
-    binding: ContextRef,
+    locator: NestLocator,
     native: R,
     scope: core::marker::PhantomData<(&'control (), &'scope ())>,
 }
 
 impl<R> NestWorker<'_, '_, R> {
     pub fn id(&self) -> NestId {
-        self.binding.id()
-    }
-
-    pub fn context(&self) -> ContextId {
-        self.binding.context()
-    }
-
-    pub(crate) fn binding(&self) -> ContextRef {
-        self.binding
+        self.locator.id()
     }
 }
 
 impl NestWorker<'_, '_> {
+    pub fn context(&self) -> ContextId {
+        self.binding().context()
+    }
+
+    pub(crate) fn binding(&self) -> ContextRef {
+        ContextRef {
+            nest: self.locator,
+            position: self.native.context,
+        }
+    }
+
     /// Reserve a page-aligned ordinary interval in the exact owned local
     /// root's original unoccupied layout. This trusted owner does not imply
     /// a public NestPermit or a Recoverable Span.
     pub fn reserve_span(&mut self, range: NestRange) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             let record = state.record(self.id())?;
             if record.phase != Phase::Open {
                 return Err(Error::Shut);
@@ -548,7 +574,7 @@ impl NestWorker<'_, '_> {
 
     pub(crate) fn check_span_reservation(&self, range: NestRange) -> Result<(), Error> {
         check_cpu_span_alignment(range)?;
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             let record = state.record(self.id())?;
             if record.phase != Phase::Open {
                 return Err(Error::Shut);
@@ -600,7 +626,7 @@ impl NestWorker<'_, '_> {
             return Err(Error::Busy);
         }
         check_cpu_span_alignment(range)?;
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             if state.record(self.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
             }
@@ -675,7 +701,7 @@ impl NestWorker<'_, '_> {
         if self.native.work.prepared.is_some() || self.native.work.active.is_some() {
             return Err(Error::Busy);
         }
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             if state.record(self.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
             }
@@ -694,21 +720,21 @@ impl NestWorker<'_, '_> {
     }
 
     pub fn observe_span(&self, id: SpanId) -> Result<SpanObservation, Error> {
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             state.record(self.id())?;
             state.spans.observe(id)
         })?
     }
 
     pub fn begin_release_span(&mut self, id: SpanId) -> Result<(), Error> {
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             state.record(self.id())?;
             state.spans.close(id)
         })?
     }
 
     pub fn finish_release_span(&mut self, id: SpanId) -> Result<(), Error> {
-        if self.binding.state().acquire(|state| {
+        if self.locator.state().acquire(|state| {
             if state.spans.observe(id)?.phase != SpanPhase::Shutting {
                 return Err(Error::State);
             }
@@ -716,18 +742,18 @@ impl NestWorker<'_, '_> {
         })?? {
             self.settle_recovery_source(id, TurnMode::Slow)?;
         }
-        let authorization = self.binding.state().acquire(|state| {
+        let authorization = self.locator.state().acquire(|state| {
             state.record(self.id())?;
             state.spans.authorization(id)
         })??;
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
-        plan.insert(self.binding.state()).expect("original Nest");
+        plan.insert(self.locator.state()).expect("original Nest");
         if let Some(original) = authorization {
             original.plan_branch(&mut plan);
         }
         plan.acquire(TurnMode::Slow, |held| {
-            let state = held.access(self.binding.state()).expect("original Nest");
+            let state = held.access(self.locator.state()).expect("original Nest");
             state.record(self.id())?;
             let span = state.spans.observe(id)?;
             if span.phase != SpanPhase::Shutting {
@@ -742,7 +768,7 @@ impl NestWorker<'_, '_> {
             if let Some(original) = authorization {
                 original.unregister(held).map_err(Error::Pend)?;
             }
-            held.access(self.binding.state())
+            held.access(self.locator.state())
                 .expect("original Nest")
                 .spans
                 .settle(id)
@@ -754,7 +780,7 @@ impl NestWorker<'_, '_> {
     /// Trusted platform closure; ordinary Nest DELETE capability is a
     /// separate admission contract. Existing references remain valid.
     pub fn begin_delete(&mut self) -> Result<(), Error> {
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             let record = state.record(self.id())?;
             match record.phase {
                 Phase::Open => record.phase = Phase::Shutting,
@@ -770,7 +796,7 @@ impl NestWorker<'_, '_> {
     }
 
     pub fn begin_drain(&mut self) -> Result<(), Error> {
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             let record = state.record(self.id())?;
             if record.phase == Phase::Draining {
                 return Ok(());
@@ -800,7 +826,7 @@ impl NestWorker<'_, '_> {
         if self.native.retired {
             return Ok(Progress::Retired);
         }
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             let record = state.record(self.id())?;
             if record.phase != Phase::Draining || record.recoverable_refs != 0 {
                 return Err(Error::Busy);
@@ -822,7 +848,7 @@ impl NestWorker<'_, '_> {
         // Visit independently owned obligations even if a native owner is
         // still waiting for a processor exit or a requester drain.
         let contexts_pending = self.context_material.is_some() && self.drain_contexts()?;
-        let (mapping, span, indexed) = self.binding.state().acquire(|state| {
+        let (mapping, span, indexed) = self.locator.state().acquire(|state| {
             state.record(self.id())?;
             let mapping = state.mappings.next_retirement();
             if let Some(id) = mapping {
@@ -862,7 +888,7 @@ impl NestWorker<'_, '_> {
         {
             self.begin_unmap(mapping)?;
             if let Some(id) = self
-                .binding
+                .locator
                 .state()
                 .acquire(|state| state.at_endpoints(mapping, self.context()))??
             {
@@ -879,7 +905,7 @@ impl NestWorker<'_, '_> {
         {
             return Ok(Progress::Pending);
         }
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             if state.has_exclusions() {
                 return Ok(Progress::Pending);
             }

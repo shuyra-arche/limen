@@ -54,7 +54,7 @@ impl NestWorker<'_, '_> {
     /// Offer the exact frozen tree to a single processor under the trusted
     /// Nest owner. An unclaimed offer is recoverable directly by parent close.
     pub fn offer_cpu_context(&mut self, id: ContextId, processor: usize) -> Result<(), Error> {
-        let binding = self.binding;
+        let binding = self.locator;
         if id.nest() != binding.id() {
             return Err(Error::Scope);
         }
@@ -241,10 +241,7 @@ impl CpuContextSlot {
             .ok_or(Error::Gone)?;
         let root = control.installed_mut().ok_or(Error::State)?;
         root.installed().ok_or(Error::Scope)?;
-        let binding = super::super::ContextRef {
-            nest: original.nest,
-            context,
-        };
+        let binding = super::super::ContextRef::candidate(original.nest, context);
         apply(&mut super::super::mapping::Editor {
             binding,
             root,
@@ -335,10 +332,7 @@ impl CpuContextSlot {
             .ok_or(Error::Gone)?;
         let root = local.control.installed().ok_or(Error::State)?;
         root.installed().ok_or(Error::Scope)?;
-        Ok(super::super::ContextRef {
-            nest: original.nest,
-            context: id,
-        })
+        Ok(super::super::ContextRef::candidate(original.nest, id))
     }
 
     /// Drive one local step. Closing either gate returns the original tree
@@ -366,10 +360,7 @@ impl CpuContextSlot {
         let open = if let Some(root) = control.installed_mut() {
             let (_, current) = root.installed().ok_or(Error::Scope)?;
             let mut editor = super::super::mapping::Editor {
-                binding: super::super::ContextRef {
-                    nest: original.nest,
-                    context: id,
-                },
+                binding: super::super::ContextRef::candidate(original.nest, id),
                 root,
                 work,
             };

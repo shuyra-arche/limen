@@ -26,7 +26,7 @@ impl<W> NestWorker<'_, '_, W> {
         access: AccessId,
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
-        let binding = self.binding;
+        let binding = self.locator;
         let context = reservation.context;
         if context.nest() != binding.id() || reservation.source != source.id() {
             return Err(Error::Scope);

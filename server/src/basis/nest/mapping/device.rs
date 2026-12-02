@@ -119,7 +119,7 @@ impl<W> NestWorker<'_, '_, W> {
         access: AccessId,
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
-        let binding = self.binding;
+        let binding = self.locator;
         if mapping.nest() != self.id() || context.nest() != self.id() {
             return Err(Error::Scope);
         }
@@ -231,7 +231,7 @@ impl<W> NestWorker<'_, '_, W> {
         if id.mapping().nest() != self.id() {
             return Err(Error::Scope);
         }
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             state
                 .view(id)?
                 .projection
@@ -249,7 +249,7 @@ impl<W> NestWorker<'_, '_, W> {
         id: ProjectionId,
         mode: TurnMode,
     ) -> Result<ProjectionProgress, Error> {
-        let binding = self.binding;
+        let binding = self.locator;
         if id.mapping().nest() != self.id() {
             return Err(Error::Scope);
         }

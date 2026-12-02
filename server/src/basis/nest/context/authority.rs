@@ -220,9 +220,9 @@ impl<W> NestWorker<'_, '_, W> {
         rights: ContextRights,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
-        self.binding
-            .nest
-            .derive_context(self.binding.id(), source, receiver, rights, mode)
+        self.locator
+            .slot
+            .derive_context(self.id(), source, receiver, rights, mode)
     }
 }
 

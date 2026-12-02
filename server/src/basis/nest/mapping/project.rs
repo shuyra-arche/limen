@@ -61,7 +61,7 @@ impl NestWorker<'_, '_> {
             rights,
             permit,
         };
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             state
                 .project_position(request, super::Backend::InstalledCpu)
                 .map(|_| request)
@@ -213,7 +213,10 @@ impl Editor<'_, '_, '_> {
                     return Err(Error::Scope);
                 }
                 if let Some(r) = recovery {
-                    if !binding.recovery_content(request.mapping, r.source, held)? {
+                    if !binding
+                        .nest
+                        .recovery_content(request.mapping, r.source, held)?
+                    {
                         return Err(Error::Shut);
                     }
                     if !r.ceiling.covers(request.rights)

@@ -187,7 +187,7 @@ impl ContextIndex {
     }
 }
 
-impl super::ContextRef {
+impl super::NestLocator {
     pub(super) fn material_position(self, id: ContextId) -> Result<usize, Error> {
         self.state().acquire(|state| {
             state
@@ -671,7 +671,7 @@ impl<W> NestWorker<'_, '_, W> {
         mode: TurnMode,
         retain: impl FnOnce(R) -> (TableId, Material),
     ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), (R, Error)> {
-        let binding = self.binding;
+        let binding = self.locator;
         let mut original = Some(root);
         let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
@@ -720,13 +720,13 @@ impl NestWorker<'_, '_> {
         processor: usize,
         slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::Peer>,
     ) -> Result<&'static crate::metal::memory::mmu::internal::Peer, Error> {
-        let binding = self.binding;
+        let binding = self.locator;
         binding.state().acquire(|state| {
             if state.record(binding.id())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            state.check_shared_dispatch(binding.context())?;
-            let record = state.context_record(binding.context())?;
+            state.check_shared_dispatch(self.context())?;
+            let record = state.context_record(self.context())?;
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
@@ -754,7 +754,7 @@ impl NestWorker<'_, '_> {
         if id != self.context() {
             return Err(Error::Scope);
         }
-        let (units, view) = self.binding.state().acquire(|state| {
+        let (units, view) = self.locator.state().acquire(|state| {
             let c = state.context_record(id)?;
             if c.view.phase == Phase::Open {
                 return Err(Error::State);
@@ -787,7 +787,7 @@ impl NestWorker<'_, '_> {
             .map(|work| work.id)
             .or(view)
         {
-            self.binding
+            self.locator
                 .state()
                 .acquire(|state| state.remove_cpu_projection(view))??;
             unsafe { self.advance_projection(view, mode) }?;
@@ -796,7 +796,7 @@ impl NestWorker<'_, '_> {
         if unsafe { self.native.root.advance_retirement(mode) }? == TableProgress::Pending {
             return Ok(Progress::Pending);
         }
-        self.binding
+        self.locator
             .state()
             .acquire(|state| state.retire_installed(id))??;
         Ok(Progress::Retired)
@@ -809,7 +809,7 @@ impl<W> NestWorker<'_, '_, W> {
         if id.nest() != self.id() {
             return Err(Error::Scope);
         }
-        self.binding
+        self.locator
             .state()
             .acquire(|state| state.close_context(id))?
     }
@@ -820,7 +820,7 @@ impl<W> NestWorker<'_, '_, W> {
         id: ContextId,
         mode: TurnMode,
     ) -> Result<Progress, Error> {
-        let binding = self.binding;
+        let binding = self.locator;
         if id.nest() != binding.id() {
             return Err(Error::Scope);
         }
@@ -909,7 +909,7 @@ impl<W> NestWorker<'_, '_, W> {
     }
 
     pub(super) fn drain_contexts(&mut self) -> Result<bool, Error> {
-        let binding = self.binding;
+        let binding = self.locator;
         let step = binding.state().acquire(|state| {
             state.record(binding.id())?;
             let owner = state.record(binding.id())?.custody.installed();
@@ -970,6 +970,7 @@ impl Nest {
     ) -> Result<
         (
             super::NestWorker<'static, 'static, ()>,
+            ContextId,
             HoldingAccess<ContextPermit>,
             BranchRevoker,
         ),
@@ -1035,10 +1036,11 @@ impl Nest {
                 Ok((
                     NestWorker {
                         context_material: Some(material),
-                        binding: super::ContextRef::candidate(self, id),
+                        locator: super::NestLocator::new(self, id.nest()),
                         native: (),
                         scope: core::marker::PhantomData,
                     },
+                    id,
                     permit,
                     revoker,
                 ))
@@ -1054,7 +1056,7 @@ impl super::NestWorker<'static, 'static, ()> {
     /// external address duties have all settled. Failure retains the worker.
     pub fn detach_external(mut self) -> Result<(), (Self, Error)> {
         let result = self
-            .binding
+            .locator
             .state()
             .acquire(|state| {
                 let id = self.id();

@@ -1,7 +1,7 @@
 //! Independent Mapping–Context projections, access changes and native withdrawal.
 
 mod protection;
-use super::super::{ContextId, ContextRef, Error, NestId, NestWorker, Phase};
+use super::super::{ContextId, ContextRef, Error, NestId, NestLocator, NestWorker, Phase};
 use super::super::{ContextPermit, ProtectCompletion, ProtectId, ProtectOutcome, State};
 use super::{ActiveWork, MappingId, Placement};
 use crate::{
@@ -324,7 +324,7 @@ impl State {
     }
 }
 
-impl ContextRef {
+impl NestLocator {
     // Order each native step claim and each positive completion against the
     // original Cell and the whole continuous grant. A step claimed before a
     // close stays covered by the retained access until native withdrawal.
@@ -404,7 +404,7 @@ impl ContextRef {
             let placement = state.view(id)?.placement;
             let recovery = match placement {
                 super::Placement::Reserved(span) if state.spans.is_recoverable(span)? => {
-                    Some(self.nest)
+                    Some(self.slot)
                 }
                 _ => None,
             };
@@ -446,7 +446,7 @@ impl ProjectionAdmission {
 
     pub(in crate::basis::nest) fn device_active(
         &self,
-        binding: ContextRef,
+        binding: NestLocator,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
         source: super::super::RequesterSlotId,
         reservation: Option<super::super::RequesterReservation>,
@@ -465,7 +465,7 @@ impl ProjectionAdmission {
 
     pub(super) fn with_view<R>(
         &self,
-        binding: ContextRef,
+        binding: NestLocator,
         backend: super::Backend,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
         operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
@@ -528,7 +528,7 @@ pub(in super::super) struct Editor<'a, 'control, 'scope> {
 impl<'control, 'scope> NestWorker<'control, 'scope> {
     pub(in crate::basis::nest) fn projection_editor(&mut self) -> Editor<'_, 'control, 'scope> {
         Editor {
-            binding: self.binding,
+            binding: self.binding(),
             root: &mut self.native.root,
             work: &mut self.native.work,
         }
@@ -548,7 +548,7 @@ impl<W> NestWorker<'_, '_, W> {
     /// Active is only diagnostic: a native step checks the live gates with
     /// the Cell and the original Nest, and a Unit enters via its ExecutionRef.
     pub fn observe_projection(&self, id: ProjectionId) -> Result<ProjectionObservation, Error> {
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             state.record(self.id())?;
             let view = state.view(id)?;
             Ok(view.projection.observation(view.placement, view.range))
@@ -558,7 +558,7 @@ impl<W> NestWorker<'_, '_, W> {
     /// Return K (projections yet to enter Removing) and R (all unsettled projections)
     /// from one observation of the original address relation.
     pub fn mapping_projection_counts(&self, id: MappingId) -> Result<(usize, usize), Error> {
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             state.record(self.id())?;
             let mapping = state.mappings.original(id)?;
             Ok((mapping.not_removing, mapping.retained))
@@ -572,7 +572,7 @@ impl<W> NestWorker<'_, '_, W> {
         id: MappingId,
         after: Option<ProjectionId>,
     ) -> Result<Option<ProjectionId>, Error> {
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             state.record(self.id())?;
             let mapping = state.mappings.original(id)?;
             let Some(cursor) = after else {
@@ -588,7 +588,7 @@ impl<W> NestWorker<'_, '_, W> {
     /// Close this exact projection while its committed revision still matches.
     /// An accepted Protect keeps both accesses until native retirement completes.
     pub fn unproject(&mut self, id: ProjectionId, revision: u64) -> Result<(), Error> {
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             state.record(self.id())?;
             state.close_revision(id, revision)
         })?
@@ -607,7 +607,7 @@ impl<W> NestWorker<'_, '_, W> {
         if id.mapping().nest() != self.id() {
             return Err(Error::Scope);
         }
-        let binding = self.binding;
+        let binding = self.locator;
         let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
@@ -642,7 +642,7 @@ impl NestWorker<'_, '_> {
         if !ProjectionId::accepts_target(self.id(), consumer.0) {
             return Err(Error::Scope);
         }
-        let binding = self.binding;
+        let binding = self.locator;
         let slot = cursor.slot();
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
@@ -731,7 +731,7 @@ impl Editor<'_, '_, '_> {
         if self.work.active.as_ref().is_some_and(|work| work.id != id) {
             return Err(Error::Busy);
         }
-        let phase = binding.with_projection(id, mode, |mut original, _| {
+        let phase = binding.nest.with_projection(id, mode, |mut original, _| {
             if self
                 .work
                 .active
@@ -787,7 +787,7 @@ impl Editor<'_, '_, '_> {
             if work.translation.phase() != TranslationPhase::Active {
                 return Ok(ProjectionProgress::Pending);
             }
-            return binding.with_projection(id, mode, |original, _| {
+            return binding.nest.with_projection(id, mode, |original, _| {
                 let work = self.work.active.take().expect("installed original work");
                 original.projection.translation = Some(work.translation);
                 if original.projection.phase == ProjectionPhase::Installing {
@@ -811,7 +811,7 @@ impl Editor<'_, '_, '_> {
             if work.translation.phase() != TranslationPhase::Active {
                 return Ok(ProjectionProgress::Pending);
             }
-            return binding.finish_protect(id, mode, |original, cell| {
+            return binding.nest.finish_protect(id, mode, |original, cell| {
                 if original.projection.phase != ProjectionPhase::Protecting {
                     return Ok(ProjectionProgress::Pending);
                 }
@@ -889,7 +889,7 @@ impl ContextRef {
             let Some(id) = next else {
                 break;
             };
-            *entry = Some(self.projection_admission(id)?);
+            *entry = Some(self.nest.projection_admission(id)?);
             next = self
                 .state()
                 .acquire(|state| state.next_context_projection_link(id))??;
@@ -922,19 +922,24 @@ impl UnitViews {
             return Err(Error::Busy);
         }
         for view in self.0.iter().flatten() {
-            view.with_view(binding, super::Backend::InstalledCpu, held, |record, _| {
-                if record.projection.phase != ProjectionPhase::Active {
-                    return Err(Error::Shut);
-                }
-                if !record
-                    .projection
-                    .access
-                    .admits_unit(binding.context(), unit)
-                {
-                    return Err(Error::Scope);
-                }
-                Ok(())
-            })?;
+            view.with_view(
+                binding.nest,
+                super::Backend::InstalledCpu,
+                held,
+                |record, _| {
+                    if record.projection.phase != ProjectionPhase::Active {
+                        return Err(Error::Shut);
+                    }
+                    if !record
+                        .projection
+                        .access
+                        .admits_unit(binding.context(), unit)
+                    {
+                        return Err(Error::Scope);
+                    }
+                    Ok(())
+                },
+            )?;
         }
         Ok(())
     }

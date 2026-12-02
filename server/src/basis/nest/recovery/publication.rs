@@ -216,7 +216,7 @@ impl NestWorker<'_, '_> {
         attempt: RecoveryAttempt,
         mapping: MappingId,
     ) -> Result<(), Error> {
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             let r = state.request(attempt)?;
             if r.terms.context.nest() != self.id()
                 || !matches!(r.decision,RecoveryDecision::Published{projection,..} if projection.mapping()==mapping)

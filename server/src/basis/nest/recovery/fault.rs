@@ -21,7 +21,7 @@ impl NestWorker<'_, '_> {
         &self,
         qualify: impl FnOnce(ContextRef, &Usage<'_, '_, CellPage>) -> Result<FaultTarget, Error>,
     ) -> Result<FaultTarget, Error> {
-        qualify(self.binding, &self.native.root)
+        qualify(self.binding(), &self.native.root)
     }
 }
 
@@ -99,7 +99,7 @@ impl FaultCandidate {
 
 impl FaultTarget {
     pub(crate) fn nest(&self) -> &'static Nest {
-        self.binding.nest
+        self.binding.nest.slot
     }
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.route.queue.plan(plan)?;

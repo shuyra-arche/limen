@@ -171,7 +171,10 @@ impl Editor<'_, '_, '_> {
                 return Err(Error::Scope);
             }
             if let Some(r) = recovery {
-                if !binding.recovery_content(id.mapping(), r.source, held)? {
+                if !binding
+                    .nest
+                    .recovery_content(id.mapping(), r.source, held)?
+                {
                     return Err(Error::Shut);
                 }
                 if !r.ceiling.covers(rights) {

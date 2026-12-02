@@ -352,9 +352,9 @@ impl Nest {
         match accepted {
             Ok((binding, context_material, permit, revoker)) => Ok((
                 NestWorker {
-                    binding,
+                    locator: binding.nest,
                     context_material,
-                    native: InstalledCpu::new(root),
+                    native: InstalledCpu::new(root, binding.position),
                     scope: core::marker::PhantomData,
                 },
                 NestIssuer::for_binding(binding),

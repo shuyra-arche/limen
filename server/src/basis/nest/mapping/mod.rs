@@ -421,7 +421,7 @@ impl<W> NestWorker<'_, '_, W> {
     /// Inspect the exact retained address relation, including a partially
     /// installed or withdrawing Mapping. Observation grants no access.
     pub fn observe_mapping(&self, id: MappingId) -> Result<MappingObservation, Error> {
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             state.record(self.id())?;
             Ok(state.mappings.original(id)?.relation())
         })?
@@ -430,7 +430,7 @@ impl<W> NestWorker<'_, '_, W> {
     /// Look up one byte in the original half-open address index. A Span
     /// reservation or a vacant slot has no Mapping target.
     pub fn mapping_at(&self, address: NestAddress) -> Result<Option<MappingObservation>, Error> {
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             state.record(self.id())?;
             Ok(state.mappings.at(address))
         })?
@@ -682,7 +682,7 @@ impl<W> NestWorker<'_, '_, W> {
         receiver: &'static MappingRetirement,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let binding = self.binding;
+        let binding = self.locator;
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
@@ -716,7 +716,7 @@ impl<W> NestWorker<'_, '_, W> {
         receiver: &'static ProjectionRetirement,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let binding = self.binding;
+        let binding = self.locator;
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
@@ -748,7 +748,7 @@ impl<W> NestWorker<'_, '_, W> {
     /// Retirement is a one-way decision. The original address index and
     /// access are retained even if installation never finished.
     pub fn begin_unmap(&mut self, id: MappingId) -> Result<(), Error> {
-        self.binding.state().acquire(|state| {
+        self.locator.state().acquire(|state| {
             state.record(self.id())?;
             state.mappings.close(id)
         })?
@@ -766,7 +766,7 @@ impl NestWorker<'_, '_> {
         id: SpanId,
         mode: TurnMode,
     ) -> Result<Progress, Error> {
-        let mapping = self.binding.state().acquire(|state| {
+        let mapping = self.locator.state().acquire(|state| {
             state.record(self.id())?;
             let span = state.spans.observe(id)?;
             if span.phase != SpanPhase::Shutting {
@@ -790,7 +790,7 @@ impl NestWorker<'_, '_> {
         if let Some(mapping) = mapping.1 {
             self.begin_unmap(mapping)?;
             if let Some(id) = self
-                .binding
+                .locator
                 .state()
                 .acquire(|state| state.at_endpoints(mapping, self.context()))??
             {
@@ -820,7 +820,7 @@ impl Editor<'_, '_, '_> {
             .as_ref()
             .filter(|work| work.id == id)
             .ok_or(Error::State)?;
-        let result = self.binding.complete_projection_removal(
+        let result = self.binding.nest.complete_projection_removal(
             id,
             work.translation.range().into(),
             mode,
@@ -831,7 +831,7 @@ impl Editor<'_, '_, '_> {
     }
 }
 
-impl super::ContextRef {
+impl super::NestLocator {
     fn complete_projection_removal(
         self,
         id: ProjectionId,

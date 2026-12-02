@@ -168,7 +168,7 @@ impl NestWorker<'_, '_> {
         plan.acquire(mode, |held| {
             source.preflight(held).map_err(Error::Flat)?;
             let at = held
-                .access(self.binding.state())
+                .access(self.locator.state())
                 .expect("original Nest")
                 .recovery
                 .iter()
@@ -176,7 +176,7 @@ impl NestWorker<'_, '_> {
                 .ok_or(Error::Capacity)?;
             let id = self.reserve_span_held(held, range, grant)?;
             source.register(held, id, NestId::use_target::<SpanId>(id.0));
-            let state = held.access(self.binding.state()).expect("reserved Nest");
+            let state = held.access(self.locator.state()).expect("reserved Nest");
             state.spans.mark_recoverable(id);
             state.recovery[at] = Some(Recovery {
                 #[cfg(target_arch = "riscv64")]
@@ -193,7 +193,7 @@ impl NestWorker<'_, '_> {
     /// source or Span closes, its address stays reserved even after its roles
     /// and Flat slot are returned. Existing physical accesses must exit first.
     pub fn settle_recovery_source(&mut self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
-        let binding = self.binding;
+        let binding = self.locator;
         let (at, original) = binding.state().acquire(|state| {
             state.spans.observe(id)?;
             state
@@ -241,12 +241,12 @@ impl NestWorker<'_, '_> {
         match pending {
             SourceExit::Released => Ok(()),
             SourceExit::Cancel(attempt) => {
-                binding.nest.cancel_recovery(attempt, mode)?;
+                binding.slot.cancel_recovery(attempt, mode)?;
                 Err(Error::Busy)
             }
             #[cfg(target_arch = "riscv64")]
             SourceExit::DetachRoute => {
-                binding.nest.remove_fault_route(id, mode)?;
+                binding.slot.remove_fault_route(id, mode)?;
                 Err(Error::Busy)
             }
         }

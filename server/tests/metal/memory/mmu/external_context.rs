@@ -117,6 +117,7 @@ struct Grants {
     nest: &'static Nest,
     management: HoldingAccess<NestManagement>,
     admin: HoldingAccess<ContextPermit>,
+    context: nest::ContextId,
 }
 
 #[inline(never)]
@@ -164,7 +165,7 @@ fn transfer(
             )
         }
     };
-    let context = owner.context();
+    let context = grants.context;
     let reserve = source.reserve(context).unwrap();
     let rights = if read { Rights::READ } else { Rights::WRITE };
     let access = SOURCE
@@ -307,7 +308,7 @@ pub(crate) fn check(
     let (id, management, _) = nest
         .publish_empty(domain.into(), &CONTROL, &CLOSE, Fast)
         .unwrap();
-    let (mut owner, admin, _) = unsafe {
+    let (mut owner, context, admin, _) = unsafe {
         nest.attach_device_context(
             management,
             root,
@@ -324,8 +325,8 @@ pub(crate) fn check(
         nest,
         management,
         admin,
+        context,
     };
-    let context = owner.context();
     let slot = unsafe {
         (&mut *(&raw mut DATA)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };

@@ -110,7 +110,7 @@ impl<W> NestWorker<'_, '_, W> {
             return Err(Error::Shut);
         }
         let driver = resident.dma.as_mut().ok_or(Error::Scope)?;
-        let binding = self.binding;
+        let binding = self.locator;
         let admission = binding.projection_admission(projection)?;
         let (grant, position) = binding.state().acquire(|state| {
             let record = state.context_record(original.context)?;

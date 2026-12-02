@@ -460,7 +460,7 @@ impl<W> NestWorker<'_, '_, W> {
         {
             return Err(Error::Busy);
         }
-        let nesting = self.binding;
+        let nesting = self.locator;
         let admission = projection
             .map(|id| nesting.projection_admission(id))
             .transpose()?;
@@ -567,7 +567,7 @@ impl<W> NestWorker<'_, '_, W> {
             return Err(Error::Gone);
         }
         let context = original.context;
-        let nesting = self.binding;
+        let nesting = self.locator;
         // An accepted aperture belongs to exactly one preclaimed device
         // request. Keep its driver, tree and data exposure until all effects
         // settle, including an uncertain enable or a partial submission.
@@ -734,7 +734,7 @@ impl<W> NestWorker<'_, '_, W> {
             return Err(Error::Scope);
         }
         let context = projection.context();
-        let position = self.binding.material_position(context)?;
+        let position = self.locator.material_position(context)?;
         if !matches!(self.context_material.as_ref().and_then(|slots| slots.get(position)), Some(Some(Material::Device(custody, Some(work)))) if custody.is_idle() && work.id == projection)
         {
             return Err(Error::State);
@@ -755,11 +755,11 @@ impl<W> NestWorker<'_, '_, W> {
         }
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
-        plan.insert(self.binding.state()).expect("original Nest");
+        plan.insert(self.locator.state()).expect("original Nest");
         source.qualification().plan(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| {
             source.qualification().check_open(held)?;
-            let state = held.access(self.binding.state()).expect("original Nest");
+            let state = held.access(self.locator.state()).expect("original Nest");
             if state.record(self.id())?.phase != Phase::Open
                 || state.context_record(context)?.view.phase != Phase::Open
             {

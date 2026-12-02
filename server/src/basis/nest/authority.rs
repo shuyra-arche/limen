@@ -221,8 +221,8 @@ impl NestWorker<'_, '_> {
         revocation: &Sweep,
         mode: TurnMode,
     ) -> Result<RevocationProgress, Error> {
-        self.binding
-            .nest
+        self.locator
+            .slot
             .advance_revoke(self.id(), revocation, mode)
     }
 }

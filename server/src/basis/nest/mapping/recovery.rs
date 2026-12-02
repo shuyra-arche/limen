@@ -1,7 +1,7 @@
 //! Observation rechecks the surviving native view. The incoming Cell
 //! preparation stays with its original owner when no new view is installed.
 use super::super::{
-    ContextRef, Error, Nest, RecoveryAttempt, RecoveryDecision,
+    Error, Nest, NestLocator, RecoveryAttempt, RecoveryDecision,
     recovery::{RecoveryExtent, publication::Publish},
 };
 use super::{Backend, Editor, MappingId, MappingSource, Placement, ProjectionPhase};
@@ -19,7 +19,7 @@ impl Editor<'_, '_, '_> {
         input: &PreparedAccess,
         mode: TurnMode,
     ) -> Result<super::ProjectionId, Error> {
-        let binding = self.binding;
+        let binding = self.binding.nest;
         let mapping = id.mapping();
         let admission = binding.projection_admission(id)?;
         let mut workspace = TurnWorkspace::<{ 12 + HOLDING_TURNS + 3 * MAX_DEPTH }>::new();
@@ -40,7 +40,7 @@ impl Editor<'_, '_, '_> {
             }
             state.allows_new_effect(range)?;
             let span = state.spans.observe(publish.original.terms.span)?.range;
-            let audience = state.cpu_audience(binding.context(), input.audience)?;
+            let audience = state.cpu_audience(self.binding.context(), input.audience)?;
             input.check_prepared(held, audience).map_err(Error::Cell)?;
             publish.validate(held, span, range, target)?;
             let revision =
@@ -100,7 +100,7 @@ impl Nest {
         let Some(grant) = r.grant else {
             return Ok(None);
         };
-        let binding = ContextRef::candidate(self, r.terms.context);
+        let binding = NestLocator::new(self, r.terms.context.nest());
         let mapping = id.mapping();
         let admission = match binding.projection_admission(id) {
             Ok(a) => a,
@@ -187,7 +187,7 @@ impl super::super::State {
         })
     }
 }
-impl ContextRef {
+impl NestLocator {
     pub(super) fn check_recovery_view(
         self,
         id: super::ProjectionId,

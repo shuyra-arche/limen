@@ -104,7 +104,7 @@ impl NestWorker<'_, '_> {
         if context.nest() != self.id() {
             return Err(Error::Scope);
         }
-        let binding = self.binding;
+        let binding = self.binding();
         binding.state().acquire(|state| {
             state.record(binding.id())?;
             state.context_record(context)?;
