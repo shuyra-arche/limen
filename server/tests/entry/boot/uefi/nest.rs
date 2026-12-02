@@ -24,8 +24,8 @@ use limen_server::{
         cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
         cell::table::{CellPage, TableError},
         nest::{
-            self, MappingStorage, Nest, NestId, NestIssuer, NestReserve, NestWorker, Phase,
-            Progress, SpanPhase, SpanStorage,
+            self, MappingStorage, Nest, NestId, NestReserve, NestWorker, Phase, Progress,
+            SpanPhase, SpanStorage,
         },
         pend::{self, BranchId, DirectSlot},
         room::{Admissions, Occupancy, Participants},
@@ -95,14 +95,13 @@ pub fn prepare() -> Result<(), Status> {
 
 struct Prepared {
     owner: NestWorker<'static, 'static>,
-    issuer: NestIssuer,
     tree: Tree,
     original: Controls,
     span: nest::SpanId,
 }
 
 struct Initial {
-    owner: RefCell<NestWorker<'static, 'static>>,
+    owner: &'static RefCell<NestWorker<'static, 'static>>,
     tree: RefCell<Option<Tree>>,
     original: Controls,
     id: NestId,
@@ -113,7 +112,7 @@ struct Initial {
 }
 
 struct CloseProbe {
-    issuer: NestIssuer,
+    owner: &'static RefCell<NestWorker<'static, 'static>>,
     space: CageOwner,
     peer: CageOwner,
     receipts: [LocalReceive; 3],
@@ -131,7 +130,7 @@ fn use_closing_space(current: &mut Current) -> u64 {
     let probe = close_probe();
     let source = current.cage_source().unwrap().unwrap();
     transfer_reserve_to_cage(
-        &probe.issuer,
+        &probe.owner.borrow().reserve_issuer(),
         (source, probe.handles[0]),
         &probe.peer,
         probe.peer_receive,
@@ -222,7 +221,6 @@ fn leave_open_receipts(current: &mut Current) -> u64 {
 fn check_open_receipt_retirement(
     execution: &'static Resident,
     nest_owner: &NestWorker<'_, '_>,
-    issuer: &NestIssuer,
     base: u64,
 ) {
     let space = OPEN_RECEIPT_SPACE.create().unwrap();
@@ -230,6 +228,7 @@ fn check_open_receipt_retirement(
     let owner = space.receipts();
     let source = CageSource::from_owner(&space);
     let window = range(base, base + 4096);
+    let issuer = &nest_owner.reserve_issuer();
     let (holding, revoker) = issuer
         .issue_reserve(&OPEN_RECEIPT_ROOT, window.into(), Fast)
         .unwrap();
@@ -266,8 +265,8 @@ fn check_open_receipt_retirement(
         .unwrap();
         let [delivered, pending] = OPEN_RECEIPTS.acquire(|stored| stored.unwrap()).unwrap();
         let installed = share_reserve_to_cage(issuer, holding, &space, delivered, Fast).unwrap();
-        let before_end = ReserveDelivery::prepare(issuer, holding, &space, pending).unwrap();
-        let before_reuse = ReserveDelivery::prepare(issuer, holding, &space, pending).unwrap();
+        let before_end = ReserveDelivery::prepare(holding, &space, pending).unwrap();
+        let before_reuse = ReserveDelivery::prepare(holding, &space, pending).unwrap();
         assert_eq!(cage.advance_receive_retirement(), Ok(false));
         assert_eq!(owner.forget(delivered), Err(cage::Error::WrongAudience));
         let ended = handoff::enter(
@@ -290,7 +289,7 @@ fn check_open_receipt_retirement(
         assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 20 }));
         assert_eq!(cage.counts(), Ok((0, 0)));
         assert_eq!(
-            before_end.transfer(Fast),
+            before_end.transfer(issuer, Fast),
             Err(DeliveryError::Cage(cage::Error::StaleBinding))
         );
         if round == 0 {
@@ -308,7 +307,7 @@ fn check_open_receipt_retirement(
         assert_eq!(owner.result(kept), Ok(Some(kept_handle)));
         assert_eq!(owner.forget(delivered), Err(cage::Error::StaleReceive));
         assert_eq!(
-            before_reuse.transfer(Fast),
+            before_reuse.transfer(issuer, Fast),
             Err(DeliveryError::Cage(cage::Error::StaleReceive))
         );
         source.release(installed, Fast).unwrap();
@@ -318,10 +317,10 @@ fn check_open_receipt_retirement(
     let (child, _) = issuer
         .derive_reserve(holding, &OPEN_RECEIPT_CHILD, window.into(), Fast)
         .unwrap();
-    let prepared = ReserveDelivery::prepare(issuer, child, &space, receiving).unwrap();
+    let prepared = ReserveDelivery::prepare(child, &space, receiving).unwrap();
     let sweep = revoker.revoke().unwrap();
     assert_eq!(
-        prepared.share(Fast),
+        prepared.share(issuer, Fast),
         Err(DeliveryError::Nest(nest::Error::Pend(pend::Error::Revoked)))
     );
     assert_eq!(owner.result(receiving), Ok(None));
@@ -350,12 +349,7 @@ fn check_open_receipt_retirement(
 }
 
 #[inline(never)]
-fn check_receipt_retirement(
-    execution: &'static Resident,
-    owner: &NestWorker<'_, '_>,
-    issuer: &NestIssuer,
-    base: u64,
-) {
+fn check_receipt_retirement(execution: &'static Resident, owner: &NestWorker<'_, '_>, base: u64) {
     let (receipts, kept, kept_handle, branch) = {
         let space = RECEIPT_SPACE.create().unwrap();
         let kept = space.reserve().unwrap();
@@ -386,6 +380,7 @@ fn check_receipt_retirement(
         )
         .unwrap();
         let [delivered, cancelled] = RECEIPT_WITNESS.acquire(|stored| stored.unwrap()).unwrap();
+        let issuer = &owner.reserve_issuer();
         let (holding, revoker) = issuer
             .issue_reserve(&RECEIPT_ROOT, range(base, base + 4096).into(), Fast)
             .unwrap();
@@ -618,8 +613,8 @@ fn construct(boot: &Boot<'_>) -> Prepared {
         .unwrap();
     assert_eq!(failure, nest::Error::State);
     unsafe { prepared.install() }.unwrap();
-    let (mut owner, issuer, pager, _) = nest()
-        .publish_with_issuer(
+    let (mut owner, pager, _) = nest()
+        .publish(
             prepared,
             {
                 static CLOSE: ContextClose = ContextClose::new();
@@ -703,7 +698,6 @@ fn construct(boot: &Boot<'_>) -> Prepared {
             nest(),
             pager,
             None,
-            &issuer,
             tree.allowance,
             data,
             staging,
@@ -758,7 +752,6 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     uefi_fixture::check_major_guard();
     Prepared {
         owner,
-        issuer,
         tree,
         original,
         span: remaining,
@@ -769,7 +762,6 @@ fn construct(boot: &Boot<'_>) -> Prepared {
 fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     let Prepared {
         owner,
-        issuer,
         tree,
         original,
         span: remaining,
@@ -791,6 +783,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     let space = PROBE_SPACE.create().unwrap();
     let peer = PEER_SPACE.create().unwrap();
     let peer_receive = peer.reserve().unwrap();
+    let issuer = owner.reserve_issuer();
     let (holding, revoker) = issuer
         .issue_reserve(&PROBE_ROOT, range(base, base + 4096).into(), Fast)
         .unwrap();
@@ -839,9 +832,11 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
         space.receipts().result(pending),
         Err(cage::Error::Cancelled)
     );
+    static mut OWNER: MaybeUninit<RefCell<NestWorker<'static, 'static>>> = MaybeUninit::uninit();
+    let owner = unsafe { (&mut *(&raw mut OWNER)).write(RefCell::new(owner)) };
     unsafe {
         (&mut *(&raw mut PROBE)).write(CloseProbe {
-            issuer,
+            owner,
             space,
             peer,
             receipts,
@@ -854,7 +849,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     handoff::submit(&execution.units, &execution.room, probe).unwrap();
     let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
     let initial = Initial {
-        owner: RefCell::new(owner),
+        owner,
         tree: RefCell::new(Some(tree)),
         original,
         id,
@@ -870,7 +865,6 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
 
 fn schedule(initial: &'static Initial) -> ! {
     let execution = execution();
-    let mut owner = initial.owner.borrow_mut();
     handoff::attach(&execution.room, &execution.dispatchers).unwrap();
     let fixture = close_probe();
     let left = handoff::enter(
@@ -904,6 +898,7 @@ fn schedule(initial: &'static Initial) -> ! {
         Err(cage::Error::Cancelled)
     );
 
+    let mut owner = initial.owner.borrow_mut();
     let id = initial.id;
     let base = owner
         .observe_span(initial.span)
@@ -911,8 +906,8 @@ fn schedule(initial: &'static Initial) -> ! {
         .range
         .start()
         .get();
-    check_receipt_retirement(execution, &owner, &fixture.issuer, base);
-    check_open_receipt_retirement(execution, &owner, &fixture.issuer, base);
+    check_receipt_retirement(execution, &owner, base);
+    check_open_receipt_retirement(execution, &owner, base);
     let dormant = unsafe { handoff::create_local(&execution.units, never, &owner, None) }.unwrap();
     let unit = initial.unit;
     let members = core::array::from_fn::<_, 3, _>(|i| owner.member_at(i).unwrap());
@@ -945,6 +940,12 @@ fn schedule(initial: &'static Initial) -> ! {
     check_refs(id, Phase::Open, 2);
 
     owner.begin_delete().unwrap();
+    assert!(matches!(
+        owner
+            .reserve_issuer()
+            .issue_reserve(&PROBE_ROOT, range(base, base + 4096).into(), Fast),
+        Err(nest::Error::Shut)
+    ));
     assert_eq!(
         owner.reserve_span(range(base + 4096, base + 8192).into()),
         Err(nest::Error::Shut)

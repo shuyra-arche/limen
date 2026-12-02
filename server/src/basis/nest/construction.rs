@@ -307,7 +307,6 @@ impl Nest {
     ) -> Result<
         (
             NestWorker<'control, 'scope>,
-            NestIssuer,
             HoldingAccess<ContextPermit>,
             BranchRevoker,
         ),
@@ -357,7 +356,6 @@ impl Nest {
                     native: InstalledCpu::new(root, binding.position),
                     scope: core::marker::PhantomData,
                 },
-                NestIssuer::for_binding(binding),
                 permit,
                 revoker,
             )),

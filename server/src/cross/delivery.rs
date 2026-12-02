@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cage::{self, CageOwner, Delivery, LocalHandle, LocalReceive},
-        nest::{self, NestIssuer, NestReserve, NestWorker, SpanId},
+        nest::{self, NestReserve, NestWorker, SpanId},
         pend::{self, BranchRevoker, DeliveryMode, HOLDING_TURNS, HoldingAccess, RecordSlot},
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
@@ -11,7 +11,7 @@ use crate::{
 use limen_treaty::model::NestRange;
 
 use super::{
-    HoldingSource,
+    HoldingSource, ReserveIssuer,
     cage::{CageSource, SourceError},
     holding::{Admission, CAGE_HOLDING_TURNS},
 };
@@ -56,37 +56,35 @@ impl From<TurnAcquireError> for Error {
 }
 
 pub fn share_reserve_to_cage<'a>(
-    issuer: &NestIssuer,
+    issuer: &ReserveIssuer<'_, '_, '_>,
     source: impl Into<HoldingSource<'a, NestReserve>>,
     owner: &CageOwner,
     receive: LocalReceive,
     mode: TurnMode,
 ) -> Result<LocalHandle, Error> {
-    ReserveDelivery::prepare(issuer, source, owner, receive)?.share(mode)
+    ReserveDelivery::prepare(source, owner, receive)?.share(issuer, mode)
 }
 
 pub fn transfer_reserve_to_cage<'a>(
-    issuer: &NestIssuer,
+    issuer: &ReserveIssuer<'_, '_, '_>,
     source: impl Into<HoldingSource<'a, NestReserve>>,
     owner: &CageOwner,
     receive: LocalReceive,
     mode: TurnMode,
 ) -> Result<LocalHandle, Error> {
-    ReserveDelivery::prepare(issuer, source, owner, receive)?.transfer(mode)
+    ReserveDelivery::prepare(source, owner, receive)?.transfer(issuer, mode)
 }
 
 /// An exact source and destination discovered for reservation delivery.
 /// It may outlive the current dispatch. Commit rechecks both positions,
 /// the exact live Unit and binding, and the Nest's native admission.
-pub struct ReserveDelivery<'issuer> {
-    issuer: &'issuer NestIssuer,
+pub struct ReserveDelivery {
     source: Admission<NestReserve>,
     destination: Delivery,
 }
 
-impl<'issuer> ReserveDelivery<'issuer> {
+impl ReserveDelivery {
     pub fn prepare<'source>(
-        issuer: &'issuer NestIssuer,
         source: impl Into<HoldingSource<'source, NestReserve>>,
         owner: &CageOwner,
         receive: LocalReceive,
@@ -94,29 +92,41 @@ impl<'issuer> ReserveDelivery<'issuer> {
         let destination = owner.delivery(receive)?;
         let source = source.into().discover()?;
         Ok(Self {
-            issuer,
             source,
             destination,
         })
     }
 
-    pub fn share(self, mode: TurnMode) -> Result<LocalHandle, Error> {
-        self.commit(DeliveryMode::Share, mode)
+    pub fn share(
+        self,
+        issuer: &ReserveIssuer<'_, '_, '_>,
+        mode: TurnMode,
+    ) -> Result<LocalHandle, Error> {
+        self.commit(issuer, DeliveryMode::Share, mode)
     }
 
-    pub fn transfer(self, mode: TurnMode) -> Result<LocalHandle, Error> {
-        self.commit(DeliveryMode::Transfer, mode)
+    pub fn transfer(
+        self,
+        issuer: &ReserveIssuer<'_, '_, '_>,
+        mode: TurnMode,
+    ) -> Result<LocalHandle, Error> {
+        self.commit(issuer, DeliveryMode::Transfer, mode)
     }
 
-    fn commit(self, delivery_mode: DeliveryMode, mode: TurnMode) -> Result<LocalHandle, Error> {
+    fn commit(
+        self,
+        issuer: &ReserveIssuer<'_, '_, '_>,
+        delivery_mode: DeliveryMode,
+        mode: TurnMode,
+    ) -> Result<LocalHandle, Error> {
         let mut workspace = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS + 1 }>::new();
         let mut plan = workspace.plan();
-        self.issuer.plan_reserve_issuer(&mut plan);
+        issuer.plan_reserve_issuer(&mut plan);
         self.source.plan(&mut plan)?;
         self.destination.plan(&mut plan);
         plan.acquire(mode, |held| {
             let source = self.source.holding(held)?;
-            self.issuer.check_reserve_delivery(held, source)?;
+            issuer.check_reserve_delivery(held, source)?;
             Ok(self.destination.deliver(held, source, delivery_mode)?)
         })?
     }
@@ -125,7 +135,7 @@ impl<'issuer> ReserveDelivery<'issuer> {
 /// Jointly publish a narrowed child in separately supplied record storage
 /// and install its first holding in the exact internal receiving slot.
 pub fn derive_reserve_to_cage(
-    issuer: &NestIssuer,
+    issuer: &ReserveIssuer<'_, '_, '_>,
     source: HoldingAccess<NestReserve>,
     storage: &'static RecordSlot<NestReserve>,
     owner: &CageOwner,

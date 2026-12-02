@@ -1,6 +1,6 @@
 //! Settling an exact Select holding and a closing Flat before address reuse.
 use super::*;
-use limen_server::basis::nest::{Error as NestError, NestIssuer, NestReserve, SpanPhase};
+use limen_server::basis::nest::{Error as NestError, NestReserve, SpanPhase};
 
 struct Funding {
     issue: RecoveryIssue,
@@ -24,11 +24,14 @@ impl Funding {
 }
 
 #[inline(never)]
-pub(super) fn closures(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, address: u64) {
+pub(super) fn closures(owner: &mut NestWorker<'_, '_>, address: u64) {
     static mut FUNDING: [Funding; 2] = [const { Funding::new() }; 2];
     static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
     let range = range(address, address + PAGE);
-    let (grant, _) = issuer.issue_reserve(&RESERVE, range.into(), Fast).unwrap();
+    let (grant, _) = owner
+        .reserve_issuer()
+        .issue_reserve(&RESERVE, range.into(), Fast)
+        .unwrap();
     for (i, fund) in unsafe { &mut *(&raw mut FUNDING) }.iter_mut().enumerate() {
         let slot = fund.flat.write(FlatSlot::new(&mut fund.holdings).unwrap());
         let pages = PageCount::new(1);

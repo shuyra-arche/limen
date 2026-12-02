@@ -305,7 +305,7 @@ pub(super) fn start(
         Err(nest::Error::Gone)
     );
 
-    let (owner, _, initial, _) = nest
+    let (owner, initial, _) = nest
         .attach_local_root(
             management,
             bound,

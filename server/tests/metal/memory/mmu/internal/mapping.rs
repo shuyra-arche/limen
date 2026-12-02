@@ -35,8 +35,8 @@ use limen_server::{
             MaintenanceZero,
         },
         nest::{
-            self, NestIssuer, NestReserve, NestWorker, ProjectionId, ProjectionPhase,
-            ProjectionProgress, RevocationProgress,
+            self, NestReserve, NestWorker, ProjectionId, ProjectionPhase, ProjectionProgress,
+            RevocationProgress,
         },
         pend::{self, DirectSlot, HoldingAccess, initial::InitialSpend},
     },
@@ -282,7 +282,6 @@ pub(super) unsafe fn check(
     nest: &'static nest::Nest,
     pager: limen_server::basis::pend::HoldingAccess<nest::ContextPermit>,
     other_context: Option<nest::ContextId>,
-    nest_issuer: &NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
     staging: PhysicalRange,
@@ -299,7 +298,6 @@ pub(super) unsafe fn check(
         check_translations(
             owner,
             other_context,
-            nest_issuer,
             allowance,
             physical,
             address,
@@ -315,7 +313,6 @@ pub(super) unsafe fn check(
     unsafe {
         check_cell_closure(
             owner,
-            nest_issuer,
             allowance,
             physical,
             mapped,
@@ -335,16 +332,7 @@ pub(super) unsafe fn check(
     #[cfg(not(target_arch = "riscv64"))]
     unsafe {
         flat_recoverable::check(
-            owner,
-            nest,
-            pager,
-            nest_issuer,
-            allowance,
-            physical,
-            mapped,
-            address,
-            &load,
-            &store,
+            owner, nest, pager, allowance, physical, mapped, address, &load, &store,
         )
     };
     static IMAGE: image::Image = image::Image::new();
@@ -376,7 +364,6 @@ pub(super) unsafe fn check(
 unsafe fn check_translations(
     owner: &mut NestWorker<'_, '_>,
     other_context: Option<nest::ContextId>,
-    nest_issuer: &NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
     address: u64,
@@ -421,10 +408,12 @@ unsafe fn check_translations(
         Err(cell::Error::Scope)
     );
     let virtual_range = range(address, address + 2 * LENGTH);
-    let (parent_holding, revoker) = nest_issuer
+    let (parent_holding, revoker) = owner
+        .reserve_issuer()
         .issue_reserve(&MAPPING_ROOT, virtual_range.into(), Fast)
         .unwrap();
-    let (authorization, _) = nest_issuer
+    let (authorization, _) = owner
+        .reserve_issuer()
         .derive_reserve(parent_holding, &MAPPING_CHILD, virtual_range.into(), Fast)
         .unwrap();
     assert!(
@@ -1070,7 +1059,6 @@ unsafe fn check_translations(
 #[inline(never)]
 unsafe fn check_cell_closure(
     owner: &mut NestWorker<'_, '_>,
-    nest_issuer: &NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -1371,7 +1359,6 @@ unsafe fn check_cell_closure(
     let (mapping, read, write) = unsafe {
         check_maintenance(
             owner,
-            nest_issuer,
             &left,
             &left_issuer,
             back,
@@ -1542,7 +1529,6 @@ unsafe fn check_cell_closure(
 #[inline(never)]
 unsafe fn check_maintenance(
     owner: &mut NestWorker<'_, '_>,
-    nest_issuer: &NestIssuer,
     flat: &Flat,
     issuer: &FlatIssuer,
     held: HeldAt,
@@ -1593,11 +1579,18 @@ unsafe fn check_maintenance(
     let receive = space.reserve().unwrap();
     let handle = share_maintenance_to_cage(&issuer, flat, current, &space, receive, Fast).unwrap();
     let nest_receive = space.reserve().unwrap();
-    let (nest_holding, nest_revoker) = nest_issuer
+    let (nest_holding, nest_revoker) = owner
+        .reserve_issuer()
         .issue_reserve(&MAINTENANCE_NEST, original.range, Fast)
         .unwrap();
-    let nest_handle =
-        transfer_reserve_to_cage(nest_issuer, nest_holding, &space, nest_receive, Fast).unwrap();
+    let nest_handle = transfer_reserve_to_cage(
+        &owner.reserve_issuer(),
+        nest_holding,
+        &space,
+        nest_receive,
+        Fast,
+    )
+    .unwrap();
     assert_eq!(
         prepare_flat_maintenance(
             (CageSource::from_owner(&space), nest_handle),
@@ -1615,7 +1608,7 @@ unsafe fn check_maintenance(
     let next_receive = space.reserve().unwrap();
     assert_eq!(
         share_reserve_to_cage(
-            nest_issuer,
+            &owner.reserve_issuer(),
             (CageSource::from_owner(&space), handle),
             &space,
             next_receive,
@@ -1627,15 +1620,11 @@ unsafe fn check_maintenance(
     );
     assert_eq!(space.receipts().result(next_receive), Ok(None));
     let empty = space.reserve().unwrap();
-    let stale = ReserveDelivery::prepare(
-        nest_issuer,
-        (CageSource::from_owner(&space), nest_handle),
-        &space,
-        empty,
-    )
-    .unwrap();
+    let stale =
+        ReserveDelivery::prepare((CageSource::from_owner(&space), nest_handle), &space, empty)
+            .unwrap();
     let moved = transfer_reserve_to_cage(
-        nest_issuer,
+        &owner.reserve_issuer(),
         (CageSource::from_owner(&space), nest_handle),
         &space,
         next_receive,
@@ -1643,7 +1632,7 @@ unsafe fn check_maintenance(
     )
     .unwrap();
     assert_eq!(
-        stale.transfer(Fast),
+        stale.transfer(&owner.reserve_issuer(), Fast),
         Err(DeliveryError::Source(SourceError::Cage(
             cage::Error::StaleHandle
         ))),
@@ -1651,16 +1640,11 @@ unsafe fn check_maintenance(
     assert_eq!(space.receipts().result(empty), Ok(None));
     assert_eq!(space.receipts().result(nest_receive), Ok(Some(nest_handle)));
     assert_eq!(space.receipts().result(next_receive), Ok(Some(moved)));
-    let releasing = ReserveDelivery::prepare(
-        nest_issuer,
-        (CageSource::from_owner(&space), moved),
-        &space,
-        empty,
-    )
-    .unwrap();
+    let releasing =
+        ReserveDelivery::prepare((CageSource::from_owner(&space), moved), &space, empty).unwrap();
     CageSource::from_owner(&space).release(moved, Fast).unwrap();
     assert_eq!(
-        releasing.transfer(Fast),
+        releasing.transfer(&owner.reserve_issuer(), Fast),
         Err(DeliveryError::Source(SourceError::Cage(
             cage::Error::StaleHandle
         )))

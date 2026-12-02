@@ -401,7 +401,6 @@ pub(crate) unsafe fn check(
         limen_server::basis::nest::ContextId,
         pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
     ),
-    issuer: &limen_server::basis::nest::NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -410,12 +409,15 @@ pub(crate) unsafe fn check(
     store: &impl Fn(u64, u64),
 ) {
     write("BEGIN recoverable flat\n");
-    recovery_source::closures(owner, issuer, address);
+    recovery_source::closures(owner, address);
     let before = allowance.balance().unwrap();
     use limen_server::basis::nest::{Error as NestError, NestReserve};
     static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
     let domain = range(address, address + 2 * PAGE);
-    let (reserve, _) = issuer.issue_reserve(&RESERVE, domain.into(), Fast).unwrap();
+    let (reserve, _) = owner
+        .reserve_issuer()
+        .issue_reserve(&RESERVE, domain.into(), Fast)
+        .unwrap();
     let mut old_source = None;
     let boundary = physical.start().advance(ByteLength::new(PAGE)).unwrap();
     let (stage_ram, candidate_ram) = physical.split(boundary).unwrap();

@@ -18,8 +18,8 @@ use limen_server::{
         cell::CellSlot,
         cell::table::{CellPage, TableError, publish as publish_table_cell},
         nest::{
-            self, ContextStorage, MappingStorage, Nest, NestIssuer, NestReserve, NestWorker,
-            Progress, SpanStorage,
+            self, ContextStorage, MappingStorage, Nest, NestReserve, NestWorker, Progress,
+            SpanStorage,
         },
         pend::{
             self, DirectSlot, Pend, RecordSlot,
@@ -104,7 +104,6 @@ struct Witness([u64; 512]);
 static WITNESS: Witness = Witness([0x51ab_0dcd_1234_abcd; 512]);
 static REPLACEMENT: Witness = Witness([0x8c11_772e_3210_6543; 512]);
 static mut WRITABLE: u64 = 0x1234;
-static mut ISSUER: MaybeUninit<NestIssuer> = MaybeUninit::uninit();
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
@@ -746,7 +745,6 @@ fn check_processor_context(
     primary: &Tree<'_>,
     boot: &Boot<'_>,
     range: PhysicalRange,
-    issuer: &'static NestIssuer,
     bootstrap: limen_server::basis::pend::HoldingAccess<nest::ContextPermit>,
 ) -> limen_server::basis::pend::HoldingAccess<nest::ContextPermit> {
     static PAGER: DirectSlot<nest::ContextPermit> = DirectSlot::new();
@@ -922,7 +920,6 @@ fn check_processor_context(
             nest,
             pager,
             (id, edits),
-            issuer,
             primary.allowance,
             extent(data_start, data_start + 2 * PAGE),
             mapped,
@@ -941,7 +938,6 @@ fn check_processor_context(
         .unwrap();
     projections::check(
         owner,
-        issuer,
         primary,
         &peer,
         id,
@@ -951,7 +947,7 @@ fn check_processor_context(
         project_revoker,
         bootstrap,
         |owner, additional, change, input| {
-            smp::check_unit_commit(issuer, window, id);
+            smp::check_unit_commit(&owner.reserve_issuer(), window, id);
             let unit = smp::start_ending_unit(smp::UnitGrants {
                 nest,
                 id,
@@ -1224,8 +1220,8 @@ pub fn check(boot: &mut Boot<'_>) {
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
         .unwrap();
     static BOOTSTRAP: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    let (mut owner, issuer, bootstrap, _) = nest
-        .publish_with_issuer(
+    let (mut owner, bootstrap, _) = nest
+        .publish(
             active,
             {
                 static CLOSE: ContextClose = ContextClose::new();
@@ -1235,7 +1231,6 @@ pub fn check(boot: &mut Boot<'_>) {
         )
         .ok()
         .unwrap();
-    let issuer = unsafe { (&mut *(&raw mut ISSUER)).write(issuer) };
     distinct::check(&mut owner, &tree, boot, range);
     device::with_controller(&device_tree, device_registers, |format, source, prior| {
         check_contexts(nest, &mut owner, &tree, format);
@@ -1244,7 +1239,7 @@ pub fn check(boot: &mut Boot<'_>) {
             device::check_group_expansion(&device_tree, device_registers, source);
         });
     });
-    let pager = check_processor_context(nest, &mut owner, &tree, boot, range, issuer, bootstrap);
+    let pager = check_processor_context(nest, &mut owner, &tree, boot, range, bootstrap);
     let other = retain_other_context(&mut owner, &tree);
     let charged = allowance.balance().unwrap();
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;
@@ -1252,8 +1247,8 @@ pub fn check(boot: &mut Boot<'_>) {
     // Cross the boundary between two absent Sv39 root entries. Both
     // private chains are required by the same two-page Mapping.
     let dynamic_address = ALIAS + (2 << 30) - PAGE;
-    check_reserve_authority(&mut owner, issuer, dynamic_address);
-    check_pooled_pend(&mut owner, issuer, pooled_child, dynamic_address);
+    check_reserve_authority(&mut owner, dynamic_address);
+    check_pooled_pend(&mut owner, pooled_child, dynamic_address);
     let pooled_records = unsafe {
         (&mut *(&raw mut POOLED_RECORDS)).write([
             RecordSlot::with_pool(pend_pool),
@@ -1262,7 +1257,6 @@ pub fn check(boot: &mut Boot<'_>) {
     };
     check_cage_pooled_record(
         &owner,
-        issuer,
         pend_pool,
         pend_group,
         pooled_child,
@@ -1291,7 +1285,6 @@ pub fn check(boot: &mut Boot<'_>) {
             nest,
             pager,
             Some(other.1),
-            issuer,
             allowance,
             extent(data_start, data_start + 2 * PAGE),
             extent(data_start - PAGE, data_start),
@@ -1386,7 +1379,7 @@ pub fn check(boot: &mut Boot<'_>) {
 }
 
 #[inline(never)]
-fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, start: u64) {
+fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, start: u64) {
     let page = |start| {
         InternalRange::new(
             InternalAddress::new(start),
@@ -1395,7 +1388,8 @@ fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, 
         .unwrap()
     };
     let window = page(start);
-    let (original, revoker) = issuer
+    let (original, revoker) = owner
+        .reserve_issuer()
         .issue_reserve(&RESERVE_AUTHORITY, window.into(), Fast)
         .unwrap();
     assert_eq!(
@@ -1415,7 +1409,8 @@ fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, 
     owner.finish_release_span(span).unwrap();
     original.release().unwrap();
 
-    let (reissued, _) = issuer
+    let (reissued, _) = owner
+        .reserve_issuer()
         .issue_reserve(&RESERVE_AUTHORITY, window.into(), Fast)
         .unwrap();
     assert!(matches!(revoker.revoke(), Err(pend::Error::Receiver)));
@@ -1433,17 +1428,19 @@ fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, 
     let space = RESERVE_SPACE.create().unwrap();
     let source = CageSource::from_owner(&space);
     let receive = space.reserve().unwrap();
-    let shared = issuer
+    let shared = owner
+        .reserve_issuer()
         .share_reserve(reissued, &SHARE_RECEIVER, Fast)
         .unwrap();
     assert_eq!(reissued.pend_id(), shared.pend_id());
-    let moved = transfer_reserve_to_cage(issuer, shared, &space, receive, Fast).unwrap();
+    let moved =
+        transfer_reserve_to_cage(&owner.reserve_issuer(), shared, &space, receive, Fast).unwrap();
     assert_eq!(shared.release(), Err(pend::Error::Exhausted));
     assert_eq!(space.receipts().result(receive), Ok(Some(moved)));
     let child_receive = space.reserve().unwrap();
     assert!(matches!(
         derive_reserve_to_cage(
-            &issuer,
+            &owner.reserve_issuer(),
             reissued,
             &SPACE_CHILD,
             &space,
@@ -1455,7 +1452,7 @@ fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, 
     ));
     assert_eq!(space.receipts().result(child_receive), Ok(None));
     let (child, child_revocation) = derive_reserve_to_cage(
-        issuer,
+        &owner.reserve_issuer(),
         reissued,
         &SPACE_CHILD,
         &space,
@@ -1475,8 +1472,14 @@ fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, 
     let peer = PEER_SPACE.create().unwrap();
     let peer_source = CageSource::from_owner(&peer);
     let peer_receive = peer.reserve().unwrap();
-    let transferred =
-        transfer_reserve_to_cage(issuer, (source, moved), &peer, peer_receive, Fast).unwrap();
+    let transferred = transfer_reserve_to_cage(
+        &owner.reserve_issuer(),
+        (source, moved),
+        &peer,
+        peer_receive,
+        Fast,
+    )
+    .unwrap();
     let authorized =
         reserve_nest_span((peer_source, transferred), &mut *owner, window.into(), Fast).unwrap();
     owner.begin_release_span(authorized).unwrap();
@@ -1526,13 +1529,15 @@ fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, 
 #[inline(never)]
 fn check_pooled_pend(
     owner: &mut NestWorker<'_, '_>,
-    issuer: &NestIssuer,
     pooled: &'static DirectSlot<NestReserve>,
     start: u64,
 ) {
     let address = InternalAddress::new(start);
     let window = address.range(ByteLength::new(PAGE)).unwrap();
-    let (holding, revoker) = issuer.issue_reserve(pooled, window.into(), Fast).unwrap();
+    let (holding, revoker) = owner
+        .reserve_issuer()
+        .issue_reserve(pooled, window.into(), Fast)
+        .unwrap();
     let span = owner
         .reserve_span_authorized(window.into(), holding, Fast)
         .unwrap();
@@ -1560,7 +1565,10 @@ fn check_pooled_pend(
         })
         .unwrap();
     pooled.reclaim(sweep.branch_id(), Fast).unwrap();
-    let (next, _) = issuer.issue_reserve(pooled, window.into(), Fast).unwrap();
+    let (next, _) = owner
+        .reserve_issuer()
+        .issue_reserve(pooled, window.into(), Fast)
+        .unwrap();
     assert_ne!(next.pend_id(), holding.pend_id());
     assert_eq!(holding.release(), Err(pend::Error::Receiver));
     next.release().unwrap();
@@ -1570,7 +1578,6 @@ fn check_pooled_pend(
 #[inline(never)]
 fn check_cage_pooled_record(
     owner: &NestWorker<'_, '_>,
-    issuer: &NestIssuer,
     pool: &'static PendPool,
     group: GroupId,
     parent_slot: &'static DirectSlot<NestReserve>,
@@ -1581,7 +1588,8 @@ fn check_cage_pooled_record(
     let window = InternalAddress::new(start)
         .range(ByteLength::new(PAGE))
         .unwrap();
-    let (parent, parent_revoker) = issuer
+    let (parent, parent_revoker) = owner
+        .reserve_issuer()
         .issue_reserve(parent_slot, window.into(), Fast)
         .unwrap();
     let cage = EXTRA_SPACE.create().unwrap();
@@ -1592,7 +1600,7 @@ fn check_cage_pooled_record(
     smp::with_pend_pool_held(pool, || {
         assert!(matches!(
             derive_reserve_to_cage(
-                issuer,
+                &owner.reserve_issuer(),
                 parent,
                 child_slot,
                 &cage,
@@ -1618,7 +1626,7 @@ fn check_cage_pooled_record(
     assert_eq!(pool.capacity().unwrap().free, 0);
     assert!(matches!(
         derive_reserve_to_cage(
-            issuer,
+            &owner.reserve_issuer(),
             parent,
             child_slot,
             &cage,
@@ -1637,7 +1645,7 @@ fn check_cage_pooled_record(
         reservation.cancel().ok().unwrap();
     }
     let (handle, _) = derive_reserve_to_cage(
-        issuer,
+        &owner.reserve_issuer(),
         parent,
         child_slot,
         &cage,

@@ -126,7 +126,6 @@ pub(super) fn on_peer(slot: &CpuContextSlot) {
 #[inline(never)]
 pub(super) fn check(
     owner: &mut NestWorker<'_, '_>,
-    issuer: &NestIssuer,
     tree: &Tree<'_>,
     other: &Tree<'_>,
     context: nest::ContextId,
@@ -160,7 +159,7 @@ pub(super) fn check(
     let primary_table = tree.find(0, ADDRESS).unwrap();
     let peer_table = other.find(0, ADDRESS).unwrap();
     let descriptor = |table: Node| unsafe { mapping::descriptor((table.store, table.id), ADDRESS) };
-    check_reserved(owner, issuer, cell, context, grant, admin, peer_table);
+    check_reserved(owner, cell, context, grant, admin, peer_table);
     for primary_first in [true, false] {
         let access = SOURCE
             .prepare(
@@ -507,7 +506,6 @@ pub(super) fn check(
 #[inline(never)]
 fn check_reserved(
     owner: &mut NestWorker<'_, '_>,
-    issuer: &NestIssuer,
     cell: cell::CellId,
     context: nest::ContextId,
     project_grant: HoldingAccess<nest::ContextPermit>,
@@ -520,8 +518,12 @@ fn check_reserved(
     let address = InternalAddress::new(ADDRESS);
     let range = address.range(ByteLength::new(PAGE)).unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
-    let (root, ancestor) = issuer.issue_reserve(&ROOT, range.into(), Fast).unwrap();
-    let (leaf, _) = issuer
+    let (root, ancestor) = owner
+        .reserve_issuer()
+        .issue_reserve(&ROOT, range.into(), Fast)
+        .unwrap();
+    let (leaf, _) = owner
+        .reserve_issuer()
         .derive_reserve(root, &LEAF, range.into(), Fast)
         .unwrap();
     let span = owner

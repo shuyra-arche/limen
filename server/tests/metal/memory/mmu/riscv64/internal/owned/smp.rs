@@ -21,12 +21,15 @@ use limen_server::{
             self, CageOwner, CageRef, CageStorage, CloseProgress, LocalHandle, LocalReceive,
             Segment,
         },
-        nest::{NestIssuer, NestReserve},
+        nest::NestReserve,
         pend::DirectSlot,
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitRecord},
     },
-    cross::delivery::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
+    cross::{
+        ReserveIssuer,
+        delivery::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
+    },
     entry::boot::Boot,
     metal::{
         chrono::riscv64::description::RiscvTimebase,
@@ -80,7 +83,7 @@ static mut TARGET_OWNER: MaybeUninit<CageOwner> = MaybeUninit::uninit();
 static ROOT: DirectSlot<NestReserve> = DirectSlot::new();
 static PATH: [DirectSlot<NestReserve>; 3] = [const { DirectSlot::new() }; 3];
 static UNIT: TurnLock<Option<UnitWork>> = TurnLock::new(None);
-static PREPARED: TurnLock<Option<[ReserveDelivery<'static>; 2]>> = TurnLock::new(None);
+static PREPARED: TurnLock<Option<[ReserveDelivery; 2]>> = TurnLock::new(None);
 
 static FIRST_CAGE: CageStorage = CageStorage::new();
 static SECOND_CAGE: CageStorage = CageStorage::new();
@@ -460,7 +463,6 @@ struct UnitWork {
     context: ContextId,
     source: CageRef,
     handle: LocalHandle,
-    issuer: &'static NestIssuer,
     target: &'static CageOwner,
     receive: LocalReceive,
 }
@@ -683,13 +685,7 @@ fn prepare_on_peer(current: &mut Current) -> u64 {
     let input = UNIT.acquire(|slot| slot.take().unwrap()).unwrap();
     let source = current.cage_source().unwrap().unwrap();
     let prepared = core::array::from_fn(|_| {
-        ReserveDelivery::prepare(
-            input.issuer,
-            (source, input.handle),
-            input.target,
-            input.receive,
-        )
-        .unwrap()
+        ReserveDelivery::prepare((source, input.handle), input.target, input.receive).unwrap()
     });
     PREPARED
         .acquire(|slot| assert!(slot.replace(prepared).is_none()))
@@ -700,7 +696,7 @@ fn prepare_on_peer(current: &mut Current) -> u64 {
 }
 
 pub(super) fn check_unit_commit(
-    issuer: &'static NestIssuer,
+    issuer: &ReserveIssuer<'_, '_, '_>,
     window: InternalRange,
     context: ContextId,
 ) {
@@ -723,7 +719,6 @@ pub(super) fn check_unit_commit(
             context,
             source: source.reference(),
             handle,
-            issuer,
             target,
             receive,
         }));
@@ -742,7 +737,7 @@ pub(super) fn check_unit_commit(
         // Commit runs on the hart with this Nest installed, while the peer's
         // ordinary Unit can enter Ending on its own dispatcher. Slow waits
         // for the actual Unit lock before either operation changes anything.
-        let result = prepared.transfer(Slow);
+        let result = prepared.transfer(issuer, Slow);
         if order == 0 {
             PROCEED.store(true, Release);
             assert!(result.is_ok(), "{result:?}");
@@ -780,7 +775,7 @@ pub(super) fn check_unit_commit(
         FINALIZE.store(true, Release);
         await_flag(&DONE, "retire original binding");
         assert_eq!(
-            replay.transfer(Slow),
+            replay.transfer(issuer, Slow),
             Err(DeliveryError::Source(SourceError::Unit(
                 limen_server::basis::unit::Error::Gone
             )))

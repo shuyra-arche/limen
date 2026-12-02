@@ -2,6 +2,8 @@
 
 mod context;
 pub use context::RootObservation;
+mod internal;
+pub use internal::ReserveIssuer;
 
 use crate::{
     basis::{

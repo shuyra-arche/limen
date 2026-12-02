@@ -63,7 +63,7 @@ pub use recovery::{
 };
 mod retirement;
 mod span;
-pub use authority::{NestIssuer, NestReserve, RevocationProgress};
+pub use authority::{NestReserve, RevocationProgress};
 pub use mapping::{
     MappingId, MappingObservation, MappingStorage, Placement, ProjectRequest, ProjectionId,
     ProjectionObservation, ProjectionPhase, ProjectionProgress, ProjectionStorage, ProtectRequest,
