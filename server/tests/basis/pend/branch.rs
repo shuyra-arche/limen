@@ -192,6 +192,87 @@ fn busy_receive_keeps_transfer_source_and_retries_exactly_once() {
 }
 
 #[test]
+fn same_target_uses_unregister_only_the_original_registration() {
+    use crate::metal::identity::treaty::Slot as IdentitySlot;
+
+    let original = place();
+    let (holding, revoker) = issue(original).unwrap();
+    let target = UseTarget::new::<u8>(
+        ptr::from_ref(original).addr(),
+        Generation::FIRST,
+        IdentitySlot::new(0).unwrap(),
+        Generation::FIRST,
+    );
+    let (first, second) = change(holding, original, |held| {
+        Ok((
+            holding.register_use(held, target)?,
+            holding.register_use(held, target)?,
+        ))
+    })
+    .unwrap();
+    let replacement = change(holding, original, |held| {
+        second.unregister(held)?;
+        assert_eq!(first.check_admission(held), Ok(()));
+        assert_eq!(second.unregister(held), Err(Error::Receiver));
+        let replacement = first.prepare_use(held, target)?.publish(held);
+        assert_eq!(second.unregister(held), Err(Error::Receiver));
+        assert_eq!(replacement.check_admission(held), Ok(()));
+        Ok(replacement)
+    })
+    .unwrap();
+
+    let sweep = revoker.revoke().unwrap();
+    for expected in [first, replacement] {
+        let Discovery::Use(candidate) = sweep.discover(TurnMode::Fast).unwrap() else {
+            panic!("skipped a remaining registration for the same target");
+        };
+        assert!(candidate == expected);
+        change(holding, original, |held| {
+            assert_eq!(candidate.check_admission(held), Err(Error::Revoked));
+            assert!(candidate.check_handoff(held)?);
+            candidate.acknowledge_handoff(held);
+            Ok(())
+        })
+        .unwrap();
+    }
+    assert!(matches!(
+        sweep.discover(TurnMode::Fast),
+        Ok(Discovery::Scanned)
+    ));
+    holding.release().unwrap();
+    assert_eq!(
+        original.reclaim(holding.branch_id(), TurnMode::Fast),
+        Err(Error::References)
+    );
+    change(holding, original, |held| {
+        replacement.unregister(held)?;
+        assert_eq!(first.check_admission(held), Err(Error::Revoked));
+        assert_eq!(replacement.unregister(held), Err(Error::Receiver));
+        first.unregister(held)
+    })
+    .unwrap();
+    assert!(matches!(
+        sweep.discover(TurnMode::Fast),
+        Ok(Discovery::Settled)
+    ));
+    original
+        .reclaim(holding.branch_id(), TurnMode::Fast)
+        .unwrap();
+
+    let (next, _) = issue(original).unwrap();
+    assert_ne!(next.branch_id(), holding.branch_id());
+    change(next, original, |held| {
+        let current = next.register_use(held, target)?;
+        assert_eq!(first.unregister(held), Err(Error::Receiver));
+        assert_eq!(current.check_admission(held), Ok(()));
+        current.unregister(held)
+    })
+    .unwrap();
+    next.release().unwrap();
+    original.reclaim(next.branch_id(), TurnMode::Fast).unwrap();
+}
+
+#[test]
 fn stale_use_candidate_cannot_advance_past_an_unregistered_edge() {
     use crate::metal::identity::treaty::Slot as IdentitySlot;
 
