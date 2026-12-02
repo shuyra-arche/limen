@@ -106,13 +106,13 @@ impl Peer {
         self.control.driver.supports(start, bytes, direction)
     }
 
-    pub(crate) unsafe fn submit(
+    pub(crate) unsafe fn issue_claimed(
         &mut self,
         start: ExternalAddress,
         bytes: ByteLength,
         direction: DmaDirection,
     ) -> Result<(), Error> {
-        self.pending = true;
+        debug_assert!(self.pending);
         unsafe { self.control.function.enable() }.map_err(|_| Error::State)?;
         if !unsafe { self.control.driver.submit(start, bytes, direction) } {
             return Err(Error::State);

@@ -592,6 +592,8 @@ fn dispatch(_: &'static ()) -> ! {
             Work::ClaimContext(nest, id) => {
                 let slot = unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() };
                 slot.claim(nest, id).unwrap();
+                // Bind the original control, then let the parent close before install.
+                assert_eq!(unsafe { slot.advance(id, Fast) }, Ok(CpuProgress::Pending));
             }
             Work::WithdrawContext(id) => return_context(id),
             Work::EndContextUnit(id) => end_context_unit(id),

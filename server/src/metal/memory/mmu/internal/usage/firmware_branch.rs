@@ -6,7 +6,7 @@ use super::{
 use crate::metal::memory::mmu::internal::table::live_entry;
 impl<M: TableMaterial> Usage<'_, '_, M> {
     /// The ready tree is still offline and was bound on this processor.
-    pub(crate) unsafe fn borrow_predecessor(
+    pub(super) unsafe fn borrow_predecessor(
         &mut self,
         original: core::ptr::NonNull<u64>,
         index: usize,
@@ -42,7 +42,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
 
     /// Remove the local firmware loan before the independent tree can be
     /// returned for transfer. This operation never runs with a live successor.
-    pub(crate) fn release_predecessor(
+    pub(super) fn release_predecessor(
         &mut self,
         mode: TurnMode,
     ) -> Result<(), TableError<M::Error>> {

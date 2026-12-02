@@ -309,6 +309,9 @@ pub(super) fn check(
     assert_eq!(old_peer.context().device, 0x38);
     assert_eq!(old_peer.context().root, primary_route.root);
     assert_eq!(old_peer.context().pscid, primary_route.pscid);
+    device::REVOKE_AT_ISSUE
+        .acquire(|slot| *slot = Some(revoke))
+        .unwrap();
     device::PEER_HOLD_DRAIN.store(true, Ordering::Release);
     unsafe { owner.submit_requester_group_dma(read, source, size, ReadMemory, Both, Fast) }
         .unwrap();
@@ -320,7 +323,11 @@ pub(super) fn check(
         unsafe { owner.submit_requester_dma(read, source, size, ReadMemory, Fast) },
         Err(nest::Error::Shut)
     );
-    let _sweep = revoke.revoke().unwrap();
+    assert!(
+        device::REVOKE_AT_ISSUE
+            .acquire(|slot| slot.is_none())
+            .unwrap()
+    );
     grant.release().unwrap();
     assert_eq!(unsafe { pte.read_volatile() }, entry);
     assert_eq!(group::recover(nest, owner, context, source), old_peer);
@@ -400,6 +407,30 @@ pub(super) fn check(
     let (successor, _) = owner
         .derive_context(admin, &SUCCESSOR, nest::ContextRights::BindRequester, Fast)
         .unwrap();
+    static CLOSING: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let (closing, stop) = owner
+        .derive_context(admin, &CLOSING, nest::ContextRights::BindRequester, Fast)
+        .unwrap();
+    let denied = arm(owner, witness, closing, source);
+    device::REVOKE_IN_PREFLIGHT
+        .acquire(|slot| *slot = Some(stop))
+        .unwrap();
+    assert_eq!(
+        unsafe { owner.submit_requester_group_dma(denied, source, size, ReadMemory, Both, Fast) },
+        Err(nest::Error::Pend(pend::Error::Revoked))
+    );
+    assert_eq!(source.observe_pair(denied).unwrap().pending, [false, false]);
+    returned(owner, denied, source);
+    closing.release().unwrap();
+
+    let partial = arm(owner, witness, successor, source);
+    device::LOSE_SUBMIT_ACK.store(true, Ordering::Release);
+    assert_eq!(
+        unsafe { owner.submit_requester_group_dma(partial, source, size, ReadMemory, Both, Fast) },
+        Err(nest::Error::State)
+    );
+    assert_eq!(source.observe_pair(partial).unwrap().pending, [true, false]);
+    returned(owner, partial, source);
     let next = arm(owner, witness, successor, source);
     successor.release().unwrap();
     let next_peer = source.observe_pair(next).unwrap().peer.unwrap();

@@ -1,0 +1,140 @@
+//! The exclusive native control retained by one processor across tree handoffs.
+use super::{
+    LocalContext, LocalTableError, RetainedRoot, Stage, TableError, TableMaterial, TurnMode, Usage,
+};
+use crate::metal::memory::mmu::treaty::Context;
+
+type Control = &'static mut LocalContext<'static>;
+
+enum Position<M: TableMaterial> {
+    Unbound(Control, Option<RetainedRoot<M>>),
+    Bound(Usage<'static, 'static, M>),
+}
+
+pub(crate) struct ProcessorControl<M: TableMaterial> {
+    // Taken only while transferring the two original linear owners by value.
+    position: Option<Position<M>>,
+    #[cfg(target_arch = "x86_64")]
+    firmware: Option<(core::ptr::NonNull<u64>, usize)>,
+}
+
+impl<M: TableMaterial> ProcessorControl<M> {
+    pub(crate) fn new(control: Control) -> Self {
+        Self {
+            position: Some(Position::Unbound(control, None)),
+            #[cfg(target_arch = "x86_64")]
+            firmware: None,
+        }
+    }
+
+    /// The caller retains this live original CR3 mapping and its supervisor
+    /// subtree for every use of the control, including unconfirmed switches.
+    #[cfg(target_arch = "x86_64")]
+    pub(crate) unsafe fn with_firmware_branch(
+        control: Control,
+        page: core::ptr::NonNull<u64>,
+        index: usize,
+    ) -> Self {
+        Self {
+            firmware: Some((page, index)),
+            ..Self::new(control)
+        }
+    }
+
+    pub(crate) fn idle_context(&self) -> Option<Context> {
+        match self.position.as_ref()? {
+            Position::Unbound(control, None) => control.current(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn receive(&mut self, tree: RetainedRoot<M>) {
+        let Some(Position::Unbound(_, slot @ None)) = &mut self.position else {
+            unreachable!("tree received on idle processor")
+        };
+        *slot = Some(tree);
+    }
+
+    pub(crate) fn installed(&self) -> Option<&Usage<'static, 'static, M>> {
+        match self.position.as_ref()? {
+            Position::Bound(root) if root.stage == Stage::Installed => Some(root),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn installed_mut(&mut self) -> Option<&mut Usage<'static, 'static, M>> {
+        match self.position.as_mut()? {
+            Position::Bound(root) if root.stage == Stage::Installed => Some(root),
+            _ => None,
+        }
+    }
+
+    /// Take the settled original tree inside its receiving owner's commit.
+    pub(crate) fn take_tree(&mut self) -> RetainedRoot<M> {
+        let Some(Position::Unbound(_, tree)) = &mut self.position else {
+            unreachable!("unsettled processor control")
+        };
+        tree.take().expect("original withdrawn tree")
+    }
+
+    /// Drive one local operation. A closed gate cancels preparation, but a
+    /// possibly visible install must finish on its original control first.
+    /// True means the tree is safe to hand back; it stays here until taken.
+    ///
+    /// # Safety
+    /// The owner guarantees the continuity required by Usage::install and
+    /// has excluded all users before authorizing withdrawal.
+    #[inline(never)]
+    pub(crate) unsafe fn advance(
+        &mut self,
+        open: bool,
+        mode: TurnMode,
+    ) -> Result<bool, LocalTableError<M::Error>> {
+        match self.position.as_mut().expect("resident processor control") {
+            Position::Unbound(_, _) if !open => return Ok(true),
+            Position::Unbound(_, _) => {
+                let Some(Position::Unbound(control, Some(tree))) = self.position.take() else {
+                    unreachable!("claimed processor tree")
+                };
+                self.position = Some(match unsafe { tree.bind_control(control, mode) } {
+                    Ok(root) => Position::Bound(root),
+                    Err((tree, control, err)) => {
+                        self.position = Some(Position::Unbound(control, Some(tree)));
+                        return Err(err);
+                    }
+                });
+            }
+            Position::Bound(root) => match root.stage {
+                Stage::Prepared if open => {
+                    #[cfg(target_arch = "x86_64")]
+                    if let Some((page, index)) = self.firmware {
+                        unsafe { root.borrow_predecessor(page, index, mode) }?;
+                    }
+                    unsafe { root.install() }?;
+                }
+                Stage::Installing => unsafe { root.install() }?,
+                Stage::Installed if open => (),
+                Stage::Installed | Stage::Restoring => unsafe { root.restore() }?,
+                Stage::Prepared | Stage::Restored => {
+                    #[cfg(target_arch = "x86_64")]
+                    if self.firmware.is_some() {
+                        root.release_predecessor(mode)?;
+                    }
+                    let Some(Position::Bound(root)) = self.position.take() else {
+                        unreachable!()
+                    };
+                    self.position = Some(match root.detach_control(mode) {
+                        Ok((tree, control)) => Position::Unbound(control, Some(tree)),
+                        Err((root, err)) => {
+                            self.position = Some(Position::Bound(root));
+                            return Err(err.into());
+                        }
+                    });
+                    return Ok(true);
+                }
+                _ => return Err(TableError::State.into()),
+            },
+        }
+        Ok(false)
+    }
+}

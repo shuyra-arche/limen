@@ -51,6 +51,17 @@ fn order() {
     unsafe { asm!("fence iorw, iorw", options(nostack)) };
 }
 
+static CELL: CellOrigin = CellOrigin::new();
+static CLOSE_BEFORE_ENABLE: limen_server::metal::sync::treaty::TurnLock<Option<CellId>> =
+    limen_server::metal::sync::treaty::TurnLock::new(None);
+
+fn order_request() {
+    order();
+    if let Some(cell) = CLOSE_BEFORE_ENABLE.acquire(Option::take).unwrap() {
+        CELL.shut(cell, Fast).unwrap();
+    }
+}
+
 fn time() -> u64 {
     let value: u64;
     unsafe { asm!("rdtime {}", out(reg) value, options(nostack)) };
@@ -143,7 +154,7 @@ fn controller(boot: &Boot<'_>) -> (DmaOwner, OriginalConfig) {
     static mut CONTROL: MaybeUninit<DirectDma> = MaybeUninit::uninit();
     let driver = unsafe { (&mut *(&raw mut DRIVER)).write(Driver(bar)) };
     let path = unsafe { CoherentWindow::admit(owned, bus) }.unwrap();
-    let control = unsafe { DirectDma::admit(source, driver, path, order) }
+    let control = unsafe { DirectDma::admit(source, driver, path, order_request) }
         .map_err(|(_, _, e)| e)
         .unwrap();
     (
@@ -199,7 +210,6 @@ fn cpu_word(
 static CPU: ByteRequest = ByteRequest::new();
 
 pub(super) fn check(boot: &Boot<'_>) {
-    static CELL: CellOrigin = CellOrigin::new();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
@@ -363,6 +373,9 @@ pub(super) fn check(boot: &Boot<'_>) {
     CPU.shut().unwrap();
     // This transfer reaches hardware but loses the submit acknowledgement.
     let write = prepare(20, Rights::WRITE);
+    CLOSE_BEFORE_ENABLE
+        .acquire(|slot| *slot = Some(cell))
+        .unwrap();
     LOSE_ACK.store(true, Ordering::Release);
     assert_eq!(
         owner.submit(&INPUT, write, permit, DmaDirection::WriteMemory, Fast),
@@ -386,7 +399,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     let sweep = revoke.revoke().unwrap();
     admin.shut().unwrap();
     assert!(admin.detach().is_err());
-    CELL.shut(cell, Fast).unwrap();
+    assert!(CLOSE_BEFORE_ENABLE.acquire(|slot| slot.is_none()).unwrap());
     CELL.release_grant(cell).unwrap();
     let mut cursor = CELL.closed_accesses(cell).unwrap();
     let accepted = (0..2).find_map(|_| match cursor.advance(Fast).unwrap() {

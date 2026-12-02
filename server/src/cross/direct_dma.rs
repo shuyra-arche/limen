@@ -213,17 +213,19 @@ impl DirectDma {
                 grant: registration.publish(held),
                 confirmed: false,
             });
-            (state.order)();
-            if unsafe { state.function.enable() }.is_ok() {
-                let confirmed =
-                    unsafe { state.driver.submit(addr.start(), addr.length(), direction) };
-                let Request::Active(work) = &mut state.request else {
-                    unreachable!()
-                };
-                work.confirmed = confirmed;
-            }
-            Ok(Outcome::Pending)
-        })?
+            Ok::<_, Error>(())
+        })??;
+        // This source remains exclusively borrowed across the claim and issue.
+        // A later revoke discovers Active and must wait for its original drain.
+        (state.order)();
+        if unsafe { state.function.enable() }.is_ok() {
+            let confirmed = unsafe { state.driver.submit(addr.start(), addr.length(), direction) };
+            let Request::Active(work) = &mut state.request else {
+                unreachable!()
+            };
+            work.confirmed = confirmed;
+        }
+        Ok(Outcome::Pending)
     }
 
     pub fn advance(&self, id: AccessId, mode: TurnMode) -> Result<Outcome, Error> {

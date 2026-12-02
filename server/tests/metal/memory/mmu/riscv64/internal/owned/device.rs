@@ -83,6 +83,10 @@ pub(super) static HOLD_DRAIN: AtomicBool = AtomicBool::new(false);
 pub(super) static LOSE_SUBMIT_ACK: AtomicBool = AtomicBool::new(false);
 pub(super) static PEER_HOLD_DRAIN: AtomicBool = AtomicBool::new(false);
 pub(super) static NATIVE_RUNNING: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
+use limen_server::metal::sync::treaty::TurnLock;
+pub(super) static REVOKE_IN_PREFLIGHT: TurnLock<Option<pend::BranchRevoker>> = TurnLock::new(None);
+pub(super) static REVOKE_AT_ISSUE: TurnLock<Option<pend::BranchRevoker>> = TurnLock::new(None);
+
 struct Traffic {
     registers: DeviceWindow<'static>,
     peer: bool,
@@ -98,6 +102,9 @@ unsafe impl RequesterDma for Traffic {
         bytes: ByteLength,
         _: DmaDirection,
     ) -> bool {
+        if let Some(branch) = REVOKE_IN_PREFLIGHT.acquire(Option::take).unwrap() {
+            branch.revoke().unwrap();
+        }
         bytes.get() == u64::from(edu_request::BYTES)
             && start.get() <= u64::from(u32::MAX - (edu_request::BYTES - 1))
     }
@@ -107,6 +114,9 @@ unsafe impl RequesterDma for Traffic {
         _: ByteLength,
         dir: DmaDirection,
     ) -> bool {
+        if let Some(branch) = REVOKE_AT_ISSUE.acquire(Option::take).unwrap() {
+            branch.revoke().unwrap();
+        }
         let dir = match dir {
             DmaDirection::ReadMemory => edu_request::Direction::FromRam,
             DmaDirection::WriteMemory => edu_request::Direction::ToRam,
