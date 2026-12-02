@@ -238,21 +238,8 @@ impl Nest {
 
     /// After the exact Context closes, any successor can return its logical slot.
     pub fn retire_empty_context(&self, id: ContextId) -> Result<(), Error> {
-        self.state.acquire(|state| {
-            state.record(id.nest())?;
-            if state
-                .fixed_exclusion
-                .is_some_and(|duty| duty.projection.context() == id)
-            {
-                return Err(Error::Busy);
-            }
-            state.contexts.settle_empty(id)?;
-            let record = state.record(id.nest())?;
-            if record.custody == NativeCustody::Fixed(id) {
-                record.custody = NativeCustody::Available;
-            }
-            Ok(())
-        })?
+        self.state
+            .acquire(|state| state.settle_rootless_context(id))?
     }
 
     pub fn shut_empty(
@@ -288,10 +275,13 @@ impl Nest {
                 if *state.context_unit_count(context)? != 0 || state.has_exclusions() {
                     return Ok((Progress::Pending, None));
                 }
-                state.contexts.settle_empty(context)?;
-                state.record(id)?.custody = NativeCustody::Available;
+                match state.settle_rootless_context(context) {
+                    Ok(()) => {}
+                    Err(Error::Busy) => return Ok((Progress::Pending, None)),
+                    Err(error) => return Err(error),
+                }
             }
-            if state.contexts.drain_empty() {
+            if state.drain_rootless_context(id)? {
                 return Ok((Progress::Pending, None));
             }
             state.record = None;

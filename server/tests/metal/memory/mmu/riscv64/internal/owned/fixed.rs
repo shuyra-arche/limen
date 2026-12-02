@@ -384,6 +384,8 @@ fn retire(
     }
     .unwrap();
     assert_ne!(mapping, next);
+    nest.shut_context_authorized(permit, Fast).unwrap();
+    assert_eq!(nest.retire_empty_context(context), Err(nest::Error::Busy));
     management.release().unwrap();
     CLOSE.shut(nest, owner, Fast).unwrap();
     for _ in 0..6 {

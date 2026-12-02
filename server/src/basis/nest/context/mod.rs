@@ -171,41 +171,6 @@ impl ContextIndex {
         self.live -= 1;
     }
 
-    pub(super) fn settle_empty(&mut self, id: ContextId) -> Result<(), Error> {
-        let key = self.key(id);
-        let record = self.records.get(key).ok_or(Error::Gone)?;
-        if record.view.phase == Phase::Open || record.view.root.is_some() {
-            return Err(Error::State);
-        }
-        if record.units != 0
-            || record.projections != 0
-            || record.requester.is_some()
-            || matches!(
-                record.cpu,
-                Some(ProcessorState::Offered(..) | ProcessorState::Returned(_))
-            )
-        {
-            return Err(Error::Busy);
-        }
-        self.settle(key);
-        Ok(())
-    }
-
-    pub(super) fn drain_empty(&mut self) -> bool {
-        if self.live == 0 {
-            return false;
-        }
-        let cursor = self.cursor;
-        self.cursor = (cursor + 1) % self.records.capacity();
-        if let Some((key, record)) = self.records.published_at(cursor) {
-            assert!(record.view.root.is_none());
-            if record.units == 0 && record.projections == 0 {
-                self.settle(key);
-            }
-        }
-        true
-    }
-
     pub(super) fn take_materials(&mut self) -> Materials {
         self.cursor = 0;
         self.materials.take().expect("unpublished Context storage")
@@ -359,6 +324,67 @@ impl super::State {
             record.view.phase = Phase::Shutting;
         }
         Ok(())
+    }
+
+    /// The original Nest Turn closes the directory position and its Fixed
+    /// custody together. Logical membership and outstanding access remain
+    /// protected by the same Turn until retirement.
+    pub(super) fn settle_rootless_context(&mut self, id: ContextId) -> Result<(), Error> {
+        let custody = self.record(id.nest())?.custody;
+        let fixed = custody == NativeCustody::Fixed(id);
+        let record = self.context_record(id)?;
+        if record.view.phase == Phase::Open || record.view.root.is_some() {
+            return Err(Error::State);
+        }
+        if record.material.is_some()
+            || record.units != 0
+            || record.projections != 0
+            || record.projection.is_some()
+            || record.requester.is_some()
+            || record.peers.iter().any(Option::is_some)
+        {
+            return Err(Error::Busy);
+        }
+        match (fixed, &record.cpu) {
+            (false, None) => {}
+            (true, Some(ProcessorState::Installed(native))) if native.root().is_none() => {}
+            _ => return Err(Error::Busy),
+        }
+        if self
+            .fixed_exclusion
+            .is_some_and(|duty| duty.projection.context() == id)
+            || self
+                .exclusions
+                .iter()
+                .flatten()
+                .any(|duty| duty.projection.context() == id)
+        {
+            return Err(Error::Busy);
+        }
+        self.contexts.settle(self.contexts.key(id));
+        if fixed {
+            self.record(id.nest()).expect("original Nest").custody = NativeCustody::Available;
+        }
+        Ok(())
+    }
+
+    /// Visit at most one prepaid Context position for the closing Nest.
+    pub(super) fn drain_rootless_context(&mut self, nest: NestId) -> Result<bool, Error> {
+        let index = &mut self.contexts;
+        if index.live == 0 {
+            return Ok(false);
+        }
+        let cursor = index.cursor;
+        index.cursor = (cursor + 1) % index.records.capacity();
+        if let Some((key, _)) = index.records.published_at(cursor) {
+            let id = ContextId::at(nest, Key::new((), key.slot(), key.generation()));
+            self.close_context(id)?;
+            match self.settle_rootless_context(id) {
+                Ok(()) | Err(Error::Busy) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(true)
     }
 }
 
@@ -811,7 +837,7 @@ impl<W> NestWorker<'_, '_, W> {
             }
             record.view.phase = Phase::Draining;
             if record.view.root.is_none() {
-                index.settle_empty(id)?;
+                state.settle_rootless_context(id)?;
                 return Ok(Err(Progress::Retired));
             }
             Ok(Ok((key, record.material.ok_or(Error::Busy)?)))
