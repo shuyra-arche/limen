@@ -1,10 +1,10 @@
 //! Fixed recovery sources. Ordinary address reservations need no source slot.
 #[cfg(target_arch = "riscv64")]
+pub mod delivery;
+#[cfg(target_arch = "riscv64")]
 mod fault;
 pub(super) mod publication;
 pub(super) mod request;
-#[cfg(target_arch = "riscv64")]
-pub(super) mod route;
 use super::{Error, Nest, NestId, NestReserve, NestWorker, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
@@ -15,7 +15,7 @@ use crate::{
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
 #[cfg(target_arch = "riscv64")]
-pub use fault::FaultNotice;
+pub use delivery::FaultNotice;
 #[cfg(target_arch = "riscv64")]
 pub(crate) use fault::FaultTarget;
 use limen_treaty::model::{ByteLength, NestAddress, NestRange, PageCount, PageOffset, PageRange};
@@ -27,7 +27,7 @@ pub use request::{
 #[derive(Clone, Copy)]
 pub(super) struct Recovery {
     #[cfg(target_arch = "riscv64")]
-    pub(super) route: Option<route::FaultRoute>,
+    pub(super) route: Option<delivery::route::FaultRoute>,
     pub(super) id: SpanId,
     pub(super) source: BoundSource,
     pub(super) ceiling: Rights,

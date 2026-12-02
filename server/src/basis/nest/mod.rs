@@ -53,9 +53,9 @@ mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
 mod recovery;
 #[cfg(target_arch = "riscv64")]
-pub use recovery::FaultNotice;
+pub(crate) use recovery::FaultTarget;
 #[cfg(target_arch = "riscv64")]
-pub(crate) use recovery::{FaultTarget, route::RouteUse};
+pub use recovery::{FaultNotice, delivery};
 pub use recovery::{
     RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryObservation,
     RecoveryRequestId, RecoveryRequests, RecoveryStorage,
@@ -129,7 +129,7 @@ pub struct Observation {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     #[cfg(target_arch = "riscv64")]
-    Copy(crate::basis::copy::Error),
+    Delivery(delivery::Error),
     Acquire(TurnAcquireError),
     Table(TableError),
     Switch(SwitchError),

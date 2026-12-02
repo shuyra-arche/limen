@@ -11,7 +11,7 @@ use core::{
 use guest::execution::Resident;
 use limen_server::{
     basis::{
-        copy,
+        nest::delivery,
         nest::{
             self, ContextId, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryAttempt,
             RecoveryDecision, RecoveryInput,
@@ -26,15 +26,15 @@ type Permit = pend::HoldingAccess<ContextPermit>;
 static PRIMARY: AccessPreparation = AccessPreparation::new();
 static PEER: AccessPreparation = AccessPreparation::new();
 static RESTORED: AccessPreparation = AccessPreparation::new();
-static PUSH: DirectSlot<copy::Push> = DirectSlot::new();
-static PULL: DirectSlot<copy::Pull> = DirectSlot::new();
+static PUSH: DirectSlot<delivery::Push> = DirectSlot::new();
+static PULL: DirectSlot<delivery::Pull> = DirectSlot::new();
 pub(super) const CLIENT_TAIL: u64 = 0x4a82_5916_e078_d3bc;
 
 #[derive(Clone, Copy)]
 struct Route {
     nest: &'static Nest,
-    queue: &'static copy::FaultCopy,
-    pull: pend::HoldingAccess<copy::Pull>,
+    queue: &'static delivery::Queue,
+    pull: pend::HoldingAccess<delivery::Pull>,
     context: ContextId,
     permit: Permit,
     span: SpanId,
@@ -42,8 +42,8 @@ struct Route {
 }
 pub(super) struct Eviction {
     route: Route,
-    owner: copy::Owner,
-    push: pend::HoldingAccess<copy::Push>,
+    owner: delivery::Owner,
+    push: pend::HoldingAccess<delivery::Push>,
     second: nest::ProjectionId,
     original: RecoveryAttempt,
 }
@@ -62,11 +62,11 @@ pub(super) fn start(
     domain: InternalRange,
     address: u64,
 ) -> (Eviction, NativeView) {
-    static mut STORAGE: copy::Storage<1, 1> = copy::Storage::new();
-    static mut QUEUE: MaybeUninit<copy::FaultCopy> = MaybeUninit::uninit();
+    static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
+    static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
     let (queue, queue_owner) = unsafe {
         (&mut *(&raw mut QUEUE))
-            .write(copy::FaultCopy::new(&mut *(&raw mut STORAGE)).unwrap())
+            .write(delivery::Queue::new(&mut *(&raw mut STORAGE)).unwrap())
             .split()
     };
     let (push, _) = queue_owner.issue_push(&PUSH, Fast).unwrap();
@@ -388,7 +388,7 @@ pub(super) fn restore(
         .unwrap()
         .expect("departed Pager's claim");
     r.queue.release_claim(claimed).unwrap();
-    assert_eq!(r.queue.receive(claimed), Err(copy::Error::Gone));
+    assert_eq!(r.queue.receive(claimed), Err(delivery::Error::Gone));
     assert_eq!(
         r.nest.recovery_decision(request),
         Ok(RecoveryDecision::Waiting)

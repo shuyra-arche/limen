@@ -1,9 +1,42 @@
-//! Prepaid, fixed-record Copy delivery for synchronous CPU faults.
-use crate::basis::{
-    nest::{FaultNotice, RouteUse},
-    pend::{self, BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess},
+//! Prepaid delivery and exact route ownership for synchronous fault notices.
+
+use super::{RecoveryAddress, RecoveryAttempt};
+use crate::basis::pend::{self, BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
+use crate::metal::sync::treaty::{
+    TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
 };
-use crate::metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnWorkspace};
+use crate::{basis::room::Occupancy, metal::processor::treaty::PageFaultCause};
+use limen_treaty::model::InternalAddress;
+
+pub(in crate::basis::nest) mod route;
+use route::RouteUse;
+
+/// A descriptor names an original request. The Pager uses its own Nest and
+/// Flat holdings to act on it. No page-table or kernel object pointer is encoded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FaultNotice {
+    pub attempt: RecoveryAttempt,
+    pub target: RecoveryAddress,
+    pub occupancy: Occupancy,
+    pub pc: InternalAddress,
+    pub cause: PageFaultCause,
+    pub deadline: u64,
+}
+
+impl FaultNotice {
+    /// Fixed little-endian CPU fault description. The sequence resolves to the
+    /// retained typed identities at the receiving queue. Reserved bytes are zero.
+    pub(crate) fn descriptor(&self, serial: u64) -> [u8; 40] {
+        let mut bytes = [0; 40];
+        bytes[0] = 1;
+        bytes[1] = self.cause as u8;
+        bytes[8..16].copy_from_slice(&serial.to_le_bytes());
+        bytes[16..24].copy_from_slice(&self.pc.get().to_le_bytes());
+        bytes[24..32].copy_from_slice(&self.target.address.get().to_le_bytes());
+        bytes[32..].copy_from_slice(&self.deadline.to_le_bytes());
+        bytes
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -24,11 +57,11 @@ impl From<TurnAcquireError> for Error {
 
 #[derive(Clone, Copy)]
 pub struct Push {
-    pub(crate) queue: &'static FaultCopy,
+    queue: &'static Queue,
 }
 #[derive(Clone, Copy)]
 pub struct Pull {
-    queue: &'static FaultCopy,
+    queue: &'static Queue,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,19 +99,19 @@ impl<const M: usize, const R: usize> Default for Storage<M, R> {
     }
 }
 
-pub(crate) struct State {
-    pub open: bool,
+struct State {
+    open: bool,
     next_message: u64,
     next_claim: u64,
     messages: &'static mut [Option<Message>],
-    pub routes: &'static mut [Option<RouteUse>],
+    routes: &'static mut [Option<RouteUse>],
 }
-pub struct FaultCopy(pub(crate) TurnLock<State>);
+pub struct Queue(TurnLock<State>);
 pub struct Owner {
-    pub(crate) queue: &'static FaultCopy,
+    queue: &'static Queue,
 }
 
-impl FaultCopy {
+impl Queue {
     pub fn new<const M: usize, const R: usize>(
         storage: &'static mut Storage<M, R>,
     ) -> Result<Self, Error> {
@@ -96,10 +129,15 @@ impl FaultCopy {
     pub fn split(&'static mut self) -> (&'static Self, Owner) {
         (&*self, Owner { queue: &*self })
     }
+    pub(super) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) -> Result<(), super::Error> {
+        plan.insert(&self.0)
+            .map(|_| ())
+            .map_err(|_| super::Error::Capacity)
+    }
     fn identity(&self) -> usize {
         core::ptr::from_ref(self).addr()
     }
-    pub(crate) fn preflight(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    fn preflight(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = held.access(&self.0).ok_or(Error::Scope)?;
         if !state.open {
             return Err(Error::Shut);
@@ -113,8 +151,8 @@ impl FaultCopy {
         Ok(())
     }
     /// Called only by the original checked CPU request producer under the same Turn.
-    pub(crate) fn publish(&self, held: &mut TurnAccess<'_>, notice: FaultNotice) -> MessageId {
-        let state = held.access(&self.0).expect("original Copy queue");
+    pub(super) fn publish(&self, held: &mut TurnAccess<'_>, notice: FaultNotice) -> MessageId {
+        let state = held.access(&self.0).expect("original fault queue");
         state.next_message += 1;
         let id = MessageId {
             queue: self.identity(),
@@ -139,13 +177,13 @@ impl FaultCopy {
     ) -> Result<Option<(Claim, FaultNotice)>, Error> {
         let mut work = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
         let mut plan = work.plan();
-        plan.insert(&self.0).expect("original Copy");
+        plan.insert(&self.0).expect("original fault queue");
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             if !core::ptr::eq(permit.resolve(held).map_err(Error::Pend)?.queue, self) {
                 return Err(Error::Scope);
             }
-            let state = held.access(&self.0).expect("original Copy");
+            let state = held.access(&self.0).expect("original fault queue");
             if !state.open {
                 return Err(Error::Shut);
             }

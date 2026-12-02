@@ -2,10 +2,7 @@
 //! address owner. A present leaf, a closing view or insufficient rights denies recovery.
 use super::*;
 use crate::{
-    basis::{
-        nest::{ContextId, ContextRef, CpuContextSlot, mapping::Editor},
-        room::Occupancy,
-    },
+    basis::nest::{ContextId, ContextRef, CpuContextSlot, mapping::Editor},
     metal::{
         processor::treaty::{PageFaultCause, PageFaultReport},
         sync::treaty::{TurnAccess, TurnPlan},
@@ -13,37 +10,10 @@ use crate::{
 };
 use limen_treaty::model::InternalAddress;
 
-/// A descriptor names an original request. The Pager uses its own Nest and
-/// Flat holdings to act on it. No page-table or kernel object pointer is encoded.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FaultNotice {
-    pub attempt: RecoveryAttempt,
-    pub target: RecoveryAddress,
-    pub occupancy: Occupancy,
-    pub pc: InternalAddress,
-    pub cause: PageFaultCause,
-    pub deadline: u64,
-}
-
-impl FaultNotice {
-    /// Fixed little-endian CPU fault description. The sequence resolves to the
-    /// retained typed identities at the receiving queue. Reserved bytes are zero.
-    pub(crate) fn descriptor(&self, serial: u64) -> [u8; 40] {
-        let mut bytes = [0; 40];
-        bytes[0] = 1;
-        bytes[1] = self.cause as u8;
-        bytes[8..16].copy_from_slice(&serial.to_le_bytes());
-        bytes[16..24].copy_from_slice(&self.pc.get().to_le_bytes());
-        bytes[24..32].copy_from_slice(&self.target.address.get().to_le_bytes());
-        bytes[32..].copy_from_slice(&self.deadline.to_le_bytes());
-        bytes
-    }
-}
-
 pub(crate) struct FaultTarget {
     pub terms: RecoveryAddress,
     binding: ContextRef,
-    route: route::FaultRoute,
+    route: delivery::route::FaultRoute,
 }
 impl NestWorker<'_, '_> {
     pub(crate) fn fault_target(
@@ -134,8 +104,7 @@ impl FaultTarget {
         self.binding.nest
     }
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        plan.insert(&self.route.queue.0)
-            .map_err(|_| Error::Capacity)?;
+        self.route.queue.plan(plan)?;
         self.route.grant.plan_admission(plan).map_err(Error::Pend)
     }
     pub(crate) fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -161,7 +130,7 @@ impl FaultTarget {
 
 pub(crate) struct FaultRetry<'a> {
     retry: request::Retry<'a>,
-    route: route::FaultRoute,
+    route: delivery::route::FaultRoute,
     nest: &'a Nest,
 }
 impl Nest {
@@ -185,8 +154,7 @@ impl Nest {
 impl<'a> FaultRetry<'a> {
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'a, '_>) -> Result<(), Error> {
         self.retry.plan(plan)?;
-        plan.insert(&self.route.queue.0)
-            .map_err(|_| Error::Capacity)?;
+        self.route.queue.plan(plan)?;
         self.route.grant.plan_admission(plan).map_err(Error::Pend)
     }
     pub(crate) fn publish(

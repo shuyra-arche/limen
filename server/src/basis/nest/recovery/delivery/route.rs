@@ -1,16 +1,14 @@
-//! A recoverable Span owns its selected Copy PUSH registration.
-use super::*;
-use crate::basis::{
-    copy::{FaultCopy, Owner, Push},
-    pend::{HoldingAccess, Registration, UseTarget},
-};
+//! The original fault route and both discoverable sides of its registration.
+use super::super::*;
+use super::{Owner, Push, Queue};
+use crate::basis::pend::{HoldingAccess, Registration, UseTarget};
 use crate::metal::sync::treaty::TurnAccess;
 
 #[derive(Clone, Copy)]
-pub(crate) struct RouteUse {
-    pub nest: &'static Nest,
-    pub span: SpanId,
-    pub grant: Registration,
+pub(super) struct RouteUse {
+    pub(super) nest: &'static Nest,
+    pub(super) span: SpanId,
+    pub(super) grant: Registration,
 }
 
 impl Owner {
@@ -29,7 +27,7 @@ impl Owner {
                 .ok_or(crate::basis::nest::Error::Capacity)
         })??;
         if let Some(r) = route {
-            r.nest.settle_copy_route(r.span, r.grant, mode)?;
+            r.nest.settle_delivery_route(r.span, r.grant, mode)?;
         }
         Ok(())
     }
@@ -37,7 +35,7 @@ impl Owner {
 
 #[derive(Clone, Copy)]
 pub(in crate::basis::nest) struct FaultRoute {
-    pub(in crate::basis::nest) queue: &'static FaultCopy,
+    pub(in crate::basis::nest) queue: &'static Queue,
     pub(in crate::basis::nest) grant: Registration,
     index: usize,
     closing: bool,
@@ -65,7 +63,7 @@ impl Nest {
         plan.insert(&self.state).expect("original Nest");
         plan.insert(&queue.0).expect("original queue");
         if let Some(prior) = source.route {
-            plan.insert(&prior.queue.0).expect("original Copy");
+            plan.insert(&prior.queue.0).expect("original queue");
             prior.grant.plan_branch(&mut plan);
         }
         source.source.plan(&mut plan).map_err(Error::Flat)?;
@@ -99,20 +97,20 @@ impl Nest {
             if state.recovery_for(span)?.route.map(|r| r.grant) != source.route.map(|r| r.grant) {
                 return Err(Error::Busy);
             }
-            let copy = held.access(&queue.0).expect("original queue");
-            if !copy.open {
+            let queue_state = held.access(&queue.0).expect("original queue");
+            if !queue_state.open {
                 return Err(Error::Shut);
             }
             let index = match source.route {
                 Some(prior) if core::ptr::eq(prior.queue, queue) => prior.index,
-                _ => copy
+                _ => queue_state
                     .routes
                     .iter()
                     .position(Option::is_none)
                     .ok_or(Error::Capacity)?,
             };
             if let Some(prior) = source.route {
-                let record = held.access(&prior.queue.0).expect("original Copy").routes
+                let record = held.access(&prior.queue.0).expect("original queue").routes
                     [prior.index]
                     .ok_or(Error::Gone)?;
                 if record.grant != prior.grant || record.span != span {
@@ -152,7 +150,11 @@ impl Nest {
     }
 
     /// Owner-selected withdrawal. An old settlement must name its exact registration.
-    pub(super) fn remove_fault_route(&self, span: SpanId, mode: TurnMode) -> Result<(), Error> {
+    pub(in crate::basis::nest::recovery) fn remove_fault_route(
+        &self,
+        span: SpanId,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
         let route = self
             .state
             .acquire(|s| s.recovery_for(span)?.route.ok_or(Error::Gone))??;
@@ -179,7 +181,7 @@ impl Nest {
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
         plan.insert(&self.state).expect("original Nest");
-        plan.insert(&route.queue.0).expect("original Copy");
+        plan.insert(&route.queue.0).expect("original queue");
         route.grant.plan_branch(&mut plan);
         plan.acquire(mode, |held| {
             if held
@@ -191,12 +193,14 @@ impl Nest {
             {
                 return Err(Error::Gone);
             }
-            let copy = held.access(&route.queue.0).expect("original Copy");
-            if copy.routes[route.index].is_none_or(|r| r.span != span || r.grant != route.grant) {
+            let queue_state = held.access(&route.queue.0).expect("original queue");
+            if queue_state.routes[route.index]
+                .is_none_or(|r| r.span != span || r.grant != route.grant)
+            {
                 return Err(Error::Gone);
             }
             route.grant.unregister(held).map_err(Error::Pend)?;
-            held.access(&route.queue.0).expect("original Copy").routes[route.index] = None;
+            held.access(&route.queue.0).expect("original queue").routes[route.index] = None;
             held.access(&self.state)
                 .expect("original Nest")
                 .recovery_mut(span)?
@@ -205,7 +209,7 @@ impl Nest {
         })?
     }
 
-    pub(crate) fn settle_copy_route(
+    fn settle_delivery_route(
         &self,
         span: SpanId,
         grant: Registration,
@@ -220,7 +224,7 @@ impl Nest {
         self.drop_fault_route(span, route, mode)
     }
 }
-impl super::super::State {
+impl super::super::super::State {
     fn recovery_mut(&mut self, id: SpanId) -> Result<&mut Recovery, Error> {
         self.recovery
             .iter_mut()
@@ -253,6 +257,6 @@ impl FaultRoute {
             return Err(Error::Shut);
         }
         self.grant.check_admission(held).map_err(Error::Pend)?;
-        self.queue.preflight(held).map_err(Error::Copy)
+        self.queue.preflight(held).map_err(Error::Delivery)
     }
 }

@@ -5,7 +5,7 @@ use core::arch::naked_asm;
 use guest::execution::Resident;
 use limen_server::{
     basis::{
-        copy,
+        nest::delivery,
         room::Occupancy,
         unit::{End, fault::FaultSlot},
     },
@@ -288,12 +288,12 @@ pub(super) fn check(
     mut publication: impl FnMut(Option<nest::RecoveryAttempt>, &mut dyn FnMut(bool)),
     expected: u64,
 ) {
-    static mut STORAGE: copy::Storage<1, 1> = copy::Storage::new();
-    static mut QUEUE: MaybeUninit<copy::FaultCopy> = MaybeUninit::uninit();
-    static PUSH: pend::DirectSlot<copy::Push> = pend::DirectSlot::new();
-    static PULL: pend::DirectSlot<copy::Pull> = pend::DirectSlot::new();
+    static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
+    static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
+    static PUSH: pend::DirectSlot<delivery::Push> = pend::DirectSlot::new();
+    static PULL: pend::DirectSlot<delivery::Pull> = pend::DirectSlot::new();
     let (queue, owner) = unsafe {
-        (&mut *(&raw mut QUEUE)).write(copy::FaultCopy::new(&mut *(&raw mut STORAGE)).unwrap())
+        (&mut *(&raw mut QUEUE)).write(delivery::Queue::new(&mut *(&raw mut STORAGE)).unwrap())
     }
     .split();
     let (push, revoker) = owner.issue_push(&PUSH, Fast).unwrap();
@@ -319,8 +319,8 @@ pub(super) fn check(
     smp::fault_work(start);
     assert_eq!(
         deliver(),
-        Err(handoff::Error::Nest(nest::Error::Copy(
-            copy::Error::Capacity
+        Err(handoff::Error::Nest(nest::Error::Delivery(
+            delivery::Error::Capacity
         )))
     );
     let (claim, old) = queue.claim(pull, Fast).unwrap().unwrap();
@@ -344,7 +344,7 @@ pub(super) fn check(
     let (next, same) = queue.claim(pull, Fast).unwrap().unwrap();
     assert_ne!(claim, next);
     assert_eq!(old, same);
-    assert_eq!(queue.receive(claim), Err(copy::Error::Gone));
+    assert_eq!(queue.receive(claim), Err(delivery::Error::Gone));
     assert_eq!(queue.receive(next), Ok(old));
     let other = deliver().unwrap();
     assert_ne!(other, first);
@@ -363,8 +363,8 @@ pub(super) fn check(
     smp::fault_work(Step::Redeliver);
     assert_eq!(
         RESULT.acquire(|s| s.take().unwrap()).unwrap(),
-        Err(handoff::Error::Nest(nest::Error::Copy(
-            copy::Error::Capacity
+        Err(handoff::Error::Nest(nest::Error::Delivery(
+            delivery::Error::Capacity
         )))
     );
     assert_eq!(ORIGINAL.request(), Ok(Some(expired)));
