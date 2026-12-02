@@ -658,8 +658,8 @@ impl<'control, 'scope> CpuWorker<'control, 'scope> {
     pub(in crate::basis::nest) fn projection_editor(&mut self) -> Editor<'_, 'control, 'scope> {
         Editor {
             binding: self.binding(),
-            root: &mut self.native.root,
-            work: &mut self.native.work,
+            root: &mut self.native.payload.root,
+            work: &mut self.native.payload.work,
         }
     }
 }

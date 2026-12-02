@@ -49,7 +49,7 @@ pub use context::{
     RequesterAssociation, RequesterBinding, RequesterControl, RequesterMembers,
     RequesterPairObservation, RequesterPeer, RequesterProgress, RequesterSlot,
 };
-use context::{ContextIndex, DeviceMaterial, Materials};
+use context::{ContextIndex, Custody, DeviceMaterial, Materials};
 pub(crate) mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
 mod recovery;
@@ -519,21 +519,19 @@ impl Nest {
             .map_err(Error::from)
             .and_then(core::convert::identity);
         match published {
-            Ok((id, original_source, context_material, permit, revoker)) => Ok((
-                NestWorker {
-                    context_material,
-                    locator: NestLocator::new(self, id.nest()),
-                    native: InstalledCpu::new(
-                        root,
-                        effects,
-                        id.directory_position(),
-                        original_source,
-                    ),
-                    scope: core::marker::PhantomData,
-                },
-                permit,
-                revoker,
-            )),
+            Ok((id, original_source, context_material, permit, revoker)) => {
+                let locator = NestLocator::new(self, id.nest());
+                Ok((
+                    NestWorker {
+                        context_material,
+                        locator,
+                        native: InstalledCpu::adopt(locator, id, root, effects, original_source),
+                        scope: core::marker::PhantomData,
+                    },
+                    permit,
+                    revoker,
+                ))
+            }
             Err(error) => Err((root, effects, error)),
         }
     }
@@ -553,7 +551,6 @@ impl Nest {
 /// The installed CPU usage and its outstanding local translation work move
 /// together. External-only workers do not reserve a CPU edit or CPU exit flag.
 pub struct InstalledCpu<'control, 'scope> {
-    context: Key<()>,
     source: context::association::SourceUse,
     root: Usage<'control, 'scope, CellPage>,
     work: Work,
@@ -561,19 +558,22 @@ pub struct InstalledCpu<'control, 'scope> {
 }
 
 impl<'control, 'scope> InstalledCpu<'control, 'scope> {
-    fn new<const E: usize>(
+    fn adopt<const E: usize>(
+        locator: NestLocator,
+        context: ContextId,
         root: Usage<'control, 'scope, CellPage>,
         effects: &'static mut CpuEffects<E>,
-        context: Key<()>,
         source: context::association::SourceUse,
-    ) -> Self {
-        Self {
-            context,
+    ) -> Custody<Self> {
+        let native = Self {
             source,
             root,
             work: Work::new(effects.slots()),
             retired: false,
-        }
+        };
+        let position =
+            crate::metal::identity::treaty::Slot::new(0).expect("primary CPU custody position");
+        Custody::new(locator, context, position, native)
     }
 }
 
@@ -590,7 +590,8 @@ pub struct NestWorker<'control, 'scope, R> {
     scope: core::marker::PhantomData<(&'control (), &'scope ())>,
 }
 
-pub type CpuWorker<'control, 'scope> = NestWorker<'control, 'scope, InstalledCpu<'control, 'scope>>;
+pub type CpuWorker<'control, 'scope> =
+    NestWorker<'control, 'scope, Custody<InstalledCpu<'control, 'scope>>>;
 
 impl<R> NestWorker<'_, '_, R> {
     pub(crate) fn locator(&self) -> NestLocator {
@@ -615,7 +616,7 @@ impl<R> NestWorker<'_, '_, R> {
 
 impl<'control, 'scope> CpuWorker<'control, 'scope> {
     pub(crate) fn installed_usage(&self) -> &Usage<'control, 'scope, CellPage> {
-        &self.native.root
+        &self.native.payload.root
     }
 }
 
@@ -625,13 +626,13 @@ impl CpuWorker<'_, '_> {
     }
 
     pub fn qualification(&self) -> &'static Qualification {
-        self.native.source.source.qualification()
+        self.native.payload.source.source.qualification()
     }
 
     pub(crate) fn binding(&self) -> ContextRef {
         ContextRef {
             nest: self.locator,
-            position: self.native.context,
+            position: self.native.context().directory_position(),
         }
     }
 
@@ -663,6 +664,7 @@ impl CpuWorker<'_, '_> {
         // Nest Turn acquisition. Never acquire table Turns under the Nest.
         if !self
             .native
+            .payload
             .root
             .admits_span(cpu_range(range), TurnMode::Slow)
             .map_err(Error::Table)?
@@ -679,12 +681,13 @@ impl CpuWorker<'_, '_> {
         mode: TurnMode,
     ) -> Result<(), Error> {
         // A reserved span already checked the root's original layout.
-        if self.native.root.has_pending_edit() {
+        if self.native.payload.root.has_pending_edit() {
             return Err(Error::Table(TableError::State));
         }
         if placement == Placement::Standalone
             && !self
                 .native
+                .payload
                 .root
                 .admits_span(cpu_range(range), mode)
                 .map_err(Error::Table)?
@@ -700,7 +703,8 @@ impl CpuWorker<'_, '_> {
         range: NestRange,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        if self.native.work.prepared.is_some() || self.native.work.active.is_some() {
+        if self.native.payload.work.prepared.is_some() || self.native.payload.work.active.is_some()
+        {
             return Err(Error::Busy);
         }
         check_cpu_span_alignment(range)?;
@@ -729,6 +733,7 @@ impl CpuWorker<'_, '_> {
             .ok_or(Error::Scope)?;
         self.check_supply(placement.into(), range.into(), mode)?;
         self.native
+            .payload
             .root
             .missing_table(address, mode)
             .map_err(Error::Table)
@@ -752,8 +757,13 @@ impl CpuWorker<'_, '_> {
         self.check_supply(placement.into(), range, mode)?;
         // The trusted NestWorker is the exclusive Span/translation editor.
         // No Nest Turn is held across the actual table/Cell commit.
-        unsafe { self.native.root.supply_paths(cpu_range(range), roots, mode) }
-            .map_err(Error::Table)
+        unsafe {
+            self.native
+                .payload
+                .root
+                .supply_paths(cpu_range(range), roots, mode)
+        }
+        .map_err(Error::Table)
     }
 
     /// Complete an already accepted table supply even if its Span closed.
@@ -761,7 +771,7 @@ impl CpuWorker<'_, '_> {
     /// # Safety
     /// Retain the original local context and all table material.
     pub unsafe fn advance_supply(&mut self, mode: TurnMode) -> Result<(), Error> {
-        unsafe { self.native.root.advance_supply(mode) }.map_err(Error::from)
+        unsafe { self.native.payload.root.advance_supply(mode) }.map_err(Error::from)
     }
 
     /// Start removing the deepest empty owned table on this path.
@@ -776,7 +786,8 @@ impl CpuWorker<'_, '_> {
         address: InternalAddress,
         mode: TurnMode,
     ) -> Result<Option<TableId>, Error> {
-        if self.native.work.prepared.is_some() || self.native.work.active.is_some() {
+        if self.native.payload.work.prepared.is_some() || self.native.payload.work.active.is_some()
+        {
             return Err(Error::Busy);
         }
         self.locator.state().acquire(|state| {
@@ -785,7 +796,7 @@ impl CpuWorker<'_, '_> {
             }
             Ok(())
         })??;
-        unsafe { self.native.root.begin_prune(address, mode) }.map_err(Error::Table)
+        unsafe { self.native.payload.root.begin_prune(address, mode) }.map_err(Error::Table)
     }
 
     /// Complete a previously accepted non-leaf retirement, regardless of
@@ -794,7 +805,7 @@ impl CpuWorker<'_, '_> {
     /// # Safety
     /// Retain the original control and table storage through settlement.
     pub unsafe fn advance_prune(&mut self, mode: TurnMode) -> Result<TableProgress, Error> {
-        unsafe { self.native.root.advance_prune(mode) }.map_err(Error::from)
+        unsafe { self.native.payload.root.advance_prune(mode) }.map_err(Error::from)
     }
 
     pub fn observe_span(&self, id: SpanId) -> Result<SpanObservation, Error> {
@@ -838,8 +849,8 @@ impl CpuWorker<'_, '_> {
                 return Err(Error::State);
             }
             if state.mappings.overlaps(span.range)
-                || self.native.work.prepared.is_some()
-                || self.native.root.has_pending_edit()
+                || self.native.payload.work.prepared.is_some()
+                || self.native.payload.root.has_pending_edit()
             {
                 return Err(Error::Busy);
             }
@@ -905,7 +916,7 @@ impl CpuWorker<'_, '_> {
     /// The receiving NestWorker remains resident through all outstanding
     /// table-page Return duties. No other owner may use its private tables.
     pub unsafe fn advance_retirement(&mut self) -> Result<Progress, Error> {
-        if self.native.retired {
+        if self.native.payload.retired {
             return Ok(Progress::Retired);
         }
         self.locator.state().acquire(|state| {
@@ -915,15 +926,15 @@ impl CpuWorker<'_, '_> {
             }
             Ok(())
         })??;
-        if self.native.root.has_pending_supply() {
+        if self.native.payload.root.has_pending_supply() {
             unsafe { self.advance_supply(TurnMode::Slow) }?;
             return Ok(Progress::Pending);
         }
-        if self.native.root.has_pending_prune() {
+        if self.native.payload.root.has_pending_prune() {
             unsafe { self.advance_prune(TurnMode::Slow) }?;
             return Ok(Progress::Pending);
         }
-        if self.native.work.prepared.is_some() {
+        if self.native.payload.work.prepared.is_some() {
             self.cancel_preparation(TurnMode::Slow)?;
             return Ok(Progress::Pending);
         }
@@ -953,7 +964,8 @@ impl CpuWorker<'_, '_> {
             match phase {
                 SpanPhase::Open => self.begin_release_span(span)?,
                 SpanPhase::Shutting
-                    if self.native.work.prepared.is_none() && self.native.work.active.is_none() =>
+                    if self.native.payload.work.prepared.is_none()
+                        && self.native.payload.work.active.is_none() =>
                 {
                     self.finish_release_span(span)?
                 }
@@ -962,6 +974,7 @@ impl CpuWorker<'_, '_> {
         }
         if let Some(mapping) = self
             .native
+            .payload
             .work
             .active
             .as_ref()
@@ -992,7 +1005,8 @@ impl CpuWorker<'_, '_> {
         }
         // Draining closes new admission. Never retain the Nest Turn across
         // native root installation or an independently protected refund.
-        if unsafe { self.native.root.advance_retirement(TurnMode::Slow) }.map_err(Error::from)?
+        if unsafe { self.native.payload.root.advance_retirement(TurnMode::Slow) }
+            .map_err(Error::from)?
             == TableProgress::Pending
         {
             return Ok(Progress::Pending);
@@ -1007,13 +1021,13 @@ impl CpuWorker<'_, '_> {
             assert!(state.spans.is_empty());
             assert!(state.mappings.is_empty());
             if state.record(self.id())?.custody.installed() == Some(self.context()) {
-                state.retire_installed(self.context(), self.native.source)?;
+                state.retire_installed(self.context(), self.native.payload.source)?;
             }
             if let Some(material) = self.context_material.take() {
                 state.contexts.return_materials(material);
             }
             state.record = None;
-            self.native.retired = true;
+            self.native.payload.retired = true;
             Ok::<_, Error>(Progress::Retired)
         })?
     }

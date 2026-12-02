@@ -381,7 +381,13 @@ impl Nest {
                 CpuWorker {
                     locator: binding.nest,
                     context_material,
-                    native: InstalledCpu::new(root, effects, binding.position, original),
+                    native: InstalledCpu::adopt(
+                        binding.nest,
+                        binding.context(),
+                        root,
+                        effects,
+                        original,
+                    ),
                     scope: core::marker::PhantomData,
                 },
                 permit,

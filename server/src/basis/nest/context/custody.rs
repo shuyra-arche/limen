@@ -2,7 +2,7 @@
 use super::{CellPage, ContextId, Error, QualifiedRoot, RootRetirement, Slot, device};
 use crate::basis::nest::{NestLocator, mapping::DeviceEffects};
 
-pub(in crate::basis::nest) struct Custody<P> {
+pub struct Custody<P> {
     locator: NestLocator,
     context: ContextId,
     local: Slot,
@@ -10,7 +10,16 @@ pub(in crate::basis::nest) struct Custody<P> {
 }
 
 impl<P> Custody<P> {
-    pub(super) fn new(locator: NestLocator, context: ContextId, local: Slot, payload: P) -> Self {
+    pub(in crate::basis::nest) fn context(&self) -> ContextId {
+        self.context
+    }
+
+    pub(in crate::basis::nest) fn new(
+        locator: NestLocator,
+        context: ContextId,
+        local: Slot,
+        payload: P,
+    ) -> Self {
         assert_eq!(locator.id(), context.nest());
         Self {
             locator,

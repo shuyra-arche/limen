@@ -5,9 +5,9 @@ mod authority;
 mod custody;
 use crate::metal::memory::mmu::treaty::device;
 pub use association::{AssociationStorage, ProcessorSource};
-use custody::{Custody, ProcessorMaterial, ProcessorTransfer};
-pub(super) use custody::{DeviceMaterial, Materials};
+pub(super) use custody::{Custody, DeviceMaterial, Materials};
 pub use custody::{DeviceStorage, ProcessorStorage};
+use custody::{ProcessorMaterial, ProcessorTransfer};
 pub use device::RequesterBinding;
 pub type DeviceRoot = device::DeviceRoot<CellPage>;
 mod processor;
@@ -596,7 +596,7 @@ impl CpuWorker<'_, '_> {
                 record.view.custody,
                 Some(CustodyPosition(CustodyKind::Primary))
             );
-            Ok((record.view.phase, self.native.root.root_id()))
+            Ok((record.view.phase, self.native.payload.root.root_id()))
         })?
     }
 }
@@ -936,6 +936,7 @@ impl CpuWorker<'_, '_> {
             }
             let (index, peer) = self
                 .native
+                .payload
                 .root
                 .share(processor, slot)
                 .map_err(Error::Switch)?;
@@ -984,20 +985,21 @@ impl CpuWorker<'_, '_> {
         if units != 0 {
             return Ok(Progress::Pending);
         }
-        if self.native.root.has_pending_supply() {
+        if self.native.payload.root.has_pending_supply() {
             unsafe { self.advance_supply(mode) }?;
             return Ok(Progress::Pending);
         }
-        if self.native.root.has_pending_prune() {
+        if self.native.payload.root.has_pending_prune() {
             unsafe { self.advance_prune(mode) }?;
             return Ok(Progress::Pending);
         }
-        if self.native.work.prepared.is_some() {
+        if self.native.payload.work.prepared.is_some() {
             self.cancel_preparation(mode)?;
             return Ok(Progress::Pending);
         }
         if let Some(view) = self
             .native
+            .payload
             .work
             .active
             .as_ref()
@@ -1010,12 +1012,12 @@ impl CpuWorker<'_, '_> {
             unsafe { self.advance_projection(view, mode) }?;
             return Ok(Progress::Pending);
         }
-        if unsafe { self.native.root.advance_retirement(mode) }? == TableProgress::Pending {
+        if unsafe { self.native.payload.root.advance_retirement(mode) }? == TableProgress::Pending {
             return Ok(Progress::Pending);
         }
         self.locator
             .state()
-            .acquire(|state| state.retire_installed(id, self.native.source))??;
+            .acquire(|state| state.retire_installed(id, self.native.payload.source))??;
         Ok(Progress::Retired)
     }
 }

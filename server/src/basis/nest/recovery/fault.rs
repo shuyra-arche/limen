@@ -22,7 +22,7 @@ impl CpuWorker<'_, '_> {
         &self,
         qualify: impl FnOnce(ContextRef, &Usage<'_, '_, CellPage>) -> Result<FaultTarget, Error>,
     ) -> Result<FaultTarget, Error> {
-        qualify(self.binding(), &self.native.root)
+        qualify(self.binding(), &self.native.payload.root)
     }
 }
 
