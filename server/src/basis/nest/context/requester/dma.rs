@@ -113,15 +113,12 @@ impl<W> NestWorker<'_, '_, W> {
         let binding = self.locator;
         let admission = binding.projection_admission(projection)?;
         let (grant, position) = binding.state().acquire(|state| {
+            let grant = state
+                .association(original.id())?
+                .grant
+                .ok_or(Error::Scope)?;
             let record = state.context_record(original.context())?;
-            Ok::<_, Error>((
-                record
-                    .requester
-                    .filter(|member| member.id == original.id())
-                    .and_then(|member| member.grant)
-                    .ok_or(Error::Scope)?,
-                record.material().ok_or(Error::Scope)?.index(),
-            ))
+            Ok::<_, Error>((grant, record.material().ok_or(Error::Scope)?.index()))
         })??;
         // The exclusive worker and source keep this native material, range,
         // drivers and function selection stable across the joint claim.
@@ -184,11 +181,10 @@ impl<W> NestWorker<'_, '_, W> {
                 return Err(Error::Shut);
             }
             let state = held.access(binding.state()).expect("original Nest");
-            let member = state
-                .context_record(original.context())?
-                .requester
-                .ok_or(Error::Gone)?;
-            if member.id != original.id() || member.grant != Some(grant) || member.revoking {
+            let member = state.association(original.id())?;
+            if member.grant != Some(grant)
+                || member.stage == super::super::association::Stage::Closing
+            {
                 return Err(Error::Shut);
             }
             let current_position = state

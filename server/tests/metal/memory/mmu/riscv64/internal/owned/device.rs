@@ -501,7 +501,7 @@ impl Fixture {
         assert_eq!(id.nest(), owner.id());
         assert_eq!(owner.observe_context(id).unwrap().root, Some(original));
         assert_eq!(
-            owner.offer_cpu_context(id, smp::peer()),
+            owner.offer_cpu_context(id, smp::peer(), &super::PEER_SOURCE),
             Err(nest::Error::Scope)
         );
         assert_eq!(nest.context_cpu_use(id), Ok(None));

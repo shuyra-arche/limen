@@ -575,6 +575,8 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     ALIAS.store(slot << 39, Ordering::Relaxed);
     let prepared = unsafe { prepare_borrowed(root, control, old) };
     unsafe {
+        static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
+            limen_server::basis::nest::AssociationStorage::new();
         let first = (&mut *(&raw mut NEST)).write(
             Nest::new(
                 &mut *(&raw mut SPANS),
@@ -582,6 +584,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
                 &mut *(&raw mut NATIVE),
+                &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
         );
@@ -600,11 +603,13 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
         limen_server::basis::pend::DirectSlot::new();
     static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+    static PROCESSOR_SOURCE: limen_server::basis::nest::ProcessorSource =
+        limen_server::basis::nest::ProcessorSource::new(&QUALIFICATION);
     // A prepared root is not a real installed Nest.
     let (mut prepared, failure) = nest()
         .publish(
             prepared,
-            &QUALIFICATION,
+            &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
                 ContextPublication::new(&PAGER, &CLOSE)
@@ -618,7 +623,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     let (mut owner, pager, _) = nest()
         .publish(
             prepared,
-            &QUALIFICATION,
+            &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
                 ContextPublication::new(&PAGER, &CLOSE)

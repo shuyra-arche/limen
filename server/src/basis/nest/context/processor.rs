@@ -17,7 +17,11 @@ pub enum CpuUse {
 }
 
 pub(super) enum ProcessorState {
-    Offered(usize, QualifiedRoot<CellPage>),
+    Offered(
+        usize,
+        QualifiedRoot<CellPage>,
+        super::association::SourceUse,
+    ),
     Starting(usize),
     Installed(Context),
     Withdrawing(usize),
@@ -36,7 +40,7 @@ impl ProcessorState {
 
     fn observation(&self) -> Option<CpuUse> {
         Some(match self {
-            Self::Offered(cpu, _) => CpuUse::Offered(*cpu),
+            Self::Offered(cpu, ..) => CpuUse::Offered(*cpu),
             Self::Starting(cpu) => CpuUse::Starting(*cpu),
             Self::Installed(native) => CpuUse::Installed(native.processor()),
             Self::Withdrawing(cpu) => CpuUse::Withdrawing(*cpu),
@@ -62,7 +66,12 @@ pub enum CpuProgress {
 impl NestWorker<'_, '_> {
     /// Offer the exact frozen tree to a single processor under the trusted
     /// Nest owner. An unclaimed offer is recoverable directly by parent close.
-    pub fn offer_cpu_context(&mut self, id: ContextId, processor: usize) -> Result<(), Error> {
+    pub fn offer_cpu_context(
+        &mut self,
+        id: ContextId,
+        processor: usize,
+        source: &'static super::ProcessorSource,
+    ) -> Result<(), Error> {
         let binding = self.locator;
         if id.nest() != binding.id() {
             return Err(Error::Scope);
@@ -70,12 +79,15 @@ impl NestWorker<'_, '_> {
         let qualification = binding
             .state()
             .acquire(|state| state.cpu_qualification(id))??;
-        let mut space = super::TurnWorkspace::<2>::new();
+        if !core::ptr::eq(source.qualification(), qualification) {
+            return Err(Error::Scope);
+        }
+        let mut space = super::TurnWorkspace::<3>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
-        qualification.plan(&mut plan)?;
+        source.plan(&mut plan)?;
         plan.acquire(super::TurnMode::Fast, |held| {
-            qualification.check_open(held)?;
+            let original = source.prepare(held, id)?;
             let state = held.access(binding.state()).expect("original Nest");
             if state.record(binding.id())?.phase != Phase::Open {
                 return Err(Error::Shut);
@@ -97,7 +109,8 @@ impl NestWorker<'_, '_> {
             let Some(Material::Frozen(tree)) = slot.replace(Material::Processor) else {
                 unreachable!()
             };
-            record.cpu = Some(ProcessorState::Offered(processor, tree));
+            record.cpu = Some(ProcessorState::Offered(processor, tree, original));
+            original.publish(held);
             Ok(())
         })?
     }
@@ -121,7 +134,7 @@ struct Original {
     nest: &'static Nest,
     id: ContextId,
     processor: usize,
-    qualification: &'static super::Qualification,
+    source: super::association::SourceUse,
 }
 
 impl Original {
@@ -135,9 +148,9 @@ impl Original {
         let mut space = super::TurnWorkspace::<2>::new();
         let mut plan = space.plan();
         plan.insert(&self.nest.state).expect("original Nest");
-        self.qualification.plan(&mut plan)?;
+        self.source.source.qualification().plan(&mut plan)?;
         plan.acquire(super::TurnMode::Fast, |held| {
-            let open = self.qualification.is_open(held);
+            let open = self.source.source.qualification().is_open(held);
             let state = held.access(&self.nest.state).expect("original Nest");
             let parent = state.record(self.id.nest())?.phase;
             let record = state.context_record(self.id)?;
@@ -158,6 +171,8 @@ impl Original {
                 return Ok(Gate::DrainProjection(id));
             }
             record.cpu = Some(ProcessorState::Withdrawing(self.processor));
+            let slot = state.association_position(self.source.id)?;
+            state.close_association(slot);
             Ok(Gate::Closed)
         })?
     }
@@ -234,14 +249,16 @@ impl CpuContextSlot {
             if state.record(id.nest())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }
+            state.reap_primary_peers(id.nest())?;
+            let slot = state.prepare_association()?;
             let record = state.context_record(id)?;
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            if !matches!(&record.cpu, Some(ProcessorState::Offered(cpu, _)) if *cpu == processor) {
+            if !matches!(&record.cpu, Some(ProcessorState::Offered(cpu, ..)) if *cpu == processor) {
                 return Err(Error::Scope);
             }
-            let Some(ProcessorState::Offered(_, tree)) = record.cpu.take() else {
+            let Some(ProcessorState::Offered(_, tree, source)) = record.cpu.take() else {
                 unreachable!("checked processor offer")
             };
             local.control.receive(tree);
@@ -249,9 +266,10 @@ impl CpuContextSlot {
                 nest,
                 id,
                 processor,
-                qualification,
+                source,
             });
             record.cpu = Some(ProcessorState::Starting(processor));
+            state.attach_association(slot, source.id, None);
             Ok(())
         })?
     }
@@ -453,6 +471,11 @@ impl CpuContextSlot {
                 );
                 let tree = control.take_tree();
                 record.cpu = Some(ProcessorState::Returned(tree));
+                let slot = state
+                    .association_position(original.source.id)
+                    .expect("original processor association");
+                state.detach_association(slot, original.source.id);
+                original.source.release();
                 Ok::<_, Error>(())
             })??;
             *owner = None;

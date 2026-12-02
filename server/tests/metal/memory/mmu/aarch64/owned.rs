@@ -229,6 +229,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert!(active.finish(Fast).is_err());
     assert_eq!(tree.allowance.balance(), Ok(charged));
 
+    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
+        limen_server::basis::nest::AssociationStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
             Nest::new(
@@ -237,6 +239,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
                 &mut *(&raw mut NATIVE),
+                &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
         )
@@ -252,10 +255,12 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
         limen_server::basis::pend::DirectSlot::new();
     static QUALIFICATION: Qualification = Qualification::new();
+    static PROCESSOR_SOURCE: limen_server::basis::nest::ProcessorSource =
+        limen_server::basis::nest::ProcessorSource::new(&QUALIFICATION);
     let (mut owner, pager, _) = nest
         .publish(
             active,
-            &QUALIFICATION,
+            &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
                 ContextPublication::new(&PAGER, &CLOSE)

@@ -27,6 +27,8 @@ static DIRECT: ByteRequest = ByteRequest::new();
 static BYTE_INPUT: AccessPreparation = AccessPreparation::new();
 type BytePermit = pend::HoldingAccess<Permit>;
 static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+static PROCESSOR_SOURCE: limen_server::basis::nest::ProcessorSource =
+    limen_server::basis::nest::ProcessorSource::new(&QUALIFICATION);
 
 pub(super) struct Input {
     nest: &'static Nest,
@@ -80,7 +82,7 @@ fn open(input: &Input) -> Fixed {
                 ContextPublication::new(&GRANT, &CLOSE)
             },
             &control,
-            &QUALIFICATION,
+            &PROCESSOR_SOURCE,
             Fast,
         )
     }
@@ -591,6 +593,8 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     static mut NATIVE: NativeStorage<0> = NativeStorage::new();
     static mut CONTEXTS: ContextStorage<2> = ContextStorage::new();
     static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
+        limen_server::basis::nest::AssociationStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
             Nest::new(
@@ -599,6 +603,7 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
                 &mut *(&raw mut NATIVE),
+                &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
         )

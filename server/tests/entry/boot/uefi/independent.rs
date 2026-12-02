@@ -190,6 +190,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     unsafe { active.install() }.unwrap();
     let major_root = actual_root();
     assert_ne!(major_root, remote_root.get());
+    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<2> =
+        limen_server::basis::nest::AssociationStorage::new();
     let nest: &'static Nest = unsafe {
         (&mut *(&raw mut NEST)).write(
             Nest::new(
@@ -198,16 +200,19 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
                 &mut *(&raw mut NATIVE),
+                &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
         )
     };
     static INITIAL: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+    static PROCESSOR_SOURCE: limen_server::basis::nest::ProcessorSource =
+        limen_server::basis::nest::ProcessorSource::new(&QUALIFICATION);
     let (mut owner, initial, _) = nest
         .publish(
             active,
-            &QUALIFICATION,
+            &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
                 ContextPublication::new(&INITIAL, &CLOSE)
@@ -234,7 +239,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert_ne!(id, owner.context());
     assert_eq!(id.nest(), owner.context().nest());
     let cpu = uefi_fixture::target();
-    owner.offer_cpu_context(id, cpu).unwrap();
+    static PEER_SOURCE: nest::ProcessorSource = nest::ProcessorSource::new(&QUALIFICATION);
+    owner.offer_cpu_context(id, cpu, &PEER_SOURCE).unwrap();
     let input = Input {
         nest,
         id,

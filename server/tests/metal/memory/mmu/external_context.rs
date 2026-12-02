@@ -290,6 +290,8 @@ pub(crate) fn check(
     let domain = InternalAddress::new(IOVA)
         .range(ByteLength::new(PAGE))
         .unwrap();
+    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
+        limen_server::basis::nest::AssociationStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut STORAGE)).write(
             Nest::new(
@@ -298,6 +300,7 @@ pub(crate) fn check(
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
                 &mut *(&raw mut NATIVE),
+                &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
         )

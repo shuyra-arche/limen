@@ -147,6 +147,8 @@ pub(super) fn check_empty_domain() -> Domain {
     static NEXT: DirectSlot<nest::NestManagement> = DirectSlot::new();
     static CONTROLS: [DirectSlot<nest::ContextPermit>; 4] = [const { DirectSlot::new() }; 4];
     static CONTEXT_CLOSES: [ContextClose; 4] = [const { ContextClose::new() }; 4];
+    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
+        limen_server::basis::nest::AssociationStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut PEER_NEST)).write(
             Nest::new(
@@ -155,6 +157,7 @@ pub(super) fn check_empty_domain() -> Domain {
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
                 &mut *(&raw mut NATIVE),
+                &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
         )
@@ -270,13 +273,15 @@ pub(super) fn start(
         )
         .unwrap();
     static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+    static PROCESSOR_SOURCE: limen_server::basis::nest::ProcessorSource =
+        limen_server::basis::nest::ProcessorSource::new(&QUALIFICATION);
     let installed = Context::current();
     let domain = nest.observe(next).unwrap();
     let (bound, error) = nest
         .attach_local_root(
             management,
             bound,
-            &QUALIFICATION,
+            &PROCESSOR_SOURCE,
             ContextPublication::new(&OCCUPIED, &INITIAL_CLOSE),
             Fast,
         )
@@ -290,7 +295,7 @@ pub(super) fn start(
         .attach_local_root(
             management,
             bound,
-            &QUALIFICATION,
+            &PROCESSOR_SOURCE,
             ContextPublication::new(&INITIAL, &OCCUPIED_CLOSE),
             Fast,
         )
@@ -313,12 +318,13 @@ pub(super) fn start(
     );
 
     static CLOSED_QUALIFICATION: nest::Qualification = nest::Qualification::new();
+    static CLOSED_SOURCE: nest::ProcessorSource = nest::ProcessorSource::new(&CLOSED_QUALIFICATION);
     CLOSED_QUALIFICATION.close().unwrap();
     let (bound, error) = nest
         .attach_local_root(
             management,
             bound,
-            &CLOSED_QUALIFICATION,
+            &CLOSED_SOURCE,
             ContextPublication::new(&INITIAL, &INITIAL_CLOSE),
             Fast,
         )
@@ -332,7 +338,7 @@ pub(super) fn start(
         .attach_local_root(
             management,
             bound,
-            &QUALIFICATION,
+            &PROCESSOR_SOURCE,
             ContextPublication::new(&INITIAL, &INITIAL_CLOSE),
             Fast,
         )

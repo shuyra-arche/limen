@@ -43,11 +43,11 @@ mod qualification;
 pub use qualification::Qualification;
 mod context;
 pub use context::{
-    ContextClose, ContextObservation, ContextOperation, ContextPermit, ContextPublication,
-    ContextRights, ContextStorage, CpuContextSlot, CpuProgress, CpuUse, CustodyPosition,
-    DeviceRoot, MemberStorage, NativeStorage, RequesterAssociation, RequesterBinding,
-    RequesterControl, RequesterMembers, RequesterPairObservation, RequesterPeer, RequesterProgress,
-    RequesterSlot,
+    AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
+    ContextPublication, ContextRights, ContextStorage, CpuContextSlot, CpuProgress, CpuUse,
+    CustodyPosition, DeviceRoot, MemberStorage, NativeStorage, ProcessorSource,
+    RequesterAssociation, RequesterBinding, RequesterControl, RequesterMembers,
+    RequesterPairObservation, RequesterPeer, RequesterProgress, RequesterSlot,
 };
 use context::{ContextIndex, Material};
 mod mapping;
@@ -188,6 +188,7 @@ pub(crate) struct State {
     generation: Option<Generation>,
     record: Option<Record>,
     contexts: ContextIndex,
+    associations: context::association::Associations,
     members: Option<context::members::Members>,
     projection_index: ProjectionIndex,
 
@@ -414,16 +415,25 @@ impl ContextRef {
 }
 
 impl Nest {
-    pub fn new<const S: usize, const M: usize, const P: usize, const C: usize, const N: usize>(
+    pub fn new<
+        const S: usize,
+        const M: usize,
+        const P: usize,
+        const C: usize,
+        const N: usize,
+        const A: usize,
+    >(
         spans: &'static mut SpanStorage<S>,
         mappings: &'static mut MappingStorage<M>,
         projections: &'static mut ProjectionStorage<P>,
         contexts: &'static mut ContextStorage<C>,
         native: &'static mut NativeStorage<N>,
+        associations: &'static mut AssociationStorage<A>,
     ) -> Result<Self, Error> {
         let mappings = MappingIndex::new(mappings)?;
         let projection_index = ProjectionIndex::new(projections)?;
         let contexts = ContextIndex::new(contexts, native)?;
+        let associations = context::association::Associations::new(associations)?;
         Ok(Self {
             state: TurnLock::new(State {
                 fixed_exclusion: None,
@@ -433,6 +443,7 @@ impl Nest {
                 generation: None,
                 record: None,
                 contexts,
+                associations,
                 members: None,
                 projection_index,
                 spans: SpanIndex::new(spans)?,
@@ -447,7 +458,7 @@ impl Nest {
     pub fn publish<'control, 'scope>(
         &'static self,
         root: Usage<'control, 'scope, CellPage>,
-        qualification: &'static Qualification,
+        source: &'static ProcessorSource,
         initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
@@ -464,26 +475,35 @@ impl Nest {
         let Some((_, context)) = root.installed() else {
             return Err((root, Error::State));
         };
-        let mut workspace = TurnWorkspace::<5>::new();
+        let mut workspace = TurnWorkspace::<6>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.state).expect("original Nest");
-        if let Err(error) = qualification.plan(&mut plan) {
+        if let Err(error) = source.plan(&mut plan) {
             return Err((root, error));
         }
         initial.plan(&mut plan);
         let published = plan
             .acquire(mode, |held| {
-                qualification.check_open(held)?;
                 let state = held.access(&self.state).expect("original Nest");
                 let id = state.next_nest(self)?;
                 let context_id = state.contexts.next_id(id)?;
+                let association = state.prepare_association()?;
+                let original_source = source.prepare(held, context_id)?;
                 let (permit, revoker) =
                     initial.publish(held, ContextPermit::fixed_management(context_id))?;
+                original_source.publish(held);
                 let state = held.access(&self.state).expect("original Nest");
                 state.publish_nest(self, id, None);
-                state.attach_installed(context_id, context, qualification);
+                state.attach_installed(
+                    context_id,
+                    context,
+                    source.qualification(),
+                    association,
+                    original_source.id,
+                );
                 Ok((
                     context_id,
+                    original_source,
                     Some(state.contexts.take_materials()),
                     permit,
                     revoker,
@@ -492,11 +512,11 @@ impl Nest {
             .map_err(Error::from)
             .and_then(core::convert::identity);
         match published {
-            Ok((id, context_material, permit, revoker)) => Ok((
+            Ok((id, original_source, context_material, permit, revoker)) => Ok((
                 NestWorker {
                     context_material,
                     locator: NestLocator::new(self, id.nest()),
-                    native: InstalledCpu::new(root, id.directory_position(), qualification),
+                    native: InstalledCpu::new(root, id.directory_position(), original_source),
                     scope: core::marker::PhantomData,
                 },
                 permit,
@@ -522,7 +542,7 @@ impl Nest {
 /// together. External-only workers do not reserve a CPU edit or CPU exit flag.
 pub struct InstalledCpu<'control, 'scope> {
     context: Key<()>,
-    qualification: &'static Qualification,
+    source: context::association::SourceUse,
     root: Usage<'control, 'scope, CellPage>,
     work: Work,
     retired: bool,
@@ -532,11 +552,11 @@ impl<'control, 'scope> InstalledCpu<'control, 'scope> {
     fn new(
         root: Usage<'control, 'scope, CellPage>,
         context: Key<()>,
-        qualification: &'static Qualification,
+        source: context::association::SourceUse,
     ) -> Self {
         Self {
             context,
-            qualification,
+            source,
             root,
             work: Work::new(),
             retired: false,
@@ -569,7 +589,7 @@ impl NestWorker<'_, '_> {
     }
 
     pub fn qualification(&self) -> &'static Qualification {
-        self.native.qualification
+        self.native.source.source.qualification()
     }
 
     pub(crate) fn binding(&self) -> ContextRef {
@@ -951,7 +971,7 @@ impl NestWorker<'_, '_> {
             assert!(state.spans.is_empty());
             assert!(state.mappings.is_empty());
             if state.record(self.id())?.custody.installed() == Some(self.context()) {
-                state.retire_installed(self.context())?;
+                state.retire_installed(self.context(), self.native.source)?;
             }
             if let Some(material) = self.context_material.take() {
                 state.contexts.return_materials(material);

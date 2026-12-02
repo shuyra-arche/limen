@@ -52,15 +52,6 @@ struct Association {
     dma_pending: bool,
 }
 
-/// The Nest side of the exact stopped association. At most one source
-/// occupies this Context, and each continuous bind has its own Pend ordinal.
-#[derive(Clone, Copy)]
-pub(super) struct Member {
-    id: AssociationId,
-    grant: Option<Registration>,
-    revoking: bool,
-}
-
 impl super::super::State {
     pub(in super::super) fn revoke_requester(
         &mut self,
@@ -71,16 +62,12 @@ impl super::super::State {
         let Some(key) = nest.use_identity::<RequesterAssociation>(target) else {
             return Ok(false);
         };
-        let member = self
-            .context_record(ContextId::at(
-                key.scope(),
-                Key::new((), key.slot(), key.generation()),
-            ))?
-            .requester
-            .as_mut()
-            .filter(|member| member.grant == Some(grant))
+        let context = ContextId::at(key.scope(), Key::new((), key.slot(), key.generation()));
+        let slot = self
+            .context_associations(context)?
+            .find_map(|(slot, member)| (member.grant == Some(grant)).then_some(slot))
             .ok_or(Error::Scope)?;
-        member.revoking = true;
+        self.close_association(slot);
         Ok(true)
     }
 }
@@ -353,9 +340,9 @@ impl Nest {
     pub fn context_requester(&self, context: ContextId) -> Result<Option<RequesterSlotId>, Error> {
         self.state.acquire(|state| {
             Ok(state
-                .context_record(context)?
-                .requester
-                .map(|member| member.id.source()))
+                .context_associations(context)?
+                .next()
+                .map(|(_, member)| member.id.source()))
         })?
     }
 }
@@ -524,6 +511,7 @@ impl<W> NestWorker<'_, '_, W> {
             {
                 return Err(Error::Busy);
             }
+            state.reap_primary_peers(context.nest())?;
             let record = state.context_record(context)?;
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
@@ -531,6 +519,7 @@ impl<W> NestWorker<'_, '_, W> {
             if record.material().map(|slot| slot.index()) != Some(position) {
                 return Err(Error::Scope);
             }
+            let relation_slot = state.prepare_association()?;
             let edge = if continuous {
                 let target = NestId::use_target::<RequesterAssociation>(Key::new(
                     context.nest(),
@@ -566,14 +555,7 @@ impl<W> NestWorker<'_, '_, W> {
             };
             let grant = edge.map(|prepared| prepared.publish(held));
             let state = held.access(nesting.state()).expect("original Nest");
-            state
-                .context_record(context)
-                .expect("validated Context")
-                .requester = Some(Member {
-                id: association,
-                grant,
-                revoking: false,
-            });
+            state.attach_association(relation_slot, association, grant);
             local.generation = Some(association.generation);
             local.position = Position::Occupied(Association {
                 original,
@@ -634,16 +616,9 @@ impl<W> NestWorker<'_, '_, W> {
         if !primary_drained || !peer_drained {
             return Ok(RequesterProgress::Pending);
         }
-        let grant = nesting.state().acquire(|state| {
-            let member = state
-                .context_record(context)?
-                .requester
-                .ok_or(Error::Gone)?;
-            if member.id != original.id() {
-                return Err(Error::Scope);
-            }
-            Ok(member.grant)
-        })??;
+        let grant = nesting
+            .state()
+            .acquire(|state| state.association(original.id()).map(|member| member.grant))??;
         let projection = local
             .position
             .association()
@@ -681,12 +656,14 @@ impl<W> NestWorker<'_, '_, W> {
             };
             let state = held.access(nesting.state()).expect("original Nest");
             let parent = state.record(context.nest())?.phase;
-            let record = state.context_record(context)?;
-            let member = record.requester.ok_or(Error::Gone)?;
-            if member.id != original.id() || member.grant != grant {
+            let member = state.association(original.id())?;
+            if member.grant != grant {
                 return Err(Error::Scope);
             }
+            let relation_slot = state.association_position(original.id())?;
+            let record = state.context_record(context)?;
             let position = record.material().ok_or(Error::Scope)?.index();
+            let context_open = record.view.phase == Phase::Open;
             let slot = &mut self.context_material.as_mut().expect("published Contexts")[position];
             let Some(Material::Device(custody, work)) = slot.as_mut() else {
                 return Err(Error::State);
@@ -703,9 +680,12 @@ impl<W> NestWorker<'_, '_, W> {
             association.withdrawing |= !scope_open
                 || !projected
                 || !open
-                || member.revoking
+                || member.stage == super::association::Stage::Closing
                 || parent != Phase::Open
-                || record.view.phase != Phase::Open;
+                || !context_open;
+            if association.withdrawing {
+                state.close_association(relation_slot);
+            }
             let controller = &mut local.control.controller;
             let phase = usage.observe(controller)?;
             if phase == UsePhase::Active
@@ -718,6 +698,7 @@ impl<W> NestWorker<'_, '_, W> {
                     }
                     Err(error) => {
                         association.withdrawing = true;
+                        state.close_association(relation_slot);
                         return Err(error.into());
                     }
                 }
@@ -732,7 +713,7 @@ impl<W> NestWorker<'_, '_, W> {
                 UsePhase::Active => Ok(RequesterProgress::Installed),
                 UsePhase::Withdrawn => {
                     custody.finish_withdrawal()?;
-                    record.requester = None;
+                    state.detach_association(relation_slot, original.id());
                     if let Some(grant) = grant {
                         grant
                             .unregister(held)

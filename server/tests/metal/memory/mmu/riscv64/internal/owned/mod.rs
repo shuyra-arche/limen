@@ -104,6 +104,9 @@ struct Witness([u64; 512]);
 static WITNESS: Witness = Witness([0x51ab_0dcd_1234_abcd; 512]);
 static REPLACEMENT: Witness = Witness([0x8c11_772e_3210_6543; 512]);
 static mut WRITABLE: u64 = 0x1234;
+static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+static PROCESSOR_SOURCE: nest::ProcessorSource = nest::ProcessorSource::new(&QUALIFICATION);
+static PEER_SOURCE: nest::ProcessorSource = nest::ProcessorSource::new(&QUALIFICATION);
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
@@ -598,7 +601,9 @@ fn check_contexts(
         Err(nest::Error::Scope)
     );
     // Closing an unclaimed offer recovers the exact original tree locally.
-    owner.offer_cpu_context(id, smp::peer()).unwrap();
+    owner
+        .offer_cpu_context(id, smp::peer(), &PEER_SOURCE)
+        .unwrap();
     assert_eq!(owner.observe_context(id).unwrap().root, Some(first.id));
     nest.shut_context_authorized(admin, Fast).unwrap();
     assert_eq!(
@@ -889,13 +894,15 @@ fn check_processor_context(
     let processor = smp::peer();
     let current = Context::current();
     assert_ne!(current, Context::paged(FORMAT, address));
-    owner.offer_cpu_context(id, processor).unwrap();
+    owner
+        .offer_cpu_context(id, processor, &PEER_SOURCE)
+        .unwrap();
     assert_eq!(
         nest.context_cpu_use(id),
         Ok(Some(nest::CpuUse::Offered(processor)))
     );
     assert_eq!(
-        owner.offer_cpu_context(id, processor),
+        owner.offer_cpu_context(id, processor, &PEER_SOURCE),
         Err(nest::Error::Busy)
     );
     smp::start_context(nest, id, boot.device_tree().unwrap(), address);
@@ -1049,7 +1056,9 @@ fn drain_last_context(
     ),
 ) {
     let (last, last_context, last_admin) = other;
-    owner.offer_cpu_context(last_context, smp::peer()).unwrap();
+    owner
+        .offer_cpu_context(last_context, smp::peer(), &PEER_SOURCE)
+        .unwrap();
     smp::claim_context(nest, last_context);
     assert_eq!(
         nest.context_cpu_use(last_context),
@@ -1194,6 +1203,8 @@ pub fn check(boot: &mut Boot<'_>) {
     assert_eq!(active.finish(Fast), Err(TableError::State));
     assert_eq!(allowance.balance(), Ok(charged));
 
+    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<3> =
+        limen_server::basis::nest::AssociationStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
             Nest::new(
@@ -1202,6 +1213,7 @@ pub fn check(boot: &mut Boot<'_>) {
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
                 &mut *(&raw mut NATIVE),
+                &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
         )
@@ -1220,11 +1232,10 @@ pub fn check(boot: &mut Boot<'_>) {
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
         .unwrap();
     static BOOTSTRAP: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static QUALIFICATION: nest::Qualification = nest::Qualification::new();
     let (mut owner, bootstrap, _) = nest
         .publish(
             active,
-            &QUALIFICATION,
+            &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
                 ContextPublication::new(&BOOTSTRAP, &CLOSE)

@@ -1,7 +1,9 @@
 //! Generational Contexts and their separately retained native materials.
 
+pub(super) mod association;
 mod authority;
 use crate::metal::memory::mmu::treaty::device;
+pub use association::{AssociationStorage, ProcessorSource};
 pub use device::RequesterBinding;
 pub type DeviceRoot = device::DeviceRoot<CellPage>;
 mod processor;
@@ -52,14 +54,22 @@ enum CustodyKind {
 
 struct ContextRecord {
     view: ContextObservation,
+    fixed_source: Option<association::SourceUse>,
     cpu_qualification: Option<&'static Qualification>,
     #[cfg(limen_cooperative)]
-    peers: [Option<&'static crate::metal::memory::mmu::internal::Peer>; 2],
+    peers: [Option<PeerUse>; 2],
     cpu: Option<ProcessorState>,
-    requester: Option<requester::Member>,
+    associations: usize,
+    association_head: Option<Slot>,
     units: usize,
     projections: usize,
     projection: Option<super::ProjectionId>,
+}
+
+#[derive(Clone, Copy)]
+struct PeerUse {
+    native: &'static crate::metal::memory::mmu::internal::Peer,
+    association: super::AssociationId,
 }
 
 impl ContextRecord {
@@ -80,7 +90,7 @@ impl ContextRecord {
 
 enum RetiredMaterial {
     Rootless,
-    Primary,
+    Primary(association::SourceUse),
     Resident(Slot),
 }
 
@@ -184,9 +194,11 @@ impl ContextIndex {
             },
             cpu: None,
             cpu_qualification: None,
+            fixed_source: None,
             #[cfg(limen_cooperative)]
             peers: [None; 2],
-            requester: None,
+            associations: 0,
+            association_head: None,
             units: 0,
             projection: None,
             projections: 0,
@@ -256,11 +268,14 @@ impl super::State {
         &mut self,
         id: ContextId,
         native: crate::metal::memory::mmu::treaty::Context,
-        qualification: &'static Qualification,
+        slot: Slot,
+        original: association::SourceUse,
     ) {
+        self.attach_association(slot, original.id, None);
         let record = self.context_record(id).expect("new fixed Context");
         record.cpu = Some(ProcessorState::Installed(native));
-        record.cpu_qualification = Some(qualification);
+        record.fixed_source = Some(original);
+        record.cpu_qualification = Some(original.source.qualification());
         record.view.custody = Some(CustodyPosition(CustodyKind::Fixed));
         self.record(id.nest()).expect("original Nest").custody = NativeCustody::Fixed(id);
     }
@@ -304,13 +319,13 @@ impl super::State {
             self.check_shared_dispatch(id)?;
         }
         let peers = self.context_record(id)?.peers;
-        if peers.iter().flatten().any(|peer| !peer.returned()) {
+        if peers.iter().flatten().any(|peer| !peer.native.returned()) {
             self.check_shared_dispatch(id)?;
-            if let Some((peer, native)) = peers
-                .iter()
-                .flatten()
-                .find_map(|peer| peer.native_here().map(|native| (peer, native)))
-            {
+            if let Some((peer, native)) = peers.iter().flatten().find_map(|peer| {
+                peer.native
+                    .native_here()
+                    .map(|native| (peer.native, native))
+            }) {
                 if _admitting && peer.closing() {
                     return Err(Error::Shut);
                 }
@@ -343,27 +358,56 @@ impl super::State {
         id: ContextId,
         installed: crate::metal::memory::mmu::treaty::Context,
         qualification: &'static Qualification,
+        slot: Slot,
+        association: super::AssociationId,
     ) {
         self.contexts
             .publish(id, Some(CustodyPosition(CustodyKind::Primary)));
+        self.attach_association(slot, association, None);
         let c = self.context_record(id).expect("original Context");
         c.cpu = Some(ProcessorState::Installed(installed));
         c.cpu_qualification = Some(qualification);
         let r = self.record(id.nest()).expect("original Nest");
         r.custody = NativeCustody::CpuWorker(Some(id));
     }
-    pub(super) fn retire_installed(&mut self, id: ContextId) -> Result<(), Error> {
-        self.settle_context(id, RetiredMaterial::Primary)
+    pub(super) fn retire_installed(
+        &mut self,
+        id: ContextId,
+        source: association::SourceUse,
+    ) -> Result<(), Error> {
+        self.settle_context(id, RetiredMaterial::Primary(source))
     }
+    pub(super) fn reap_primary_peers(&mut self, nest: NestId) -> Result<(), Error> {
+        let Some(context) = self.record(nest)?.custody.installed() else {
+            return Ok(());
+        };
+        self.reap_returned_peers(context)
+    }
+
+    fn reap_returned_peers(&mut self, context: ContextId) -> Result<(), Error> {
+        let peers = self.context_record(context)?.peers;
+        for (index, peer) in peers.into_iter().enumerate() {
+            if let Some(peer) = peer
+                && peer.native.returned()
+            {
+                let slot = self.association_position(peer.association)?;
+                self.detach_association(slot, peer.association);
+                self.context_record(context)?.peers[index] = None;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn close_shared_hart(&mut self, id: ContextId) -> Result<(), Error> {
         for peer in self.context_record(id)?.peers.iter().flatten() {
-            peer.close();
+            peer.native.close();
         }
         Ok(())
     }
 
     pub(super) fn close_context(&mut self, id: ContextId) -> Result<(), Error> {
         self.close_shared_hart(id)?;
+        self.close_context_associations(id)?;
         let record = self.context_record(id)?;
         if record.view.phase == Phase::Open {
             record.view.phase = Phase::Shutting;
@@ -378,16 +422,26 @@ impl super::State {
     /// The native owner reaches this gate only after its original material
     /// returns. Check the remaining logical obligations and custody together.
     fn settle_context(&mut self, id: ContextId, returned: RetiredMaterial) -> Result<(), Error> {
+        self.reap_returned_peers(id)?;
         let custody = self.record(id.nest())?.custody;
         let record = self.context_record(id)?;
+        let source = match returned {
+            RetiredMaterial::Primary(source) => Some(source),
+            RetiredMaterial::Rootless => record.fixed_source,
+            RetiredMaterial::Resident(_) => None,
+        };
         if record.view.phase == Phase::Open {
             return Err(Error::State);
         }
         if record.units != 0
             || record.projections != 0
             || record.projection.is_some()
-            || record.requester.is_some()
-            || record.peers.iter().flatten().any(|peer| !peer.returned())
+            || record.associations != usize::from(source.is_some())
+            || record
+                .peers
+                .iter()
+                .flatten()
+                .any(|peer| !peer.native.returned())
         {
             return Err(Error::Busy);
         }
@@ -418,7 +472,7 @@ impl super::State {
                 }
                 fixed.then_some(NativeCustody::Available)
             }
-            RetiredMaterial::Primary => {
+            RetiredMaterial::Primary(_) => {
                 if custody != NativeCustody::CpuWorker(Some(id)) {
                     return Err(Error::Gone);
                 }
@@ -441,6 +495,11 @@ impl super::State {
                 None
             }
         };
+        if let Some(source) = source {
+            let slot = self.association_position(source.id)?;
+            self.detach_association(slot, source.id);
+            source.release();
+        }
         self.contexts.settle(self.contexts.key(id));
         if let Some(next) = next_custody {
             self.record(id.nest()).expect("original Nest").custody = next;
@@ -533,7 +592,7 @@ impl<W> NestWorker<'_, '_, W> {
                 Material::Retiring(retirement) => retirement.root_id(),
                 Material::Device(custody, _) => custody.root_id(),
                 Material::Processor => match &record.cpu {
-                    Some(ProcessorState::Offered(_, root) | ProcessorState::Returned(root)) => {
+                    Some(ProcessorState::Offered(_, root, _) | ProcessorState::Returned(root)) => {
                         Some(root.id())
                     }
                     _ => return Err(Error::Busy),
@@ -880,6 +939,8 @@ impl NestWorker<'_, '_> {
                 return Err(Error::Shut);
             }
             state.check_shared_dispatch(self.context())?;
+            state.reap_returned_peers(self.context())?;
+            let association_slot = state.prepare_association()?;
             let record = state.context_record(self.context())?;
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
@@ -889,7 +950,20 @@ impl NestWorker<'_, '_> {
                 .root
                 .share(processor, slot)
                 .map_err(Error::Switch)?;
-            record.peers[index] = Some(peer);
+            let id = super::AssociationId {
+                context: self.context(),
+                source: RequesterSlotId {
+                    qualification: qualification.id(),
+                    slot: core::num::NonZeroUsize::new(core::ptr::from_ref(peer).addr())
+                        .expect("permanent peer slot"),
+                },
+                generation: crate::metal::identity::treaty::Generation::FIRST,
+            };
+            record.peers[index] = Some(PeerUse {
+                native: peer,
+                association: id,
+            });
+            state.attach_association(association_slot, id, None);
             Ok(peer)
         })?
     }
@@ -952,7 +1026,7 @@ impl NestWorker<'_, '_> {
         }
         self.locator
             .state()
-            .acquire(|state| state.retire_installed(id))??;
+            .acquire(|state| state.retire_installed(id, self.native.source))??;
         Ok(Progress::Retired)
     }
 }
@@ -1012,8 +1086,18 @@ impl<W> NestWorker<'_, '_, W> {
                     let record = state.context_record(id)?;
                     // A claimed use stays with the native processor until its
                     // original control has confirmed withdrawal.
-                    if matches!(record.cpu, Some(ProcessorState::Returned(_) | ProcessorState::Offered(..))) {
-                        let Some(ProcessorState::Returned(tree) | ProcessorState::Offered(_, tree)) = record.cpu.take() else { unreachable!("original CPU transfer") };
+                    if matches!(
+                        record.cpu,
+                        Some(ProcessorState::Returned(_) | ProcessorState::Offered(..))
+                    ) {
+                        let tree = match record.cpu.take().expect("original CPU transfer") {
+                            ProcessorState::Returned(tree) => tree,
+                            ProcessorState::Offered(_, tree, source) => {
+                                source.release();
+                                tree
+                            }
+                            _ => unreachable!("checked CPU transfer"),
+                        };
                         *slot = Some(Material::Frozen(tree));
                     }
                     Ok::<_, Error>(())
