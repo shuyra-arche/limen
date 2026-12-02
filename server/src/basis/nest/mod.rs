@@ -807,7 +807,11 @@ impl NestWorker<'_, '_> {
             if record.recoverable_refs != 0 {
                 return Err(Error::Busy);
             }
+            let installed = record.custody.installed();
             record.phase = Phase::Draining;
+            if let Some(id) = installed {
+                state.close_context(id)?;
+            }
             Ok(())
         })?
     }
@@ -896,6 +900,16 @@ impl NestWorker<'_, '_> {
             }
         }
         if contexts_pending || indexed {
+            return Ok(Progress::Pending);
+        }
+        let units_remaining = self.locator.state().acquire(|state| {
+            let installed = state.record(self.id())?.custody.installed();
+            match installed {
+                Some(id) => Ok::<_, Error>(*state.context_unit_count(id)? != 0),
+                None => Ok(false),
+            }
+        })??;
+        if units_remaining {
             return Ok(Progress::Pending);
         }
         // Draining closes new admission. Never retain the Nest Turn across

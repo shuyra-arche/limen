@@ -51,6 +51,12 @@ struct ContextRecord {
     projection: Option<super::ProjectionId>,
 }
 
+enum RetiredMaterial {
+    Rootless,
+    Primary,
+    Resident(Slot),
+}
+
 pub(super) enum Material {
     Processor,
     Frozen(RetainedRoot<CellPage>),
@@ -301,14 +307,7 @@ impl super::State {
         r.custody = NativeCustody::CpuWorker(Some(id));
     }
     pub(super) fn retire_installed(&mut self, id: ContextId) -> Result<(), Error> {
-        let r = self.record(id.nest())?;
-        if r.custody != NativeCustody::CpuWorker(Some(id)) {
-            return Err(Error::Gone);
-        }
-        r.custody = NativeCustody::CpuWorker(None);
-        let key = self.contexts.key(id);
-        self.contexts.settle(key);
-        Ok(())
+        self.settle_context(id, RetiredMaterial::Primary)
     }
     pub(super) fn close_shared_hart(&mut self, id: ContextId) -> Result<(), Error> {
         for peer in self.context_record(id)?.peers.iter().flatten() {
@@ -326,44 +325,80 @@ impl super::State {
         Ok(())
     }
 
-    /// The original Nest Turn closes the directory position and its Fixed
-    /// custody together. Logical membership and outstanding access remain
-    /// protected by the same Turn until retirement.
     pub(super) fn settle_rootless_context(&mut self, id: ContextId) -> Result<(), Error> {
+        self.settle_context(id, RetiredMaterial::Rootless)
+    }
+
+    /// The native owner reaches this gate only after its original material
+    /// returns. Check the remaining logical obligations and custody together.
+    fn settle_context(&mut self, id: ContextId, returned: RetiredMaterial) -> Result<(), Error> {
         let custody = self.record(id.nest())?.custody;
-        let fixed = custody == NativeCustody::Fixed(id);
         let record = self.context_record(id)?;
-        if record.view.phase == Phase::Open || record.view.root.is_some() {
+        if record.view.phase == Phase::Open {
             return Err(Error::State);
         }
-        if record.material.is_some()
-            || record.units != 0
+        if record.units != 0
             || record.projections != 0
             || record.projection.is_some()
             || record.requester.is_some()
-            || record.peers.iter().any(Option::is_some)
+            || record.peers.iter().flatten().any(|peer| !peer.returned())
         {
             return Err(Error::Busy);
         }
-        match (fixed, &record.cpu) {
-            (false, None) => {}
-            (true, Some(ProcessorState::Installed(native))) if native.root().is_none() => {}
-            _ => return Err(Error::Busy),
-        }
-        if self
-            .fixed_exclusion
-            .is_some_and(|duty| duty.projection.context() == id)
-            || self
-                .exclusions
-                .iter()
-                .flatten()
-                .any(|duty| duty.projection.context() == id)
-        {
-            return Err(Error::Busy);
-        }
+        let next_custody = match returned {
+            RetiredMaterial::Rootless => {
+                if record.view.root.is_some() {
+                    return Err(Error::State);
+                }
+                if record.material.is_some() || record.peers.iter().any(Option::is_some) {
+                    return Err(Error::Busy);
+                }
+                let fixed = custody == NativeCustody::Fixed(id);
+                match (fixed, &record.cpu) {
+                    (false, None) => {}
+                    (true, Some(ProcessorState::Installed(native))) if native.root().is_none() => {}
+                    _ => return Err(Error::Busy),
+                }
+                if self
+                    .fixed_exclusion
+                    .is_some_and(|duty| duty.projection.context() == id)
+                    || self
+                        .exclusions
+                        .iter()
+                        .flatten()
+                        .any(|duty| duty.projection.context() == id)
+                {
+                    return Err(Error::Busy);
+                }
+                fixed.then_some(NativeCustody::Available)
+            }
+            RetiredMaterial::Primary => {
+                if custody != NativeCustody::CpuWorker(Some(id)) {
+                    return Err(Error::Gone);
+                }
+                if record.view.root.is_none()
+                    || record.material.is_some()
+                    || !matches!(record.cpu, Some(ProcessorState::Installed(_)))
+                {
+                    return Err(Error::State);
+                }
+                Some(NativeCustody::CpuWorker(None))
+            }
+            RetiredMaterial::Resident(position) => {
+                if record.view.root.is_none() || record.material != Some(position) {
+                    return Err(Error::State);
+                }
+                if record.cpu.is_some() {
+                    return Err(Error::Busy);
+                }
+                // Any remaining range exclusion has its own original Nest
+                // position once the projection has been removed.
+                None
+            }
+        };
         self.contexts.settle(self.contexts.key(id));
-        if fixed {
-            self.record(id.nest()).expect("original Nest").custody = NativeCustody::Available;
+        if let Some(next) = next_custody {
+            self.record(id.nest()).expect("original Nest").custody = next;
         }
         Ok(())
     }
@@ -840,10 +875,10 @@ impl<W> NestWorker<'_, '_, W> {
                 state.settle_rootless_context(id)?;
                 return Ok(Err(Progress::Retired));
             }
-            Ok(Ok((key, record.material.ok_or(Error::Busy)?)))
+            Ok(Ok(record.material.ok_or(Error::Busy)?))
         })??;
-        let (key, position) = match step {
-            Ok(key) => key,
+        let position = match step {
+            Ok(position) => position,
             Err(progress) => return Ok(progress),
         };
         // Material is accessed only through the exclusive NestWorker. No Nest
@@ -900,9 +935,11 @@ impl<W> NestWorker<'_, '_, W> {
             }
         }
         binding.state().acquire(|state| {
-            state.record(id.nest())?;
-            let index = &mut state.contexts;
-            index.settle(key);
+            match state.settle_context(id, RetiredMaterial::Resident(position)) {
+                Ok(()) => {}
+                Err(Error::Busy) => return Ok(Progress::Pending),
+                Err(error) => return Err(error),
+            }
             *slot = None;
             Ok::<_, Error>(Progress::Retired)
         })?
