@@ -111,7 +111,9 @@ fn exclusive_access_rejects_other_preparations_and_survives_failed_settlement() 
     let rights = Rights::READ_WRITE;
     let consumer = consumer();
     let first = store.prepare(cell, range, rights, &FIRST, &SOURCE).unwrap();
-    let second = store.prepare(cell, range, rights, &SECOND, &SOURCE).unwrap();
+    let second = store
+        .prepare(cell, range, rights, &SECOND, &SOURCE)
+        .unwrap();
     assert_eq!(store.retained(), 2);
     assert_eq!(
         store.accept_exclusive(&first, &FIRST, &SOURCE, range, rights, consumer),
@@ -159,7 +161,9 @@ fn shared_access_and_preparation_retain_independent_obligations() {
     let rights = Rights::READ_WRITE;
     let consumer = consumer();
     let first = store.prepare(cell, range, rights, &FIRST, &SOURCE).unwrap();
-    let second = store.prepare(cell, range, rights, &SECOND, &SOURCE).unwrap();
+    let second = store
+        .prepare(cell, range, rights, &SECOND, &SOURCE)
+        .unwrap();
     store
         .accept_shared(&first, &FIRST, &SOURCE, range, rights, consumer)
         .unwrap();
@@ -171,7 +175,9 @@ fn shared_access_and_preparation_retain_independent_obligations() {
     assert_eq!(store.settle(&second, consumer), Err(Error::Access));
     store.cancel(&second, &SECOND).unwrap();
     assert_eq!(store.retained(), 1);
-    let third = store.prepare(cell, range, rights, &SECOND, &SOURCE).unwrap();
+    let third = store
+        .prepare(cell, range, rights, &SECOND, &SOURCE)
+        .unwrap();
     store
         .accept_shared(&third, &SECOND, &SOURCE, range, rights, consumer)
         .unwrap();
