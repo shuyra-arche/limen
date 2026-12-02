@@ -3,7 +3,7 @@
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::nest::{ContextClose, ContextPublication, Qualification};
 use limen_server::basis::nest::{
-    ContextStorage, DeviceStorage, ProcessorStorage, ProjectionStorage,
+    ContextStorage, CpuEffects, DeviceStorage, ProcessorStorage, ProjectionStorage,
 };
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
@@ -261,7 +261,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     static QUALIFICATION: Qualification = Qualification::new();
     static PROCESSOR_SOURCE: limen_server::basis::nest::ProcessorSource =
         limen_server::basis::nest::ProcessorSource::new(&QUALIFICATION);
-    static mut EFFECTS: nest::CpuEffects<1> = nest::CpuEffects::new();
+    static mut EFFECTS: CpuEffects<1> = CpuEffects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
     let (mut owner, pager, _) = nest
         .publish(
