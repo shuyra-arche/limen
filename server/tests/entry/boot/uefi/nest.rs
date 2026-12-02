@@ -26,8 +26,8 @@ use limen_server::{
         cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
         cell::table::{CellPage, TableError},
         nest::{
-            self, CpuWorker, MappingStorage, Nest, NestId, NestReserve, NestWorker, Phase,
-            Progress, SpanPhase, SpanStorage,
+            self, CpuWorker, MappingStorage, Nest, NestId, NestReserve, Phase, Progress, SpanPhase,
+            SpanStorage,
         },
         pend::{self, BranchId, DirectSlot},
         room::{Admissions, Occupancy, Participants},
