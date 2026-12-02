@@ -520,26 +520,27 @@ impl NestLocator {
         self,
         id: ProjectionId,
     ) -> Result<ProjectionAdmission, Error> {
-        let (slot, grants, recovery, revision, access, phase) = self.state().acquire(|state| {
-            let projection = state.view(id)?.projection;
-            let slot = projection.access.slot();
-            let revision = projection.revision;
-            let access = projection.access.id();
-            let phase = projection.phase();
-            let grants = if phase == ProjectionPhase::Removing {
-                [None, None]
-            } else {
-                state.projection_grants(id)?
-            };
-            let placement = state.view(id)?.placement;
-            let recovery = match placement {
-                super::Placement::Reserved(span) if state.spans.is_recoverable(span)? => {
-                    Some(self.slot)
-                }
-                _ => None,
-            };
-            Ok::<_, Error>((slot, grants, recovery, revision, access, phase))
-        })??;
+        let (slot, grants, recovery, revision, access, phase) =
+            self.state().acquire(|state| {
+                let projection = state.view(id)?.projection;
+                let slot = projection.access.slot();
+                let revision = projection.revision;
+                let access = projection.access.id();
+                let phase = projection.phase();
+                let grants = if phase == ProjectionPhase::Removing {
+                    [None, None]
+                } else {
+                    state.projection_grants(id)?
+                };
+                let placement = state.view(id)?.placement;
+                let recovery = match placement {
+                    super::Placement::Reserved(span) if state.spans.is_recoverable(span)? => {
+                        Some(self.slot)
+                    }
+                    _ => None,
+                };
+                Ok::<_, Error>((slot, grants, recovery, revision, access, phase))
+            })??;
         Ok(ProjectionAdmission {
             id,
             slot,
@@ -1160,18 +1161,22 @@ impl<const N: usize> ContextViews<N> {
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
-        if !ptr::eq(state.cpu_qualification(binding.context())?, self.qualification) {
+        if !ptr::eq(
+            state.cpu_qualification(binding.context())?,
+            self.qualification,
+        ) {
             return Err(Error::Scope);
         }
         self.check_set(binding, state)?;
         state.check_shared_dispatch(binding.context())?;
         for candidate in self.projections.iter().flatten() {
-            let audiences = candidate.with_view(binding.nest, held, self.qualification, |view, _| {
-                if view.projection.phase() != ProjectionPhase::Active {
-                    return Err(Error::Shut);
-                }
-                Ok(view.projection.access.audiences())
-            })?;
+            let audiences =
+                candidate.with_view(binding.nest, held, self.qualification, |view, _| {
+                    if view.projection.phase() != ProjectionPhase::Active {
+                        return Err(Error::Shut);
+                    }
+                    Ok(view.projection.access.audiences())
+                })?;
             let state = held.access(binding.state()).expect("original Nest");
             for audience in audiences {
                 let required = state.cpu_audience(binding.context(), Some(audience))?;
@@ -1213,7 +1218,9 @@ impl<const N: usize> ContextViews<N> {
                 }
                 Ok(())
             }
-            _ => Err(Error::Scope),
+            // A requested binding that does not match the existing leaf
+            // set is a native/logical state mismatch, not a different grant.
+            _ => Err(Error::State),
         }
     }
 

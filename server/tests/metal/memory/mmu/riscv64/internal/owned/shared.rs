@@ -323,7 +323,10 @@ pub(super) fn check(
         )
         .unwrap();
     let closed = unsafe { owner.map(Placement::Standalone, addr, &ACCESS, access, Fast) }.unwrap();
-    assert_eq!(unsafe { owner.advance_projection(closed, Fast) }, Ok(Active));
+    assert_eq!(
+        unsafe { owner.advance_projection(closed, Fast) },
+        Ok(Active)
+    );
     SOURCE.shut(cell, Fast).unwrap();
     assert_eq!(
         owner.observe_projection(closed).unwrap().phase,
@@ -339,7 +342,10 @@ pub(super) fn check(
         },
         Err(nest::Error::Shut)
     ));
-    assert_eq!(unsafe { owner.advance_projection(closed, Fast) }, Ok(Removed));
+    assert_eq!(
+        unsafe { owner.advance_projection(closed, Fast) },
+        Ok(Removed)
+    );
     SOURCE.release_grant(cell).unwrap();
     let mut material = None;
     unsafe { SOURCE.retire(cell, &mut material, Fast) }.unwrap();
