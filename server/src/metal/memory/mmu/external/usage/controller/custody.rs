@@ -2,7 +2,7 @@
 use super::{Bound, Controller, DeviceRoot, Error, RequesterBinding, Retiring};
 use crate::metal::{
     memory::mmu::{
-        table::{TableError, TableId, TableProgress},
+        table::{RootAddress, TableError, TableId, TableProgress},
         treaty::TableMaterial,
     },
     sync::treaty::TurnMode,
@@ -39,6 +39,16 @@ impl<M: TableMaterial> Custody<M> {
     pub(crate) fn is_idle(&self) -> bool {
         matches!(self.0, Some(Stage::Idle(_)))
     }
+
+    pub(crate) fn binding_address(
+        &self,
+        mode: TurnMode,
+    ) -> Result<RootAddress, TableError<M::Error>> {
+        let Some(Stage::Idle(tree)) = self.0.as_ref() else {
+            return Err(TableError::State);
+        };
+        tree.observe_address(mode)
+    }
     pub(crate) fn bound(&self) -> Option<&Bound<M>> {
         match self.0.as_ref()? {
             Stage::Bound(bound) => Some(bound),
@@ -57,6 +67,7 @@ impl<M: TableMaterial> Custody<M> {
     pub(crate) unsafe fn bind(
         &mut self,
         controller: &mut Controller,
+        address: &RootAddress,
         input: u32,
         tag: u32,
     ) -> Result<RequesterBinding, Error> {
@@ -66,7 +77,7 @@ impl<M: TableMaterial> Custody<M> {
         let Some(Stage::Idle(root)) = self.0.take() else {
             unreachable!()
         };
-        match unsafe { root.begin_binding(controller, input, tag) } {
+        match unsafe { root.begin_binding(controller, address, input, tag) } {
             Ok(bound) => {
                 let id = bound.binding();
                 self.0 = Some(Stage::Bound(bound));

@@ -1,13 +1,13 @@
 //! Retain the original tree until its native directory and withdrawal settle.
-use super::{DeviceBinding, DeviceFormat, FrozenTree};
+use super::{DeviceBinding, DeviceFormat, Root};
 use crate::metal::memory::mmu::{
     external::iommu::{Binding, Command, Controller, Error, Refresh, translation::Sv39},
-    table::TableId,
+    table::{RootAddress, TableId},
     treaty::{BindingCommand, BindingEffect, BindingProgress, BindingRejection, TableMaterial},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum UsagePhase<I = Command> {
+pub enum UsagePhase<I> {
     Publishing(I),
     Active,
     Withdrawing(I),
@@ -17,8 +17,8 @@ pub enum UsagePhase<I = Command> {
 /// One frozen tree and its controller-issued identity. An uncertain native
 /// submission or observation leaves the original change in this owner.
 #[must_use]
-pub struct Usage<M: TableMaterial, F: DeviceFormat = Sv39, B = Binding, R = Refresh, I = Command> {
-    tree: FrozenTree<M, F>,
+pub struct Usage<M: TableMaterial, F: DeviceFormat, B, R, I> {
+    tree: Root<M, F>,
     state: State<B, R, I>,
 }
 
@@ -30,21 +30,25 @@ enum State<B, R, I> {
     Withdrawn(B),
 }
 
-impl<M: TableMaterial, F: DeviceFormat> FrozenTree<M, F> {
+impl<M: TableMaterial, F: DeviceFormat> Root<M, F> {
     /// # Safety
     /// Keep the original requester and domain quiescent across publication.
     /// Retain all routing, DMA and cache obligations through final settlement.
     pub unsafe fn begin_native<C: DeviceBinding<Format = F>>(
         self,
         controller: &mut C,
+        address: &RootAddress,
         requester: u32,
         tag: u32,
     ) -> Result<Usage<M, F, C::Binding, C::Refresh, C::Command>, (Self, C::Error)> {
-        let context = match controller.tree_context(self.format(), self.physical(), requester, tag)
-        {
-            Ok(context) => context,
-            Err(error) => return Err((self, error)),
-        };
+        if !address.matches(self.id()) {
+            return Err((self, C::stale()));
+        }
+        let context =
+            match controller.tree_context(self.format(), address.physical(), requester, tag) {
+                Ok(context) => context,
+                Err(error) => return Err((self, error)),
+            };
         let change = match unsafe { controller.begin_binding(context) } {
             Ok(change) | Err(BindingRejection::Unconfirmed { change, .. }) => change,
             Err(BindingRejection::Rejected(error)) => return Err((self, error)),
@@ -126,7 +130,7 @@ impl<M: TableMaterial, F: DeviceFormat, B: Copy + Eq, R: Copy + Eq, I: Copy + Eq
         result
     }
 
-    pub fn into_withdrawn_tree(self) -> Result<FrozenTree<M, F>, Self> {
+    pub fn into_withdrawn_tree(self) -> Result<Root<M, F>, Self> {
         if matches!(self.state, State::Withdrawn(_)) {
             Ok(self.tree)
         } else {
@@ -135,21 +139,25 @@ impl<M: TableMaterial, F: DeviceFormat, B: Copy + Eq, R: Copy + Eq, I: Copy + Eq
     }
 }
 
-impl<M: TableMaterial> FrozenTree<M> {
+impl<M: TableMaterial> Root<M, Sv39> {
     /// # Safety
     /// Meet the native Sv39 binding contract and retain the original requester.
     pub unsafe fn begin_binding(
         self,
         controller: &mut Controller<'_>,
+        address: &RootAddress,
         device: u32,
         pscid: u32,
-    ) -> Result<Usage<M>, (Self, Error)> {
-        unsafe { self.begin_native(controller, device, pscid) }
+    ) -> Result<Usage<M, Sv39, Binding, Refresh, Command>, (Self, Error)> {
+        unsafe { self.begin_native(controller, address, device, pscid) }
     }
 }
 
-impl<M: TableMaterial> Usage<M> {
-    pub fn observe(&mut self, controller: &mut Controller<'_>) -> Result<UsagePhase, Error> {
+impl<M: TableMaterial> Usage<M, Sv39, Binding, Refresh, Command> {
+    pub fn observe(
+        &mut self,
+        controller: &mut Controller<'_>,
+    ) -> Result<UsagePhase<Command>, Error> {
         self.observe_native(controller)
     }
 

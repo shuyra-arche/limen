@@ -1,6 +1,6 @@
 //! Owned Sv39 device pages and their original native directory bindings.
 #[cfg(limen_cooperative)]
-pub use crate::metal::memory::mmu::external::table::FrozenTree;
+pub use crate::metal::memory::mmu::external::table::Root;
 
 use super::{
     Context, Controller, Error,

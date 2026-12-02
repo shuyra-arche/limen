@@ -10,7 +10,7 @@ use limen_server::{
         nest::{MappingRetirement, Placement, ProjectionProgress},
     },
     metal::memory::mmu::{
-        external::iommu::{table::FrozenTree, translation::Sv39},
+        external::iommu::{table::Root, translation::Sv39},
         table::{TableBranch, TableStore},
     },
 };
@@ -28,7 +28,7 @@ pub(super) fn empty_path(
     tree: &Tree<'_>,
     format: Sv39,
     offset: usize,
-) -> (FrozenTree<CellPage>, *const u64) {
+) -> (Root<CellPage, Sv39>, *const u64) {
     let pages = [0, 1, 2].map(|level| {
         let slot = offset + level;
         let page = tree.table_page(TABLE_SLOTS + slot, &BUILD[slot]);
@@ -49,7 +49,7 @@ pub(super) fn empty_path(
     middle.link_child(m, index(21), leaf, l, Fast).unwrap();
     root.link_child(r, index(30), middle, m, Fast).unwrap();
     let pte = (leaf.material(l).unwrap().1.start().get() as *const u64).wrapping_add(index(12));
-    (FrozenTree::prepare(root, r, Fast).unwrap(), pte)
+    (Root::prepare(root, r, Fast).unwrap(), pte)
 }
 
 #[inline(never)]

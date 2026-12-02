@@ -184,7 +184,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                         // The original non-leaf path is gone and native
                         // completion excludes old traversal of this page.
                         unsafe { page.material.thaw(&mut locked) }.map_err(TableError::Material)?;
-                        page.exposure = Exposure::Retiring(self.id);
+                        page.exposure = Exposure::Retiring(self.tree.root.id());
                         Ok(())
                     },
                 )?;

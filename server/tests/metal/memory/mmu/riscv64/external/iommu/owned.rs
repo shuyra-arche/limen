@@ -19,7 +19,7 @@ use limen_server::{
             },
             mmu::{
                 external::iommu::{
-                    table::{FrozenTree, map_leaf},
+                    table::{Root, map_leaf},
                     translation::{Access, Sv39},
                 },
                 table::{TableBranch, TableError, TableId, TableProgress, TableStore},
@@ -168,7 +168,7 @@ pub(super) fn check(
     );
     middle.link_child(m, 1, leaf, l, Fast).unwrap();
     root.link_child(r, 0, middle, m, Fast).unwrap();
-    let mut tree = FrozenTree::prepare(root, r, Fast).unwrap();
+    let mut tree = Root::prepare(root, r, Fast).unwrap();
     let address = ExternalAddress::new(u64::from(IOVA));
     let original_leaf = {
         let mut edit = unsafe { tree.edit_idle() };
@@ -190,21 +190,22 @@ pub(super) fn check(
         leaf
     };
     assert_eq!(tree.id(), r);
-    assert_eq!(tree.physical(), root.material(r).unwrap().1.start());
+    let root_address = tree.observe_address(Fast).unwrap();
+    assert_eq!(root_address.physical(), root.material(r).unwrap().1.start());
     assert!(matches!(
-        FrozenTree::prepare(root, r, Fast),
+        Root::prepare(root, r, Fast),
         Err(TableError::State)
     ));
     assert!(unsafe { map_leaf(leaf, l, 2, physical, Access::ReadWrite, Fast) }.is_err());
     let charged = allowance.balance().unwrap();
     assert_ne!(charged, original);
     order();
-    let (tree, error) = unsafe { tree.begin_binding(controller, u32::MAX, 9) }
+    let (tree, error) = unsafe { tree.begin_binding(controller, &root_address, u32::MAX, 9) }
         .err()
         .unwrap();
     assert_eq!(tree.id(), r);
     assert_eq!(error, iommu::Error::Address);
-    let mut usage = unsafe { tree.begin_binding(controller, endpoint.input(), 9) }
+    let mut usage = unsafe { tree.begin_binding(controller, &root_address, endpoint.input(), 9) }
         .ok()
         .unwrap();
     assert!(matches!(usage.phase(), UsagePhase::Publishing(_)));
@@ -258,7 +259,7 @@ pub(super) fn check(
         .ok()
         .unwrap();
     order();
-    let mut next = unsafe { tree.begin_binding(controller, endpoint.input(), 9) }
+    let mut next = unsafe { tree.begin_binding(controller, &root_address, endpoint.input(), 9) }
         .ok()
         .unwrap();
     assert_eq!(
@@ -284,7 +285,7 @@ pub(super) fn check(
     }
     .unwrap();
     order();
-    let mut last = unsafe { tree.begin_binding(controller, endpoint.input(), 9) }
+    let mut last = unsafe { tree.begin_binding(controller, &root_address, endpoint.input(), 9) }
         .ok()
         .unwrap();
     assert_eq!(

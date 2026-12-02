@@ -481,6 +481,17 @@ impl<W> NestWorker<'_, '_, W> {
         let admission = projection
             .map(|id| nesting.projection_admission(id))
             .transpose()?;
+        let position = nesting.material_position(context)?;
+        let material = self.context_material.as_deref().ok_or(Error::State)?;
+        let Some(Material::Device(custody, _)) = material[position].as_ref() else {
+            return Err(Error::State);
+        };
+        if !custody.is_idle() {
+            return Err(Error::State);
+        }
+        // The exclusive worker retains this original frozen root while the
+        // Nest and the qualification admit its native binding.
+        let address = custody.binding_address(mode).map_err(Error::Table)?;
         let mut space = TurnWorkspace::<{ HOLDING_TURNS + 3 + 2 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(nesting.state()).expect("original Nest");
@@ -517,7 +528,9 @@ impl<W> NestWorker<'_, '_, W> {
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            let position = record.material().ok_or(Error::Scope)?.index();
+            if record.material().map(|slot| slot.index()) != Some(position) {
+                return Err(Error::Scope);
+            }
             let edge = if continuous {
                 let target = NestId::use_target::<RequesterAssociation>(Key::new(
                     context.nest(),
@@ -540,11 +553,13 @@ impl<W> NestWorker<'_, '_, W> {
                     &local.control.controller,
                     local.input,
                     custody.idle().ok_or(Error::State)?,
+                    &address,
                     pscid,
                 )?;
             }
-            let binding =
-                unsafe { custody.bind(&mut local.control.controller, local.input, pscid) }?;
+            let binding = unsafe {
+                custody.bind(&mut local.control.controller, &address, local.input, pscid)
+            }?;
             let original = RequesterAssociation {
                 id: association,
                 binding,

@@ -1,6 +1,5 @@
 //! One original leaf in a quiescent, fully retained device translation tree.
-use super::{DeviceAccess, DeviceFormat, FrozenTree};
-use crate::metal::memory::mmu::external::iommu::translation::Sv39;
+use super::{DeviceAccess, DeviceFormat, Root};
 use crate::metal::{
     memory::mmu::{
         descriptor::{self, LiveEntry},
@@ -17,7 +16,7 @@ use limen_treaty::model::{
 };
 
 /// An exclusive offline edit interval for the original retained tree.
-pub struct IdleEdit<'a, M: TableMaterial, F: DeviceFormat = Sv39>(&'a mut FrozenTree<M, F>);
+pub struct IdleEdit<'a, M: TableMaterial, F: DeviceFormat>(&'a mut Root<M, F>);
 
 /// Linear ownership of the exact descriptor through binding and withdrawal.
 /// The frame and physical access must be kept by the original consumer.
@@ -29,7 +28,7 @@ pub struct DeviceLeaf {
     descriptor: u64,
 }
 
-impl<M: TableMaterial, F: DeviceFormat> FrozenTree<M, F> {
+impl<M: TableMaterial, F: DeviceFormat> Root<M, F> {
     /// # Safety
     /// Settle all original devices, commands, caches and walks and exclude
     /// installations for this borrow. Keep the original table mappings valid.
@@ -160,7 +159,7 @@ pub(crate) struct PreparedPage<'a, M: TableMaterial, F: DeviceFormat> {
     material: &'static M::Slot,
     index: usize,
     receipt: DeviceLeaf,
-    exclusive: core::marker::PhantomData<&'a mut FrozenTree<M, F>>,
+    exclusive: core::marker::PhantomData<&'a mut Root<M, F>>,
 }
 
 impl<M: TableMaterial, F: DeviceFormat> PreparedPage<'_, M, F> {

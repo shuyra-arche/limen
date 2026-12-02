@@ -420,7 +420,7 @@ pub(super) fn with_controller(
 pub(super) struct Fixture {
     store: &'static DeviceTable,
     allocation: AllocationId,
-    root: iommu::table::FrozenTree<CellPage>,
+    root: iommu::table::Root<CellPage, iommu::translation::Sv39>,
 }
 
 impl Fixture {
@@ -449,7 +449,7 @@ impl Fixture {
         store.prepare(id, Fast).unwrap();
         store.accept(id, Fast).unwrap();
         store.initialize(id, Fast).unwrap();
-        let root = iommu::table::FrozenTree::prepare(store, id, Fast).unwrap();
+        let root = iommu::table::Root::prepare(store, id, Fast).unwrap();
         Self {
             store,
             allocation,

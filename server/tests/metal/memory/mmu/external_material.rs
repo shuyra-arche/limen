@@ -17,7 +17,7 @@ use limen_server::{
                 RamPurpose, Request, Search,
             },
             mmu::{
-                external::table::{DeviceFormat, FrozenTree},
+                external::table::{DeviceFormat, Root},
                 table::{TableBranch, TableId, TableStore},
             },
         },
@@ -121,7 +121,7 @@ pub(super) unsafe fn tree(
     format: ExternalFormat,
     base: PhysicalAddress,
     iova: ExternalAddress,
-) -> (FrozenTree<CellPage, ExternalFormat>, TablePages) {
+) -> (Root<CellPage, ExternalFormat>, TablePages) {
     assert!(base.get().is_multiple_of(PAGE));
     assert!(iova.get().is_multiple_of(PAGE) && format.accepts_iova(iova));
     let levels = format.levels();
@@ -157,7 +157,10 @@ pub(super) unsafe fn tree(
         previous = Some((table, id));
     }
     let (root, id) = previous.unwrap();
-    let frozen = FrozenTree::prepare(root, id, Fast).unwrap();
-    assert_eq!(frozen.physical(), root.material(id).unwrap().1.start());
+    let frozen = Root::prepare(root, id, Fast).unwrap();
+    assert_eq!(
+        frozen.observe_address(Fast).unwrap().physical(),
+        root.material(id).unwrap().1.start()
+    );
     (frozen, originals)
 }

@@ -27,8 +27,8 @@ use crate::metal::sync::treaty::TurnWorkspace;
 use crate::metal::{
     identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot},
     memory::mmu::{
-        external::table::{DeviceFormat, FrozenTree},
-        internal::{RetainedRoot, RootRetirement},
+        external::table::{DeviceFormat, Root},
+        internal::{QualifiedRoot, RootRetirement},
         table::TableProgress,
     },
 };
@@ -85,7 +85,7 @@ enum RetiredMaterial {
 
 pub(super) enum Material {
     Processor,
-    Frozen(RetainedRoot<CellPage>),
+    Frozen(QualifiedRoot<CellPage>),
     Retiring(RootRetirement<CellPage>),
     Device(
         device::Custody<CellPage>,
@@ -552,12 +552,12 @@ impl NestWorker<'_, '_> {
     /// never-installed original tree. Rejection returns that same owner.
     pub fn create_context(
         &mut self,
-        root: RetainedRoot<CellPage>,
+        root: QualifiedRoot<CellPage>,
         initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
-        (RetainedRoot<CellPage>, Error),
+        (QualifiedRoot<CellPage>, Error),
     > {
         self.create_managed_context(
             root,
@@ -574,12 +574,12 @@ impl NestWorker<'_, '_> {
     /// explicitly enabling delegation of fixed-local Unit admission.
     pub fn create_bindable_context(
         &mut self,
-        root: RetainedRoot<CellPage>,
+        root: QualifiedRoot<CellPage>,
         initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
-        (RetainedRoot<CellPage>, Error),
+        (QualifiedRoot<CellPage>, Error),
     > {
         self.create_managed_context(
             root,
@@ -599,12 +599,12 @@ impl NestWorker<'_, '_> {
     /// Opt in to independently delegated Unit and ordinary projection admission.
     pub fn create_projectable_context(
         &mut self,
-        root: RetainedRoot<CellPage>,
+        root: QualifiedRoot<CellPage>,
         initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
-        (RetainedRoot<CellPage>, Error),
+        (QualifiedRoot<CellPage>, Error),
     > {
         self.create_managed_context(
             root,
@@ -625,12 +625,12 @@ impl NestWorker<'_, '_> {
     /// Also delegate changes to existing fixed-local projection revisions.
     pub fn create_editable_context(
         &mut self,
-        root: RetainedRoot<CellPage>,
+        root: QualifiedRoot<CellPage>,
         initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
-        (RetainedRoot<CellPage>, Error),
+        (QualifiedRoot<CellPage>, Error),
     > {
         self.create_managed_context(
             root,
@@ -654,13 +654,13 @@ impl NestWorker<'_, '_> {
     /// operation holdings can be derived after publication.
     pub fn create_managed_context(
         &mut self,
-        root: RetainedRoot<CellPage>,
+        root: QualifiedRoot<CellPage>,
         initial: ContextPublication,
         rights: ContextRights,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
-        (RetainedRoot<CellPage>, Error),
+        (QualifiedRoot<CellPage>, Error),
     > {
         if !rights.contains(ContextOperation::Shut) || rights.contains(ContextOperation::Associate)
         {
@@ -680,15 +680,12 @@ impl<W> NestWorker<'_, '_, W> {
     /// Surrender exclusive installation authority for the tree to this Nest.
     pub unsafe fn create_device_context<F: DeviceFormat>(
         &mut self,
-        root: FrozenTree<CellPage, F>,
+        root: Root<CellPage, F>,
         initial: ContextPublication,
         mode: TurnMode,
-    ) -> Result<
-        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
-        (FrozenTree<CellPage, F>, Error),
-    >
+    ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), (Root<CellPage, F>, Error)>
     where
-        DeviceRoot: From<FrozenTree<CellPage, F>>,
+        DeviceRoot: From<Root<CellPage, F>>,
     {
         self.publish_context(
             root,
@@ -712,15 +709,12 @@ impl<W> NestWorker<'_, '_, W> {
     /// for `create_device_context`.
     pub unsafe fn create_bindable_device_context<F: DeviceFormat>(
         &mut self,
-        root: FrozenTree<CellPage, F>,
+        root: Root<CellPage, F>,
         initial: ContextPublication,
         mode: TurnMode,
-    ) -> Result<
-        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
-        (FrozenTree<CellPage, F>, Error),
-    >
+    ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), (Root<CellPage, F>, Error)>
     where
-        DeviceRoot: From<FrozenTree<CellPage, F>>,
+        DeviceRoot: From<Root<CellPage, F>>,
     {
         self.publish_context(
             root,
@@ -749,15 +743,12 @@ impl<W> NestWorker<'_, '_, W> {
     /// `create_device_context`. Supply a linked leaf path for each intended IOVA.
     pub unsafe fn create_projectable_device_context<F: DeviceFormat>(
         &mut self,
-        root: FrozenTree<CellPage, F>,
+        root: Root<CellPage, F>,
         initial: ContextPublication,
         mode: TurnMode,
-    ) -> Result<
-        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
-        (FrozenTree<CellPage, F>, Error),
-    >
+    ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), (Root<CellPage, F>, Error)>
     where
-        DeviceRoot: From<FrozenTree<CellPage, F>>,
+        DeviceRoot: From<Root<CellPage, F>>,
     {
         self.publish_context(
             root,
@@ -1083,7 +1074,7 @@ impl Nest {
     pub unsafe fn attach_device_context<F: DeviceFormat>(
         &'static self,
         management: HoldingAccess<super::NestManagement>,
-        root: FrozenTree<CellPage, F>,
+        root: Root<CellPage, F>,
         initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
@@ -1093,10 +1084,10 @@ impl Nest {
             HoldingAccess<ContextPermit>,
             BranchRevoker,
         ),
-        (FrozenTree<CellPage, F>, Error),
+        (Root<CellPage, F>, Error),
     >
     where
-        DeviceRoot: From<FrozenTree<CellPage, F>>,
+        DeviceRoot: From<Root<CellPage, F>>,
     {
         let mut original = Some(root);
         let mut space = TurnWorkspace::<{ 4 + crate::basis::pend::HOLDING_TURNS }>::new();

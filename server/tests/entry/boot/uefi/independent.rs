@@ -20,7 +20,7 @@ use limen_server::{
     entry::boot::{Boot, Retirement},
     metal::{
         memory::mmu::{
-            internal::{InternalFormat, RetainedRoot, Usage, map_leaf},
+            internal::{InternalFormat, QualifiedRoot, Usage, map_leaf},
             treaty::{LeafAccess, LocalContext, Memory},
         },
         sync::treaty::TurnMode::Fast,
@@ -178,7 +178,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     }
     let charged = tree.allowance.balance().unwrap();
     let remote_root = remote.store.material(remote.id).unwrap().1.start();
-    let remote_tree = unsafe { RetainedRoot::prepare(remote.store, remote.id, Fast) }.unwrap();
+    let remote_tree = unsafe { QualifiedRoot::prepare(remote.store, remote.id, Fast) }.unwrap();
     #[cfg(target_arch = "x86_64")]
     let mut active = {
         let old = firmware(&control);

@@ -245,7 +245,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         })??;
         self.translations = count;
         Ok(Translation {
-            root: self.id,
+            root: self.tree.root.id(),
             range,
             physical,
             access,
@@ -259,7 +259,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         if self.has_pending_edit() {
             return Err(TableError::State);
         }
-        if translation.root != self.id || self.installed().is_none() {
+        if translation.root != self.tree.root.id() || self.installed().is_none() {
             return Err(TableError::Scope);
         }
         Ok(())
@@ -488,7 +488,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         translation: &mut Translation<M>,
         mode: TurnMode,
     ) -> Result<(), LocalTableError<M::Error>> {
-        if translation.root != self.id {
+        if translation.root != self.tree.root.id() {
             return Err(TableError::Scope.into());
         }
         if translation.phase == TranslationPhase::Removed {

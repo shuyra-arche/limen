@@ -6,7 +6,7 @@ use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
-use limen_server::metal::memory::mmu::internal::{RetainedRoot, Usage, map_leaf, read_private};
+use limen_server::metal::memory::mmu::internal::{QualifiedRoot, Usage, map_leaf, read_private};
 use limen_server::metal::memory::mmu::table::TableId;
 
 use limen_server::cross::delivery::{
@@ -461,10 +461,10 @@ fn check_retained_root<'control, 'scope>(
     let physical = root.store.material(root.id).unwrap().1.start();
     // Two independently frozen roots. Retire the unused tree through its
     // own return pipeline while the complete successor stays retained.
-    let retained_root = unsafe { RetainedRoot::prepare(root.store, root.id, Fast) }.unwrap();
+    let retained_root = unsafe { QualifiedRoot::prepare(root.store, root.id, Fast) }.unwrap();
     let unused = tree.allocate_node(CAPACITY - 1, FORMAT.levels() - 1, 0);
-    let unused_root = unsafe { RetainedRoot::prepare(unused.store, unused.id, Fast) }.unwrap();
-    assert!(unsafe { RetainedRoot::prepare(root.store, root.id, Fast) }.is_err());
+    let unused_root = unsafe { QualifiedRoot::prepare(unused.store, unused.id, Fast) }.unwrap();
+    assert!(unsafe { QualifiedRoot::prepare(root.store, root.id, Fast) }.is_err());
     let mut unused_retirement = unused_root.begin_retirement(Fast).ok().unwrap();
     use limen_server::metal::memory::mmu::table::TableProgress;
     while unused_retirement.advance(Fast).unwrap() == TableProgress::Pending {}
@@ -501,9 +501,9 @@ fn check_retained_root<'control, 'scope>(
 }
 
 #[inline(never)]
-fn retained_node(tree: &Tree<'_>, slot: usize) -> (Node, RetainedRoot<CellPage>) {
+fn retained_node(tree: &Tree<'_>, slot: usize) -> (Node, QualifiedRoot<CellPage>) {
     let node = tree.allocate_node(slot, FORMAT.levels() - 1, 0);
-    let root = unsafe { RetainedRoot::prepare(node.store, node.id, Fast) }.unwrap();
+    let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     (node, root)
 }
 
@@ -780,7 +780,7 @@ fn check_processor_context(
     };
     let node = prepare_working_tree(&mut peer, boot, range, None);
     let address = node.store.material(node.id).unwrap().1.start();
-    let root = unsafe { RetainedRoot::prepare(node.store, node.id, Fast) }.unwrap();
+    let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     let (root, failure) = owner
         .create_managed_context(
             root,

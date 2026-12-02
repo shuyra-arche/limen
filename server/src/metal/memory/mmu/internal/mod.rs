@@ -17,7 +17,7 @@ pub use table::{OwnedBranch, OwnedTable, map_leaf, read_private};
 #[cfg(limen_target)]
 pub mod usage;
 #[cfg(limen_target)]
-pub use usage::{LocalTableError, RetainedRoot, Usage};
+pub use usage::{LocalTableError, QualifiedRoot, Usage};
 #[cfg(limen_cooperative)]
 pub use usage::{Peer, SharedInstallation};
 #[cfg(limen_cooperative)]

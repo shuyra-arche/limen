@@ -191,4 +191,4 @@ pub unsafe fn map_leaf<M: TableMaterial, F: DeviceFormat>(
 #[cfg(limen_cooperative)]
 mod root;
 #[cfg(limen_cooperative)]
-pub use root::{FrozenTree, Retirement};
+pub use crate::metal::memory::mmu::table::{Retirement, Root};

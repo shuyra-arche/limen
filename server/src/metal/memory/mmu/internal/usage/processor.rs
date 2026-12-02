@@ -1,13 +1,13 @@
 //! The exclusive native control retained by one processor across tree handoffs.
 use super::{
-    LocalContext, LocalTableError, RetainedRoot, Stage, TableError, TableMaterial, TurnMode, Usage,
+    LocalContext, LocalTableError, QualifiedRoot, Stage, TableError, TableMaterial, TurnMode, Usage,
 };
 use crate::metal::memory::mmu::treaty::Context;
 
 type Control = &'static mut LocalContext<'static>;
 
 enum Position<M: TableMaterial> {
-    Unbound(Control, Option<RetainedRoot<M>>),
+    Unbound(Control, Option<QualifiedRoot<M>>),
     Bound(Usage<'static, 'static, M>),
 }
 
@@ -48,7 +48,7 @@ impl<M: TableMaterial> ProcessorControl<M> {
         }
     }
 
-    pub(crate) fn receive(&mut self, tree: RetainedRoot<M>) {
+    pub(crate) fn receive(&mut self, tree: QualifiedRoot<M>) {
         let Some(Position::Unbound(_, slot @ None)) = &mut self.position else {
             unreachable!("tree received on idle processor")
         };
@@ -71,13 +71,13 @@ impl<M: TableMaterial> ProcessorControl<M> {
 
     pub(crate) fn root_id(&self) -> Option<crate::metal::memory::mmu::table::TableId> {
         match self.position.as_ref()? {
-            Position::Unbound(_, root) => root.as_ref().map(RetainedRoot::id),
+            Position::Unbound(_, root) => root.as_ref().map(QualifiedRoot::id),
             Position::Bound(usage) => usage.root_id(),
         }
     }
 
     /// Take the settled original tree inside its receiving owner's commit.
-    pub(crate) fn take_tree(&mut self) -> RetainedRoot<M> {
+    pub(crate) fn take_tree(&mut self) -> QualifiedRoot<M> {
         let Some(Position::Unbound(_, tree)) = &mut self.position else {
             unreachable!("unsettled processor control")
         };

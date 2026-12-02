@@ -23,44 +23,44 @@ use crate::metal::memory::mmu::external::{amdvi, vtd};
 use crate::metal::memory::mmu::{
     external::{
         iommu,
-        table::{DeviceBinding, FrozenTree},
+        table::{DeviceBinding, Root},
         usage::{Usage, UsagePhase},
     },
-    table::{Retirement, TableError, TableId, TableProgress},
+    table::{Retirement, RootAddress, TableError, TableId, TableProgress},
     treaty::{BindingControl, TableMaterial},
 };
 
 /// The exact frozen tree delivered by the platform. Each format retains the
 /// original Cell table material and native descriptor layout.
 pub enum DeviceRoot<M: TableMaterial> {
-    Riscv(FrozenTree<M, iommu::translation::Sv39>),
+    Riscv(Root<M, iommu::translation::Sv39>),
     #[cfg(target_arch = "aarch64")]
-    Smmu(FrozenTree<M, smmu::translation::Format>),
+    Smmu(Root<M, smmu::translation::Format>),
     #[cfg(target_arch = "x86_64")]
-    Vtd(FrozenTree<M, vtd::translation::Format>),
+    Vtd(Root<M, vtd::translation::Format>),
     #[cfg(target_arch = "x86_64")]
-    Amdvi(FrozenTree<M, amdvi::translation::Format>),
+    Amdvi(Root<M, amdvi::translation::Format>),
 }
-impl<M: TableMaterial> From<FrozenTree<M, iommu::translation::Sv39>> for DeviceRoot<M> {
-    fn from(tree: FrozenTree<M, iommu::translation::Sv39>) -> Self {
+impl<M: TableMaterial> From<Root<M, iommu::translation::Sv39>> for DeviceRoot<M> {
+    fn from(tree: Root<M, iommu::translation::Sv39>) -> Self {
         Self::Riscv(tree)
     }
 }
 #[cfg(target_arch = "aarch64")]
-impl<M: TableMaterial> From<FrozenTree<M, smmu::translation::Format>> for DeviceRoot<M> {
-    fn from(tree: FrozenTree<M, smmu::translation::Format>) -> Self {
+impl<M: TableMaterial> From<Root<M, smmu::translation::Format>> for DeviceRoot<M> {
+    fn from(tree: Root<M, smmu::translation::Format>) -> Self {
         Self::Smmu(tree)
     }
 }
 #[cfg(target_arch = "x86_64")]
-impl<M: TableMaterial> From<FrozenTree<M, vtd::translation::Format>> for DeviceRoot<M> {
-    fn from(tree: FrozenTree<M, vtd::translation::Format>) -> Self {
+impl<M: TableMaterial> From<Root<M, vtd::translation::Format>> for DeviceRoot<M> {
+    fn from(tree: Root<M, vtd::translation::Format>) -> Self {
         Self::Vtd(tree)
     }
 }
 #[cfg(target_arch = "x86_64")]
-impl<M: TableMaterial> From<FrozenTree<M, amdvi::translation::Format>> for DeviceRoot<M> {
-    fn from(tree: FrozenTree<M, amdvi::translation::Format>) -> Self {
+impl<M: TableMaterial> From<Root<M, amdvi::translation::Format>> for DeviceRoot<M> {
+    fn from(tree: Root<M, amdvi::translation::Format>) -> Self {
         Self::Amdvi(tree)
     }
 }
@@ -192,6 +192,13 @@ impl<M: TableMaterial> DeviceRoot<M> {
         with_root!(self, |tree| tree.id())
     }
 
+    pub(crate) fn observe_address(
+        &self,
+        mode: TurnMode,
+    ) -> Result<RootAddress, TableError<M::Error>> {
+        with_root!(self, |tree| tree.observe_address(mode))
+    }
+
     pub(crate) unsafe fn begin_retirement(
         self,
         mode: TurnMode,
@@ -218,30 +225,31 @@ impl<M: TableMaterial> DeviceRoot<M> {
     pub(crate) unsafe fn begin_binding(
         self,
         controller: &mut Controller,
+        address: &RootAddress,
         input: u32,
         tag: u32,
     ) -> Result<Bound<M>, (Self, Error)> {
         match (self, controller) {
             (Self::Riscv(tree), Controller::Riscv(controller)) => {
-                unsafe { tree.begin_native(controller, input, tag) }
+                unsafe { tree.begin_native(controller, address, input, tag) }
                     .map(Bound::Riscv)
                     .map_err(|(tree, e)| (Self::Riscv(tree), Error::Iommu(e)))
             }
             #[cfg(target_arch = "aarch64")]
             (Self::Smmu(tree), Controller::Smmu(controller)) => {
-                unsafe { tree.begin_native(controller, input, tag) }
+                unsafe { tree.begin_native(controller, address, input, tag) }
                     .map(Bound::Smmu)
                     .map_err(|(tree, e)| (Self::Smmu(tree), Error::Smmu(e)))
             }
             #[cfg(target_arch = "x86_64")]
             (Self::Vtd(tree), Controller::Vtd(controller)) => {
-                unsafe { tree.begin_native(controller, input, tag) }
+                unsafe { tree.begin_native(controller, address, input, tag) }
                     .map(Bound::Vtd)
                     .map_err(|(tree, e)| (Self::Vtd(tree), Error::Vtd(e)))
             }
             #[cfg(target_arch = "x86_64")]
             (Self::Amdvi(tree), Controller::Amdvi(controller)) => {
-                unsafe { tree.begin_native(controller, input, tag) }
+                unsafe { tree.begin_native(controller, address, input, tag) }
                     .map(Bound::Amdvi)
                     .map_err(|(tree, e)| (Self::Amdvi(tree), Error::Amdvi(e)))
             }

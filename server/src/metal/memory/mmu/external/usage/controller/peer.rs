@@ -56,11 +56,15 @@ impl Peer {
         controller: &NativeController,
         primary: u32,
         root: &DeviceRoot<M>,
+        address: &crate::metal::memory::mmu::table::RootAddress,
         tag: u32,
     ) -> Result<(), Error> {
+        if !address.matches(root.id()) {
+            return Err(Error::Scope);
+        }
         match (controller, root) {
-            (NativeController::Riscv(controller), DeviceRoot::Riscv(tree)) => controller
-                .check_pair(primary, self.input, tree.physical(), tag)
+            (NativeController::Riscv(controller), DeviceRoot::Riscv(_)) => controller
+                .check_pair(primary, self.input, address.physical(), tag)
                 .map_err(Error::Iommu),
             #[cfg(not(target_arch = "riscv64"))]
             _ => Err(Error::Scope),

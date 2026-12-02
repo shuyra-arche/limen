@@ -93,7 +93,7 @@ static mut GROUPS: [GroupSlot<'static, Segment>; 1] = [const { GroupSlot::EMPTY 
 static mut POOL: MaybeUninit<CagePool> = MaybeUninit::uninit();
 const POOL_BASE: u64 = 0x8431_0000;
 
-type FrozenRoot = limen_server::metal::memory::mmu::internal::RetainedRoot<super::CellPage>;
+type FrozenRoot = limen_server::metal::memory::mmu::internal::QualifiedRoot<super::CellPage>;
 static RETURNED_ROOT: TurnLock<Option<FrozenRoot>> = TurnLock::new(None);
 
 /// The major keeps the checked firmware bytes mapped until this handshake

@@ -4,26 +4,34 @@ use super::{
     BorrowedBranch, Exposure, LocalTableError, Node, Stage, TableError, TableId, TableMaterial,
     TableStore, TurnMode, Usage, descriptor, private_entry,
 };
-use crate::metal::memory::mmu::treaty::{LocalContext, SwitchError};
+use crate::metal::memory::mmu::internal::InternalFormat;
 #[cfg(limen_cooperative)]
-use crate::metal::memory::mmu::{internal::InternalFormat, internal::format::CLAIM_WORDS};
+use crate::metal::memory::mmu::internal::format::CLAIM_WORDS;
+use crate::metal::memory::mmu::{
+    table::Root,
+    treaty::{LocalContext, SwitchError},
+};
 use limen_treaty::model::PhysicalAddress;
 
 /// Linear ownership of a frozen tree with no outstanding installation.
 /// The original TableStore retains every physical page. Dropping the handle
 /// leaves that material retained.
 #[must_use]
-pub struct RetainedRoot<M: TableMaterial> {
-    pub(super) table: &'static TableStore<M>,
-    pub(super) id: TableId,
+pub struct QualifiedRoot<M: TableMaterial> {
+    pub(super) root: Root<M, InternalFormat>,
     #[cfg(limen_cooperative)]
+    pub(super) layout: Layout,
+}
+
+#[cfg(limen_cooperative)]
+pub(super) struct Layout {
     pub(super) available: [u64; CLAIM_WORDS],
 }
 
-impl<M: TableMaterial> RetainedRoot<M> {
+impl<M: TableMaterial> QualifiedRoot<M> {
     /// Identity of this original table allocation through transfer and withdrawal.
     pub fn id(&self) -> TableId {
-        self.id
+        self.root.id()
     }
 
     /// Freeze an initialized private root without selecting a processor.
@@ -47,53 +55,52 @@ impl<M: TableMaterial> RetainedRoot<M> {
         borrowed: Option<BorrowedBranch>,
         qualify: impl FnOnce(PhysicalAddress) -> Result<R, SwitchError>,
     ) -> Result<(Self, R), LocalTableError<M::Error>> {
-        if table.level.checked_add(1) != Some(table.format.levels()) {
-            return Err(TableError::Layout.into());
-        }
         #[cfg(limen_cooperative)]
         let mut available = [0u64; CLAIM_WORDS];
-        let qualification = table.with_node(id, mode, |node, held| {
-            let page = node.private()?;
-            let qualification = match qualify(page.physical().start()) {
-                Ok(value) => value,
-                Err(error) => return Ok(Err(error)),
-            };
-            #[cfg(limen_cooperative)]
-            {
-                let bytes = page.material.bytes(held).map_err(TableError::Material)?;
-                let entries = descriptor::entries(bytes).ok_or(TableError::Layout)?;
-                for (index, entry) in entries.iter().enumerate() {
-                    if borrowed.is_none_or(|branch| branch.index != index)
-                        && unsafe { descriptor::decode(entry) } == 0
-                    {
-                        available[index / 64] |= 1 << (index % 64);
+        let (root, qualification) = Root::freeze::<_, LocalTableError<M::Error>>(
+            table,
+            id,
+            table.format.levels(),
+            mode,
+            |page, held| {
+                let qualification = qualify(page.physical().start())?;
+                #[cfg(limen_cooperative)]
+                {
+                    let bytes = page.material.bytes(held).map_err(TableError::Material)?;
+                    let entries = descriptor::entries(bytes).ok_or(TableError::Layout)?;
+                    for (index, entry) in entries.iter().enumerate() {
+                        if borrowed.is_none_or(|branch| branch.index != index)
+                            && unsafe { descriptor::decode(entry) } == 0
+                        {
+                            available[index / 64] |= 1 << (index % 64);
+                        }
                     }
                 }
-            }
-            if let Some(branch) = borrowed {
-                let entry = private_entry(page, held, branch.index)?;
-                if unsafe { descriptor::decode(entry) } != 0 {
-                    return Err(TableError::Occupied);
-                }
-                descriptor::encode(entry, branch.descriptor);
-            }
-            if let Err(error) = page.freeze_root(held, borrowed) {
                 if let Some(branch) = borrowed {
-                    descriptor::encode(
-                        private_entry(page, held, branch.index).expect("unchanged private root"),
-                        0,
-                    );
+                    let entry = private_entry(page, held, branch.index)?;
+                    if unsafe { descriptor::decode(entry) } != 0 {
+                        return Err(TableError::Occupied.into());
+                    }
+                    descriptor::encode(entry, branch.descriptor);
                 }
-                return Err(error);
-            }
-            Ok(Ok(qualification))
-        })??;
+                if let Err(error) = page.freeze_root(held, borrowed) {
+                    if let Some(branch) = borrowed {
+                        descriptor::encode(
+                            private_entry(page, held, branch.index)
+                                .expect("unchanged private root"),
+                            0,
+                        );
+                    }
+                    return Err(error.into());
+                }
+                Ok(qualification)
+            },
+        )?;
         Ok((
             Self {
-                table,
-                id,
+                root,
                 #[cfg(limen_cooperative)]
-                available,
+                layout: Layout { available },
             },
             qualification,
         ))
@@ -131,14 +138,14 @@ impl<M: TableMaterial> RetainedRoot<M> {
         let Some(previous) = control.current() else {
             return Err((self, control, SwitchError::Unconfirmed.into()));
         };
-        let next = self.table.with_node(self.id, mode, |node, _| {
+        let next = self.root.table.with_node(self.root.id(), mode, |node, _| {
             let Node::Admitted(page) = node else {
                 return Err(TableError::State);
             };
             if page.exposure != Exposure::Root(None) {
                 return Err(TableError::State);
             }
-            Ok(unsafe { control.prepare_table(self.table.format, page.physical().start()) })
+            Ok(unsafe { control.prepare_table(self.root.table.format, page.physical().start()) })
         });
         match next {
             Ok(Ok(next)) => Ok(Usage::from_tree(self, control, previous, next)),
@@ -154,8 +161,9 @@ impl<M: TableMaterial> RetainedRoot<M> {
         self,
         mode: TurnMode,
     ) -> Result<RootRetirement<M>, (Self, TableError<M::Error>)> {
-        unsafe { self.table.retire_unbound_root(self.id, None, mode) }
-            .map_err(|error| (self, error))
+        let Self { root, layout } = self;
+        unsafe { root.retire_original(None, mode) }
+            .map_err(|(root, error)| (Self { root, layout }, error))
     }
 }
 
@@ -166,7 +174,7 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     /// Transfer a never-installed or fully withdrawn private tree. A live
     /// installation, pending write or borrowed predecessor stays with its
     /// original local owner. Failure returns that owner for retry/retirement.
-    pub fn detach(self, mode: TurnMode) -> Result<RetainedRoot<M>, (Self, TableError<M::Error>)> {
+    pub fn detach(self, mode: TurnMode) -> Result<QualifiedRoot<M>, (Self, TableError<M::Error>)> {
         self.detach_control(mode).map(|(tree, _)| tree)
     }
 
@@ -174,29 +182,25 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     pub(crate) fn detach_control(
         self,
         mode: TurnMode,
-    ) -> Result<(RetainedRoot<M>, &'control mut LocalContext<'scope>), (Self, TableError<M::Error>)>
+    ) -> Result<(QualifiedRoot<M>, &'control mut LocalContext<'scope>), (Self, TableError<M::Error>)>
     {
         if !matches!(self.stage, Stage::Prepared | Stage::Restored) {
             return Err((self, TableError::State));
         }
-        let transferable = self.table.with_node(self.id, mode, |node, _| match node {
-            Node::Admitted(page) if page.exposure == Exposure::Root(None) => Ok(()),
-            Node::Admitted(page) if matches!(page.exposure, Exposure::Root(Some(_))) => {
-                Err(TableError::Scope)
-            }
-            _ => Err(TableError::State),
-        });
+        let transferable = self
+            .tree
+            .root
+            .table
+            .with_node(self.tree.root.id(), mode, |node, _| match node {
+                Node::Admitted(page) if page.exposure == Exposure::Root(None) => Ok(()),
+                Node::Admitted(page) if matches!(page.exposure, Exposure::Root(Some(_))) => {
+                    Err(TableError::Scope)
+                }
+                _ => Err(TableError::State),
+            });
         if let Err(error) = transferable {
             return Err((self, error));
         }
-        Ok((
-            RetainedRoot {
-                table: self.table,
-                id: self.id,
-                #[cfg(limen_cooperative)]
-                available: self.available,
-            },
-            self.control,
-        ))
+        Ok((self.tree, self.control))
     }
 }

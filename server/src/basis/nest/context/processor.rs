@@ -3,7 +3,7 @@ use core::cell::RefCell;
 
 use super::{CellPage, ContextId, Error, Material, Nest, NestWorker, Phase, TurnMode};
 use crate::metal::memory::mmu::{
-    internal::{RetainedRoot, usage::ProcessorControl},
+    internal::{QualifiedRoot, usage::ProcessorControl},
     treaty::{Context, LocalContext},
 };
 
@@ -17,11 +17,11 @@ pub enum CpuUse {
 }
 
 pub(super) enum ProcessorState {
-    Offered(usize, RetainedRoot<CellPage>),
+    Offered(usize, QualifiedRoot<CellPage>),
     Starting(usize),
     Installed(Context),
     Withdrawing(usize),
-    Returned(RetainedRoot<CellPage>),
+    Returned(QualifiedRoot<CellPage>),
 }
 
 impl ProcessorState {

@@ -232,7 +232,7 @@ pub(super) fn check_empty_domain() -> Domain {
 }
 
 pub(super) fn start(
-    root: RetainedRoot<CellPage>,
+    root: QualifiedRoot<CellPage>,
     firmware: core::ops::Range<usize>,
     domain: Domain,
 ) {
@@ -442,7 +442,7 @@ pub(super) fn check(
         count: 0,
     };
     let node = prepare_working_tree(&mut peer, boot, range, None);
-    let root = unsafe { RetainedRoot::prepare(node.store, node.id, Fast) }.unwrap();
+    let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     let (first, left) = unsafe {
         MAJOR.publish(
