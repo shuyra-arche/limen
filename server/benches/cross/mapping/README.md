@@ -59,7 +59,9 @@ contains separate requested and successfully-held deduplicated physical lock
 maxima, call counts and unavailable parameters. A nonzero unavailable count
 is incomplete measurement. If argument DWARF is missing, inspect this exact
 image's entry disassembly and supply the actual count expressions with
-`$turn_count_expression` and `$turn_held_count_expression`. Requested sets
+`$turn_count_expression` and `$turn_held_count_expression`. If the debugger
+cannot decode a target symbol, provide that exact image's raw symbol or
+address through `$turn_request_boundary` and `$turn_held_boundary`. Requested sets
 include rejected acquisitions. The source role/workspace bounds remain
 distinct from both observed maxima. Debugger overhead is not a timing result.
 

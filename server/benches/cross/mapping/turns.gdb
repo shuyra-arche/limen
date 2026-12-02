@@ -4,6 +4,8 @@
 # If this exact image omits argument DWARF, first check its entry disassembly,
 # then supply the actual count locations with $turn_count_expression and
 # $turn_held_count_expression. Do not reuse another image's register layout.
+# Raw symbol or address breakpoints may be supplied with $turn_request_boundary
+# and $turn_held_boundary when the debugger cannot decode the target symbols.
 set pagination off
 set confirm off
 set print frame-arguments none
@@ -19,7 +21,7 @@ class Boundary(gdb.Breakpoint):
     def __init__(self, name, function, expression):
         super().__init__(function, internal=True)
         self.boundary = name
-        self.expression = expression
+        self.count_expression = expression
         self.calls = 0
         self.maximum = 0
         self.unavailable = 0
@@ -28,8 +30,8 @@ class Boundary(gdb.Breakpoint):
     def stop(self):
         self.calls += 1
         try:
-            if self.expression:
-                count = int(gdb.parse_and_eval(self.expression))
+            if self.count_expression:
+                count = int(gdb.parse_and_eval(self.count_expression))
             elif self.boundary == "requested":
                 count = int(gdb.selected_frame().read_var("count"))
             else:
@@ -53,12 +55,14 @@ class Boundary(gdb.Breakpoint):
     def summary(self):
         return {"calls": self.calls, "maximum": self.maximum,
                 "unavailable": self.unavailable, "threads": self.threads,
-                "argument": self.expression or ("DWARF count" if
+                "argument": self.count_expression or ("DWARF count" if
                     self.boundary == "requested" else "DWARF self.count")}
 
-requested = Boundary("requested", "limen_server::metal::sync::local::begin_turn",
+requested = Boundary("requested", configured("turn_request_boundary") or
+                     "limen_server::metal::sync::local::begin_turn",
                      configured("turn_count_expression"))
-held = Boundary("held", "limen_server::metal::sync::local::TurnParticipation::held",
+held = Boundary("held", configured("turn_held_boundary") or
+                "limen_server::metal::sync::local::TurnParticipation::held",
                 configured("turn_held_count_expression"))
 try:
     gdb.execute("continue")
