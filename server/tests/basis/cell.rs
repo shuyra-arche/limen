@@ -186,3 +186,48 @@ fn shared_access_and_preparation_retain_independent_obligations() {
     store.settle(&third, consumer).unwrap();
     assert_eq!(store.retained(), 0);
 }
+
+#[test]
+fn slot_kind_is_fixed_before_any_instance_is_published() {
+    let storage = std::boxed::Box::leak(std::boxed::Box::new(AccessStorage::<1>::new()));
+    let ordinary = std::boxed::Box::leak(std::boxed::Box::new(
+        CellSlot::for_ordinary(storage).unwrap(),
+    ));
+    let table = std::boxed::Box::leak(std::boxed::Box::new(CellSlot::for_table()));
+    let owner = TableOwner {
+        scope: 1,
+        generation: Generation::FIRST,
+    };
+    let mut workspace = TurnWorkspace::<2>::new();
+    let mut plan = workspace.plan();
+    ordinary.plan(&mut plan);
+    table.plan(&mut plan);
+    plan.acquire(TurnMode::Fast, |held| {
+        assert!(matches!(
+            ordinary.preflight_publication(held, Role::Table(owner)),
+            Err(Error::Scope)
+        ));
+        assert!(matches!(
+            table.preflight_publication(held, Role::Ordinary),
+            Err(Error::Scope)
+        ));
+        let ordinary_id = ordinary
+            .preflight_publication(held, Role::Ordinary)
+            .unwrap()
+            .id;
+        let table_id = table
+            .preflight_publication(held, Role::Table(owner))
+            .unwrap()
+            .id;
+        assert_ne!(ordinary_id, table_id);
+        assert_eq!(ordinary_id.generation, Generation::FIRST);
+        assert_eq!(table_id.generation, Generation::FIRST);
+        for slot in [&*ordinary, &*table] {
+            let state = held.access(&slot.0).unwrap();
+            assert!(!state.occupied());
+            assert!(state.accesses_empty());
+            assert_eq!(state.generation, None);
+        }
+    })
+    .unwrap();
+}

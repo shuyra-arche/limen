@@ -5,8 +5,8 @@ use super::super::AccessConsumer;
 #[cfg(any(limen_cooperative, test))]
 use super::super::maintenance::{MaintenanceId, RoundProgress};
 use super::super::{
-    AccessId, AccessPreparation, AccessState, Admission, CellId, CellOrigin, CellSlot, Error, Role,
-    State, TurnMode,
+    AccessId, AccessPreparation, AccessState, Admission, CellId, CellOrigin, CellSlot, Error, State,
+    TurnMode,
 };
 
 /// A single original position is examined per discovery step. End means
@@ -99,10 +99,7 @@ impl AccessCursor {
         {
             return Err(Error::Scope);
         }
-        let record = state.cell.as_ref().ok_or(Error::Scope)?;
-        if record.role != Role::Ordinary {
-            return Err(Error::Scope);
-        }
+        let record = state.ordinary()?.record.as_ref().ok_or(Error::Scope)?;
         match (self.gate, record.admission) {
             (Gate::Shut { next }, Admission::Shut) => Ok(next),
             #[cfg(any(limen_cooperative, test))]
@@ -136,9 +133,8 @@ impl AccessCursor {
             Gate::Shut { next: current } => *current = next,
             #[cfg(any(limen_cooperative, test))]
             Gate::Maintenance(_) => {
-                let Admission::Maintaining(maintenance) =
-                    &mut state.cell.as_mut().expect("live Cell").admission
-                else {
+                let record = state.ordinary_mut()?.record.as_mut().expect("live Cell");
+                let Admission::Maintaining(maintenance) = &mut record.admission else {
                     unreachable!("validated maintenance cursor");
                 };
                 maintenance.progress = RoundProgress::Draining { next };
@@ -149,7 +145,7 @@ impl AccessCursor {
 
     fn position(&self, state: &mut State) -> Result<Position, Error> {
         let next = self.next(state)?;
-        let store = state.accesses.ordinary()?;
+        let store = &state.ordinary()?.accesses;
         if next >= store.entries.capacity() {
             return Ok(Position::End);
         }

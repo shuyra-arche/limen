@@ -126,8 +126,8 @@ impl ByteRequest {
                 return Err(Error::Scope);
             }
             let state = held.access(&input.slot().0).expect("Cell");
-            let record = state.cell.as_ref().ok_or(Error::Scope)?;
-            let Storage::Retained(storage) = &record.storage else {
+            let record = state.ordinary()?.record.as_ref().ok_or(Error::Scope)?;
+            let OrdinaryMaterial::Retained(storage) = &record.storage else {
                 return Err(Error::Access);
             };
             if !storage
@@ -215,8 +215,8 @@ impl ByteRequest {
                 return Err(Error::Scope);
             };
             let run = live && source_open && !s.shut && p.access.admission_open(&cell)?;
-            let storage = &cell.state.cell.as_ref().ok_or(Error::Scope)?.storage;
-            let Storage::Retained(storage) = storage else {
+            let record = cell.state.ordinary()?.record.as_ref().ok_or(Error::Scope)?;
+            let OrdinaryMaterial::Retained(storage) = &record.storage else {
                 return Err(Error::Access);
             };
             let bytes = storage.bytes_in(p.range).ok_or(Error::Scope)?;

@@ -39,11 +39,12 @@ impl AccessPreparation {
                 .ok_or(Error::Scope)
         })??;
         slot.0.acquire(|state| {
-            let cell = state.cell.as_ref().ok_or(Error::Scope)?;
             if state.generation != Some(id.0.scope().generation) {
                 return Err(Error::Scope);
             }
-            let record = state.accesses.ordinary()?.original(id)?;
+            let ordinary = state.ordinary_mut()?;
+            let cell = ordinary.record.as_ref().ok_or(Error::Scope)?;
+            let record = ordinary.accesses.original(id)?;
             if !matches!(record.state, AccessState::Prepared { receiver, source }
                 if ptr::eq(receiver, self) && ptr::eq(source, original_source))
             {
@@ -85,10 +86,11 @@ impl PreparedAccess {
         let cell = held
             .access(&self.slot.0)
             .ok_or(Error::Scope)?
-            .cell
+            .ordinary()?
+            .record
             .as_ref()
             .ok_or(Error::Scope)?;
-        let super::super::Storage::Retained(ram) = &cell.storage else {
+        let super::super::OrdinaryMaterial::Retained(ram) = &cell.storage else {
             return Err(Error::Access);
         };
         if ram
@@ -168,13 +170,13 @@ impl PreparedAccess {
             return Err(Error::Scope);
         }
         let state = locked.state;
-        let cell = state.cell.as_ref().ok_or(Error::Scope)?;
         if state.generation != Some(cell_id.generation)
-            || cell.role != Role::Ordinary
             || cell_id.slot != ptr::from_ref(self.slot).addr()
         {
             return Err(Error::Scope);
         }
+        let ordinary = state.ordinary_mut()?;
+        let cell = ordinary.record.as_ref().ok_or(Error::Scope)?;
         if cell.admission != Admission::Open {
             return Err(Error::Shut);
         }
@@ -182,11 +184,11 @@ impl PreparedAccess {
             return Err(Error::Scope);
         }
         if matches!(acceptance, Some(Acceptance::Exclusive(_)))
-            && !matches!(cell.storage, super::super::Storage::Retained(_))
+            && !matches!(cell.storage, super::super::OrdinaryMaterial::Retained(_))
         {
             return Err(Error::Access);
         }
-        let store = state.accesses.ordinary()?;
+        let store = &mut ordinary.accesses;
         match acceptance {
             Some(Acceptance::Shared(owner)) => store.accept_shared(
                 &original.access,
@@ -320,7 +322,8 @@ impl AcceptedAccess {
         {
             return Err(Error::Scope);
         }
-        Ok(held.state.cell.as_ref().ok_or(Error::Scope)?.admission == Admission::Open)
+        let record = held.state.ordinary()?.record.as_ref().ok_or(Error::Scope)?;
+        Ok(record.admission == Admission::Open)
     }
 
     fn original_locked<'a>(
@@ -334,12 +337,13 @@ impl AcceptedAccess {
         }
         let state = &mut *held.state;
         let id = self.access.id;
-        let cell = state.cell.as_ref().ok_or(Error::Scope)?;
-        if state.generation != Some(id.0.scope().generation) || cell.role != Role::Ordinary {
+        if state.generation != Some(id.0.scope().generation) {
             return Err(Error::Scope);
         }
+        let ordinary = state.ordinary_mut()?;
+        let cell = ordinary.record.as_ref().ok_or(Error::Scope)?;
         let base = cell.allocation.physical().start();
-        let record = state.accesses.ordinary()?.original(id)?;
+        let record = ordinary.accesses.original(id)?;
         record.check_consumer(&self.access, owner)?;
         if physical(base, record.range)? != extent {
             return Err(Error::Scope);
@@ -415,11 +419,11 @@ impl AcceptedAccess {
     }
 
     fn settle(&self, held: &mut super::super::CellTurn<'_>, owner: AccessConsumer) {
-        let store = held
+        let store = &mut held
             .state
-            .accesses
-            .ordinary()
-            .expect("validated ordinary access store");
+            .ordinary_mut()
+            .expect("validated ordinary access store")
+            .accesses;
         store
             .settle(&self.access, owner)
             .expect("validated original accepted access");

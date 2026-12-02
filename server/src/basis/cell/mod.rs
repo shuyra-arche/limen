@@ -37,17 +37,96 @@ pub struct CellRegion {
 
 struct State {
     generation: Option<Generation>,
-    cell: Option<Record>,
-    accesses: AccessStore,
+    body: SlotBody,
 }
 
-struct Record {
+/// The slot kind is fixed at construction, including across instance reuse.
+enum SlotBody {
+    Ordinary(OrdinarySlot),
+    Table(TableSlot),
+}
+
+struct OrdinarySlot {
+    record: Option<OrdinaryRecord>,
+    accesses: OrdinaryAccesses,
+}
+
+struct TableSlot {
+    record: Option<TableRecord>,
+    access: Option<AccessRecord<AccessPhase>>,
+}
+
+struct OrdinaryRecord {
     allocation: Allocation,
-    storage: Storage,
-    role: Role,
+    storage: OrdinaryMaterial,
     admission: Admission,
     #[cfg(any(limen_cooperative, test))]
     last_maintenance: Option<Generation>,
+}
+
+struct TableRecord {
+    allocation: Allocation,
+    owner: TableOwner,
+    storage: TableMaterial,
+}
+
+enum OrdinaryMaterial {
+    Retained(RetainedRange<'static>),
+    #[cfg(any(limen_cooperative, test))]
+    WithMaintenanceReceiver,
+}
+
+enum TableMaterial {
+    Exclusive(MappedRange<'static>),
+    Retained(RetainedRange<'static>),
+}
+
+impl State {
+    fn occupied(&self) -> bool {
+        match &self.body {
+            SlotBody::Ordinary(slot) => slot.record.is_some(),
+            SlotBody::Table(slot) => slot.record.is_some(),
+        }
+    }
+
+    fn accesses_empty(&self) -> bool {
+        match &self.body {
+            SlotBody::Ordinary(slot) => slot.accesses.is_empty(),
+            SlotBody::Table(slot) => slot.access.is_none(),
+        }
+    }
+
+    fn ordinary(&self) -> Result<&OrdinarySlot, Error> {
+        match &self.body {
+            SlotBody::Ordinary(slot) => Ok(slot),
+            SlotBody::Table(_) => Err(Error::Scope),
+        }
+    }
+
+    fn ordinary_mut(&mut self) -> Result<&mut OrdinarySlot, Error> {
+        match &mut self.body {
+            SlotBody::Ordinary(slot) => Ok(slot),
+            SlotBody::Table(_) => Err(Error::Scope),
+        }
+    }
+
+    fn table_mut(&mut self) -> Result<&mut TableSlot, Error> {
+        match &mut self.body {
+            SlotBody::Table(slot) => Ok(slot),
+            SlotBody::Ordinary(_) => Err(Error::Scope),
+        }
+    }
+}
+
+impl TableSlot {
+    fn accepted(&self, access: &CellAccess) -> Result<&AccessRecord<AccessPhase>, Error> {
+        let record = self.access.as_ref().ok_or(Error::Access)?;
+        record.check(access)?;
+        if record.state != AccessPhase::Accepted {
+            return Err(Error::Access);
+        }
+        Ok(record)
+    }
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -79,13 +158,6 @@ struct Publication {
     role: Role,
 }
 
-enum Storage {
-    Exclusive(MappedRange<'static>),
-    Retained(RetainedRange<'static>),
-    #[cfg(any(limen_cooperative, test))]
-    WithMaintenanceReceiver,
-}
-
 fn full_range(physical: PhysicalRange) -> ByteRange {
     ByteRange::new(ByteOffset::new(0), ByteOffset::new(physical.length().get()))
         .expect("nonempty physical range")
@@ -104,8 +176,10 @@ impl CellSlot {
     pub const fn for_table() -> Self {
         Self(TurnLock::new(State {
             generation: None,
-            cell: None,
-            accesses: AccessStore::Table(None),
+            body: SlotBody::Table(TableSlot {
+                record: None,
+                access: None,
+            }),
         }))
     }
 
@@ -114,8 +188,10 @@ impl CellSlot {
     ) -> Result<Self, Error> {
         Ok(Self(TurnLock::new(State {
             generation: None,
-            cell: None,
-            accesses: AccessStore::Ordinary(OrdinaryAccesses::new(storage)?),
+            body: SlotBody::Ordinary(OrdinarySlot {
+                record: None,
+                accesses: OrdinaryAccesses::new(storage)?,
+            }),
         })))
     }
 
@@ -166,13 +242,13 @@ impl CellSlot {
     ) -> Result<Publication, Error> {
         let scope = core::ptr::from_ref(self).addr();
         let state = held.access(&self.0).ok_or(Error::Scope)?;
-        if state.cell.is_some() {
+        if state.occupied() {
             return Err(Error::Occupied);
         }
         if !matches!(
-            (&state.accesses, role),
-            (AccessStore::Table(_), Role::Table(_)) | (AccessStore::Ordinary(_), Role::Ordinary)
-        ) || !state.accesses.is_empty()
+            (&state.body, role),
+            (SlotBody::Table(_), Role::Table(_)) | (SlotBody::Ordinary(_), Role::Ordinary)
+        ) || !state.accesses_empty()
         {
             return Err(Error::Scope);
         }
@@ -197,23 +273,32 @@ impl CellSlot {
         let Publication { id, role } = publication;
         assert_eq!(id.slot, ptr::from_ref(self).addr());
         let state = held.access(&self.0).expect("preflighted Cell storage");
-        assert!(state.cell.is_none() && state.accesses.is_empty());
+        assert!(!state.occupied() && state.accesses_empty());
         assert_eq!(Generation::next(state.generation), Some(id.generation));
         let allocation = material.id();
         let physical = material.physical();
         let (issued, mapping) = material.into_parts();
-        state.cell = Some(Record {
-            allocation: issued,
-            storage: match role {
-                Role::Ordinary => Storage::Retained(mapping.into_retained()),
-                Role::Table(_) => Storage::Exclusive(mapping),
-            },
-            role,
-            admission,
-            #[cfg(any(limen_cooperative, test))]
-            last_maintenance: matches!(admission, Admission::Maintaining(_))
-                .then_some(Generation::FIRST),
-        });
+        match (&mut state.body, role) {
+            (SlotBody::Ordinary(slot), Role::Ordinary) => {
+                slot.record = Some(OrdinaryRecord {
+                    allocation: issued,
+                    storage: OrdinaryMaterial::Retained(mapping.into_retained()),
+                    admission,
+                    #[cfg(any(limen_cooperative, test))]
+                    last_maintenance: matches!(admission, Admission::Maintaining(_))
+                        .then_some(Generation::FIRST),
+                });
+            }
+            (SlotBody::Table(slot), Role::Table(owner)) => {
+                assert!(admission == Admission::Open);
+                slot.record = Some(TableRecord {
+                    allocation: issued,
+                    owner,
+                    storage: TableMaterial::Exclusive(mapping),
+                });
+            }
+            _ => unreachable!("preflighted fixed slot kind"),
+        }
         state.generation = Some(id.generation);
         (
             Cell(CellRef {
@@ -307,7 +392,7 @@ impl CellRef {
         let state = &mut *held.state;
         if !ptr::eq(self.slot, held.slot)
             || state.generation != Some(self.id.generation)
-            || state.cell.is_none()
+            || !state.occupied()
         {
             return Err(Error::Scope);
         }
@@ -360,7 +445,7 @@ pub use access::AccessConsumer;
 pub(in crate::basis) use access::Audience;
 use access::Preparation;
 pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
-use access::{AccessPhase, AccessRecord, AccessState, AccessStore, OrdinaryAccesses};
+use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
 mod origin;
 pub use origin::CellOrigin;
 use origin::Construction;

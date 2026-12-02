@@ -5,8 +5,8 @@ use core::{marker::PhantomData, ptr};
 use limen_treaty::model::PhysicalRange;
 
 use super::{
-    AccessId, AccessStore, Admission, Cell, CellId, CellRef, CellSlot, ControlRef, Error,
-    Generation, MaintenanceId, Record, Role, State, Storage, TurnAccess,
+    AccessId, Admission, Cell, CellId, CellRef, CellSlot, ControlRef, Error, Generation,
+    MaintenanceId, OrdinaryMaterial, OrdinaryRecord, Role, State, TurnAccess,
 };
 use crate::metal::memory::{
     access::treaty::ram::{RetainedRange, RetainedSnapshot},
@@ -40,11 +40,11 @@ fn retained(
     if state.generation != Some(original.id.generation) {
         return Err(Error::Scope);
     }
-    let record = state.cell.as_ref().ok_or(Error::Scope)?;
-    if record.role != Role::Ordinary || record.allocation.id() != original.allocation {
+    let record = state.ordinary()?.record.as_ref().ok_or(Error::Scope)?;
+    if record.allocation.id() != original.allocation {
         return Err(Error::Scope);
     }
-    let Storage::Retained(storage) = &record.storage else {
+    let OrdinaryMaterial::Retained(storage) = &record.storage else {
         return Err(Error::Access);
     };
     if storage.physical() != original.physical || record.allocation.physical() != original.physical
@@ -106,12 +106,17 @@ fn take_material(
 ) -> (Retired, RetainedRange<'static>) {
     cell.0.finish_conversion(held, source);
     let state = held.access(&cell.slot().0).expect("preflighted input Cell");
-    let Record {
+    let OrdinaryRecord {
         allocation,
         storage,
         ..
-    } = state.cell.take().expect("original conversion material");
-    let Storage::Retained(storage) = storage else {
+    } = state
+        .ordinary_mut()
+        .expect("original ordinary Cell")
+        .record
+        .take()
+        .expect("original conversion material");
+    let OrdinaryMaterial::Retained(storage) = storage else {
         unreachable!("quiescent ordinary Cell retained its storage");
     };
     // The exact synchronized round excluded every original access. Its
@@ -182,20 +187,10 @@ pub(in crate::basis) fn check_outputs<'held, const OUT: usize>(
         if slots[..index].iter().any(|prior| ptr::eq(*prior, slot)) {
             return Err(Error::Scope);
         }
-        let state = held.access(&slot.0).ok_or(Error::Scope)?;
-        if state.cell.is_some() {
-            return Err(Error::Occupied);
-        }
-        if !matches!(state.accesses, AccessStore::Ordinary(_)) || !state.accesses.is_empty() {
-            return Err(Error::Scope);
-        }
-        let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
+        let publication = slot.preflight_publication(held, Role::Ordinary)?;
         outputs[index] = Some(ConversionOutput {
             slot,
-            id: CellId {
-                slot: ptr::from_ref(slot).addr(),
-                generation,
-            },
+            id: publication.id,
             turn: PhantomData,
         });
     }
@@ -212,7 +207,7 @@ impl<'held> ConversionOutput<'held> {
         storage: RetainedRange<'static>,
     ) -> Cell {
         let state = held.access(&self.slot.0).expect("preflighted output Cell");
-        assert!(state.cell.is_none() && state.accesses.is_empty());
+        assert!(!state.occupied() && state.accesses_empty());
         assert_eq!(Generation::next(state.generation), Some(self.id.generation));
         let physical = allocation.physical();
         assert_eq!(storage.physical(), physical);
@@ -222,10 +217,10 @@ impl<'held> ConversionOutput<'held> {
             allocation: allocation.id(),
             physical,
         };
-        state.cell = Some(Record {
+        let slot = state.ordinary_mut().expect("preflighted ordinary output");
+        slot.record = Some(OrdinaryRecord {
             allocation,
-            storage: Storage::Retained(storage),
-            role: Role::Ordinary,
+            storage: OrdinaryMaterial::Retained(storage),
             admission: Admission::Open,
             last_maintenance: None,
         });

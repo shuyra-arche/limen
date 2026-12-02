@@ -3,8 +3,8 @@
 use core::mem::MaybeUninit;
 
 use super::{
-    AccessId, AccessPhase, AccessRecord, Admission, Cell, CellAccess, CellId, CellPermit, CellSlot,
-    CellTurn, Error, Record, Rights, Role, Storage, TableOwner, full_range,
+    AccessId, AccessPhase, AccessRecord, Cell, CellAccess, CellId, CellPermit, CellSlot, CellTurn,
+    Error, Rights, Role, TableMaterial as Material, TableOwner, TableRecord, full_range,
 };
 use crate::metal::identity::treaty::{Generation, Key, Slot};
 use crate::{
@@ -254,25 +254,21 @@ impl Cell {
         held: &'held mut CellTurn<'_>,
         permit: CellPermit,
     ) -> Result<&'held mut Option<AccessRecord<AccessPhase>>, Error> {
-        let state = self.state(held)?;
-        let record = state.cell.as_ref().expect("live Cell");
-        if record.admission != Admission::Open {
-            return Err(Error::Shut);
-        }
-        let Role::Table(_) = record.role else {
-            return Err(Error::Scope);
-        };
+        let slot = self.state(held)?.table_mut()?;
+        let record = slot.record.as_ref().expect("live Cell");
+        // The actual first holding is resolved by the original PreparedPage
+        // before this check; it owns the table's admission and shutdown.
         if permit.cell != self.0.id
-            || permit.role != record.role
+            || permit.role != Role::Table(record.owner)
             || permit.range != full_range(self.0.physical)
             || permit.rights != Rights::READ_WRITE
         {
             return Err(Error::Scope);
         }
-        state.accesses.table_mut()
+        Ok(&mut slot.access)
     }
 
-    pub(crate) fn prepare(
+    fn prepare(
         &self,
         held: &mut CellTurn<'_>,
         permit: CellPermit,
@@ -293,7 +289,7 @@ impl Cell {
         Ok(access)
     }
 
-    pub(crate) fn accept(
+    fn accept(
         &self,
         held: &mut CellTurn<'_>,
         permit: CellPermit,
@@ -317,10 +313,10 @@ impl Cell {
         held: &'held mut CellTurn<'_>,
         access: &CellAccess,
     ) -> Result<&'held mut [MaybeUninit<u8>], Error> {
-        let state = self.state(held)?;
-        let range = state.accesses.table_accepted(access)?.range;
-        let record = state.cell.as_mut().expect("live Cell");
-        let Storage::Exclusive(mapping) = &mut record.storage else {
+        let slot = self.state(held)?.table_mut()?;
+        let range = slot.accepted(access)?.range;
+        let record = slot.record.as_mut().expect("live Cell");
+        let Material::Exclusive(mapping) = &mut record.storage else {
             return Err(Error::Access);
         };
         let start = usize::try_from(range.start().get()).map_err(|_| Error::Scope)?;
@@ -336,15 +332,15 @@ impl Cell {
         held: &mut CellTurn<'_>,
         access: &CellAccess,
     ) -> Result<core::ptr::NonNull<[MaybeUninit<u8>]>, Error> {
-        let state = self.state(held)?;
-        let registered = state.accesses.table_accepted(access)?;
+        let slot = self.state(held)?.table_mut()?;
+        let registered = slot.accepted(access)?;
         if registered.range != full_range(self.0.physical)
             || registered.rights != Rights::READ_WRITE
         {
             return Err(Error::Scope);
         }
-        let record = state.cell.as_ref().expect("live Cell");
-        let Storage::Retained(storage) = &record.storage else {
+        let record = slot.record.as_ref().expect("live Cell");
+        let Material::Retained(storage) = &record.storage else {
             return Err(Error::Access);
         };
         Ok(storage.bytes())
@@ -352,18 +348,18 @@ impl Cell {
 
     /// Retain the exact storage while ending its exclusive byte reference.
     pub(crate) fn freeze(&self, held: &mut CellTurn<'_>, access: &CellAccess) -> Result<(), Error> {
-        let state = self.state(held)?;
-        state.accesses.table_accepted(access)?;
-        let record = state.cell.as_ref().expect("live Cell");
-        if !matches!(record.storage, Storage::Exclusive(_)) {
+        let slot = self.state(held)?.table_mut()?;
+        slot.accepted(access)?;
+        let record = slot.record.as_ref().expect("live Cell");
+        if !matches!(record.storage, Material::Exclusive(_)) {
             return Err(Error::Access);
         }
-        let record = held.state.cell.take().expect("checked Cell access");
-        let Storage::Exclusive(mapping) = record.storage else {
+        let record = slot.record.take().expect("checked Cell access");
+        let Material::Exclusive(mapping) = record.storage else {
             unreachable!("checked exclusive mapping");
         };
-        held.state.cell = Some(Record {
-            storage: Storage::Retained(mapping.into_retained()),
+        slot.record = Some(TableRecord {
+            storage: Material::Retained(mapping.into_retained()),
             ..record
         });
         Ok(())
@@ -377,18 +373,18 @@ impl Cell {
         held: &mut CellTurn<'_>,
         access: &CellAccess,
     ) -> Result<(), Error> {
-        let state = self.state(held)?;
-        state.accesses.table_accepted(access)?;
-        let record = state.cell.as_ref().expect("live Cell");
-        if !matches!(record.storage, Storage::Retained(_)) {
+        let slot = self.state(held)?.table_mut()?;
+        slot.accepted(access)?;
+        let record = slot.record.as_ref().expect("live Cell");
+        if !matches!(record.storage, Material::Retained(_)) {
             return Err(Error::Access);
         }
-        let record = held.state.cell.take().expect("checked Cell access");
-        let Storage::Retained(mapping) = record.storage else {
+        let record = slot.record.take().expect("checked Cell access");
+        let Material::Retained(mapping) = record.storage else {
             unreachable!("checked retained mapping");
         };
-        held.state.cell = Some(Record {
-            storage: Storage::Exclusive(unsafe { mapping.into_exclusive() }),
+        slot.record = Some(TableRecord {
+            storage: Material::Exclusive(unsafe { mapping.into_exclusive() }),
             ..record
         });
         Ok(())
@@ -404,28 +400,28 @@ impl Cell {
         owner: TableOwner,
         access: Option<&CellAccess>,
     ) -> Result<Retired, Error> {
-        let state = self.state(held)?;
-        let record = state.cell.as_ref().expect("live Cell");
-        let registered = state.accesses.table()?;
-        if record.role != Role::Table(owner) || registered.is_some() != access.is_some() {
+        let slot = self.state(held)?.table_mut()?;
+        let record = slot.record.as_ref().expect("live Cell");
+        let registered = &slot.access;
+        if record.owner != owner || registered.is_some() != access.is_some() {
             return Err(Error::Scope);
         }
         if let Some(access) = access {
             registered.as_ref().expect("registered use").check(access)?;
         }
-        if !matches!(record.storage, Storage::Exclusive(_)) {
+        if !matches!(record.storage, Material::Exclusive(_)) {
             return Err(Error::Access);
         }
-        let Record {
+        let TableRecord {
             allocation,
             storage,
             ..
-        } = state.cell.take().expect("validated Cell");
-        let Storage::Exclusive(_ended) = storage else {
+        } = slot.record.take().expect("validated Cell");
+        let Material::Exclusive(_ended) = storage else {
             unreachable!("checked exclusive mapping");
         };
         // Hardware reachability has ended and the former mapping is no longer used.
-        *state.accesses.table_mut().expect("validated table storage") = None;
+        slot.access = None;
         Ok(unsafe { allocation.retire() })
     }
 }

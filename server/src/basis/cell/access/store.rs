@@ -21,11 +21,6 @@ impl<const CAPACITY: usize> Default for AccessStorage<CAPACITY> {
     }
 }
 
-pub(in crate::basis::cell) enum AccessStore {
-    Table(Option<AccessRecord<AccessPhase>>),
-    Ordinary(OrdinaryAccesses),
-}
-
 pub(in crate::basis::cell) struct OrdinaryAccesses {
     pub(in crate::basis::cell) scope: usize,
     pub(in crate::basis::cell) entries: GenerationTable<'static, usize, AccessRecord>,
@@ -41,6 +36,14 @@ pub(in crate::basis::cell) struct OrdinaryAccesses {
 }
 
 impl OrdinaryAccesses {
+    pub(in crate::basis::cell) fn is_empty(&self) -> bool {
+        #[cfg(any(limen_cooperative, test))]
+        if self.exception.is_some() {
+            return false;
+        }
+        self.retained == 0
+    }
+
     pub(in crate::basis::cell) fn new<const CAPACITY: usize>(
         storage: &'static mut AccessStorage<CAPACITY>,
     ) -> Result<Self, Error> {
@@ -195,57 +198,5 @@ impl OrdinaryAccesses {
             .release(reclamation)
             .expect("settled access position");
         self.retained -= 1;
-    }
-}
-
-impl AccessStore {
-    pub(in crate::basis::cell) fn is_empty(&self) -> bool {
-        match self {
-            Self::Table(record) => record.is_none(),
-            Self::Ordinary(store) => {
-                #[cfg(any(limen_cooperative, test))]
-                if store.exception.is_some() {
-                    return false;
-                }
-                store.retained == 0
-            }
-        }
-    }
-
-    pub(in crate::basis::cell) fn table(
-        &self,
-    ) -> Result<&Option<AccessRecord<AccessPhase>>, Error> {
-        match self {
-            Self::Table(record) => Ok(record),
-            Self::Ordinary(_) => Err(Error::Scope),
-        }
-    }
-
-    pub(in crate::basis::cell) fn table_mut(
-        &mut self,
-    ) -> Result<&mut Option<AccessRecord<AccessPhase>>, Error> {
-        match self {
-            Self::Table(record) => Ok(record),
-            Self::Ordinary(_) => Err(Error::Scope),
-        }
-    }
-
-    pub(in crate::basis::cell) fn ordinary(&mut self) -> Result<&mut OrdinaryAccesses, Error> {
-        match self {
-            Self::Ordinary(store) => Ok(store),
-            Self::Table(_) => Err(Error::Scope),
-        }
-    }
-
-    pub(in crate::basis::cell) fn table_accepted(
-        &self,
-        access: &CellAccess,
-    ) -> Result<&AccessRecord<AccessPhase>, Error> {
-        let record = self.table()?.as_ref().ok_or(Error::Access)?;
-        record.check(access)?;
-        if record.state != AccessPhase::Accepted {
-            return Err(Error::Access);
-        }
-        Ok(record)
     }
 }

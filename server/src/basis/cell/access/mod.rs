@@ -18,7 +18,7 @@ pub use record::AccessConsumer;
 pub use record::AccessId;
 pub(in crate::basis::cell) use record::{AccessPhase, AccessRecord, AccessState};
 pub use store::AccessStorage;
-pub(in crate::basis::cell) use store::{AccessStore, OrdinaryAccesses};
+pub(in crate::basis::cell) use store::OrdinaryAccesses;
 
 mod discovery;
 pub use discovery::{AccessCursor, AccessDiscovery};
