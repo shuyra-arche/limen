@@ -436,11 +436,13 @@ impl Nest {
         })
     }
 
-    /// Accept an already installed root and publish the first Context grant
-    /// in the same Turn. Rejection returns the original Usage intact.
+    /// Accept an already installed root with its original execution
+    /// qualification and publish the first Context grant in the same Turn.
+    /// Rejection returns the original Usage intact.
     pub fn publish<'control, 'scope>(
         &'static self,
         root: Usage<'control, 'scope, CellPage>,
+        qualification: &'static Qualification,
         initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
@@ -457,12 +459,16 @@ impl Nest {
         let Some((_, context)) = root.installed() else {
             return Err((root, Error::State));
         };
-        let mut workspace = TurnWorkspace::<4>::new();
+        let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.state).expect("original Nest");
+        if let Err(error) = qualification.plan(&mut plan) {
+            return Err((root, error));
+        }
         initial.plan(&mut plan);
         let published = plan
             .acquire(mode, |held| {
+                qualification.check_open(held)?;
                 let state = held.access(&self.state).expect("original Nest");
                 let id = state.next_nest(self)?;
                 let context_id = state.contexts.next_id(id)?;
@@ -485,7 +491,7 @@ impl Nest {
                 NestWorker {
                     context_material,
                     locator: NestLocator::new(self, id.nest()),
-                    native: InstalledCpu::new(root, id.directory_position()),
+                    native: InstalledCpu::new(root, id.directory_position(), qualification),
                     scope: core::marker::PhantomData,
                 },
                 permit,
@@ -511,15 +517,21 @@ impl Nest {
 /// together. External-only workers do not reserve a CPU edit or CPU exit flag.
 pub struct InstalledCpu<'control, 'scope> {
     context: Key<()>,
+    qualification: &'static Qualification,
     root: Usage<'control, 'scope, CellPage>,
     work: Work,
     retired: bool,
 }
 
 impl<'control, 'scope> InstalledCpu<'control, 'scope> {
-    fn new(root: Usage<'control, 'scope, CellPage>, context: Key<()>) -> Self {
+    fn new(
+        root: Usage<'control, 'scope, CellPage>,
+        context: Key<()>,
+        qualification: &'static Qualification,
+    ) -> Self {
         Self {
             context,
+            qualification,
             root,
             work: Work::new(),
             retired: false,
@@ -549,6 +561,10 @@ impl<R> NestWorker<'_, '_, R> {
 impl NestWorker<'_, '_> {
     pub fn context(&self) -> ContextId {
         self.binding().context()
+    }
+
+    pub fn qualification(&self) -> &'static Qualification {
+        self.native.qualification
     }
 
     pub(crate) fn binding(&self) -> ContextRef {

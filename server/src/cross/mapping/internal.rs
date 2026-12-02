@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cell::table::CellPage,
-        nest::{ContextRef, Error, NestReserve},
+        nest::{ContextRef, Error, NestReserve, Qualification},
         pend::{BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess},
     },
     metal::{
@@ -17,18 +17,25 @@ use limen_treaty::model::NestRange;
 pub struct ReserveIssuer<'borrow, 'control, 'scope> {
     binding: ContextRef,
     usage: &'borrow Usage<'control, 'scope, CellPage>,
+    qualification: &'static Qualification,
 }
 
 impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     pub(crate) fn new(
         binding: ContextRef,
         usage: &'borrow Usage<'control, 'scope, CellPage>,
+        qualification: &'static Qualification,
     ) -> Self {
-        Self { binding, usage }
+        Self {
+            binding,
+            usage,
+            qualification,
+        }
     }
 
     fn check(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let expected = self.binding.check_current_open(held)?;
+        let expected = self.binding.open_processor_context(held)?;
+        self.qualification.check_open(held)?;
         match self.usage.installed() {
             Some((_, actual)) if actual == expected => Ok(()),
             _ => Err(Error::Scope),
@@ -44,9 +51,9 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         mode: TurnMode,
     ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
         let permit = NestReserve::for_window(self.binding.id(), window);
-        let mut workspace = TurnWorkspace::<3>::new();
+        let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
-        self.plan_reserve_issuer(&mut plan);
+        self.plan_reserve_issuer(&mut plan)?;
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             self.check(held)?;
@@ -74,9 +81,10 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         self.deliver_reserve(source, receiver, DeliveryMode::Transfer, mode)
     }
 
-    pub(crate) fn plan_reserve_issuer(&self, plan: &mut TurnPlan<'_, '_>) {
+    pub(crate) fn plan_reserve_issuer(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         plan.insert(self.binding.state())
             .expect("original installed Nest");
+        self.qualification.plan(plan)
     }
 
     pub(crate) fn check_reserve_delivery(
@@ -108,9 +116,9 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         delivery_mode: DeliveryMode,
         mode: TurnMode,
     ) -> Result<HoldingAccess<NestReserve>, Error> {
-        let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 2 }>::new();
+        let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
         let mut plan = workspace.plan();
-        self.plan_reserve_issuer(&mut plan);
+        self.plan_reserve_issuer(&mut plan)?;
         source.plan(&mut plan).map_err(Error::Pend)?;
         receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
@@ -129,9 +137,9 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
         window: NestRange,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
-        let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
+        let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 4 }>::new();
         let mut plan = workspace.plan();
-        self.plan_reserve_issuer(&mut plan);
+        self.plan_reserve_issuer(&mut plan)?;
         source.plan(&mut plan).map_err(Error::Pend)?;
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {

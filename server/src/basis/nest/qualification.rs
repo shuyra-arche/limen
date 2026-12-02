@@ -49,10 +49,7 @@ impl Qualification {
         })?
     }
 
-    pub(in crate::basis::nest) fn plan(
-        &'static self,
-        plan: &mut TurnPlan<'_, '_>,
-    ) -> Result<(), Error> {
+    pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         plan.insert(&self.state)
             .map(|_| ())
             .map_err(|_| Error::Capacity)
@@ -62,10 +59,7 @@ impl Qualification {
         *held.access(&self.state).expect("planned qualification") == Phase::Open
     }
 
-    pub(in crate::basis::nest) fn check_open(
-        &self,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<(), Error> {
+    pub(crate) fn check_open(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         if self.is_open(held) {
             Ok(())
         } else {

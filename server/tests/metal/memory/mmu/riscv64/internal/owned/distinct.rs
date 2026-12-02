@@ -265,12 +265,14 @@ pub(super) fn start(
             Fast,
         )
         .unwrap();
+    static QUALIFICATION: nest::Qualification = nest::Qualification::new();
     let installed = Context::current();
     let domain = nest.observe(next).unwrap();
     let (bound, error) = nest
         .attach_local_root(
             management,
             bound,
+            &QUALIFICATION,
             ContextPublication::new(&OCCUPIED, &INITIAL_CLOSE),
             Fast,
         )
@@ -284,6 +286,7 @@ pub(super) fn start(
         .attach_local_root(
             management,
             bound,
+            &QUALIFICATION,
             ContextPublication::new(&INITIAL, &OCCUPIED_CLOSE),
             Fast,
         )
@@ -305,10 +308,27 @@ pub(super) fn start(
         Err(nest::Error::Gone)
     );
 
+    static CLOSED_QUALIFICATION: nest::Qualification = nest::Qualification::new();
+    CLOSED_QUALIFICATION.close().unwrap();
+    let (bound, error) = nest
+        .attach_local_root(
+            management,
+            bound,
+            &CLOSED_QUALIFICATION,
+            ContextPublication::new(&INITIAL, &INITIAL_CLOSE),
+            Fast,
+        )
+        .err()
+        .expect("closed qualification rejects adoption");
+    assert_eq!(error, nest::Error::Shut);
+    assert_eq!(Context::current(), installed);
+    assert_eq!(INITIAL_CLOSE.original(), Ok(None));
+
     let (owner, initial, _) = nest
         .attach_local_root(
             management,
             bound,
+            &QUALIFICATION,
             ContextPublication::new(&INITIAL, &INITIAL_CLOSE),
             Fast,
         )

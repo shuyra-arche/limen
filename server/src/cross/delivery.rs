@@ -119,9 +119,9 @@ impl ReserveDelivery {
         delivery_mode: DeliveryMode,
         mode: TurnMode,
     ) -> Result<LocalHandle, Error> {
-        let mut workspace = TurnWorkspace::<{ 1 + CAGE_HOLDING_TURNS + 1 }>::new();
+        let mut workspace = TurnWorkspace::<{ 2 + CAGE_HOLDING_TURNS + 1 }>::new();
         let mut plan = workspace.plan();
-        issuer.plan_reserve_issuer(&mut plan);
+        issuer.plan_reserve_issuer(&mut plan)?;
         self.source.plan(&mut plan)?;
         self.destination.plan(&mut plan);
         plan.acquire(mode, |held| {
@@ -144,9 +144,9 @@ pub fn derive_reserve_to_cage(
     mode: TurnMode,
 ) -> Result<(LocalHandle, BranchRevoker), Error> {
     let delivery = owner.delivery(receive)?;
-    let mut workspace = TurnWorkspace::<{ 1 + HOLDING_TURNS + 1 + 2 }>::new();
+    let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS + 1 + 2 }>::new();
     let mut plan = workspace.plan();
-    issuer.plan_reserve_issuer(&mut plan);
+    issuer.plan_reserve_issuer(&mut plan)?;
     source.plan(&mut plan)?;
     delivery.plan(&mut plan);
     storage.plan_publication(&mut plan);

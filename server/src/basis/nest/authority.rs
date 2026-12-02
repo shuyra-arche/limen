@@ -48,7 +48,7 @@ pub enum RevocationProgress {
 }
 
 impl ContextRef {
-    pub(crate) fn check_current_open(
+    pub(crate) fn open_processor_context(
         self,
         held: &mut TurnAccess<'_>,
     ) -> Result<super::Context, Error> {
@@ -61,9 +61,6 @@ impl ContextRef {
         if phase != Phase::Open {
             return Err(Error::Shut);
         }
-        if !native.is_current() {
-            return Err(Error::Scope);
-        }
         Ok(native)
     }
 }
@@ -71,7 +68,7 @@ impl ContextRef {
 impl<'control, 'scope> NestWorker<'control, 'scope> {
     /// Borrow the actual installed Usage through a reservation issuance operation.
     pub fn reserve_issuer(&self) -> ReserveIssuer<'_, 'control, 'scope> {
-        ReserveIssuer::new(self.binding(), &self.native.root)
+        ReserveIssuer::new(self.binding(), &self.native.root, self.qualification())
     }
 
     /// Deliver one outstanding revoke to its resident recovery owner.
@@ -175,7 +172,9 @@ impl NestWorker<'_, '_> {
         reserve: HoldingAccess<NestReserve>,
     ) -> Result<SpanId, Error> {
         let binding = self.binding();
-        binding.check_current_open(held)?;
+        if !binding.open_processor_context(held)?.is_current() {
+            return Err(Error::Scope);
+        }
         let permit = reserve.resolve(held).map_err(Error::Pend)?;
         if permit.nest != binding.id() || !permit.window.covers(range) {
             return Err(Error::Scope);

@@ -1,7 +1,7 @@
 //! Own, activate, and retire the first complete EL1 upper table tree.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
-use limen_server::basis::nest::{ContextClose, ContextPublication};
+use limen_server::basis::nest::{ContextClose, ContextPublication, Qualification};
 use limen_server::basis::nest::{ContextStorage, NativeStorage, ProjectionStorage};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
@@ -251,9 +251,11 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         .unwrap();
     static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
         limen_server::basis::pend::DirectSlot::new();
+    static QUALIFICATION: Qualification = Qualification::new();
     let (mut owner, pager, _) = nest
         .publish(
             active,
+            &QUALIFICATION,
             {
                 static CLOSE: ContextClose = ContextClose::new();
                 ContextPublication::new(&PAGER, &CLOSE)

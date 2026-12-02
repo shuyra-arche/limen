@@ -1220,9 +1220,11 @@ pub fn check(boot: &mut Boot<'_>) {
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
         .unwrap();
     static BOOTSTRAP: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static QUALIFICATION: nest::Qualification = nest::Qualification::new();
     let (mut owner, bootstrap, _) = nest
         .publish(
             active,
+            &QUALIFICATION,
             {
                 static CLOSE: ContextClose = ContextClose::new();
                 ContextPublication::new(&BOOTSTRAP, &CLOSE)

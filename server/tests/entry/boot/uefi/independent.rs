@@ -203,9 +203,11 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         )
     };
     static INITIAL: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static QUALIFICATION: nest::Qualification = nest::Qualification::new();
     let (mut owner, initial, _) = nest
         .publish(
             active,
+            &QUALIFICATION,
             {
                 static CLOSE: ContextClose = ContextClose::new();
                 ContextPublication::new(&INITIAL, &CLOSE)

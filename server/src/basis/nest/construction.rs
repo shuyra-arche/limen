@@ -296,12 +296,13 @@ impl Nest {
         Ok(progress)
     }
 
-    /// Add a real installed root to the published domain. Existing exact Context
-    /// identities and the initial management grant retain their generations.
+    /// Add a real installed root and its original execution qualification to
+    /// the published domain. Existing grants and Contexts retain their generations.
     pub fn attach_local_root<'control, 'scope>(
         &'static self,
         management: HoldingAccess<NestManagement>,
         root: Usage<'control, 'scope, CellPage>,
+        qualification: &'static Qualification,
         initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
@@ -317,12 +318,14 @@ impl Nest {
             if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
                 return Err(Error::Busy);
             }
-            let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
+            let mut space = TurnWorkspace::<{ 5 + HOLDING_TURNS }>::new();
             let mut plan = space.plan();
             plan.insert(&self.state).expect("original Nest");
+            qualification.plan(&mut plan)?;
             management.plan(&mut plan).map_err(Error::Pend)?;
             initial.plan(&mut plan);
             plan.acquire(mode, |held| {
+                qualification.check_open(held)?;
                 let id = management.resolve(held).map_err(Error::Pend)?.0;
                 let state = held.access(&self.state).expect("original Nest");
                 let record = state.record(id)?;
@@ -353,7 +356,7 @@ impl Nest {
                 NestWorker {
                     locator: binding.nest,
                     context_material,
-                    native: InstalledCpu::new(root, binding.position),
+                    native: InstalledCpu::new(root, binding.position, qualification),
                     scope: core::marker::PhantomData,
                 },
                 permit,
