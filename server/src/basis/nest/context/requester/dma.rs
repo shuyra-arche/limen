@@ -170,12 +170,14 @@ impl<W> NestWorker<'_, '_, W> {
         {
             return Err(Error::Busy);
         }
-        let mut space = TurnWorkspace::<{ 2 + 3 * pend::MAX_DEPTH }>::new();
+        let mut space = TurnWorkspace::<{ 3 + 3 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
+        source.qualification().plan(&mut plan)?;
         admission.plan(&mut plan)?;
         grant.plan_admission(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
+            source.qualification().check_open(held)?;
             grant.check_admission(held).map_err(Error::Pend)?;
             if !admission.device_active(binding, held, source.id(), run.reservation)? {
                 return Err(Error::Shut);

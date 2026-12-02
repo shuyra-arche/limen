@@ -1,5 +1,6 @@
 //! One stopped EDU function, one IVHD and a resident single-level table.
 
+use limen_server::basis::nest::Qualification;
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 #[path = "../../../../external/binding.rs"]
@@ -28,6 +29,8 @@ use limen_treaty::model::{InternalAddress, PhysicalAddress};
 
 #[repr(C, align(4096))]
 struct Page([u64; 512]);
+static QUALIFICATION: Qualification = Qualification::new();
+
 static mut DEVICES: Table = Table::DENIED;
 static mut COMMANDS: Queue = Queue::EMPTY;
 static mut COMPLETION: Completion = Completion::zeroed();
@@ -179,15 +182,16 @@ fn nest(
     };
     // The same original gate cannot represent a different PCI segment.
     let (control, error) =
-        unsafe { RequesterSlot::admit(Route::Acpi(acpi, 1, REQUESTER), control) }
+        unsafe { RequesterSlot::admit(&QUALIFICATION, Route::Acpi(acpi, 1, REQUESTER), control) }
             .err()
             .expect("foreign segment rejected");
     assert_eq!(error, limen_server::basis::nest::Error::Scope);
     // All raw commands above have completed. This physical endpoint and IVHD
     // stay exclusively with their resident slot while the Nest is using them.
-    let slot = unsafe { RequesterSlot::admit(Route::Acpi(acpi, 0, REQUESTER), control) }
-        .map_err(|(_, error)| error)
-        .unwrap();
+    let slot =
+        unsafe { RequesterSlot::admit(&QUALIFICATION, Route::Acpi(acpi, 0, REQUESTER), control) }
+            .map_err(|(_, error)| error)
+            .unwrap();
     let slot = unsafe { (&mut *(&raw mut SLOT)).write(slot) };
     let driver = unsafe { (&mut *(&raw mut DRIVER)).write(driver) };
     unsafe { slot.attach_dma(driver) }

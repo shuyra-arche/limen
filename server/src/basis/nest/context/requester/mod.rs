@@ -2,7 +2,7 @@
 mod dma;
 mod group;
 
-use super::super::{ProjectionId, RequesterReservation};
+use super::super::{ProjectionId, Qualification, RequesterReservation};
 use super::device::{Controller as NativeController, RequesterBinding, UsePhase};
 use super::{
     ContextId, ContextOperation, ContextPermit, Error, Material, Nest, NestId, NestWorker, Phase,
@@ -77,8 +77,8 @@ impl super::super::State {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Qualification {
-    Qualified,
+enum SourcePhase {
+    Open,
     Closing,
 }
 
@@ -111,7 +111,7 @@ impl Position {
 
 struct Resident {
     generation: Option<Generation>,
-    qualification: Qualification,
+    phase: SourcePhase,
     guarded_nest: Option<NestId>,
     control: RequesterControl<NativeController>,
     dma: Option<&'static mut dyn CommandControl>,
@@ -121,8 +121,8 @@ struct Resident {
 }
 
 impl Resident {
-    fn withdraw_qualification(&mut self) {
-        self.qualification = Qualification::Closing;
+    fn close(&mut self) {
+        self.phase = SourcePhase::Closing;
         if matches!(self.position, Position::Reserved(_)) {
             self.position = Position::Vacant;
         }
@@ -134,7 +134,7 @@ impl Resident {
 
 /// Prepaid original stop and directory controls retained independently of
 /// Context holdings. This slot is local to its trusted device worker.
-pub struct RequesterSlot(RefCell<Option<Resident>>);
+pub struct RequesterSlot(RefCell<Option<Resident>>, &'static Qualification);
 
 impl RequesterSlot {
     /// # Safety
@@ -142,7 +142,10 @@ impl RequesterSlot {
     /// alternate routing, source spoofing, peer paths, ATS and passthrough.
     /// Settle all earlier requests, caches and fabric transactions. Preserve
     /// these guarantees until reclaim. Only an admitted, retained DMA worker may reopen the source.
+    /// The original platform issuer certifies this entire group for the
+    /// explicitly supplied qualification scope.
     pub unsafe fn admit<C: SourceProvider>(
+        qualification: &'static Qualification,
         route: Route<'_, '_>,
         control: RequesterControl<C>,
     ) -> Result<Self, (RequesterControl<C>, Error)> {
@@ -157,7 +160,7 @@ impl RequesterSlot {
                 Err(_) => Err(Error::State),
             }
         });
-        let input = match result {
+        let input = match result.and_then(|input| qualification.while_open(|| Ok(input))) {
             Ok(input) => input,
             Err(error) => {
                 return Err((
@@ -171,41 +174,65 @@ impl RequesterSlot {
                 ));
             }
         };
-        Ok(Self(RefCell::new(Some(Resident {
-            generation: None,
-            qualification: Qualification::Qualified,
-            guarded_nest: None,
-            control,
-            dma: None,
-            peer: None,
-            input,
-            position: Position::Vacant,
-        }))))
+        Ok(Self(
+            RefCell::new(Some(Resident {
+                generation: None,
+                phase: SourcePhase::Open,
+                guarded_nest: None,
+                control,
+                dma: None,
+                peer: None,
+                input,
+                position: Position::Vacant,
+            })),
+            qualification,
+        ))
     }
 
     pub fn id(&'static self) -> RequesterSlotId {
-        RequesterSlotId(NonZeroUsize::new(ptr::from_ref(self).addr()).expect("resident source"))
+        RequesterSlotId {
+            qualification: self.qualification().id(),
+            slot: NonZeroUsize::new(ptr::from_ref(self).addr()).expect("resident source"),
+        }
+    }
+
+    pub fn qualification(&self) -> &'static Qualification {
+        self.1
     }
 
     /// Reserve one original future association without enabling a native source.
     pub fn reserve(&'static self, context: ContextId) -> Result<RequesterReservation, Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if local.qualification == Qualification::Closing {
+        if local.phase == SourcePhase::Closing {
             return Err(Error::Shut);
         }
-        if !matches!(local.position, Position::Vacant) {
-            return Err(Error::Busy);
+        self.qualification().while_open(|| {
+            if !matches!(local.position, Position::Vacant) {
+                return Err(Error::Busy);
+            }
+            let generation = Generation::next(local.generation).ok_or(Error::Exhausted)?;
+            let id = RequesterReservation {
+                context,
+                source: self.id(),
+                generation,
+            };
+            local.generation = Some(generation);
+            local.position = Position::Reserved(id);
+            Ok(id)
+        })
+    }
+
+    pub(in crate::basis::nest) fn while_admitting<R>(
+        &self,
+        action: impl FnOnce() -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let resident = self.0.try_borrow().map_err(|_| Error::Busy)?;
+        let original = resident.as_ref().ok_or(Error::Gone)?;
+        if original.phase != SourcePhase::Open {
+            return Err(Error::Shut);
         }
-        let generation = Generation::next(local.generation).ok_or(Error::Exhausted)?;
-        let id = RequesterReservation {
-            context,
-            source: self.id(),
-            generation,
-        };
-        local.generation = Some(generation);
-        local.position = Position::Reserved(id);
-        Ok(id)
+        action()
     }
 
     pub(in crate::basis::nest) fn while_reserved<R>(
@@ -238,26 +265,26 @@ impl RequesterSlot {
     pub fn recheck_topology(&self, route: Route<'_, '_>) -> Result<(), Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if local.qualification == Qualification::Closing {
+        if local.phase == SourcePhase::Closing {
             return Err(Error::Shut);
         }
         if local.peer.is_some() {
-            local.withdraw_qualification();
+            local.close();
             return Err(Error::Scope);
         }
         if local.control.input(route) == Ok(local.input) {
             return Ok(());
         }
-        local.withdraw_qualification();
+        local.close();
         Err(Error::Scope)
     }
 
-    /// Close qualification before any topology change, keeping the original
+    /// Close this original source before a topology change. Keep the original
     /// routes stopped and exclusively controlled until withdrawal and reclaim.
     pub fn withdraw_qualification(&self) -> Result<(), Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        local.withdraw_qualification();
+        local.close();
         Ok(())
     }
 
@@ -416,7 +443,7 @@ impl<W> NestWorker<'_, '_, W> {
         if local.guarded_nest.is_some_and(|id| id != context.nest()) {
             return Err(Error::Busy);
         }
-        if local.qualification == Qualification::Closing {
+        if local.phase == SourcePhase::Closing {
             return Err(Error::Shut);
         }
         if local.position.reservation() != reservation {
@@ -437,14 +464,16 @@ impl<W> NestWorker<'_, '_, W> {
         let admission = projection
             .map(|id| nesting.projection_admission(id))
             .transpose()?;
-        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 2 + 2 * pend::MAX_DEPTH }>::new();
+        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 3 + 2 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(nesting.state()).expect("original Nest");
+        source.qualification().plan(&mut plan)?;
         permit.plan(&mut plan).map_err(Error::Pend)?;
         if let Some(original) = &admission {
             original.plan(&mut plan)?;
         }
         plan.acquire(mode, |held| {
+            source.qualification().check_open(held)?;
             let grant = permit.resolve(held).map_err(Error::Pend)?;
             if grant.id != context || !grant.rights.contains(ContextOperation::Associate) {
                 return Err(Error::Scope);
@@ -588,9 +617,10 @@ impl<W> NestWorker<'_, '_, W> {
         let admission = projection
             .map(|id| nesting.projection_admission(id))
             .transpose()?;
-        let mut space = TurnWorkspace::<{ 2 + 3 * pend::MAX_DEPTH }>::new();
+        let mut space = TurnWorkspace::<{ 3 + 3 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(nesting.state()).expect("original Nest");
+        source.qualification().plan(&mut plan)?;
         if let Some(grant) = grant {
             grant.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
@@ -598,6 +628,7 @@ impl<W> NestWorker<'_, '_, W> {
             original.plan(&mut plan)?;
         }
         plan.acquire(mode, |held| {
+            let scope_open = source.qualification().is_open(held);
             let projected = admission
                 .as_ref()
                 .map(|original| {
@@ -643,7 +674,8 @@ impl<W> NestWorker<'_, '_, W> {
                 .position
                 .association_mut()
                 .expect("checked source association");
-            association.withdrawing |= !projected
+            association.withdrawing |= !scope_open
+                || !projected
                 || !open
                 || member.revoking
                 || parent != Phase::Open
@@ -716,12 +748,18 @@ impl<W> NestWorker<'_, '_, W> {
         }
         if local.position.association().is_some()
             || local.guarded_nest.is_some_and(|id| id != self.id())
-            || local.qualification == Qualification::Closing
+            || local.phase == SourcePhase::Closing
             || local.control.function.enabled().map_err(|_| Error::State)?
         {
             return Err(Error::Busy);
         }
-        self.binding.state().acquire(|state| {
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(self.binding.state()).expect("original Nest");
+        source.qualification().plan(&mut plan)?;
+        plan.acquire(TurnMode::Fast, |held| {
+            source.qualification().check_open(held)?;
+            let state = held.access(self.binding.state()).expect("original Nest");
             if state.record(self.id())?.phase != Phase::Open
                 || state.context_record(context)?.view.phase != Phase::Open
             {

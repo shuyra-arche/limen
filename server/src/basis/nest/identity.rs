@@ -26,9 +26,22 @@ impl ContextId {
     }
 }
 
-/// Names the original resident control slot for bounded worker discovery.
+/// Identifies the permanent admission scope supplied by its original issuer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RequesterSlotId(pub(super) NonZeroUsize);
+pub struct QualificationId(pub(super) NonZeroUsize);
+
+/// Names the original resident control slot within the issuer's scope.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RequesterSlotId {
+    pub(super) qualification: QualificationId,
+    pub(super) slot: NonZeroUsize,
+}
+
+impl RequesterSlotId {
+    pub fn qualification(self) -> QualificationId {
+        self.qualification
+    }
+}
 
 /// One prepaid future association of an exact physical source with a Context.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -2,7 +2,9 @@
 #[path = "device_map.rs"]
 mod initial;
 
-use super::super::{ContextId, ContextPermit, Error, Material, RequesterSlotId};
+use super::super::{
+    ContextId, ContextPermit, Error, Material, Qualification, RequesterSlot, RequesterSlotId,
+};
 use super::{
     MappingId, NestWorker, ProjectRequest, Projection, ProjectionId, ProjectionPhase,
     ProjectionProgress,
@@ -35,6 +37,7 @@ impl<W> NestWorker<'_, '_, W> {
         mapping: MappingId,
         context: ContextId,
         permit: HoldingAccess<ContextPermit>,
+        qualification: &'static Qualification,
         receiver: &'static AccessPreparation,
         access: AccessId,
         mode: TurnMode,
@@ -43,7 +46,8 @@ impl<W> NestWorker<'_, '_, W> {
             mapping,
             context,
             permit,
-            Audience::Qualified(context),
+            qualification,
+            Audience::qualified_sources(context, qualification.id()),
             receiver,
             access,
             mode,
@@ -56,20 +60,23 @@ impl<W> NestWorker<'_, '_, W> {
         mapping: MappingId,
         context: ContextId,
         permit: HoldingAccess<ContextPermit>,
-        source: RequesterSlotId,
+        source: &'static RequesterSlot,
         receiver: &'static AccessPreparation,
         access: AccessId,
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
-        self.project_device_audience(
-            mapping,
-            context,
-            permit,
-            Audience::Requester(context, source),
-            receiver,
-            access,
-            mode,
-        )
+        source.while_admitting(|| {
+            self.project_device_audience(
+                mapping,
+                context,
+                permit,
+                source.qualification(),
+                Audience::selected_source(context, source.id()),
+                receiver,
+                access,
+                mode,
+            )
+        })
     }
 
     /// The original prepaid association must stay current through publication.
@@ -78,7 +85,7 @@ impl<W> NestWorker<'_, '_, W> {
         mapping: MappingId,
         context: ContextId,
         permit: HoldingAccess<ContextPermit>,
-        source: &'static super::super::RequesterSlot,
+        source: &'static RequesterSlot,
         reservation: super::super::RequesterReservation,
         receiver: &'static AccessPreparation,
         access: AccessId,
@@ -92,7 +99,8 @@ impl<W> NestWorker<'_, '_, W> {
                 mapping,
                 context,
                 permit,
-                Audience::Reserved(reservation),
+                source.qualification(),
+                Audience::reserved_source(reservation),
                 receiver,
                 access,
                 mode,
@@ -105,6 +113,7 @@ impl<W> NestWorker<'_, '_, W> {
         mapping: MappingId,
         context: ContextId,
         permit: HoldingAccess<ContextPermit>,
+        qualification: &'static Qualification,
         audience: Audience,
         receiver: &'static AccessPreparation,
         access: AccessId,
@@ -160,9 +169,10 @@ impl<W> NestWorker<'_, '_, W> {
                 )
                 .map_err(Error::Table)?;
             let native_range = prepared.range();
-            let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS + MAX_DEPTH }>::new();
+            let mut workspace = TurnWorkspace::<{ 7 + HOLDING_TURNS + MAX_DEPTH }>::new();
             let mut plan = workspace.plan();
             plan.insert(binding.state()).expect("original Nest");
+            qualification.plan(&mut plan)?;
             permit.plan(&mut plan).map_err(Error::Pend)?;
             input.plan(&mut plan);
             prepared.plan(&mut plan);
@@ -170,6 +180,7 @@ impl<W> NestWorker<'_, '_, W> {
                 span.plan_admission(&mut plan).map_err(Error::Pend)?;
             }
             plan.acquire(mode, |held| {
+                qualification.check_open(held)?;
                 if !permit
                     .resolve(held)
                     .map_err(Error::Pend)?

@@ -61,7 +61,7 @@ fn third_view(
     construction: &'static CellOrigin,
     bytes: ByteRange,
     cell: cell::CellId,
-    source: nest::RequesterSlotId,
+    source: &'static nest::RequesterSlot,
 ) -> (
     nest::ContextId,
     pend::HoldingAccess<nest::ContextPermit>,
@@ -87,7 +87,7 @@ fn third_view(
         .prepare(
             cell,
             bytes,
-            AccessRequest::for_requester(context, source, Rights::READ),
+            AccessRequest::for_requester(context, source.id(), Rights::READ),
             &ACCESS,
             Fast,
         )
@@ -209,7 +209,7 @@ pub(super) fn check(
                 mapping.mapping(),
                 context,
                 grant,
-                source.id(),
+                source,
                 &DEVICE,
                 access,
                 Fast
@@ -230,7 +230,7 @@ pub(super) fn check(
                 mapping.mapping(),
                 context,
                 permit,
-                source.id(),
+                source,
                 &DEVICE,
                 access,
                 Fast,
@@ -257,16 +257,8 @@ pub(super) fn check(
         owner.next_mapping_projection(mapping.mapping(), Some(first)),
         Ok(None)
     );
-    let (other, other_admin, third, other_pte) = third_view(
-        owner,
-        tree,
-        format,
-        mapping,
-        &SOURCE,
-        bytes,
-        cell,
-        source.id(),
-    );
+    let (other, other_admin, third, other_pte) =
+        third_view(owner, tree, format, mapping, &SOURCE, bytes, cell, source);
     assert_eq!(
         owner.mapping_projection_counts(mapping.mapping()),
         Ok((3, 3))
@@ -384,7 +376,7 @@ pub(super) fn check(
             mapping.mapping(),
             context,
             admin,
-            source.id(),
+            source,
             &DEVICE,
             denied,
             Fast
@@ -501,10 +493,55 @@ pub(super) fn check(
         core::mem::MaybeUninit::uninit();
     // Exclusive, once-run guest owns and freezes this storage before issuance.
     let members = unsafe { (&mut *(&raw mut MEMBERS)).write([stale, reserved]) };
-    let closed = AccessRequest::for_reservations(context, members, Rights::READ_WRITE).unwrap();
-    let selected =
-        AccessRequest::for_reservations(context, &members[1..], Rights::READ_WRITE).unwrap();
-    let qualified = AccessRequest::for_qualified_requesters(context, Rights::READ_WRITE);
+    let closed = AccessRequest::for_reservations(
+        context,
+        source.qualification().id(),
+        members,
+        Rights::READ_WRITE,
+    )
+    .unwrap();
+    let selected = AccessRequest::for_reservations(
+        context,
+        source.qualification().id(),
+        &members[1..],
+        Rights::READ_WRITE,
+    )
+    .unwrap();
+    let qualified = AccessRequest::for_qualified_requesters(
+        context,
+        source.qualification().id(),
+        Rights::READ_WRITE,
+    );
+    let foreign =
+        AccessRequest::for_qualified_requesters(context, prior.qualification(), Rights::READ_WRITE);
+    assert!(qualified.narrow(foreign).is_err());
+    assert!(foreign.narrow(selected).is_err());
+    assert_eq!(
+        AccessRequest::for_reservations(
+            context,
+            prior.qualification(),
+            members,
+            Rights::READ_WRITE
+        ),
+        Err(cell::Error::Scope)
+    );
+    let foreign_access = prepare(bytes, foreign);
+    assert_eq!(
+        owner.project_reserved_device(
+            mapping.mapping(),
+            context,
+            admin,
+            source,
+            reserved,
+            &DEVICE,
+            foreign_access,
+            Fast,
+        ),
+        Err(wrong_audience)
+    );
+    assert_eq!(DEVICE.observe(), Ok(Some(foreign_access)));
+    assert_eq!(unsafe { pte.read_volatile() }, 0);
+    DEVICE.cancel(foreign_access, Fast).unwrap();
     assert!(selected.narrow(closed).is_err());
     assert!(closed.narrow(qualified).is_err());
     let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
@@ -533,7 +570,7 @@ pub(super) fn check(
             mapping.mapping(),
             context,
             admin,
-            source.id(),
+            source,
             &DEVICE,
             access,
             Fast
@@ -596,6 +633,8 @@ pub(super) fn check(
         unsafe { owner.submit_requester_dma(write, source, size, WriteMemory, Fast) },
         Err(nest::Error::Shut)
     );
+    source.qualification().close().unwrap();
+    assert_eq!(source.reserve(context), Err(nest::Error::Shut));
     check_group_expansion();
     assert_eq!(source.reserve(context), Err(nest::Error::Shut));
     owner.unproject(inline, 1).unwrap();

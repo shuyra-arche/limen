@@ -2,6 +2,12 @@
 #[cfg(limen_cooperative)]
 use super::super::Error;
 
+#[cfg(limen_cooperative)]
+use crate::basis::{
+    nest::{ContextId, QualificationId, RequesterReservation, RequesterSlotId},
+    unit::UnitId,
+};
+
 /// Physical byte access rights; the original issuer chooses the ceiling at Cell publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Rights(u8);
@@ -43,47 +49,117 @@ impl ConsumerKey {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::basis) enum Audience {
     Direct(ConsumerKey),
-    Cpu(crate::basis::nest::identity::ContextId),
-    Units(
-        crate::basis::nest::identity::ContextId,
-        &'static [crate::basis::unit::UnitId],
-    ),
-    Requester(
-        crate::basis::nest::identity::ContextId,
-        crate::basis::nest::identity::RequesterSlotId,
-    ),
-    Reserved(crate::basis::nest::identity::RequesterReservation),
-    Closed(
-        crate::basis::nest::identity::ContextId,
-        &'static [crate::basis::nest::identity::RequesterReservation],
-    ),
-    Qualified(crate::basis::nest::identity::ContextId),
+    Execution(ContextId, SubjectSelection),
+    Context(ContextAudience),
+}
+
+#[cfg(limen_cooperative)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::basis) struct ContextAudience {
+    pub(in crate::basis::cell) context: ContextId,
+    qualification: QualificationId,
+    pub(in crate::basis::cell) sources: SourceSelection,
+    subjects: SubjectSelection,
+}
+
+#[cfg(limen_cooperative)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::basis) enum SourceSelection {
+    Open,
+    Slot(RequesterSlotId),
+    Association(RequesterReservation),
+    Associations(&'static [RequesterReservation]),
+}
+
+#[cfg(limen_cooperative)]
+impl SourceSelection {
+    fn covers(self, child: Self) -> bool {
+        use SourceSelection::*;
+        match (self, child) {
+            (Open, _) => true,
+            (Slot(parent), Slot(child)) => parent == child,
+            (Slot(parent), Association(child)) => parent == child.source,
+            (Slot(parent), Associations(children)) => {
+                children.iter().all(|child| parent == child.source)
+            }
+            (Association(parent), Association(child)) => parent == child,
+            (Associations(parents), Association(child)) => parents.contains(&child),
+            (Associations(parents), Associations(children)) => {
+                children.iter().all(|child| parents.contains(child))
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(limen_cooperative)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::basis) enum SubjectSelection {
+    Any,
+    Admitted,
+    Units(&'static [UnitId]),
+}
+
+#[cfg(limen_cooperative)]
+impl SubjectSelection {
+    fn covers(self, child: Self) -> bool {
+        use SubjectSelection::*;
+        match (self, child) {
+            (Any, _) | (Admitted, Admitted | Units(_)) => true,
+            (Units(allowed), Units(selected)) => selected.iter().all(|id| allowed.contains(id)),
+            _ => false,
+        }
+    }
 }
 
 #[cfg(limen_cooperative)]
 impl Audience {
+    fn device(
+        context: ContextId,
+        qualification: QualificationId,
+        sources: SourceSelection,
+    ) -> Self {
+        Self::Context(ContextAudience {
+            context,
+            qualification,
+            sources,
+            subjects: SubjectSelection::Any,
+        })
+    }
+
+    pub(in crate::basis) fn qualified_sources(context: ContextId, scope: QualificationId) -> Self {
+        Self::device(context, scope, SourceSelection::Open)
+    }
+
+    pub(in crate::basis) fn selected_source(context: ContextId, source: RequesterSlotId) -> Self {
+        Self::device(
+            context,
+            source.qualification(),
+            SourceSelection::Slot(source),
+        )
+    }
+
+    pub(in crate::basis) fn reserved_source(reservation: RequesterReservation) -> Self {
+        Self::device(
+            reservation.context,
+            reservation.source.qualification(),
+            SourceSelection::Association(reservation),
+        )
+    }
+
     pub(in crate::basis::cell) fn covers(self, child: Self) -> bool {
-        use Audience::*;
         match (self, child) {
-            (Cpu(parent), Units(context, _)) => parent == context,
-            (Units(parent, allowed), Units(context, selected)) => {
-                parent == context && selected.iter().all(|id| allowed.contains(id))
+            (Self::Direct(parent), Self::Direct(child)) => parent == child,
+            (Self::Execution(parent, allowed), Self::Execution(child, selected)) => {
+                parent == child && allowed.covers(selected)
             }
-            (Qualified(parent), Qualified(id) | Requester(id, _) | Closed(id, _)) => parent == id,
-            (Qualified(parent), Reserved(id)) => parent == id.context,
-            (Requester(parent, source), Reserved(id)) => {
-                parent == id.context && source == id.source
+            (Self::Context(parent), Self::Context(child)) => {
+                parent.context == child.context
+                    && parent.qualification == child.qualification
+                    && parent.sources.covers(child.sources)
+                    && parent.subjects.covers(child.subjects)
             }
-            (Closed(parent, members), Reserved(id)) => {
-                parent == id.context && members.contains(&id)
-            }
-            (Closed(parent, allowed), Closed(id, selected)) => {
-                parent == id && selected.iter().all(|member| allowed.contains(member))
-            }
-            (Requester(parent, source), Closed(id, selected)) => {
-                parent == id && selected.iter().all(|member| member.source == source)
-            }
-            _ => self == child,
+            _ => false,
         }
     }
 }
@@ -113,33 +189,30 @@ impl From<Rights> for AccessRequest {
 impl AccessRequest {
     /// Authorize the one separately qualified isolation group in this exact
     /// device Context. The resulting access cannot be consumed by a CPU.
-    pub fn for_requester(
-        context: crate::basis::nest::identity::ContextId,
-        source: crate::basis::nest::identity::RequesterSlotId,
-        rights: Rights,
-    ) -> Self {
+    pub fn for_requester(context: ContextId, source: RequesterSlotId, rights: Rights) -> Self {
         Self {
             rights,
-            audience: Some(Audience::Requester(context, source)),
+            audience: Some(Audience::selected_source(context, source)),
         }
     }
 
     /// Permit future sources only after the device owner qualifies their entire
     /// isolation group for the original Context's supported singleton profile.
     pub fn for_qualified_requesters(
-        context: crate::basis::nest::identity::ContextId,
+        context: ContextId,
+        qualification: QualificationId,
         rights: Rights,
     ) -> Self {
         Self {
             rights,
-            audience: Some(Audience::Qualified(context)),
+            audience: Some(Audience::qualified_sources(context, qualification)),
         }
     }
 
     /// Authorize exactly these Unit generations, including an empty population.
     pub fn for_units(
-        context: crate::basis::nest::identity::ContextId,
-        members: &'static [crate::basis::unit::UnitId],
+        context: ContextId,
+        members: &'static [UnitId],
         rights: Rights,
     ) -> Result<Self, Error> {
         if members.len() > Self::MAX_RESERVATIONS {
@@ -147,7 +220,10 @@ impl AccessRequest {
         }
         Ok(Self {
             rights,
-            audience: Some(Audience::Units(context, members)),
+            audience: Some(Audience::Execution(
+                context,
+                SubjectSelection::Units(members),
+            )),
         })
     }
 
@@ -155,19 +231,26 @@ impl AccessRequest {
 
     /// The immutable caller-paid list names exact, previously reserved associations.
     pub fn for_reservations(
-        context: crate::basis::nest::identity::ContextId,
-        members: &'static [crate::basis::nest::identity::RequesterReservation],
+        context: ContextId,
+        qualification: QualificationId,
+        members: &'static [RequesterReservation],
         rights: Rights,
     ) -> Result<Self, Error> {
         if members.is_empty()
             || members.len() > Self::MAX_RESERVATIONS
-            || members.iter().any(|m| m.context != context)
+            || members
+                .iter()
+                .any(|m| m.context != context || m.source.qualification() != qualification)
         {
             return Err(Error::Scope);
         }
         Ok(Self {
             rights,
-            audience: Some(Audience::Closed(context, members)),
+            audience: Some(Audience::device(
+                context,
+                qualification,
+                SourceSelection::Associations(members),
+            )),
         })
     }
 
@@ -185,10 +268,10 @@ impl AccessRequest {
         }
     }
 
-    pub fn for_context(context: crate::basis::nest::identity::ContextId, rights: Rights) -> Self {
+    pub fn for_context(context: ContextId, rights: Rights) -> Self {
         Self {
             rights,
-            audience: Some(Audience::Cpu(context)),
+            audience: Some(Audience::Execution(context, SubjectSelection::Admitted)),
         }
     }
 }

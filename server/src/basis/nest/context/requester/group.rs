@@ -35,7 +35,7 @@ impl RequesterSlot {
     ) -> Result<Self, (Self, RequesterPeer, Error)> {
         let result = (|| {
             let local = self.0.get_mut().as_mut().ok_or(Error::Gone)?;
-            if local.qualification == super::Qualification::Closing || local.peer.is_some() {
+            if local.phase == SourcePhase::Closing || local.peer.is_some() {
                 return Err(Error::State);
             }
             if local
@@ -55,7 +55,7 @@ impl RequesterSlot {
             if peer.function.enabled().map_err(|_| Error::State)? {
                 return Err(Error::Busy);
             }
-            Ok(input)
+            self.qualification().while_open(|| Ok(input))
         })();
         match result {
             Ok(input) => {
@@ -76,11 +76,11 @@ impl RequesterSlot {
     ) -> Result<(), Error> {
         let mut slot = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = slot.as_mut().ok_or(Error::Gone)?;
-        if local.qualification == super::Qualification::Closing {
+        if local.phase == SourcePhase::Closing {
             return Err(Error::Shut);
         }
         let Some(peer) = local.peer.as_ref() else {
-            local.withdraw_qualification();
+            local.close();
             return Err(Error::Scope);
         };
         if local
@@ -94,7 +94,7 @@ impl RequesterSlot {
         {
             return Ok(());
         }
-        local.withdraw_qualification();
+        local.close();
         Err(Error::Scope)
     }
 

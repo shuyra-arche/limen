@@ -8,7 +8,7 @@ use super::super::{
     AccessConsumer, AccessId, AccessPreparation, AccessState, Admission, Audience, CellAccess,
     CellOrigin, CellSlot, Error, OrdinaryMaterial, Rights, Role, TurnAccess, TurnPlan,
 };
-use super::audience::ConsumerKey;
+use super::audience::{ConsumerKey, SourceSelection, SubjectSelection};
 
 fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
     let start = base
@@ -255,8 +255,10 @@ impl AcceptedAccess {
         unit: crate::basis::unit::UnitId,
     ) -> bool {
         let allows = |audience| match audience {
-            Audience::Cpu(original) => original == context,
-            Audience::Units(original, members) => original == context && members.contains(&unit),
+            Audience::Execution(original, SubjectSelection::Admitted) => original == context,
+            Audience::Execution(original, SubjectSelection::Units(members)) => {
+                original == context && members.contains(&unit)
+            }
             _ => false,
         };
         allows(self.audience) && allows(self.target)
@@ -267,8 +269,11 @@ impl AcceptedAccess {
         context: crate::basis::nest::identity::ContextId,
     ) -> Option<crate::basis::nest::identity::RequesterSlotId> {
         match self.target {
-            Audience::Reserved(id) if id.context == context => Some(id.source),
-            Audience::Requester(original, source) if original == context => Some(source),
+            Audience::Context(audience) if audience.context == context => match audience.sources {
+                SourceSelection::Association(id) => Some(id.source),
+                SourceSelection::Slot(source) => Some(source),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -280,9 +285,11 @@ impl AcceptedAccess {
         reservation: Option<crate::basis::nest::identity::RequesterReservation>,
     ) -> bool {
         let member = match reservation {
-            Some(id) if id.context == context && id.source == source => Audience::Reserved(id),
+            Some(id) if id.context == context && id.source == source => {
+                Audience::reserved_source(id)
+            }
             Some(_) => return false,
-            None => Audience::Requester(context, source),
+            None => Audience::selected_source(context, source),
         };
         self.audience.covers(member) && self.target.covers(member)
     }

@@ -128,9 +128,9 @@ impl super::super::State {
         id: ContextId,
         audience: Option<crate::basis::cell::Audience>,
     ) -> Result<crate::basis::cell::Audience, Error> {
-        use crate::basis::cell::{AccessRequest, Audience};
-        let Some(Audience::Units(context, allowed)) = audience else {
-            return Ok(Audience::Cpu(id));
+        use crate::basis::cell::{AccessRequest, Audience, SubjectSelection};
+        let Some(Audience::Execution(context, SubjectSelection::Units(allowed))) = audience else {
+            return Ok(Audience::Execution(id, SubjectSelection::Admitted));
         };
         if context != id {
             return Err(Error::Cell(crate::basis::cell::Error::Scope));
@@ -156,6 +156,9 @@ impl super::super::State {
                 return Err(Error::Scope);
             }
         }
-        Ok(Audience::Units(context, allowed))
+        Ok(Audience::Execution(
+            context,
+            SubjectSelection::Units(allowed),
+        ))
     }
 }

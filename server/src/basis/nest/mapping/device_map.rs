@@ -65,14 +65,16 @@ impl<W> NestWorker<'_, '_, W> {
                 let range = NestAddress::new(native_range.start().get())
                     .range(native_range.length())
                     .expect("checked device interval");
-                let mut space = TurnWorkspace::<{ 6 + 2 * HOLDING_TURNS }>::new();
+                let mut space = TurnWorkspace::<{ 7 + 2 * HOLDING_TURNS }>::new();
                 let mut plan = space.plan();
                 plan.insert(binding.state()).expect("original Nest");
+                source.qualification().plan(&mut plan)?;
                 management.plan(&mut plan).map_err(Error::Pend)?;
                 permit.plan(&mut plan).map_err(Error::Pend)?;
                 input.plan(&mut plan);
                 prepared.plan(&mut plan);
                 plan.acquire(mode, |held| {
+                    source.qualification().check_open(held)?;
                     if !management
                         .resolve(held)
                         .map_err(Error::Pend)?
@@ -92,7 +94,11 @@ impl<W> NestWorker<'_, '_, W> {
                         .prepare_use(held, view.target())
                         .map_err(Error::Pend)?;
                     let access = input
-                        .accept(held, view.consumer(), Audience::Reserved(reservation))
+                        .accept(
+                            held,
+                            view.consumer(),
+                            Audience::reserved_source(reservation),
+                        )
                         .map_err(Error::Cell)?;
                     let mut projection =
                         Projection::installing(rights, access, Some(grant.publish(held)), None);

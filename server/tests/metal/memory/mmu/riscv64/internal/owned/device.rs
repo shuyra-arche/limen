@@ -1,5 +1,6 @@
 //! A CPU and an unbound device use successive slots in one Nest directory.
 use super::*;
+use limen_server::basis::nest::Qualification;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::metal::memory::access::treaty::command::{CommandControl, Direction};
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
@@ -34,6 +35,9 @@ use limen_server::metal::memory::{
 };
 
 type DeviceTable = TableStore<CellPage, Sv39>;
+static QUALIFICATION: Qualification = Qualification::new();
+static PRIOR_QUALIFICATION: Qualification = Qualification::new();
+
 static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
 static CELL: CellSlot = CellSlot::for_table();
@@ -260,7 +264,11 @@ pub(super) fn with_controller(
     };
     assert!(!original.function.enabled().unwrap());
     let (mut original, rejection) = unsafe {
-        nest::RequesterSlot::admit(Route::DeviceTree(tree, controls.host, RID + 8), original)
+        nest::RequesterSlot::admit(
+            &QUALIFICATION,
+            Route::DeviceTree(tree, controls.host, RID + 8),
+            original,
+        )
     }
     .err()
     .unwrap();
@@ -268,7 +276,11 @@ pub(super) fn with_controller(
     // This EDU has no queued work and the installed directory is empty.
     unsafe { original.function.enable() }.unwrap();
     let (mut original, rejection) = unsafe {
-        nest::RequesterSlot::admit(Route::DeviceTree(tree, controls.host, RID), original)
+        nest::RequesterSlot::admit(
+            &QUALIFICATION,
+            Route::DeviceTree(tree, controls.host, RID),
+            original,
+        )
     }
     .err()
     .unwrap();
@@ -277,9 +289,13 @@ pub(super) fn with_controller(
     static mut PRIOR: MaybeUninit<nest::RequesterSlot> = MaybeUninit::uninit();
     let prior = unsafe {
         (&mut *(&raw mut PRIOR)).write(
-            nest::RequesterSlot::admit(Route::DeviceTree(tree, controls.host, RID), original)
-                .ok()
-                .unwrap(),
+            nest::RequesterSlot::admit(
+                &PRIOR_QUALIFICATION,
+                Route::DeviceTree(tree, controls.host, RID),
+                original,
+            )
+            .ok()
+            .unwrap(),
         )
     };
     assert_eq!(
@@ -290,9 +306,24 @@ pub(super) fn with_controller(
         prior.recheck_topology(Route::DeviceTree(tree, controls.host, RID)),
         Err(nest::Error::Shut)
     );
+    PRIOR_QUALIFICATION.close().unwrap();
     let original = prior.reclaim::<iommu::Controller>().unwrap();
+    let (original, error) = unsafe {
+        nest::RequesterSlot::admit(
+            &PRIOR_QUALIFICATION,
+            Route::DeviceTree(tree, controls.host, RID),
+            original,
+        )
+    }
+    .err()
+    .unwrap();
+    assert_eq!(error, nest::Error::Shut);
     let primary = unsafe {
-        nest::RequesterSlot::admit(Route::DeviceTree(tree, controls.host, RID), original)
+        nest::RequesterSlot::admit(
+            &QUALIFICATION,
+            Route::DeviceTree(tree, controls.host, RID),
+            original,
+        )
     }
     .ok()
     .unwrap();

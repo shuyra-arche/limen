@@ -38,7 +38,9 @@ mod exclusion;
 pub use construction::{NestClose, NestManagement};
 pub use exclusion::{Exclusion, ExclusionStorage, FixedExclusion};
 pub(in crate::basis) mod identity;
-pub use identity::{ContextId, NestId, RequesterReservation, RequesterSlotId};
+pub use identity::{ContextId, NestId, QualificationId, RequesterReservation, RequesterSlotId};
+mod qualification;
+pub use qualification::Qualification;
 mod context;
 pub use context::{
     ContextClose, ContextObservation, ContextOperation, ContextPermit, ContextPublication,

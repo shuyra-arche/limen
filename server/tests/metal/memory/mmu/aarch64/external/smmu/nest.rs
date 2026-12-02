@@ -1,5 +1,6 @@
 //! A Cell-backed Nest Context on the virt SMMUv3 and its original EDU stream.
 use core::{arch::asm, mem::MaybeUninit, ptr};
+use limen_server::basis::nest::Qualification;
 use limen_server::metal::memory::access::treaty::command::CommandControl;
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::{
@@ -28,6 +29,8 @@ mod pci;
 
 #[repr(C, align(4096))]
 struct Directory([Entry; 64]);
+static QUALIFICATION: Qualification = Qualification::new();
+
 static mut STREAMS: Directory = Directory([const { Entry::EMPTY }; 64]);
 static mut RECORDS: [Option<Binding>; 1] = [None];
 static mut SEQUENCE: Sequence = Sequence::FRESH;
@@ -147,16 +150,24 @@ pub fn check(boot: Boot<'_>) {
         function: edu.source,
     };
     let (original, e) = unsafe {
-        nest::RequesterSlot::admit(Route::DeviceTree(&tree, host.id(), pci::RID + 8), original)
+        nest::RequesterSlot::admit(
+            &QUALIFICATION,
+            Route::DeviceTree(&tree, host.id(), pci::RID + 8),
+            original,
+        )
     }
     .err()
     .unwrap();
     assert_eq!(e, nest::Error::Scope);
     let source = unsafe {
         (&mut *(&raw mut SLOT)).write(
-            nest::RequesterSlot::admit(Route::DeviceTree(&tree, host.id(), pci::RID), original)
-                .ok()
-                .unwrap(),
+            nest::RequesterSlot::admit(
+                &QUALIFICATION,
+                Route::DeviceTree(&tree, host.id(), pci::RID),
+                original,
+            )
+            .ok()
+            .unwrap(),
         )
     };
     let driver = unsafe { (&mut *(&raw mut DRIVER)).write(edu.device) };
