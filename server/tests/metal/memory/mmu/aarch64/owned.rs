@@ -1,6 +1,7 @@
 //! Own, activate, and retire the first complete EL1 upper table tree.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
+use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::basis::nest::{ContextStorage, NativeStorage, ProjectionStorage};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
@@ -248,7 +249,19 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         limen_server::basis::nest::RecoveryStorage::new();
     nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) })
         .unwrap();
-    let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
+    static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
+        limen_server::basis::pend::DirectSlot::new();
+    let (mut owner, issuer, pager, _) = nest
+        .publish_with_issuer(
+            active,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&PAGER, &CLOSE)
+            },
+            limen_server::metal::sync::treaty::TurnMode::Fast,
+        )
+        .ok()
+        .unwrap();
     let spare_start = range.start().get() + 6 * PAGE;
     let data_start = (spare_start + 3 * PAGE).next_multiple_of(2 * PAGE);
     let data = extent(data_start, data_start + 2 * PAGE);
@@ -271,16 +284,6 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     );
     let dynamic_address = UPPER + (1 << 30) + (1 << 21) - PAGE;
     let head = (middle.store, middle.id);
-    static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
-        limen_server::basis::pend::DirectSlot::new();
-    let pager = owner
-        .initial_context_grant(
-            owner.context(),
-            &PAGER,
-            limen_server::metal::sync::treaty::TurnMode::Fast,
-        )
-        .unwrap()
-        .0;
     unsafe {
         mapping::check(
             &mut owner,

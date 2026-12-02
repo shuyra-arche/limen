@@ -299,7 +299,12 @@ fn check_publication(
     assert!(nest.recovery_ready(second, Fast).unwrap());
     static CONSUMER: DirectSlot<ContextPermit> = DirectSlot::new();
     let (consumer, close) = owner
-        .derive_context(pager, &CONSUMER, nest::ContextRights::Recover, Fast)
+        .derive_context(
+            pager,
+            &CONSUMER,
+            nest::ContextRights::only(nest::ContextOperation::Recover),
+            Fast,
+        )
         .unwrap();
     let waiting = nest.request_recovery(terms, consumer, Fast).unwrap();
     owner.retract_recovery(retry, map.mapping()).unwrap();

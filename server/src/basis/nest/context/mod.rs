@@ -13,14 +13,16 @@ pub use requester::{
     RequesterPeer, RequesterProgress, RequesterSlot,
 };
 pub(super) mod members;
-pub use authority::{ContextPermit, ContextRights};
+pub use authority::{
+    ContextClose, ContextOperation, ContextPermit, ContextPublication, ContextRights,
+};
 pub use members::MemberStorage;
 
 use super::{
     CellPage, ContextId, Error, NativeCustody, Nest, NestId, NestWorker, Phase, Progress,
     RequesterSlotId, TableId, TurnMode,
 };
-use crate::basis::pend::{BranchRevoker, DirectSlot, HoldingAccess};
+use crate::basis::pend::{BranchRevoker, HoldingAccess};
 use crate::metal::sync::treaty::TurnWorkspace;
 use crate::metal::{
     identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot},
@@ -42,7 +44,6 @@ struct ContextRecord {
     material: Option<Slot>,
     #[cfg(limen_cooperative)]
     peers: [Option<&'static crate::metal::memory::mmu::internal::Peer>; 2],
-    initial_grant_due: bool,
     cpu: Option<ProcessorState>,
     requester: Option<requester::Member>,
     units: usize,
@@ -152,7 +153,6 @@ impl ContextIndex {
             cpu: None,
             #[cfg(limen_cooperative)]
             peers: [None; 2],
-            initial_grant_due: false,
             requester: None,
             units: 0,
             projection: None,
@@ -329,17 +329,14 @@ impl super::State {
     }
     pub(super) fn attach_installed(
         &mut self,
-        nest: NestId,
+        id: ContextId,
         installed: (TableId, crate::metal::memory::mmu::treaty::Context),
-    ) -> Result<ContextId, Error> {
-        let id = self.contexts.next_id(nest)?;
+    ) {
         self.contexts.publish(id, Some(installed.0), None);
         let c = self.context_record(id).expect("original Context");
         c.cpu = Some(ProcessorState::Installed(installed.1));
-        c.initial_grant_due = true;
-        let r = self.record(nest).expect("original Nest");
+        let r = self.record(id.nest()).expect("original Nest");
         r.custody = NativeCustody::CpuWorker(Some(id));
-        Ok(id)
     }
     pub(super) fn retire_installed(&mut self, id: ContextId) -> Result<(), Error> {
         let r = self.record(id.nest())?;
@@ -405,34 +402,7 @@ impl NestWorker<'_, '_> {
     pub fn create_context(
         &mut self,
         root: RetainedRoot<CellPage>,
-        receiver: &'static DirectSlot<ContextPermit>,
-        mode: TurnMode,
-    ) -> Result<
-        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
-        (RetainedRoot<CellPage>, Error),
-    > {
-        self.create_managed_context(root, receiver, ContextRights::InspectAndShut, mode)
-    }
-
-    /// Publish the original tree and the first management grant together,
-    /// explicitly enabling delegation of fixed-local Unit admission.
-    pub fn create_bindable_context(
-        &mut self,
-        root: RetainedRoot<CellPage>,
-        receiver: &'static DirectSlot<ContextPermit>,
-        mode: TurnMode,
-    ) -> Result<
-        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
-        (RetainedRoot<CellPage>, Error),
-    > {
-        self.create_managed_context(root, receiver, ContextRights::InspectBindAndShut, mode)
-    }
-
-    /// Opt in to independently delegated Unit and ordinary projection admission.
-    pub fn create_projectable_context(
-        &mut self,
-        root: RetainedRoot<CellPage>,
-        receiver: &'static DirectSlot<ContextPermit>,
+        initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
@@ -440,8 +410,63 @@ impl NestWorker<'_, '_> {
     > {
         self.create_managed_context(
             root,
-            receiver,
-            ContextRights::InspectProjectBindAndShut,
+            initial,
+            const {
+                ContextRights::new(&[ContextOperation::Inspect, ContextOperation::Shut])
+                    .expect("valid Context rights")
+            },
+            mode,
+        )
+    }
+
+    /// Publish the original tree and the first management grant together,
+    /// explicitly enabling delegation of fixed-local Unit admission.
+    pub fn create_bindable_context(
+        &mut self,
+        root: RetainedRoot<CellPage>,
+        initial: ContextPublication,
+        mode: TurnMode,
+    ) -> Result<
+        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
+        (RetainedRoot<CellPage>, Error),
+    > {
+        self.create_managed_context(
+            root,
+            initial,
+            const {
+                ContextRights::new(&[
+                    ContextOperation::Inspect,
+                    ContextOperation::Shut,
+                    ContextOperation::AdmitUnit,
+                ])
+                .expect("valid Context rights")
+            },
+            mode,
+        )
+    }
+
+    /// Opt in to independently delegated Unit and ordinary projection admission.
+    pub fn create_projectable_context(
+        &mut self,
+        root: RetainedRoot<CellPage>,
+        initial: ContextPublication,
+        mode: TurnMode,
+    ) -> Result<
+        (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
+        (RetainedRoot<CellPage>, Error),
+    > {
+        self.create_managed_context(
+            root,
+            initial,
+            const {
+                ContextRights::new(&[
+                    ContextOperation::Inspect,
+                    ContextOperation::Shut,
+                    ContextOperation::AdmitUnit,
+                    ContextOperation::Project,
+                ])
+                .expect("valid Context rights")
+            },
             mode,
         )
     }
@@ -450,7 +475,7 @@ impl NestWorker<'_, '_> {
     pub fn create_editable_context(
         &mut self,
         root: RetainedRoot<CellPage>,
-        receiver: &'static DirectSlot<ContextPermit>,
+        initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
@@ -458,8 +483,17 @@ impl NestWorker<'_, '_> {
     > {
         self.create_managed_context(
             root,
-            receiver,
-            ContextRights::InspectProjectProtectBindAndShut,
+            initial,
+            const {
+                ContextRights::new(&[
+                    ContextOperation::Inspect,
+                    ContextOperation::Shut,
+                    ContextOperation::AdmitUnit,
+                    ContextOperation::Project,
+                    ContextOperation::Protect,
+                ])
+                .expect("valid Context rights")
+            },
             mode,
         )
     }
@@ -470,17 +504,18 @@ impl NestWorker<'_, '_> {
     pub fn create_managed_context(
         &mut self,
         root: RetainedRoot<CellPage>,
-        receiver: &'static DirectSlot<ContextPermit>,
+        initial: ContextPublication,
         rights: ContextRights,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
         (RetainedRoot<CellPage>, Error),
     > {
-        if !rights.covers(ContextRights::Shut) || rights.covers(ContextRights::BindRequester) {
+        if !rights.contains(ContextOperation::Shut) || rights.contains(ContextOperation::Associate)
+        {
             return Err((root, Error::Scope));
         }
-        self.publish_context(root, receiver, rights, mode, |root| {
+        self.publish_context(root, initial, rights, mode, |root| {
             (root.id(), Material::Frozen(root))
         })
     }
@@ -497,7 +532,7 @@ impl<W> NestWorker<'_, '_, W> {
     pub unsafe fn create_device_context<F: DeviceFormat>(
         &mut self,
         root: FrozenTree<CellPage, F>,
-        receiver: &'static DirectSlot<ContextPermit>,
+        initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
@@ -508,8 +543,11 @@ impl<W> NestWorker<'_, '_, W> {
     {
         self.publish_context(
             root,
-            receiver,
-            ContextRights::InspectAndShut,
+            initial,
+            const {
+                ContextRights::new(&[ContextOperation::Inspect, ContextOperation::Shut])
+                    .expect("valid Context rights")
+            },
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
@@ -529,7 +567,7 @@ impl<W> NestWorker<'_, '_, W> {
     pub unsafe fn create_bindable_device_context<F: DeviceFormat>(
         &mut self,
         root: FrozenTree<CellPage, F>,
-        receiver: &'static DirectSlot<ContextPermit>,
+        initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
@@ -540,8 +578,15 @@ impl<W> NestWorker<'_, '_, W> {
     {
         self.publish_context(
             root,
-            receiver,
-            ContextRights::ManageDeviceContext,
+            initial,
+            const {
+                ContextRights::new(&[
+                    ContextOperation::Inspect,
+                    ContextOperation::Shut,
+                    ContextOperation::Associate,
+                ])
+                .expect("valid Context rights")
+            },
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
@@ -562,7 +607,7 @@ impl<W> NestWorker<'_, '_, W> {
     pub unsafe fn create_projectable_device_context<F: DeviceFormat>(
         &mut self,
         root: FrozenTree<CellPage, F>,
-        receiver: &'static DirectSlot<ContextPermit>,
+        initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
         (ContextId, HoldingAccess<ContextPermit>, BranchRevoker),
@@ -573,8 +618,17 @@ impl<W> NestWorker<'_, '_, W> {
     {
         self.publish_context(
             root,
-            receiver,
-            ContextRights::ManageDeviceProjections,
+            initial,
+            const {
+                ContextRights::new(&[
+                    ContextOperation::Inspect,
+                    ContextOperation::Shut,
+                    ContextOperation::Project,
+                    ContextOperation::Unproject,
+                    ContextOperation::Associate,
+                ])
+                .expect("valid Context rights")
+            },
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
@@ -589,17 +643,17 @@ impl<W> NestWorker<'_, '_, W> {
     fn publish_context<R>(
         &mut self,
         root: R,
-        receiver: &'static DirectSlot<ContextPermit>,
+        initial: ContextPublication,
         rights: ContextRights,
         mode: TurnMode,
         retain: impl FnOnce(R) -> (TableId, Material),
     ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), (R, Error)> {
         let binding = self.binding;
         let mut original = Some(root);
-        let mut workspace = TurnWorkspace::<3>::new();
+        let mut workspace = TurnWorkspace::<4>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
-        receiver.plan_publication(&mut plan);
+        initial.plan(&mut plan);
         let result = plan
             .acquire(mode, |held| {
                 let state = held.access(binding.state()).expect("original Nest");
@@ -609,9 +663,7 @@ impl<W> NestWorker<'_, '_, W> {
                 let id = state.contexts.next_id(binding.id())?;
                 let position =
                     vacant_material(self.context_material.as_deref().ok_or(Error::Capacity)?)?;
-                let (holding, revoker) = receiver
-                    .publish(held, ContextPermit { id, rights })
-                    .map_err(Error::Pend)?;
+                let (holding, revoker) = initial.publish(held, ContextPermit { id, rights })?;
                 let index = &mut held
                     .access(binding.state())
                     .expect("original Nest")
@@ -890,7 +942,7 @@ impl Nest {
         &'static self,
         management: HoldingAccess<super::NestManagement>,
         root: FrozenTree<CellPage, F>,
-        receiver: &'static DirectSlot<ContextPermit>,
+        initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
         (
@@ -904,14 +956,14 @@ impl Nest {
         DeviceRoot: From<FrozenTree<CellPage, F>>,
     {
         let mut original = Some(root);
-        let mut space = TurnWorkspace::<{ 3 + crate::basis::pend::HOLDING_TURNS }>::new();
+        let mut space = TurnWorkspace::<{ 4 + crate::basis::pend::HOLDING_TURNS }>::new();
         let mut plan = space.plan();
         plan.insert(&self.state).expect("original Nest");
         management
             .plan(&mut plan)
             .map_err(Error::Pend)
             .map_err(|e| (original.take().unwrap(), e))?;
-        receiver.plan_publication(&mut plan);
+        initial.plan(&mut plan);
         let result = plan
             .acquire(mode, |held| {
                 let grant = management.resolve(held).map_err(Error::Pend)?;
@@ -929,15 +981,22 @@ impl Nest {
                 let id = state.contexts.next_id(record.id)?;
                 let position =
                     vacant_material(state.contexts.materials.as_deref().ok_or(Error::Busy)?)?;
-                let (permit, revoker) = receiver
-                    .publish(
-                        held,
-                        ContextPermit {
-                            id,
-                            rights: ContextRights::ManageDeviceProjections,
+                let (permit, revoker) = initial.publish(
+                    held,
+                    ContextPermit {
+                        id,
+                        rights: const {
+                            ContextRights::new(&[
+                                ContextOperation::Inspect,
+                                ContextOperation::Shut,
+                                ContextOperation::Project,
+                                ContextOperation::Unproject,
+                                ContextOperation::Associate,
+                            ])
+                            .expect("valid Context rights")
                         },
-                    )
-                    .map_err(Error::Pend)?;
+                    },
+                )?;
                 let state = held.access(&self.state).expect("original Nest");
                 let index = &mut state.contexts;
                 let tree: DeviceRoot = original.take().expect("original device tree").into();

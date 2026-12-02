@@ -164,10 +164,10 @@ impl Nest {
     pub fn create_empty_context(
         &self,
         management: HoldingAccess<NestManagement>,
-        receiver: &'static DirectSlot<ContextPermit>,
+        initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), Error> {
-        self.create_rootless_context(management, receiver, None, mode)
+        self.create_rootless_context(management, initial, None, mode)
     }
 
     /// Publish a Fixed Context on its original RV64 Bare processor.
@@ -180,26 +180,26 @@ impl Nest {
     pub unsafe fn create_fixed_context(
         &self,
         management: HoldingAccess<NestManagement>,
-        receiver: &'static DirectSlot<ContextPermit>,
+        initial: ContextPublication,
         control: &crate::metal::memory::mmu::treaty::LocalContext<'_>,
         mode: TurnMode,
     ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), Error> {
         let native = control.current().ok_or(Error::Scope)?;
-        self.create_rootless_context(management, receiver, Some(native), mode)
+        self.create_rootless_context(management, initial, Some(native), mode)
     }
 
     fn create_rootless_context(
         &self,
         management: HoldingAccess<NestManagement>,
-        receiver: &'static DirectSlot<ContextPermit>,
+        initial: ContextPublication,
         fixed: Option<Context>,
         mode: TurnMode,
     ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), Error> {
-        let mut space = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
+        let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
         let mut plan = space.plan();
         plan.insert(&self.state).expect("original Nest");
         management.plan(&mut plan).map_err(Error::Pend)?;
-        receiver.plan_publication(&mut plan);
+        initial.plan(&mut plan);
         plan.acquire(mode, |held| {
             let nest = management.resolve(held).map_err(Error::Pend)?.0;
             let state = held.access(&self.state).expect("original Nest");
@@ -216,16 +216,14 @@ impl Nest {
                 }
             }
             let id = state.contexts.next_id(nest)?;
-            let (grant, revoker) = receiver
-                .publish(
-                    held,
-                    if fixed.is_some() {
-                        ContextPermit::fixed_management(id)
-                    } else {
-                        ContextPermit::empty_management(id)
-                    },
-                )
-                .map_err(Error::Pend)?;
+            let (grant, revoker) = initial.publish(
+                held,
+                if fixed.is_some() {
+                    ContextPermit::fixed_management(id)
+                } else {
+                    ContextPermit::empty_management(id)
+                },
+            )?;
             held.access(&self.state)
                 .expect("original Nest")
                 .contexts
@@ -314,9 +312,15 @@ impl Nest {
         &'static self,
         management: HoldingAccess<NestManagement>,
         root: Usage<'control, 'scope, CellPage>,
+        initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
-        (NestWorker<'control, 'scope>, NestIssuer),
+        (
+            NestWorker<'control, 'scope>,
+            NestIssuer,
+            HoldingAccess<ContextPermit>,
+            BranchRevoker,
+        ),
         (Usage<'control, 'scope, CellPage>, Error),
     > {
         let accepted = (|| {
@@ -324,10 +328,11 @@ impl Nest {
             if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
                 return Err(Error::Busy);
             }
-            let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
+            let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
             let mut plan = space.plan();
             plan.insert(&self.state).expect("original Nest");
             management.plan(&mut plan).map_err(Error::Pend)?;
+            initial.plan(&mut plan);
             plan.acquire(mode, |held| {
                 let id = management.resolve(held).map_err(Error::Pend)?.0;
                 let state = held.access(&self.state).expect("original Nest");
@@ -341,15 +346,21 @@ impl Nest {
                 if !root.supports_window(super::cpu_range(record.domain.ok_or(Error::State)?)) {
                     return Err(Error::Scope);
                 }
-                let context = state.attach_installed(id, installed)?;
+                let context = state.contexts.next_id(id)?;
+                let (permit, revoker) =
+                    initial.publish(held, ContextPermit::fixed_management(context))?;
+                let state = held.access(&self.state).expect("original Nest");
+                state.attach_installed(context, installed);
                 Ok((
                     ContextRef::candidate(self, context),
                     Some(state.contexts.take_materials()),
+                    permit,
+                    revoker,
                 ))
             })?
         })();
         match accepted {
-            Ok((binding, context_material)) => Ok((
+            Ok((binding, context_material, permit, revoker)) => Ok((
                 NestWorker {
                     binding,
                     context_material,
@@ -357,6 +368,8 @@ impl Nest {
                     scope: core::marker::PhantomData,
                 },
                 NestIssuer::for_binding(binding),
+                permit,
+                revoker,
             )),
             Err(error) => Err((root, error)),
         }

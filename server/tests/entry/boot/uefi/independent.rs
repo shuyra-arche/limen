@@ -7,6 +7,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
 use limen_server::{
     basis::{
@@ -201,9 +202,31 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
             .unwrap(),
         )
     };
-    let mut owner = nest.publish(active).ok().unwrap();
+    static INITIAL: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let (mut owner, initial, _) = nest
+        .publish(
+            active,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&INITIAL, &CLOSE)
+            },
+            Fast,
+        )
+        .ok()
+        .unwrap();
+    assert_eq!(
+        nest.inspect_context(initial, Fast),
+        nest.observe_context(owner.context())
+    );
     let (id, grant, _) = owner
-        .create_context(remote_tree, &GRANT, Fast)
+        .create_context(
+            remote_tree,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&GRANT, &CLOSE)
+            },
+            Fast,
+        )
         .ok()
         .unwrap();
     assert_ne!(id, owner.context());

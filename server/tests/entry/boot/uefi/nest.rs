@@ -8,6 +8,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 use guest::execution::Resident;
+use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::basis::nest::{ContextStorage, NativeStorage, ProjectionStorage};
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::cage::{CageSource, SourceError};
@@ -601,11 +602,33 @@ fn construct(boot: &Boot<'_>) -> Prepared {
             .unwrap();
         first.track_members(&mut *(&raw mut MEMBERS)).unwrap();
     }
+    static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
+        limen_server::basis::pend::DirectSlot::new();
     // A prepared root is not a real installed Nest.
-    let (mut prepared, failure) = nest().publish(prepared).err().unwrap();
+    let (mut prepared, failure) = nest()
+        .publish(
+            prepared,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&PAGER, &CLOSE)
+            },
+            limen_server::metal::sync::treaty::TurnMode::Fast,
+        )
+        .err()
+        .unwrap();
     assert_eq!(failure, nest::Error::State);
     unsafe { prepared.install() }.unwrap();
-    let (mut owner, issuer) = nest().publish_with_issuer(prepared).ok().unwrap();
+    let (mut owner, issuer, pager, _) = nest()
+        .publish_with_issuer(
+            prepared,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&PAGER, &CLOSE)
+            },
+            limen_server::metal::sync::treaty::TurnMode::Fast,
+        )
+        .ok()
+        .unwrap();
     let id = owner.id();
     assert_eq!(nest().observe(id).unwrap().root, Some(root.id));
     check_refs(id, Phase::Open, 0);
@@ -671,16 +694,6 @@ fn construct(boot: &Boot<'_>) -> Prepared {
         }
     });
     let head = (middle.store, middle.id);
-    static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
-        limen_server::basis::pend::DirectSlot::new();
-    let pager = owner
-        .initial_context_grant(
-            owner.context(),
-            &PAGER,
-            limen_server::metal::sync::treaty::TurnMode::Fast,
-        )
-        .unwrap()
-        .0;
     unsafe {
         mapping::check(
             &mut owner,

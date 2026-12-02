@@ -530,7 +530,12 @@ fn check_reserved(
         Ok(ProjectionProgress::Active)
     );
     let (grant, revoker) = owner
-        .derive_context(project_grant, &CONTEXT, nest::ContextRights::Project, Fast)
+        .derive_context(
+            project_grant,
+            &CONTEXT,
+            nest::ContextRights::only(nest::ContextOperation::Project),
+            Fast,
+        )
         .unwrap();
     let access = || {
         SOURCE
@@ -649,10 +654,20 @@ fn check_protect(
     static PARENT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let (parent, revoke) = owner
-        .derive_context(admin, &PARENT, nest::ContextRights::Protect, Fast)
+        .derive_context(
+            admin,
+            &PARENT,
+            nest::ContextRights::only(nest::ContextOperation::Protect),
+            Fast,
+        )
         .unwrap();
     let (protect, _) = owner
-        .derive_context(parent, &CHILD, nest::ContextRights::Protect, Fast)
+        .derive_context(
+            parent,
+            &CHILD,
+            nest::ContextRights::only(nest::ContextOperation::Protect),
+            Fast,
+        )
         .unwrap();
     let denied = owner
         .prepare_protect(extra, 1, Rights::READ_WRITE, project)
@@ -752,13 +767,28 @@ fn check_unproject(
     static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static DUTY: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let (parent, revoke) = owner
-        .derive_context(admin, &PARENT, nest::ContextRights::Unproject, Fast)
+        .derive_context(
+            admin,
+            &PARENT,
+            nest::ContextRights::only(nest::ContextOperation::Unproject),
+            Fast,
+        )
         .unwrap();
     let (child, _) = owner
-        .derive_context(parent, &CHILD, nest::ContextRights::Unproject, Fast)
+        .derive_context(
+            parent,
+            &CHILD,
+            nest::ContextRights::only(nest::ContextOperation::Unproject),
+            Fast,
+        )
         .unwrap();
     let (delegate, release) = owner
-        .derive_context(admin, &DUTY, nest::ContextRights::Unproject, Fast)
+        .derive_context(
+            admin,
+            &DUTY,
+            nest::ContextRights::only(nest::ContextOperation::Unproject),
+            Fast,
+        )
         .unwrap();
     let change = owner.prepare_protect(id, 2, Rights::READ, admin).unwrap();
     issue(Command::Protect(change, None, Ok(3)));

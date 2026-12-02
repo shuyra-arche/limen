@@ -1,5 +1,6 @@
 //! A CPU and an unbound device use successive slots in one Nest directory.
 use super::*;
+use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::metal::platform::{
@@ -426,9 +427,18 @@ impl Fixture {
 
     pub(super) fn reject_full(mut self, owner: &mut NestWorker<'_, '_>) -> Self {
         let id = self.root.id();
-        let (root, error) = unsafe { owner.create_device_context(self.root, &ADMIN, Fast) }
-            .err()
-            .unwrap();
+        let (root, error) = unsafe {
+            owner.create_device_context(
+                self.root,
+                {
+                    static CLOSE: ContextClose = ContextClose::new();
+                    ContextPublication::new(&ADMIN, &CLOSE)
+                },
+                Fast,
+            )
+        }
+        .err()
+        .unwrap();
         assert_eq!(error, nest::Error::Capacity);
         assert_eq!(root.id(), id);
         self.root = root;
@@ -444,9 +454,18 @@ impl Fixture {
         let charged = tree.allowance.balance().unwrap().occupied().get();
         let original = self.root.id();
         // The sole original was frozen empty and has never been installed.
-        let (id, admin, _) = unsafe { owner.create_device_context(self.root, &ADMIN, Fast) }
-            .ok()
-            .unwrap();
+        let (id, admin, _) = unsafe {
+            owner.create_device_context(
+                self.root,
+                {
+                    static CLOSE: ContextClose = ContextClose::new();
+                    ContextPublication::new(&ADMIN, &CLOSE)
+                },
+                Fast,
+            )
+        }
+        .ok()
+        .unwrap();
         assert_eq!(id.nest(), owner.id());
         assert_eq!(
             nest.inspect_context(admin, Fast).unwrap().root,
@@ -458,11 +477,21 @@ impl Fixture {
         );
         assert_eq!(nest.context_cpu_use(id), Ok(None));
         assert!(matches!(
-            owner.derive_context(admin, &RECEIVER, nest::ContextRights::BindUnit, Fast),
+            owner.derive_context(
+                admin,
+                &RECEIVER,
+                nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
+                Fast
+            ),
             Err(nest::Error::Scope)
         ));
         let (inspect, _) = owner
-            .derive_context(admin, &RECEIVER, nest::ContextRights::Inspect, Fast)
+            .derive_context(
+                admin,
+                &RECEIVER,
+                nest::ContextRights::only(nest::ContextOperation::Inspect),
+                Fast,
+            )
             .unwrap();
         assert_eq!(
             nest.shut_context_authorized(inspect, Fast),
@@ -519,14 +548,33 @@ pub(super) fn check_binding(
         &CELL,
     );
     let original = page.root.id();
-    let (id, admin, _) = unsafe { owner.create_bindable_device_context(page.root, &ADMIN, Fast) }
-        .ok()
-        .unwrap();
+    let (id, admin, _) = unsafe {
+        owner.create_bindable_device_context(
+            page.root,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&ADMIN, &CLOSE)
+            },
+            Fast,
+        )
+    }
+    .ok()
+    .unwrap();
     let (bind, revoker) = owner
-        .derive_context(admin, &BIND, nest::ContextRights::BindRequester, Fast)
+        .derive_context(
+            admin,
+            &BIND,
+            nest::ContextRights::only(nest::ContextOperation::Associate),
+            Fast,
+        )
         .unwrap();
     let (inspect, _) = owner
-        .derive_context(admin, &INSPECT, nest::ContextRights::Inspect, Fast)
+        .derive_context(
+            admin,
+            &INSPECT,
+            nest::ContextRights::only(nest::ContextOperation::Inspect),
+            Fast,
+        )
         .unwrap();
     assert_eq!(
         owner.bind_requester(id, inspect, source, 5, Fast),
@@ -584,7 +632,12 @@ pub(super) fn check_binding(
     static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static LATE: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let (child, child_revoker) = owner
-        .derive_context(bind, &CHILD, nest::ContextRights::BindRequester, Fast)
+        .derive_context(
+            bind,
+            &CHILD,
+            nest::ContextRights::only(nest::ContextOperation::Associate),
+            Fast,
+        )
         .unwrap();
     let active = owner
         .bind_requester_continuous(id, child, source, 5, Fast)
@@ -644,7 +697,12 @@ pub(super) fn check_binding(
         Err(nest::Error::Pend(pend::Error::Revoked))
     );
     let (late, close) = owner
-        .derive_context(admin, &LATE, nest::ContextRights::BindRequester, Fast)
+        .derive_context(
+            admin,
+            &LATE,
+            nest::ContextRights::only(nest::ContextOperation::Associate),
+            Fast,
+        )
         .unwrap();
     let installing = owner
         .bind_requester_continuous(id, late, source, 5, Fast)

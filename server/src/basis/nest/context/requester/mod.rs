@@ -5,7 +5,7 @@ mod group;
 use super::super::{ProjectionId, RequesterReservation};
 use super::device::{Controller as NativeController, RequesterBinding, UsePhase};
 use super::{
-    ContextId, ContextPermit, ContextRights, Error, Material, Nest, NestId, NestWorker, Phase,
+    ContextId, ContextOperation, ContextPermit, Error, Material, Nest, NestId, NestWorker, Phase,
     RequesterSlotId, TurnMode,
 };
 use crate::metal::identity::treaty::Generation;
@@ -446,7 +446,7 @@ impl<W> NestWorker<'_, '_, W> {
         }
         plan.acquire(mode, |held| {
             let grant = permit.resolve(held).map_err(Error::Pend)?;
-            if grant.id != context || !grant.rights.covers(ContextRights::BindRequester) {
+            if grant.id != context || !grant.rights.contains(ContextOperation::Associate) {
                 return Err(Error::Scope);
             }
             if let Some(original) = &admission

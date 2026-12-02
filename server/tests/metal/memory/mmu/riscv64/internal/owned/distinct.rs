@@ -1,6 +1,8 @@
 //! Two live Nests occupy the same virtual address with different ordinary Cells.
 use super::*;
-use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
+use limen_server::basis::nest::{
+    ContextClose, ContextPublication, NativeStorage, ProjectionStorage,
+};
 use limen_server::basis::{
     cell::{AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin, Rights},
     nest::{Placement, ProjectionId, ProjectionProgress},
@@ -140,6 +142,7 @@ pub(super) fn check_empty_domain() -> Domain {
     static MANAGEMENT: DirectSlot<nest::NestManagement> = DirectSlot::new();
     static NEXT: DirectSlot<nest::NestManagement> = DirectSlot::new();
     static CONTROLS: [DirectSlot<nest::ContextPermit>; 4] = [const { DirectSlot::new() }; 4];
+    static CONTEXT_CLOSES: [ContextClose; 4] = [const { ContextClose::new() }; 4];
     let nest = unsafe {
         (&mut *(&raw mut PEER_NEST)).write(
             Nest::new(
@@ -166,20 +169,32 @@ pub(super) fn check_empty_domain() -> Domain {
     assert_eq!(nest.observe(id).unwrap().domain, Some(domain));
     let ids = [0, 1, 2].map(|i| {
         let (context, admin, _) = nest
-            .create_empty_context(grant, &CONTROLS[i], Fast)
+            .create_empty_context(
+                grant,
+                ContextPublication::new(&CONTROLS[i], &CONTEXT_CLOSES[i]),
+                Fast,
+            )
             .unwrap();
         assert_eq!(nest.inspect_context(admin, Fast).unwrap().root, None);
         assert_eq!(nest.context_cpu_use(context), Ok(None));
         (context, admin)
     });
     assert!(matches!(
-        nest.create_empty_context(grant, &CONTROLS[3], Fast),
+        nest.create_empty_context(
+            grant,
+            ContextPublication::new(&CONTROLS[3], &CONTEXT_CLOSES[3]),
+            Fast
+        ),
         Err(nest::Error::Capacity)
     ));
     nest.shut_context_authorized(ids[0].1, Fast).unwrap();
     nest.retire_empty_context(ids[0].0).unwrap();
     let (reused, admin, _) = nest
-        .create_empty_context(grant, &CONTROLS[3], Fast)
+        .create_empty_context(
+            grant,
+            ContextPublication::new(&CONTROLS[3], &CONTEXT_CLOSES[3]),
+            Fast,
+        )
         .unwrap();
     assert_ne!(reused, ids[0].0);
     assert_eq!(nest.inspect_context(ids[0].1, Fast), Err(nest::Error::Gone));
@@ -239,14 +254,71 @@ pub(super) fn start(
     let control = unsafe { (&mut *(&raw mut CONTROL)).write(admit_context(mmu).unwrap()) };
     let mut bound = unsafe { root.bind(control, Fast) }.ok().unwrap();
     unsafe { bound.install() }.unwrap();
-    let owner = unsafe {
-        (&mut *(&raw mut OWNER)).write(
-            nest.attach_local_root(management, bound, Fast)
-                .ok()
-                .unwrap()
-                .0,
+    static OCCUPIED: DirectSlot<limen_server::basis::nest::ContextPermit> = DirectSlot::new();
+    static OCCUPIED_CLOSE: ContextClose = ContextClose::new();
+    static INITIAL: DirectSlot<limen_server::basis::nest::ContextPermit> = DirectSlot::new();
+    static INITIAL_CLOSE: ContextClose = ContextClose::new();
+    let (empty, existing, _) = nest
+        .create_empty_context(
+            management,
+            ContextPublication::new(&OCCUPIED, &OCCUPIED_CLOSE),
+            Fast,
         )
-    };
+        .unwrap();
+    let installed = Context::current();
+    let (bound, error) = nest
+        .attach_local_root(
+            management,
+            bound,
+            ContextPublication::new(&OCCUPIED, &INITIAL_CLOSE),
+            Fast,
+        )
+        .err()
+        .expect("occupied first receiver rejects adoption");
+    assert_eq!(error, nest::Error::Pend(pend::Error::Installed));
+    assert_eq!(Context::current(), installed);
+    assert_eq!(nest.observe(next).unwrap().root, None);
+    assert_eq!(INITIAL_CLOSE.original(), Ok(None));
+    let (bound, error) = nest
+        .attach_local_root(
+            management,
+            bound,
+            ContextPublication::new(&INITIAL, &OCCUPIED_CLOSE),
+            Fast,
+        )
+        .err()
+        .expect("occupied close position rejects adoption");
+    assert_eq!(error, nest::Error::Busy);
+    assert_eq!(Context::current(), installed);
+    assert_eq!(nest.observe(next).unwrap().root, None);
+    existing.release().unwrap();
+    assert_eq!(
+        OCCUPIED_CLOSE.acknowledge(nest, empty, Fast),
+        Err(nest::Error::Busy)
+    );
+    OCCUPIED_CLOSE.shut(nest, empty, Fast).unwrap();
+    nest.retire_empty_context(empty).unwrap();
+    OCCUPIED_CLOSE.acknowledge(nest, empty, Fast).unwrap();
+    assert_eq!(
+        OCCUPIED_CLOSE.shut(nest, empty, Fast),
+        Err(nest::Error::Gone)
+    );
+
+    let (owner, _, initial, _) = nest
+        .attach_local_root(
+            management,
+            bound,
+            ContextPublication::new(&INITIAL, &INITIAL_CLOSE),
+            Fast,
+        )
+        .ok()
+        .unwrap();
+    assert_eq!(
+        nest.inspect_context(initial, Fast),
+        nest.observe_context(owner.context())
+    );
+    assert_eq!(INITIAL_CLOSE.original(), Ok(Some(owner.context())));
+    let owner = unsafe { (&mut *(&raw mut OWNER)).write(owner) };
     assert_eq!(owner.id(), next);
     assert!(nest.observe(next).unwrap().root.is_some());
     let outside = InternalAddress::new(ADDRESS + 3 * PAGE)

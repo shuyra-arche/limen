@@ -49,13 +49,20 @@ impl Nest {
     pub fn publish_with_issuer<'control, 'scope>(
         &'static self,
         root: Usage<'control, 'scope, CellPage>,
+        initial: super::ContextPublication,
+        mode: TurnMode,
     ) -> Result<
-        (NestWorker<'control, 'scope>, NestIssuer),
+        (
+            NestWorker<'control, 'scope>,
+            NestIssuer,
+            HoldingAccess<super::ContextPermit>,
+            BranchRevoker,
+        ),
         (Usage<'control, 'scope, CellPage>, Error),
     > {
-        let local = self.publish(root)?;
+        let (local, permit, revoker) = self.publish(root, initial, mode)?;
         let issuer = NestIssuer(local.binding());
-        Ok((local, issuer))
+        Ok((local, issuer, permit, revoker))
     }
 }
 

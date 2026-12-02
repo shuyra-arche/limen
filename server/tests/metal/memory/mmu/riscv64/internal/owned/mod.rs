@@ -2,6 +2,7 @@
 //! The guest maps only its retained image, qualified RAM, original DTB and the major's IOMMU control window.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
+use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
@@ -518,7 +519,17 @@ fn check_contexts(
     let primary = owner.context();
     let primary_view = nest.observe_context(primary).unwrap();
     let (first, root) = retained_node(tree, CAPACITY - 2);
-    let (id, admin, revoker) = owner.create_context(root, &ADMIN, Fast).ok().unwrap();
+    let (id, admin, revoker) = owner
+        .create_context(
+            root,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&ADMIN, &CLOSE)
+            },
+            Fast,
+        )
+        .ok()
+        .unwrap();
     assert_ne!(id, primary);
     assert_eq!(id.nest(), primary.nest());
     assert_eq!(nest.observe_context(id).unwrap().root, Some(first.id));
@@ -528,26 +539,53 @@ fn check_contexts(
     );
     static FILL: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let (other_root, _) = device_projection::empty_path(tree, format, 6);
-    let (other, other_admin, _) = unsafe { owner.create_device_context(other_root, &FILL, Fast) }
-        .ok()
-        .unwrap();
+    let (other, other_admin, _) = unsafe {
+        owner.create_device_context(
+            other_root,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&FILL, &CLOSE)
+            },
+            Fast,
+        )
+    }
+    .ok()
+    .unwrap();
     let device = device::Fixture::prepare(tree, format);
     let device = device.reject_full(owner);
     let (second, root) = retained_node(tree, CAPACITY - 3);
     let (root, error) = owner
-        .create_context(root, &SUCCESSOR_ADMIN, Fast)
+        .create_context(
+            root,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&SUCCESSOR_ADMIN, &CLOSE)
+            },
+            Fast,
+        )
         .err()
         .unwrap();
     assert_eq!(error, nest::Error::Capacity);
     assert_eq!(root.id(), second.id);
     let (inspect, _) = owner
-        .derive_context(admin, &INSPECT, nest::ContextRights::Inspect, Fast)
+        .derive_context(
+            admin,
+            &INSPECT,
+            nest::ContextRights::only(nest::ContextOperation::Inspect),
+            Fast,
+        )
         .unwrap();
     assert!(matches!(
         owner.derive_context(
             inspect,
             &LAST_ADMIN,
-            nest::ContextRights::InspectAndShut,
+            const {
+                nest::ContextRights::new(&[
+                    nest::ContextOperation::Inspect,
+                    nest::ContextOperation::Shut,
+                ])
+                .expect("valid Context rights")
+            },
             Fast
         ),
         Err(nest::Error::Scope)
@@ -584,18 +622,40 @@ fn check_contexts(
     }
     assert_eq!(nest.observe_context(id), Err(nest::Error::Gone));
     assert_eq!(first.store.locate(first.allocation), Ok(None));
-    let (root, failure) = owner.create_context(root, &ADMIN, Fast).err().unwrap();
+    let (root, failure) = owner
+        .create_context(
+            root,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&ADMIN, &CLOSE)
+            },
+            Fast,
+        )
+        .err()
+        .unwrap();
     assert!(matches!(failure, nest::Error::Pend(_)));
     assert_eq!(root.id(), second.id);
     inspect.release().unwrap();
     admin.release().unwrap();
     let old_device = device.check(nest, owner, tree);
     let (next, next_admin, _) = owner
-        .create_projectable_context(root, &SUCCESSOR_ADMIN, Fast)
+        .create_projectable_context(
+            root,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&SUCCESSOR_ADMIN, &CLOSE)
+            },
+            Fast,
+        )
         .ok()
         .unwrap();
     assert!(matches!(
-        owner.derive_context(next_admin, &LAST_ADMIN, nest::ContextRights::Protect, Fast),
+        owner.derive_context(
+            next_admin,
+            &LAST_ADMIN,
+            nest::ContextRights::only(nest::ContextOperation::Protect),
+            Fast
+        ),
         Err(nest::Error::Scope)
     ));
     assert_ne!(id, next);
@@ -681,19 +741,20 @@ fn check_processor_context(
     boot: &Boot<'_>,
     range: PhysicalRange,
     issuer: &'static NestIssuer,
+    bootstrap: limen_server::basis::pend::HoldingAccess<nest::ContextPermit>,
 ) -> limen_server::basis::pend::HoldingAccess<nest::ContextPermit> {
-    static BOOTSTRAP: limen_server::basis::pend::DirectSlot<nest::ContextPermit> =
-        limen_server::basis::pend::DirectSlot::new();
-    let bootstrap = owner
-        .initial_context_grant(owner.context(), &BOOTSTRAP, Fast)
-        .unwrap()
-        .0;
     static PAGER: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let pager = owner
         .derive_context(
             bootstrap,
             &PAGER,
-            nest::ContextRights::ProjectAndRecover,
+            const {
+                nest::ContextRights::new(&[
+                    nest::ContextOperation::Project,
+                    nest::ContextOperation::Recover,
+                ])
+                .expect("valid Context rights")
+            },
             Fast,
         )
         .unwrap()
@@ -717,34 +778,108 @@ fn check_processor_context(
     let address = node.store.material(node.id).unwrap().1.start();
     let root = unsafe { RetainedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     let (root, failure) = owner
-        .create_managed_context(root, &ADMIN, nest::ContextRights::Unproject, Fast)
+        .create_managed_context(
+            root,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&ADMIN, &CLOSE)
+            },
+            nest::ContextRights::only(nest::ContextOperation::Unproject),
+            Fast,
+        )
         .err()
         .unwrap();
     assert_eq!(failure, nest::Error::Scope);
     assert_eq!(root.id(), node.id);
     let (id, admin, _) = owner
-        .create_managed_context(root, &ADMIN, nest::ContextRights::ManageCpuContext, Fast)
+        .create_managed_context(
+            root,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&ADMIN, &CLOSE)
+            },
+            const {
+                nest::ContextRights::new(&[
+                    nest::ContextOperation::Inspect,
+                    nest::ContextOperation::Shut,
+                    nest::ContextOperation::AdmitUnit,
+                    nest::ContextOperation::Project,
+                    nest::ContextOperation::Protect,
+                    nest::ContextOperation::Unproject,
+                    nest::ContextOperation::Recover,
+                ])
+                .expect("valid Context rights")
+            },
+            Fast,
+        )
         .ok()
         .unwrap();
     static EDITS: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let (edits, _) = owner
-        .derive_context(admin, &EDITS, nest::ContextRights::ManageCpuContext, Fast)
+        .derive_context(
+            admin,
+            &EDITS,
+            const {
+                nest::ContextRights::new(&[
+                    nest::ContextOperation::Inspect,
+                    nest::ContextOperation::Shut,
+                    nest::ContextOperation::AdmitUnit,
+                    nest::ContextOperation::Project,
+                    nest::ContextOperation::Protect,
+                    nest::ContextOperation::Unproject,
+                    nest::ContextOperation::Recover,
+                ])
+                .expect("valid Context rights")
+            },
+            Fast,
+        )
         .unwrap();
     let (bind, revoke) = owner
-        .derive_context(admin, &BIND, nest::ContextRights::BindUnit, Fast)
+        .derive_context(
+            admin,
+            &BIND,
+            nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
+            Fast,
+        )
         .unwrap();
     let (inspect, _) = owner
-        .derive_context(edits, &INSPECT, nest::ContextRights::InspectAndShut, Fast)
+        .derive_context(
+            edits,
+            &INSPECT,
+            const {
+                nest::ContextRights::new(&[
+                    nest::ContextOperation::Inspect,
+                    nest::ContextOperation::Shut,
+                ])
+                .expect("valid Context rights")
+            },
+            Fast,
+        )
         .unwrap();
     assert!(matches!(
-        owner.derive_context(inspect, &CHILD, nest::ContextRights::BindUnit, Fast),
+        owner.derive_context(
+            inspect,
+            &CHILD,
+            nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
+            Fast
+        ),
         Err(nest::Error::Scope)
     ));
     let (closing, ancestor) = owner
-        .derive_context(bind, &CLOSED, nest::ContextRights::BindUnit, Fast)
+        .derive_context(
+            bind,
+            &CLOSED,
+            nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
+            Fast,
+        )
         .unwrap();
     let (descendant, _) = owner
-        .derive_context(closing, &CHILD, nest::ContextRights::BindUnit, Fast)
+        .derive_context(
+            closing,
+            &CHILD,
+            nest::ContextRights::only(nest::ContextOperation::AdmitUnit),
+            Fast,
+        )
         .unwrap();
     ancestor.revoke().unwrap();
     let processor = smp::peer();
@@ -791,7 +926,12 @@ fn check_processor_context(
         );
     }
     let (project, project_revoker) = owner
-        .derive_context(admin, &PROJECT, nest::ContextRights::Project, Fast)
+        .derive_context(
+            admin,
+            &PROJECT,
+            nest::ContextRights::only(nest::ContextOperation::Project),
+            Fast,
+        )
         .unwrap();
     projections::check(
         owner,
@@ -882,7 +1022,17 @@ fn retain_other_context(
     pend::HoldingAccess<nest::ContextPermit>,
 ) {
     let (last, root) = retained_node(tree, CAPACITY - 4);
-    let (last_context, last_admin, _) = owner.create_context(root, &LAST_ADMIN, Fast).ok().unwrap();
+    let (last_context, last_admin, _) = owner
+        .create_context(
+            root,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&LAST_ADMIN, &CLOSE)
+            },
+            Fast,
+        )
+        .ok()
+        .unwrap();
     (last, last_context, last_admin)
 }
 
@@ -1067,7 +1217,18 @@ pub fn check(boot: &mut Boot<'_>) {
         .unwrap();
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
         .unwrap();
-    let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
+    static BOOTSTRAP: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let (mut owner, issuer, bootstrap, _) = nest
+        .publish_with_issuer(
+            active,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&BOOTSTRAP, &CLOSE)
+            },
+            Fast,
+        )
+        .ok()
+        .unwrap();
     let issuer = unsafe { (&mut *(&raw mut ISSUER)).write(issuer) };
     distinct::check(&mut owner, &tree, boot, range);
     device::with_controller(&device_tree, device_registers, |format, source, prior| {
@@ -1077,7 +1238,7 @@ pub fn check(boot: &mut Boot<'_>) {
             device::check_group_expansion(&device_tree, device_registers, source);
         });
     });
-    let pager = check_processor_context(nest, &mut owner, &tree, boot, range, issuer);
+    let pager = check_processor_context(nest, &mut owner, &tree, boot, range, issuer, bootstrap);
     let other = retain_other_context(&mut owner, &tree);
     let charged = allowance.balance().unwrap();
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;

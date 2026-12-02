@@ -3,55 +3,53 @@
 use super::{ContextId, ContextObservation, Nest, NestWorker, Phase, TurnMode};
 use crate::basis::nest::Error;
 use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
-use crate::metal::sync::treaty::TurnWorkspace;
+use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan, TurnWorkspace};
 
-/// Operations supported by the current Context management receiver.
+/// One operation on an exact Context. The grant does not prove that an
+/// installed native consumer can perform the operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ContextRights {
-    Inspect,
-    Shut,
-    InspectAndShut,
-    BindUnit,
-    InspectBindAndShut,
-    Project,
-    InspectProjectBindAndShut,
-    Protect,
-    Unproject,
-    InspectProjectProtectBindAndShut,
-    /// Inspect, Shut, BindUnit, Project, Protect and Unproject.
-    ManageCpuContext,
-    Recover,
-    ProjectAndRecover,
-    BindRequester,
-    /// Inspect, Shut and admission of an independently controlled requester.
-    ManageDeviceContext,
-    /// Inspect, Shut, Project, Unproject and BindRequester on a device Context.
-    ManageDeviceProjections,
+#[repr(u8)]
+pub enum ContextOperation {
+    Inspect = 1,
+    Shut = 2,
+    AdmitUnit = 4,
+    Project = 8,
+    Protect = 16,
+    Unproject = 32,
+    Associate = 64,
+    Recover = 128,
 }
 
+/// A set of operations that a Context permit can actually carry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContextRights(u8);
+
 impl ContextRights {
-    pub(super) fn covers(self, required: Self) -> bool {
-        fn bits(right: ContextRights) -> u8 {
-            match right {
-                ContextRights::Inspect => 1,
-                ContextRights::Shut => 2,
-                ContextRights::InspectAndShut => 3,
-                ContextRights::BindUnit => 4,
-                ContextRights::InspectBindAndShut => 7,
-                ContextRights::Project => 8,
-                ContextRights::InspectProjectBindAndShut => 15,
-                ContextRights::Protect => 16,
-                ContextRights::InspectProjectProtectBindAndShut => 31,
-                ContextRights::Unproject => 32,
-                ContextRights::ManageCpuContext => 191,
-                ContextRights::Recover => 128,
-                ContextRights::ProjectAndRecover => 136,
-                ContextRights::BindRequester => 64,
-                ContextRights::ManageDeviceContext => 67,
-                ContextRights::ManageDeviceProjections => 107,
-            }
+    pub const fn only(operation: ContextOperation) -> Self {
+        Self(operation as u8)
+    }
+
+    pub const fn new(operations: &[ContextOperation]) -> Option<Self> {
+        let mut bits = 0;
+        let mut index = 0;
+        while index < operations.len() {
+            bits |= operations[index] as u8;
+            index += 1;
         }
-        bits(self) & bits(required) == bits(required)
+        match bits {
+            1 | 2 | 3 | 4 | 7 | 8 | 15 | 16 | 31 | 32 | 64 | 67 | 107 | 128 | 136 | 191 => {
+                Some(Self(bits))
+            }
+            _ => None,
+        }
+    }
+
+    pub const fn contains(self, operation: ContextOperation) -> bool {
+        self.0 & (operation as u8) != 0
+    }
+
+    pub(super) const fn covers(self, required: Self) -> bool {
+        self.0 & required.0 == required.0
     }
 }
 
@@ -61,85 +59,158 @@ pub struct ContextPermit {
     pub(super) rights: ContextRights,
 }
 
+/// The original shutdown duty for one Context generation. It remains usable
+/// after the first holding is released or revoked.
+pub struct ContextClose(TurnLock<Option<ContextId>>);
+
+impl ContextClose {
+    pub const fn new() -> Self {
+        Self(TurnLock::new(None))
+    }
+
+    pub fn original(&self) -> Result<Option<ContextId>, Error> {
+        Ok(self.0.acquire(|original| *original)?)
+    }
+
+    pub fn shut(&self, nest: &Nest, id: ContextId, mode: TurnMode) -> Result<(), Error> {
+        self.with_original(nest, id, mode, |_, state| state.close_context(id))
+    }
+
+    pub fn acknowledge(&self, nest: &Nest, id: ContextId, mode: TurnMode) -> Result<(), Error> {
+        self.with_original(nest, id, mode, |original, state| {
+            match state.context_record(id) {
+                Ok(_) => Err(Error::Busy),
+                Err(Error::Gone) => {
+                    *original = None;
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            }
+        })
+    }
+
+    fn with_original<R>(
+        &self,
+        nest: &Nest,
+        id: ContextId,
+        mode: TurnMode,
+        action: impl FnOnce(&mut Option<ContextId>, &mut super::super::State) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        if id.nest().scope != core::ptr::from_ref(nest).addr() {
+            return Err(Error::Scope);
+        }
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&nest.state).expect("original Nest");
+        plan.insert(&self.0)
+            .expect("original Context close position");
+        plan.acquire(mode, |held| {
+            let (original, state) = held
+                .access_pair(&self.0, &nest.state)
+                .expect("original close position and Nest");
+            if *original != Some(id) {
+                return Err(Error::Gone);
+            }
+            action(original, state)
+        })?
+    }
+}
+
+impl Default for ContextClose {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The two prepaid receivers for a Context's first holding and shutdown duty.
+pub struct ContextPublication {
+    receiver: &'static DirectSlot<ContextPermit>,
+    close: &'static ContextClose,
+}
+
+impl ContextPublication {
+    pub const fn new(
+        receiver: &'static DirectSlot<ContextPermit>,
+        close: &'static ContextClose,
+    ) -> Self {
+        Self { receiver, close }
+    }
+
+    pub(in crate::basis::nest) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+        self.receiver.plan_publication(plan);
+        plan.insert(&self.close.0)
+            .expect("original Context close position");
+    }
+
+    pub(in crate::basis::nest) fn publish(
+        &self,
+        held: &mut TurnAccess<'_>,
+        permit: ContextPermit,
+    ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
+        if held
+            .access(&self.close.0)
+            .expect("original Context close position")
+            .is_some()
+        {
+            return Err(Error::Busy);
+        }
+        let grant = self.receiver.publish(held, permit).map_err(Error::Pend)?;
+        *held
+            .access(&self.close.0)
+            .expect("original Context close position") = Some(permit.id);
+        Ok(grant)
+    }
+}
+
 impl ContextPermit {
     pub(in crate::basis::nest) fn fixed_management(id: ContextId) -> Self {
         Self {
             id,
-            rights: ContextRights::ManageCpuContext,
+            rights: const {
+                ContextRights::new(&[
+                    ContextOperation::Inspect,
+                    ContextOperation::Shut,
+                    ContextOperation::AdmitUnit,
+                    ContextOperation::Project,
+                    ContextOperation::Protect,
+                    ContextOperation::Unproject,
+                    ContextOperation::Recover,
+                ])
+                .expect("valid Context rights")
+            },
         }
     }
     pub(in crate::basis::nest) fn empty_management(id: ContextId) -> Self {
         Self {
             id,
-            rights: ContextRights::InspectAndShut,
+            rights: const {
+                ContextRights::new(&[ContextOperation::Inspect, ContextOperation::Shut])
+                    .expect("valid Context rights")
+            },
         }
     }
 
     pub(in crate::basis::nest) fn admits_recovery(self, context: ContextId) -> bool {
-        self.id == context && self.rights.covers(ContextRights::Recover)
+        self.id == context && self.rights.contains(ContextOperation::Recover)
     }
     pub(in crate::basis::nest) fn admits_project(self, context: ContextId) -> bool {
-        self.id == context && self.rights.covers(ContextRights::Project)
+        self.id == context && self.rights.contains(ContextOperation::Project)
     }
 
     pub(in crate::basis::nest) fn admits_protect(self, context: ContextId) -> bool {
-        self.id == context && self.rights.covers(ContextRights::Protect)
+        self.id == context && self.rights.contains(ContextOperation::Protect)
     }
 
     pub(in crate::basis::nest) fn admits_unproject(self, context: ContextId) -> bool {
-        self.id == context && self.rights.covers(ContextRights::Unproject)
+        self.id == context && self.rights.contains(ContextOperation::Unproject)
     }
 
     pub(crate) fn admits_unit(self, context: ContextId) -> bool {
-        self.id == context && self.rights.covers(ContextRights::BindUnit)
+        self.id == context && self.rights.contains(ContextOperation::AdmitUnit)
     }
 }
 
 impl<W> NestWorker<'_, '_, W> {
-    /// Claim the initial holding for an installed Context whose constructor
-    /// published it before a grant receiver was attached. This can succeed once.
-    pub fn initial_context_grant(
-        &self,
-        id: ContextId,
-        receiver: &'static DirectSlot<ContextPermit>,
-        mode: TurnMode,
-    ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
-        if id.nest() != self.id() {
-            return Err(Error::Scope);
-        }
-        let mut workspace = TurnWorkspace::<3>::new();
-        let mut plan = workspace.plan();
-        plan.insert(self.binding.state()).expect("original Nest");
-        receiver.plan_publication(&mut plan);
-        plan.acquire(mode, |held| {
-            let state = held.access(self.binding.state()).expect("original Nest");
-            if state.record(self.id())?.phase != Phase::Open {
-                return Err(Error::Shut);
-            }
-            let c = state.context_record(id)?;
-            if c.view.phase != Phase::Open {
-                return Err(Error::Shut);
-            }
-            if !c.initial_grant_due {
-                return Err(Error::Busy);
-            }
-            let grant = receiver
-                .publish(
-                    held,
-                    ContextPermit {
-                        id,
-                        rights: ContextRights::ManageCpuContext,
-                    },
-                )
-                .map_err(Error::Pend)?;
-            held.access(self.binding.state())
-                .expect("original Nest")
-                .context_record(id)
-                .expect("original Context")
-                .initial_grant_due = false;
-            Ok(grant)
-        })?
-    }
     /// Issue only a subset of the exact parent's operations and retain its
     /// full ancestry in Pend. A closed Context cannot issue new grants.
     pub fn derive_context(
@@ -200,7 +271,7 @@ impl Nest {
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             let grant = permit.resolve(held).map_err(Error::Pend)?;
-            if !grant.rights.covers(ContextRights::Inspect) {
+            if !grant.rights.contains(ContextOperation::Inspect) {
                 return Err(Error::Scope);
             }
             Ok(held
@@ -224,7 +295,7 @@ impl Nest {
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
             let grant = permit.resolve(held).map_err(Error::Pend)?;
-            if !grant.rights.covers(ContextRights::Shut) {
+            if !grant.rights.contains(ContextOperation::Shut) {
                 return Err(Error::Scope);
             }
             held.access(&self.state)

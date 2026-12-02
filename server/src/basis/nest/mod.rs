@@ -40,13 +40,13 @@ pub use exclusion::{Exclusion, ExclusionStorage, FixedExclusion};
 pub(in crate::basis) mod identity;
 pub use identity::{ContextId, NestId, RequesterReservation, RequesterSlotId};
 mod context;
-use context::{ContextIndex, Material};
 pub use context::{
-    ContextObservation, ContextPermit, ContextRights, ContextStorage, CpuContextSlot, CpuProgress,
-    CpuUse, DeviceRoot, MemberStorage, NativeStorage, RequesterAssociation, RequesterBinding,
-    RequesterControl, RequesterMembers, RequesterPairObservation, RequesterPeer, RequesterProgress,
-    RequesterSlot,
+    ContextClose, ContextObservation, ContextOperation, ContextPermit, ContextPublication,
+    ContextRights, ContextStorage, CpuContextSlot, CpuProgress, CpuUse, DeviceRoot, MemberStorage,
+    NativeStorage, RequesterAssociation, RequesterBinding, RequesterControl, RequesterMembers,
+    RequesterPairObservation, RequesterPeer, RequesterProgress, RequesterSlot,
 };
+use context::{ContextIndex, Material};
 mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
 mod recovery;
@@ -410,41 +410,64 @@ impl Nest {
         })
     }
 
-    /// Accept an already installed original owned root. No copied physical
-    /// address or merely prepared tree can establish this relation.
+    /// Accept an already installed root and publish the first Context grant
+    /// in the same Turn. Rejection returns the original Usage intact.
     pub fn publish<'control, 'scope>(
         &'static self,
         root: Usage<'control, 'scope, CellPage>,
-    ) -> Result<NestWorker<'control, 'scope>, (Usage<'control, 'scope, CellPage>, Error)> {
+        initial: ContextPublication,
+        mode: TurnMode,
+    ) -> Result<
+        (
+            NestWorker<'control, 'scope>,
+            super::pend::HoldingAccess<ContextPermit>,
+            super::pend::BranchRevoker,
+        ),
+        (Usage<'control, 'scope, CellPage>, Error),
+    > {
         if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
             return Err((root, Error::Busy));
         }
         let Some((table, context)) = root.installed() else {
             return Err((root, Error::State));
         };
-        let published = self
-            .state
-            .acquire(|state| {
+        let mut workspace = TurnWorkspace::<4>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.state).expect("original Nest");
+        initial.plan(&mut plan);
+        let published = plan
+            .acquire(mode, |held| {
+                let state = held.access(&self.state).expect("original Nest");
                 let id = state.next_nest(self)?;
-                state.contexts.next_id(id)?;
+                let context_id = state.contexts.next_id(id)?;
+                let (permit, revoker) =
+                    initial.publish(held, ContextPermit::fixed_management(context_id))?;
+                let state = held.access(&self.state).expect("original Nest");
                 state.publish_nest(self, id, None);
-                let context = state
-                    .attach_installed(id, (table, context))
-                    .expect("preflighted Context");
-                Ok((context, Some(state.contexts.take_materials())))
+                state.attach_installed(context_id, (table, context));
+                Ok((
+                    context_id,
+                    Some(state.contexts.take_materials()),
+                    permit,
+                    revoker,
+                ))
             })
             .map_err(Error::from)
             .and_then(core::convert::identity);
         match published {
-            Ok((id, context_material)) => Ok(NestWorker {
-                context_material,
-                binding: ContextRef {
-                    nest: self,
-                    context: id,
+            Ok((id, context_material, permit, revoker)) => Ok((
+                NestWorker {
+                    context_material,
+                    binding: ContextRef {
+                        nest: self,
+                        context: id,
+                    },
+                    native: InstalledCpu::new(root),
+                    scope: core::marker::PhantomData,
                 },
-                native: InstalledCpu::new(root),
-                scope: core::marker::PhantomData,
-            }),
+                permit,
+                revoker,
+            )),
             Err(error) => Err((root, error)),
         }
     }

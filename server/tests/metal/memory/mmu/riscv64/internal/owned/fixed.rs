@@ -1,6 +1,7 @@
 //! Original fixed RAM relation, retained until the Bare Unit really leaves.
 use super::*;
 use guest::execution::Resident;
+use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
 use limen_server::{
     basis::{
@@ -69,8 +70,18 @@ fn open(input: &Input) -> Fixed {
     let (owner, management, _) = nest
         .publish_empty(window.into(), &MANAGE, &CLOSE, Fast)
         .unwrap();
-    let (context, permit, _) =
-        unsafe { nest.create_fixed_context(management, &GRANT, &control, Fast) }.unwrap();
+    let (context, permit, _) = unsafe {
+        nest.create_fixed_context(
+            management,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&GRANT, &CLOSE)
+            },
+            &control,
+            Fast,
+        )
+    }
+    .unwrap();
     assert_eq!(nest.inspect_context(permit, Fast).unwrap().root, None);
     Fixed {
         nest,
@@ -142,7 +153,7 @@ fn map(
             fixed.owner,
             permit,
             &PROJECT,
-            nest::ContextRights::Project,
+            nest::ContextRights::only(nest::ContextOperation::Project),
             Fast,
         )
         .unwrap();

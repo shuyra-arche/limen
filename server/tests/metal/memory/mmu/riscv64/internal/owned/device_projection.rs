@@ -1,5 +1,6 @@
 //! A shared ordinary Mapping with independently authorized CPU and PCI EDU accesses.
 use super::*;
+use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::metal::memory::access::treaty::dma::DmaDirection;
 #[path = "device_group.rs"]
 mod group;
@@ -70,10 +71,18 @@ fn third_view(
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static ACCESS: AccessPreparation = AccessPreparation::new();
     let (root, pte) = empty_path(tree, format, 3);
-    let (context, admin, _) =
-        unsafe { owner.create_projectable_device_context(root, &ADMIN, Fast) }
-            .ok()
-            .unwrap();
+    let (context, admin, _) = unsafe {
+        owner.create_projectable_device_context(
+            root,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&ADMIN, &CLOSE)
+            },
+            Fast,
+        )
+    }
+    .ok()
+    .unwrap();
     let access = construction
         .prepare(
             cell,
@@ -122,12 +131,25 @@ pub(super) fn check(
     static RECEIPT: MappingRetirement = MappingRetirement::new();
     let before = tree.allowance.balance().unwrap();
     let (root, pte) = empty_path(tree, format, 0);
-    let (context, admin, _) =
-        unsafe { owner.create_projectable_device_context(root, &ADMIN, Fast) }
-            .ok()
-            .unwrap();
+    let (context, admin, _) = unsafe {
+        owner.create_projectable_device_context(
+            root,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&ADMIN, &CLOSE)
+            },
+            Fast,
+        )
+    }
+    .ok()
+    .unwrap();
     let (grant, revoke) = owner
-        .derive_context(admin, &PROJECT, nest::ContextRights::Project, Fast)
+        .derive_context(
+            admin,
+            &PROJECT,
+            nest::ContextRights::only(nest::ContextOperation::Project),
+            Fast,
+        )
         .unwrap();
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     let range = extent(start, start + 2 * PAGE);
@@ -405,11 +427,21 @@ pub(super) fn check(
     );
     static SUCCESSOR: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let (successor, _) = owner
-        .derive_context(admin, &SUCCESSOR, nest::ContextRights::BindRequester, Fast)
+        .derive_context(
+            admin,
+            &SUCCESSOR,
+            nest::ContextRights::only(nest::ContextOperation::Associate),
+            Fast,
+        )
         .unwrap();
     static CLOSING: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let (closing, stop) = owner
-        .derive_context(admin, &CLOSING, nest::ContextRights::BindRequester, Fast)
+        .derive_context(
+            admin,
+            &CLOSING,
+            nest::ContextRights::only(nest::ContextOperation::Associate),
+            Fast,
+        )
         .unwrap();
     let denied = arm(owner, witness, closing, source);
     device::REVOKE_IN_PREFLIGHT

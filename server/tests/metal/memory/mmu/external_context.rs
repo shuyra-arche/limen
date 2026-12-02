@@ -1,6 +1,7 @@
 //! Native UEFI device Context, with a Cell-funded table and two generations
 //! of fixture-owned ordinary RAM behind the same four-byte EDU transfer.
 use core::mem::MaybeUninit;
+use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
 use limen_server::metal::memory::access::treaty::dma::DmaDirection;
 use limen_server::{
@@ -306,10 +307,19 @@ pub(crate) fn check(
     let (id, management, _) = nest
         .publish_empty(domain.into(), &CONTROL, &CLOSE, Fast)
         .unwrap();
-    let (mut owner, admin, _) =
-        unsafe { nest.attach_device_context(management, root, &ADMIN, Fast) }
-            .ok()
-            .unwrap();
+    let (mut owner, admin, _) = unsafe {
+        nest.attach_device_context(
+            management,
+            root,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&ADMIN, &CLOSE)
+            },
+            Fast,
+        )
+    }
+    .ok()
+    .unwrap();
     let grants = Grants {
         nest,
         management,
