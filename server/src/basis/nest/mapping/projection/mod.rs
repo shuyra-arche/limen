@@ -152,6 +152,24 @@ struct Protection {
     replacement: Option<AcceptedAccess>,
 }
 
+/// An independently checked original requester scope for native mapping providers.
+#[derive(Clone, Copy)]
+pub(crate) struct RequesterAudience(cell::Audience);
+
+impl RequesterAudience {
+    pub(crate) fn qualified(context: ContextId, scope: super::super::QualificationId) -> Self {
+        Self(cell::Audience::qualified_sources(context, scope))
+    }
+
+    pub(crate) fn slot(context: ContextId, slot: super::super::RequesterSlotId) -> Self {
+        Self(cell::Audience::selected_source(context, slot))
+    }
+
+    pub(crate) fn association(original: super::super::AssociationId) -> Self {
+        Self(cell::Audience::reserved_source(original))
+    }
+}
+
 enum Stage {
     Installing,
     Active,
@@ -159,7 +177,7 @@ enum Stage {
     Removing(Option<Protection>),
 }
 
-pub(in super::super) struct Projection {
+pub(crate) struct Projection {
     pub(super) rights: Rights,
     pub(super) access: AcceptedAccess,
     pub(super) revision: u64,
@@ -186,6 +204,18 @@ impl Projection {
             stage: Stage::Installing,
             retirement: None,
         }
+    }
+
+    pub(crate) fn adopt_requester(
+        input: &PreparedAccess,
+        id: ProjectionId,
+        audience: RequesterAudience,
+        permit: HoldingAccess<ContextPermit>,
+        span: Option<Registration>,
+        effect: Option<Slot>,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+    ) -> Result<(Self, Option<Registration>), Error> {
+        Self::adopt(input, id, audience.0, Some(permit), span, effect, held)
     }
 
     pub(super) fn adopt(
@@ -220,7 +250,7 @@ impl Projection {
         ))
     }
 
-    pub(super) fn phase(&self) -> ProjectionPhase {
+    pub(crate) fn phase(&self) -> ProjectionPhase {
         match self.stage {
             Stage::Installing => ProjectionPhase::Installing,
             Stage::Active => ProjectionPhase::Active,
@@ -229,7 +259,7 @@ impl Projection {
         }
     }
 
-    pub(super) fn activate(&mut self) {
+    pub(crate) fn activate(&mut self) {
         assert!(matches!(self.stage, Stage::Installing));
         self.stage = Stage::Active;
     }
@@ -251,6 +281,18 @@ impl Projection {
             unreachable!("preflighted protection")
         };
         target
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub(crate) fn rights(&self) -> Rights {
+        self.rights
+    }
+
+    pub(crate) fn effect_slot(&self) -> Option<Slot> {
+        self.effect
     }
 
     pub(super) fn ticket(&self, projection: ProjectionId) -> Result<EffectTicket, Error> {
@@ -294,11 +336,11 @@ impl Projection {
     }
 }
 
-pub(super) struct View<'a> {
+pub(crate) struct View<'a> {
     not_removing: &'a mut usize,
     pub(super) placement: Placement,
     pub(super) range: NestRange,
-    pub(super) projection: &'a mut Projection,
+    pub(crate) projection: &'a mut Projection,
 }
 
 impl View<'_> {
@@ -364,6 +406,17 @@ impl State {
         Ok(())
     }
 
+    pub(crate) fn projection_requester(
+        &mut self,
+        id: ProjectionId,
+    ) -> Result<super::super::RequesterSlotId, Error> {
+        self.view(id)?
+            .projection
+            .access
+            .requester(id.context())
+            .ok_or(Error::Gone)
+    }
+
     pub(super) fn view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
         let mapping = self.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
@@ -394,7 +447,7 @@ impl State {
 }
 
 impl NestLocator {
-    pub(super) fn require_processor(
+    pub(crate) fn require_processor(
         self,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
         context: ContextId,
@@ -452,7 +505,7 @@ impl NestLocator {
         self.with_projection_gates(id, mode, operation)
     }
 
-    pub(super) fn with_projection_gates<R>(
+    pub(crate) fn with_projection_gates<R>(
         self,
         id: ProjectionId,
         mode: TurnMode,
@@ -466,7 +519,7 @@ impl NestLocator {
         plan.acquire(mode, |held| original.with_view(self, held, operation))?
     }
 
-    pub(in crate::basis::nest) fn projection_admission(
+    pub(crate) fn projection_admission(
         self,
         id: ProjectionId,
     ) -> Result<ProjectionAdmission, Error> {
@@ -499,7 +552,7 @@ impl NestLocator {
 /// Discover the original physical and grant Turns once; revalidate their
 /// authority together with the caller's other admission and hardware state.
 #[derive(Clone, Copy)]
-pub(in crate::basis::nest) struct ProjectionAdmission {
+pub(crate) struct ProjectionAdmission {
     id: ProjectionId,
     slot: &'static cell::CellSlot,
     grants: [Option<Registration>; 2],
@@ -507,7 +560,7 @@ pub(in crate::basis::nest) struct ProjectionAdmission {
 }
 
 impl ProjectionAdmission {
-    pub(in crate::basis::nest) fn plan(
+    pub(crate) fn plan(
         &self,
         plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
@@ -540,7 +593,7 @@ impl ProjectionAdmission {
         })
     }
 
-    pub(super) fn with_view<R>(
+    pub(crate) fn with_view<R>(
         &self,
         binding: NestLocator,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,

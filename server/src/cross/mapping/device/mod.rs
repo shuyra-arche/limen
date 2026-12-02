@@ -1,43 +1,32 @@
-//! One closed-audience, ordinary data projection in an idle device tree.
-#[path = "device_map.rs"]
-mod initial;
+//! Native descriptor admission and retirement for independently retained device trees.
+mod map;
 
-use super::super::{
-    ContextId, ContextPermit, DeviceMaterial, Error, Qualification, RequesterSlot, RequesterSlotId,
-};
-use super::{
-    MappingId, NestWorker, ProjectRequest, Projection, ProjectionId, ProjectionPhase,
-    ProjectionProgress,
-};
 use crate::basis::{
-    cell::{AccessId, AccessPreparation, Audience, Rights},
+    cell::{AccessId, AccessPreparation, Rights},
+    nest::{
+        AssociationId, ContextId, ContextPermit, Error, MappingId, NestWorker, ProjectRequest,
+        ProjectionId, ProjectionPhase, ProjectionProgress, Qualification, RequesterSlot,
+        RequesterSlotId, State,
+        mapping::{DeviceWork, ProjectPosition, Projection, RequesterAudience},
+    },
     pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
 };
 use crate::metal::{
-    memory::mmu::external::{table::DeviceAccess, usage::DeviceLeaf},
+    memory::mmu::external::table::DeviceAccess,
     sync::treaty::{TurnMode, TurnWorkspace},
 };
-use limen_treaty::model::{ExternalAddress, ExternalRange, PhysicalRange};
-
-pub(in crate::basis::nest) type DeviceEffects = super::effect::EffectStorage<DeviceWork, 1>;
-
-pub(in crate::basis::nest) struct DeviceWork {
-    pub(in crate::basis::nest) range: ExternalRange,
-    physical: PhysicalRange,
-    pub(in crate::basis::nest) rights: Rights,
-    leaf: Option<DeviceLeaf>,
-}
+use limen_treaty::model::{ExternalAddress, NestAddress};
 
 fn device_effect_slot() -> Option<crate::metal::identity::treaty::Slot> {
     crate::metal::identity::treaty::Slot::new(0)
 }
 
 fn device_project_position(
-    state: &mut crate::basis::nest::State,
+    state: &mut State,
     request: ProjectRequest,
-) -> Result<super::project::ProjectPosition, Error> {
+) -> Result<ProjectPosition, Error> {
     let position = state.project_position(request)?;
-    if state.placement_source(position.0.placement)?.is_some() {
+    if state.has_recoverable_contents(position.0.placement)? {
         return Err(Error::Scope);
     }
     Ok(position)
@@ -63,7 +52,7 @@ impl<W> NestWorker<'_, '_, W> {
             context,
             permit,
             qualification,
-            Audience::qualified_sources(context, qualification.id()),
+            RequesterAudience::qualified(context, qualification.id()),
             receiver,
             access,
             mode,
@@ -87,7 +76,7 @@ impl<W> NestWorker<'_, '_, W> {
                 context,
                 permit,
                 source.qualification(),
-                Audience::selected_source(context, source.id()),
+                RequesterAudience::slot(context, source.id()),
                 receiver,
                 access,
                 mode,
@@ -102,12 +91,12 @@ impl<W> NestWorker<'_, '_, W> {
         context: ContextId,
         permit: HoldingAccess<ContextPermit>,
         source: &'static RequesterSlot,
-        reservation: super::super::AssociationId,
+        reservation: AssociationId,
         receiver: &'static AccessPreparation,
         access: AccessId,
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
-        if reservation.source != source.id() || reservation.context != context {
+        if reservation.source() != source.id() || reservation.context() != context {
             return Err(Error::Scope);
         }
         source.while_reserved(reservation, || {
@@ -116,7 +105,7 @@ impl<W> NestWorker<'_, '_, W> {
                 context,
                 permit,
                 source.qualification(),
-                Audience::reserved_source(reservation),
+                RequesterAudience::association(reservation),
                 receiver,
                 access,
                 mode,
@@ -130,12 +119,12 @@ impl<W> NestWorker<'_, '_, W> {
         context: ContextId,
         permit: HoldingAccess<ContextPermit>,
         qualification: &'static Qualification,
-        audience: Audience,
+        audience: RequesterAudience,
         receiver: &'static AccessPreparation,
         access: AccessId,
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
-        let binding = self.locator;
+        let binding = self.locator();
         if mapping.nest() != self.id() || context.nest() != self.id() {
             return Err(Error::Scope);
         }
@@ -159,15 +148,9 @@ impl<W> NestWorker<'_, '_, W> {
         if input.region() != relation.target || relation.range.length() != physical.length() {
             return Err(Error::Scope);
         }
-        let position = binding.material_position(context)?;
-        let DeviceMaterial {
-            native: custody,
-            effects: work,
-        } = self
-            .context_material
-            .as_mut()
-            .and_then(|materials| materials.device_mut(context, position))
-            .ok_or(Error::Scope)?;
+        let material = self.device_material(context)?.ok_or(Error::Scope)?;
+        let custody = &mut material.native;
+        let work = &mut material.effects;
         let tree = custody.idle().ok_or(Error::Scope)?;
         if work.only().original().is_some() {
             return Err(Error::Capacity);
@@ -209,11 +192,11 @@ impl<W> NestWorker<'_, '_, W> {
                     return Err(Error::Busy);
                 }
                 let checked = prepared.check(held).map_err(Error::Table)?;
-                let (mut projection, span_registration) = Projection::adopt(
+                let (mut projection, span_registration) = Projection::adopt_requester(
                     &input,
                     id,
                     audience,
-                    Some(permit),
+                    permit,
                     span,
                     device_effect_slot(),
                     held,
@@ -244,14 +227,9 @@ impl<W> NestWorker<'_, '_, W> {
         if id.mapping().nest() != self.id() {
             return Err(Error::Scope);
         }
-        self.locator.state().acquire(|state| {
-            state
-                .view(id)?
-                .projection
-                .access
-                .requester(id.context())
-                .ok_or(Error::Gone)
-        })?
+        self.locator()
+            .state()
+            .acquire(|state| state.projection_requester(id))?
     }
 
     /// Check continuous admission or remove the original offline descriptor
@@ -262,26 +240,20 @@ impl<W> NestWorker<'_, '_, W> {
         id: ProjectionId,
         mode: TurnMode,
     ) -> Result<ProjectionProgress, Error> {
-        let binding = self.locator;
+        let binding = self.locator();
         if id.mapping().nest() != self.id() {
             return Err(Error::Scope);
         }
-        let position = binding.material_position(id.context())?;
-        let DeviceMaterial {
-            native: custody,
-            effects,
-        } = self
-            .context_material
-            .as_mut()
-            .and_then(|materials| materials.device_mut(id.context(), position))
-            .ok_or(Error::Scope)?;
+        let material = self.device_material(id.context())?.ok_or(Error::Scope)?;
+        let custody = &mut material.native;
+        let effects = &mut material.effects;
         let position = effects.only_mut();
         if custody.bound().is_some() {
             if position.original() != Some(id) {
                 return Err(Error::Gone);
             }
             let active = binding.with_projection_gates(id, mode, |view, _| {
-                if view.projection.ticket(id)?.slot.index() != 0 {
+                if view.projection.effect_slot() != device_effect_slot() {
                     return Err(Error::State);
                 }
                 Ok(view.projection.phase() == ProjectionPhase::Active)
@@ -297,7 +269,7 @@ impl<W> NestWorker<'_, '_, W> {
             return Err(Error::Gone);
         }
         let phase = binding.with_projection_gates(id, mode, |view, _| {
-            if view.projection.ticket(id)?.slot.index() != 0 {
+            if view.projection.effect_slot() != device_effect_slot() {
                 return Err(Error::State);
             }
             Ok(view.projection.phase())
@@ -319,18 +291,10 @@ impl<W> NestWorker<'_, '_, W> {
                 return Err(Error::Table(error));
             }
         }
-        let result = binding.complete_projection_removal(
-            id,
-            limen_treaty::model::NestAddress::new(work.range.start().get())
-                .range(work.range.length())
-                .expect("validated device range"),
-            mode,
-            |view, cell| {
-                view.access
-                    .finish_locked(cell, id.consumer(), work.physical, work.rights, None)
-                    .map_err(Error::Cell)
-            },
-        );
+        let range = NestAddress::new(work.range.start().get())
+            .range(work.range.length())
+            .expect("validated device range");
+        let result = binding.settle_device_projection(id, range, work.physical, work.rights, mode);
         position.finish(id, result.is_err());
         result
     }

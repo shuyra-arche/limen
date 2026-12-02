@@ -219,7 +219,7 @@ impl RequesterSlot {
         })
     }
 
-    pub(in crate::basis::nest) fn while_admitting<R>(
+    pub(crate) fn while_admitting<R>(
         &self,
         action: impl FnOnce() -> Result<R, Error>,
     ) -> Result<R, Error> {
@@ -231,7 +231,7 @@ impl RequesterSlot {
         action()
     }
 
-    pub(in crate::basis::nest) fn while_reserved<R>(
+    pub(crate) fn while_reserved<R>(
         &self,
         id: AssociationId,
         action: impl FnOnce() -> Result<R, Error>,

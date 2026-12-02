@@ -1,7 +1,7 @@
 //! A first, source-specific device view in the ordinary Nest address index.
-use super::{DeviceAccess, DeviceMaterial, DeviceWork, Projection, device_effect_slot};
+use super::{DeviceAccess, DeviceWork, Projection, RequesterAudience, device_effect_slot};
 use crate::basis::{
-    cell::{AccessId, AccessPreparation, Audience, Rights},
+    cell::{AccessId, AccessPreparation, Rights},
     nest::{
         AssociationId, ContextPermit, Error, NestManagement, NestWorker, ProjectionId,
         RequesterSlot, mapping::Placement,
@@ -26,9 +26,9 @@ impl<W> NestWorker<'_, '_, W> {
         access: AccessId,
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
-        let binding = self.locator;
-        let context = reservation.context;
-        if context.nest() != binding.id() || reservation.source != source.id() {
+        let binding = self.locator();
+        let context = reservation.context();
+        if context.nest() != binding.id() || reservation.source() != source.id() {
             return Err(Error::Scope);
         }
         let input = receiver.discover(access).map_err(Error::Cell)?;
@@ -40,15 +40,9 @@ impl<W> NestWorker<'_, '_, W> {
             Rights::WRITE => DeviceAccess::Write,
             _ => return Err(Error::Scope),
         };
-        let position = binding.material_position(context)?;
-        let DeviceMaterial {
-            native: custody,
-            effects: work,
-        } = self
-            .context_material
-            .as_mut()
-            .and_then(|materials| materials.device_mut(context, position))
-            .ok_or(Error::Busy)?;
+        let material = self.device_material(context)?.ok_or(Error::Busy)?;
+        let custody = &mut material.native;
+        let work = &mut material.effects;
         let tree = custody.idle().ok_or(Error::Busy)?;
         if work.only().original().is_some() {
             return Err(Error::Busy);
@@ -89,11 +83,11 @@ impl<W> NestWorker<'_, '_, W> {
                     let (at, view) =
                         state.prepare_mapping(context, Placement::Standalone, range, false)?;
                     let checked = prepared.check(held).map_err(Error::Table)?;
-                    let (mut projection, _) = Projection::adopt(
+                    let (mut projection, _) = Projection::adopt_requester(
                         &input,
                         view,
-                        Audience::reserved_source(reservation),
-                        Some(permit),
+                        RequesterAudience::association(reservation),
+                        permit,
                         None,
                         device_effect_slot(),
                         held,

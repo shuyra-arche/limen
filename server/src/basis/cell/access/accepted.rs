@@ -83,7 +83,7 @@ impl PreparedAccess {
         )
     }
 
-    pub(in crate::basis) fn check_fixed_ram(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    pub(crate) fn check_fixed_ram(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let cell = held
             .access(&self.slot.0)
             .ok_or(Error::Scope)?
@@ -104,7 +104,7 @@ impl PreparedAccess {
     pub(in crate::basis::cell) fn source(&self) -> &'static CellOrigin {
         self.source
     }
-    pub(in crate::basis) fn region(&self) -> super::super::CellRegion {
+    pub(crate) fn region(&self) -> super::super::CellRegion {
         super::super::CellRegion {
             cell: self.id.0.scope(),
             bytes: self.range,

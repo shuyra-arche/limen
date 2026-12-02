@@ -1,11 +1,9 @@
 //! Persistent address relations for a trusted, processor-local Bare CPU.
 use super::*;
 use crate::basis::{
-    cell::Rights,
-    nest::{ContextId, ContextPermit, FixedExclusion, Nest, NestLocator, NestManagement},
+    nest::{ContextPermit, FixedExclusion, Nest, NestManagement},
     pend::{HOLDING_TURNS, HoldingAccess},
 };
-use limen_treaty::model::{ByteLength, PhysicalAddress};
 
 impl Nest {
     pub fn prepay_fixed_exclusion(
@@ -52,143 +50,6 @@ impl Nest {
             };
             state.fixed_exclusion = Some(duty);
             Ok(duty)
-        })?
-    }
-
-    /// Admit an unchanged physical target to the Fixed Context. The caller
-    /// owns the platform RAM path and must provide a trusted CPU environment
-    /// with no independent user of the original bytes after its Units stop.
-    ///
-    /// # Safety
-    /// Exclude bypasses, conflicting aliases, conflicting accesses and
-    /// incompatible cache attributes through original retirement. All
-    /// admitted supervisor entries must honor the complete physical grant.
-    pub unsafe fn map_fixed(
-        &'static self,
-        management: HoldingAccess<NestManagement>,
-        context: ContextId,
-        permit: HoldingAccess<ContextPermit>,
-        address: InternalAddress,
-        receiver: &'static AccessPreparation,
-        access: AccessId,
-        mode: TurnMode,
-    ) -> Result<ProjectionId, Error> {
-        let input = receiver.discover(access).map_err(Error::Cell)?;
-        let physical = input.physical();
-        if address.get() != physical.start().get()
-            || !matches!(input.rights(), Rights::READ | Rights::READ_WRITE)
-        {
-            return Err(Error::Scope);
-        }
-        let range: NestRange = address.range(physical.length()).ok_or(Error::Scope)?.into();
-        let qualification = self
-            .state
-            .acquire(|state| state.cpu_qualification(context))??;
-        let mut ws = TurnWorkspace::<{ 5 + 2 * HOLDING_TURNS }>::new();
-        let mut plan = ws.plan();
-        plan.insert(&self.state).expect("Nest");
-        input.plan(&mut plan);
-        qualification.plan(&mut plan)?;
-        management.plan(&mut plan).map_err(Error::Pend)?;
-        permit.plan(&mut plan).map_err(Error::Pend)?;
-        plan.acquire(mode, |held| {
-            qualification.check_open(held)?;
-            if !management
-                .resolve(held)
-                .map_err(Error::Pend)?
-                .owns(context.nest())
-            {
-                return Err(Error::Scope);
-            }
-            if !permit
-                .resolve(held)
-                .map_err(Error::Pend)?
-                .admits_project(context)
-            {
-                return Err(Error::Scope);
-            }
-            input.check_fixed_ram(held).map_err(Error::Cell)?;
-            let state = held.access(&self.state).expect("Nest");
-            let native = state.fixed_processor(context)?;
-            if state.context_phase(context)? != Phase::Open || !native.is_current() {
-                return Err(Error::Shut);
-            }
-            if *state.context_unit_count(context)? != 0 {
-                return Err(Error::Busy);
-            }
-            if *state.projection_count(context)? >= UNIT_VIEW_LIMIT {
-                return Err(Error::Capacity);
-            }
-            let (position, projection) =
-                state.prepare_mapping(context, Placement::Standalone, range, false)?;
-            let audience = state.cpu_audience(context, input.audience)?;
-            let (mut view, _) =
-                Projection::adopt(&input, projection, audience, Some(permit), None, None, held)?;
-            view.activate();
-            let state = held.access(&self.state).expect("Nest");
-            state.publish_mapping(
-                position,
-                projection,
-                Placement::Standalone,
-                range,
-                input.region(),
-                view,
-                None,
-            );
-            Ok(projection)
-        })?
-    }
-
-    /// Bare has no enforceable per-view protection register. A caller can
-    /// confirm the committed rights or unproject and stop every old consumer.
-    pub fn protect_fixed(
-        &'static self,
-        id: ProjectionId,
-        revision: u64,
-        rights: Rights,
-        permit: HoldingAccess<ContextPermit>,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        let binding = NestLocator::new(self, id.context().nest());
-        let admission = binding.projection_admission(id)?;
-        let qualification = self
-            .state
-            .acquire(|state| state.cpu_qualification(id.context()))??;
-        let mut workspace = TurnWorkspace::<{ 3 + 2 * MAX_DEPTH + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.state).expect("Nest owner");
-        qualification.plan(&mut plan)?;
-        admission.plan(&mut plan)?;
-        permit.plan(&mut plan).map_err(Error::Pend)?;
-        plan.acquire(mode, |held| {
-            qualification.check_open(held)?;
-            if !permit
-                .resolve(held)
-                .map_err(Error::Pend)?
-                .admits_protect(id.context())
-            {
-                return Err(Error::Scope);
-            }
-            let native = held
-                .access(&self.state)
-                .expect("Nest")
-                .fixed_processor(id.context())?;
-            if !native.is_current() {
-                return Err(Error::Scope);
-            }
-            admission.with_view(binding, held, |view, _| {
-                let original = view.projection;
-                if original.phase() != ProjectionPhase::Active {
-                    return Err(Error::Shut);
-                }
-                if original.revision != revision {
-                    return Err(Error::State);
-                }
-                if original.rights != rights {
-                    return Err(Error::Scope);
-                }
-                Ok(())
-            })
         })?
     }
 
@@ -279,48 +140,5 @@ impl Nest {
             state.view(projection)?.remove();
             Ok(())
         })?
-    }
-
-    /// Keep the original physical use until all associated Units have ended
-    /// or cancelled. A software close cannot release it while a Unit lives.
-    pub fn advance_fixed(
-        &'static self,
-        id: ProjectionId,
-        mode: TurnMode,
-    ) -> Result<ProjectionProgress, Error> {
-        let binding = NestLocator::new(self, id.context().nest());
-        let range = self.state.acquire(|state| {
-            state.fixed_processor(id.context())?;
-            Ok::<_, Error>(state.mappings.original(id.mapping())?.range)
-        })??;
-        let admission = binding.projection_admission(id)?;
-        let mut ws = TurnWorkspace::<{ 2 + 2 * MAX_DEPTH }>::new();
-        let mut plan = ws.plan();
-        plan.insert(&self.state).expect("Nest");
-        admission.plan(&mut plan)?;
-        let phase = plan.acquire(mode, |held| {
-            binding.require_processor(held, id.context())?;
-            admission.with_view(binding, held, |view, _| Ok(view.projection.phase()))
-        })??;
-        if phase == ProjectionPhase::Active {
-            return Ok(ProjectionProgress::Active);
-        }
-        if self
-            .state
-            .acquire(|s| s.context_unit_count(id.context()).map(|n| *n))??
-            != 0
-        {
-            return Ok(ProjectionProgress::Pending);
-        }
-        // The Removing view rejects every new Unit association. No trusted
-        // access can start between observing zero and the original settlement.
-        let physical = PhysicalAddress::new(range.start().get())
-            .range(ByteLength::new(range.length().get()))
-            .ok_or(Error::Scope)?;
-        binding.complete_projection_removal(id, range, mode, |view, cell| {
-            view.access
-                .finish_locked(cell, id.consumer(), physical, view.rights, None)
-                .map_err(Error::Cell)
-        })
     }
 }

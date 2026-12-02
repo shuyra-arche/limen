@@ -13,10 +13,10 @@ use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 /// must still join the original Context branch and Cell in the publication.
 #[derive(Clone, Copy)]
 pub struct ProjectRequest {
-    pub(in crate::basis::nest) mapping: MappingId,
-    pub(in crate::basis::nest) context: ContextId,
-    pub(in crate::basis::nest) rights: crate::basis::cell::Rights,
-    pub(in crate::basis::nest) permit: HoldingAccess<ContextPermit>,
+    pub(crate) mapping: MappingId,
+    pub(crate) context: ContextId,
+    pub(crate) rights: crate::basis::cell::Rights,
+    pub(crate) permit: HoldingAccess<ContextPermit>,
 }
 
 impl ProjectRequest {
@@ -69,7 +69,7 @@ impl CpuWorker<'_, '_> {
     }
 }
 
-pub(super) type ProjectPosition = (
+pub(crate) type ProjectPosition = (
     MappingObservation,
     ProjectionId,
     Option<crate::basis::pend::Registration>,
@@ -84,7 +84,7 @@ impl State {
         Ok(())
     }
 
-    pub(super) fn project_position(
+    pub(crate) fn project_position(
         &mut self,
         request: ProjectRequest,
     ) -> Result<ProjectPosition, Error> {

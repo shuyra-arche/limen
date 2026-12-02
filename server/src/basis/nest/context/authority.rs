@@ -193,11 +193,11 @@ impl ContextPermit {
     pub(in crate::basis::nest) fn admits_recovery(self, context: ContextId) -> bool {
         self.id == context && self.rights.contains(ContextOperation::Recover)
     }
-    pub(in crate::basis::nest) fn admits_project(self, context: ContextId) -> bool {
+    pub(crate) fn admits_project(self, context: ContextId) -> bool {
         self.id == context && self.rights.contains(ContextOperation::Project)
     }
 
-    pub(in crate::basis::nest) fn admits_protect(self, context: ContextId) -> bool {
+    pub(crate) fn admits_protect(self, context: ContextId) -> bool {
         self.id == context && self.rights.contains(ContextOperation::Protect)
     }
 

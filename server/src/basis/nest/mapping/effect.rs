@@ -1,9 +1,13 @@
 //! Physical leaf effects paid for and accessed by the original native owner.
 use super::{Error, ProjectionId};
 use crate::{
-    basis::cell::table::CellPage,
-    metal::{identity::treaty::Slot, memory::mmu::internal::Translation},
+    basis::cell::{Rights, table::CellPage},
+    metal::{
+        identity::treaty::Slot,
+        memory::mmu::{external::usage::DeviceLeaf, internal::Translation},
+    },
 };
+use limen_treaty::model::{ExternalRange, PhysicalRange};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct EffectTicket {
@@ -17,20 +21,20 @@ struct Entry<T> {
     leased: bool,
 }
 
-pub(in crate::basis::nest) struct EffectSlot<T>(Option<Entry<T>>);
+pub(crate) struct EffectSlot<T>(Option<Entry<T>>);
 
-pub(in crate::basis::nest) struct EffectStorage<T, const N: usize> {
+pub(crate) struct EffectStorage<T, const N: usize> {
     slots: [EffectSlot<T>; N],
 }
 
 impl<T, const N: usize> EffectStorage<T, N> {
-    pub(in crate::basis::nest) const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             slots: [const { EffectSlot(None) }; N],
         }
     }
 
-    pub(in crate::basis::nest) fn slots(&mut self) -> &mut [EffectSlot<T>] {
+    pub(crate) fn slots(&mut self) -> &mut [EffectSlot<T>] {
         &mut self.slots
     }
 }
@@ -43,25 +47,23 @@ impl<const N: usize> CpuEffects<N> {
         Self(EffectStorage::new())
     }
 
-    pub(in crate::basis::nest) fn slots(
-        &'static mut self,
-    ) -> &'static mut [EffectSlot<Translation<CellPage>>] {
+    pub(crate) fn slots(&'static mut self) -> &'static mut [EffectSlot<Translation<CellPage>>] {
         self.0.slots()
     }
 }
 
 impl<T> EffectStorage<T, 1> {
-    pub(in crate::basis::nest) fn only(&self) -> &EffectSlot<T> {
+    pub(crate) fn only(&self) -> &EffectSlot<T> {
         &self.slots[0]
     }
 
-    pub(in crate::basis::nest) fn only_mut(&mut self) -> &mut EffectSlot<T> {
+    pub(crate) fn only_mut(&mut self) -> &mut EffectSlot<T> {
         &mut self.slots[0]
     }
 }
 
 impl<T> EffectSlot<T> {
-    pub(in crate::basis::nest) fn original(&self) -> Option<ProjectionId> {
+    pub(crate) fn original(&self) -> Option<ProjectionId> {
         self.0.as_ref().map(|entry| entry.projection)
     }
 
@@ -73,7 +75,7 @@ impl<T> EffectSlot<T> {
             .ok_or(Error::Capacity)
     }
 
-    pub(super) fn publish(&mut self, projection: ProjectionId, native: T) {
+    pub(crate) fn publish(&mut self, projection: ProjectionId, native: T) {
         assert!(
             self.0
                 .replace(Entry {
@@ -85,7 +87,7 @@ impl<T> EffectSlot<T> {
         );
     }
 
-    pub(in crate::basis::nest) fn retained(&self, id: ProjectionId) -> Result<&T, Error> {
+    pub(crate) fn retained(&self, id: ProjectionId) -> Result<&T, Error> {
         let entry = self
             .0
             .as_ref()
@@ -94,7 +96,7 @@ impl<T> EffectSlot<T> {
         Ok(&entry.native)
     }
 
-    pub(super) fn lease(&mut self, id: ProjectionId) -> Result<&mut T, Error> {
+    pub(crate) fn lease(&mut self, id: ProjectionId) -> Result<&mut T, Error> {
         let entry = self
             .0
             .as_mut()
@@ -122,7 +124,7 @@ impl<T> EffectSlot<T> {
         Ok(&mut entry.native)
     }
 
-    pub(super) fn finish(&mut self, id: ProjectionId, retained: bool) {
+    pub(crate) fn finish(&mut self, id: ProjectionId, retained: bool) {
         self.editing(id).expect("preflighted effect lease");
         if retained {
             self.0.as_mut().expect("original effect").leased = false;
@@ -130,4 +132,13 @@ impl<T> EffectSlot<T> {
             self.0 = None;
         }
     }
+}
+
+pub(crate) type DeviceEffects = EffectStorage<DeviceWork, 1>;
+
+pub(crate) struct DeviceWork {
+    pub(crate) range: ExternalRange,
+    pub(crate) physical: PhysicalRange,
+    pub(crate) rights: Rights,
+    pub(crate) leaf: Option<DeviceLeaf>,
 }

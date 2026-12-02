@@ -254,6 +254,13 @@ impl CpuWorker<'_, '_> {
 }
 
 impl super::State {
+    pub(crate) fn has_recoverable_contents(
+        &mut self,
+        placement: super::Placement,
+    ) -> Result<bool, Error> {
+        Ok(self.placement_source(placement)?.is_some())
+    }
+
     pub(super) fn placement_source(
         &mut self,
         placement: super::Placement,

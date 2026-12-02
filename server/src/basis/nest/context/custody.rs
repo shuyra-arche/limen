@@ -50,9 +50,9 @@ impl ProcessorTransfer {
     }
 }
 
-pub(in crate::basis::nest) struct DeviceMaterial {
-    pub(in crate::basis::nest) native: device::Custody<CellPage>,
-    pub(in crate::basis::nest) effects: DeviceEffects,
+pub(crate) struct DeviceMaterial {
+    pub(crate) native: device::Custody<CellPage>,
+    pub(crate) effects: DeviceEffects,
 }
 
 impl DeviceMaterial {

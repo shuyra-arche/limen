@@ -50,7 +50,7 @@ pub use context::{
     RequesterPairObservation, RequesterPeer, RequesterProgress, RequesterSlot,
 };
 use context::{ContextIndex, DeviceMaterial, Materials};
-mod mapping;
+pub(crate) mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
 mod recovery;
 #[cfg(target_arch = "riscv64")]
@@ -341,15 +341,15 @@ pub(crate) struct NestLocator {
 }
 
 impl NestLocator {
-    fn new(slot: &'static Nest, id: NestId) -> Self {
+    pub(crate) fn new(slot: &'static Nest, id: NestId) -> Self {
         Self { slot, id }
     }
 
-    fn id(self) -> NestId {
+    pub(crate) fn id(self) -> NestId {
         self.id
     }
 
-    fn state(self) -> &'static TurnLock<State> {
+    pub(crate) fn state(self) -> &'static TurnLock<State> {
         &self.slot.state
     }
 }
@@ -593,6 +593,21 @@ pub struct NestWorker<'control, 'scope, R> {
 pub type CpuWorker<'control, 'scope> = NestWorker<'control, 'scope, InstalledCpu<'control, 'scope>>;
 
 impl<R> NestWorker<'_, '_, R> {
+    pub(crate) fn locator(&self) -> NestLocator {
+        self.locator
+    }
+
+    pub(crate) fn device_material(
+        &mut self,
+        context: ContextId,
+    ) -> Result<Option<&mut DeviceMaterial>, Error> {
+        let position = self.locator.material_position(context)?;
+        Ok(self
+            .context_material
+            .as_mut()
+            .and_then(|materials| materials.device_mut(context, position)))
+    }
+
     pub fn id(&self) -> NestId {
         self.locator.id()
     }

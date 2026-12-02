@@ -212,6 +212,11 @@ impl ContextIndex {
 }
 
 impl super::NestLocator {
+    pub(crate) fn has_context_units(self, id: ContextId) -> Result<bool, Error> {
+        self.state()
+            .acquire(|state| Ok(*state.context_unit_count(id)? != 0))?
+    }
+
     pub(super) fn material_position(self, id: ContextId) -> Result<usize, Error> {
         self.state().acquire(|state| {
             state

@@ -119,7 +119,7 @@ impl State {
         }
         Ok(None)
     }
-    pub(super) fn link_projection(
+    pub(crate) fn link_projection(
         &mut self,
         id: ProjectionId,
         projection: Projection,

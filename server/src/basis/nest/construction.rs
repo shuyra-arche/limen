@@ -8,7 +8,7 @@ use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess
 pub struct NestManagement(NestId);
 
 impl NestManagement {
-    pub(super) fn owns(self, nest: NestId) -> bool {
+    pub(crate) fn owns(self, nest: NestId) -> bool {
         self.0 == nest
     }
 }

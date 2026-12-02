@@ -1,6 +1,5 @@
 //! Address ownership and retirement of ordinary Usage Mappings.
 
-mod device;
 mod directory;
 mod effect;
 pub use effect::CpuEffects;
@@ -9,14 +8,17 @@ mod fixed;
 mod project;
 mod projection;
 mod recovery;
-pub(super) use device::DeviceEffects;
 pub(super) use directory::ProjectionIndex;
 pub use directory::ProjectionStorage;
+pub(super) use effect::DeviceEffects;
+pub(crate) use effect::DeviceWork;
+pub(crate) use project::ProjectPosition;
 pub use project::ProjectRequest;
 
 pub(super) use projection::Editor;
 pub(crate) use projection::UNIT_VIEW_LIMIT;
-use projection::{Projection, cpu_projection_input};
+use projection::cpu_projection_input;
+pub(crate) use projection::{Projection, RequesterAudience};
 pub use projection::{
     ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress, ProtectRequest,
 };
@@ -75,7 +77,11 @@ impl From<SpanId> for Placement {
 }
 
 impl super::State {
-    fn prepare_mapping(
+    pub(crate) fn mapping_range(&mut self, id: MappingId) -> Result<NestRange, Error> {
+        Ok(self.mappings.original(id)?.range)
+    }
+
+    pub(crate) fn prepare_mapping(
         &mut self,
         context: super::ContextId,
         placement: Placement,
@@ -99,7 +105,7 @@ impl super::State {
     }
 
     /// Publish the address and the first independently issued Projection under the same Nest Turn.
-    fn publish_mapping(
+    pub(crate) fn publish_mapping(
         &mut self,
         position: Insertion,
         id: ProjectionId,
@@ -875,6 +881,81 @@ impl Editor<'_, '_, '_> {
 }
 
 impl super::NestLocator {
+    pub(crate) fn publish_fixed_view(
+        self,
+        context: super::ContextId,
+        permit: crate::basis::pend::HoldingAccess<super::ContextPermit>,
+        range: NestRange,
+        input: &cell::PreparedAccess,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<ProjectionId, Error> {
+        let state = held.access(self.state()).expect("original Nest");
+        if state.context_phase(context)? != Phase::Open {
+            return Err(Error::Shut);
+        }
+        if *state.context_unit_count(context)? != 0 {
+            return Err(Error::Busy);
+        }
+        if *state.projection_count(context)? >= UNIT_VIEW_LIMIT {
+            return Err(Error::Capacity);
+        }
+        let placement = Placement::Standalone;
+        let (position, id) = state.prepare_mapping(context, placement, range, false)?;
+        let audience = state.cpu_audience(context, input.audience)?;
+        let (mut projection, _) =
+            Projection::adopt(input, id, audience, Some(permit), None, None, held)?;
+        projection.activate();
+        held.access(self.state())
+            .expect("original Nest")
+            .publish_mapping(
+                position,
+                id,
+                placement,
+                range,
+                input.region(),
+                projection,
+                None,
+            );
+        Ok(id)
+    }
+
+    pub(crate) fn settle_fixed_projection(
+        self,
+        id: ProjectionId,
+        range: NestRange,
+        physical: limen_treaty::model::PhysicalRange,
+        mode: TurnMode,
+    ) -> Result<ProjectionProgress, Error> {
+        self.complete_projection_removal(id, range, mode, |projection, cell| {
+            if projection.effect_slot().is_some() {
+                return Err(Error::Scope);
+            }
+            projection
+                .access
+                .finish_locked(cell, id.consumer(), physical, projection.rights, None)
+                .map_err(Error::Cell)
+        })
+    }
+
+    pub(crate) fn settle_device_projection(
+        self,
+        id: ProjectionId,
+        range: NestRange,
+        physical: limen_treaty::model::PhysicalRange,
+        rights: cell::Rights,
+        mode: TurnMode,
+    ) -> Result<ProjectionProgress, Error> {
+        self.complete_projection_removal(id, range, mode, |projection, cell| {
+            if projection.effect_slot() != crate::metal::identity::treaty::Slot::new(0) {
+                return Err(Error::State);
+            }
+            projection
+                .access
+                .finish_locked(cell, id.consumer(), physical, rights, None)
+                .map_err(Error::Cell)
+        })
+    }
+
     fn complete_projection_removal(
         self,
         id: ProjectionId,

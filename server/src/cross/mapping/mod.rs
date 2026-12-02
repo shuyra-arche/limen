@@ -1,6 +1,8 @@
 //! Joint admission of a Flat Resident page, an original Cell access and a Nest address.
 
 mod context;
+mod device;
+mod fixed;
 pub use context::RootObservation;
 mod internal;
 pub use internal::ReserveIssuer;
