@@ -179,13 +179,10 @@ impl AccessRequest {
 
 #[cfg(limen_cooperative)]
 impl AccessRequest {
-    pub fn for_direct_dma(
-        owner: &'static crate::cross::direct_dma::DirectDma,
-        rights: Rights,
-    ) -> Self {
+    pub(crate) fn for_direct_dma_source(owner: usize, rights: Rights) -> Self {
         Self {
             rights,
-            audience: Some(Audience::DirectDma(core::ptr::from_ref(owner).addr())),
+            audience: Some(Audience::DirectDma(owner)),
         }
     }
 }

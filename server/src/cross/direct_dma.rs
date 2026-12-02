@@ -92,6 +92,11 @@ struct Controller {
 pub struct DirectDma(RefCell<Option<Controller>>);
 
 impl DirectDma {
+    /// Select this exact qualified source as the physical access audience.
+    pub fn access_request(&'static self, rights: Rights) -> crate::basis::cell::AccessRequest {
+        crate::basis::cell::AccessRequest::for_direct_dma_source(ptr::from_ref(self).addr(), rights)
+    }
+
     /// # Safety
     /// Supply the exact same exclusively owned, initially idle function,
     /// trusted driver and coherent inbound bus aperture. The driver issues

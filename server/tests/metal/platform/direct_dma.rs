@@ -267,7 +267,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         CELL.prepare(
             cell,
             ByteOffset::new(byte).range(ByteLength::new(4)).unwrap(),
-            AccessRequest::for_direct_dma(owner, rights),
+            owner.access_request(rights),
             &INPUT,
             Fast,
         )
@@ -376,7 +376,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         CELL.prepare(
             cell,
             ByteOffset::new(24).range(ByteLength::new(4)).unwrap(),
-            AccessRequest::for_direct_dma(owner, Rights::READ),
+            owner.access_request(Rights::READ),
             &OTHER,
             Fast
         )
