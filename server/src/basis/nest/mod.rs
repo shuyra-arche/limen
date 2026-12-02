@@ -36,7 +36,7 @@ mod authority;
 mod construction;
 mod exclusion;
 pub use construction::{NestClose, NestManagement};
-pub use exclusion::{Exclusion, ExclusionStorage, FixedExclusion};
+pub use exclusion::{Exclusion, ExclusionStorage};
 pub(in crate::basis) mod identity;
 pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterSlotId};
 mod qualification;
@@ -184,7 +184,6 @@ pub struct Nest {
 }
 
 pub(crate) struct State {
-    fixed_exclusion: Option<FixedExclusion>,
     exclusions: &'static mut [Option<Exclusion>],
     recovery: &'static mut [Option<recovery::Recovery>],
     requests: &'static mut [recovery::request::Entry],
@@ -440,7 +439,6 @@ impl Nest {
         let associations = context::association::Associations::new(associations)?;
         Ok(Self {
             state: TurnLock::new(State {
-                fixed_exclusion: None,
                 exclusions: &mut [],
                 recovery: &mut [],
                 requests: &mut [],

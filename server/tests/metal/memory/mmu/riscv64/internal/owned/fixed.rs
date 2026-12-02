@@ -268,7 +268,7 @@ fn withdraw(
     mapping: nest::ProjectionId,
     unit: limen_server::basis::unit::UnitId,
     (read, byte_permit): (AccessId, BytePermit),
-) -> nest::FixedExclusion {
+) -> nest::Exclusion {
     let Fixed {
         nest,
         context,
@@ -288,6 +288,8 @@ fn withdraw(
         )
     };
     let exclusion = nest.prepay_fixed_exclusion(view, permit, Fast).unwrap();
+    assert_eq!(exclusion.source.qualification(), QUALIFICATION.id());
+    assert_eq!(nest.exclusion_at(fixed.owner, 0), Ok(Some(exclusion)));
     assert_eq!(
         nest.prepay_fixed_exclusion(view, permit, Fast),
         Err(nest::Error::Capacity)
@@ -342,7 +344,7 @@ fn retire(
     cell: CellId,
     mapping: nest::ProjectionId,
     access: limen_server::basis::cell::AccessId,
-    exclusion: nest::FixedExclusion,
+    exclusion: nest::Exclusion,
 ) {
     let Fixed {
         nest,
@@ -353,7 +355,7 @@ fn retire(
     } = fixed;
     let view = mapping;
     let region = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
-    assert_eq!(nest.fixed_exclusion(owner), Ok(Some(exclusion)));
+    assert_eq!(nest.exclusion_at(owner, 0), Ok(Some(exclusion)));
     let retry = DATA
         .prepare(
             cell,
@@ -378,6 +380,7 @@ fn retire(
         Err(nest::Error::Conflict)
     );
     nest.settle_fixed_exclusion(exclusion).unwrap();
+    assert_eq!(nest.exclusion_at(owner, 0), Ok(None));
     assert_eq!(
         nest.settle_fixed_exclusion(exclusion),
         Err(nest::Error::Gone)
@@ -594,6 +597,7 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     static mut DEVICES: DeviceStorage<0> = DeviceStorage::new();
     static mut CONTEXTS: ContextStorage<2> = ContextStorage::new();
     static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+    static mut EXCLUSIONS: nest::ExclusionStorage<1> = nest::ExclusionStorage::new();
     static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
         limen_server::basis::nest::AssociationStorage::new();
     let nest = unsafe {
@@ -610,6 +614,8 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
             .unwrap(),
         )
     };
+    nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
+        .unwrap();
     smp::run_fixed(Input {
         nest,
         cell,

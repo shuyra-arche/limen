@@ -1,9 +1,9 @@
-//! Prepaid, independently discoverable address duties for the closed PCI profile.
-use super::{Error, Nest, NestId, ProjectionId, RequesterSlotId, State};
+//! Prepaid address exclusion retained independently of the original projection.
+use super::{ContextId, Error, Nest, NestId, Phase, ProjectionId, RequesterSlotId, State};
 use limen_treaty::model::NestRange;
 
-/// Both identities retain their original generations. The native source slot
-/// cannot be reclaimed or reassigned while it holds this duty.
+/// The projection identifies its exact generation and the source its original
+/// permanent control position. The source remains reserved until this duty ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Exclusion {
     pub projection: ProjectionId,
@@ -57,13 +57,10 @@ impl Nest {
 impl State {
     pub(super) fn allows_new_effect(&self, range: NestRange) -> Result<(), Error> {
         if self
-            .fixed_exclusion
-            .is_some_and(|duty| duty.range.overlaps(range))
-            || self
-                .exclusions
-                .iter()
-                .flatten()
-                .any(|duty| duty.range.overlaps(range))
+            .exclusions
+            .iter()
+            .flatten()
+            .any(|duty| duty.range.overlaps(range))
         {
             return Err(Error::Conflict);
         }
@@ -71,44 +68,75 @@ impl State {
     }
 
     pub(super) fn has_exclusions(&self) -> bool {
-        self.fixed_exclusion.is_some() || self.exclusions.iter().any(Option::is_some)
-    }
-}
-
-/// One separately reserved range for the original Fixed processor. Its
-/// lifetime may extend past both the original Cell use and its Mapping.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FixedExclusion {
-    pub projection: ProjectionId,
-    pub range: NestRange,
-}
-
-impl Nest {
-    pub fn fixed_exclusion(&self, id: NestId) -> Result<Option<FixedExclusion>, Error> {
-        self.state.acquire(|state| {
-            state.record(id)?;
-            Ok(state.fixed_exclusion)
-        })?
+        self.exclusions.iter().any(Option::is_some)
     }
 
-    /// After the exact original native member has left, only its local CPU
-    /// may confirm that the independent address hold can be released.
-    pub fn settle_fixed_exclusion(&self, duty: FixedExclusion) -> Result<(), Error> {
-        self.state.acquire(|state| {
-            if state.fixed_exclusion != Some(duty) {
-                return Err(Error::Gone);
-            }
-            let context = duty.projection.context();
-            if !state.fixed_processor(context)?.is_current() {
-                return Err(Error::Scope);
-            }
-            if state.projection_retained(duty.projection)?
-                || *state.context_unit_count(context)? != 0
-            {
-                return Err(Error::Busy);
-            }
-            state.fixed_exclusion = None;
-            Ok(())
-        })?
+    pub(super) fn has_context_exclusions(&self, context: ContextId) -> bool {
+        self.exclusions
+            .iter()
+            .flatten()
+            .any(|duty| duty.projection.context() == context)
+    }
+
+    pub(super) fn vacant_exclusion(&self) -> Result<usize, Error> {
+        self.exclusions
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Error::Capacity)
+    }
+
+    pub(super) fn publish_exclusion(&mut self, position: usize, duty: Exclusion) {
+        assert!(self.exclusions[position].replace(duty).is_none());
+    }
+
+    /// Admit a disjoint address exclusion. The caller has already checked
+    /// its original native owner and operation authority in this Turn.
+    pub(crate) fn prepay_disjoint_exclusion(
+        &mut self,
+        projection: ProjectionId,
+        source: RequesterSlotId,
+    ) -> Result<Exclusion, Error> {
+        let context = projection.context();
+        if self.record(context.nest())?.phase != Phase::Open
+            || self.context_phase(context)? != Phase::Open
+        {
+            return Err(Error::Shut);
+        }
+        let position = self.vacant_exclusion()?;
+        if !self.projection_retained(projection)? {
+            return Err(Error::Gone);
+        }
+        let range = self.mapping_range(projection.mapping())?;
+        self.allows_new_effect(range)?;
+        let duty = Exclusion {
+            projection,
+            range,
+            source,
+        };
+        self.publish_exclusion(position, duty);
+        Ok(duty)
+    }
+
+    pub(crate) fn check_exclusion(&self, duty: Exclusion) -> Result<(), Error> {
+        self.exclusions
+            .contains(&Some(duty))
+            .then_some(())
+            .ok_or(Error::Gone)
+    }
+
+    /// The original native owner has proved its own exit. Only the exact
+    /// retained range obligation may now leave the shared directory.
+    pub(crate) fn settle_exclusion(&mut self, duty: Exclusion) -> Result<(), Error> {
+        self.record(duty.projection.mapping().nest())?;
+        let position = self
+            .exclusions
+            .iter()
+            .position(|entry| *entry == Some(duty))
+            .ok_or(Error::Gone)?;
+        if self.projection_retained(duty.projection)? {
+            return Err(Error::Busy);
+        }
+        self.exclusions[position] = None;
+        Ok(())
     }
 }

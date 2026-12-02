@@ -1,58 +1,11 @@
 //! Persistent address relations for a trusted, processor-local Bare CPU.
 use super::*;
 use crate::basis::{
-    nest::{ContextPermit, FixedExclusion, Nest, NestManagement},
+    nest::{ContextPermit, Nest, NestManagement},
     pend::{HOLDING_TURNS, HoldingAccess},
 };
 
 impl Nest {
-    pub fn prepay_fixed_exclusion(
-        &self,
-        id: ProjectionId,
-        permit: crate::basis::pend::HoldingAccess<ContextPermit>,
-        mode: TurnMode,
-    ) -> Result<FixedExclusion, Error> {
-        use crate::basis::pend::HOLDING_TURNS;
-        let mut workspace = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.state).expect("original Nest");
-        permit.plan(&mut plan).map_err(Error::Pend)?;
-        plan.acquire(mode, |held| {
-            if !permit
-                .resolve(held)
-                .map_err(Error::Pend)?
-                .admits_unproject(id.context())
-            {
-                return Err(Error::Scope);
-            }
-            let state = held.access(&self.state).expect("Nest");
-            let native = state.fixed_processor(id.context())?;
-            if !native.is_current() {
-                return Err(Error::Scope);
-            }
-            if state.record(id.context().nest())?.phase != Phase::Open
-                || state.context_phase(id.context())? != Phase::Open
-            {
-                return Err(Error::Shut);
-            }
-            if state.fixed_exclusion.is_some() {
-                return Err(Error::Capacity);
-            }
-            let range = state.mappings.original(id.mapping())?.range;
-            state
-                .projection_retained(id)?
-                .then_some(())
-                .ok_or(Error::Gone)?;
-            state.allows_new_effect(range)?;
-            let duty = FixedExclusion {
-                projection: id,
-                range,
-            };
-            state.fixed_exclusion = Some(duty);
-            Ok(duty)
-        })?
-    }
-
     /// Withdraw the original projection at its committed revision. The
     /// original receiver survives its initiating holder and subsequent reuse.
     pub fn unproject_fixed(

@@ -215,7 +215,7 @@ impl ContextIndex {
 impl super::NestLocator {
     pub(crate) fn has_context_units(self, id: ContextId) -> Result<bool, Error> {
         self.state()
-            .acquire(|state| Ok(*state.context_unit_count(id)? != 0))?
+            .acquire(|state| state.context_has_units(id))?
     }
 
     pub(super) fn material_position(self, id: ContextId) -> Result<usize, Error> {
@@ -270,6 +270,18 @@ impl super::State {
             return Err(Error::Scope);
         }
         Ok(self.active_context(id)?.1)
+    }
+
+    /// Identify the original resident source of the unchanged physical path.
+    pub(crate) fn fixed_source(&mut self, id: ContextId) -> Result<RequesterSlotId, Error> {
+        self.context_record(id)?
+            .fixed_source
+            .map(|source| source.id.source())
+            .ok_or(Error::Scope)
+    }
+
+    pub(crate) fn context_has_units(&mut self, id: ContextId) -> Result<bool, Error> {
+        Ok(*self.context_unit_count(id)? != 0)
     }
 
     pub(super) fn context_phase(&mut self, id: ContextId) -> Result<Phase, Error> {
@@ -468,15 +480,7 @@ impl super::State {
                     (true, Some(ProcessorState::Installed(native))) if native.root().is_none() => {}
                     _ => return Err(Error::Busy),
                 }
-                if self
-                    .fixed_exclusion
-                    .is_some_and(|duty| duty.projection.context() == id)
-                    || self
-                        .exclusions
-                        .iter()
-                        .flatten()
-                        .any(|duty| duty.projection.context() == id)
-                {
+                if self.has_context_exclusions(id) {
                     return Err(Error::Busy);
                 }
                 fixed.then_some(DirectoryLease::Available)

@@ -797,17 +797,13 @@ impl<W> NestWorker<'_, '_, W> {
             }
             let range =
                 state.exclusion_range(projection, source.id(), local.position.reservation())?;
-            let slot = state
-                .exclusions
-                .iter_mut()
-                .find(|slot| slot.is_none())
-                .ok_or(Error::Capacity)?;
+            let position = state.vacant_exclusion()?;
             let duty = super::super::Exclusion {
                 projection,
                 range,
                 source: source.id(),
             };
-            *slot = Some(duty);
+            state.publish_exclusion(position, duty);
             local.guarded_nest = Some(self.id());
             Ok(duty)
         })?
@@ -841,16 +837,7 @@ impl Nest {
             return Err(Error::Busy);
         }
         self.state.acquire(|state| {
-            state.record(duty.projection.mapping().nest())?;
-            if state.projection_retained(duty.projection)? {
-                return Err(Error::Busy);
-            }
-            let slot = state
-                .exclusions
-                .iter_mut()
-                .find(|slot| **slot == Some(duty))
-                .ok_or(Error::Gone)?;
-            *slot = None;
+            state.settle_exclusion(duty)?;
             if !state
                 .exclusions
                 .iter()

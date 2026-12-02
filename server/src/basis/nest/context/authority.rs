@@ -201,7 +201,7 @@ impl ContextPermit {
         self.id == context && self.rights.contains(ContextOperation::Protect)
     }
 
-    pub(in crate::basis::nest) fn admits_unproject(self, context: ContextId) -> bool {
+    pub(crate) fn admits_unproject(self, context: ContextId) -> bool {
         self.id == context && self.rights.contains(ContextOperation::Unproject)
     }
 

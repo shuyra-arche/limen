@@ -3,8 +3,8 @@ use crate::{
     basis::{
         cell::{AccessId, AccessPreparation, Rights},
         nest::{
-            ContextId, ContextPermit, ContextRef, Error, Nest, NestLocator, NestManagement,
-            ProjectionId, ProjectionPhase, ProjectionProgress,
+            ContextId, ContextPermit, ContextRef, Error, Exclusion, Nest, NestLocator,
+            NestManagement, ProjectionId, ProjectionPhase, ProjectionProgress,
         },
         pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
     },
@@ -13,6 +13,55 @@ use crate::{
 use limen_treaty::model::{ByteLength, InternalAddress, NestRange, PhysicalAddress};
 
 impl Nest {
+    /// Prepay a disjoint range using the original unchanged physical path.
+    /// The shared logical directory owns the range, not the native control.
+    pub fn prepay_fixed_exclusion(
+        &'static self,
+        id: ProjectionId,
+        permit: HoldingAccess<ContextPermit>,
+        mode: TurnMode,
+    ) -> Result<Exclusion, Error> {
+        let binding = NestLocator::new(self, id.context().nest());
+        let mut workspace = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
+        let mut plan = workspace.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        permit.plan(&mut plan).map_err(Error::Pend)?;
+        plan.acquire(mode, |held| {
+            if !permit
+                .resolve(held)
+                .map_err(Error::Pend)?
+                .admits_unproject(id.context())
+            {
+                return Err(Error::Scope);
+            }
+            let state = held.access(binding.state()).expect("original Nest");
+            if !state.fixed_processor(id.context())?.is_current() {
+                return Err(Error::Scope);
+            }
+            let source = state.fixed_source(id.context())?;
+            state.prepay_disjoint_exclusion(id, source)
+        })?
+    }
+
+    /// Only the original resident path, after all its software subjects have
+    /// ended, may discharge this exact retained address obligation.
+    pub fn settle_fixed_exclusion(&'static self, duty: Exclusion) -> Result<(), Error> {
+        let context = duty.projection.context();
+        let binding = NestLocator::new(self, context.nest());
+        binding.state().acquire(|state| {
+            state.check_exclusion(duty)?;
+            if !state.fixed_processor(context)?.is_current()
+                || state.fixed_source(context)? != duty.source
+            {
+                return Err(Error::Scope);
+            }
+            if state.context_has_units(context)? {
+                return Err(Error::Busy);
+            }
+            state.settle_exclusion(duty)
+        })?
+    }
+
     /// Admit an unchanged physical target to the Fixed Context. The caller
     /// owns the platform RAM path and must provide a trusted CPU environment
     /// with no independent user of the original bytes after its Units stop.
