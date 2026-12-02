@@ -1,53 +1,62 @@
-//! Observe an exact Context using its original native owner.
-
-use crate::cross::CpuContextSlot;
+//! Exact typed native custody joined to the original logical Context.
 use crate::{
-    basis::nest::{ContextId, CpuWorker, Error, Nest, NestWorker, Phase},
-    metal::memory::mmu::table::TableId,
+    basis::nest::{ContextId, ContextRef, Error, Nest, NestLocator, Phase, State},
+    metal::{identity::treaty::Slot, memory::mmu::table::TableId},
 };
 
+/// One native owner's original material; no untyped provider dispatch or directory.
+#[must_use]
+pub struct Custody<P> {
+    locator: NestLocator,
+    context: ContextId,
+    local: Slot,
+    pub(crate) payload: P,
+}
+impl<P> Custody<P> {
+    pub(crate) fn new(locator: NestLocator, context: ContextId, local: Slot, payload: P) -> Self {
+        assert_eq!(locator.id(), context.nest());
+        Self {
+            locator,
+            context,
+            local,
+            payload,
+        }
+    }
+    pub(crate) fn locator(&self) -> NestLocator {
+        self.locator
+    }
+    pub(crate) fn binding(&self) -> ContextRef {
+        ContextRef::candidate(self.locator.slot, self.context)
+    }
+    pub fn nest(&self) -> &'static Nest {
+        self.locator.slot
+    }
+    pub fn context(&self) -> ContextId {
+        self.context
+    }
+    pub fn id(&self) -> crate::basis::nest::NestId {
+        self.context.nest()
+    }
+    pub(crate) fn position(&self) -> Slot {
+        self.local
+    }
+    pub(crate) fn check(&self, state: &mut State) -> Result<(), Error> {
+        state.check_custody(self.context, self.local)
+    }
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RootObservation {
     pub phase: Phase,
     pub root: Option<TableId>,
 }
-
 impl From<(Phase, Option<TableId>)> for RootObservation {
     fn from((phase, root): (Phase, Option<TableId>)) -> Self {
         Self { phase, root }
     }
 }
-
 impl Nest {
-    /// Observe a Context that has no translation root.
     pub fn observe_rootless(&self, id: ContextId) -> Result<RootObservation, Error> {
         self.observe_rootless_context(id)
             .map(|phase| RootObservation { phase, root: None })
-    }
-}
-
-impl CpuWorker<'_, '_> {
-    /// Observe the root of an exact Context held by this worker.
-    pub fn observe_context(&self, id: ContextId) -> Result<RootObservation, Error> {
-        let observed = if id == self.context() {
-            self.observe_primary_root()
-        } else {
-            self.observe_resident_root(id)
-        };
-        observed.map(RootObservation::from)
-    }
-}
-
-impl NestWorker<'static, 'static, ()> {
-    /// Observe the exact native tree in this external worker's custody.
-    pub fn observe_context(&self, id: ContextId) -> Result<RootObservation, Error> {
-        self.observe_resident_root(id).map(RootObservation::from)
-    }
-}
-
-impl CpuContextSlot {
-    /// Observe the exact tree assigned to this processor's original control.
-    pub fn observe_context(&self, id: ContextId) -> Result<RootObservation, Error> {
-        self.observe_root(id).map(RootObservation::from)
     }
 }

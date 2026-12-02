@@ -4,10 +4,13 @@ use super::{
     Context, Controller, Error,
     translation::{Access, Format},
 };
-use crate::metal::memory::mmu::external::table::{DeviceAccess, DeviceBinding, DeviceFormat};
+use crate::metal::memory::mmu::external::{
+    table::{Format as TableFormat, LeafAccess},
+    usage::TreeBinding,
+};
 use limen_treaty::model::{ExternalAddress, PhysicalAddress};
 
-unsafe impl DeviceFormat for Format {
+unsafe impl TableFormat for Format {
     fn levels(self) -> usize {
         3
     }
@@ -32,13 +35,13 @@ unsafe impl DeviceFormat for Format {
         }
     }
 
-    fn leaf_word(self, frame: PhysicalAddress, access: DeviceAccess) -> Option<u64> {
+    fn leaf_word(self, frame: PhysicalAddress, access: LeafAccess) -> Option<u64> {
         self.leaf(
             frame,
             match access {
-                DeviceAccess::Read => Access::Read,
-                DeviceAccess::Write => Access::Write,
-                DeviceAccess::ReadWrite => Access::ReadWrite,
+                LeafAccess::Read => Access::Read,
+                LeafAccess::Write => Access::Write,
+                LeafAccess::ReadWrite => Access::ReadWrite,
             },
         )
         .ok()
@@ -63,7 +66,7 @@ unsafe impl DeviceFormat for Format {
     }
 }
 
-impl DeviceBinding for Controller<'_> {
+impl TreeBinding for Controller<'_> {
     type Format = Format;
 
     fn tree_context(

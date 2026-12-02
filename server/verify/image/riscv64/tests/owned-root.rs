@@ -9,6 +9,9 @@ use guest::platform;
 #[path = "../../../../tests/metal/memory/mmu/riscv64/internal/owned/mod.rs"]
 mod native;
 
+#[path = "../../../../benches/metal/machine/stack.rs"]
+mod stack;
+
 guest::entry! {
     platform: platform::Platform {
         iommu: platform::Iommu::Riscv,
@@ -20,6 +23,11 @@ guest::entry! {
     // The separate resident Pager Unit has its own prepaid stack.
     major: (192 * 1024, 14),
     test: |mut boot| {
+        let watermark = option_env!("LIMEN_MEMORY_MEASUREMENT")
+            .map(|_| unsafe { stack::Watermark::paint(boot.stack_range()) });
         native::check(&mut boot);
+        if let Some(watermark) = watermark {
+            watermark.report("owned-root");
+        }
     },
 }

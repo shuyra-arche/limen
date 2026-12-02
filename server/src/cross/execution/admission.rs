@@ -1,10 +1,10 @@
 //! Trusted supply, participation and Unit publication.
 
-use crate::cross::CpuContextSlot;
+use crate::cross::mapping::internal::{Binding, ContextSlot, Custody};
 use crate::{
     basis::{
         cage::CageRef,
-        nest::{ContextId, ContextPermit, ContextRef, CpuWorker, Nest},
+        nest::{ContextId, ContextPermit},
         pend::{HOLDING_TURNS, HoldingAccess},
         room::{AdmissionId, Admissions, Occupancy, Participants, Processors, Room},
         unit::{self, KernelProfile, Queue, Stacks, UnitId, UnitRecord, Units},
@@ -63,7 +63,7 @@ pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
 ) -> Result<(UnitPool, Room, DispatchSet<Occupancy>), EstablishFailure<ADMISSIONS, PARTICIPANTS>> {
     // Both profiles allow an original Cage. Reserve the largest possible
     // joint terminal plan independently of the smaller publication plan.
-    let settlement_nodes = settlement_nodes(profile == KernelProfile::NestWorker, true);
+    let settlement_nodes = settlement_nodes(profile == KernelProfile::Context, true);
     let reason = if !major.is_current() {
         Some(EstablishError::WrongProcessor)
     } else if !treaty::cooperative_ready() {
@@ -155,11 +155,17 @@ pub unsafe fn create_in_cage(
 pub unsafe fn create_local(
     units: &UnitPool,
     entry: Entry,
-    nest: &CpuWorker<'_, '_>,
+    nest: &Custody<'_, '_>,
     cage: Option<CageRef>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
-    create_unit(units, entry, Some(processor), cage, Some(nest.binding()))
+    create_unit(
+        units,
+        entry,
+        Some(processor),
+        cage,
+        Some(nest.execution_binding()),
+    )
 }
 
 /// Publish a fixed-local supervisor Unit under the exact independently
@@ -173,7 +179,7 @@ pub unsafe fn create_local(
 pub unsafe fn create_in_cpu_context(
     units: &UnitPool,
     entry: Entry,
-    slot: &CpuContextSlot,
+    slot: &ContextSlot,
     context: ContextId,
     cage: Option<CageRef>,
 ) -> Result<UnitId, Error> {
@@ -198,19 +204,18 @@ pub unsafe fn create_in_cpu_context(
 pub unsafe fn create_with_context_permit(
     units: &UnitPool,
     entry: Entry,
-    nest: &'static Nest,
-    context: ContextId,
+    native: Binding,
     permit: HoldingAccess<ContextPermit>,
     cage: Option<CageRef>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     let binding = ordinary_binding(entry, Some(processor));
-    let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
+    let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS + UNIT_PROJECTION_TURNS }>::new();
     publish_with_plan(
         units,
         binding,
         cage,
-        Some(ContextRef::candidate(nest, context)),
+        Some(native),
         Some(permit),
         &mut workspace,
     )
@@ -221,7 +226,7 @@ fn create_unit(
     entry: Entry,
     affinity: Option<ProcessorId>,
     space: Option<CageRef>,
-    memory: Option<ContextRef>,
+    memory: Option<Binding>,
 ) -> Result<UnitId, Error> {
     publish_unit_with_space(units, ordinary_binding(entry, affinity), space, memory)
 }
@@ -234,6 +239,7 @@ fn ordinary_binding(entry: Entry, affinity: Option<ProcessorId>) -> KernelBindin
         affinity,
         queue: Queue::Ordinary,
         memory: None,
+        native: None,
         cage: None,
         span: None,
         extension: None,
@@ -248,9 +254,9 @@ pub(super) fn publish_unit_with_space(
     units: &UnitPool,
     binding: KernelBinding,
     space: Option<CageRef>,
-    memory: Option<ContextRef>,
+    memory: Option<Binding>,
 ) -> Result<UnitId, Error> {
-    let mut workspace = TurnWorkspace::<{ 3 + UNIT_PROJECTION_TURNS }>::new();
+    let mut workspace = TurnWorkspace::<{ 4 + UNIT_PROJECTION_TURNS }>::new();
     publish_with_plan(units, binding, space, memory, None, &mut workspace)
 }
 
@@ -258,21 +264,23 @@ fn publish_with_plan<'a, const N: usize>(
     units: &'a UnitPool,
     mut binding: KernelBinding,
     space: Option<CageRef>,
-    memory: Option<ContextRef>,
+    memory: Option<Binding>,
     grant: Option<HoldingAccess<ContextPermit>>,
     workspace: &mut TurnWorkspace<'a, N>,
 ) -> Result<UnitId, Error> {
-    if memory.is_some() != (units.profile == KernelProfile::NestWorker) {
+    if memory.is_some() != (units.profile == KernelProfile::Context) {
         return Err(Error::Unsupported);
     }
-    let views = memory.map(ContextRef::unit_views).transpose()?;
+    let views = memory
+        .map(|native| native.logical.unit_views(native.qualification()))
+        .transpose()?;
     let mut plan = workspace.plan();
     if let Some(views) = &views {
         views.plan(&mut plan)?;
     }
     plan.insert(&units.state).expect("Unit owner");
     if let Some(nest) = memory {
-        plan.insert(nest.state()).expect("original Nest owner");
+        nest.plan(&mut plan)?;
     }
     if let Some(space) = space {
         space.plan(&mut plan);
@@ -293,16 +301,21 @@ fn publish_with_plan<'a, const N: usize>(
         }
         let unit = held.access(&units.state).expect("Unit owner").vacant()?;
         if let Some(nest) = memory {
+            let native = nest.check_admission(held)?;
+            let affinity = binding.affinity.ok_or(Error::Unsupported)?;
+            if native.processor() != affinity.get() {
+                return Err(crate::basis::nest::Error::Scope.into());
+            }
             views
                 .as_ref()
                 .expect("original memory admission")
-                .validate(nest, held, unit)?;
-            let affinity = binding.affinity.ok_or(Error::Unsupported)?;
+                .validate(nest.logical, held, unit)?;
             binding.memory = Some(
-                held.access(nest.state())
+                held.access(nest.logical.state())
                     .expect("original Nest owner")
-                    .retain(nest, affinity.get(), unit)?,
+                    .retain(nest.logical, unit)?,
             );
+            binding.native = Some(nest);
         }
         let position = binding
             .memory
@@ -327,7 +340,7 @@ fn publish_with_plan<'a, const N: usize>(
         if result.is_err()
             && let Some(nest) = memory
         {
-            held.access(nest.state())
+            held.access(nest.logical.state())
                 .expect("original Nest owner")
                 .release(nest.context(), unit, position)
                 .expect("original unpublished Nest reference");

@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cell::table::CellPage,
-        nest::{ContextRef, CpuWorker, Error, NestReserve, Qualification},
+        nest::{ContextRef, Error, NestReserve, Qualification},
         pend::{BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess},
     },
     metal::{
@@ -13,7 +13,7 @@ use crate::{
 };
 use limen_treaty::model::NestRange;
 
-impl<'control, 'scope> CpuWorker<'control, 'scope> {
+impl<'control, 'scope> super::Custody<'control, 'scope> {
     /// Borrow the actual installed Usage through a reservation issuance operation.
     pub fn reserve_issuer(&self) -> ReserveIssuer<'_, 'control, 'scope> {
         ReserveIssuer::new(self.binding(), self.installed_usage(), self.qualification())
@@ -41,10 +41,10 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
     }
 
     fn check(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        let expected = self.binding.open_processor_context(held)?;
+        self.binding.check_open(held)?;
         self.qualification.check_open(held)?;
         match self.usage.installed() {
-            Some((_, actual)) if actual == expected => Ok(()),
+            Some((_, actual)) if actual.is_current() => Ok(()),
             _ => Err(Error::Scope),
         }
     }
@@ -153,5 +153,69 @@ impl<'borrow, 'control, 'scope> ReserveIssuer<'borrow, 'control, 'scope> {
             let narrowed = self.check_reserve_derivation(held, source, window)?;
             receiver.derive(held, source, narrowed).map_err(Error::Pend)
         })?
+    }
+}
+
+use crate::basis::nest::SpanId;
+impl super::Custody<'_, '_> {
+    pub fn reserve_span_authorized(
+        &mut self,
+        range: NestRange,
+        grant: HoldingAccess<NestReserve>,
+        mode: TurnMode,
+    ) -> Result<SpanId, Error> {
+        self.check_span_reservation(range)?;
+        let mut space = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
+        let mut plan = space.plan();
+        self.plan_span_reservation(&mut plan);
+        grant.plan(&mut plan).map_err(Error::Pend)?;
+        plan.acquire(mode, |held| self.reserve_span_held(held, range, grant))?
+    }
+    pub(crate) fn plan_span_reservation(&self, plan: &mut TurnPlan<'_, '_>) {
+        plan.insert(self.binding().state()).expect("original Nest");
+    }
+    pub(crate) fn reserve_span_held(
+        &self,
+        held: &mut TurnAccess<'_>,
+        range: NestRange,
+        grant: HoldingAccess<NestReserve>,
+    ) -> Result<SpanId, Error> {
+        self.payload
+            .root
+            .installed()
+            .filter(|(_, native)| native.is_current())
+            .ok_or(Error::Scope)?;
+        self.binding().reserve_span_held(held, range, grant)
+    }
+    pub fn reserve_recoverable_span(
+        &mut self,
+        range: NestRange,
+        grant: HoldingAccess<NestReserve>,
+        window: &crate::basis::flat::RecoveryWindow<'_>,
+        ceiling: crate::basis::cell::Rights,
+        mode: TurnMode,
+    ) -> Result<SpanId, Error> {
+        self.check_span_reservation(range)?;
+        if window.granule().get() != crate::metal::memory::mmu::internal::PAGE_BYTES {
+            return Err(Error::Scope);
+        }
+        let source = window.for_extent(range.length()).map_err(Error::Flat)?;
+        let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
+        let mut plan = space.plan();
+        self.plan_span_reservation(&mut plan);
+        grant.plan(&mut plan).map_err(Error::Pend)?;
+        source.plan(&mut plan).map_err(Error::Flat)?;
+        plan.acquire(mode, |held| {
+            self.payload
+                .root
+                .installed()
+                .filter(|(_, native)| native.is_current())
+                .ok_or(Error::Scope)?;
+            self.binding()
+                .reserve_recoverable_span_held(held, range, grant, source, ceiling)
+        })?
+    }
+    pub fn settle_recovery_source(&mut self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
+        self.binding().settle_recovery_source(id, mode)
     }
 }

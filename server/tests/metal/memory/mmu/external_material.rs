@@ -17,7 +17,7 @@ use limen_server::{
                 RamPurpose, Request, Search,
             },
             mmu::{
-                external::table::{DeviceFormat, Root},
+                external::table::{Format, Root},
                 table::{TableBranch, TableId, TableStore},
             },
         },

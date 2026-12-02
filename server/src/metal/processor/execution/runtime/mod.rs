@@ -8,7 +8,7 @@ pub use installation::{InstallError, RuntimeTrap};
 
 pub(in crate::metal::processor) use super::backend::runtime::request_return;
 #[cfg(target_arch = "riscv64")]
-pub use super::backend::runtime::{PageFault, PageFaultCause, PageFaultReport, Sources};
+pub use super::backend::runtime::{PageFault, PageFaultReport, Sources};
 
 use crate::metal::processor::treaty::{ProcessorId, execution::NativeFrame};
 

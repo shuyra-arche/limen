@@ -1,15 +1,15 @@
-//! Range-scoped reservation authority from the actual installed Nest owner.
+//! Range-scoped reservation authority and exact logical commits.
 
 use limen_treaty::model::NestRange;
 
 use crate::{
-    basis::pend::{Discovery, HOLDING_TURNS, HoldingAccess, Sweep},
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    basis::pend::{Discovery, HoldingAccess, Sweep},
+    metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
 
-use super::{ContextRef, CpuWorker, Error, NestId, Phase, SpanId};
+use super::{ContextRef, Error, NestId, SpanId};
 
-/// RESERVE for one address window on one exact installed Internal Nest.
+/// RESERVE for one address window in one exact Nest.
 /// This role grants address reservation only.
 #[derive(Clone, Copy)]
 pub struct NestReserve {
@@ -33,7 +33,6 @@ impl NestReserve {
         Ok(Self { window, ..self })
     }
 
-    #[cfg(target_arch = "riscv64")]
     pub(super) fn admits(self, nest: NestId, range: NestRange) -> bool {
         self.belongs_to(nest) && self.window.covers(range)
     }
@@ -44,48 +43,6 @@ pub enum RevocationProgress {
     Pending,
     Discovered,
     Settled,
-}
-
-impl ContextRef {
-    pub(crate) fn open_processor_context(
-        self,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<super::Context, Error> {
-        let state = held.access(self.state()).expect("original installed Nest");
-        let record = state.record(self.id())?;
-        if record.phase != Phase::Open {
-            return Err(Error::Shut);
-        }
-        let (phase, native) = state.active_context(self.context())?;
-        if phase != Phase::Open {
-            return Err(Error::Shut);
-        }
-        Ok(native)
-    }
-}
-
-impl<'control, 'scope> CpuWorker<'control, 'scope> {
-    /// Deliver one outstanding revoke to its resident recovery owner.
-    /// The affected Span or Mapping remains indexed through native retirement.
-    pub fn advance_reservation_revoke(
-        &self,
-        revocation: &Sweep,
-        mode: TurnMode,
-    ) -> Result<RevocationProgress, Error> {
-        self.advance_revoke(revocation, mode)
-    }
-
-    /// Hand an original Span, Projection or Requester registration to its resident owner.
-    /// The logical and native retirement paths retain their own obligations.
-    pub fn advance_revoke(
-        &self,
-        revocation: &Sweep,
-        mode: TurnMode,
-    ) -> Result<RevocationProgress, Error> {
-        self.locator
-            .slot
-            .advance_revoke(self.id(), revocation, mode)
-    }
 }
 
 impl super::Nest {
@@ -123,13 +80,9 @@ impl super::Nest {
             } else if let Some(id) = state.projection_target(id_nest, target) {
                 state.revoke_projection(id, use_record)?;
             } else if !state.revoke_recovery(id_nest, target, use_record)?
-                && !state.revoke_requester(id_nest, target, use_record)?
+                && !state.revoke_association(id_nest, target, use_record)?
+                && !state.revoke_fault_route(id_nest, target, use_record)?
             {
-                #[cfg(target_arch = "riscv64")]
-                if !state.revoke_fault_route(id_nest, target, use_record)? {
-                    return Err(Error::Scope);
-                }
-                #[cfg(not(target_arch = "riscv64"))]
                 return Err(Error::Scope);
             }
             use_record.acknowledge_handoff(held);
@@ -138,39 +91,17 @@ impl super::Nest {
     }
 }
 
-impl CpuWorker<'_, '_> {
-    /// Reserve an ordinary span in the exact authorized window. Completion
-    /// keeps the original Span's independent lifecycle and address ownership.
-    pub fn reserve_span_authorized(
-        &mut self,
-        range: NestRange,
-        source: HoldingAccess<NestReserve>,
-        mode: TurnMode,
-    ) -> Result<SpanId, Error> {
-        self.check_span_reservation(range)?;
-        let mut workspace = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
-        let mut plan = workspace.plan();
-        self.plan_span_reservation(&mut plan);
-        source.plan(&mut plan).map_err(Error::Pend)?;
-        plan.acquire(mode, |held| self.reserve_span_held(held, range, source))?
-    }
-
-    pub(crate) fn plan_span_reservation(&self, plan: &mut TurnPlan<'_, '_>) {
-        let _ = plan.insert(self.binding().state());
-    }
-
+impl ContextRef {
     pub(crate) fn reserve_span_held(
         &self,
         held: &mut TurnAccess<'_>,
         range: NestRange,
         reserve: HoldingAccess<NestReserve>,
     ) -> Result<SpanId, Error> {
-        let binding = self.binding();
-        if !binding.open_processor_context(held)?.is_current() {
-            return Err(Error::Scope);
-        }
+        let binding = *self;
+        binding.check_open(held)?;
         let permit = reserve.resolve(held).map_err(Error::Pend)?;
-        if permit.nest != binding.id() || !permit.window.covers(range) {
+        if !permit.admits(binding.id(), range) {
             return Err(Error::Scope);
         }
         let state = held

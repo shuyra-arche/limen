@@ -37,7 +37,7 @@ impl Qualification {
         Ok(self.state.acquire(|phase| *phase = Phase::Closing)?)
     }
 
-    pub(super) fn while_open<R>(
+    pub(crate) fn while_open<R>(
         &self,
         action: impl FnOnce() -> Result<R, Error>,
     ) -> Result<R, Error> {
@@ -55,7 +55,7 @@ impl Qualification {
             .map_err(|_| Error::Capacity)
     }
 
-    pub(in crate::basis::nest) fn is_open(&self, held: &mut TurnAccess<'_>) -> bool {
+    pub(crate) fn is_open(&self, held: &mut TurnAccess<'_>) -> bool {
         *held.access(&self.state).expect("planned qualification") == Phase::Open
     }
 

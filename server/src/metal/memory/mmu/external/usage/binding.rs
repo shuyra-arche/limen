@@ -1,5 +1,5 @@
 //! Retain the original tree until its native directory and withdrawal settle.
-use super::{DeviceBinding, DeviceFormat, Root};
+use super::{Format, Root, TreeBinding};
 use crate::metal::memory::mmu::{
     external::iommu::{Binding, Command, Controller, Error, Refresh, translation::Sv39},
     table::{RootAddress, TableId},
@@ -17,7 +17,7 @@ pub enum UsagePhase<I> {
 /// One frozen tree and its controller-issued identity. An uncertain native
 /// submission or observation leaves the original change in this owner.
 #[must_use]
-pub struct Usage<M: TableMaterial, F: DeviceFormat, B, R, I> {
+pub struct Usage<M: TableMaterial, F: Format, B, R, I> {
     tree: Root<M, F>,
     state: State<B, R, I>,
 }
@@ -30,11 +30,11 @@ enum State<B, R, I> {
     Withdrawn(B),
 }
 
-impl<M: TableMaterial, F: DeviceFormat> Root<M, F> {
+impl<M: TableMaterial, F: Format> Root<M, F> {
     /// # Safety
     /// Keep the original requester and domain quiescent across publication.
     /// Retain all routing, DMA and cache obligations through final settlement.
-    pub unsafe fn begin_native<C: DeviceBinding<Format = F>>(
+    pub unsafe fn begin_native<C: TreeBinding<Format = F>>(
         self,
         controller: &mut C,
         address: &RootAddress,
@@ -63,9 +63,7 @@ impl<M: TableMaterial, F: DeviceFormat> Root<M, F> {
     }
 }
 
-impl<M: TableMaterial, F: DeviceFormat, B: Copy + Eq, R: Copy + Eq, I: Copy + Eq>
-    Usage<M, F, B, R, I>
-{
+impl<M: TableMaterial, F: Format, B: Copy + Eq, R: Copy + Eq, I: Copy + Eq> Usage<M, F, B, R, I> {
     pub fn tree_id(&self) -> TableId {
         self.tree.id()
     }
@@ -88,7 +86,7 @@ impl<M: TableMaterial, F: DeviceFormat, B: Copy + Eq, R: Copy + Eq, I: Copy + Eq
     /// neither the requested phase nor the original tree ownership.
     pub fn observe_native<C>(&mut self, controller: &mut C) -> Result<UsagePhase<I>, C::Error>
     where
-        C: DeviceBinding<Format = F, Binding = B, Refresh = R, Command = I>,
+        C: TreeBinding<Format = F, Binding = B, Refresh = R, Command = I>,
     {
         let change = match self.state {
             State::Publishing(change) | State::Withdrawing(change) => change,
@@ -115,7 +113,7 @@ impl<M: TableMaterial, F: DeviceFormat, B: Copy + Eq, R: Copy + Eq, I: Copy + Eq
     /// publications and native cache users until the exact withdrawal confirms.
     pub unsafe fn withdraw_native<C>(&mut self, controller: &mut C) -> Result<(), C::Error>
     where
-        C: DeviceBinding<Format = F, Binding = B, Refresh = R, Command = I>,
+        C: TreeBinding<Format = F, Binding = B, Refresh = R, Command = I>,
     {
         let State::Active(binding) = self.state else {
             return Err(C::busy());

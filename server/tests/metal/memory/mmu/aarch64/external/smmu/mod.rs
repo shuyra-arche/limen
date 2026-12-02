@@ -66,7 +66,7 @@ fn description_preserves_id_registers_independent_of_enabled_state() {
 
 #[test]
 fn owned_stage_two_tables_reject_iova_aliases_and_encode_exact_device_rights() {
-    use crate::metal::memory::mmu::external::table::{DeviceAccess, DeviceFormat};
+    use crate::metal::memory::mmu::external::table::{Format as ExternalFormat, LeafAccess};
     use limen_treaty::model::ExternalAddress;
 
     let format = Format::new(Profile {
@@ -93,9 +93,9 @@ fn owned_stage_two_tables_reject_iova_aliases_and_encode_exact_device_rights() {
     assert_eq!(format.branch_word(0, frame), None);
     assert_eq!(format.branch_word(2, frame), Some(frame.get() | 3));
     for (access, s2ap) in [
-        (DeviceAccess::Read, 1),
-        (DeviceAccess::Write, 2),
-        (DeviceAccess::ReadWrite, 3),
+        (LeafAccess::Read, 1),
+        (LeafAccess::Write, 2),
+        (LeafAccess::ReadWrite, 3),
     ] {
         let leaf = format.leaf_word(frame, access).unwrap();
         assert_eq!((leaf >> 6) & 3, s2ap);

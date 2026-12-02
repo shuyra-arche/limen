@@ -23,7 +23,8 @@ use crate::metal::memory::mmu::external::{amdvi, vtd};
 use crate::metal::memory::mmu::{
     external::{
         iommu,
-        table::{DeviceBinding, Root},
+        table::Root,
+        usage::TreeBinding,
         usage::{Usage, UsagePhase},
     },
     table::{Retirement, RootAddress, TableError, TableId, TableProgress},
@@ -32,7 +33,7 @@ use crate::metal::memory::mmu::{
 
 /// The exact frozen tree delivered by the platform. Each format retains the
 /// original Cell table material and native descriptor layout.
-pub enum DeviceRoot<M: TableMaterial> {
+pub enum Tree<M: TableMaterial> {
     Riscv(Root<M, iommu::translation::Sv39>),
     #[cfg(target_arch = "aarch64")]
     Smmu(Root<M, smmu::translation::Format>),
@@ -41,25 +42,25 @@ pub enum DeviceRoot<M: TableMaterial> {
     #[cfg(target_arch = "x86_64")]
     Amdvi(Root<M, amdvi::translation::Format>),
 }
-impl<M: TableMaterial> From<Root<M, iommu::translation::Sv39>> for DeviceRoot<M> {
+impl<M: TableMaterial> From<Root<M, iommu::translation::Sv39>> for Tree<M> {
     fn from(tree: Root<M, iommu::translation::Sv39>) -> Self {
         Self::Riscv(tree)
     }
 }
 #[cfg(target_arch = "aarch64")]
-impl<M: TableMaterial> From<Root<M, smmu::translation::Format>> for DeviceRoot<M> {
+impl<M: TableMaterial> From<Root<M, smmu::translation::Format>> for Tree<M> {
     fn from(tree: Root<M, smmu::translation::Format>) -> Self {
         Self::Smmu(tree)
     }
 }
 #[cfg(target_arch = "x86_64")]
-impl<M: TableMaterial> From<Root<M, vtd::translation::Format>> for DeviceRoot<M> {
+impl<M: TableMaterial> From<Root<M, vtd::translation::Format>> for Tree<M> {
     fn from(tree: Root<M, vtd::translation::Format>) -> Self {
         Self::Vtd(tree)
     }
 }
 #[cfg(target_arch = "x86_64")]
-impl<M: TableMaterial> From<Root<M, amdvi::translation::Format>> for DeviceRoot<M> {
+impl<M: TableMaterial> From<Root<M, amdvi::translation::Format>> for Tree<M> {
     fn from(tree: Root<M, amdvi::translation::Format>) -> Self {
         Self::Amdvi(tree)
     }
@@ -167,27 +168,19 @@ impl<M: TableMaterial> Bound<M> {
 macro_rules! with_root {
     ($root:expr, |$tree:ident| $body:expr) => {
         match $root {
-            $crate::metal::memory::mmu::external::usage::controller::DeviceRoot::Riscv($tree) => {
-                $body
-            }
+            $crate::metal::memory::mmu::external::usage::controller::Tree::Riscv($tree) => $body,
             #[cfg(target_arch = "aarch64")]
-            $crate::metal::memory::mmu::external::usage::controller::DeviceRoot::Smmu($tree) => {
-                $body
-            }
+            $crate::metal::memory::mmu::external::usage::controller::Tree::Smmu($tree) => $body,
             #[cfg(target_arch = "x86_64")]
-            $crate::metal::memory::mmu::external::usage::controller::DeviceRoot::Vtd($tree) => {
-                $body
-            }
+            $crate::metal::memory::mmu::external::usage::controller::Tree::Vtd($tree) => $body,
             #[cfg(target_arch = "x86_64")]
-            $crate::metal::memory::mmu::external::usage::controller::DeviceRoot::Amdvi($tree) => {
-                $body
-            }
+            $crate::metal::memory::mmu::external::usage::controller::Tree::Amdvi($tree) => $body,
         }
     };
 }
 pub(crate) use with_root;
 
-impl<M: TableMaterial> DeviceRoot<M> {
+impl<M: TableMaterial> Tree<M> {
     pub(crate) fn id(&self) -> TableId {
         with_root!(self, |tree| tree.id())
     }
@@ -306,7 +299,7 @@ impl<M: TableMaterial> Bound<M> {
         }
     }
     pub(crate) fn observe(&mut self, controller: &mut Controller) -> Result<UsePhase, Error> {
-        fn observe<M: TableMaterial, C: DeviceBinding>(
+        fn observe<M: TableMaterial, C: TreeBinding>(
             bound: &mut Use<M, C::Format, C>,
             controller: &mut C,
             error: impl FnOnce(C::Error) -> Error,
@@ -358,26 +351,26 @@ impl<M: TableMaterial> Bound<M> {
             _ => Err(Error::Scope),
         }
     }
-    pub(crate) fn into_withdrawn_tree(self) -> Result<DeviceRoot<M>, Self> {
+    pub(crate) fn into_withdrawn_tree(self) -> Result<Tree<M>, Self> {
         match self {
             Self::Riscv(bound) => bound
                 .into_withdrawn_tree()
-                .map(DeviceRoot::Riscv)
+                .map(Tree::Riscv)
                 .map_err(Self::Riscv),
             #[cfg(target_arch = "aarch64")]
             Self::Smmu(bound) => bound
                 .into_withdrawn_tree()
-                .map(DeviceRoot::Smmu)
+                .map(Tree::Smmu)
                 .map_err(Self::Smmu),
             #[cfg(target_arch = "x86_64")]
             Self::Vtd(bound) => bound
                 .into_withdrawn_tree()
-                .map(DeviceRoot::Vtd)
+                .map(Tree::Vtd)
                 .map_err(Self::Vtd),
             #[cfg(target_arch = "x86_64")]
             Self::Amdvi(bound) => bound
                 .into_withdrawn_tree()
-                .map(DeviceRoot::Amdvi)
+                .map(Tree::Amdvi)
                 .map_err(Self::Amdvi),
         }
     }

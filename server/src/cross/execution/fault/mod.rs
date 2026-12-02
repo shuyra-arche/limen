@@ -1,14 +1,14 @@
 //! Publish a trusted page-fault description after the exact native departure.
 mod parked;
 mod qualification;
-use crate::cross::CpuContextSlot;
+use crate::cross::mapping::internal::{Binding, ContextSlot, Custody};
 pub use parked::Parked;
 
 use super::{Current, Error, UnitPool, check_dispatchers};
 use crate::{
     basis::{
         nest::FaultNotice,
-        nest::{ContextId, ContextPermit, CpuWorker, FaultTarget, RecoveryAttempt},
+        nest::{ContextId, ContextPermit, RecoveryAttempt, recovery::fault::FaultTarget},
         pend::{self, HoldingAccess},
         room::{LeaveDestination, Occupancy, Room},
         sign::Sign,
@@ -40,20 +40,29 @@ impl Current {
         {
             return Err(Error::Timing);
         }
-        let mut space = TurnWorkspace::<3>::new();
+        let native = self
+            .units
+            .state
+            .acquire(|units| units.live(self.unit)?.0.native.ok_or(Error::State))??;
+        let mut space = TurnWorkspace::<6>::new();
         let mut plan = space.plan();
         plan.insert(&self.units.state).expect("Unit");
         plan.insert(&self.room.state).expect("Room");
         plan.insert(&slot.0).expect("continuation");
+        native.plan(&mut plan)?;
         plan.acquire(TurnMode::Slow, |held| {
             held.access(&self.room.state)
                 .expect("Room")
                 .check_occupied(occupancy)?;
+            native.check_execution(held)?;
             let binding = held
                 .access(&self.units.state)
                 .expect("Unit")
                 .live_binding_mut(self.unit)?;
-            if binding.memory.is_none() || binding.fault.is_some() {
+            if binding.memory.as_ref().map(|memory| memory.context()) != Some(native.context())
+                || binding.native.map(|origin| origin.original.id) != Some(native.original.id)
+                || binding.fault.is_some()
+            {
                 return Err(Error::State);
             }
             if held.access(&slot.0).expect("continuation").is_some() {
@@ -86,6 +95,7 @@ pub struct Stopped<'a> {
     occupancy: Occupancy,
     slot: &'static FaultSlot,
     context: ContextId,
+    native: Binding,
     report: PageFaultReport,
 }
 impl<'a> Stopped<'a> {
@@ -100,10 +110,11 @@ impl<'a> Stopped<'a> {
         let report = dispatchers
             .pending_page_fault(occupancy)?
             .ok_or(Error::Gone)?;
-        let (context, slot) = units.state.acquire(|u| {
+        let (context, native, slot) = units.state.acquire(|u| {
             let (binding, _) = u.live(occupancy.unit())?;
             Ok::<_, Error>((
                 binding.memory.as_ref().ok_or(Error::State)?.context(),
+                binding.native.ok_or(Error::State)?,
                 binding.fault.ok_or(Error::State)?,
             ))
         })??;
@@ -114,13 +125,14 @@ impl<'a> Stopped<'a> {
             occupancy,
             slot,
             context,
+            native,
             report,
         })
     }
     /// Submit using the address owner's own installed CPU tree.
     pub fn deliver_local<const N: usize>(
         &self,
-        owner: &mut CpuWorker<'_, '_>,
+        owner: &mut Custody<'_, '_>,
         sign: &Sign<'_, N, Occupancy>,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
@@ -131,14 +143,20 @@ impl<'a> Stopped<'a> {
             return Ok(old);
         }
         let target = owner.with_fault_usage(|binding, root| {
-            qualification::target(binding, root, self.report, mode)
+            qualification::target(
+                binding,
+                self.native.qualification(),
+                root,
+                self.report,
+                mode,
+            )
         })?;
         self.deliver(target, sign, mode)
     }
     /// Submit from the independently installed additional CPU Context.
     pub fn deliver_peer<const N: usize>(
         &self,
-        owner: &CpuContextSlot,
+        owner: &ContextSlot,
         sign: &Sign<'_, N, Occupancy>,
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
@@ -146,7 +164,13 @@ impl<'a> Stopped<'a> {
             return Ok(old);
         }
         let target = owner.with_fault_usage(self.context, |binding, root| {
-            qualification::target(binding, root, self.report, mode)
+            qualification::target(
+                binding,
+                self.native.qualification(),
+                root,
+                self.report,
+                mode,
+            )
         })?;
         self.deliver(target, sign, mode)
     }
@@ -169,7 +193,9 @@ impl<'a> Stopped<'a> {
                 .access(&self.units.state)
                 .expect("Unit")
                 .live(self.occupancy.unit())?;
-            if !binding.fault.is_some_and(|f| core::ptr::eq(f, self.slot)) {
+            if !binding.fault.is_some_and(|f| core::ptr::eq(f, self.slot))
+                || binding.native.map(|native| native.original.id) != Some(self.native.original.id)
+            {
                 return Err(Error::Gone);
             }
             let state = held
@@ -237,13 +263,14 @@ impl<'a> Stopped<'a> {
         let request = target
             .nest()
             .prepare_request(target.terms, continuation.permit)?;
-        let mut space = TurnWorkspace::<{ 9 + pend::HOLDING_TURNS + 2 * pend::MAX_DEPTH }>::new();
+        let mut space = TurnWorkspace::<{ 10 + pend::HOLDING_TURNS + 2 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(&self.units.state).expect("original Unit");
         plan.insert(&self.room.state).expect("original Room");
         plan.insert(&self.slot.0).expect("original fault");
         request.plan(&mut plan)?;
         target.plan(&mut plan)?;
+        self.native.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             let slot = held
                 .access(&self.slot.0)
@@ -262,6 +289,7 @@ impl<'a> Stopped<'a> {
                 .expect("Unit")
                 .live(self.occupancy.unit())?;
             if binding.memory.as_ref().map(|m| m.context()) != Some(self.context)
+                || binding.native.map(|native| native.original.id) != Some(self.native.original.id)
                 || !binding.fault.is_some_and(|p| core::ptr::eq(p, self.slot))
             {
                 return Err(Error::Gone);
@@ -274,6 +302,7 @@ impl<'a> Stopped<'a> {
             {
                 return Err(Error::Timing);
             }
+            self.native.check_execution(held)?;
             target.validate(held)?;
             let attempt = request.commit(held)?;
             let notice = FaultNotice {

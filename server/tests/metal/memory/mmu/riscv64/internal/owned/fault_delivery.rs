@@ -3,7 +3,7 @@
 use super::*;
 use core::arch::naked_asm;
 use guest::execution::Resident;
-use limen_server::cross::CpuContextSlot;
+use limen_server::cross::mapping::internal::ContextSlot;
 use limen_server::{
     basis::{
         nest::delivery,
@@ -104,17 +104,25 @@ fn run(current: &mut Current) -> u64 {
 }
 fn start(
     exec: &'static Resident,
+    slot: &ContextSlot,
     nest: &'static Nest,
     context: nest::ContextId,
     permit: Permit,
     span: nest::SpanId,
     address: u64,
 ) {
+    assert!(nest.observe_context(context).unwrap().custody.is_some());
     INPUT
         .acquire(|s| assert!(s.replace((permit, span, address)).is_none()))
         .unwrap();
     let unit = unsafe {
-        handoff::create_with_context_permit(&exec.units, run, nest, context, permit, None)
+        handoff::create_with_context_permit(
+            &exec.units,
+            run,
+            slot.execution_binding(context).unwrap(),
+            permit,
+            None,
+        )
     }
     .unwrap();
     handoff::submit(&exec.units, &exec.room, unit).unwrap();
@@ -127,7 +135,7 @@ fn start(
         .unwrap();
 }
 
-pub(super) fn on_peer(exec: &'static Resident, slot: &CpuContextSlot, step: Step) {
+pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
     match step {
         Step::StartWriter(nest, context, permit, span, address, value, sentinel) => {
             WRITE_BEFORE_FAULT
@@ -136,7 +144,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &CpuContextSlot, step: Step
             EXPECTED_TAIL
                 .acquire(|s| assert!(s.replace(sentinel).is_none()))
                 .unwrap();
-            start(exec, nest, context, permit, span, address);
+            start(exec, slot, nest, context, permit, span, address);
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
             handoff::vacate(&exec.units, &exec.room, &exec.dispatchers, original).unwrap();
         }
@@ -153,7 +161,7 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &CpuContextSlot, step: Step
                 .unwrap();
         }
         Step::Start(nest, context, permit, span, address) => {
-            start(exec, nest, context, permit, span, address)
+            start(exec, slot, nest, context, permit, span, address)
         }
         Step::Deliver => {
             let leave = LEAVE.acquire(|s| s.unwrap()).unwrap();

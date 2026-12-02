@@ -27,7 +27,7 @@ pub(crate) struct PreparedAccess {
     range: ByteRange,
     rights: Rights,
     physical: PhysicalRange,
-    pub(in crate::basis) audience: Option<Audience>,
+    pub(crate) audience: Option<Audience>,
 }
 
 impl AccessPreparation {
@@ -130,7 +130,7 @@ impl PreparedAccess {
             .expect("original access receiver");
     }
 
-    pub(in crate::basis) fn check_prepared(
+    pub(crate) fn check_prepared(
         &self,
         held: &mut TurnAccess<'_>,
         target: Audience,
@@ -210,7 +210,7 @@ impl PreparedAccess {
     /// Accept the exact discovered preparation under the complete plan.
     /// The caller must first check the target descriptor plan, exact
     /// original consumer and extent under this same protection.
-    pub(in crate::basis) fn accept(
+    pub(crate) fn accept(
         &self,
         held: &mut TurnAccess<'_>,
         owner: AccessConsumer,
@@ -249,11 +249,11 @@ pub(crate) struct AcceptedAccess {
 }
 
 impl AcceptedAccess {
-    pub(in crate::basis) fn audiences(&self) -> [Audience; 2] {
+    pub(crate) fn audiences(&self) -> [Audience; 2] {
         [self.audience, self.target]
     }
 
-    pub(in crate::basis) fn matches_scope(
+    pub(crate) fn matches_scope(
         &self,
         context: crate::basis::nest::ContextId,
         qualification: crate::basis::nest::QualificationId,
@@ -262,7 +262,7 @@ impl AcceptedAccess {
             && self.target.matches_scope(context, qualification)
     }
 
-    pub(in crate::basis) fn admits_unit(
+    pub(crate) fn admits_unit(
         &self,
         context: crate::basis::nest::ContextId,
         qualification: crate::basis::nest::QualificationId,
@@ -272,7 +272,7 @@ impl AcceptedAccess {
             && self.target.allows_unit(context, qualification, unit)
     }
 
-    pub(in crate::basis) fn requester(
+    pub(crate) fn requester(
         &self,
         context: crate::basis::nest::identity::ContextId,
     ) -> Option<crate::basis::nest::identity::RequesterSlotId> {
@@ -286,7 +286,7 @@ impl AcceptedAccess {
         }
     }
 
-    pub(in crate::basis) fn admits_requester(
+    pub(crate) fn admits_requester(
         &self,
         context: crate::basis::nest::identity::ContextId,
         source: crate::basis::nest::identity::RequesterSlotId,
@@ -310,10 +310,7 @@ impl AcceptedAccess {
         self.slot
     }
 
-    pub(in crate::basis) fn admission_open(
-        &self,
-        held: &super::super::CellTurn<'_>,
-    ) -> Result<bool, Error> {
+    pub(crate) fn admission_open(&self, held: &super::super::CellTurn<'_>) -> Result<bool, Error> {
         if !ptr::eq(held.slot, self.slot)
             || held.state.generation != Some(self.id().0.scope().generation)
         {
@@ -349,7 +346,7 @@ impl AcceptedAccess {
     /// Validate the original accepted use and, for widening, match the
     /// new preparation to precisely the same Cell instance and byte range.
     /// The target holding is revalidated by accept.
-    pub(in crate::basis) fn check_protection(
+    pub(crate) fn check_protection(
         &self,
         held: &mut super::super::CellTurn<'_>,
         owner: AccessConsumer,
@@ -374,7 +371,7 @@ impl AcceptedAccess {
     }
 
     /// Narrow the original accepted access once the consumer has retired its previous write or execute effect.
-    pub(in crate::basis) fn narrow(
+    pub(crate) fn narrow(
         &self,
         held: &mut super::super::CellTurn<'_>,
         owner: AccessConsumer,
@@ -423,7 +420,7 @@ impl AcceptedAccess {
     }
 
     /// Settle the old access after the consumer installs its replacement.
-    pub(in crate::basis) fn settle_replaced(
+    pub(crate) fn settle_replaced(
         &self,
         held: &mut super::super::CellTurn<'_>,
         owner: AccessConsumer,

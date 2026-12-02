@@ -1,17 +1,23 @@
 //! The original source worker resumes pending group retirement after caller exit.
 use super::*;
 use core::sync::atomic::Ordering;
+use limen_server::cross::mapping::external;
 
 #[inline(never)]
 pub(super) fn recover(
     nest: &Nest,
-    owner: &mut CpuWorker<'_, '_>,
+    owner: &mut external::Custody,
     context: nest::ContextId,
-    source: &'static nest::RequesterSlot,
+    source: &'static external::RequesterSlot,
 ) -> limen_server::metal::memory::mmu::external::iommu::Binding {
     // The issuing holding has gone. The independent owner locates the original
     // live worker from Context and source records and can only advance its cleanup.
-    assert_eq!(nest.context_requester(context), Ok(Some(source.id())));
+    assert_eq!(
+        source.association().map(|a| a
+            .filter(|a| a.context() == context)
+            .map(|a| a.id().source())),
+        Ok(Some(source.id()))
+    );
     let recovering = source.association().unwrap().unwrap();
     assert_eq!(recovering.context(), context);
     let peer = source.observe_pair(recovering).unwrap().peer.unwrap();
@@ -21,7 +27,7 @@ pub(super) fn recover(
     source.begin_unbind(recovering).unwrap();
     assert_eq!(
         owner.advance_requester(recovering, source, Fast),
-        Ok(nest::RequesterProgress::Pending)
+        Ok(external::RequesterProgress::Pending)
     );
     if device::NATIVE_RUNNING
         .iter()
@@ -32,7 +38,7 @@ pub(super) fn recover(
         );
     }
     assert_eq!(
-        owner.advance_device_projection(duty.projection, Fast),
+        owner.advance_projection(duty.projection, Fast),
         Ok(ProjectionProgress::Pending)
     );
 
@@ -40,7 +46,7 @@ pub(super) fn recover(
         || {
             assert_eq!(
                 owner.advance_requester(recovering, source, Fast),
-                Ok(nest::RequesterProgress::Pending)
+                Ok(external::RequesterProgress::Pending)
             );
             source.observe_pair(recovering).map(|v| v.pending) == Ok([false, true])
         },
@@ -52,7 +58,7 @@ pub(super) fn recover(
     );
     assert!(matches!(source.reclaim_pair(), Err(nest::Error::Busy)));
     assert_eq!(
-        owner.advance_device_projection(duty.projection, Fast),
+        owner.advance_projection(duty.projection, Fast),
         Ok(ProjectionProgress::Pending)
     );
     device::PEER_HOLD_DRAIN.store(false, Ordering::Release);

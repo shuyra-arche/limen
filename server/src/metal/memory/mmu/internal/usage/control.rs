@@ -4,22 +4,20 @@ use super::{
 };
 use crate::metal::memory::mmu::treaty::Context;
 
-type Control = &'static mut LocalContext<'static>;
-
 enum Position<M: TableMaterial> {
-    Unbound(Control, Option<QualifiedRoot<M>>),
+    Unbound(&'static mut LocalContext<'static>, Option<QualifiedRoot<M>>),
     Bound(Usage<'static, 'static, M>),
 }
 
-pub(crate) struct ProcessorControl<M: TableMaterial> {
+pub(crate) struct Control<M: TableMaterial> {
     // Taken only while transferring the two original linear owners by value.
     position: Option<Position<M>>,
     #[cfg(target_arch = "x86_64")]
     firmware: Option<(core::ptr::NonNull<u64>, usize)>,
 }
 
-impl<M: TableMaterial> ProcessorControl<M> {
-    pub(crate) fn new(control: Control) -> Self {
+impl<M: TableMaterial> Control<M> {
+    pub(crate) fn new(control: &'static mut LocalContext<'static>) -> Self {
         Self {
             position: Some(Position::Unbound(control, None)),
             #[cfg(target_arch = "x86_64")]
@@ -31,7 +29,7 @@ impl<M: TableMaterial> ProcessorControl<M> {
     /// subtree for every use of the control, including unconfirmed switches.
     #[cfg(target_arch = "x86_64")]
     pub(crate) unsafe fn with_firmware_branch(
-        control: Control,
+        control: &'static mut LocalContext<'static>,
         page: core::ptr::NonNull<u64>,
         index: usize,
     ) -> Self {

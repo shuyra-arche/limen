@@ -5,6 +5,7 @@ use limen_server::metal::memory::access::treaty::command::CommandControl;
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::{
     basis::nest,
+    cross::mapping::external,
     entry::boot::Boot,
     metal::{
         memory::{
@@ -22,7 +23,7 @@ use limen_server::{
 use limen_treaty::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 
 use crate::external_context;
-use limen_server::metal::memory::mmu::external::table::DeviceBinding;
+use limen_server::metal::memory::mmu::external::usage::TreeBinding;
 #[path = "../../../../../../../verify/guest/pci/ecam.rs"]
 #[allow(dead_code)]
 mod pci;
@@ -36,7 +37,7 @@ static mut RECORDS: [Option<Binding>; 1] = [None];
 static mut SEQUENCE: Sequence = Sequence::FRESH;
 static mut WINDOW: MaybeUninit<RegisterWindow<'static>> = MaybeUninit::uninit();
 static mut COMMANDS: Ring = Ring::EMPTY;
-static mut SLOT: MaybeUninit<nest::RequesterSlot> = MaybeUninit::uninit();
+static mut SLOT: MaybeUninit<external::RequesterSlot> = MaybeUninit::uninit();
 static mut DRIVER: MaybeUninit<pci::edu::Edu> = MaybeUninit::uninit();
 
 fn order() {
@@ -145,12 +146,12 @@ pub fn check(boot: Boot<'_>) {
     assert!(edu.device.drained());
     edu.source.stop().unwrap();
     let config = edu.source.physical();
-    let original = nest::RequesterControl {
+    let original = external::RequesterControl {
         controller,
         function: edu.source,
     };
     let (original, e) = unsafe {
-        nest::RequesterSlot::admit(
+        external::RequesterSlot::admit(
             &QUALIFICATION,
             Route::DeviceTree(&tree, host.id(), pci::RID + 8),
             original,
@@ -161,7 +162,7 @@ pub fn check(boot: Boot<'_>) {
     assert_eq!(e, nest::Error::Scope);
     let source = unsafe {
         (&mut *(&raw mut SLOT)).write(
-            nest::RequesterSlot::admit(
+            external::RequesterSlot::admit(
                 &QUALIFICATION,
                 Route::DeviceTree(&tree, host.id(), pci::RID),
                 original,
@@ -171,11 +172,11 @@ pub fn check(boot: Boot<'_>) {
         )
     };
     let driver = unsafe { (&mut *(&raw mut DRIVER)).write(edu.device) };
-    unsafe { source.attach_dma(driver) }.ok().unwrap();
+    unsafe { source.attach_command(driver) }.ok().unwrap();
     external_context::check(&boot, source, format);
-    let driver = source.detach_dma().unwrap();
+    let driver = source.detach_command().unwrap();
     assert!(driver.drained());
-    let nest::RequesterControl {
+    let external::RequesterControl {
         mut controller,
         mut function,
     } = source.reclaim::<smmu::Controller>().unwrap();

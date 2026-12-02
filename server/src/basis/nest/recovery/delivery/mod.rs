@@ -29,7 +29,11 @@ impl FaultNotice {
     pub(crate) fn descriptor(&self, serial: u64) -> [u8; 40] {
         let mut bytes = [0; 40];
         bytes[0] = 1;
-        bytes[1] = self.cause as u8;
+        bytes[1] = match self.cause {
+            PageFaultCause::Instruction => 12,
+            PageFaultCause::Load => 13,
+            PageFaultCause::Store => 15,
+        };
         bytes[8..16].copy_from_slice(&serial.to_le_bytes());
         bytes[16..24].copy_from_slice(&self.pc.get().to_le_bytes());
         bytes[24..32].copy_from_slice(&self.target.address.get().to_le_bytes());

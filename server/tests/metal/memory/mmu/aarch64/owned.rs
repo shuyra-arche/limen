@@ -1,8 +1,8 @@
 //! Own, activate, and retire the first complete EL1 upper table tree.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
+use limen_server::basis::nest::{self, ContextStorage, ProjectionStorage};
 use limen_server::basis::nest::{ContextClose, ContextPublication, Qualification};
-use limen_server::basis::nest::{self, ContextStorage, CpuEffects, ProjectionStorage};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
 
@@ -42,7 +42,6 @@ static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static mut TRANSFERS: nest::ProcessorTransfers<0> = nest::ProcessorTransfers::new();
 static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 
 fn translation(address: u64) -> u64 {
@@ -238,7 +237,6 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut TRANSFERS),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -255,16 +253,15 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
         limen_server::basis::pend::DirectSlot::new();
     static QUALIFICATION: Qualification = Qualification::new();
-    static PROCESSOR_SOURCE: limen_server::basis::nest::ProcessorSource =
-        limen_server::basis::nest::ProcessorSource::new(&QUALIFICATION);
-    static mut EFFECTS: CpuEffects<1> = CpuEffects::new();
+    static PROCESSOR_SOURCE: limen_server::cross::mapping::internal::Source =
+        limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
+    static mut EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
+        limen_server::cross::mapping::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
-    let materials = nest::Materials::empty();
     let (mut owner, pager, _) = nest
         .publish(
             active,
             effects,
-            materials,
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
@@ -380,7 +377,6 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         }
     }
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Retired));
-    let _materials = owner.release_materials().unwrap();
     drop(owner);
     assert_eq!(control.current().unwrap().root(), None);
     tree.settle();

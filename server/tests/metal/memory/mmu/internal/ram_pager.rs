@@ -9,6 +9,7 @@ use core::{
     sync::atomic::{AtomicPtr, Ordering},
 };
 use guest::execution::Resident;
+use limen_server::cross::mapping::internal::Custody;
 use limen_server::{
     basis::{
         nest::delivery,
@@ -52,7 +53,7 @@ pub(super) struct Eviction {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start(
     nest: &'static Nest,
-    owner: &mut CpuWorker<'_, '_>,
+    owner: &mut Custody<'_, '_>,
     pager: Permit,
     peer: (ContextId, Permit),
     reserve: pend::HoldingAccess<NestReserve>,
@@ -78,7 +79,7 @@ pub(super) fn start(
     nest.configure_fault_route(previous, reserve, push, Fast)
         .unwrap();
     smp::fault_work(Step::Start(nest, peer.0, peer.1, previous, address + 8));
-    owner.begin_release_span(previous).unwrap();
+    owner.nest().begin_release_span(previous).unwrap();
     // The first pass detaches the Copy PUSH. The second returns the source.
     assert_eq!(owner.finish_release_span(previous), Err(nest::Error::Busy));
     owner.finish_release_span(previous).unwrap();
@@ -150,6 +151,7 @@ pub(super) fn start(
     check_cancelled_wait(route);
     assert_material_busy(fill);
     let project = owner
+        .nest()
         .prepare_project(mapping.mapping(), peer.0, peer.1, Rights::READ_WRITE)
         .unwrap();
     let second = projections::project_from(project, select(peer.0, &PEER), &PEER).unwrap();
@@ -238,8 +240,8 @@ fn assert_material_busy(fill: &recovery_fill::Fill<'_>) {
 }
 
 impl Eviction {
-    pub(super) fn retire_peer(&self, owner: &mut CpuWorker<'_, '_>) {
-        owner.unproject(self.second, 1).unwrap();
+    pub(super) fn retire_peer(&self, owner: &mut Custody<'_, '_>) {
+        owner.nest().unproject(self.second, 1).unwrap();
         projections::advance(self.second, ProjectionProgress::Removed);
     }
 }
@@ -342,8 +344,9 @@ pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
         execution::create_with_context_permit(
             &exec.units,
             if abandon { claim_and_exit } else { run },
-            route.nest,
-            route.context,
+            smp::resident_context()
+                .execution_binding(route.context)
+                .unwrap(),
             route.permit,
             None,
         )
@@ -365,7 +368,7 @@ pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
 }
 pub(super) fn restore(
     evicted: Eviction,
-    owner: &mut CpuWorker<'_, '_>,
+    owner: &mut Custody<'_, '_>,
     fill: &recovery_fill::Fill<'_>,
 ) -> recovery_fill::Restored {
     fn share<T: Sync>(input: &T) -> *mut () {
@@ -374,7 +377,9 @@ pub(super) fn restore(
     let r = evicted.route;
     assert_eq!(fill.flat.inspect(fill.page), Ok(None));
     assert_eq!(
-        owner.mapping_at(InternalAddress::new(r.address).into()),
+        owner
+            .nest()
+            .mapping_at(owner.id(), InternalAddress::new(r.address).into()),
         Ok(None)
     );
     let old = r.nest.recovery_decision(evicted.original).unwrap();
@@ -405,7 +410,10 @@ pub(super) fn restore(
     smp::fault_work(Step::Wake(true));
     smp::fault_work(Step::Resume(Some(UPDATED_WORD)));
     let decision = r.nest.recovery_decision(attempt).unwrap();
-    owner.retract_recovery(attempt, mapping.mapping()).unwrap();
+    owner
+        .nest()
+        .retract_recovery(attempt, mapping.mapping())
+        .unwrap();
     projections::advance(mapping, ProjectionProgress::Removed);
     let RecoveryDecision::Published { input, .. } = decision else {
         panic!("accepted restore");
@@ -415,7 +423,9 @@ pub(super) fn restore(
         Ok(mapping)
     );
     assert_eq!(
-        owner.mapping_at(InternalAddress::new(r.address).into()),
+        owner
+            .nest()
+            .mapping_at(owner.id(), InternalAddress::new(r.address).into()),
         Ok(None)
     );
     r.nest.acknowledge_recovery(attempt, decision).unwrap();
@@ -426,7 +436,7 @@ pub(super) fn restore(
     evicted.owner.shut().unwrap();
     evicted.owner.close_route_at(0, Fast).unwrap();
     assert_eq!(evicted.owner.drain_at(0), Ok(None));
-    owner.begin_release_span(r.span).unwrap();
+    owner.nest().begin_release_span(r.span).unwrap();
     owner.finish_release_span(r.span).unwrap();
     evicted.push.release().unwrap();
     r.pull.release().unwrap();

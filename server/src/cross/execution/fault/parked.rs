@@ -40,14 +40,15 @@ impl<'a> Parked<'a> {
         })
     }
 
-    fn binding(&self) -> Result<crate::basis::nest::ContextRef, Error> {
+    fn binding(&self) -> Result<crate::cross::mapping::internal::Binding, Error> {
         let original = self.notice.occupancy.unit();
         self.units.state.acquire(|u| {
             let (b, _) = u.live(original)?;
             b.memory
                 .as_ref()
                 .filter(|m| m.context() == self.notice.target.context)
-                .map(|m| m.binding())
+                .and(b.native)
+                .filter(|native| native.context() == self.notice.target.context)
                 .ok_or(Error::Gone)
         })?
     }
@@ -81,19 +82,23 @@ impl<'a> Parked<'a> {
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
         let binding = self.binding()?;
-        let retry = binding.owner().prepare_fault_retry(self.notice)?;
-        let mut space = TurnWorkspace::<{ 9 + 3 * pend::MAX_DEPTH }>::new();
+        let retry = binding.logical.owner().prepare_fault_retry(self.notice)?;
+        let mut space = TurnWorkspace::<{ 11 + 3 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         retry.plan(&mut plan)?;
         plan.insert(&self.units.state).expect("Unit");
         plan.insert(&self.slot.0).expect("fault");
+        binding.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             self.check_wait(held, sign)?;
+            binding.check_continuation(held)?;
             let (b, _) = held
                 .access(&self.units.state)
                 .expect("Unit")
                 .live(self.notice.occupancy.unit())?;
-            if !b.fault.is_some_and(|s| core::ptr::eq(s, self.slot)) {
+            if !b.fault.is_some_and(|s| core::ptr::eq(s, self.slot))
+                || b.native.map(|origin| origin.original.id) != Some(binding.original.id)
+            {
                 return Err(Error::Gone);
             }
             let next = retry.publish(held, self.notice)?;
@@ -112,8 +117,9 @@ impl<'a> Parked<'a> {
         let original = self.notice.occupancy;
         let binding = self.binding()?;
         let result = binding
+            .logical
             .owner()
-            .with_recovery_ready::<{ 10 + 3 * pend::MAX_DEPTH }, _>(
+            .with_recovery_ready::<{ 12 + 3 * pend::MAX_DEPTH }, _>(
                 self.notice.attempt,
                 TurnMode::Slow,
                 |plan| {
@@ -121,14 +127,18 @@ impl<'a> Parked<'a> {
                     plan.insert(&self.units.state).expect("Unit");
                     plan.insert(&self.room.state).expect("Room");
                     plan.insert(&sign.deadlines).expect("Sign");
+                    binding.plan(plan).expect("prepaid original source");
                 },
                 |held| {
                     self.check_wait(held, sign)?;
+                    binding.check_continuation(held)?;
                     let (b, _) = held
                         .access(&self.units.state)
                         .expect("Unit")
                         .live(original.unit())?;
-                    if !b.fault.is_some_and(|f| core::ptr::eq(f, self.slot)) {
+                    if !b.fault.is_some_and(|f| core::ptr::eq(f, self.slot))
+                        || b.native.map(|origin| origin.original.id) != Some(binding.original.id)
+                    {
                         return Err(Error::Gone);
                     }
                     let (room, deadlines) = held
@@ -192,18 +202,22 @@ impl<'a> Parked<'a> {
         let binding = self.binding()?;
         let native = binding.native()?;
         let result = binding
+            .logical
             .owner()
-            .with_recovery_ready::<{ 8 + 3 * pend::MAX_DEPTH }, _>(
+            .with_recovery_ready::<{ 10 + 3 * pend::MAX_DEPTH }, _>(
                 self.notice.attempt,
                 TurnMode::Slow,
                 |plan| {
                     plan.insert(&self.slot.0).expect("fault");
                     plan.insert(&self.units.state).expect("Unit");
                     plan.insert(&self.room.state).expect("Room");
+                    binding.plan(plan).expect("prepaid original source");
                 },
                 |held| {
                     self.check_wait(held, sign)?;
-                    binding.check_current(held)?;
+                    if binding.check_execution(held)? != native {
+                        return Err(Error::Busy);
+                    }
                     let (units, room) = held
                         .access_pair(&self.units.state, &self.room.state)
                         .expect("Unit and Room");
@@ -212,6 +226,7 @@ impl<'a> Parked<'a> {
                     }
                     let (b, frame) = units.live(original.unit())?;
                     if !b.fault.is_some_and(|f| core::ptr::eq(f, self.slot))
+                        || b.native.map(|origin| origin.original.id) != Some(binding.original.id)
                         || b.affinity != Some(id)
                         || b.memory
                             .as_ref()
@@ -257,7 +272,7 @@ impl<'a> Parked<'a> {
         let binding = self.binding()?;
         let mut space = TurnWorkspace::<5>::new();
         let mut plan = space.plan();
-        plan.insert(binding.state()).expect("original Nest");
+        plan.insert(binding.logical.state()).expect("original Nest");
         plan.insert(&self.units.state).expect("Unit");
         plan.insert(&self.room.state).expect("Room");
         plan.insert(&sign.deadlines).expect("Sign");
@@ -297,6 +312,7 @@ impl<'a> Parked<'a> {
             room.cancel_ready(original.unit())
                 .expect("settled original admission");
             binding
+                .logical
                 .owner()
                 .close_fault_attempt(self.notice.attempt.request, held);
             held.access(&self.units.state)

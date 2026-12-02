@@ -1,4 +1,5 @@
 //! Local Internal Nest lifetime joined to actual Unit/Room/native continuation.
+use limen_server::cross::mapping::internal::Custody;
 
 use core::{
     arch::asm,
@@ -24,7 +25,7 @@ use limen_server::{
         cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
         cell::table::{CellPage, TableError},
         nest::{
-            self, CpuWorker, MappingStorage, Nest, NestId, NestReserve, Phase, Progress, SpanPhase,
+            self, MappingStorage, Nest, NestId, NestReserve, Phase, Progress, SpanPhase,
             SpanStorage,
         },
         pend::{self, BranchId, DirectSlot},
@@ -60,7 +61,6 @@ static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<2> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static mut TRANSFERS: nest::ProcessorTransfers<0> = nest::ProcessorTransfers::new();
 static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 static mut MEMBERS: nest::MemberStorage<3> = nest::MemberStorage::new();
 static ALIAS: AtomicUsize = AtomicUsize::new(0);
@@ -94,14 +94,14 @@ pub fn prepare() -> Result<(), Status> {
 }
 
 struct Prepared {
-    owner: CpuWorker<'static, 'static>,
+    owner: Custody<'static, 'static>,
     tree: Tree,
     original: Controls,
     span: nest::SpanId,
 }
 
 struct Initial {
-    owner: &'static RefCell<CpuWorker<'static, 'static>>,
+    owner: &'static RefCell<Custody<'static, 'static>>,
     tree: RefCell<Option<Tree>>,
     original: Controls,
     id: NestId,
@@ -112,7 +112,7 @@ struct Initial {
 }
 
 struct CloseProbe {
-    owner: &'static RefCell<CpuWorker<'static, 'static>>,
+    owner: &'static RefCell<Custody<'static, 'static>>,
     space: CageOwner,
     peer: CageOwner,
     receipts: [LocalReceive; 3],
@@ -220,7 +220,7 @@ fn leave_open_receipts(current: &mut Current) -> u64 {
 #[inline(never)]
 fn check_open_receipt_retirement(
     execution: &'static Resident,
-    nest_owner: &CpuWorker<'_, '_>,
+    nest_owner: &Custody<'_, '_>,
     base: u64,
 ) {
     let space = OPEN_RECEIPT_SPACE.create().unwrap();
@@ -349,7 +349,7 @@ fn check_open_receipt_retirement(
 }
 
 #[inline(never)]
-fn check_receipt_retirement(execution: &'static Resident, owner: &CpuWorker<'_, '_>, base: u64) {
+fn check_receipt_retirement(execution: &'static Resident, owner: &Custody<'_, '_>, base: u64) {
     let (receipts, kept, kept_handle, branch) = {
         let space = RECEIPT_SPACE.create().unwrap();
         let kept = space.reserve().unwrap();
@@ -583,7 +583,6 @@ fn construct(boot: &Boot<'_>) -> Prepared {
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut TRANSFERS),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -603,17 +602,16 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
         limen_server::basis::pend::DirectSlot::new();
     static QUALIFICATION: nest::Qualification = nest::Qualification::new();
-    static PROCESSOR_SOURCE: limen_server::basis::nest::ProcessorSource =
-        limen_server::basis::nest::ProcessorSource::new(&QUALIFICATION);
+    static PROCESSOR_SOURCE: limen_server::cross::mapping::internal::Source =
+        limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
     // A prepared root is not a real installed Nest.
-    static mut EFFECTS: nest::CpuEffects<1> = nest::CpuEffects::new();
+    static mut EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
+        limen_server::cross::mapping::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
-    let materials = nest::Materials::empty();
-    let (mut prepared, effects, materials, failure) = nest()
+    let (mut prepared, effects, failure) = nest()
         .publish(
             prepared,
             effects,
-            materials,
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
@@ -629,7 +627,6 @@ fn construct(boot: &Boot<'_>) -> Prepared {
         .publish(
             prepared,
             effects,
-            materials,
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
@@ -672,9 +669,9 @@ fn construct(boot: &Boot<'_>) -> Prepared {
         owner.reserve_span(range(base + 8192, base + 12288).into()),
         Err(nest::Error::Capacity)
     );
-    owner.begin_release_span(first).unwrap();
+    owner.nest().begin_release_span(first).unwrap();
     assert_eq!(
-        owner.observe_span(first).unwrap().phase,
+        owner.nest().observe_span(first).unwrap().phase,
         SpanPhase::Shutting
     );
     assert_eq!(
@@ -685,9 +682,9 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     let replacement = owner.reserve_span(range(base, base + 4096).into()).unwrap();
     assert_ne!(replacement, first);
     assert_eq!(owner.finish_release_span(first), Err(nest::Error::Gone));
-    owner.begin_release_span(replacement).unwrap();
+    owner.nest().begin_release_span(replacement).unwrap();
     owner.finish_release_span(replacement).unwrap();
-    owner.begin_release_span(second).unwrap();
+    owner.nest().begin_release_span(second).unwrap();
     owner.finish_release_span(second).unwrap();
     // A new private subtree covers two adjacent leaf-table prefixes.
     // Supply all three actual table pages before accepting the range.
@@ -782,11 +779,17 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
         span: remaining,
     } = prepared;
     let id = owner.id();
-    let base = owner.observe_span(remaining).unwrap().range.start().get();
+    let base = owner
+        .nest()
+        .observe_span(remaining)
+        .unwrap()
+        .range
+        .start()
+        .get();
     let execution = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
-        KernelProfile::NestWorker,
+        KernelProfile::Context,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
@@ -847,7 +850,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
         space.receipts().result(pending),
         Err(cage::Error::Cancelled)
     );
-    static mut OWNER: MaybeUninit<RefCell<CpuWorker<'static, 'static>>> = MaybeUninit::uninit();
+    static mut OWNER: MaybeUninit<RefCell<Custody<'static, 'static>>> = MaybeUninit::uninit();
     let owner = unsafe { (&mut *(&raw mut OWNER)).write(RefCell::new(owner)) };
     unsafe {
         (&mut *(&raw mut PROBE)).write(CloseProbe {
@@ -916,6 +919,7 @@ fn schedule(initial: &'static Initial) -> ! {
     let mut owner = initial.owner.borrow_mut();
     let id = initial.id;
     let base = owner
+        .nest()
         .observe_span(initial.span)
         .unwrap()
         .range
@@ -925,10 +929,15 @@ fn schedule(initial: &'static Initial) -> ! {
     check_open_receipt_retirement(execution, &owner, base);
     let dormant = unsafe { handoff::create_local(&execution.units, never, &owner, None) }.unwrap();
     let unit = initial.unit;
-    let members = core::array::from_fn::<_, 3, _>(|i| owner.member_at(i).unwrap());
+    let members = core::array::from_fn::<_, 3, _>(|i| {
+        owner.nest().context_member_at(owner.context(), i).unwrap()
+    });
     assert!(members.contains(&Some(unit)) && members.contains(&Some(dormant)));
     assert!(members.contains(&None));
-    assert_eq!(owner.member_at(3), Err(nest::Error::Scope));
+    assert_eq!(
+        owner.nest().context_member_at(owner.context(), 3),
+        Err(nest::Error::Scope)
+    );
     assert_eq!(execution.units.nest(dormant), Ok(Some(id)));
     assert_eq!(execution.units.nest(unit), Ok(Some(id)));
     assert_eq!(execution.units.context(dormant), Ok(Some(owner.context())));
@@ -944,7 +953,10 @@ fn schedule(initial: &'static Initial) -> ! {
     );
     // Failed Unit publication must return its exact prepaid membership slot.
     assert_eq!(
-        core::array::from_fn::<_, 3, _>(|i| owner.member_at(i).unwrap()),
+        core::array::from_fn::<_, 3, _>(|i| owner
+            .nest()
+            .context_member_at(owner.context(), i)
+            .unwrap()),
         members
     );
     // This local root cannot provide a migratable execution profile.
@@ -977,7 +989,9 @@ fn schedule(initial: &'static Initial) -> ! {
     assert_eq!(execution.units.nest(dormant), Ok(None));
     assert_eq!(execution.units.context(dormant), Ok(None));
     assert_eq!(execution.units.reap(dormant), Ok(End::Cancelled));
-    let remaining = core::array::from_fn::<_, 3, _>(|i| owner.member_at(i).unwrap());
+    let remaining = core::array::from_fn::<_, 3, _>(|i| {
+        owner.nest().context_member_at(owner.context(), i).unwrap()
+    });
     assert!(remaining.contains(&Some(unit)) && !remaining.contains(&Some(dormant)));
     assert_eq!(remaining.iter().flatten().count(), 1);
     check_refs(id, Phase::Shutting, 1);
@@ -1111,11 +1125,14 @@ fn schedule(initial: &'static Initial) -> ! {
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
     assert_ne!(unsafe { Controls::current() }, initial.original);
     assert_eq!(
-        owner.observe_span(initial.span).unwrap().phase,
+        owner.nest().observe_span(initial.span).unwrap().phase,
         SpanPhase::Shutting
     );
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
-    assert_eq!(owner.observe_span(initial.span), Err(nest::Error::Gone));
+    assert_eq!(
+        owner.nest().observe_span(initial.span),
+        Err(nest::Error::Gone)
+    );
     assert_ne!(unsafe { Controls::current() }, initial.original);
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Pending));
     assert_eq!(unsafe { Controls::current() }, initial.original);

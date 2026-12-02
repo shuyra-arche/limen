@@ -1,6 +1,7 @@
 //! Settling an exact Select holding and a closing Flat before address reuse.
 use super::*;
 use limen_server::basis::nest::{Error as NestError, NestReserve, SpanPhase};
+use limen_server::cross::mapping::internal::Custody;
 
 struct Funding {
     issue: RecoveryIssue,
@@ -24,7 +25,7 @@ impl Funding {
 }
 
 #[inline(never)]
-pub(super) fn closures(owner: &mut CpuWorker<'_, '_>, address: u64) {
+pub(super) fn closures(owner: &mut Custody<'_, '_>, address: u64) {
     static mut FUNDING: [Funding; 2] = [const { Funding::new() }; 2];
     static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
     let range = range(address, address + PAGE);
@@ -95,7 +96,10 @@ pub(super) fn closures(owner: &mut CpuWorker<'_, '_>, address: u64) {
             Err(NestError::Gone)
         );
         assert_eq!(flat.recovery_span(), Ok(None));
-        assert_eq!(owner.observe_span(span).unwrap().phase, SpanPhase::Open);
+        assert_eq!(
+            owner.nest().observe_span(span).unwrap().phase,
+            SpanPhase::Open
+        );
         flat.begin_delete(retirement, Fast).unwrap();
         assert_eq!(flat.advance_retirement(retirement, Fast), Ok(None));
         retirement
@@ -107,7 +111,7 @@ pub(super) fn closures(owner: &mut CpuWorker<'_, '_>, address: u64) {
             }
             receivers[idx].acknowledge(ids[idx]).unwrap();
         }
-        owner.begin_release_span(span).unwrap();
+        owner.nest().begin_release_span(span).unwrap();
         owner.finish_release_span(span).unwrap();
     }
     grant.release().unwrap();

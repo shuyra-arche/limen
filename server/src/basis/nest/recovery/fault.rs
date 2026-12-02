@@ -1,11 +1,15 @@
 //! Discover and recheck the original logical fault and its selected route.
+// These logical contracts stay compiled with their full representation even
+// where the selected execution provider has no native fault capture. Keep the
+// internal boundary private instead of manufacturing a public producer.
+#![allow(
+    dead_code,
+    reason = "shared logical fault contract; native capture is provider-specific"
+)]
 use super::*;
 use crate::{
-    basis::{cell::table::CellPage, nest::ContextRef},
-    metal::{
-        memory::mmu::internal::Usage,
-        sync::treaty::{TurnAccess, TurnPlan},
-    },
+    basis::nest::{ContextRef, Qualification},
+    metal::sync::treaty::{TurnAccess, TurnPlan},
 };
 
 pub(crate) struct FaultTarget {
@@ -14,15 +18,6 @@ pub(crate) struct FaultTarget {
     route: delivery::route::FaultRoute,
     qualification: &'static crate::basis::nest::Qualification,
 }
-impl CpuWorker<'_, '_> {
-    pub(crate) fn with_fault_usage(
-        &self,
-        qualify: impl FnOnce(ContextRef, &Usage<'_, '_, CellPage>) -> Result<FaultTarget, Error>,
-    ) -> Result<FaultTarget, Error> {
-        qualify(self.binding(), &self.native.payload.root)
-    }
-}
-
 pub(crate) struct FaultCandidate {
     binding: ContextRef,
     terms: RecoveryAddress,
@@ -68,7 +63,10 @@ impl FaultCandidate {
         self.extent.range
     }
 
-    pub(crate) fn resolve_route(self) -> Result<FaultTarget, Error> {
+    pub(crate) fn resolve_route(
+        self,
+        qualification: &'static Qualification,
+    ) -> Result<FaultTarget, Error> {
         self.binding.state().acquire(|state| {
             let (source, current) = state.checked_recovery_extent(self.terms)?;
             if current != self.extent {
@@ -80,7 +78,7 @@ impl FaultCandidate {
                 binding: self.binding,
                 terms: self.terms,
                 route,
-                qualification: state.cpu_qualification(self.binding.context())?,
+                qualification,
             })
         })?
     }
@@ -97,7 +95,7 @@ impl FaultTarget {
     }
     pub(crate) fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.qualification.check_open(held)?;
-        self.binding.check_current(held)?;
+        self.binding.check_continuation(held)?;
         let state = held.access(self.binding.state()).expect("original Nest");
         let (source, extent) = state.checked_recovery_extent(self.terms)?;
         let current = source.route.ok_or(Error::Shut)?;
@@ -161,7 +159,7 @@ impl<'a> FaultRetry<'a> {
             return Err(Error::Shut);
         }
         route.check(held)?;
-        let attempt = self.retry.commit(held)?;
+        let attempt = self.retry.commit(held, true)?;
         let next = FaultNotice {
             attempt,
             ..previous

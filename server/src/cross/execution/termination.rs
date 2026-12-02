@@ -33,21 +33,21 @@ pub fn stop_dormant(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), E
 pub unsafe fn stop_ready_fixed(
     units: &UnitPool,
     room: &Room,
-    nest: &'static crate::basis::nest::Nest,
-    context: crate::basis::nest::ContextId,
+    fixed: &crate::cross::mapping::fixed::Custody<'_, '_>,
     unit: UnitId,
 ) -> Result<(), Error> {
     room.check_scope(units.scope)?;
-    let original = crate::basis::nest::ContextRef::candidate(nest, context);
+    let original = fixed.binding();
+    let context = original.context();
     let mut workspace = TurnWorkspace::<3>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
     plan.insert(&room.state).expect("Room owner");
     plan.insert(original.state()).expect("Nest owner");
     plan.acquire(TurnMode::Slow, |held| {
-        held.access(original.state())
-            .expect("Nest")
-            .fixed_processor(context)?;
+        // The typed custody proves the unchanged path. Ending needs only its
+        // retained logical position, including after admission has closed.
+        fixed.check(held.access(original.state()).expect("Nest"))?;
         let (units, room) = held
             .access_pair(&units.state, &room.state)
             .expect("original owners");

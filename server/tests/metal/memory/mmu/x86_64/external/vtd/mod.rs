@@ -10,7 +10,7 @@ use super::{
 use crate::metal::memory::{
     access::treaty::register::RegisterWindow,
     mmu::{
-        external::table::DeviceBinding,
+        external::usage::TreeBinding,
         treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
     },
 };

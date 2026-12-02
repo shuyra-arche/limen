@@ -1,9 +1,9 @@
 //! The first management holding and its narrower, revocable descendants.
 
-use super::{ContextId, ContextObservation, Nest, NestWorker, Phase, TurnMode};
+use super::{ContextId, ContextObservation, Nest, Phase};
 use crate::basis::nest::Error;
 use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
-use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan, TurnWorkspace};
+use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 
 /// One operation on an exact Context. The grant does not prove that an
 /// installed native consumer can perform the operation.
@@ -48,15 +48,15 @@ impl ContextRights {
         self.0 & (operation as u8) != 0
     }
 
-    pub(super) const fn covers(self, required: Self) -> bool {
+    pub(crate) const fn covers(self, required: Self) -> bool {
         self.0 & required.0 == required.0
     }
 }
 
 #[derive(Clone, Copy)]
 pub struct ContextPermit {
-    pub(super) id: ContextId,
-    pub(super) rights: ContextRights,
+    pub(crate) id: ContextId,
+    pub(crate) rights: ContextRights,
 }
 
 /// The original shutdown duty for one Context generation. It remains usable
@@ -136,13 +136,13 @@ impl ContextPublication {
         Self { receiver, close }
     }
 
-    pub(in crate::basis::nest) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
         self.receiver.plan_publication(plan);
         plan.insert(&self.close.0)
             .expect("original Context close position");
     }
 
-    pub(in crate::basis::nest) fn publish(
+    pub(crate) fn publish(
         &self,
         held: &mut TurnAccess<'_>,
         permit: ContextPermit,
@@ -163,7 +163,7 @@ impl ContextPublication {
 }
 
 impl ContextPermit {
-    pub(in crate::basis::nest) fn fixed_management(id: ContextId) -> Self {
+    pub(crate) fn fixed_management(id: ContextId) -> Self {
         Self {
             id,
             rights: const {
@@ -180,7 +180,7 @@ impl ContextPermit {
             },
         }
     }
-    pub(in crate::basis::nest) fn empty_management(id: ContextId) -> Self {
+    pub(crate) fn empty_management(id: ContextId) -> Self {
         Self {
             id,
             rights: const {
@@ -190,7 +190,7 @@ impl ContextPermit {
         }
     }
 
-    pub(in crate::basis::nest) fn admits_recovery(self, context: ContextId) -> bool {
+    pub(crate) fn admits_recovery(self, context: ContextId) -> bool {
         self.id == context && self.rights.contains(ContextOperation::Recover)
     }
     pub(crate) fn admits_project(self, context: ContextId) -> bool {
@@ -210,25 +210,9 @@ impl ContextPermit {
     }
 }
 
-impl<W> NestWorker<'_, '_, W> {
-    /// Issue only a subset of the exact parent's operations and retain its
-    /// full ancestry in Pend. A closed Context cannot issue new grants.
-    pub fn derive_context(
-        &self,
-        source: HoldingAccess<ContextPermit>,
-        receiver: &'static DirectSlot<ContextPermit>,
-        rights: ContextRights,
-        mode: TurnMode,
-    ) -> Result<(HoldingAccess<ContextPermit>, BranchRevoker), Error> {
-        self.locator
-            .slot
-            .derive_context(self.id(), source, receiver, rights, mode)
-    }
-}
-
 impl Nest {
     /// Derive a restricted grant for the exact managed Context, including
-    /// a rootless Fixed Context with no NestWorker worker.
+    /// a fixed path whose actual control is retained by its provider.
     pub fn derive_context(
         &self,
         nest: super::NestId,

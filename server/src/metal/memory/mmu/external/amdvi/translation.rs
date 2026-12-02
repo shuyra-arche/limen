@@ -1,6 +1,6 @@
 //! Native AMD-Vi host translation root and 4 KiB leaf encoding.
 
-use crate::metal::memory::mmu::external::table::{DeviceAccess, DeviceFormat};
+use crate::metal::memory::mmu::external::table::{Format as TableFormat, LeafAccess};
 use core::sync::atomic::{Ordering, fence};
 use limen_treaty::model::{ExternalAddress, PhysicalAddress};
 
@@ -33,14 +33,14 @@ impl Format {
     /// A present, readable and writable 4 KiB terminal entry in the existing
     /// host translation format. The owner supplies and retains the actual page.
     pub fn read_write_leaf(self, frame: PhysicalAddress) -> Option<u64> {
-        self.leaf_word(frame, DeviceAccess::ReadWrite)
+        self.leaf_word(frame, LeafAccess::ReadWrite)
     }
 }
 
 // The admitted AMD host table uses coherent, 4 KiB pages and nine index
 // bits per level. The next-level field in a directory entry is the number
 // of levels still to walk. A zero next level denotes a terminal page.
-unsafe impl DeviceFormat for Format {
+unsafe impl TableFormat for Format {
     fn levels(self) -> usize {
         usize::from(self.levels)
     }
@@ -60,11 +60,11 @@ unsafe impl DeviceFormat for Format {
         Some(Self::page(child)? | ((level as u64) << 9) | (3 << 61) | 1)
     }
 
-    fn leaf_word(self, frame: PhysicalAddress, access: DeviceAccess) -> Option<u64> {
+    fn leaf_word(self, frame: PhysicalAddress, access: LeafAccess) -> Option<u64> {
         let rights: u64 = match access {
-            DeviceAccess::Read => 1,
-            DeviceAccess::Write => 2,
-            DeviceAccess::ReadWrite => 3,
+            LeafAccess::Read => 1,
+            LeafAccess::Write => 2,
+            LeafAccess::ReadWrite => 3,
         };
         Some(Self::page(frame)? | (rights << 61) | 1)
     }

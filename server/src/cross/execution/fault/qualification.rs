@@ -3,8 +3,9 @@
 use crate::{
     basis::{
         cell::{Rights, table::CellPage},
-        nest::{ContextRef, Error, FaultTarget, cpu_range},
+        nest::{ContextRef, Error, Qualification, recovery::fault::FaultTarget},
     },
+    cross::mapping::internal::range,
     metal::{
         memory::mmu::internal::{Usage, riscv64::context::Context},
         processor::treaty::{PageFaultCause, PageFaultReport},
@@ -14,6 +15,7 @@ use crate::{
 
 pub(super) fn target(
     binding: ContextRef,
+    qualification: &'static Qualification,
     root: &Usage<'_, '_, CellPage>,
     report: PageFaultReport,
     mode: TurnMode,
@@ -33,10 +35,10 @@ pub(super) fn target(
     };
     let candidate = binding.locate_fault(report.address.into(), rights)?;
     if !root
-        .admits_span(cpu_range(candidate.range()), mode)
+        .admits_span(range(candidate.range()), mode)
         .map_err(Error::Table)?
     {
         return Err(Error::Scope);
     }
-    candidate.resolve_route()
+    candidate.resolve_route(qualification)
 }

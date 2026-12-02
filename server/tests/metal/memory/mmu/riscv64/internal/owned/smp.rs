@@ -13,7 +13,7 @@ use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::cross::execution::{self as handoff, Current, KernelBinding};
-use limen_server::cross::{CpuContextSlot, CpuProgress};
+use limen_server::cross::mapping::internal::{ContextSlot, Progress as CpuProgress};
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -168,7 +168,7 @@ pub(super) fn fault_sign() -> &'static FaultSign {
     unsafe { (&*(&raw const SIGN)).assume_init_ref() }
 }
 static mut PEER_CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
-static mut PEER_CONTEXT: MaybeUninit<CpuContextSlot> = MaybeUninit::uninit();
+static mut PEER_CONTEXT: MaybeUninit<ContextSlot> = MaybeUninit::uninit();
 
 pub(super) fn peer() -> usize {
     PEER.load(Relaxed)
@@ -205,8 +205,8 @@ pub(super) fn finish_shared() {
     await_flag(&DONE, "peer returned its shared root installation");
 }
 
-pub(super) fn check_fault(nest: &'static Nest, context: ContextId, permit: ContextGrant) {
-    issue(Work::Fault(nest, context, permit));
+pub(super) fn check_fault(context: ContextId, permit: ContextGrant) {
+    issue(Work::Fault(context, permit));
     await_flag(&DONE, "peer checked original fault frames");
 }
 
@@ -260,14 +260,13 @@ fn install_context(
     let cpu = cpus.cpu(peer() as u64).unwrap();
     let control = unsafe { admit_context(RiscvMmu::describe(&cpu).unwrap().unwrap()) }.unwrap();
     let control = unsafe { (&mut *(&raw mut PEER_CONTROL)).write(control) };
-    static mut PEER_EFFECTS: limen_server::basis::nest::CpuEffects<1> =
-        limen_server::basis::nest::CpuEffects::new();
+    static mut PEER_EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
+        limen_server::cross::mapping::internal::Effects::new();
     let effects = unsafe { &mut *(&raw mut PEER_EFFECTS) };
-    let slot =
-        unsafe { (&mut *(&raw mut PEER_CONTEXT)).write(CpuContextSlot::new(control, effects)) };
-    slot.claim(nest, id).unwrap();
+    let slot = unsafe { (&mut *(&raw mut PEER_CONTEXT)).write(ContextSlot::new(control, effects)) };
+    slot.claim(nest, id, &super::PEER_SOURCE).unwrap();
     assert!(matches!(
-        slot.claim(nest, id),
+        slot.claim(nest, id, &super::PEER_SOURCE),
         Err(limen_server::basis::nest::Error::Busy)
     ));
     assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Installed));
@@ -278,7 +277,7 @@ fn install_context(
     );
 }
 
-pub(super) fn resident_context() -> &'static CpuContextSlot {
+pub(super) fn resident_context() -> &'static ContextSlot {
     unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() }
 }
 
@@ -289,9 +288,8 @@ type ContextGrant =
     limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::ContextPermit>;
 #[derive(Clone, Copy)]
 pub(super) struct UnitGrants {
-    pub nest: &'static Nest,
     pub id: ContextId,
-    pub other: ContextId,
+    pub other: limen_server::cross::mapping::internal::Binding,
     pub bind: ContextGrant,
     pub inspect: ContextGrant,
     pub revoked: ContextGrant,
@@ -337,19 +335,13 @@ fn end_context_unit(grants: UnitGrants) {
     let id = grants.id;
     let execution = execution();
     let slot = resident_context();
-    let publish = |context, permit| unsafe {
-        handoff::create_with_context_permit(
-            &execution.units,
-            read_context,
-            grants.nest,
-            context,
-            permit,
-            None,
-        )
+    let native = slot.execution_binding(id).unwrap();
+    let publish = |binding, permit| unsafe {
+        handoff::create_with_context_permit(&execution.units, read_context, binding, permit, None)
     };
     use limen_server::basis::{nest::Error as NestError, pend::Error as PendError};
     assert_eq!(
-        publish(id, grants.inspect),
+        publish(native, grants.inspect),
         Err(handoff::Error::Nest(NestError::Scope))
     );
     assert_eq!(
@@ -357,10 +349,10 @@ fn end_context_unit(grants: UnitGrants) {
         Err(handoff::Error::Nest(NestError::Scope))
     );
     assert_eq!(
-        publish(id, grants.revoked),
+        publish(native, grants.revoked),
         Err(handoff::Error::Nest(NestError::Pend(PendError::Revoked)))
     );
-    let unit = publish(id, grants.bind).unwrap();
+    let unit = publish(native, grants.bind).unwrap();
     assert_eq!(execution.units.context(unit), Ok(Some(id)));
     handoff::submit(&execution.units, &execution.room, unit).unwrap();
     let occupancy = handoff::enter(
@@ -397,7 +389,7 @@ fn end_context_unit(grants: UnitGrants) {
     await_flag(&FINALIZE, "close won before original Ended commit");
     assert_eq!(unsafe { slot.advance(id, Fast) }, Ok(CpuProgress::Pending));
     assert_eq!(
-        publish(id, grants.bind),
+        publish(native, grants.bind),
         Err(handoff::Error::Nest(NestError::Pend(PendError::Revoked)))
     );
     assert_eq!(
@@ -444,7 +436,7 @@ enum Work {
     DistinctClose,
     Projection,
     FaultWork(super::fault_delivery::Step),
-    Fault(&'static Nest, ContextId, ContextGrant),
+    Fault(ContextId, ContextGrant),
     PrivateFetch(ContextId, PhysicalAddress, u64),
     EndContextUnit(UnitGrants),
     StartContext(
@@ -522,7 +514,7 @@ pub(super) fn start(boot: &mut Boot<'_>) {
     let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
-        KernelProfile::NestWorker,
+        KernelProfile::Context,
         stacks,
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
@@ -572,8 +564,8 @@ fn dispatch(_: &'static ()) -> ! {
             Work::StartContext(nest, id, firmware, address) => {
                 install_context(nest, id, firmware, address)
             }
-            Work::Fault(nest, context, permit) => {
-                super::fault::check(execution, nest, context, permit)
+            Work::Fault(context, permit) => {
+                super::fault::check(execution, resident_context(), context, permit)
             }
             Work::FaultWork(step) => {
                 super::fault_delivery::on_peer(execution, resident_context(), step)
@@ -598,7 +590,7 @@ fn dispatch(_: &'static ()) -> ! {
             }
             Work::ClaimContext(nest, id) => {
                 let slot = unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() };
-                slot.claim(nest, id).unwrap();
+                slot.claim(nest, id, &super::PEER_SOURCE).unwrap();
                 // Bind the original control, then let the parent close before install.
                 assert_eq!(unsafe { slot.advance(id, Fast) }, Ok(CpuProgress::Pending));
             }

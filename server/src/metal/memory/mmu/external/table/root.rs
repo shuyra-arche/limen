@@ -1,5 +1,5 @@
 //! A frozen device translation tree retained across directory and command use.
-use super::DeviceFormat;
+use super::Format;
 use crate::metal::{
     memory::mmu::{
         table::{Retirement, Root, TableError, TableId, TableStore},
@@ -8,7 +8,7 @@ use crate::metal::{
     sync::treaty::TurnMode,
 };
 
-impl<M: TableMaterial, F: DeviceFormat> Root<M, F> {
+impl<M: TableMaterial, F: Format> Root<M, F> {
     /// Freeze the initialized root. Linked children already retain their
     /// original material and exclude private writers under their parent.
     pub fn prepare(

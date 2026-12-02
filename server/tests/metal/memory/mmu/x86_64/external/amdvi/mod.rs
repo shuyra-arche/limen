@@ -159,7 +159,7 @@ fn only_the_original_running_batch_can_release_the_binding() {
     controller.progress = Progress::Ready;
     controller.registers.write(STATUS, RUNNING);
 
-    use crate::metal::memory::mmu::external::table::DeviceBinding;
+    use crate::metal::memory::mmu::external::usage::TreeBinding;
     let mut short = [0; 3];
     assert!(unit.retain_in(&mut short).is_err());
     let mut retained = [0; 4];

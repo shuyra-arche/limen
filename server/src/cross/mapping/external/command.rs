@@ -1,8 +1,11 @@
 //! One preclaimed, independently recoverable DMA operation per binding.
-use super::{
-    Error, NestWorker, RequesterAssociation, RequesterSlot, TurnMode, TurnWorkspace, pend,
-};
+use super::{Custody, RequesterAssociation, RequesterSlot};
 use crate::basis::cell::Rights;
+use crate::basis::{
+    nest::{Error, Phase},
+    pend,
+};
+use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 use limen_treaty::model::ByteLength;
 
 use crate::metal::memory::access::treaty::command::{CommandControl, Direction};
@@ -20,7 +23,7 @@ impl RequesterSlot {
     /// # Safety
     /// The supplied device control belongs to this exact stopped group and
     /// satisfies the CommandControl contract over all of its transaction paths.
-    pub unsafe fn attach_dma(
+    pub unsafe fn attach_command(
         &self,
         driver: &'static mut dyn CommandControl,
     ) -> Result<(), (&'static mut dyn CommandControl, Error)> {
@@ -30,24 +33,24 @@ impl RequesterSlot {
         let Some(source) = slot.as_mut() else {
             return Err((driver, Error::Gone));
         };
-        if source.position.association().is_some() || source.dma.is_some() {
+        if source.position.association().is_some() || source.command.is_some() {
             return Err((driver, Error::Busy));
         }
-        source.dma = Some(driver);
+        source.command = Some(driver);
         Ok(())
     }
 
-    pub fn detach_dma(&self) -> Result<&'static mut dyn CommandControl, Error> {
+    pub fn detach_command(&self) -> Result<&'static mut dyn CommandControl, Error> {
         let mut slot = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let source = slot.as_mut().ok_or(Error::Gone)?;
         if source.position.association().is_some() {
             return Err(Error::Busy);
         }
-        source.dma.take().ok_or(Error::Gone)
+        source.command.take().ok_or(Error::Gone)
     }
 }
 
-impl<W> NestWorker<'_, '_, W> {
+impl Custody {
     /// Claim one transfer starting at the original projected address. The
     /// resident worker drives drain and withdrawal even if the submitter
     /// leaves. A partial hardware submission returns State and remains
@@ -56,7 +59,7 @@ impl<W> NestWorker<'_, '_, W> {
     /// # Safety
     /// Synchronize outside CPU accesses to this physical buffer. Meet the
     /// attaching platform's stable, coherent, exclusive device contract.
-    pub unsafe fn submit_requester_dma(
+    pub unsafe fn submit_command(
         &mut self,
         original: RequesterAssociation,
         source: &'static RequesterSlot,
@@ -65,7 +68,7 @@ impl<W> NestWorker<'_, '_, W> {
         mode: TurnMode,
     ) -> Result<(), Error> {
         unsafe {
-            self.submit_requester_group_dma(
+            self.submit_group_command(
                 original,
                 source,
                 bytes,
@@ -81,9 +84,9 @@ impl<W> NestWorker<'_, '_, W> {
     /// partial submission or an unconfirmed acknowledgement.
     ///
     /// # Safety
-    /// Meet the source and buffer synchronization contract of `submit_requester_dma`
+    /// Meet the source and buffer synchronization contract of `submit_command`
     /// for both original functions. Serialize external access to the projected range.
-    pub unsafe fn submit_requester_group_dma(
+    pub unsafe fn submit_group_command(
         &mut self,
         original: RequesterAssociation,
         source: &'static RequesterSlot,
@@ -106,27 +109,26 @@ impl<W> NestWorker<'_, '_, W> {
             .filter(|a| a.original == original)
             .ok_or(Error::Gone)?;
         let projection = run.projection.ok_or(Error::Scope)?;
-        if run.withdrawing || run.dma_pending {
+        if run.withdrawing || run.command_pending {
             return Err(Error::Shut);
         }
-        let driver = resident.dma.as_mut().ok_or(Error::Scope)?;
-        let binding = self.locator;
+        let driver = resident.command.as_mut().ok_or(Error::Scope)?;
+        let binding = self.locator();
         let admission = binding.projection_admission(projection)?;
-        let (grant, position) = binding.state().acquire(|state| {
+        let grant = binding.state().acquire(|state| {
             let grant = state
                 .association(original.id())?
                 .grant
                 .ok_or(Error::Scope)?;
-            let record = state.context_record(original.context())?;
-            Ok::<_, Error>((grant, record.material().ok_or(Error::Scope)?.index()))
+            self.check(state)?;
+            Ok::<_, Error>(grant)
         })??;
         // The exclusive worker and source keep this native material, range,
         // drivers and function selection stable across the joint claim.
-        let material = self
-            .context_material
-            .as_ref()
-            .and_then(|materials| materials.device(original.context(), position))
-            .ok_or(Error::State)?;
+        if original.context() != self.context() {
+            return Err(Error::Scope);
+        }
+        let material = &self.payload;
         let work = material.effects.only().retained(projection)?;
         let usage = material.native.bound().ok_or(Error::State)?;
         if usage.binding() != original.binding || !usage.active() {
@@ -174,7 +176,7 @@ impl<W> NestWorker<'_, '_, W> {
         plan.acquire(mode, |held| {
             source.qualification().check_open(held)?;
             grant.check_admission(held).map_err(Error::Pend)?;
-            if !admission.device_active(
+            if !admission.source_active(
                 binding,
                 held,
                 source.qualification(),
@@ -186,31 +188,25 @@ impl<W> NestWorker<'_, '_, W> {
             let state = held.access(binding.state()).expect("original Nest");
             let member = state.association(original.id())?;
             if member.grant != Some(grant)
-                || member.stage == super::super::association::Stage::Closing
+                || member.stage == crate::basis::nest::context::association::Stage::Closing
             {
                 return Err(Error::Shut);
             }
-            let current_position = state
-                .context_record(original.context())?
-                .material()
-                .ok_or(Error::Scope)?
-                .index();
-            if position != current_position
-                || state.record(binding.id())?.phase != super::Phase::Open
-            {
+            self.check(state)?;
+            if state.record(binding.id())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }
             // One association can claim exactly once. Each selected original
             // source has a prepaid drain position before the first PCI write.
             run.withdrawing = true;
-            run.dma_pending = members != RequesterMembers::Peer;
+            run.command_pending = members != RequesterMembers::Peer;
             if members != RequesterMembers::Primary {
                 resident.peer.as_mut().expect("validated pair").pending = true;
             }
             Ok::<_, Error>(())
         })??;
 
-        if run.dma_pending
+        if run.command_pending
             && (unsafe { resident.control.function.enable() }.is_err()
                 || !unsafe { driver.submit(start, bytes, direction) })
         {

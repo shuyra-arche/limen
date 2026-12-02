@@ -30,7 +30,7 @@ impl Rights {
 
 #[cfg(limen_cooperative)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::basis) struct ConsumerKey {
+pub(crate) struct ConsumerKey {
     contract: core::any::TypeId,
     position: usize,
 }
@@ -47,14 +47,14 @@ impl ConsumerKey {
 
 #[cfg(limen_cooperative)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::basis) enum Audience {
+pub(crate) enum Audience {
     Direct(ConsumerKey),
     Context(ContextAudience),
 }
 
 #[cfg(limen_cooperative)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::basis) struct ContextAudience {
+pub(crate) struct ContextAudience {
     pub(in crate::basis::cell) context: ContextId,
     qualification: QualificationId,
     pub(in crate::basis::cell) sources: SourceSelection,
@@ -191,11 +191,7 @@ impl Audience {
             }
     }
 
-    pub(in crate::basis::cell) fn matches_scope(
-        self,
-        context: ContextId,
-        qualification: QualificationId,
-    ) -> bool {
+    pub(crate) fn matches_scope(self, context: ContextId, qualification: QualificationId) -> bool {
         matches!(
             self,
             Self::Context(audience)

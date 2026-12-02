@@ -2,26 +2,16 @@
 use super::super::continuation::Frame;
 use crate::metal::processor::{
     execution::{continuation::Continuation, runtime::Return},
-    treaty::ProcessorId,
+    treaty::{PageFaultCause, ProcessorId},
 };
 use limen_treaty::model::InternalAddress;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-pub enum PageFaultCause {
-    Instruction = 12,
-    Load = 13,
-    Store = 15,
-}
-
-impl PageFaultCause {
-    pub(super) fn from_scause(cause: usize) -> Option<Self> {
-        match cause {
-            12 => Some(Self::Instruction),
-            13 => Some(Self::Load),
-            15 => Some(Self::Store),
-            _ => None,
-        }
+pub(super) fn from_scause(cause: usize) -> Option<PageFaultCause> {
+    match cause {
+        12 => Some(PageFaultCause::Instruction),
+        13 => Some(PageFaultCause::Load),
+        15 => Some(PageFaultCause::Store),
+        _ => None,
     }
 }
 

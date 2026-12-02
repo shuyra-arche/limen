@@ -5,8 +5,6 @@ pub mod cell;
 pub mod flat;
 #[cfg(limen_cooperative)]
 pub mod nest;
-#[cfg(not(limen_cooperative))]
-pub mod nest {}
 pub mod pend;
 #[cfg(limen_cooperative)]
 pub mod room;

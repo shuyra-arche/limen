@@ -1,5 +1,8 @@
 //! Physical identity and checked local machine access for Processor consumers.
 
+mod fault;
+pub use fault::PageFaultCause;
+
 #[cfg(any(limen_target, test))]
 use super::executor::local as executor_local;
 #[cfg(limen_cooperative)]
@@ -70,7 +73,7 @@ pub(crate) use super::execution::runtime::{Capture, Handler};
 #[cfg(limen_target)]
 pub use super::execution::runtime::{Entry, InstallError, Interrupt, RuntimeTrap};
 #[cfg(all(limen_target, target_arch = "riscv64"))]
-pub use super::execution::runtime::{PageFault, PageFaultCause, PageFaultReport, Sources};
+pub use super::execution::runtime::{PageFault, PageFaultReport, Sources};
 
 #[cfg(limen_target)]
 pub(in crate::metal) use super::executor::backend::protection::wait_for_interrupt;

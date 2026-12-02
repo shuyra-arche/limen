@@ -1,0 +1,362 @@
+//! Native verification of the shared descriptor, route and delivered retry logic.
+//!
+//! The image supplies a real installed custody and its original Flat-backed
+//! recovery reservation. The notice carries a normally issued logical Unit / Room
+//! occupancy retained in this fixture; it is not a machine fault report. No native
+//! trap, departure receipt or resumable frame is manufactured by these checks.
+
+use core::{
+    mem::MaybeUninit,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+use crate::{
+    basis::{
+        nest::{
+            self, ContextPermit, FaultNotice, Nest, NestReserve, RecoveryAddress, RecoveryDecision,
+            RevocationProgress, delivery,
+        },
+        pend::{self, DirectSlot, HoldingAccess},
+        room::{Admissions, Occupancy, Participants, Processors, Room},
+        unit::{self, KernelProfile, Lifecycle, Stacks, UnitRecord, Units},
+    },
+    cross::mapping::internal::{Binding, Custody},
+    metal::{
+        processor::treaty::{DispatchSet, Dispatchers, PageFaultCause, ProcessorId},
+        sync::treaty::{TurnMode::Fast, TurnWorkspace},
+    },
+};
+use limen_treaty::model::InternalAddress;
+
+const TURNS: usize = 10 + 3 * pend::MAX_DEPTH;
+const DEADLINE: u64 = 0x1122_3344_5566_7788;
+
+struct DescriptionSample {
+    units: unit::Pool<()>,
+    room: Room,
+    _dispatchers: DispatchSet<Occupancy>,
+}
+
+extern "C" fn never_entered(_: *const ()) -> ! {
+    panic!("the logical notice sample has no machine entry");
+}
+
+fn description_sample(processor: ProcessorId) -> (&'static DescriptionSample, Occupancy) {
+    static ONCE: AtomicBool = AtomicBool::new(false);
+    static mut STACKS: Stacks = Stacks::new();
+    static mut RECORDS: [UnitRecord<()>; 1] = [UnitRecord::EMPTY];
+    static mut ADMISSIONS: Admissions<1> = Admissions::new();
+    static mut PARTICIPANTS: Participants<1> = Participants::new();
+    static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
+    static mut SAMPLE: MaybeUninit<DescriptionSample> = MaybeUninit::uninit();
+    assert!(!ONCE.swap(true, Ordering::Relaxed));
+    // This one test owns the prepaid resident records for the image lifetime.
+    let sample = unsafe {
+        let units = unit::Pool::new(
+            Units::new(&mut *(&raw mut STACKS), &mut *(&raw mut RECORDS)),
+            KernelProfile::Direct,
+        );
+        let dispatchers = (&mut *(&raw mut DISPATCHERS)).bind();
+        let room = Room::new(
+            units.scope,
+            dispatchers.identity(),
+            2,
+            &mut *(&raw mut ADMISSIONS),
+            &mut *(&raw mut PARTICIPANTS),
+        );
+        (&mut *(&raw mut SAMPLE)).write(DescriptionSample {
+            units,
+            room,
+            _dispatchers: dispatchers,
+        })
+    };
+    let mut space = TurnWorkspace::<2>::new();
+    let mut plan = space.plan();
+    plan.insert(&sample.units.state).unwrap();
+    plan.insert(&sample.room.state).unwrap();
+    let occupancy = plan
+        .acquire(Fast, |held| {
+            let (units, room) = held
+                .access_pair(&sample.units.state, &sample.room.state)
+                .unwrap();
+            let unit = units.vacant().unwrap();
+            units.publish(unit, (), never_entered).unwrap();
+            room.attach(processor).unwrap();
+            room.submit(
+                unit,
+                Processors::Qualified(processor, None),
+                unit::Queue::Ordinary,
+            )
+            .unwrap();
+            room.occupy(processor, unit).unwrap()
+        })
+        .unwrap();
+    (sample, occupancy)
+}
+
+fn publish(
+    binding: Binding,
+    terms: RecoveryAddress,
+    permit: HoldingAccess<ContextPermit>,
+    occupancy: Occupancy,
+) -> Result<FaultNotice, nest::Error> {
+    let target = binding
+        .logical
+        .locate_fault(terms.address, terms.access)?
+        .resolve_route(binding.qualification())?;
+    assert_eq!(target.terms, terms);
+    let request = binding.logical.owner().prepare_request(terms, permit)?;
+    let mut space = TurnWorkspace::<TURNS>::new();
+    let mut plan = space.plan();
+    binding.plan(&mut plan)?;
+    target.plan(&mut plan)?;
+    request.plan(&mut plan)?;
+    plan.acquire(Fast, |held| {
+        binding.check_execution(held)?;
+        target.validate(held)?;
+        let attempt = request.commit(held)?;
+        let notice = FaultNotice {
+            attempt,
+            target: terms,
+            occupancy,
+            pc: InternalAddress::new(never_entered as *const () as usize as u64),
+            cause: PageFaultCause::Load,
+            deadline: DEADLINE,
+        };
+        target.publish(held, notice);
+        Ok(notice)
+    })?
+}
+
+fn retry(binding: Binding, original: FaultNotice) -> Result<FaultNotice, nest::Error> {
+    let retry = binding.logical.owner().prepare_fault_retry(original)?;
+    let mut space = TurnWorkspace::<TURNS>::new();
+    let mut plan = space.plan();
+    binding.plan(&mut plan)?;
+    retry.plan(&mut plan)?;
+    plan.acquire(Fast, |held| {
+        binding.check_continuation(held)?;
+        retry.publish(held, original)
+    })?
+}
+
+fn requests(nest: &Nest, context: nest::ContextId) -> [Option<nest::RecoveryAttempt>; 3] {
+    core::array::from_fn(|i| {
+        nest.recovery_request_at(context.nest(), i)
+            .unwrap()
+            .map(|(attempt, _, _)| attempt)
+    })
+}
+
+/// Exercise production logical delivery with the image's original installed
+/// provider and live recovery reservation. The caller has not published a
+/// Projection or recovery request in this fixture yet.
+#[inline(never)]
+pub fn check_delivery(
+    custody: &Custody<'_, '_>,
+    terms: RecoveryAddress,
+    permit: HoldingAccess<ContextPermit>,
+    reserve: HoldingAccess<NestReserve>,
+) {
+    static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
+    static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
+    static PUSH: DirectSlot<delivery::Push> = DirectSlot::new();
+    static NEXT_PUSH: DirectSlot<delivery::Push> = DirectSlot::new();
+    static PULL: DirectSlot<delivery::Pull> = DirectSlot::new();
+    let binding = custody.execution_binding();
+    assert_eq!(binding.context(), terms.context);
+    let nest = custody.nest();
+    let (sample, occupancy) =
+        description_sample(crate::metal::processor::treaty::try_current_processor().unwrap());
+    let (queue, owner) = unsafe {
+        (&mut *(&raw mut QUEUE)).write(delivery::Queue::new(&mut *(&raw mut STORAGE)).unwrap())
+    }
+    .split();
+    let (push, revoker) = owner.issue_push(&PUSH, Fast).unwrap();
+    let (pull, _) = owner.issue_pull(&PULL, Fast).unwrap();
+    assert_eq!(requests(nest, terms.context), [None; 3]);
+    assert_eq!(
+        publish(binding, terms, permit, occupancy),
+        Err(nest::Error::Shut)
+    );
+    assert_eq!(requests(nest, terms.context), [None; 3]);
+    nest.configure_fault_route(terms.span, reserve, push, Fast)
+        .unwrap();
+
+    let first = publish(binding, terms, permit, occupancy).unwrap();
+    let original_requests = requests(nest, terms.context);
+    assert_eq!(original_requests.iter().flatten().count(), 1);
+    assert_eq!(
+        publish(binding, terms, permit, occupancy),
+        Err(nest::Error::Delivery(delivery::Error::Capacity))
+    );
+    assert_eq!(
+        retry(binding, first),
+        Err(nest::Error::Delivery(delivery::Error::Capacity))
+    );
+    assert_eq!(requests(nest, terms.context), original_requests);
+    assert_eq!(
+        nest.recovery_decision(first.attempt),
+        Ok(RecoveryDecision::Waiting)
+    );
+    assert_eq!(
+        nest.retry_recovery(first.attempt, Fast),
+        Err(nest::Error::Scope)
+    );
+
+    let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
+    assert_eq!(notice, first);
+    assert_eq!(queue.claim(pull, Fast), Err(delivery::Error::Busy));
+    let descriptor = queue.descriptor(claim).unwrap();
+    assert_eq!(&descriptor[..8], &[1, 13, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        u64::from_le_bytes(descriptor[16..24].try_into().unwrap()),
+        first.pc.get()
+    );
+    assert_eq!(
+        u64::from_le_bytes(descriptor[24..32].try_into().unwrap()),
+        terms.address.get()
+    );
+    assert_eq!(
+        u64::from_le_bytes(descriptor[32..].try_into().unwrap()),
+        DEADLINE
+    );
+    for (cause, encoding) in [
+        (PageFaultCause::Instruction, 12),
+        (PageFaultCause::Load, 13),
+        (PageFaultCause::Store, 15),
+    ] {
+        assert_eq!(FaultNotice { cause, ..first }.descriptor(1)[1], encoding);
+    }
+    assert_eq!(owner.claim_at(0), Ok(Some(claim)));
+    queue.release_claim(claim).unwrap();
+    let (takeover, same) = queue.claim(pull, Fast).unwrap().unwrap();
+    assert_ne!(takeover, claim);
+    assert_eq!(same, first);
+    assert_eq!(queue.descriptor(takeover), Ok(descriptor));
+    assert_eq!(queue.receive(claim), Err(delivery::Error::Gone));
+    assert_eq!(queue.receive(takeover), Ok(first));
+
+    let next = retry(binding, first).unwrap();
+    assert_eq!(next.attempt.request, first.attempt.request);
+    assert_ne!(next.attempt, first.attempt);
+    assert_eq!(
+        next,
+        FaultNotice {
+            attempt: next.attempt,
+            ..first
+        }
+    );
+    assert_eq!(
+        nest.recovery_decision(first.attempt),
+        Err(nest::Error::Gone)
+    );
+    assert_eq!(retry(binding, first), Err(nest::Error::Gone));
+    let (retained_claim, updated) = queue.claim(pull, Fast).unwrap().unwrap();
+    assert_eq!(updated, next);
+
+    let stale_route = binding
+        .logical
+        .locate_fault(terms.address, terms.access)
+        .unwrap()
+        .resolve_route(binding.qualification())
+        .unwrap();
+    let sweep = revoker.revoke().unwrap();
+    let mut detached = false;
+    for _ in 0..8 {
+        nest.advance_revoke(terms.context.nest(), &sweep, Fast)
+            .unwrap();
+        match nest.settle_fault_route(terms.span, Fast) {
+            Ok(()) => {
+                detached = true;
+                break;
+            }
+            Err(nest::Error::Busy) => (),
+            result => panic!("original route discovery: {result:?}"),
+        }
+    }
+    assert!(detached);
+    assert_eq!(
+        nest.settle_fault_route(terms.span, Fast),
+        Err(nest::Error::Gone)
+    );
+    assert_eq!(retry(binding, next), Err(nest::Error::Shut));
+    assert_eq!(
+        nest.recovery_decision(next.attempt),
+        Ok(RecoveryDecision::Waiting)
+    );
+    let mut settled = false;
+    for _ in 0..8 {
+        if nest
+            .advance_revoke(terms.context.nest(), &sweep, Fast)
+            .unwrap()
+            == RevocationProgress::Settled
+        {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled);
+
+    let (next_push, _) = owner.issue_push(&NEXT_PUSH, Fast).unwrap();
+    nest.configure_fault_route(terms.span, reserve, next_push, Fast)
+        .unwrap();
+    assert_eq!(
+        nest.settle_fault_route(terms.span, Fast),
+        Err(nest::Error::Busy)
+    );
+    let mut space = TurnWorkspace::<TURNS>::new();
+    let mut plan = space.plan();
+    binding.plan(&mut plan).unwrap();
+    stale_route.plan(&mut plan).unwrap();
+    assert_eq!(
+        plan.acquire(Fast, |held| stale_route.validate(held))
+            .unwrap(),
+        Err(nest::Error::Shut)
+    );
+    assert_eq!(owner.close_route_at(0, Fast), Err(nest::Error::Busy));
+
+    owner.shut().unwrap();
+    assert_eq!(queue.claim(pull, Fast), Err(delivery::Error::Shut));
+    assert_eq!(
+        retry(binding, next),
+        Err(nest::Error::Delivery(delivery::Error::Shut))
+    );
+    // The queue owner independently settles the replacement route while an
+    // original claim is still retained. Neither action consumes the request.
+    owner.close_route_at(0, Fast).unwrap();
+    owner.close_route_at(0, Fast).unwrap();
+    assert_eq!(
+        nest.settle_fault_route(terms.span, Fast),
+        Err(nest::Error::Gone)
+    );
+    assert_eq!(queue.receive(retained_claim), Ok(next));
+    assert_eq!(queue.receive(retained_claim), Err(delivery::Error::Gone));
+    assert_eq!(owner.drain_at(0), Ok(None));
+    assert_eq!(
+        nest.cancel_recovery(next.attempt, Fast),
+        Ok(RecoveryDecision::Cancelled)
+    );
+    nest.acknowledge_recovery(next.attempt, RecoveryDecision::Cancelled)
+        .unwrap();
+    assert_eq!(requests(nest, terms.context), [None; 3]);
+    push.release().unwrap();
+    next_push.release().unwrap();
+    pull.release().unwrap();
+
+    // Keep the description's original logical identity. This fixture never
+    // entered hardware and therefore does not invent a machine Leave to refund it.
+    assert_eq!(
+        sample.units.lifecycle(occupancy.unit()),
+        Ok(Lifecycle::Live)
+    );
+    sample
+        .room
+        .state
+        .acquire(|room| room.check_occupied(occupancy))
+        .unwrap()
+        .unwrap();
+    crate::metal::platform::boot::treaty::write(
+        "PASS logical-fault-delivery queue=1 full-atomic=1 delivered-retry=1 stale-attempt=1 claim-takeover=1 revoked-route=1 stale-route=1 closed-claim=1 independent-cleanup=1 native-capture=0\n",
+    );
+}

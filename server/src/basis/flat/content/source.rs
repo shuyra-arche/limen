@@ -150,7 +150,7 @@ impl ResidentPage<'_> {
 /// Immutable participants retained by one Recoverable Span. Copying this
 /// record conveys no new role or ability to publish a replacement source.
 #[derive(Clone, Copy)]
-pub(in crate::basis) struct BoundSource {
+pub(crate) struct BoundSource {
     flat: crate::basis::flat::FlatId,
     slot: &'static crate::basis::flat::FlatSlot,
     extent: PageCount,
@@ -161,11 +161,11 @@ pub(in crate::basis) struct BoundSource {
 }
 
 impl RecoveryWindow<'_> {
-    pub(in crate::basis) fn granule(&self) -> PageSize {
+    pub(crate) fn granule(&self) -> PageSize {
         self.flat.granule
     }
 
-    pub(in crate::basis) fn for_extent(&self, length: ByteLength) -> Result<BoundSource, Error> {
+    pub(crate) fn for_extent(&self, length: ByteLength) -> Result<BoundSource, Error> {
         let granule = self.flat.granule;
         if self.pages.length().get().checked_mul(granule.get()) != Some(length.get()) {
             return Err(Error::Scope);
@@ -205,7 +205,7 @@ impl BoundSource {
             slot: self.slot,
         }
     }
-    pub(in crate::basis) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         plan.insert(&self.slot.state).map_err(|_| Error::Capacity)?;
         self.source.plan(plan)?;
         Ok(self.select.plan(plan)?)
@@ -284,11 +284,11 @@ impl BoundSource {
 }
 
 impl BoundSource {
-    pub(in crate::basis) fn granule(&self) -> PageSize {
+    pub(crate) fn granule(&self) -> PageSize {
         self.granule
     }
 
-    pub(in crate::basis) fn check_resident(
+    pub(crate) fn check_resident(
         &self,
         held: &mut TurnAccess<'_>,
         page: PageOffset,

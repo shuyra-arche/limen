@@ -4,11 +4,12 @@ use limen_server::basis::nest::{
     self, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryDecision as Decision,
     RecoveryInput,
 };
+use limen_server::cross::mapping::internal::Custody;
 
 #[inline(never)]
 pub(super) fn check(
     nest: &'static Nest,
-    owner: &mut CpuWorker<'_, '_>,
+    owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<ContextPermit>,
     #[cfg(target_arch = "riscv64")] peer: (nest::ContextId, pend::HoldingAccess<ContextPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
@@ -27,7 +28,7 @@ pub(super) fn check(
     #[cfg(target_arch = "riscv64")]
     let previous = {
         let previous = owner.reserve_span(domain.into()).unwrap();
-        owner.begin_release_span(previous).unwrap();
+        owner.nest().begin_release_span(previous).unwrap();
         owner.finish_release_span(previous).unwrap();
         previous
     };
@@ -53,6 +54,7 @@ pub(super) fn check(
             Err(nest::Error::Scope)
         ));
     }
+    limen_server::verification::check_delivery(owner, terms, pager, reserve);
     #[cfg(target_arch = "riscv64")]
     super::super::super::fault_delivery::check(
         nest,
@@ -95,6 +97,7 @@ pub(super) fn check(
             if request.is_none() {
                 let view = mapping;
                 let narrow = owner
+                    .nest()
                     .prepare_protect(view, 1, Rights::READ, permit)
                     .unwrap();
                 remote::narrow(narrow, 2);
@@ -104,7 +107,10 @@ pub(super) fn check(
                 remote::advance(view, ProjectionProgress::Active);
                 inspect(false);
             }
-            owner.retract_recovery(original, mapping.mapping()).unwrap();
+            owner
+                .nest()
+                .retract_recovery(original, mapping.mapping())
+                .unwrap();
             remote::advance(mapping, ProjectionProgress::Removed);
             if request.is_some() {
                 inspect(false);
@@ -143,7 +149,7 @@ pub(super) fn check(
 #[inline(never)]
 fn check_publication(
     nest: &'static Nest,
-    owner: &mut CpuWorker<'_, '_>,
+    owner: &mut Custody<'_, '_>,
     pager: pend::HoldingAccess<ContextPermit>,
     #[cfg(target_arch = "riscv64")] peer: (nest::ContextId, pend::HoldingAccess<ContextPermit>),
     flat: &Flat,
@@ -259,17 +265,20 @@ fn check_publication(
         assert_eq!(view.mapping(), map.mapping());
         assert_ne!(view, map);
         assert_eq!(view.context(), context);
-        let head = owner.next_mapping_projection(map.mapping(), None).unwrap();
+        let head = owner
+            .nest()
+            .next_mapping_projection(map.mapping(), None)
+            .unwrap();
         assert!(
             head == Some(view)
-                || owner.next_mapping_projection(map.mapping(), head) == Ok(Some(view))
+                || owner.nest().next_mapping_projection(map.mapping(), head) == Ok(Some(view))
         );
         assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
         remote::advance(view, ProjectionProgress::Active);
         assert!(nest.recovery_ready(peer_attempt, Fast).unwrap());
         remote::read_word(page + 8, INITIAL_WORD);
         remote::read_word(page + PAGE - 8, FAR_WORD);
-        owner.unproject(view, 1).unwrap();
+        owner.nest().unproject(view, 1).unwrap();
         remote::advance(view, ProjectionProgress::Removed);
         assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
         assert!(nest.recovery_ready(retry, Fast).unwrap());
@@ -290,6 +299,7 @@ fn check_publication(
             )
             .unwrap();
         let select_view = owner
+            .nest()
             .prepare_project(map.mapping(), context, peer_permit, Rights::READ)
             .unwrap();
         let replaced = remote::project_from(select_view, replacement, &PEER_INPUT).unwrap();
@@ -297,7 +307,7 @@ fn check_publication(
         remote::advance(replaced, ProjectionProgress::Active);
         remote::read_word(page + 8, INITIAL_WORD);
         assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
-        owner.unproject(replaced, 1).unwrap();
+        owner.nest().unproject(replaced, 1).unwrap();
         remote::advance(replaced, ProjectionProgress::Removed);
         nest.acknowledge_recovery(
             peer_attempt,
@@ -324,7 +334,9 @@ fn check_publication(
     assert!(nest.recovery_ready(second, Fast).unwrap());
     static CONSUMER: DirectSlot<ContextPermit> = DirectSlot::new();
     let (consumer, close) = owner
+        .nest()
         .derive_context(
+            owner.id(),
             pager,
             &CONSUMER,
             nest::ContextRights::only(nest::ContextOperation::Recover),
@@ -332,7 +344,7 @@ fn check_publication(
         )
         .unwrap();
     let waiting = nest.request_recovery(terms, consumer, Fast).unwrap();
-    owner.retract_recovery(retry, map.mapping()).unwrap();
+    owner.nest().retract_recovery(retry, map.mapping()).unwrap();
     assert!(!nest.recovery_ready(second, Fast).unwrap());
     assert!(unsafe { owner.publish_recovery(waiting, other, &SECOND, pager, Fast) }.is_err());
     assert_eq!(
@@ -350,7 +362,7 @@ fn check_publication(
         unsafe { owner.advance_projection(later, Fast) },
         Ok(ProjectionProgress::Active)
     );
-    owner.retract_recovery(retry, map.mapping()).unwrap();
+    owner.nest().retract_recovery(retry, map.mapping()).unwrap();
     assert!(nest.recovery_ready(waiting, Fast).unwrap());
     close.revoke().unwrap();
     assert!(!nest.recovery_ready(waiting, Fast).unwrap());
@@ -362,7 +374,10 @@ fn check_publication(
             revision: 1
         }
     );
-    owner.retract_recovery(waiting, later.mapping()).unwrap();
+    owner
+        .nest()
+        .retract_recovery(waiting, later.mapping())
+        .unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(later, Fast) },
         Ok(ProjectionProgress::Removed)
@@ -416,6 +431,7 @@ fn check_publication(
         remote::read_word(page + 8, INITIAL_WORD);
         assert!(nest.recovery_ready(original, Fast).unwrap());
         owner
+            .nest()
             .retract_recovery(original, relation.mapping())
             .unwrap();
         remote::advance(relation, ProjectionProgress::Removed);
@@ -431,7 +447,7 @@ fn check_publication(
         write("PASS recovery-peer-first native-mapping=1 address-owner-retract=1\n");
     }
     consumer.release().unwrap();
-    owner.begin_release_span(span).unwrap();
+    owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
     write(
         "PASS recovery-publish originals=3 observe=1 retry=1 replay=1 retract=1 ready=1 independent-reuse=1\n",

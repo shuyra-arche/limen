@@ -22,7 +22,7 @@ use limen_server::metal::{
     },
 };
 use limen_server::{
-    basis::nest::{RequesterControl, RequesterSlot},
+    cross::mapping::external::{RequesterControl, RequesterSlot},
     entry::boot::Boot,
 };
 use limen_treaty::model::{InternalAddress, PhysicalAddress};
@@ -194,11 +194,11 @@ fn nest(
             .unwrap();
     let slot = unsafe { (&mut *(&raw mut SLOT)).write(slot) };
     let driver = unsafe { (&mut *(&raw mut DRIVER)).write(driver) };
-    unsafe { slot.attach_dma(driver) }
+    unsafe { slot.attach_command(driver) }
         .map_err(|(_, error)| error)
         .unwrap();
     crate::external_context::check(boot, slot, Format::new(1).unwrap());
-    slot.detach_dma().unwrap();
+    slot.detach_command().unwrap();
     let mut returned = slot.reclaim::<Controller>().unwrap();
     assert!(returned.controller.matches(unit));
     assert_eq!(returned.controller.binding(REQUESTER), None);

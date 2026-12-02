@@ -434,11 +434,13 @@ pub use maintenance::{MaintenanceId, MaintenanceMode, MaintenancePhase};
 mod access;
 #[cfg(any(limen_cooperative, test))]
 pub use access::AccessConsumer;
+#[cfg(limen_cooperative)]
+pub(crate) use access::Audience;
 use access::Preparation;
+#[cfg(limen_cooperative)]
+pub(in crate::basis) use access::SubjectSelection;
 pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
-#[cfg(limen_cooperative)]
-pub(in crate::basis) use access::{Audience, SubjectSelection};
 mod origin;
 pub use origin::CellOrigin;
 use origin::Construction;

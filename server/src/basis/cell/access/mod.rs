@@ -1,8 +1,10 @@
 //! Ordinary access preparation, audience and retained effect.
 mod audience;
-pub use audience::{AccessRequest, Rights};
 #[cfg(limen_cooperative)]
-pub(in crate::basis) use audience::{Audience, SubjectSelection};
+pub(crate) use audience::Audience;
+#[cfg(limen_cooperative)]
+pub(in crate::basis) use audience::SubjectSelection;
+pub use audience::{AccessRequest, Rights};
 mod preparation;
 pub use preparation::AccessPreparation;
 pub(in crate::basis::cell) use preparation::Preparation;

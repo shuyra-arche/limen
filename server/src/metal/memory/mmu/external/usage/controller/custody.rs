@@ -1,5 +1,5 @@
 //! Retain the exact device tree across native submission, withdrawal and refund.
-use super::{Bound, Controller, DeviceRoot, Error, RequesterBinding, Retiring};
+use super::{Bound, Controller, Error, RequesterBinding, Retiring, Tree};
 use crate::metal::{
     memory::mmu::{
         table::{RootAddress, TableError, TableId, TableProgress},
@@ -9,7 +9,7 @@ use crate::metal::{
 };
 
 enum Stage<M: TableMaterial> {
-    Idle(DeviceRoot<M>),
+    Idle(Tree<M>),
     Bound(Bound<M>),
     Retiring(Retiring<M>),
 }
@@ -19,7 +19,7 @@ enum Stage<M: TableMaterial> {
 pub(crate) struct Custody<M: TableMaterial>(Option<Stage<M>>);
 
 impl<M: TableMaterial> Custody<M> {
-    pub(crate) fn new(root: DeviceRoot<M>) -> Self {
+    pub(crate) fn new(root: Tree<M>) -> Self {
         Self(Some(Stage::Idle(root)))
     }
 
@@ -30,7 +30,7 @@ impl<M: TableMaterial> Custody<M> {
             Stage::Retiring(retirement) => retirement.root_id(),
         }
     }
-    pub(crate) fn idle(&mut self) -> Option<&mut DeviceRoot<M>> {
+    pub(crate) fn idle(&mut self) -> Option<&mut Tree<M>> {
         match self.0.as_mut()? {
             Stage::Idle(root) => Some(root),
             _ => None,

@@ -106,7 +106,8 @@ struct Bound<Binding> {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum KernelProfile {
     Direct,
-    NestWorker,
+    /// Retain the original Context and its actual source throughout execution.
+    Context,
 }
 
 /// The dispatch class appointed when publishing the original Unit.
@@ -117,13 +118,14 @@ pub(crate) enum Queue {
 }
 
 /// Trusted entry and actual execution binding retained by one Unit.
-pub struct KernelBinding<Entry> {
+pub struct KernelBinding<Entry, Native> {
     #[cfg(target_arch = "riscv64")]
     pub(crate) fault: Option<&'static fault::FaultSlot>,
     pub(crate) entry: Entry,
     pub(crate) affinity: Option<ProcessorId>,
     pub(crate) queue: Queue,
     pub(crate) memory: Option<ExecutionRef>,
+    pub(crate) native: Option<Native>,
     pub(crate) cage: Option<CageBinding>,
     pub(crate) span: Option<(usize, usize)>,
     pub(crate) extension: Option<Lease>,
@@ -155,7 +157,7 @@ impl<Binding: 'static> Pool<Binding> {
     }
 }
 
-impl<Entry: 'static> Pool<KernelBinding<Entry>> {
+impl<Entry: 'static, Native: 'static> Pool<KernelBinding<Entry, Native>> {
     /// Observe the original Nest while the exact Unit retains its binding.
     pub fn nest(&self, unit: UnitId) -> Result<Option<NestId>, Error> {
         Ok(self.context(unit)?.map(ContextId::nest))

@@ -6,7 +6,8 @@ use limen_server::basis::nest::Qualification;
 use limen_server::metal::memory::access::treaty::command::CommandControl;
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::{
-    basis::nest::{Error, RequesterControl, RequesterSlot},
+    basis::nest::Error,
+    cross::mapping::external::{RequesterControl, RequesterSlot},
     entry::boot::Boot,
     metal::{
         memory::mmu::external::vtd::{Controller, State},
@@ -54,13 +55,13 @@ pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: E
     source
         .recheck_topology(Route::Acpi(acpi, 0, REQUESTER))
         .unwrap();
-    unsafe { source.attach_dma(driver) }
+    unsafe { source.attach_command(driver) }
         .map_err(|(_, error)| error)
         .unwrap();
 
     external_context::check(boot, source, format);
 
-    let returned: &mut dyn CommandControl = source.detach_dma().unwrap();
+    let returned: &mut dyn CommandControl = source.detach_command().unwrap();
     assert_eq!(ptr::from_mut(returned).cast::<()>(), original_driver);
     assert!(returned.drained());
     let mut returned = source.reclaim::<Controller>().unwrap();

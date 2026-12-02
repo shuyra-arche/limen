@@ -1,10 +1,12 @@
 //! A fixed pair of independently stopped RIDs in one translated source group.
 //! Both bindings use the original Context root and tag. The second directory
 //! use must return before its primary owner can withdraw and return the tree.
-use super::*;
+use super::association::*;
+use super::{Error, RequesterAssociation, RequesterControl, RequesterSlot};
 use crate::metal::memory::mmu::external::iommu::Binding;
-use crate::metal::memory::mmu::treaty::device::peer::Peer;
-pub use crate::metal::memory::mmu::treaty::device::peer::RequesterPeer;
+use crate::metal::memory::mmu::treaty::external::peer::Peer;
+pub use crate::metal::memory::mmu::treaty::external::peer::RequesterPeer;
+use crate::metal::memory::mmu::treaty::external::source::SourceProvider;
 use crate::metal::{
     memory::mmu::external::iommu,
     platform::description::treaty::devicetree::{DeviceTree, NodeId},
@@ -24,7 +26,7 @@ impl RequesterSlot {
     ///
     /// # Safety
     /// Own the complete fixed hardware group, its two exclusive original
-    /// functions and both drain paths. Meet `admit` and `attach_dma` for
+    /// functions and both drain paths. Meet `admit` and `attach_command` for
     /// both members, including all alias, routing and hotplug restrictions.
     pub unsafe fn with_peer(
         mut self,
@@ -114,7 +116,7 @@ impl RequesterSlot {
         let binding = peer.binding();
         Ok(RequesterPairObservation {
             peer: binding,
-            pending: [current.dma_pending, peer.pending],
+            pending: [current.command_pending, peer.pending],
         })
     }
 
@@ -126,7 +128,7 @@ impl RequesterSlot {
         let peer = local.peer.as_ref().ok_or(Error::Scope)?;
         if local.guarded_nest.is_some()
             || local.position.association().is_some()
-            || local.dma.is_some()
+            || local.command.is_some()
             || local.position.reservation().is_some()
             || peer.pending
             || peer.binding().is_some()

@@ -55,7 +55,7 @@ impl Nest {
 }
 
 impl State {
-    pub(super) fn allows_new_effect(&self, range: NestRange) -> Result<(), Error> {
+    pub(crate) fn allows_new_effect(&self, range: NestRange) -> Result<(), Error> {
         if self
             .exclusions
             .iter()
@@ -67,25 +67,25 @@ impl State {
         Ok(())
     }
 
-    pub(super) fn has_exclusions(&self) -> bool {
+    pub(crate) fn has_exclusions(&self) -> bool {
         self.exclusions.iter().any(Option::is_some)
     }
 
-    pub(super) fn has_context_exclusions(&self, context: ContextId) -> bool {
+    pub(crate) fn has_context_exclusions(&self, context: ContextId) -> bool {
         self.exclusions
             .iter()
             .flatten()
             .any(|duty| duty.projection.context() == context)
     }
 
-    pub(super) fn vacant_exclusion(&self) -> Result<usize, Error> {
+    pub(crate) fn vacant_exclusion(&self) -> Result<usize, Error> {
         self.exclusions
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Capacity)
     }
 
-    pub(super) fn publish_exclusion(&mut self, position: usize, duty: Exclusion) {
+    pub(crate) fn publish_exclusion(&mut self, position: usize, duty: Exclusion) {
         assert!(self.exclusions[position].replace(duty).is_none());
     }
 

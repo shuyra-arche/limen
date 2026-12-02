@@ -76,7 +76,7 @@ impl PreparedUse {
 }
 
 impl Registration {
-    #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+    #[cfg(limen_cooperative)]
     pub(crate) fn branch_id(self) -> super::BranchId {
         self.branch.id()
     }

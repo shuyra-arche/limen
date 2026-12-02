@@ -1,6 +1,6 @@
 //! Prepaid discovery of the exact Unit generations using a local CPU Context.
 
-use super::{ContextId, CpuWorker, Nest};
+use super::{ContextId, Nest};
 use crate::{
     basis::{nest::Error, unit::UnitId},
     metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError},
@@ -28,16 +28,12 @@ impl<const N: usize> Default for MemberStorage<N> {
     }
 }
 
-pub(in crate::basis::nest) struct Members {
+pub(crate) struct Members {
     records: GenerationTable<'static, usize, Member>,
 }
 
 impl Members {
-    pub(in crate::basis::nest) fn insert(
-        &mut self,
-        context: ContextId,
-        unit: UnitId,
-    ) -> Result<Key<usize>, Error> {
+    pub(crate) fn insert(&mut self, context: ContextId, unit: UnitId) -> Result<Key<usize>, Error> {
         let reservation = self.records.reserve().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
@@ -49,7 +45,7 @@ impl Members {
         Ok(key)
     }
 
-    pub(in crate::basis::nest) fn remove(
+    pub(crate) fn remove(
         &mut self,
         key: Key<usize>,
         context: ContextId,
@@ -87,44 +83,11 @@ impl Nest {
     }
 }
 
-impl CpuWorker<'_, '_> {
-    /// Inspect one prepaid position under the original Nest Turn. The returned
-    /// Unit ID includes its pool and generation. A later observation can see
-    /// a different occupant after the first Unit's exact lifetime ends.
-    pub fn member_at(&self, slot: usize) -> Result<Option<UnitId>, Error> {
-        self.context_member_at(self.context(), slot)
-    }
-
-    /// Inspect one prepaid association of the requested Context generation.
-    pub fn context_member_at(
-        &self,
-        context: ContextId,
-        slot: usize,
-    ) -> Result<Option<UnitId>, Error> {
-        if context.nest() != self.id() {
-            return Err(Error::Scope);
-        }
-        let binding = self.binding();
-        binding.state().acquire(|state| {
-            state.record(binding.id())?;
-            state.context_record(context)?;
-            let members = state.members.as_ref().ok_or(Error::Scope)?;
-            if slot >= members.records.capacity() {
-                return Err(Error::Scope);
-            }
-            Ok(members
-                .records
-                .published_at(slot)
-                .and_then(|(_, member)| (member.context == context).then_some(member.unit)))
-        })?
-    }
-}
-
 impl super::super::State {
     /// Snapshot the original retained Unit generations when a directory is
     /// supplied. The counted profile is only usable with an open subject
-    /// selection; cpu_audience still rejects an unprovable closed selection.
-    pub(in crate::basis::nest) fn shared_members<const N: usize>(
+    /// selection; source_audience still rejects an unprovable closed selection.
+    pub(crate) fn shared_members<const N: usize>(
         &mut self,
         context: ContextId,
     ) -> Result<(usize, Option<[Option<UnitId>; N]>), Error> {
@@ -153,13 +116,15 @@ impl super::super::State {
 
     /// All Units, including Ending and in-flight associations, remain in the
     /// paid member directory until the original joint Ended commit.
-    pub(in crate::basis::nest) fn cpu_audience(
+    pub(crate) fn source_audience(
         &mut self,
         id: ContextId,
+        qualification: &'static crate::basis::nest::Qualification,
         audience: Option<crate::basis::cell::Audience>,
     ) -> Result<crate::basis::cell::Audience, Error> {
         use crate::basis::cell::{AccessRequest, Audience, SubjectSelection};
-        let qualification = self.cpu_qualification(id)?.id();
+        self.context_record(id)?;
+        let qualification = qualification.id();
         let Some(allowed) =
             audience.and_then(|audience| audience.selected_units(id, qualification))
         else {
@@ -195,5 +160,27 @@ impl super::super::State {
             qualification,
             SubjectSelection::Units(allowed),
         ))
+    }
+}
+
+impl Nest {
+    /// Inspect one prepaid association of the requested Context generation.
+    pub fn context_member_at(
+        &self,
+        context: ContextId,
+        slot: usize,
+    ) -> Result<Option<UnitId>, Error> {
+        self.state.acquire(|state| {
+            state.record(context.nest())?;
+            state.context_record(context)?;
+            let members = state.members.as_ref().ok_or(Error::Scope)?;
+            if slot >= members.records.capacity() {
+                return Err(Error::Scope);
+            }
+            Ok(members
+                .records
+                .published_at(slot)
+                .and_then(|(_, member)| (member.context == context).then_some(member.unit)))
+        })?
     }
 }

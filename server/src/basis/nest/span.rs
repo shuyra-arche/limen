@@ -15,7 +15,7 @@ use crate::{
 use super::{Error, NestId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SpanId(pub(super) Key<NestId>);
+pub struct SpanId(pub(crate) Key<NestId>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SpanPhase {
@@ -59,7 +59,7 @@ impl<const CAPACITY: usize> Default for SpanStorage<CAPACITY> {
     }
 }
 
-pub(super) struct SpanIndex {
+pub(crate) struct SpanIndex {
     retirement_after: NestAddress,
     scope: usize,
     entries: GenerationTable<'static, usize, Span>,
@@ -67,7 +67,7 @@ pub(super) struct SpanIndex {
 }
 
 impl SpanIndex {
-    pub(super) fn new<const CAPACITY: usize>(
+    pub(crate) fn new<const CAPACITY: usize>(
         storage: &'static mut SpanStorage<CAPACITY>,
     ) -> Result<Self, Error> {
         let scope = ptr::from_ref(storage).addr();
@@ -81,11 +81,11 @@ impl SpanIndex {
         })
     }
 
-    pub(super) fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.tree.is_empty()
     }
 
-    pub(super) fn position(&self, range: NestRange) -> Result<Insertion, Error> {
+    pub(crate) fn position(&self, range: NestRange) -> Result<Insertion, Error> {
         self.tree
             .prepare(|slot| {
                 let (_, span) = self
@@ -103,7 +103,7 @@ impl SpanIndex {
             .map_err(|_| Error::Conflict)
     }
 
-    pub(super) fn prepare(
+    pub(crate) fn prepare(
         &self,
         nest: NestId,
         range: NestRange,
@@ -117,7 +117,7 @@ impl SpanIndex {
         Ok((position, id))
     }
 
-    pub(super) fn publish(
+    pub(crate) fn publish(
         &mut self,
         position: Insertion,
         id: SpanId,
@@ -141,7 +141,7 @@ impl SpanIndex {
         self.tree.insert(key.slot(), position);
     }
 
-    pub(super) fn reserve(&mut self, nest: NestId, range: NestRange) -> Result<SpanId, Error> {
+    pub(crate) fn reserve(&mut self, nest: NestId, range: NestRange) -> Result<SpanId, Error> {
         let (position, id) = self.prepare(nest, range)?;
         self.publish(position, id, range, None);
         Ok(id)
@@ -159,7 +159,7 @@ impl SpanIndex {
             .ok_or(Error::Gone)
     }
 
-    pub(super) fn observe(&mut self, id: SpanId) -> Result<SpanObservation, Error> {
+    pub(crate) fn observe(&mut self, id: SpanId) -> Result<SpanObservation, Error> {
         let span = self.original(id)?;
         Ok(SpanObservation {
             range: span.range,
@@ -167,18 +167,18 @@ impl SpanIndex {
         })
     }
 
-    pub(super) fn authorization(&mut self, id: SpanId) -> Result<Option<Registration>, Error> {
+    pub(crate) fn authorization(&mut self, id: SpanId) -> Result<Option<Registration>, Error> {
         Ok(self.original(id)?.authorization)
     }
 
-    pub(super) fn is_recoverable(&mut self, id: SpanId) -> Result<bool, Error> {
+    pub(crate) fn is_recoverable(&mut self, id: SpanId) -> Result<bool, Error> {
         Ok(self.original(id)?.recoverable)
     }
-    pub(super) fn mark_recoverable(&mut self, id: SpanId) {
+    pub(crate) fn mark_recoverable(&mut self, id: SpanId) {
         self.original(id).expect("new Span").recoverable = true;
     }
 
-    pub(super) fn check_map(&mut self, id: SpanId, range: NestRange) -> Result<(), Error> {
+    pub(crate) fn check_map(&mut self, id: SpanId, range: NestRange) -> Result<(), Error> {
         let span = self.original(id)?;
         if span.phase != SpanPhase::Open || span.root.resolve().ok() != Some(id) {
             return Err(Error::Shut);
@@ -189,7 +189,7 @@ impl SpanIndex {
         Ok(())
     }
 
-    pub(super) fn close(&mut self, id: SpanId) -> Result<(), Error> {
+    pub(crate) fn close(&mut self, id: SpanId) -> Result<(), Error> {
         let span = self.original(id)?;
         if span.phase == SpanPhase::Open {
             assert_eq!(span.root.resolve().expect("original open root"), id);
@@ -199,7 +199,7 @@ impl SpanIndex {
         Ok(())
     }
 
-    pub(super) fn settle(&mut self, id: SpanId) -> Result<(), Error> {
+    pub(crate) fn settle(&mut self, id: SpanId) -> Result<(), Error> {
         let span = self.original(id)?;
         if span.phase != SpanPhase::Shutting {
             return Err(Error::State);
@@ -214,7 +214,7 @@ impl SpanIndex {
         Ok(())
     }
 
-    pub(super) fn next_mapping_slot(
+    pub(crate) fn next_mapping_slot(
         &mut self,
         id: SpanId,
         capacity: usize,
@@ -225,7 +225,7 @@ impl SpanIndex {
         Ok(slot)
     }
 
-    pub(super) fn next_retirement(&mut self) -> Option<(SpanId, SpanPhase, NestRange)> {
+    pub(crate) fn next_retirement(&mut self) -> Option<(SpanId, SpanPhase, NestRange)> {
         let slot = self
             .tree
             .lower_bound(|slot| {
@@ -242,5 +242,15 @@ impl SpanIndex {
             .expect("indexed Span");
         self.retirement_after = span.range.end();
         Some((span.id, span.phase, span.range))
+    }
+}
+
+impl super::Nest {
+    pub fn observe_span(&self, id: SpanId) -> Result<SpanObservation, Error> {
+        self.state.acquire(|state| state.spans.observe(id))?
+    }
+
+    pub fn begin_release_span(&self, id: SpanId) -> Result<(), Error> {
+        self.state.acquire(|state| state.spans.close(id))?
     }
 }

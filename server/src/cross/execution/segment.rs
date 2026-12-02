@@ -1,10 +1,8 @@
 //! Unit-owned native segment material and its cooperative handoff.
 
+use crate::cross::mapping::internal::Custody;
 use crate::{
-    basis::{
-        nest::CpuWorker,
-        unit::{Queue, UnitId},
-    },
+    basis::unit::{Queue, UnitId},
     metal::processor::treaty::{self, extension::Supply},
 };
 
@@ -25,7 +23,7 @@ pub unsafe fn create_segment(
     units: &UnitPool,
     entry: Entry,
     supply: &'static Supply,
-    nest: Option<&CpuWorker<'_, '_>>,
+    nest: Option<&Custody<'_, '_>>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     if !treaty::cooperative_ready() || !treaty::can_switch() {
@@ -44,12 +42,13 @@ pub unsafe fn create_segment(
             affinity: supply.affinity(),
             queue: Queue::Ordinary,
             memory: None,
+            native: None,
             cage: None,
             span: None,
             extension: Some(lease),
         },
         None,
-        nest.map(CpuWorker::binding),
+        nest.map(Custody::execution_binding),
     )
 }
 

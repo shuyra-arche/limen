@@ -23,12 +23,12 @@ mod path;
 mod peer;
 #[cfg(limen_cooperative)]
 pub use peer::{Peer, SharedInstallation};
+#[cfg(limen_cooperative)]
+mod control;
 #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
 mod firmware_branch;
 #[cfg(limen_cooperative)]
-mod processor;
-#[cfg(limen_cooperative)]
-pub(crate) use processor::ProcessorControl;
+pub(crate) use control::Control;
 mod retained;
 pub use retained::QualifiedRoot;
 #[cfg(limen_cooperative)]

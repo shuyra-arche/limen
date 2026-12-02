@@ -3,29 +3,224 @@ use crate::{
     basis::{
         cell::{AccessId, AccessPreparation, Rights},
         nest::{
-            ContextId, ContextPermit, ContextRef, Error, Exclusion, Nest, NestLocator,
-            NestManagement, ProjectionId, ProjectionPhase, ProjectionProgress,
+            ContextId, ContextPermit, ContextPublication, CustodyPosition, Error, Exclusion, Nest,
+            NestLocator, NestManagement, Phase, Placement, Progress, ProjectionId, ProjectionPhase,
+            ProjectionProgress,
         },
-        pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
+        pend::{BranchRevoker, HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
     },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    metal::{
+        identity::treaty::Slot,
+        memory::mmu::treaty::{Context, LocalContext},
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    },
 };
 use limen_treaty::model::{ByteLength, InternalAddress, NestRange, PhysicalAddress};
 
-impl Nest {
+use super::{
+    context::RootObservation,
+    internal::association::{Binding, Source, SourceUse},
+};
+
+/// The unchanged path remains tied to the exact original control and source.
+pub struct Path<'control, 'scope> {
+    control: &'control LocalContext<'scope>,
+    source: SourceUse,
+}
+
+pub type Custody<'control, 'scope> = super::context::Custody<Path<'control, 'scope>>;
+
+/// Publish one actual fixed path, its source association and its first grant.
+///
+/// # Safety
+/// Reserve the processor and domain for cooperative entries that honor every
+/// physical grant. Exclude bypassing accesses. Keep its original RAM attributes,
+/// code, stacks and independently discoverable stop duties through retirement.
+pub unsafe fn attach<'control, 'scope>(
+    nest: &'static Nest,
+    management: HoldingAccess<NestManagement>,
+    initial: ContextPublication,
+    control: &'control LocalContext<'scope>,
+    source: &'static Source,
+    mode: TurnMode,
+) -> Result<
+    (
+        Custody<'control, 'scope>,
+        HoldingAccess<ContextPermit>,
+        BranchRevoker,
+    ),
+    Error,
+> {
+    let native = control.current().ok_or(Error::Scope)?;
+    if native.root().is_some() || !native.is_current() {
+        return Err(Error::Scope);
+    }
+    let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&nest.state).expect("original Nest");
+    management.plan(&mut plan).map_err(Error::Pend)?;
+    initial.plan(&mut plan);
+    source.plan(&mut plan)?;
+    plan.acquire(mode, |held| {
+        let grant = management.resolve(held).map_err(Error::Pend)?;
+        let state = held.access(&nest.state).expect("original Nest");
+        let id = state.prepare_context(grant.id())?;
+        let association = state.prepare_association()?;
+        let original = source.prepare(held, id)?;
+        if control.current() != Some(native) || !native.is_current() {
+            return Err(Error::Scope);
+        }
+        let (permit, revoker) = initial.publish(held, ContextPermit::fixed_management(id))?;
+        original.publish(held);
+        original.install(held, native);
+        let local = Slot::new(0).expect("one original path");
+        let state = held.access(&nest.state).expect("original Nest");
+        state.publish_context(id, local);
+        state.attach_association(association, original.id, None);
+        Ok((
+            Custody::new(
+                NestLocator::new(nest, id.nest()),
+                id,
+                local,
+                Path {
+                    control,
+                    source: original,
+                },
+            ),
+            permit,
+            revoker,
+        ))
+    })?
+}
+
+impl Custody<'_, '_> {
+    fn native(&self) -> Result<Context, Error> {
+        let native = self.retained_binding().native()?;
+        if self.payload.control.current() != Some(native)
+            || native.root().is_some()
+            || !native.is_current()
+        {
+            return Err(Error::Scope);
+        }
+        Ok(native)
+    }
+
+    /// The borrowed original control cannot be reinstalled while this custody
+    /// lives. Its retained source relation remains evidence for stopping old
+    /// software subjects even after admission or the current CPU changes.
+    fn retained_native_held(&self, held: &mut TurnAccess<'_>) -> Result<Context, Error> {
+        let native = self.retained_binding().native_held(held, false)?;
+        let state = held.access(self.locator().state()).expect("original Nest");
+        self.check(state)?;
+        state.association(self.payload.source.id)?;
+        if native.root().is_some() {
+            return Err(Error::Scope);
+        }
+        Ok(native)
+    }
+
+    fn native_held(&self, held: &mut TurnAccess<'_>) -> Result<Context, Error> {
+        let native = self.retained_native_held(held)?;
+        if self.payload.control.current() != Some(native) || !native.is_current() {
+            return Err(Error::Scope);
+        }
+        Ok(native)
+    }
+
+    fn retained_binding(&self) -> Binding {
+        Binding::new(self.binding(), self.payload.source)
+    }
+
+    pub fn execution_binding(&self) -> Result<Binding, Error> {
+        self.native()?;
+        self.locator()
+            .state()
+            .acquire(|state| self.check(state))??;
+        Ok(self.retained_binding())
+    }
+
+    pub fn observe_context(&self, context: ContextId) -> Result<RootObservation, Error> {
+        if context != self.context() {
+            return Err(Error::Scope);
+        }
+        self.locator().state().acquire(|state| {
+            self.check(state)?;
+            Ok(RootObservation {
+                phase: state.context_phase(context)?,
+                root: None,
+            })
+        })?
+    }
+
+    /// Actual stopped members and original exclusions must settle before the
+    /// source's native control and exact logical custody can be released.
+    pub fn advance_context_retirement(&mut self, mode: TurnMode) -> Result<Progress, Error> {
+        let logical = self.locator();
+        let context = self.context();
+        let phase = logical.state().acquire(|state| {
+            self.check(state)?;
+            state.begin_context_retirement(context)
+        })??;
+        if phase != Phase::Draining {
+            return Ok(Progress::Pending);
+        }
+        if let Some(projection) = logical
+            .state()
+            .acquire(|state| state.context_projection(context))??
+        {
+            self.advance_projection(projection, mode)?;
+            return Ok(Progress::Pending);
+        }
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        plan.insert(logical.state()).expect("original Nest");
+        self.payload.source.source.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            self.retained_native_held(held)?;
+            let state = held.access(logical.state()).expect("original Nest");
+            self.check(state)?;
+            if state.has_context_exclusions(context) {
+                return Ok(Progress::Pending);
+            }
+            if state.context_has_units(context)? {
+                return Ok(Progress::Pending);
+            }
+            if state.context_projection(context)?.is_some()
+                || state.context_associations(context)?.count() != 1
+            {
+                return Ok(Progress::Pending);
+            }
+            let association = state.association_position(self.payload.source.id)?;
+            state.detach_association(association, self.payload.source.id);
+            self.payload.source.release(held);
+            let state = held.access(logical.state()).expect("original Nest");
+            state.finish_context_custody(context, self.position())?;
+            state
+                .settle_context(context)
+                .expect("preflighted original Context return");
+            Ok(Progress::Retired)
+        })?
+    }
+}
+
+impl Custody<'_, '_> {
     /// Prepay a disjoint range using the original unchanged physical path.
     /// The shared logical directory owns the range, not the native control.
-    pub fn prepay_fixed_exclusion(
-        &'static self,
+    pub fn prepay_exclusion(
+        &self,
         id: ProjectionId,
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
     ) -> Result<Exclusion, Error> {
-        let binding = NestLocator::new(self, id.context().nest());
-        let mut workspace = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
+        if id.context() != self.context() {
+            return Err(Error::Scope);
+        }
+        let binding = self.locator();
+        let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
         permit.plan(&mut plan).map_err(Error::Pend)?;
+        self.payload.source.source.plan(&mut plan)?;
         plan.acquire(mode, |held| {
             if !permit
                 .resolve(held)
@@ -34,25 +229,32 @@ impl Nest {
             {
                 return Err(Error::Scope);
             }
+            self.native_held(held)?;
             let state = held.access(binding.state()).expect("original Nest");
-            if !state.fixed_processor(id.context())?.is_current() {
-                return Err(Error::Scope);
-            }
-            let source = state.fixed_source(id.context())?;
+            self.check(state)?;
+            let source = self.payload.source.id.source();
             state.prepay_disjoint_exclusion(id, source)
         })?
     }
 
     /// Only the original resident path, after all its software subjects have
     /// ended, may discharge this exact retained address obligation.
-    pub fn settle_fixed_exclusion(&'static self, duty: Exclusion) -> Result<(), Error> {
+    pub fn settle_exclusion(&self, duty: Exclusion) -> Result<(), Error> {
         let context = duty.projection.context();
-        let binding = NestLocator::new(self, context.nest());
-        binding.state().acquire(|state| {
+        if context != self.context() {
+            return Err(Error::Scope);
+        }
+        let binding = self.locator();
+        let mut workspace = TurnWorkspace::<3>::new();
+        let mut plan = workspace.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        self.payload.source.source.plan(&mut plan)?;
+        plan.acquire(TurnMode::Fast, |held| {
+            self.retained_native_held(held)?;
+            let state = held.access(binding.state()).expect("original Nest");
             state.check_exclusion(duty)?;
-            if !state.fixed_processor(context)?.is_current()
-                || state.fixed_source(context)? != duty.source
-            {
+            self.check(state)?;
+            if self.payload.source.id.source() != duty.source {
                 return Err(Error::Scope);
             }
             if state.context_has_units(context)? {
@@ -70,8 +272,8 @@ impl Nest {
     /// Exclude bypasses, conflicting aliases, conflicting accesses and
     /// incompatible cache attributes through original retirement. All
     /// admitted supervisor entries must honor the complete physical grant.
-    pub unsafe fn map_fixed(
-        &'static self,
+    pub unsafe fn map(
+        &self,
         management: HoldingAccess<NestManagement>,
         context: ContextId,
         permit: HoldingAccess<ContextPermit>,
@@ -80,6 +282,9 @@ impl Nest {
         access: AccessId,
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
+        if context != self.context() {
+            return Err(Error::Scope);
+        }
         let input = receiver.discover(access).map_err(Error::Cell)?;
         let physical = input.physical();
         if address.get() != physical.start().get()
@@ -88,13 +293,13 @@ impl Nest {
             return Err(Error::Scope);
         }
         let range: NestRange = address.range(physical.length()).ok_or(Error::Scope)?.into();
-        let binding = NestLocator::new(self, context.nest());
-        let qualification = ContextRef::candidate(self, context).qualification()?;
-        let mut ws = TurnWorkspace::<{ 5 + 2 * HOLDING_TURNS }>::new();
+        let binding = self.locator();
+        let qualification = self.payload.source.source.qualification();
+        let mut ws = TurnWorkspace::<{ 6 + 2 * HOLDING_TURNS }>::new();
         let mut plan = ws.plan();
         plan.insert(binding.state()).expect("Nest");
         input.plan(&mut plan);
-        qualification.plan(&mut plan)?;
+        self.payload.source.source.plan(&mut plan)?;
         management.plan(&mut plan).map_err(Error::Pend)?;
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
@@ -106,40 +311,56 @@ impl Nest {
             {
                 return Err(Error::Scope);
             }
-            if !permit
-                .resolve(held)
-                .map_err(Error::Pend)?
-                .admits_project(context)
-            {
-                return Err(Error::Scope);
-            }
             input.check_fixed_ram(held).map_err(Error::Cell)?;
             let state = held.access(binding.state()).expect("Nest");
-            let native = state.fixed_processor(context)?;
-            if !native.is_current() {
+            if state.context_phase(context)? != Phase::Open {
                 return Err(Error::Shut);
             }
-            binding.publish_fixed_view(context, permit, range, &input, held)
+            if *state.context_unit_count(context)? != 0 {
+                return Err(Error::Busy);
+            }
+            if *state.projection_count(context)? >= crate::basis::nest::mapping::UNIT_VIEW_LIMIT {
+                return Err(Error::Capacity);
+            }
+            super::projection::publish_map(
+                self.binding(),
+                Placement::Standalone,
+                range,
+                &input,
+                qualification,
+                None,
+                Some(permit),
+                None,
+                CustodyPosition::new(context, self.position()),
+                None,
+                false,
+                held,
+                |held| self.native_held(held),
+                |_, _, projection, _| projection.activate(),
+            )
         })?
     }
 
     /// Bare has no enforceable per-view protection register. A caller can
     /// confirm the committed rights or unproject and stop every old consumer.
-    pub fn protect_fixed(
-        &'static self,
+    pub fn protect(
+        &self,
         id: ProjectionId,
         revision: u64,
         rights: Rights,
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let binding = NestLocator::new(self, id.context().nest());
+        if id.context() != self.context() {
+            return Err(Error::Scope);
+        }
+        let binding = self.locator();
         let admission = binding.projection_admission(id)?;
-        let qualification = ContextRef::candidate(self, id.context()).qualification()?;
-        let mut workspace = TurnWorkspace::<{ 3 + 2 * MAX_DEPTH + HOLDING_TURNS }>::new();
+        let qualification = self.payload.source.source.qualification();
+        let mut workspace = TurnWorkspace::<{ 4 + 2 * MAX_DEPTH + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("Nest owner");
-        qualification.plan(&mut plan)?;
+        self.payload.source.source.plan(&mut plan)?;
         admission.plan(&mut plan)?;
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
@@ -151,10 +372,8 @@ impl Nest {
             {
                 return Err(Error::Scope);
             }
-            let native = held
-                .access(binding.state())
-                .expect("Nest")
-                .fixed_processor(id.context())?;
+            self.check(held.access(binding.state()).expect("Nest"))?;
+            let native = self.native_held(held)?;
             if !native.is_current() {
                 return Err(Error::Scope);
             }
@@ -176,25 +395,29 @@ impl Nest {
 
     /// Keep the original physical use until all associated Units have ended
     /// or cancelled. A software close cannot release it while a Unit lives.
-    pub fn advance_fixed(
-        &'static self,
+    pub fn advance_projection(
+        &self,
         id: ProjectionId,
         mode: TurnMode,
     ) -> Result<ProjectionProgress, Error> {
-        let binding = NestLocator::new(self, id.context().nest());
+        if id.context() != self.context() {
+            return Err(Error::Scope);
+        }
+        let binding = self.locator();
         let range = binding.state().acquire(|state| {
-            state.fixed_processor(id.context())?;
+            self.check(state)?;
             Ok::<_, Error>(state.mapping_range(id.mapping())?)
         })??;
         let admission = binding.projection_admission(id)?;
-        let qualification = ContextRef::candidate(self, id.context()).qualification()?;
-        let mut ws = TurnWorkspace::<{ 3 + 2 * MAX_DEPTH }>::new();
+        let qualification = self.payload.source.source.qualification();
+        let mut ws = TurnWorkspace::<{ 4 + 2 * MAX_DEPTH }>::new();
         let mut plan = ws.plan();
         plan.insert(binding.state()).expect("Nest");
-        qualification.plan(&mut plan)?;
+        self.payload.source.source.plan(&mut plan)?;
         admission.plan(&mut plan)?;
         let phase = plan.acquire(mode, |held| {
-            binding.require_processor(held, id.context())?;
+            self.check(held.access(binding.state()).expect("Nest"))?;
+            self.retained_native_held(held)?;
             admission.with_view(binding, held, qualification, |view, _| {
                 Ok(view.projection.phase())
             })
@@ -210,6 +433,9 @@ impl Nest {
         let physical = PhysicalAddress::new(range.start().get())
             .range(ByteLength::new(range.length().get()))
             .ok_or(Error::Scope)?;
-        binding.settle_fixed_projection(id, range, physical, mode)
+        let rights = binding
+            .state()
+            .acquire(|state| Ok::<_, Error>(state.view(id)?.projection.rights()))??;
+        binding.settle_projection(id, range, None, physical, rights, mode)
     }
 }

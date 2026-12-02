@@ -10,5 +10,5 @@ mod holding;
 pub mod maintenance;
 
 pub use holding::HoldingSource;
-mod mapping;
-pub use mapping::{CpuContextSlot, CpuProgress, ReserveIssuer, RootObservation};
+pub mod mapping;
+pub use mapping::{ReserveIssuer, RootObservation};

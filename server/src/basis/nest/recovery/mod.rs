@@ -1,23 +1,18 @@
 //! Fixed recovery sources. Ordinary address reservations need no source slot.
-#[cfg(target_arch = "riscv64")]
 pub mod delivery;
-#[cfg(target_arch = "riscv64")]
-mod fault;
+pub(crate) mod fault;
 pub(super) mod publication;
-pub(super) mod request;
-use super::{CpuWorker, Error, Nest, NestId, NestReserve, Phase, SpanId, SpanPhase};
+pub(crate) mod request;
+use super::{ContextRef, Error, Nest, NestId, NestReserve, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
         cell::Rights,
-        flat::{BoundSource, FlatId, RecoveryWindow},
+        flat::{BoundSource, FlatId},
         pend::{self, HOLDING_TURNS, HoldingAccess},
     },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    metal::sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
 };
-#[cfg(target_arch = "riscv64")]
 pub use delivery::FaultNotice;
-#[cfg(target_arch = "riscv64")]
-pub(crate) use fault::FaultTarget;
 use limen_treaty::model::{ByteLength, NestAddress, NestRange, PageCount, PageOffset, PageRange};
 pub use request::{
     RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryRequestId,
@@ -25,19 +20,18 @@ pub use request::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) struct Recovery {
-    #[cfg(target_arch = "riscv64")]
+pub(crate) struct Recovery {
     pub(super) route: Option<delivery::route::FaultRoute>,
-    pub(super) id: SpanId,
-    pub(super) source: BoundSource,
-    pub(super) ceiling: Rights,
+    pub(crate) id: SpanId,
+    pub(crate) source: BoundSource,
+    pub(crate) ceiling: Rights,
 }
 
 /// A checked logical content unit and its page in the bound Flat window.
 #[derive(Eq, PartialEq)]
-pub(in crate::basis::nest) struct RecoveryExtent {
-    pub(in crate::basis::nest) range: NestRange,
-    pub(in crate::basis::nest) offset: PageOffset,
+pub(crate) struct RecoveryExtent {
+    pub(crate) range: NestRange,
+    pub(crate) offset: PageOffset,
 }
 
 impl RecoveryExtent {
@@ -132,68 +126,59 @@ impl Nest {
 enum SourceExit {
     Released,
     Cancel(RecoveryAttempt),
-    #[cfg(target_arch = "riscv64")]
     DetachRoute,
 }
 
-impl CpuWorker<'_, '_> {
-    /// Jointly publish the previously qualified range, its two live Flat roles
-    /// and its original Nest reservation branch. The creator can then leave.
-    pub fn reserve_recoverable_span(
-        &mut self,
+impl ContextRef {
+    /// Publish the logical range and both original Flat roles under the
+    /// provider's complete admission Turn.
+    pub(crate) fn reserve_recoverable_span_held(
+        &self,
+        held: &mut TurnAccess<'_>,
         range: NestRange,
         grant: HoldingAccess<NestReserve>,
-        window: &RecoveryWindow<'_>,
+        source: BoundSource,
         ceiling: Rights,
-        mode: TurnMode,
     ) -> Result<SpanId, Error> {
         if !matches!(
             ceiling,
             Rights::READ | Rights::READ_WRITE | Rights::READ_EXECUTE
-        ) {
-            return Err(Error::Scope);
-        }
-        self.check_span_reservation(range)?;
-        if window.granule().get() != super::PAGE_BYTES
-            || !range.start().get().is_multiple_of(window.granule().get())
+        ) || !range.start().get().is_multiple_of(source.granule().get())
+            || source
+                .pages()
+                .length()
+                .get()
+                .checked_mul(source.granule().get())
+                != Some(range.length().get())
         {
             return Err(Error::Scope);
         }
-        let source = window.for_extent(range.length()).map_err(Error::Flat)?;
-        let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
-        let mut plan = space.plan();
-        self.plan_span_reservation(&mut plan);
-        grant.plan(&mut plan).map_err(Error::Pend)?;
-        source.plan(&mut plan).map_err(Error::Flat)?;
-        plan.acquire(mode, |held| {
-            source.preflight(held).map_err(Error::Flat)?;
-            let at = held
-                .access(self.locator.state())
-                .expect("original Nest")
-                .recovery
-                .iter()
-                .position(Option::is_none)
-                .ok_or(Error::Capacity)?;
-            let id = self.reserve_span_held(held, range, grant)?;
-            source.register(held, id, NestId::use_target::<SpanId>(id.0));
-            let state = held.access(self.locator.state()).expect("reserved Nest");
-            state.spans.mark_recoverable(id);
-            state.recovery[at] = Some(Recovery {
-                #[cfg(target_arch = "riscv64")]
-                route: None,
-                id,
-                source,
-                ceiling,
-            });
-            Ok(id)
-        })?
+        source.preflight(held).map_err(Error::Flat)?;
+        let at = held
+            .access(self.state())
+            .expect("original Nest")
+            .recovery
+            .iter()
+            .position(Option::is_none)
+            .ok_or(Error::Capacity)?;
+        let id = self.reserve_span_held(held, range, grant)?;
+        source.register(held, id, NestId::use_target::<SpanId>(id.0));
+        let state = held.access(self.state()).expect("reserved Nest");
+        state.spans.mark_recoverable(id);
+        state.recovery[at] = Some(Recovery {
+            route: None,
+            id,
+            source,
+            ceiling,
+        });
+        Ok(id)
     }
 
     /// Independent source owner advances one original binding. Once the
     /// source or Span closes, its address stays reserved even after its roles
     /// and Flat slot are returned. Existing physical accesses must exit first.
-    pub fn settle_recovery_source(&mut self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
-        let binding = self.locator;
+    pub(crate) fn settle_recovery_source(&self, id: SpanId, mode: TurnMode) -> Result<(), Error> {
+        let binding = self.nest;
         let (at, original) = binding.state().acquire(|state| {
             state.spans.observe(id)?;
             state
@@ -226,7 +211,6 @@ impl CpuWorker<'_, '_> {
                 state.close_next_source_mapping(id)?;
                 return Err(Error::Busy);
             }
-            #[cfg(target_arch = "riscv64")]
             if state.recovery[at].is_some_and(|r| r.route.is_some()) {
                 return Ok(SourceExit::DetachRoute);
             }
@@ -244,7 +228,6 @@ impl CpuWorker<'_, '_> {
                 binding.slot.cancel_recovery(attempt, mode)?;
                 Err(Error::Busy)
             }
-            #[cfg(target_arch = "riscv64")]
             SourceExit::DetachRoute => {
                 binding.slot.remove_fault_route(id, mode)?;
                 Err(Error::Busy)
@@ -261,7 +244,7 @@ impl super::State {
         Ok(self.placement_source(placement)?.is_some())
     }
 
-    pub(super) fn placement_source(
+    pub(crate) fn placement_source(
         &mut self,
         placement: super::Placement,
     ) -> Result<Option<Recovery>, Error> {
@@ -288,7 +271,7 @@ impl super::State {
             .map(|(source, _)| source)
     }
 
-    pub(super) fn checked_recovery_extent(
+    pub(crate) fn checked_recovery_extent(
         &mut self,
         terms: RecoveryAddress,
     ) -> Result<(Recovery, RecoveryExtent), Error> {

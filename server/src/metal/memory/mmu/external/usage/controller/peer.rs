@@ -1,5 +1,5 @@
 //! The second original PCI source, its native command and independent DMA drain.
-use super::{Bound, Controller as NativeController, DeviceRoot, Error};
+use super::{Bound, Controller as NativeController, Error, Tree};
 use crate::metal::{
     memory::{
         access::treaty::command::{CommandControl, Direction},
@@ -55,7 +55,7 @@ impl Peer {
         &self,
         controller: &NativeController,
         primary: u32,
-        root: &DeviceRoot<M>,
+        root: &Tree<M>,
         address: &crate::metal::memory::mmu::table::RootAddress,
         tag: u32,
     ) -> Result<(), Error> {
@@ -63,7 +63,7 @@ impl Peer {
             return Err(Error::Scope);
         }
         match (controller, root) {
-            (NativeController::Riscv(controller), DeviceRoot::Riscv(_)) => controller
+            (NativeController::Riscv(controller), Tree::Riscv(_)) => controller
                 .check_pair(primary, self.input, address.physical(), tag)
                 .map_err(Error::Iommu),
             #[cfg(not(target_arch = "riscv64"))]

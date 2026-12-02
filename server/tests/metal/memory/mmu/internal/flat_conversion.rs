@@ -1,4 +1,5 @@
 //! Physical conversion of a natively used ordinary Flat Holding.
+use limen_server::cross::mapping::internal::Custody;
 
 use core::mem::MaybeUninit;
 
@@ -17,7 +18,7 @@ use limen_server::{
         flat::{
             MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestState, MaintenanceResult,
         },
-        nest::{CpuWorker, ProjectionProgress},
+        nest::ProjectionProgress,
         pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
     },
     metal::{
@@ -144,7 +145,7 @@ unsafe fn cell_slots() -> [&'static CellSlot; 4] {
 /// two-page range and left its native table paths resident.
 #[inline(never)]
 pub(super) unsafe fn check(
-    owner: &mut CpuWorker<'_, '_>,
+    owner: &mut Custody<'_, '_>,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -257,7 +258,8 @@ pub(super) unsafe fn check(
         })
     );
     owner
-        .accept_closed_access(&mut cursor, mapping.consumer(), access, Fast)
+        .nest()
+        .accept_closed_access(owner.id(), &mut cursor, mapping.consumer(), access, Fast)
         .unwrap();
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(
@@ -268,7 +270,7 @@ pub(super) unsafe fn check(
         unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Removed)
     );
-    owner.begin_release_span(span).unwrap();
+    owner.nest().begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
     unsafe { quiesce(&flat, source) };
 

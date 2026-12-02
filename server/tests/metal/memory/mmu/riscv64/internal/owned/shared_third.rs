@@ -4,6 +4,7 @@ use core::sync::atomic::{
     AtomicUsize,
     Ordering::{Acquire, Release},
 };
+use limen_server::cross::mapping::internal::Custody;
 use limen_server::metal::{
     memory::mmu::internal::Peer,
     platform::description::treaty::devicetree::DeviceTree,
@@ -23,7 +24,7 @@ struct Input {
 static COMMAND: AtomicUsize = AtomicUsize::new(0);
 static DONE: AtomicUsize = AtomicUsize::new(0);
 
-pub(super) fn start(owner: &mut CpuWorker<'_, '_>, boot: &Boot<'_>) -> &'static Peer {
+pub(super) fn start(owner: &mut Custody<'_, '_>, boot: &Boot<'_>) -> &'static Peer {
     let hart = (0..3)
         .find(|hart| {
             *hart != boot.processor()
