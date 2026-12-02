@@ -29,9 +29,9 @@ pub(in crate::basis::cell) enum AccessStore {
 pub(in crate::basis::cell) struct OrdinaryAccesses {
     pub(in crate::basis::cell) scope: usize,
     pub(in crate::basis::cell) entries: GenerationTable<'static, usize, AccessRecord>,
-    pub(in crate::basis::cell) active: usize,
-    #[cfg(limen_cooperative)]
-    pub(in crate::basis::cell) direct: bool,
+    retained: usize,
+    #[cfg(any(limen_cooperative, test))]
+    exclusive: bool,
     // The exclusive maintenance exception is prepaid independently of
     // ordinary access capacity, including a completely full ordinary store.
     #[cfg(any(limen_cooperative, test))]
@@ -57,9 +57,9 @@ impl OrdinaryAccesses {
         Ok(Self {
             scope,
             entries,
-            active: 0,
-            #[cfg(limen_cooperative)]
-            direct: false,
+            retained: 0,
+            #[cfg(any(limen_cooperative, test))]
+            exclusive: false,
             #[cfg(any(limen_cooperative, test))]
             exception: None,
             #[cfg(any(limen_cooperative, test))]
@@ -75,8 +75,8 @@ impl OrdinaryAccesses {
         receiver: &'static AccessPreparation,
         source: &'static CellOrigin,
     ) -> Result<CellAccess, Error> {
-        #[cfg(limen_cooperative)]
-        if self.direct {
+        #[cfg(any(limen_cooperative, test))]
+        if self.exclusive {
             return Err(Error::Occupied);
         }
         let reservation = self.entries.reserve().map_err(|error| match error {
@@ -94,7 +94,7 @@ impl OrdinaryAccesses {
         self.entries
             .publish(reservation, record)
             .expect("original reserved access position");
-        self.active += 1;
+        self.retained += 1;
         Ok(access)
     }
 
@@ -119,7 +119,7 @@ impl OrdinaryAccesses {
         Ok(())
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(any(limen_cooperative, test))]
     pub(in crate::basis::cell) fn original(
         &mut self,
         id: AccessId,
@@ -131,18 +131,70 @@ impl OrdinaryAccesses {
             .ok_or(Error::Scope)
     }
 
-    pub(in crate::basis::cell) fn remove(&mut self, key: Key<usize>) {
+    #[cfg(any(limen_cooperative, test))]
+    pub(in crate::basis::cell) fn retained(&self) -> usize {
+        self.retained
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    pub(in crate::basis::cell) fn accept_shared(
+        &mut self,
+        access: &CellAccess,
+        receiver: &AccessPreparation,
+        source: &CellOrigin,
+        range: ByteRange,
+        rights: Rights,
+        consumer: AccessConsumer,
+    ) -> Result<(), Error> {
+        if self.exclusive {
+            return Err(Error::Occupied);
+        }
+        self.original(access.id)?
+            .accept_ordinary(access, receiver, source, range, rights, consumer)
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    pub(in crate::basis::cell) fn accept_exclusive(
+        &mut self,
+        access: &CellAccess,
+        receiver: &AccessPreparation,
+        source: &CellOrigin,
+        range: ByteRange,
+        rights: Rights,
+        consumer: AccessConsumer,
+    ) -> Result<(), Error> {
+        if self.retained != 1 {
+            return Err(Error::Occupied);
+        }
+        self.accept_shared(access, receiver, source, range, rights, consumer)?;
+        self.exclusive = true;
+        Ok(())
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    pub(in crate::basis::cell) fn settle(
+        &mut self,
+        access: &CellAccess,
+        consumer: AccessConsumer,
+    ) -> Result<(), Error> {
+        self.original(access.id)?.check_consumer(access, consumer)?;
+        let id = access.id.0;
+        let key = Key::new(self.scope, id.slot(), id.generation());
+        if self.exclusive {
+            assert_eq!(self.retained, 1);
+        }
+        self.remove(key);
+        self.exclusive = false;
+        Ok(())
+    }
+
+    fn remove(&mut self, key: Key<usize>) {
         self.entries.detach(key).expect("validated access");
         let (reclamation, _) = self.entries.reclaim(key).expect("detached access");
         self.entries
             .release(reclamation)
             .expect("settled access position");
-        self.active -= 1;
-        #[cfg(limen_cooperative)]
-        if self.direct {
-            assert_eq!(self.active, 0);
-            self.direct = false;
-        }
+        self.retained -= 1;
     }
 }
 
@@ -155,7 +207,7 @@ impl AccessStore {
                 if store.exception.is_some() {
                     return false;
                 }
-                store.active == 0
+                store.retained == 0
             }
         }
     }

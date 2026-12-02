@@ -151,7 +151,7 @@ fn check_record(
     if record.id != id || exception.receiver != receiver {
         return Err(Error::Scope);
     }
-    if store.active != 0
+    if store.retained() != 0
         || !ptr::eq(record.state, spec.authority)
         || record.range != spec.range
         || record.rights != rights

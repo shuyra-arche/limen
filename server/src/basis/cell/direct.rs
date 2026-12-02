@@ -126,9 +126,6 @@ impl ByteRequest {
                 return Err(Error::Scope);
             }
             let state = held.access(&input.slot().0).expect("Cell");
-            if state.accesses.ordinary()?.active != 1 {
-                return Err(Error::Occupied);
-            }
             let record = state.cell.as_ref().ok_or(Error::Scope)?;
             let Storage::Retained(storage) = &record.storage else {
                 return Err(Error::Access);
@@ -141,14 +138,8 @@ impl ByteRequest {
             }
             let target = Self::target(id);
             let use_edge = authority.prepare_use(held, target.0)?;
-            let access = input.accept(held, target, Audience::Direct(permit.0))?;
+            let access = input.accept_exclusive(held, target, Audience::Direct(permit.0))?;
             let registration = use_edge.publish(held);
-            held.access(&input.slot().0)
-                .expect("Cell")
-                .accesses
-                .ordinary()
-                .expect("ordinary access")
-                .direct = true;
             held.access(&self.0).expect("byte request").request = Request::Pending(Pending {
                 access,
                 registration,

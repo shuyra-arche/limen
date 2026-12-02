@@ -101,3 +101,82 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
     );
     assert_eq!(record.check_consumer(&current, consumer), Ok(()));
 }
+
+#[test]
+fn exclusive_access_rejects_other_preparations_and_survives_failed_settlement() {
+    let storage = std::boxed::Box::leak(std::boxed::Box::new(AccessStorage::<2>::new()));
+    let mut store = OrdinaryAccesses::new(storage).unwrap();
+    let cell = instance(Generation::FIRST);
+    let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
+    let rights = Rights::READ_WRITE;
+    let consumer = consumer();
+    let first = store.prepare(cell, range, rights, &FIRST, &SOURCE).unwrap();
+    let second = store.prepare(cell, range, rights, &SECOND, &SOURCE).unwrap();
+    assert_eq!(store.retained(), 2);
+    assert_eq!(
+        store.accept_exclusive(&first, &FIRST, &SOURCE, range, rights, consumer),
+        Err(Error::Occupied)
+    );
+    store.cancel(&second, &SECOND).unwrap();
+    assert_eq!(store.retained(), 1);
+    assert_eq!(
+        store.accept_exclusive(&first, &SECOND, &SOURCE, range, rights, consumer),
+        Err(Error::Scope)
+    );
+    store
+        .accept_exclusive(&first, &FIRST, &SOURCE, range, rights, consumer)
+        .unwrap();
+    assert_eq!(store.retained(), 1);
+    assert_eq!(store.cancel(&first, &FIRST), Err(Error::Scope));
+    assert_eq!(store.cancel(&second, &SECOND), Err(Error::Scope));
+    assert_eq!(store.settle(&second, consumer), Err(Error::Scope));
+    let other = AccessConsumer(pend::UseTarget::new::<CellId>(
+        2,
+        Generation::FIRST,
+        Slot::new(0).unwrap(),
+        Generation::FIRST,
+    ));
+    assert_eq!(store.settle(&first, other), Err(Error::Scope));
+    assert!(matches!(
+        store.prepare(cell, range, rights, &SECOND, &SOURCE),
+        Err(Error::Occupied)
+    ));
+    store.settle(&first, consumer).unwrap();
+    assert_eq!(store.retained(), 0);
+    let next = store.prepare(cell, range, rights, &FIRST, &SOURCE).unwrap();
+    assert_ne!(first.id, next.id);
+    assert_eq!(store.settle(&first, consumer), Err(Error::Scope));
+    store.cancel(&next, &FIRST).unwrap();
+    assert_eq!(store.retained(), 0);
+}
+
+#[test]
+fn shared_access_and_preparation_retain_independent_obligations() {
+    let storage = std::boxed::Box::leak(std::boxed::Box::new(AccessStorage::<2>::new()));
+    let mut store = OrdinaryAccesses::new(storage).unwrap();
+    let cell = instance(Generation::FIRST);
+    let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
+    let rights = Rights::READ_WRITE;
+    let consumer = consumer();
+    let first = store.prepare(cell, range, rights, &FIRST, &SOURCE).unwrap();
+    let second = store.prepare(cell, range, rights, &SECOND, &SOURCE).unwrap();
+    store
+        .accept_shared(&first, &FIRST, &SOURCE, range, rights, consumer)
+        .unwrap();
+    assert_eq!(store.retained(), 2);
+    assert_eq!(
+        store.accept_exclusive(&second, &SECOND, &SOURCE, range, rights, consumer),
+        Err(Error::Occupied)
+    );
+    assert_eq!(store.settle(&second, consumer), Err(Error::Access));
+    store.cancel(&second, &SECOND).unwrap();
+    assert_eq!(store.retained(), 1);
+    let third = store.prepare(cell, range, rights, &SECOND, &SOURCE).unwrap();
+    store
+        .accept_shared(&third, &SECOND, &SOURCE, range, rights, consumer)
+        .unwrap();
+    store.settle(&first, consumer).unwrap();
+    assert_eq!(store.retained(), 1);
+    store.settle(&third, consumer).unwrap();
+    assert_eq!(store.retained(), 0);
+}

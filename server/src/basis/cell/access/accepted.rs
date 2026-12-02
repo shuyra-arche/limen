@@ -64,33 +64,21 @@ impl AccessPreparation {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Acceptance {
+    Shared(AccessConsumer),
+    Exclusive(AccessConsumer),
+}
+
 impl PreparedAccess {
-    /// Exclusively accept a retained ordinary Cell for the original direct consumer.
-    /// The original access record releases the direct gate when it settles.
+    /// Accept the original command consumer's exclusive physical access.
     pub(crate) fn accept_direct_dma(
         &self,
         held: &mut TurnAccess<'_>,
         consumer: AccessConsumer,
         owner: usize,
     ) -> Result<AcceptedAccess, Error> {
-        let cell = held.access(&self.slot.0).expect("original Cell");
-        if cell.accesses.ordinary()?.active != 1 {
-            return Err(Error::Occupied);
-        }
-        if !matches!(
-            cell.cell.as_ref().ok_or(Error::Scope)?.storage,
-            super::super::Storage::Retained(_)
-        ) {
-            return Err(Error::Access);
-        }
-        let access = self.accept(held, consumer, Audience::DirectDma(owner))?;
-        held.access(&self.slot.0)
-            .expect("original Cell")
-            .accesses
-            .ordinary()
-            .expect("ordinary access")
-            .direct = true;
-        Ok(access)
+        self.accept_exclusive(held, consumer, Audience::DirectDma(owner))
     }
 
     pub(in crate::basis) fn check_fixed_ram(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
@@ -153,7 +141,7 @@ impl PreparedAccess {
         &self,
         held: &mut TurnAccess<'_>,
         target: Audience,
-        consumer: Option<AccessConsumer>,
+        acceptance: Option<Acceptance>,
     ) -> Result<Audience, Error> {
         let cell_id = self.id.0.scope();
         let source = held.access(&self.source.0).expect("original Cell holding");
@@ -193,24 +181,36 @@ impl PreparedAccess {
         if physical(cell.allocation.physical().start(), self.range)? != self.physical {
             return Err(Error::Scope);
         }
-        let record = state.accesses.ordinary()?.original(self.id)?;
-        if let Some(owner) = consumer {
-            record.accept_ordinary(
+        if matches!(acceptance, Some(Acceptance::Exclusive(_)))
+            && !matches!(cell.storage, super::super::Storage::Retained(_))
+        {
+            return Err(Error::Access);
+        }
+        let store = state.accesses.ordinary()?;
+        match acceptance {
+            Some(Acceptance::Shared(owner)) => store.accept_shared(
                 &original.access,
                 self.receiver,
                 self.source,
                 self.range,
                 self.rights,
                 owner,
-            )?;
-        } else {
-            record.check_prepared_ordinary(
+            )?,
+            Some(Acceptance::Exclusive(owner)) => store.accept_exclusive(
                 &original.access,
                 self.receiver,
                 self.source,
                 self.range,
                 self.rights,
-            )?;
+                owner,
+            )?,
+            None => store.original(self.id)?.check_prepared_ordinary(
+                &original.access,
+                self.receiver,
+                self.source,
+                self.range,
+                self.rights,
+            )?,
         }
         Ok(audience)
     }
@@ -224,7 +224,26 @@ impl PreparedAccess {
         owner: AccessConsumer,
         target: Audience,
     ) -> Result<AcceptedAccess, Error> {
-        let audience = self.resolve_preparation(held, target, Some(owner))?;
+        self.accept_with(held, target, Acceptance::Shared(owner))
+    }
+
+    /// Accept the sole retained access and establish its exclusive gate.
+    pub(in crate::basis) fn accept_exclusive(
+        &self,
+        held: &mut TurnAccess<'_>,
+        owner: AccessConsumer,
+        target: Audience,
+    ) -> Result<AcceptedAccess, Error> {
+        self.accept_with(held, target, Acceptance::Exclusive(owner))
+    }
+
+    fn accept_with(
+        &self,
+        held: &mut TurnAccess<'_>,
+        target: Audience,
+        acceptance: Acceptance,
+    ) -> Result<AcceptedAccess, Error> {
+        let audience = self.resolve_preparation(held, target, Some(acceptance))?;
         let receiver = held.access(&self.receiver.0).expect("original receiver");
         let original = receiver.take().expect("validated prepared access");
         Ok(AcceptedAccess {
@@ -395,15 +414,15 @@ impl AcceptedAccess {
         Ok(new.rights)
     }
 
-    fn settle(&self, held: &mut super::super::CellTurn<'_>) {
-        let id = self.access.id;
+    fn settle(&self, held: &mut super::super::CellTurn<'_>, owner: AccessConsumer) {
         let store = held
             .state
             .accesses
             .ordinary()
             .expect("validated ordinary access store");
-        let key = super::super::Key::new(store.scope, id.0.slot(), id.0.generation());
-        store.remove(key);
+        store
+            .settle(&self.access, owner)
+            .expect("validated original accepted access");
     }
 
     /// Settle the old access after the consumer installs its replacement.
@@ -415,7 +434,7 @@ impl AcceptedAccess {
         extent: PhysicalRange,
     ) -> Result<(), Error> {
         self.check_pair(held, owner, replacement, extent)?;
-        self.settle(held);
+        self.settle(held, owner);
         Ok(())
     }
 
@@ -435,14 +454,14 @@ impl AcceptedAccess {
             {
                 return Err(Error::Scope);
             }
-            replacement.settle(held);
+            replacement.settle(held, owner);
         } else {
             let record = self.original_locked(held, owner, extent)?;
             if !record.rights.covers(rights) {
                 return Err(Error::Scope);
             }
         }
-        self.settle(held);
+        self.settle(held, owner);
         Ok(())
     }
 }
