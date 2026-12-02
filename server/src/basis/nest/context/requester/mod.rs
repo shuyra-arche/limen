@@ -496,7 +496,13 @@ impl<W> NestWorker<'_, '_, W> {
                 return Err(Error::Scope);
             }
             if let Some(original) = &admission
-                && !original.device_active(nesting, held, source.id(), Some(association))?
+                && !original.device_active(
+                    nesting,
+                    held,
+                    source.qualification(),
+                    source.id(),
+                    Some(association),
+                )?
             {
                 return Err(Error::Shut);
             }
@@ -648,7 +654,13 @@ impl<W> NestWorker<'_, '_, W> {
             let projected = admission
                 .as_ref()
                 .map(|admission| {
-                    admission.device_active(nesting, held, source.id(), Some(original.id()))
+                    admission.device_active(
+                        nesting,
+                        held,
+                        source.qualification(),
+                        source.id(),
+                        Some(original.id()),
+                    )
                 })
                 .transpose()?
                 .unwrap_or(true);

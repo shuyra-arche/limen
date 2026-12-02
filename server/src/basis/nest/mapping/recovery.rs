@@ -47,7 +47,7 @@ impl Editor<'_, '_, '_> {
             input.check_prepared(held, audience).map_err(Error::Cell)?;
             publish.validate(held, span, range, target)?;
             binding.require_processor(held, id.context())?;
-            let revision = admission.with_view(binding, held, |view, _| {
+            let revision = admission.with_view(binding, held, qualification, |view, _| {
                 if view.projection.phase() != ProjectionPhase::Active
                     || !view.projection.rights.covers(publish.rights)
                 {
@@ -151,7 +151,7 @@ impl Nest {
                 .check_resident(held, extent.offset, target, input.held, input.publication)
                 .map_err(Error::Flat)?;
             binding.require_processor(held, id.context())?;
-            let ready = admission.with_view(binding, held, |view, _| {
+            let ready = admission.with_view(binding, held, qualification, |view, _| {
                 Ok(view.projection.revision == revision
                     && view.projection.phase() == ProjectionPhase::Active
                     && view.projection.rights.covers(r.terms.access))

@@ -51,7 +51,7 @@ impl Data {
         }
     }
 
-    fn map(
+    fn admit(
         &'static self,
         owner: &mut CpuWorker<'_, '_>,
         cell: CellId,
@@ -75,14 +75,24 @@ impl Data {
         let address = InternalAddress::new(address);
         let id =
             unsafe { owner.map(Placement::Standalone, address, &self.input, input, Fast) }.unwrap();
-        assert_eq!(
-            unsafe { owner.advance_projection(id, Fast) },
-            Ok(ProjectionProgress::Active)
-        );
         let observed = owner.mapping_at(address.into()).unwrap().unwrap();
         assert_eq!(observed.id, id.mapping());
         assert_eq!(observed.target.cell, cell);
         assert_eq!(observed.target.bytes, bytes);
+        id
+    }
+
+    fn map(
+        &'static self,
+        owner: &mut CpuWorker<'_, '_>,
+        cell: CellId,
+        address: u64,
+    ) -> ProjectionId {
+        let id = self.admit(owner, cell, address);
+        assert_eq!(
+            unsafe { owner.advance_projection(id, Fast) },
+            Ok(ProjectionProgress::Active)
+        );
         id
     }
 
@@ -418,6 +428,26 @@ pub(super) fn close() {
     let original = owner.context();
     let nest = unsafe { (&*(&raw const PEER_NEST)).assume_init_ref() };
     static QUALIFIED_RESERVE: DirectSlot<nest::NestReserve> = DirectSlot::new();
+    let active = owner
+        .next_mapping_projection(mapping.id, None)
+        .unwrap()
+        .unwrap();
+    let protecting = PEER.map(owner, mapping.target.cell, ADDRESS + 2 * PAGE);
+    // The same physical Cell may back a second view. Admit it but do not
+    // claim its native install before closing the permanent qualification.
+    let installing = PEER.admit(owner, mapping.target.cell, ADDRESS + PAGE);
+    assert_eq!(
+        owner.observe_projection(installing).unwrap().phase,
+        nest::ProjectionPhase::Installing
+    );
+    assert_eq!(
+        owner.begin_protect(protecting, 1, Rights::READ, None, Fast),
+        Ok(2)
+    );
+    assert_eq!(
+        owner.observe_projection(protecting).unwrap().phase,
+        nest::ProjectionPhase::Protecting
+    );
     owner.qualification().close().unwrap();
     assert_eq!(nest.observe(owner.id()).unwrap().phase, nest::Phase::Open);
     assert!(matches!(
@@ -426,6 +456,20 @@ pub(super) fn close() {
             .issue_reserve(&QUALIFIED_RESERVE, mapping.range, Fast),
         Err(nest::Error::Shut)
     ));
+    assert_eq!(
+        nest.observe_context(original).unwrap().phase,
+        nest::Phase::Open
+    );
+    // The protection wave is already claimed; retire it first. No step
+    // may report a positive revision after the qualification closes.
+    for id in [protecting, installing, active] {
+        assert!((0..(CAPACITY * 8 + 16)).any(|_| {
+            let result = unsafe { owner.advance_projection(id, Fast) }.unwrap();
+            assert_ne!(result, ProjectionProgress::Active);
+            result == ProjectionProgress::Removed
+        }));
+        assert_eq!(owner.observe_mapping(id.mapping()), Err(nest::Error::Gone));
+    }
     owner.shut_context(original).unwrap();
     assert!((0..(CAPACITY * 8 + 16)).any(|_| {
         unsafe { owner.advance_installed_context_retirement(original, Fast) }.unwrap()

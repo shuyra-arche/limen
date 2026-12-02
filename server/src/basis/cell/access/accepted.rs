@@ -249,6 +249,15 @@ pub(crate) struct AcceptedAccess {
 }
 
 impl AcceptedAccess {
+    pub(in crate::basis) fn matches_scope(
+        &self,
+        context: crate::basis::nest::ContextId,
+        qualification: crate::basis::nest::QualificationId,
+    ) -> bool {
+        self.audience.matches_scope(context, qualification)
+            && self.target.matches_scope(context, qualification)
+    }
+
     pub(in crate::basis) fn admits_unit(
         &self,
         context: crate::basis::nest::ContextId,

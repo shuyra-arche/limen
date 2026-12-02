@@ -174,7 +174,13 @@ impl<W> NestWorker<'_, '_, W> {
         plan.acquire(mode, |held| {
             source.qualification().check_open(held)?;
             grant.check_admission(held).map_err(Error::Pend)?;
-            if !admission.device_active(binding, held, source.id(), Some(original.id()))? {
+            if !admission.device_active(
+                binding,
+                held,
+                source.qualification(),
+                source.id(),
+                Some(original.id()),
+            )? {
                 return Err(Error::Shut);
             }
             let state = held.access(binding.state()).expect("original Nest");

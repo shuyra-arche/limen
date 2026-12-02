@@ -207,6 +207,7 @@ impl<W> NestWorker<'_, '_, W> {
                 work.only_mut().publish(
                     id,
                     DeviceWork {
+                        qualification,
                         range: native_range,
                         physical,
                         rights: input.rights(),
@@ -248,11 +249,12 @@ impl<W> NestWorker<'_, '_, W> {
         let custody = &mut material.native;
         let effects = &mut material.effects;
         let position = effects.only_mut();
+        if position.original() != Some(id) {
+            return Err(Error::Gone);
+        }
+        let qualification = position.retained(id)?.qualification;
         if custody.bound().is_some() {
-            if position.original() != Some(id) {
-                return Err(Error::Gone);
-            }
-            let active = binding.with_projection_gates(id, mode, |view, _| {
+            let active = binding.with_projection_gates(id, qualification, mode, |view, _| {
                 if view.projection.effect_slot() != device_effect_slot() {
                     return Err(Error::State);
                 }
@@ -265,10 +267,7 @@ impl<W> NestWorker<'_, '_, W> {
             });
         }
         let tree = custody.idle().ok_or(Error::Scope)?;
-        if position.original() != Some(id) {
-            return Err(Error::Gone);
-        }
-        let phase = binding.with_projection_gates(id, mode, |view, _| {
+        let phase = binding.with_projection_gates(id, qualification, mode, |view, _| {
             if view.projection.effect_slot() != device_effect_slot() {
                 return Err(Error::State);
             }

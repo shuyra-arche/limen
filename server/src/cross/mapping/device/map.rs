@@ -97,6 +97,7 @@ impl<W> NestWorker<'_, '_, W> {
                     work.only_mut().publish(
                         view,
                         DeviceWork {
+                            qualification: source.qualification(),
                             range: native_range,
                             physical,
                             rights,

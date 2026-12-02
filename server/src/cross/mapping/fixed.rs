@@ -109,7 +109,7 @@ impl Nest {
             if !native.is_current() {
                 return Err(Error::Scope);
             }
-            admission.with_view(binding, held, |view, _| {
+            admission.with_view(binding, held, qualification, |view, _| {
                 let original = view.projection;
                 if original.phase() != ProjectionPhase::Active {
                     return Err(Error::Shut);
@@ -138,13 +138,17 @@ impl Nest {
             Ok::<_, Error>(state.mapping_range(id.mapping())?)
         })??;
         let admission = binding.projection_admission(id)?;
-        let mut ws = TurnWorkspace::<{ 2 + 2 * MAX_DEPTH }>::new();
+        let qualification = ContextRef::candidate(self, id.context()).qualification()?;
+        let mut ws = TurnWorkspace::<{ 3 + 2 * MAX_DEPTH }>::new();
         let mut plan = ws.plan();
         plan.insert(binding.state()).expect("Nest");
+        qualification.plan(&mut plan)?;
         admission.plan(&mut plan)?;
         let phase = plan.acquire(mode, |held| {
             binding.require_processor(held, id.context())?;
-            admission.with_view(binding, held, |view, _| Ok(view.projection.phase()))
+            admission.with_view(binding, held, qualification, |view, _| {
+                Ok(view.projection.phase())
+            })
         })??;
         if phase == ProjectionPhase::Active {
             return Ok(ProjectionProgress::Active);

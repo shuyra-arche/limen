@@ -191,6 +191,18 @@ impl Audience {
             }
     }
 
+    pub(in crate::basis::cell) fn matches_scope(
+        self,
+        context: ContextId,
+        qualification: QualificationId,
+    ) -> bool {
+        matches!(
+            self,
+            Self::Context(audience)
+                if audience.context == context && audience.qualification == qualification
+        )
+    }
+
     pub(in crate::basis::cell) fn covers(self, child: Self) -> bool {
         match (self, child) {
             (Self::Direct(parent), Self::Direct(child)) => parent == child,

@@ -137,6 +137,7 @@ impl<T> EffectSlot<T> {
 pub(crate) type DeviceEffects = EffectStorage<DeviceWork, 1>;
 
 pub(crate) struct DeviceWork {
+    pub(crate) qualification: &'static crate::basis::nest::Qualification,
     pub(crate) range: ExternalRange,
     pub(crate) physical: PhysicalRange,
     pub(crate) rights: Rights,

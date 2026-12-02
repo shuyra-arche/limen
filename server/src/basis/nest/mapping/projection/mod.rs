@@ -2,7 +2,7 @@
 
 mod protection;
 use super::super::{
-    ContextId, ContextRef, CpuWorker, Error, NestId, NestLocator, NestWorker, Phase,
+    ContextId, ContextRef, CpuWorker, Error, NestId, NestLocator, NestWorker, Phase, Qualification,
 };
 use super::super::{ContextPermit, ProtectCompletion, ProtectId, ProtectOutcome, State};
 use super::{EffectTicket, MappingId, Placement};
@@ -464,6 +464,7 @@ impl NestLocator {
     fn finish_protect(
         self,
         id: ProjectionId,
+        qualification: &'static Qualification,
         mode: TurnMode,
         operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<ProjectionProgress, Error>,
     ) -> Result<ProjectionProgress, Error> {
@@ -471,9 +472,10 @@ impl NestLocator {
         let completion = self
             .state()
             .acquire(|state| Ok::<_, Error>(state.view(id)?.projection.protect_completion(id)))??;
-        let mut workspace = TurnWorkspace::<{ 6 + 2 * MAX_DEPTH }>::new();
+        let mut workspace = TurnWorkspace::<{ 7 + 2 * MAX_DEPTH }>::new();
         let mut plan = workspace.plan();
         plan.insert(self.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
         admission.plan(&mut plan)?;
         if let Some((_, receiver)) = completion {
             receiver.plan(&mut plan);
@@ -486,7 +488,7 @@ impl NestLocator {
                 return Err(Error::Busy);
             }
             self.require_processor(held, id.context())?;
-            let progress = admission.with_view(self, held, operation)?;
+            let progress = admission.with_view(self, held, qualification, operation)?;
             if progress == ProjectionProgress::Active
                 && let Some((ticket, receiver)) = completion
             {
@@ -496,27 +498,20 @@ impl NestLocator {
         })?
     }
 
-    fn with_projection<R>(
-        self,
-        id: ProjectionId,
-        mode: TurnMode,
-        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
-    ) -> Result<R, Error> {
-        self.with_projection_gates(id, mode, operation)
-    }
-
     pub(crate) fn with_projection_gates<R>(
         self,
         id: ProjectionId,
+        qualification: &'static Qualification,
         mode: TurnMode,
         operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let original = self.projection_admission(id)?;
-        let mut workspace = TurnWorkspace::<{ 5 + 2 * MAX_DEPTH }>::new();
+        let mut workspace = TurnWorkspace::<{ 6 + 2 * MAX_DEPTH }>::new();
         let mut plan = workspace.plan();
         plan.insert(self.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
         original.plan(&mut plan)?;
-        plan.acquire(mode, |held| original.with_view(self, held, operation))?
+        plan.acquire(mode, |held| original.with_view(self, held, qualification, operation))?
     }
 
     pub(crate) fn projection_admission(
@@ -578,10 +573,11 @@ impl ProjectionAdmission {
         &self,
         binding: NestLocator,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        qualification: &'static Qualification,
         source: super::super::RequesterSlotId,
         reservation: Option<super::super::AssociationId>,
     ) -> Result<bool, Error> {
-        self.with_view(binding, held, |view, _| {
+        self.with_view(binding, held, qualification, |view, _| {
             if !view
                 .projection
                 .access
@@ -597,6 +593,7 @@ impl ProjectionAdmission {
         &self,
         binding: NestLocator,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        qualification: &'static Qualification,
         operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let Self {
@@ -605,6 +602,9 @@ impl ProjectionAdmission {
             grants,
             recovery,
         } = *self;
+        // The actual owner supplies the original permanent scope and has
+        // planned its Turn. A closed scope stops new effects, not settlement.
+        let scope_open = qualification.is_open(held);
         let mut grant_open = match recovery {
             Some(_) => binding.check_recovery_view(id, held)?,
             None => true,
@@ -631,7 +631,19 @@ impl ProjectionAdmission {
         };
         let context_open = state.context_phase(id.context())? == Phase::Open;
         let mut mapping = state.view(id)?;
-        if !context_open
+        let matches_scope =
+            |access: &AcceptedAccess| access.matches_scope(id.context(), qualification.id());
+        if !matches_scope(&mapping.projection.access)
+            || mapping
+                .projection
+                .target()
+                .and_then(|target| target.replacement.as_ref())
+                .is_some_and(|access| !matches_scope(access))
+        {
+            return Err(Error::Scope);
+        }
+        if !scope_open
+            || !context_open
             || !grant_open
             || !nest_open
             || !placement_open
@@ -897,7 +909,9 @@ impl Editor<'_, '_, '_> {
         {
             return Err(Error::Busy);
         }
-        let phase = binding.nest.with_projection(id, mode, |mut original, _| {
+        let qualification = binding.qualification()?;
+        let nest = binding.nest;
+        let phase = nest.with_projection_gates(id, qualification, mode, |mut original, _| {
             if self
                 .work
                 .active
@@ -947,7 +961,7 @@ impl Editor<'_, '_, '_> {
             if translation.phase() != TranslationPhase::Active {
                 return Ok(ProjectionProgress::Pending);
             }
-            return binding.nest.with_projection(id, mode, |original, _| {
+            return nest.with_projection_gates(id, qualification, mode, |original, _| {
                 if original.projection.ticket(id)?
                     != self
                         .work
@@ -983,7 +997,7 @@ impl Editor<'_, '_, '_> {
             if translation.phase() != TranslationPhase::Active {
                 return Ok(ProjectionProgress::Pending);
             }
-            return binding.nest.finish_protect(id, mode, |original, cell| {
+            return nest.finish_protect(id, qualification, mode, |original, cell| {
                 if original.projection.phase() != ProjectionPhase::Protecting {
                     return Ok(ProjectionProgress::Pending);
                 }
@@ -1098,7 +1112,7 @@ impl UnitViews {
         }
         for view in self.projections.iter().flatten() {
             binding.nest.require_processor(held, binding.context())?;
-            view.with_view(binding.nest, held, |record, _| {
+            view.with_view(binding.nest, held, self.qualification, |record, _| {
                 if record.projection.phase() != ProjectionPhase::Active {
                     return Err(Error::Shut);
                 }
