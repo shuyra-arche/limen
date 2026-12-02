@@ -2,14 +2,14 @@
 use super::{request::Request, *};
 use crate::basis::{
     cell::{AccessPreparation, CellRegion},
-    nest::{Binding, ContextPermit, MappingId, MappingSource, Placement, ProjectionId},
+    nest::{ContextPermit, ContextRef, MappingId, MappingSource, Placement, ProjectionId},
     pend::{MAX_DEPTH, Registration},
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 use limen_treaty::model::{ByteLength, InternalAddress};
 
 pub(crate) struct Publish {
-    binding: Binding,
+    binding: ContextRef,
     source: BoundSource,
     pub(in crate::basis::nest) original: Request,
     grant: Registration,
@@ -20,9 +20,6 @@ pub(crate) struct Publish {
 }
 
 impl MappingSource for Publish {
-    fn recovery_publish(&self) -> Option<&Self> {
-        Some(self)
-    }
     fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.source.plan(plan).map_err(Error::Flat)?;
         self.grant.plan_admission(plan).map_err(Error::Pend)?;
@@ -196,16 +193,31 @@ impl super::super::mapping::Editor<'_, '_, '_> {
                 self.project_checked(project, receiver, input.access, Some(&work), mode)
             };
         }
-        unsafe {
-            self.map_checked::<{ 7 + 2 * MAX_DEPTH + HOLDING_TURNS }>(
-                Placement::Reserved(original.terms.span),
-                address,
-                receiver,
-                input.access,
-                Some(&work),
-                mode,
-            )
+        let candidate = self.map_input(
+            Placement::Reserved(original.terms.span),
+            address,
+            receiver,
+            input.access,
+            true,
+            mode,
+        )?;
+        let mut workspace = crate::metal::sync::treaty::TurnWorkspace::<
+            { 7 + 2 * MAX_DEPTH + HOLDING_TURNS },
+        >::new();
+        let mut plan = workspace.plan();
+        self.stage_map(&candidate, Some(&work), &mut plan, mode)?;
+        let result = plan
+            .acquire(mode, |held| {
+                let projection = self.publish_map(held, &candidate, Some(&work), Some(permit))?;
+                work.record(held, projection, 1);
+                Ok(projection)
+            })
+            .map_err(Error::from)
+            .and_then(core::convert::identity);
+        if result.is_err() {
+            self.cancel_preparation(mode)?;
         }
+        result
     }
 }
 

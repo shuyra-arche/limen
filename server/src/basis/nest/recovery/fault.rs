@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     basis::{
-        nest::{Binding, ContextId, CpuContextSlot, mapping::Editor},
+        nest::{ContextId, ContextRef, CpuContextSlot, mapping::Editor},
         room::Occupancy,
     },
     metal::{
@@ -42,7 +42,7 @@ impl FaultNotice {
 
 pub(crate) struct FaultTarget {
     pub terms: RecoveryAddress,
-    binding: Binding,
+    binding: ContextRef,
     route: route::FaultRoute,
 }
 impl NestWorker<'_, '_> {

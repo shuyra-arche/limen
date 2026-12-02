@@ -2,7 +2,7 @@
 use super::*;
 use crate::basis::{
     cell::Rights,
-    nest::{Binding, ContextId, ContextPermit, FixedExclusion, Nest, NestManagement},
+    nest::{ContextId, ContextPermit, ContextRef, FixedExclusion, Nest, NestManagement},
     pend::{HOLDING_TURNS, HoldingAccess},
 };
 use limen_treaty::model::{ByteLength, PhysicalAddress};
@@ -111,7 +111,7 @@ impl Nest {
             if *state.context_unit_count(context)? != 0 {
                 return Err(Error::Busy);
             }
-            if *state.view_count(context)? >= UNIT_VIEW_LIMIT {
+            if *state.projection_count(context)? >= UNIT_VIEW_LIMIT {
                 return Err(Error::Capacity);
             }
             let (position, projection) =
@@ -150,7 +150,7 @@ impl Nest {
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let binding = Binding::candidate(self, id.context());
+        let binding = ContextRef::candidate(self, id.context());
         let admission = binding.projection_admission(id)?;
         let mut workspace = TurnWorkspace::<{ 2 + 2 * MAX_DEPTH + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
@@ -253,7 +253,11 @@ impl Nest {
                 return Err(Error::Scope);
             }
             let state = held.access(&self.state).expect("Nest");
-            let context = state.record(id.nest())?.owner_context.ok_or(Error::Scope)?;
+            let context = state
+                .record(id.nest())?
+                .custody
+                .installed()
+                .ok_or(Error::Scope)?;
             state.fixed_processor(context)?;
             let projection = state.at_endpoints(id, context)?.ok_or(Error::Gone)?;
             let record = state.mappings.original(id)?;
@@ -280,7 +284,7 @@ impl Nest {
         id: ProjectionId,
         mode: TurnMode,
     ) -> Result<ProjectionProgress, Error> {
-        let binding = Binding::candidate(self, id.context());
+        let binding = ContextRef::candidate(self, id.context());
         let range = self.state.acquire(|state| {
             state.fixed_processor(id.context())?;
             Ok::<_, Error>(state.mappings.original(id.mapping())?.range)

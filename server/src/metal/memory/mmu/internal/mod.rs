@@ -19,9 +19,9 @@ pub mod usage;
 #[cfg(limen_target)]
 pub use usage::{LocalTableError, RetainedRoot, Usage};
 #[cfg(limen_cooperative)]
-pub use usage::{LocalTranslation, RootRetirement, TranslationPhase};
-#[cfg(limen_cooperative)]
 pub use usage::{Peer, SharedInstallation};
+#[cfg(limen_cooperative)]
+pub use usage::{RootRetirement, Translation, TranslationPhase};
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 type Native<'scope> = aarch64::installation::NativeRoot;

@@ -123,10 +123,28 @@ pub enum Phase {
     Retired,
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Instance {
+    Vacant,
+    Open,
+    Shutting(PageOffset),
+    Retired,
+}
+
+impl Instance {
+    fn phase(self) -> Phase {
+        match self {
+            Self::Vacant => Phase::Vacant,
+            Self::Open => Phase::Open,
+            Self::Shutting(_) => Phase::Shutting,
+            Self::Retired => Phase::Retired,
+        }
+    }
+}
+
 struct State {
     id: FlatId,
-    phase: Phase,
-    next_retirement: PageOffset,
+    instance: Instance,
     disposition: Disposition,
     holdings: HoldingIndex,
 }
@@ -156,14 +174,14 @@ impl State {
     }
 
     fn check_instance(&self, id: FlatId) -> Result<(), Error> {
-        if self.phase == Phase::Vacant || self.id != id {
+        if self.instance == Instance::Vacant || self.id != id {
             return Err(Error::Gone);
         }
         Ok(())
     }
 
     fn check_open(&self) -> Result<(), Error> {
-        if self.phase != Phase::Open {
+        if self.instance != Instance::Open {
             return Err(Error::Shut);
         }
         Ok(())
@@ -222,8 +240,7 @@ impl FlatSlot {
             identity,
             state: TurnLock::new(State {
                 id,
-                phase: Phase::Vacant,
-                next_retirement: PageOffset::new(0),
+                instance: Instance::Vacant,
                 disposition: Disposition::Ordinary,
                 holdings,
             }),
@@ -262,10 +279,10 @@ impl FlatSlot {
     }
 
     fn next_identity(&self, state: &State) -> Result<FlatId, Error> {
-        if state.phase == Phase::Vacant {
+        if state.instance.phase() == Phase::Vacant {
             return Ok(state.id);
         }
-        if state.phase != Phase::Retired {
+        if state.instance.phase() != Phase::Retired {
             return Err(Error::Conflict);
         }
         let generation = Generation::next(Some(state.id.generation)).ok_or(Error::Exhausted)?;
@@ -277,12 +294,11 @@ impl FlatSlot {
 
     fn install(&self, state: &mut State, id: FlatId, disposition: Disposition) {
         assert!(state.holdings.is_empty());
-        if state.phase == Phase::Retired {
+        if state.instance.phase() == Phase::Retired {
             state.holdings.recycle(id);
         }
         state.id = id;
-        state.phase = Phase::Open;
-        state.next_retirement = PageOffset::new(0);
+        state.instance = Instance::Open;
         state.disposition = disposition;
     }
 }
@@ -301,7 +317,7 @@ impl Flat {
     pub fn phase(&self) -> Result<Phase, Error> {
         self.slot.state.acquire(|state| {
             state.check_instance(self.id)?;
-            Ok(state.phase)
+            Ok(state.instance.phase())
         })?
     }
 }

@@ -1,6 +1,7 @@
-//! The one inline Usage projection and its native access lifecycle.
+//! Independent Mapping–Context projections, access changes and native withdrawal.
 
-use super::super::{Binding, ContextId, Error, NestId, NestWorker, Phase};
+mod protection;
+use super::super::{ContextId, ContextRef, Error, NestId, NestWorker, Phase};
 use super::super::{ContextPermit, ProtectCompletion, ProtectId, ProtectOutcome, State};
 use super::{ActiveWork, MappingId, Placement};
 use crate::{
@@ -15,7 +16,7 @@ use crate::{
     metal::{
         identity::treaty::Key,
         memory::mmu::{
-            internal::{LocalTranslation, PAGE_BYTES, TranslationPhase},
+            internal::{PAGE_BYTES, Translation, TranslationPhase},
             treaty::LeafAccess,
         },
         sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
@@ -159,7 +160,7 @@ pub(in super::super) struct Projection {
     pub(super) authorization: Option<Registration>,
     // Taken only by the exclusive local owner into its persistent work
     // position while advancing this exact native effect.
-    translation: Option<LocalTranslation<CellPage>>,
+    translation: Option<Translation<CellPage>>,
 }
 
 impl Projection {
@@ -167,7 +168,7 @@ impl Projection {
         rights: Rights,
         access: AcceptedAccess,
         authorization: Option<Registration>,
-        translation: impl Into<Option<LocalTranslation<CellPage>>>,
+        translation: impl Into<Option<Translation<CellPage>>>,
     ) -> Self {
         Self {
             rights,
@@ -199,7 +200,7 @@ impl Projection {
         &self,
         cell: &mut cell::CellTurn<'_>,
         id: ProjectionId,
-        translation: &LocalTranslation<CellPage>,
+        translation: &Translation<CellPage>,
     ) -> Result<(), Error> {
         if self.translation.is_some() {
             return Err(Error::State);
@@ -275,13 +276,13 @@ impl State {
     ) -> Result<(), Error> {
         let mut cursor = self.context_projection(context)?;
         while let Some(id) = cursor {
-            let view = self.views.original(id)?;
+            let view = self.projection_index.original(id)?;
             if view.projection.phase != ProjectionPhase::Active
                 || !self.mappings.original(id.mapping())?.admits_project()
             {
                 return Err(Error::Busy);
             }
-            cursor = self.next_context_view(id)?;
+            cursor = self.next_context_projection_link(id)?;
         }
         Ok(())
     }
@@ -297,7 +298,7 @@ impl State {
     pub(super) fn view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
         let mapping = self.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
-        let projection = &mut self.views.original_mut(id)?.projection;
+        let projection = &mut self.projection_index.original_mut(id)?.projection;
         let mut view = View {
             not_removing: &mut mapping.not_removing,
             placement,
@@ -323,7 +324,7 @@ impl State {
     }
 }
 
-impl Binding {
+impl ContextRef {
     // Order each native step claim and each positive completion against the
     // original Cell and the whole continuous grant. A step claimed before a
     // close stays covered by the retained access until native withdrawal.
@@ -445,7 +446,7 @@ impl ProjectionAdmission {
 
     pub(in crate::basis::nest) fn device_active(
         &self,
-        binding: Binding,
+        binding: ContextRef,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
         source: super::super::RequesterSlotId,
         reservation: Option<super::super::RequesterReservation>,
@@ -464,7 +465,7 @@ impl ProjectionAdmission {
 
     pub(super) fn with_view<R>(
         &self,
-        binding: Binding,
+        binding: ContextRef,
         backend: super::Backend,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
         operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
@@ -518,7 +519,7 @@ impl ProjectionAdmission {
 }
 
 pub(in super::super) struct Editor<'a, 'control, 'scope> {
-    pub(in super::super) binding: Binding,
+    pub(in super::super) binding: ContextRef,
     pub(in super::super) root:
         &'a mut crate::metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
     pub(in super::super) work: &'a mut super::Work,
@@ -528,8 +529,8 @@ impl<'control, 'scope> NestWorker<'control, 'scope> {
     pub(in crate::basis::nest) fn projection_editor(&mut self) -> Editor<'_, 'control, 'scope> {
         Editor {
             binding: self.binding,
-            root: &mut self.root,
-            work: &mut self.work,
+            root: &mut self.native.root,
+            work: &mut self.native.work,
         }
     }
 }
@@ -568,9 +569,9 @@ impl<W> NestWorker<'_, '_, W> {
             if mapping.retained > 2 {
                 return Err(Error::Capacity);
             }
-            let head = mapping.first_view;
+            let head = mapping.projection_head;
             let next = head
-                .map(|id| state.views.original(id).map(|r| r.next))
+                .map(|id| state.projection_index.original(id).map(|r| r.next))
                 .transpose()?
                 .flatten();
             Ok::<_, Error>([head, next])
@@ -599,12 +600,12 @@ impl<W> NestWorker<'_, '_, W> {
             state.record(self.id())?;
             let mapping = state.mappings.original(id)?;
             let Some(cursor) = after else {
-                return Ok(mapping.first_view);
+                return Ok(mapping.projection_head);
             };
             if cursor.mapping() != id {
                 return Err(Error::Scope);
             }
-            Ok(state.views.original(cursor)?.next)
+            Ok(state.projection_index.original(cursor)?.next)
         })?
     }
 
@@ -651,81 +652,6 @@ impl<W> NestWorker<'_, '_, W> {
 }
 
 impl NestWorker<'_, '_> {
-    /// Select the exact additional projection and current revision to change.
-    pub fn prepare_protect(
-        &self,
-        id: ProjectionId,
-        revision: u64,
-        rights: Rights,
-        permit: HoldingAccess<ContextPermit>,
-    ) -> Result<ProtectRequest, Error> {
-        if id.mapping().nest() != self.id() {
-            return Err(Error::Scope);
-        }
-        let observed = self.observe_projection(id)?;
-        if observed.revision != revision {
-            return Err(Error::State);
-        }
-        Ok(ProtectRequest {
-            completion: None,
-            id,
-            revision,
-            rights,
-            permit,
-        })
-    }
-
-    /// Admit one complete change of the exact Active revision. Pure
-    /// narrowing reuses its accepted access; widening must provide a new
-    /// live preparation for all target rights on the same Cell and range.
-    /// Failure preserves both the Active revision and original preparation.
-    pub fn begin_protect(
-        &mut self,
-        id: ProjectionId,
-        revision: u64,
-        rights: Rights,
-        replacement: Option<(&'static AccessPreparation, AccessId)>,
-        mode: TurnMode,
-    ) -> Result<u64, Error> {
-        self.projection_editor()
-            .begin_protect::<{ 7 + 2 * MAX_DEPTH }>(
-                id,
-                revision,
-                rights,
-                replacement,
-                None,
-                None,
-                mode,
-            )
-    }
-
-    /// Reserve a durable one-shot result in the same commit as both revisions.
-    pub fn begin_protect_observed(
-        &mut self,
-        id: ProjectionId,
-        revision: u64,
-        rights: Rights,
-        replacement: Option<(&'static AccessPreparation, AccessId)>,
-        receiver: &'static ProtectCompletion,
-        mode: TurnMode,
-    ) -> Result<ProtectId, Error> {
-        let revision = self
-            .projection_editor()
-            .begin_protect::<{ 8 + 2 * MAX_DEPTH }>(
-                id,
-                revision,
-                rights,
-                replacement,
-                None,
-                Some(receiver),
-                mode,
-            )?;
-        Ok(ProtectId {
-            projection: id,
-            revision,
-        })
-    }
-
     /// Accept one discovered use of an exactly closed Cell into the same
     /// monotonic Mapping retirement as Unmap for the sole projection. An in-flight Protect may
     /// have two uses, both of which remain owned until native settlement.
@@ -812,228 +738,6 @@ impl Editor<'_, '_, '_> {
             self.work.prepared = None;
         }
         Ok(())
-    }
-    pub(in super::super) fn protect_selected(
-        &mut self,
-        request: ProtectRequest,
-        replacement: Option<(&'static AccessPreparation, AccessId)>,
-        mode: TurnMode,
-    ) -> Result<u64, Error> {
-        self.begin_protect::<{ 8 + 2 * MAX_DEPTH + HOLDING_TURNS }>(
-            request.id,
-            request.revision,
-            request.rights,
-            replacement,
-            Some(request.permit),
-            request.completion,
-            mode,
-        )
-    }
-
-    fn begin_protect<const TURNS: usize>(
-        &mut self,
-        id: ProjectionId,
-        revision: u64,
-        rights: Rights,
-        replacement: Option<(&'static AccessPreparation, AccessId)>,
-        operation: Option<HoldingAccess<ContextPermit>>,
-        completion: Option<&'static ProtectCompletion>,
-        mode: TurnMode,
-    ) -> Result<u64, Error> {
-        if id.context() != self.binding.context() {
-            return Err(Error::Scope);
-        }
-
-        if self.work.prepared.is_some()
-            || self.work.active.is_some()
-            || self.root.has_pending_edit()
-        {
-            return Err(Error::Busy);
-        }
-        if self.root.installed().is_none() {
-            return Err(Error::Scope);
-        }
-        let binding = self.binding;
-        let (slot, grants, recovery) = binding.state().acquire(|state| {
-            state.record(binding.id())?;
-            let slot = state.view(id)?.projection.access.slot();
-            let placement = state.view(id)?.placement;
-            Ok::<_, Error>((
-                slot,
-                state.projection_grants(id)?,
-                state.placement_source(placement)?,
-            ))
-        })??;
-        let input = replacement
-            .map(|(receiver, id)| cpu_projection_input(receiver, id).map(|(input, _)| input))
-            .transpose()
-            .map_err(Error::Cell)?;
-        if input
-            .as_ref()
-            .is_some_and(|input| !ptr::eq(input.slot(), slot) || input.rights() != rights)
-        {
-            return Err(Error::Scope);
-        }
-        let mut workspace = TurnWorkspace::<TURNS>::new();
-        let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
-        slot.plan(&mut plan);
-        if let Some(r) = recovery {
-            r.source.plan(&mut plan).map_err(Error::Flat)?;
-        }
-        if let Some(receiver) = completion {
-            receiver.plan(&mut plan);
-        }
-        if let Some(input) = input.as_ref() {
-            input.plan(&mut plan);
-        }
-        for authorization in grants.into_iter().flatten() {
-            authorization
-                .plan_admission(&mut plan)
-                .map_err(Error::Pend)?;
-        }
-        if let Some(permit) = operation {
-            permit.plan(&mut plan).map_err(Error::Pend)?;
-        }
-        plan.acquire(mode, |held| {
-            if let Some(permit) = operation
-                && !permit
-                    .resolve(held)
-                    .map_err(Error::Pend)?
-                    .admits_protect(id.context())
-            {
-                return Err(Error::Scope);
-            }
-            if let Some(r) = recovery {
-                if !binding.recovery_content(id.mapping(), r.source, held)? {
-                    return Err(Error::Shut);
-                }
-                if !r.ceiling.covers(rights) {
-                    return Err(Error::Scope);
-                }
-            }
-            for authorization in grants.into_iter().flatten() {
-                authorization.check_admission(held).map_err(Error::Pend)?;
-            }
-            if let Some(receiver) = completion {
-                receiver.require_empty(held)?;
-            }
-            let (next, protection) = {
-                let (state, mut cell) = slot.together(held, binding.state());
-                let parent = state.record(binding.id())?.phase;
-                if operation.is_some() {
-                    let (phase, native) = state.active_context(id.context())?;
-                    if parent != Phase::Open || phase != Phase::Open {
-                        return Err(Error::Shut);
-                    }
-                    if !native.is_current() {
-                        return Err(Error::Scope);
-                    }
-                } else if parent == Phase::Draining
-                    || state.context_phase(id.context())? != Phase::Open
-                {
-                    return Err(Error::Shut);
-                }
-                let original = state.view(id)?;
-                if !original
-                    .projection
-                    .access
-                    .admission_open(&cell)
-                    .map_err(Error::Cell)?
-                {
-                    return Err(Error::Cell(cell::Error::Shut));
-                }
-                let (placement, range) = (original.placement, original.range);
-                if input.is_some() {
-                    state.allows_new_effect(range)?;
-                }
-                placement.check(state, binding.id(), range)?;
-                let original = state.view(id)?;
-                if original.projection.phase != ProjectionPhase::Active {
-                    return Err(Error::Busy);
-                }
-                if original.projection.revision != revision || original.projection.target.is_some()
-                {
-                    return Err(Error::State);
-                }
-                let leaf = match (original.projection.rights, rights, input.is_some()) {
-                    (Rights::READ_WRITE | Rights::READ_EXECUTE, Rights::READ, false) => {
-                        LeafAccess::ReadOnly
-                    }
-                    (Rights::READ, Rights::READ_WRITE, true) => LeafAccess::ReadWrite,
-                    (Rights::READ, Rights::READ_EXECUTE, true) => LeafAccess::ReadExecute,
-                    _ => return Err(Error::Scope),
-                };
-                let next = revision.checked_add(1).ok_or(Error::Exhausted)?;
-                let translation = original
-                    .projection
-                    .translation
-                    .as_ref()
-                    .ok_or(Error::State)?;
-                if NestRange::from(translation.range()) != range {
-                    return Err(Error::Scope);
-                }
-                if self::rights(translation.access()) != original.projection.rights {
-                    return Err(Error::Cell(cell::Error::Access));
-                }
-                original
-                    .projection
-                    .access
-                    .check_protection(
-                        &mut cell,
-                        id.consumer(),
-                        translation.physical(),
-                        original.projection.rights,
-                        input.as_ref(),
-                    )
-                    .map_err(Error::Cell)?;
-                let protection = translation.prepare_protection(leaf).map_err(Error::Table)?;
-                (next, protection)
-            };
-            // Every logical and native capacity check has succeeded. The
-            // new access's final joint admission is the first possible
-            // commit write; nothing fallible follows.
-            let replacement = input
-                .as_ref()
-                .map(|input| {
-                    let audience = held
-                        .access(binding.state())
-                        .expect("original Nest")
-                        .cpu_audience(id.context(), input.audience)?;
-                    input
-                        .accept(held, id.consumer(), audience)
-                        .map_err(Error::Cell)
-                })
-                .transpose()?;
-            if let Some(receiver) = completion {
-                receiver
-                    .attach(
-                        held,
-                        ProtectId {
-                            projection: id,
-                            revision: next,
-                        },
-                        (),
-                    )
-                    .expect("preflighted operation result");
-            }
-            let state = held.access(binding.state()).expect("original Nest");
-            let original = state.view(id).expect("validated Mapping");
-            original
-                .projection
-                .translation
-                .as_mut()
-                .expect("original Translation")
-                .begin_protection(protection);
-            original.projection.target = Some(Protection {
-                completion,
-                revision: next,
-                rights,
-                replacement,
-            });
-            original.projection.phase = ProjectionPhase::Protecting;
-            Ok(next)
-        })?
     }
     pub(in super::super) unsafe fn advance_projection(
         &mut self,
@@ -1193,11 +897,11 @@ impl Editor<'_, '_, '_> {
 pub(crate) const UNIT_VIEW_LIMIT: usize = 3;
 pub(crate) struct UnitViews([Option<ProjectionAdmission>; UNIT_VIEW_LIMIT]);
 
-impl Binding {
+impl ContextRef {
     pub(crate) fn unit_views(self) -> Result<UnitViews, Error> {
         let (count, mut next) = self.state().acquire(|state| {
             Ok::<_, Error>((
-                *state.view_count(self.context())?,
+                *state.projection_count(self.context())?,
                 state.context_projection(self.context())?,
             ))
         })??;
@@ -1212,7 +916,7 @@ impl Binding {
             *entry = Some(self.projection_admission(id)?);
             next = self
                 .state()
-                .acquire(|state| state.next_context_view(id))??;
+                .acquire(|state| state.next_context_projection_link(id))??;
         }
         if next.is_some() {
             return Err(Error::Capacity);
@@ -1233,12 +937,12 @@ impl UnitViews {
     }
     pub(crate) fn validate(
         &self,
-        binding: Binding,
+        binding: ContextRef,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
         unit: crate::basis::unit::UnitId,
     ) -> Result<(), Error> {
         let state = held.access(binding.state()).expect("original Nest");
-        if *state.view_count(binding.context())? != self.0.iter().flatten().count() {
+        if *state.projection_count(binding.context())? != self.0.iter().flatten().count() {
             return Err(Error::Busy);
         }
         for view in self.0.iter().flatten() {
@@ -1293,9 +997,9 @@ impl State {
         if !mapping.admits_project() {
             return Err(Error::Shut);
         }
-        let mut next = mapping.first_view;
+        let mut next = mapping.projection_head;
         while let Some(id) = next {
-            let view = self.views.original(id)?;
+            let view = self.projection_index.original(id)?;
             if view.projection.phase != ProjectionPhase::Active {
                 return Err(Error::Busy);
             }

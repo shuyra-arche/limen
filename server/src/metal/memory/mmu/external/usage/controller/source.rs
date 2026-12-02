@@ -50,23 +50,6 @@ pub(crate) fn dt_input(
     }
     Ok(route.input)
 }
-impl RequesterControl {
-    pub(crate) fn singleton_input(
-        &self,
-        tree: &DeviceTree<'_>,
-        host: NodeId<'_>,
-        rid: u16,
-    ) -> Result<u32, Error> {
-        dt_input(
-            tree,
-            host,
-            rid,
-            self.function.physical(),
-            self.controller.registers(),
-            |n| iommu::registers(n).ok().flatten(),
-        )
-    }
-}
 impl RequesterControl<NativeController> {
     pub(crate) fn dt_input(
         &self,
@@ -179,3 +162,67 @@ pub(crate) fn pci_input(
     }
     Ok(u32::from(rid))
 }
+
+/// The firmware description supplied by the trusted boot path for one PCI input.
+pub enum Route<'a, 'fw> {
+    DeviceTree(&'a DeviceTree<'fw>, NodeId<'fw>, u16),
+    #[cfg(target_arch = "x86_64")]
+    Acpi(&'a Acpi<'fw>, u16, u16),
+}
+
+impl RequesterControl<NativeController> {
+    pub(crate) fn input(&self, route: Route<'_, '_>) -> Result<u32, Error> {
+        match route {
+            Route::DeviceTree(tree, host, rid) => self.dt_input(tree, host, rid),
+            #[cfg(target_arch = "x86_64")]
+            Route::Acpi(acpi, segment, rid) => {
+                match &self.controller {
+                    NativeController::Vtd(c) => vtd_route(acpi, segment, rid, c)?,
+                    NativeController::Amdvi(c) => amdvi_route(acpi, segment, rid, c)?,
+                    _ => return Err(Error::Scope),
+                }
+                pci_input(acpi, segment, rid, self.function.physical())
+            }
+        }
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Move the original platform control into and out of a prepaid requester slot.
+/// Its type determines which installed control may be reclaimed.
+pub trait SourceProvider: sealed::Sealed + Sized {
+    fn retain(self) -> NativeController;
+    fn matches(control: &NativeController) -> bool;
+    fn recover(control: NativeController) -> Result<Self, NativeController>;
+}
+
+macro_rules! source_provider {
+    ($backend:ident, $variant:ident) => {
+        impl sealed::Sealed for $backend::Controller<'static> {}
+        impl SourceProvider for $backend::Controller<'static> {
+            fn retain(self) -> NativeController {
+                NativeController::$variant(self)
+            }
+            fn matches(control: &NativeController) -> bool {
+                matches!(control, NativeController::$variant(_))
+            }
+            fn recover(control: NativeController) -> Result<Self, NativeController> {
+                match control {
+                    NativeController::$variant(original) => Ok(original),
+                    #[cfg(not(target_arch = "riscv64"))]
+                    other => Err(other),
+                }
+            }
+        }
+    };
+}
+source_provider!(iommu, Riscv);
+#[cfg(target_arch = "aarch64")]
+source_provider!(smmu, Smmu);
+#[cfg(target_arch = "x86_64")]
+source_provider!(amdvi, Amdvi);
+#[cfg(target_arch = "x86_64")]
+source_provider!(vtd, Vtd);

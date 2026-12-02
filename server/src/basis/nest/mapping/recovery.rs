@@ -1,7 +1,7 @@
 //! Observation rechecks the surviving native view. The incoming Cell
 //! preparation stays with its original owner when no new view is installed.
 use super::super::{
-    Binding, Error, Nest, RecoveryAttempt, RecoveryDecision, recovery::publication::Publish,
+    ContextRef, Error, Nest, RecoveryAttempt, RecoveryDecision, recovery::publication::Publish,
 };
 use super::{Backend, Editor, MappingId, MappingSource, Placement, ProjectionPhase};
 use crate::basis::{
@@ -99,7 +99,7 @@ impl Nest {
         let Some(grant) = r.grant else {
             return Ok(None);
         };
-        let binding = Binding::candidate(self, r.terms.context);
+        let binding = ContextRef::candidate(self, r.terms.context);
         let mapping = id.mapping();
         let admission = match binding.projection_admission(id) {
             Ok(a) => a,
@@ -193,7 +193,7 @@ impl super::super::State {
         })
     }
 }
-impl Binding {
+impl ContextRef {
     pub(super) fn check_recovery_view(
         self,
         id: super::ProjectionId,

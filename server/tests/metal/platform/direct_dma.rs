@@ -11,10 +11,10 @@ use limen_server::{
             AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin,
             CellSlot, Error, Rights,
             direct::{ByteRequest, Operation, Outcome as CpuOutcome, Permit as CpuPermit},
-            dma::{CoherentWindow, DirectDma, DmaOwner, Outcome, Permit},
         },
         pend::{DirectSlot, initial::InitialSpend},
     },
+    cross::direct_dma::{CoherentWindow, DirectDma, DmaOwner, Outcome, Permit},
     entry::boot::Boot,
     metal::{
         memory::{

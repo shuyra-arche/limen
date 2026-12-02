@@ -36,7 +36,7 @@ mod prune;
 #[cfg(limen_cooperative)]
 mod supply;
 #[cfg(limen_cooperative)]
-pub use edit::{LocalTranslation, TranslationPhase};
+pub use edit::{Translation, TranslationPhase};
 
 use crate::metal::memory::mmu::treaty::TableMaterial;
 

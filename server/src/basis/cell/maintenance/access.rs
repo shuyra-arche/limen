@@ -4,7 +4,7 @@ use core::{marker::PhantomData, mem, ptr};
 
 use limen_treaty::model::ByteRange;
 
-use super::{ControlRef, MaintenanceId, MaintenanceMode, MaintenancePhase, phase, set_phase};
+use super::{ControlRef, MaintenanceId, MaintenanceMode, MaintenancePhase, phase, set_progress};
 use crate::{
     basis::cell::{
         AccessId, AccessPhase, AccessRecord, CellAccess, CellOrigin, CellRef, Error, Generation,
@@ -30,6 +30,12 @@ impl ReceiverId {
 pub(in crate::basis::cell) struct Exception {
     record: AccessRecord<&'static CellOrigin>,
     receiver: ReceiverId,
+}
+
+impl Exception {
+    pub(super) fn id(&self) -> AccessId {
+        self.record.id
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -224,7 +230,6 @@ impl CellRef {
         let (record, access) = AccessRecord::prepare(id, spec.range, rights, spec.authority);
         store.exception_generation = Some(id.0.generation());
         store.exception = Some(Exception { record, receiver });
-        set_phase(state, MaintenancePhase::Accessing { access: id });
         PreparedAccess {
             spec,
             rights,
@@ -260,7 +265,7 @@ impl CellRef {
             .expect("preflighted round");
         let cell = state.cell.as_mut().expect("live Cell");
         let Storage::Retained(storage) =
-            mem::replace(&mut cell.storage, Storage::Maintaining(prepared.id()))
+            mem::replace(&mut cell.storage, Storage::WithMaintenanceReceiver)
         else {
             unreachable!("preflighted retained mapping");
         };
@@ -280,7 +285,7 @@ impl CellRef {
         }
         match (expected, &state.cell.as_ref().expect("live Cell").storage) {
             (AccessPhase::Prepared, Storage::Retained(_)) => {}
-            (AccessPhase::Accepted, Storage::Maintaining(original)) if *original == id => {}
+            (AccessPhase::Accepted, Storage::WithMaintenanceReceiver) => {}
             _ => return Err(Error::Access),
         }
         check_record(state, access)
@@ -330,9 +335,9 @@ impl CellRef {
             state.cell.as_mut().expect("live Cell").storage = Storage::Retained(storage);
         }
         state.accesses.ordinary().expect("ordinary Cell").exception = None;
-        set_phase(
+        set_progress(
             state,
-            MaintenancePhase::Synchronizing {
+            super::RoundProgress::Synchronizing {
                 after: Some(access.id()),
             },
         );

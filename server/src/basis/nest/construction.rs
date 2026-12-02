@@ -54,13 +54,13 @@ impl NestClose {
     pub fn shut(&self, nest: &Nest, id: NestId, mode: TurnMode) -> Result<(), Error> {
         self.with_original(nest, id, mode, |_, state| {
             let record = state.record(id)?;
-            if !record.worker_attached {
+            if !record.custody.worker_held() {
                 record.phase = Phase::Draining;
             } else if record.phase == Phase::Open {
                 record.phase = Phase::Shutting;
             }
 
-            if let Some(id) = record.owner_context {
+            if let Some(id) = record.custody.installed() {
                 state.close_shared_hart(id)?;
             }
             Ok(())
@@ -88,7 +88,7 @@ impl Default for NestClose {
 impl State {
     fn shut_empty(&mut self, id: NestId) -> Result<(), Error> {
         let record = self.record(id)?;
-        if record.worker_attached {
+        if record.custody.worker_held() {
             return Err(Error::State);
         }
         record.phase = Phase::Draining;
@@ -116,8 +116,7 @@ impl State {
             original,
             id,
             domain,
-            owner_context: None,
-            worker_attached: false,
+            custody: NativeCustody::Available,
             phase: Phase::Open,
             recoverable_refs: 0,
         });
@@ -209,7 +208,7 @@ impl Nest {
             }
             if let Some(native) = fixed {
                 let record = state.record(nest)?;
-                if record.worker_attached || record.owner_context.is_some() {
+                if record.custody != NativeCustody::Available {
                     return Err(Error::Busy);
                 }
                 if native.root().is_some() || !native.is_current() {
@@ -251,8 +250,8 @@ impl Nest {
             }
             state.contexts.settle_empty(id)?;
             let record = state.record(id.nest())?;
-            if record.owner_context == Some(id) {
-                record.owner_context = None;
+            if record.custody == NativeCustody::Fixed(id) {
+                record.custody = NativeCustody::Available;
             }
             Ok(())
         })?
@@ -279,11 +278,11 @@ impl Nest {
     pub fn advance_empty_retirement(&self, id: NestId) -> Result<Progress, Error> {
         let (progress, next) = self.state.acquire(|state| {
             let record = state.record(id)?;
-            if record.worker_attached || record.phase != Phase::Draining {
+            if record.custody.worker_held() || record.phase != Phase::Draining {
                 return Err(Error::State);
             }
             let original = record.original;
-            if let Some(context) = record.owner_context {
+            if let Some(context) = record.custody.installed() {
                 state.close_context(context)?;
                 if let Some(view) = state.context_projection(context)? {
                     return Ok((Progress::Pending, Some((original, view))));
@@ -292,7 +291,7 @@ impl Nest {
                     return Ok((Progress::Pending, None));
                 }
                 state.contexts.settle_empty(context)?;
-                state.record(id)?.owner_context = None;
+                state.record(id)?.custody = NativeCustody::Available;
             }
             if state.contexts.drain_empty() {
                 return Ok((Progress::Pending, None));
@@ -336,7 +335,7 @@ impl Nest {
                 if record.phase != Phase::Open {
                     return Err(Error::Shut);
                 }
-                if record.worker_attached || record.owner_context.is_some() {
+                if record.custody != NativeCustody::Available {
                     return Err(Error::Busy);
                 }
                 if !root.supports_window(super::cpu_range(record.domain.ok_or(Error::State)?)) {
@@ -344,7 +343,7 @@ impl Nest {
                 }
                 let context = state.attach_installed(id, installed)?;
                 Ok((
-                    Binding::candidate(self, context),
+                    ContextRef::candidate(self, context),
                     Some(state.contexts.take_materials()),
                 ))
             })?
@@ -354,9 +353,7 @@ impl Nest {
                 NestWorker {
                     binding,
                     context_material,
-                    root,
-                    work: Work::new(),
-                    retired: false,
+                    native: InstalledCpu::new(root),
                     scope: core::marker::PhantomData,
                 },
                 NestIssuer::for_binding(binding),

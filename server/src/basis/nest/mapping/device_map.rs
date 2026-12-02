@@ -47,9 +47,10 @@ impl<W> NestWorker<'_, '_, W> {
             .and_then(|slots| slots.get_mut(position))
             .and_then(Option::as_mut)
             .ok_or(Error::Gone)?;
-        let Material::Device(tree, work) = slot else {
+        let Material::Device(custody, work) = slot else {
             return Err(Error::Busy);
         };
+        let tree = custody.idle().ok_or(Error::Busy)?;
         if work.is_some() {
             return Err(Error::Busy);
         }

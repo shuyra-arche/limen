@@ -17,8 +17,8 @@ pub use authority::{ContextPermit, ContextRights};
 pub use members::MemberStorage;
 
 use super::{
-    CellPage, ContextId, Error, Nest, NestId, NestWorker, Phase, Progress, RequesterSlotId,
-    TableId, TurnMode,
+    CellPage, ContextId, Error, NativeCustody, Nest, NestId, NestWorker, Phase, Progress,
+    RequesterSlotId, TableId, TurnMode,
 };
 use crate::basis::pend::{BranchRevoker, DirectSlot, HoldingAccess};
 use crate::metal::sync::treaty::TurnWorkspace;
@@ -48,16 +48,16 @@ struct ContextRecord {
     units: usize,
     projections: usize,
     projection: Option<super::ProjectionId>,
-    transfer: Option<RetainedRoot<CellPage>>,
 }
 
 pub(super) enum Material {
     Processor,
     Frozen(RetainedRoot<CellPage>),
     Retiring(RootRetirement<CellPage>),
-    Device(DeviceRoot, Option<super::mapping::DeviceWork>),
-    DeviceRetiring(device::Retiring<CellPage>),
-    DeviceBound(device::Bound<CellPage>, Option<super::mapping::DeviceWork>),
+    Device(
+        device::Custody<CellPage>,
+        Option<super::mapping::DeviceWork>,
+    ),
 }
 
 type Materials = &'static mut [Option<Material>];
@@ -157,7 +157,6 @@ impl ContextIndex {
             units: 0,
             projection: None,
             projections: 0,
-            transfer: None,
         };
         assert!(self.records.publish(reservation, record).is_ok());
         self.live += 1;
@@ -181,7 +180,10 @@ impl ContextIndex {
         if record.units != 0
             || record.projections != 0
             || record.requester.is_some()
-            || record.transfer.is_some()
+            || matches!(
+                record.cpu,
+                Some(ProcessorState::Offered(..) | ProcessorState::Returned(_))
+            )
         {
             return Err(Error::Busy);
         }
@@ -220,7 +222,7 @@ impl ContextIndex {
     }
 }
 
-impl super::Binding {
+impl super::ContextRef {
     pub(super) fn material_position(self, id: ContextId) -> Result<usize, Error> {
         self.state().acquire(|state| {
             state
@@ -246,7 +248,7 @@ impl super::State {
     ) {
         self.context_record(id).expect("new fixed Context").cpu =
             Some(ProcessorState::Installed(native));
-        self.record(id.nest()).expect("original Nest").owner_context = Some(id);
+        self.record(id.nest()).expect("original Nest").custody = NativeCustody::Fixed(id);
     }
 
     pub(crate) fn fixed_processor(
@@ -254,7 +256,7 @@ impl super::State {
         id: ContextId,
     ) -> Result<crate::metal::memory::mmu::treaty::Context, Error> {
         let record = self.record(id.nest())?;
-        if record.worker_attached || record.owner_context != Some(id) {
+        if record.custody != NativeCustody::Fixed(id) {
             return Err(Error::Scope);
         }
         Ok(self.active_context(id)?.1)
@@ -284,7 +286,7 @@ impl super::State {
     ) -> Result<(Phase, crate::metal::memory::mmu::treaty::Context), Error> {
         let original = self.active_context(id)?;
         let nest = self.record(id.nest())?;
-        if !nest.worker_attached && nest.owner_context == Some(id) {
+        if nest.custody == NativeCustody::Fixed(id) {
             if nest.phase != Phase::Open || original.0 != Phase::Open {
                 return Err(Error::Shut);
             }
@@ -310,7 +312,7 @@ impl super::State {
     pub(super) fn context_unit_count(&mut self, id: ContextId) -> Result<&mut usize, Error> {
         Ok(&mut self.context_record(id)?.units)
     }
-    pub(super) fn view_count(&mut self, id: ContextId) -> Result<&mut usize, Error> {
+    pub(super) fn projection_count(&mut self, id: ContextId) -> Result<&mut usize, Error> {
         Ok(&mut self.context_record(id)?.projections)
     }
     pub(super) fn context_projection(
@@ -336,16 +338,15 @@ impl super::State {
         c.cpu = Some(ProcessorState::Installed(installed.1));
         c.initial_grant_due = true;
         let r = self.record(nest).expect("original Nest");
-        r.owner_context = Some(id);
-        r.worker_attached = true;
+        r.custody = NativeCustody::CpuWorker(Some(id));
         Ok(id)
     }
     pub(super) fn retire_installed(&mut self, id: ContextId) -> Result<(), Error> {
         let r = self.record(id.nest())?;
-        if r.owner_context != Some(id) {
+        if r.custody != NativeCustody::CpuWorker(Some(id)) {
             return Err(Error::Gone);
         }
-        r.owner_context = None;
+        r.custody = NativeCustody::CpuWorker(None);
         let key = self.contexts.key(id);
         self.contexts.settle(key);
         Ok(())
@@ -386,7 +387,7 @@ impl Nest {
             if cursor.context() != id {
                 return Err(Error::Scope);
             }
-            state.next_context_view(cursor)
+            state.next_context_projection_link(cursor)
         })?
     }
 
@@ -512,7 +513,10 @@ impl<W> NestWorker<'_, '_, W> {
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
-                (root.id(), Material::Device(root, None))
+                (
+                    root.id(),
+                    Material::Device(device::Custody::new(root), None),
+                )
             },
         )
     }
@@ -541,7 +545,10 @@ impl<W> NestWorker<'_, '_, W> {
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
-                (root.id(), Material::Device(root, None))
+                (
+                    root.id(),
+                    Material::Device(device::Custody::new(root), None),
+                )
             },
         )
     }
@@ -571,7 +578,10 @@ impl<W> NestWorker<'_, '_, W> {
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
-                (root.id(), Material::Device(root, None))
+                (
+                    root.id(),
+                    Material::Device(device::Custody::new(root), None),
+                )
             },
         )
     }
@@ -645,7 +655,11 @@ impl NestWorker<'_, '_> {
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            let (index, peer) = self.root.share(processor, slot).map_err(Error::Switch)?;
+            let (index, peer) = self
+                .native
+                .root
+                .share(processor, slot)
+                .map_err(Error::Switch)?;
             record.peers[index] = Some(peer);
             Ok(peer)
         })?
@@ -678,26 +692,33 @@ impl NestWorker<'_, '_> {
         if units != 0 {
             return Ok(Progress::Pending);
         }
-        if self.root.has_pending_supply() {
+        if self.native.root.has_pending_supply() {
             unsafe { self.advance_supply(mode) }?;
             return Ok(Progress::Pending);
         }
-        if self.root.has_pending_prune() {
+        if self.native.root.has_pending_prune() {
             unsafe { self.advance_prune(mode) }?;
             return Ok(Progress::Pending);
         }
-        if self.work.prepared.is_some() {
+        if self.native.work.prepared.is_some() {
             self.cancel_preparation(mode)?;
             return Ok(Progress::Pending);
         }
-        if let Some(view) = self.work.active.as_ref().map(|work| work.id).or(view) {
+        if let Some(view) = self
+            .native
+            .work
+            .active
+            .as_ref()
+            .map(|work| work.id)
+            .or(view)
+        {
             self.binding
                 .state()
                 .acquire(|state| state.remove_cpu_projection(view))??;
             unsafe { self.advance_projection(view, mode) }?;
             return Ok(Progress::Pending);
         }
-        if unsafe { self.root.advance_retirement(mode) }? == TableProgress::Pending {
+        if unsafe { self.native.root.advance_retirement(mode) }? == TableProgress::Pending {
             return Ok(Progress::Pending);
         }
         self.binding
@@ -762,10 +783,9 @@ impl<W> NestWorker<'_, '_, W> {
                     let record = state.context_record(id)?;
                     // A claimed use stays with the native processor until its
                     // original control has confirmed withdrawal.
-                    if matches!(record.cpu, None | Some(ProcessorState::Offered(_))) {
-                        let tree = record.transfer.take().expect("original CPU transfer");
+                    if matches!(record.cpu, Some(ProcessorState::Returned(_) | ProcessorState::Offered(..))) {
+                        let Some(ProcessorState::Returned(tree) | ProcessorState::Offered(_, tree)) = record.cpu.take() else { unreachable!("original CPU transfer") };
                         *slot = Some(Material::Frozen(tree));
-                        record.cpu = None;
                     }
                     Ok::<_, Error>(())
                 })??;
@@ -784,29 +804,17 @@ impl<W> NestWorker<'_, '_, W> {
                 }
                 return Ok(Progress::Pending);
             }
-            Material::DeviceBound(..) => return Ok(Progress::Pending),
-            Material::Device(_, Some(work)) => {
-                let projection = work.id;
-                self.advance_device_projection(projection, mode)?;
-                return Ok(Progress::Pending);
-            }
-            Material::Device(_, None) => {
-                let Some(Material::Device(root, None)) = slot.take() else {
-                    unreachable!()
-                };
-                // The idle tree was either surrendered at creation or returned
-                // after its last original binding confirmed withdrawal.
-                match unsafe { root.begin_retirement(mode) } {
-                    Ok(retirement) => *slot = Some(Material::DeviceRetiring(retirement)),
-                    Err((root, error)) => {
-                        *slot = Some(Material::Device(root, None));
-                        return Err(Error::Table(error));
-                    }
+            Material::Device(custody, work) => {
+                if custody.bound().is_some() {
+                    return Ok(Progress::Pending);
                 }
-                return Ok(Progress::Pending);
-            }
-            Material::DeviceRetiring(retirement) => {
-                if retirement.advance(mode).map_err(Error::Table)? == TableProgress::Pending {
+                if let Some(work) = work {
+                    let id = work.id;
+                    self.advance_device_projection(id, mode)?;
+                    return Ok(Progress::Pending);
+                }
+                if unsafe { custody.retire(mode) }.map_err(Error::Table)? == TableProgress::Pending
+                {
                     return Ok(Progress::Pending);
                 }
             }
@@ -829,7 +837,7 @@ impl<W> NestWorker<'_, '_, W> {
         let binding = self.binding;
         let step = binding.state().acquire(|state| {
             state.record(binding.id())?;
-            let owner = state.record(binding.id())?.owner_context;
+            let owner = state.record(binding.id())?.custody.installed();
             let index = &mut state.contexts;
             if index.live == usize::from(owner.is_some()) {
                 return Ok(None);
@@ -915,7 +923,7 @@ impl Nest {
                 if record.phase != Phase::Open {
                     return Err(Error::Shut);
                 }
-                if record.worker_attached || record.owner_context.is_some() {
+                if record.custody != NativeCustody::Available {
                     return Err(Error::Busy);
                 }
                 let id = state.contexts.next_id(record.id)?;
@@ -937,20 +945,16 @@ impl Nest {
                 let material = index.take_materials();
                 assert!(
                     material[position.index()]
-                        .replace(Material::Device(tree, None))
+                        .replace(Material::Device(device::Custody::new(tree), None))
                         .is_none()
                 );
-                state
-                    .record(id.nest())
-                    .expect("original Nest")
-                    .worker_attached = true;
+                state.record(id.nest()).expect("original Nest").custody =
+                    NativeCustody::DeviceWorker;
                 Ok((
                     NestWorker {
                         context_material: Some(material),
-                        binding: super::Binding::candidate(self, id),
-                        root: (),
-                        work: super::Work::new(),
-                        retired: false,
+                        binding: super::ContextRef::candidate(self, id),
+                        native: (),
                         scope: core::marker::PhantomData,
                     },
                     permit,
@@ -973,7 +977,7 @@ impl super::NestWorker<'static, 'static, ()> {
             .acquire(|state| {
                 let id = self.id();
                 let record = state.record(id)?;
-                if !record.worker_attached || record.owner_context.is_some() {
+                if record.custody != NativeCustody::DeviceWorker {
                     return Err(Error::State);
                 }
                 if record.recoverable_refs != 0
@@ -993,7 +997,7 @@ impl super::NestWorker<'static, 'static, ()> {
                         .expect("original device worker"),
                 );
                 let record = state.record(id).expect("original Nest");
-                record.worker_attached = false;
+                record.custody = NativeCustody::Available;
                 if record.phase == Phase::Shutting {
                     record.phase = Phase::Draining;
                 }

@@ -5,6 +5,10 @@ use super::*;
 use crate::metal::memory::mmu::external::iommu::Binding;
 use crate::metal::memory::mmu::treaty::device::peer::Peer;
 pub use crate::metal::memory::mmu::treaty::device::peer::RequesterPeer;
+use crate::metal::{
+    memory::mmu::external::iommu,
+    platform::description::treaty::devicetree::{DeviceTree, NodeId},
+};
 
 /// State owned by the original source during its binding. The peer's binding
 /// identifies its separately retained directory generation on this controller.
@@ -130,11 +134,9 @@ impl RequesterSlot {
             return Err(Error::Busy);
         }
         let local = slot.take().expect("checked group");
-        let controller = match local.control.controller {
-            NativeController::Riscv(c) => c,
-            #[cfg(not(target_arch = "riscv64"))]
-            _ => unreachable!("only a RISC-V route admits a peer"),
-        };
+        let controller = iommu::Controller::recover(local.control.controller)
+            .ok()
+            .expect("only a RISC-V route admits a peer");
         Ok((
             RequesterControl {
                 controller,

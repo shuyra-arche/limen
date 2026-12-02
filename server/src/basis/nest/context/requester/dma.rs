@@ -147,9 +147,10 @@ impl<W> NestWorker<'_, '_, W> {
                 .as_ref()
                 .and_then(|slots| slots.get(position))
                 .and_then(Option::as_ref);
-            let Some(Material::DeviceBound(usage, Some(work))) = material else {
+            let Some(Material::Device(custody, Some(work))) = material else {
                 return Err(Error::State);
             };
+            let usage = custody.bound().ok_or(Error::State)?;
             if usage.binding() != original.binding || !usage.active() {
                 return Err(Error::Busy);
             }

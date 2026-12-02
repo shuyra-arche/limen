@@ -72,13 +72,16 @@ impl Peer {
         controller: &mut NativeController,
         usage: &Bound<M>,
         closing: bool,
-    ) -> Result<bool, iommu::Error> {
+    ) -> Result<bool, Error> {
         match (controller, usage) {
             (NativeController::Riscv(controller), Bound::Riscv(usage)) => {
-                self.advance(controller, usage.binding(), closing)
+                match self.advance(controller, usage.binding(), closing) {
+                    Err(iommu::Error::Busy) => Ok(false),
+                    other => other.map_err(Error::Iommu),
+                }
             }
             #[cfg(not(target_arch = "riscv64"))]
-            _ => Err(iommu::Error::Stale),
+            _ => Err(Error::Iommu(iommu::Error::Stale)),
         }
     }
 

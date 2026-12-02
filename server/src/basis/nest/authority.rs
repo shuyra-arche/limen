@@ -15,7 +15,7 @@ use crate::{
     },
 };
 
-use super::{Binding, Error, Nest, NestId, NestWorker, Phase, SpanId};
+use super::{ContextRef, Error, Nest, NestId, NestWorker, Phase, SpanId};
 
 /// RESERVE for one address window on one exact installed Internal Nest.
 /// This role grants address reservation only.
@@ -34,7 +34,7 @@ impl NestReserve {
 
 /// The original installed Nest constructor's root-issuance authority.
 /// A Nest observation or Span reservation cannot construct an issuer.
-pub struct NestIssuer(Binding);
+pub struct NestIssuer(ContextRef);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevocationProgress {
@@ -59,7 +59,7 @@ impl Nest {
     }
 }
 
-impl Binding {
+impl ContextRef {
     fn check_current_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = held.access(self.state()).expect("original installed Nest");
         let record = state.record(self.id())?;
@@ -78,7 +78,7 @@ impl Binding {
 }
 
 impl NestIssuer {
-    pub(super) fn for_binding(binding: Binding) -> Self {
+    pub(super) fn for_binding(binding: ContextRef) -> Self {
         Self(binding)
     }
 

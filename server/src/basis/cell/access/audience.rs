@@ -17,7 +17,7 @@ impl Rights {
         Self(self.0 | other.0)
     }
 
-    pub(in crate::basis) fn covers(self, other: Self) -> bool {
+    pub(crate) fn covers(self, other: Self) -> bool {
         self.0 & other.0 == other.0
     }
 }
@@ -173,6 +173,19 @@ impl AccessRequest {
         Self {
             rights,
             audience: Some(Audience::Cpu(context)),
+        }
+    }
+}
+
+#[cfg(limen_cooperative)]
+impl AccessRequest {
+    pub fn for_direct_dma(
+        owner: &'static crate::cross::direct_dma::DirectDma,
+        rights: Rights,
+    ) -> Self {
+        Self {
+            rights,
+            audience: Some(Audience::DirectDma(core::ptr::from_ref(owner).addr())),
         }
     }
 }

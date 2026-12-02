@@ -141,9 +141,10 @@ impl<W> NestWorker<'_, '_, W> {
             .and_then(|slots| slots.get_mut(position))
             .and_then(Option::as_mut)
             .ok_or(Error::Gone)?;
-        let Material::Device(tree, work) = slot else {
+        let Material::Device(custody, work) = slot else {
             return Err(Error::Scope);
         };
+        let tree = custody.idle().ok_or(Error::Scope)?;
         if work.is_some() {
             return Err(Error::Busy);
         }
@@ -208,7 +209,7 @@ impl<W> NestWorker<'_, '_, W> {
                 projection.phase = ProjectionPhase::Active;
                 held.access(binding.state())
                     .expect("original Nest")
-                    .publish_view(id, projection, span_registration);
+                    .link_projection(id, projection, span_registration);
                 Ok(id)
             })?
         })
@@ -248,7 +249,9 @@ impl<W> NestWorker<'_, '_, W> {
             .and_then(|slots| slots.get_mut(position))
             .and_then(Option::as_mut)
             .ok_or(Error::Gone)?;
-        if let Material::DeviceBound(_, Some(work)) = slot {
+        if let Material::Device(custody, Some(work)) = slot
+            && custody.bound().is_some()
+        {
             if work.id != id {
                 return Err(Error::Gone);
             }
@@ -262,9 +265,10 @@ impl<W> NestWorker<'_, '_, W> {
                 ProjectionProgress::Pending
             });
         }
-        let Material::Device(tree, position) = slot else {
+        let Material::Device(custody, position) = slot else {
             return Err(Error::Scope);
         };
+        let tree = custody.idle().ok_or(Error::Scope)?;
         let work = position
             .as_mut()
             .filter(|work| work.id == id)

@@ -1,5 +1,6 @@
 //! One stopped EDU function, one IVHD and a resident single-level table.
 
+use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 #[path = "../../../../external/binding.rs"]
 mod binding;
@@ -177,13 +178,14 @@ fn nest(
         function,
     };
     // The same original gate cannot represent a different PCI segment.
-    let (control, error) = unsafe { RequesterSlot::admit_amdvi(acpi, 1, REQUESTER, control) }
-        .err()
-        .expect("foreign segment rejected");
+    let (control, error) =
+        unsafe { RequesterSlot::admit(Route::Acpi(acpi, 1, REQUESTER), control) }
+            .err()
+            .expect("foreign segment rejected");
     assert_eq!(error, limen_server::basis::nest::Error::Scope);
     // All raw commands above have completed. This physical endpoint and IVHD
     // stay exclusively with their resident slot while the Nest is using them.
-    let slot = unsafe { RequesterSlot::admit_amdvi(acpi, 0, REQUESTER, control) }
+    let slot = unsafe { RequesterSlot::admit(Route::Acpi(acpi, 0, REQUESTER), control) }
         .map_err(|(_, error)| error)
         .unwrap();
     let slot = unsafe { (&mut *(&raw mut SLOT)).write(slot) };
@@ -193,7 +195,7 @@ fn nest(
         .unwrap();
     crate::external_context::check(boot, slot, Format::new(1).unwrap());
     slot.detach_dma().unwrap();
-    let mut returned = slot.reclaim_amdvi().unwrap();
+    let mut returned = slot.reclaim::<Controller>().unwrap();
     assert!(returned.controller.matches(unit));
     assert_eq!(returned.controller.binding(REQUESTER), None);
     assert_eq!(returned.function.physical(), ecam);

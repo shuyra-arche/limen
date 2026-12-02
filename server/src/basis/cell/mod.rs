@@ -72,11 +72,18 @@ enum Role {
     Table(TableOwner),
 }
 
+/// Only a category checked against this slot's fixed access store may be published.
+#[derive(Clone, Copy)]
+struct Publication {
+    id: CellId,
+    role: Role,
+}
+
 enum Storage {
     Exclusive(MappedRange<'static>),
     Retained(RetainedRange<'static>),
     #[cfg(any(limen_cooperative, test))]
-    Maintaining(AccessId),
+    WithMaintenanceReceiver,
 }
 
 fn full_range(physical: PhysicalRange) -> ByteRange {
@@ -116,6 +123,14 @@ impl CellSlot {
         plan.insert(&self.0).expect("Cell storage");
     }
 
+    #[cfg(limen_cooperative)]
+    pub(crate) fn locked<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> CellTurn<'a> {
+        CellTurn {
+            slot: self,
+            state: held.access(&self.0).expect("planned original Cell"),
+        }
+    }
+
     pub(crate) fn together<'held, Owner>(
         &'held self,
         held: &'held mut TurnAccess<'_>,
@@ -134,11 +149,10 @@ impl CellSlot {
         material: &mut Option<MappedStorage<'static>>,
     ) -> Result<(Cell, CellPermit), Error> {
         let role = Role::Table(owner);
-        let id = self.preflight_publication(held, role)?;
+        let publication = self.preflight_publication(held, role)?;
         Ok(self.publish_preflighted(
             held,
-            id,
-            role,
+            publication,
             Admission::Open,
             material.take().expect("original issued material"),
             Rights::READ_WRITE,
@@ -149,7 +163,7 @@ impl CellSlot {
         &'static self,
         held: &mut TurnAccess<'_>,
         role: Role,
-    ) -> Result<CellId, Error> {
+    ) -> Result<Publication, Error> {
         let scope = core::ptr::from_ref(self).addr();
         let state = held.access(&self.0).ok_or(Error::Scope)?;
         if state.cell.is_some() {
@@ -163,21 +177,25 @@ impl CellSlot {
             return Err(Error::Scope);
         }
         let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
-        Ok(CellId {
-            slot: scope,
-            generation,
+        Ok(Publication {
+            role,
+            id: CellId {
+                slot: scope,
+                generation,
+            },
         })
     }
 
     fn publish_preflighted(
         &'static self,
         held: &mut TurnAccess<'_>,
-        id: CellId,
-        role: Role,
+        publication: Publication,
         admission: Admission,
         material: MappedStorage<'static>,
         rights: Rights,
     ) -> (Cell, CellPermit) {
+        let Publication { id, role } = publication;
+        assert_eq!(id.slot, ptr::from_ref(self).addr());
         let state = held.access(&self.0).expect("preflighted Cell storage");
         assert!(state.cell.is_none() && state.accesses.is_empty());
         assert_eq!(Generation::next(state.generation), Some(id.generation));
@@ -349,11 +367,9 @@ use origin::Construction;
 #[cfg(limen_cooperative)]
 pub mod direct;
 #[cfg(limen_cooperative)]
-pub mod dma;
-#[cfg(limen_cooperative)]
 pub mod fixed_dma;
 #[cfg(limen_cooperative)]
-pub(super) use access::{AcceptedAccess, PreparedAccess};
+pub(crate) use access::{AcceptedAccess, PreparedAccess};
 
 #[cfg(test)]
 #[path = "../../../tests/basis/cell.rs"]

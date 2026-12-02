@@ -230,13 +230,15 @@ impl Flat {
                 let control = self.recovery_control(held, boundary.held, current)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let state = self.locked(held)?;
-                let binding = state.content_index()?.evidence(decision, state.phase)?;
+                let binding = state
+                    .content_index()?
+                    .evidence(decision, state.instance.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
                 let commit = content.plan_commit(
                     holding,
-                    state.phase,
+                    state.instance.phase(),
                     phase,
                     boundary,
                     decision,
@@ -299,7 +301,8 @@ impl Flat {
                 if !matches!(
                     role,
                     RecoveryRole::CurrentRelease | RecoveryRole::SettlementRelease
-                ) || (state.phase == Phase::Shutting && role != RecoveryRole::SettlementRelease)
+                ) || (state.instance.phase() == Phase::Shutting
+                    && role != RecoveryRole::SettlementRelease)
                 {
                     return Err(Error::Scope);
                 }
@@ -307,13 +310,15 @@ impl Flat {
                 returning.check_empty(held)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let state = self.locked(held)?;
-                let binding = state.content_index()?.evidence(decision, state.phase)?;
+                let binding = state
+                    .content_index()?
+                    .evidence(decision, state.instance.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
                 let commit = content.plan_commit(
                     holding,
-                    state.phase,
+                    state.instance.phase(),
                     phase,
                     boundary,
                     decision,
@@ -374,7 +379,9 @@ impl Flat {
                 returning.check_empty(held)?;
                 let phase = cell.maintenance_phase(held, boundary.maintenance)?;
                 let state = self.locked(held)?;
-                let binding = state.content_index()?.evidence(decision, state.phase)?;
+                let binding = state
+                    .content_index()?
+                    .evidence(decision, state.instance.phase())?;
                 let evidence = binding.resolve(held, evidence)?;
                 let state = self.locked(held)?;
                 let (content, holding) = state.content_and_holding(boundary.held)?;
@@ -383,7 +390,7 @@ impl Flat {
                 }
                 let commit = content.plan_commit(
                     holding,
-                    state.phase,
+                    state.instance.phase(),
                     phase,
                     boundary,
                     decision,
@@ -406,7 +413,7 @@ impl Flat {
                     .expect("preflighted original content");
                 content.publish_commit(holding, commit);
                 let disposition = state.remove(boundary.held);
-                state.next_retirement = extent.end();
+                state.instance = crate::basis::flat::Instance::Shutting(extent.end());
                 returning.receive(held, disposition);
                 Ok(())
             },

@@ -1,4 +1,6 @@
 //! Hardware-selected binding control and its original typed effects.
+mod custody;
+pub(crate) use custody::Custody;
 pub(crate) mod peer;
 pub mod source;
 use crate::metal::sync::treaty::TurnMode;
@@ -62,7 +64,8 @@ impl<M: TableMaterial> From<FrozenTree<M, amdvi::translation::Format>> for Devic
         Self::Amdvi(tree)
     }
 }
-pub(crate) enum Controller {
+/// One retained hardware controller, selected during trusted platform construction.
+pub enum Controller {
     Riscv(iommu::Controller<'static>),
     #[cfg(target_arch = "aarch64")]
     Smmu(smmu::Controller<'static>),

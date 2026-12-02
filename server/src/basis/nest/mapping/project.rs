@@ -125,7 +125,7 @@ impl State {
         let id = ProjectionId {
             mapping: request.mapping,
             context,
-            position: self.views.prepare()?,
+            position: self.projection_index.prepare()?,
         };
         Ok((relation, id, span))
     }
@@ -291,7 +291,7 @@ impl Editor<'_, '_, '_> {
                         .expect("accepted native preparation"),
                 );
                 let state = held.access(binding.state()).expect("original Nest");
-                state.publish_view(id, projection, span_registration);
+                state.link_projection(id, projection, span_registration);
                 if let Some(publish) = publish {
                     publish.record(held, id, 1);
                 }

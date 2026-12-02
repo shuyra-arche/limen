@@ -40,7 +40,7 @@ impl<'a> Parked<'a> {
         })
     }
 
-    fn binding(&self) -> Result<crate::basis::nest::Binding, Error> {
+    fn binding(&self) -> Result<crate::basis::nest::ContextRef, Error> {
         let original = self.notice.occupancy.unit();
         self.units.state.acquire(|u| {
             let (b, _) = u.live(original)?;

@@ -35,11 +35,14 @@ pub struct RetirementMaintenance {
 
 impl State {
     fn retirement_holding(&self) -> Option<(HeldAt, &Holding)> {
-        self.holdings.lower_bound(self.next_retirement)
+        let super::Instance::Shutting(next) = self.instance else {
+            return None;
+        };
+        self.holdings.lower_bound(next)
     }
 
     pub(super) fn check_retirement_cursor(&self, expected: HeldAt) -> Result<PageRange, Error> {
-        if self.phase != Phase::Shutting {
+        if self.instance.phase() != Phase::Shutting {
             return Err(Error::Scope);
         }
         let (at, holding) = self.retirement_holding().ok_or(Error::Gone)?;
@@ -167,8 +170,7 @@ impl Flat {
                 }
             }
             let state = self.locked(held).expect("preflighted original Flat");
-            state.next_retirement = PageOffset::new(0);
-            state.phase = Phase::Shutting;
+            state.instance = super::Instance::Shutting(PageOffset::new(0));
             *delete.record(held).expect("preflighted retirement record") =
                 Record::Shutting(binding);
             Ok(())
@@ -197,10 +199,7 @@ impl Flat {
                 _ => return Err(Error::Scope),
             }
             let state = self.locked(held)?;
-            if state.phase != Phase::Shutting {
-                return Err(Error::Scope);
-            }
-            let next = state.next_retirement;
+            let super::Instance::Shutting(next) = state.instance else { return Err(Error::Scope) };
             let Some((at, holding)) = state.retirement_holding() else {
                 assert!(
                     state.holdings.is_empty(),
@@ -213,7 +212,7 @@ impl Flat {
                 if matches!(state.disposition, Disposition::Recoverable { span: Some(_), .. }) {
                     return Err(Error::Conflict);
                 }
-                state.phase = Phase::Retired;
+                state.instance = super::Instance::Retired;
                 let receipt = DeleteReceipt { flat: self.id };
                 *delete.record(held).expect("preflighted retirement record") =
                     Record::Retired(receipt);
@@ -263,7 +262,7 @@ impl Flat {
             }
             let cell = candidate.holding.cell(held)?;
             let state = self.locked(held)?;
-            if state.phase != Phase::Shutting || state.next_retirement != candidate.next {
+            if state.instance != super::Instance::Shutting(candidate.next) {
                 return Err(Error::Gone);
             }
             let original = state.original(at)?;
@@ -309,7 +308,7 @@ impl Flat {
             }
             let state = self.locked(held).expect("original Flat still protected");
             let disposition = state.remove(at);
-            state.next_retirement = candidate.range.end();
+            state.instance = super::Instance::Shutting(candidate.range.end());
             if maintenance.is_none() {
                 disposition
                     .shut_disposition(held)

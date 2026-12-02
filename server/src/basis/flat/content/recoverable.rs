@@ -367,7 +367,7 @@ impl Flat {
         if permit.flat != self.id || !permit.extent.covers(holding.range) {
             return Err(Error::Scope);
         }
-        match (state.phase, permit.role, content.disposition()) {
+        match (state.instance.phase(), permit.role, content.disposition()) {
             (Phase::Open, RecoveryRole::CurrentMaintain | RecoveryRole::SettlementMaintain, _) => {
                 Ok(())
             }

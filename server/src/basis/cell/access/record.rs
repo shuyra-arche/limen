@@ -6,10 +6,23 @@ use super::super::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AccessId(pub(in crate::basis::cell) Key<CellId>);
 
+#[cfg(limen_cooperative)]
+impl AccessId {
+    pub(crate) fn consumer<T: 'static>(self) -> AccessConsumer {
+        let cell = self.0.scope();
+        AccessConsumer(pend::UseTarget::new::<T>(
+            cell.slot,
+            cell.generation,
+            self.0.slot(),
+            self.0.generation(),
+        ))
+    }
+}
+
 /// Exact generational location of the original consumer's accepted effect.
 #[cfg(any(limen_cooperative, test))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AccessConsumer(pub(in crate::basis) pend::UseTarget);
+pub struct AccessConsumer(pub(crate) pend::UseTarget);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::basis::cell) enum AccessPhase {

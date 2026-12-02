@@ -3,7 +3,7 @@
 #[cfg(limen_cooperative)]
 use super::super::AccessConsumer;
 #[cfg(any(limen_cooperative, test))]
-use super::super::maintenance::{MaintenanceId, MaintenancePhase};
+use super::super::maintenance::{MaintenanceId, RoundProgress};
 use super::super::{
     AccessId, AccessPreparation, AccessState, Admission, CellId, CellOrigin, CellSlot, Error, Role,
     State, TurnMode,
@@ -109,8 +109,8 @@ impl AccessCursor {
             (Gate::Maintenance(id), Admission::Maintaining(maintenance))
                 if maintenance.id == id =>
             {
-                match maintenance.phase {
-                    MaintenancePhase::Draining { next } => Ok(next),
+                match maintenance.progress {
+                    RoundProgress::Draining { next } => Ok(next),
                     _ => Err(Error::Access),
                 }
             }
@@ -141,7 +141,7 @@ impl AccessCursor {
                 else {
                     unreachable!("validated maintenance cursor");
                 };
-                maintenance.phase = MaintenancePhase::Draining { next };
+                maintenance.progress = RoundProgress::Draining { next };
             }
         }
         Ok(())
@@ -207,7 +207,7 @@ impl AccessCursor {
     }
 
     #[cfg(limen_cooperative)]
-    pub(in crate::basis) fn slot(&self) -> &'static CellSlot {
+    pub(crate) fn slot(&self) -> &'static CellSlot {
         self.slot
     }
 
@@ -215,7 +215,7 @@ impl AccessCursor {
     /// this exact discovered use still belongs to that consumer; an empty
     /// position in the same closed generation is already settled.
     #[cfg(limen_cooperative)]
-    pub(in crate::basis) fn check_consumer(
+    pub(crate) fn check_consumer(
         &self,
         held: &mut super::super::CellTurn<'_>,
         consumer: AccessConsumer,
@@ -240,11 +240,7 @@ impl AccessCursor {
     /// Called only after the original joint consumer handoff or proof
     /// of absence. Not a public cursor skip.
     #[cfg(limen_cooperative)]
-    pub(in crate::basis) fn acknowledge(
-        &mut self,
-        held: &mut super::super::CellTurn<'_>,
-        access: AccessId,
-    ) {
+    pub(crate) fn acknowledge(&mut self, held: &mut super::super::CellTurn<'_>, access: AccessId) {
         self.step(held.state, access.0.slot().index())
             .expect("original jointly validated discovery position");
     }

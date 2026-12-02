@@ -16,22 +16,23 @@ pub enum CpuUse {
     Withdrawing(usize),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ProcessorState {
-    Offered(usize),
+    Offered(usize, RetainedRoot<CellPage>),
     Starting(usize),
     Installed(Context),
     Withdrawing(usize),
+    Returned(RetainedRoot<CellPage>),
 }
 
 impl ProcessorState {
-    fn observation(self) -> CpuUse {
-        match self {
-            Self::Offered(cpu) => CpuUse::Offered(cpu),
-            Self::Starting(cpu) => CpuUse::Starting(cpu),
+    fn observation(&self) -> Option<CpuUse> {
+        Some(match self {
+            Self::Offered(cpu, _) => CpuUse::Offered(*cpu),
+            Self::Starting(cpu) => CpuUse::Starting(*cpu),
             Self::Installed(native) => CpuUse::Installed(native.processor()),
-            Self::Withdrawing(cpu) => CpuUse::Withdrawing(cpu),
-        }
+            Self::Withdrawing(cpu) => CpuUse::Withdrawing(*cpu),
+            Self::Returned(_) => return None,
+        })
     }
 }
 
@@ -69,7 +70,7 @@ impl NestWorker<'_, '_> {
             }
             let slot = &mut self.context_material.as_mut().expect("published Contexts")
                 [record.material.ok_or(Error::Scope)?.index()];
-            if matches!(slot, Some(Material::Device(..) | Material::DeviceBound(..))) {
+            if matches!(slot, Some(Material::Device(..))) {
                 return Err(Error::Scope);
             }
             if !matches!(slot, Some(Material::Frozen(_))) {
@@ -78,8 +79,7 @@ impl NestWorker<'_, '_> {
             let Some(Material::Frozen(tree)) = slot.replace(Material::Processor) else {
                 unreachable!()
             };
-            assert!(record.transfer.replace(tree).is_none());
-            record.cpu = Some(ProcessorState::Offered(processor));
+            record.cpu = Some(ProcessorState::Offered(processor, tree));
             Ok(())
         })?
     }
@@ -91,7 +91,8 @@ impl Nest {
             Ok(state
                 .context_record(id)?
                 .cpu
-                .map(ProcessorState::observation))
+                .as_ref()
+                .and_then(ProcessorState::observation))
         })?
     }
 }
@@ -231,12 +232,13 @@ impl CpuContextSlot {
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            if record.cpu != Some(ProcessorState::Offered(processor)) {
+            if !matches!(&record.cpu, Some(ProcessorState::Offered(cpu, _)) if *cpu == processor) {
                 return Err(Error::Scope);
             }
-            local.native = Some(Native::Frozen(
-                record.transfer.take().expect("offered CPU tree"),
-            ));
+            let Some(ProcessorState::Offered(_, tree)) = record.cpu.take() else {
+                unreachable!("checked processor offer")
+            };
+            local.native = Some(Native::Frozen(tree));
             local.owner = Some(Original {
                 nest,
                 id,
@@ -267,7 +269,7 @@ impl CpuContextSlot {
             return Err(Error::State);
         };
         root.installed().ok_or(Error::Scope)?;
-        let binding = super::super::Binding {
+        let binding = super::super::ContextRef {
             nest: original.nest,
             context,
         };
@@ -349,7 +351,10 @@ impl CpuContextSlot {
         })
     }
 
-    pub(crate) fn execution_binding(&self, id: ContextId) -> Result<super::super::Binding, Error> {
+    pub(crate) fn execution_binding(
+        &self,
+        id: ContextId,
+    ) -> Result<super::super::ContextRef, Error> {
         let local = self.resident.try_borrow().map_err(|_| Error::Busy)?;
         let original = local
             .owner
@@ -360,7 +365,7 @@ impl CpuContextSlot {
             return Err(Error::State);
         };
         root.installed().ok_or(Error::Scope)?;
-        Ok(super::super::Binding {
+        Ok(super::super::ContextRef {
             nest: original.nest,
             context: id,
         })
@@ -394,7 +399,7 @@ impl CpuContextSlot {
         {
             let (_, current) = root.installed().ok_or(Error::Scope)?;
             let mut editor = super::super::mapping::Editor {
-                binding: super::super::Binding {
+                binding: super::super::ContextRef {
                     nest: original.nest,
                     context: id,
                 },
@@ -520,8 +525,7 @@ impl CpuContextSlot {
                         unreachable!()
                     };
                     assert_eq!(Some(tree.id()), record.view.root);
-                    assert!(record.transfer.replace(tree).is_none());
-                    record.cpu = None;
+                    record.cpu = Some(ProcessorState::Returned(tree));
                     Ok::<_, Error>(())
                 })??;
                 *owner = None;

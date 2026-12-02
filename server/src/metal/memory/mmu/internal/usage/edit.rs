@@ -56,7 +56,7 @@ struct Leaf<M: TableMaterial> {
 /// One original bounded native effect. All leaf claims are reserved before
 /// acceptance. Their separate phases retain exact partial native effects.
 #[must_use]
-pub struct LocalTranslation<M: TableMaterial> {
+pub struct Translation<M: TableMaterial> {
     root: TableId,
     range: InternalRange,
     physical: PhysicalRange,
@@ -66,7 +66,7 @@ pub struct LocalTranslation<M: TableMaterial> {
     protection: Option<Protection>,
 }
 
-impl<M: TableMaterial> LocalTranslation<M> {
+impl<M: TableMaterial> Translation<M> {
     pub fn phase(&self) -> TranslationPhase {
         self.phase
     }
@@ -165,7 +165,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         length: ByteLength,
         access: LeafAccess,
         mode: TurnMode,
-    ) -> Result<LocalTranslation<M>, TableError<M::Error>> {
+    ) -> Result<Translation<M>, TableError<M::Error>> {
         if !address.get().is_multiple_of(PAGE_BYTES)
             || !physical.get().is_multiple_of(PAGE_BYTES)
             || length.get() == 0
@@ -244,7 +244,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             Ok::<(), TableError<M::Error>>(())
         })??;
         self.translations = count;
-        Ok(LocalTranslation {
+        Ok(Translation {
             root: self.id,
             range,
             physical,
@@ -255,10 +255,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         })
     }
 
-    fn check_translation(
-        &self,
-        translation: &LocalTranslation<M>,
-    ) -> Result<(), TableError<M::Error>> {
+    fn check_translation(&self, translation: &Translation<M>) -> Result<(), TableError<M::Error>> {
         if self.has_pending_edit() {
             return Err(TableError::State);
         }
@@ -277,7 +274,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     /// until removal completes; no leaf is needed for execution continuity.
     pub unsafe fn install_translation(
         &mut self,
-        translation: &mut LocalTranslation<M>,
+        translation: &mut Translation<M>,
         mode: TurnMode,
     ) -> Result<(), LocalTableError<M::Error>> {
         self.check_translation(translation)?;
@@ -295,7 +292,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
 
     unsafe fn install_step(
         &mut self,
-        translation: &mut LocalTranslation<M>,
+        translation: &mut Translation<M>,
         mode: TurnMode,
     ) -> Result<bool, LocalTableError<M::Error>> {
         let offset = translation
@@ -372,7 +369,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     /// native scope and all table storage until completion or removal.
     pub unsafe fn advance_protection(
         &mut self,
-        translation: &mut LocalTranslation<M>,
+        translation: &mut Translation<M>,
         mode: TurnMode,
     ) -> Result<(), LocalTableError<M::Error>> {
         self.check_translation(translation)?;
@@ -488,7 +485,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     /// the backing material and table storage until Removed.
     pub unsafe fn remove_translation(
         &mut self,
-        translation: &mut LocalTranslation<M>,
+        translation: &mut Translation<M>,
         mode: TurnMode,
     ) -> Result<(), LocalTableError<M::Error>> {
         if translation.root != self.id {
