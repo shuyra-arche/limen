@@ -28,6 +28,21 @@ pub(in crate::basis::nest) struct DeviceWork {
     leaf: Option<DeviceLeaf>,
 }
 
+fn device_effect_slot() -> Option<crate::metal::identity::treaty::Slot> {
+    crate::metal::identity::treaty::Slot::new(0)
+}
+
+fn device_project_position(
+    state: &mut crate::basis::nest::State,
+    request: ProjectRequest,
+) -> Result<super::project::ProjectPosition, Error> {
+    let position = state.project_position(request)?;
+    if state.placement_source(position.0.placement)?.is_some() {
+        return Err(Error::Scope);
+    }
+    Ok(position)
+}
+
 impl<W> NestWorker<'_, '_, W> {
     /// Project one page of an existing ordinary Mapping. The closed physical
     /// audience and the Context grant join the original Nest, target Cell,
@@ -139,7 +154,7 @@ impl<W> NestWorker<'_, '_, W> {
         };
         let (relation, _, span) = binding
             .state()
-            .acquire(|state| state.project_position(request, super::Backend::Device))??;
+            .acquire(|state| device_project_position(state, request))??;
         let physical = input.physical();
         if input.region() != relation.target || relation.range.length() != physical.length() {
             return Err(Error::Scope);
@@ -156,7 +171,7 @@ impl<W> NestWorker<'_, '_, W> {
         };
         let tree = custody.idle().ok_or(Error::Scope)?;
         if work.only().original().is_some() {
-            return Err(Error::Busy);
+            return Err(Error::Capacity);
         }
         crate::metal::memory::mmu::treaty::device::with_root!(tree, |tree| {
             // Exclusive idle custody excludes old uses, installations and table edits.
@@ -190,22 +205,20 @@ impl<W> NestWorker<'_, '_, W> {
                     return Err(Error::Scope);
                 }
                 let state = held.access(binding.state()).expect("original Nest");
-                let (current, id, current_span) =
-                    state.project_position(request, super::Backend::Device)?;
+                let (current, id, current_span) = device_project_position(state, request)?;
                 if current != relation || current_span != span {
                     return Err(Error::Busy);
                 }
                 let checked = prepared.check(held).map_err(Error::Table)?;
-                let branch = permit.prepare_use(held, id.target()).map_err(Error::Pend)?;
-                let span_use = span
-                    .map(|original| original.prepare_use(held, id.target()))
-                    .transpose()
-                    .map_err(Error::Pend)?;
-                let accepted = input
-                    .accept(held, id.consumer(), audience)
-                    .map_err(Error::Cell)?;
-                let authorization = branch.publish(held);
-                let span_registration = span_use.map(|branch| branch.publish(held));
+                let (mut projection, span_registration) = Projection::adopt(
+                    &input,
+                    id,
+                    audience,
+                    Some(permit),
+                    span,
+                    device_effect_slot(),
+                    held,
+                )?;
                 // No writer or walker can intervene. The original data Cell and
                 // the table page are both retained in this same publication Turn.
                 let leaf = unsafe { checked.publish(held) };
@@ -217,12 +230,6 @@ impl<W> NestWorker<'_, '_, W> {
                         rights: input.rights(),
                         leaf: Some(leaf),
                     },
-                );
-                let mut projection = Projection::installing(
-                    input.rights(),
-                    accepted,
-                    Some(authorization),
-                    crate::metal::identity::treaty::Slot::new(0),
                 );
                 projection.phase = ProjectionPhase::Active;
                 held.access(binding.state())
@@ -275,13 +282,12 @@ impl<W> NestWorker<'_, '_, W> {
             if position.original() != Some(id) {
                 return Err(Error::Gone);
             }
-            let active =
-                binding.with_projection_gates(id, mode, super::Backend::Device, |view, _| {
-                    if view.projection.ticket(id)?.slot.index() != 0 {
-                        return Err(Error::State);
-                    }
-                    Ok(view.projection.phase == ProjectionPhase::Active)
-                })?;
+            let active = binding.with_projection_gates(id, mode, |view, _| {
+                if view.projection.ticket(id)?.slot.index() != 0 {
+                    return Err(Error::State);
+                }
+                Ok(view.projection.phase == ProjectionPhase::Active)
+            })?;
             return Ok(if active {
                 ProjectionProgress::Active
             } else {
@@ -292,13 +298,12 @@ impl<W> NestWorker<'_, '_, W> {
         if position.original() != Some(id) {
             return Err(Error::Gone);
         }
-        let phase =
-            binding.with_projection_gates(id, mode, super::Backend::Device, |view, _| {
-                if view.projection.ticket(id)?.slot.index() != 0 {
-                    return Err(Error::State);
-                }
-                Ok(view.projection.phase)
-            })?;
+        let phase = binding.with_projection_gates(id, mode, |view, _| {
+            if view.projection.ticket(id)?.slot.index() != 0 {
+                return Err(Error::State);
+            }
+            Ok(view.projection.phase)
+        })?;
         match phase {
             ProjectionPhase::Active => return Ok(ProjectionProgress::Active),
             ProjectionPhase::Removing => {}

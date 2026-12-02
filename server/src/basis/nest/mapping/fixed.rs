@@ -122,14 +122,8 @@ impl Nest {
             let (position, projection) =
                 state.prepare_mapping(context, Placement::Standalone, range, false)?;
             let audience = state.cpu_audience(context, input.audience)?;
-            let edge = permit
-                .prepare_use(held, projection.target())
-                .map_err(Error::Pend)?;
-            let access = input
-                .accept(held, projection.consumer(), audience)
-                .map_err(Error::Cell)?;
-            let mut view =
-                Projection::installing(input.rights(), access, Some(edge.publish(held)), None);
+            let (mut view, _) =
+                Projection::adopt(&input, projection, audience, Some(permit), None, None, held)?;
             view.phase = ProjectionPhase::Active;
             let state = held.access(&self.state).expect("Nest");
             state.publish_mapping(
@@ -182,7 +176,7 @@ impl Nest {
             if !native.is_current() {
                 return Err(Error::Scope);
             }
-            admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
+            admission.with_view(binding, held, |view, _| {
                 let original = view.projection;
                 if original.phase != ProjectionPhase::Active {
                     return Err(Error::Shut);
@@ -305,9 +299,8 @@ impl Nest {
         plan.insert(&self.state).expect("Nest");
         admission.plan(&mut plan)?;
         let phase = plan.acquire(mode, |held| {
-            admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
-                Ok(view.projection.phase)
-            })
+            binding.require_processor(held, id.context())?;
+            admission.with_view(binding, held, |view, _| Ok(view.projection.phase))
         })??;
         if phase == ProjectionPhase::Active {
             return Ok(ProjectionProgress::Active);

@@ -62,12 +62,18 @@ impl NestWorker<'_, '_> {
             permit,
         };
         self.locator.state().acquire(|state| {
-            state
-                .project_position(request, super::Backend::InstalledCpu)
-                .map(|_| request)
+            state.project_position(request)?;
+            state.active_context(context)?;
+            Ok(request)
         })?
     }
 }
+
+pub(super) type ProjectPosition = (
+    MappingObservation,
+    ProjectionId,
+    Option<crate::basis::pend::Registration>,
+);
 
 impl State {
     pub(in super::super) fn remove_cpu_projection(
@@ -81,18 +87,10 @@ impl State {
     pub(super) fn project_position(
         &mut self,
         request: ProjectRequest,
-        backend: super::Backend,
-    ) -> Result<
-        (
-            MappingObservation,
-            ProjectionId,
-            Option<crate::basis::pend::Registration>,
-        ),
-        Error,
-    > {
+    ) -> Result<ProjectPosition, Error> {
         let context = request.context;
         if self.record(context.nest())?.phase != Phase::Open
-            || backend.context_phase(self, context)? != Phase::Open
+            || self.context_phase(context)? != Phase::Open
         {
             return Err(Error::Shut);
         }
@@ -103,16 +101,6 @@ impl State {
         }
         if self.at_endpoints(request.mapping, context)?.is_some() {
             return Err(Error::Conflict);
-        }
-        if matches!(backend, super::Backend::Device)
-            && self.placement_source(relation.placement)?.is_some()
-        {
-            return Err(Error::Scope);
-        }
-        if matches!(backend, super::Backend::Device) && self.context_projection(context)?.is_some()
-        {
-            // This native device owner has paid for one idle leaf position.
-            return Err(Error::Capacity);
         }
         self.allows_new_effect(relation.range)?;
         relation
@@ -161,9 +149,11 @@ impl Editor<'_, '_, '_> {
         let binding = self.binding;
         let qualification = binding.qualification()?;
         let (input, leaf) = cpu_projection_input(receiver, access).map_err(Error::Cell)?;
-        let (relation, _, span) = binding
-            .state()
-            .acquire(|state| state.project_position(request, super::Backend::InstalledCpu))??;
+        let (relation, _, span) = binding.state().acquire(|state| {
+            let position = state.project_position(request)?;
+            state.active_context(request.context)?;
+            Ok::<_, Error>(position)
+        })??;
         if input.rights() != request.rights
             || input.region() != relation.target
             || !self
@@ -234,8 +224,7 @@ impl Editor<'_, '_, '_> {
                     }
                 }
                 let state = held.access(binding.state()).expect("original Nest");
-                let (current, id, current_span) =
-                    state.project_position(request, super::Backend::InstalledCpu)?;
+                let (current, id, current_span) = state.project_position(request)?;
                 if current_span != span {
                     return Err(Error::Busy);
                 }
@@ -273,28 +262,16 @@ impl Editor<'_, '_, '_> {
                         current.target,
                     )?;
                 }
-                let branch = request
-                    .permit
-                    .prepare_use(held, id.target())
-                    .map_err(Error::Pend)?;
-                // ContextPermit and NestReserve have distinct typed branches.
-                // Preflight both registrations before consuming the Cell input.
-                let span_use = span
-                    .map(|span| span.prepare_use(held, id.target()))
-                    .transpose()
-                    .map_err(Error::Pend)?;
-                let accepted = input
-                    .accept(held, id.consumer(), audience)
-                    .map_err(Error::Cell)?;
-                let registration = branch.publish(held);
-                let span_registration = span_use.map(|prepared| prepared.publish(held));
-                self.work.publish_effect(effect, id);
-                let projection = Projection::installing(
-                    input.rights(),
-                    accepted,
-                    Some(registration),
+                let (projection, span_registration) = Projection::adopt(
+                    &input,
+                    id,
+                    audience,
+                    Some(request.permit),
+                    span,
                     Some(effect),
-                );
+                    held,
+                )?;
+                self.work.publish_effect(effect, id);
                 let state = held.access(binding.state()).expect("original Nest");
                 state.link_projection(id, projection, span_registration);
                 if let Some(publish) = publish {

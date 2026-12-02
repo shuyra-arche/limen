@@ -595,6 +595,12 @@ impl<R> NestWorker<'_, '_, R> {
     }
 }
 
+impl<'control, 'scope> NestWorker<'control, 'scope> {
+    pub(crate) fn installed_usage(&self) -> &Usage<'control, 'scope, CellPage> {
+        &self.native.root
+    }
+}
+
 impl NestWorker<'_, '_> {
     pub fn context(&self) -> ContextId {
         self.binding().context()

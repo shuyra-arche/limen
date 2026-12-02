@@ -61,25 +61,6 @@ impl MappingId {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Backend {
-    InstalledCpu,
-    Device,
-}
-
-impl Backend {
-    fn context_phase(
-        self,
-        state: &mut super::State,
-        context: super::ContextId,
-    ) -> Result<Phase, Error> {
-        match self {
-            Self::InstalledCpu => state.active_context(context).map(|(phase, _)| phase),
-            Self::Device => state.context_phase(context),
-        }
-    }
-}
-
 /// Address ownership selected by the caller for this Mapping.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Placement {
@@ -661,10 +642,6 @@ impl Editor<'_, '_, '_> {
             source.validate(held, interval, range, input.region())?;
         }
 
-        let prepared_authorization = authorization
-            .map(|source| source.prepare_use(held, projection.target()))
-            .transpose()
-            .map_err(Error::Pend)?;
         let translation = self
             .work
             .prepared
@@ -677,20 +654,15 @@ impl Editor<'_, '_, '_> {
         {
             return Err(Error::Cell(cell::Error::Scope));
         }
-        let context_grant = context_permit
-            .map(|p| p.prepare_use(held, projection.target()))
-            .transpose()
-            .map_err(Error::Pend)?;
-        let accepted = input
-            .accept(held, projection.consumer(), audience)
-            .map_err(Error::Cell)?;
-        let span_grant = prepared_authorization.map(|p| p.publish(held));
-        let context_grant = context_grant.map(|p| p.publish(held));
-        let (authorization, span_registration) = if context_permit.is_some() {
-            (context_grant, span_grant)
-        } else {
-            (span_grant, None)
-        };
+        let (view, span_registration) = Projection::adopt(
+            input,
+            projection,
+            audience,
+            context_permit,
+            authorization,
+            Some(effect),
+            held,
+        )?;
         let state = held.access(binding.state()).expect("original Nest");
         self.work.publish_effect(effect, projection);
         state.publish_mapping(
@@ -699,7 +671,7 @@ impl Editor<'_, '_, '_> {
             placement,
             range,
             input.region(),
-            Projection::installing(input.rights(), accepted, authorization, Some(effect)),
+            view,
             span_registration,
         );
         Ok(projection)

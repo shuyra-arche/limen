@@ -4,7 +4,6 @@ use limen_treaty::model::NestRange;
 
 use crate::{
     basis::pend::{Discovery, HOLDING_TURNS, HoldingAccess, Sweep},
-    cross::ReserveIssuer,
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
@@ -66,11 +65,6 @@ impl ContextRef {
 }
 
 impl<'control, 'scope> NestWorker<'control, 'scope> {
-    /// Borrow the actual installed Usage through a reservation issuance operation.
-    pub fn reserve_issuer(&self) -> ReserveIssuer<'_, 'control, 'scope> {
-        ReserveIssuer::new(self.binding(), &self.native.root, self.qualification())
-    }
-
     /// Deliver one outstanding revoke to its resident recovery owner.
     /// The affected Span or Mapping remains indexed through native retirement.
     pub fn advance_reservation_revoke(

@@ -1,5 +1,5 @@
 //! A first, source-specific device view in the ordinary Nest address index.
-use super::{DeviceAccess, DeviceWork, Material, Projection, ProjectionPhase};
+use super::{DeviceAccess, DeviceWork, Material, Projection, ProjectionPhase, device_effect_slot};
 use crate::basis::{
     cell::{AccessId, AccessPreparation, Audience, Rights},
     nest::{
@@ -90,22 +90,15 @@ impl<W> NestWorker<'_, '_, W> {
                     let (at, view) =
                         state.prepare_mapping(context, Placement::Standalone, range, false)?;
                     let checked = prepared.check(held).map_err(Error::Table)?;
-                    let grant = permit
-                        .prepare_use(held, view.target())
-                        .map_err(Error::Pend)?;
-                    let access = input
-                        .accept(
-                            held,
-                            view.consumer(),
-                            Audience::reserved_source(reservation),
-                        )
-                        .map_err(Error::Cell)?;
-                    let mut projection = Projection::installing(
-                        rights,
-                        access,
-                        Some(grant.publish(held)),
-                        crate::metal::identity::treaty::Slot::new(0),
-                    );
+                    let (mut projection, _) = Projection::adopt(
+                        &input,
+                        view,
+                        Audience::reserved_source(reservation),
+                        Some(permit),
+                        None,
+                        device_effect_slot(),
+                        held,
+                    )?;
                     projection.phase = ProjectionPhase::Active;
                     let leaf = unsafe { checked.publish(held) };
                     work.only_mut().publish(

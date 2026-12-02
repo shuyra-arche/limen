@@ -4,7 +4,7 @@ use super::super::{
     Error, Nest, NestLocator, RecoveryAttempt, RecoveryDecision,
     recovery::{RecoveryExtent, publication::Publish},
 };
-use super::{Backend, Editor, MappingId, MappingSource, Placement, ProjectionPhase};
+use super::{Editor, MappingId, MappingSource, Placement, ProjectionPhase};
 use crate::basis::{
     cell::PreparedAccess,
     pend::{HOLDING_TURNS, MAX_DEPTH},
@@ -46,15 +46,15 @@ impl Editor<'_, '_, '_> {
             let audience = state.cpu_audience(self.binding.context(), input.audience)?;
             input.check_prepared(held, audience).map_err(Error::Cell)?;
             publish.validate(held, span, range, target)?;
-            let revision =
-                admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
-                    if view.projection.phase != ProjectionPhase::Active
-                        || !view.projection.rights.covers(publish.rights)
-                    {
-                        return Err(Error::Shut);
-                    }
-                    Ok(view.projection.revision)
-                })?;
+            binding.require_processor(held, id.context())?;
+            let revision = admission.with_view(binding, held, |view, _| {
+                if view.projection.phase != ProjectionPhase::Active
+                    || !view.projection.rights.covers(publish.rights)
+                {
+                    return Err(Error::Shut);
+                }
+                Ok(view.projection.revision)
+            })?;
             publish.record(held, id, revision);
             Ok(id)
         })?
@@ -150,7 +150,8 @@ impl Nest {
                 .source
                 .check_resident(held, extent.offset, target, input.held, input.publication)
                 .map_err(Error::Flat)?;
-            let ready = admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
+            binding.require_processor(held, id.context())?;
+            let ready = admission.with_view(binding, held, |view, _| {
                 Ok(view.projection.revision == revision
                     && view.projection.phase == ProjectionPhase::Active
                     && view.projection.rights.covers(r.terms.access))
