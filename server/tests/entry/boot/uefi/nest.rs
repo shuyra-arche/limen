@@ -9,7 +9,9 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
-use limen_server::basis::nest::{ContextStorage, DeviceStorage, ProcessorStorage, ProjectionStorage};
+use limen_server::basis::nest::{
+    ContextStorage, DeviceStorage, ProcessorStorage, ProjectionStorage,
+};
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::cross::delivery::{
@@ -24,8 +26,8 @@ use limen_server::{
         cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
         cell::table::{CellPage, TableError},
         nest::{
-            self, MappingStorage, Nest, NestId, NestReserve, CpuWorker, NestWorker, Phase, Progress,
-            SpanPhase, SpanStorage,
+            self, CpuWorker, MappingStorage, Nest, NestId, NestReserve, NestWorker, Phase,
+            Progress, SpanPhase, SpanStorage,
         },
         pend::{self, BranchId, DirectSlot},
         room::{Admissions, Occupancy, Participants},

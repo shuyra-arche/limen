@@ -743,8 +743,7 @@ impl CpuWorker<'_, '_> {
                 if !owns(&original.projection.access)
                     && !original
                         .projection
-                        .target
-                        .as_ref()
+                        .target()
                         .and_then(|target| target.replacement.as_ref())
                         .is_some_and(owns)
                 {

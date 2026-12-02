@@ -18,7 +18,7 @@ use limen_server::{
         cell::CellSlot,
         cell::table::{CellPage, TableError, publish as publish_table_cell},
         nest::{
-            self, ContextStorage, MappingStorage, Nest, NestReserve, CpuWorker, Progress,
+            self, ContextStorage, CpuWorker, MappingStorage, Nest, NestReserve, Progress,
             SpanStorage,
         },
         pend::{

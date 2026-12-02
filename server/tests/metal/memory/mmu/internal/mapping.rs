@@ -35,7 +35,7 @@ use limen_server::{
             MaintenanceZero,
         },
         nest::{
-            self, NestReserve, CpuWorker, ProjectionId, ProjectionPhase, ProjectionProgress,
+            self, CpuWorker, NestReserve, ProjectionId, ProjectionPhase, ProjectionProgress,
             RevocationProgress,
         },
         pend::{self, DirectSlot, HoldingAccess, initial::InitialSpend},

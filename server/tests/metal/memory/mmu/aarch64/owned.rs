@@ -2,7 +2,9 @@
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::nest::{ContextClose, ContextPublication, Qualification};
-use limen_server::basis::nest::{ContextStorage, DeviceStorage, ProcessorStorage, ProjectionStorage};
+use limen_server::basis::nest::{
+    ContextStorage, DeviceStorage, ProcessorStorage, ProjectionStorage,
+};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
 
