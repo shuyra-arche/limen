@@ -45,9 +45,9 @@ mod context;
 pub use context::{
     AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
     ContextPublication, ContextRights, ContextStorage, CpuUse, CustodyPosition, DeviceRoot,
-    DeviceStorage, MemberStorage, ProcessorSource, ProcessorStorage, RequesterAssociation,
-    RequesterBinding, RequesterControl, RequesterMembers, RequesterPairObservation, RequesterPeer,
-    RequesterProgress, RequesterSlot,
+    DeviceStorage, MemberStorage, PreparedSharedOffer, ProcessorSource, ProcessorStorage,
+    RequesterAssociation, RequesterBinding, RequesterControl, RequesterMembers,
+    RequesterPairObservation, RequesterPeer, RequesterProgress, RequesterSlot,
 };
 use context::{ContextIndex, Custody, DeviceMaterial, Materials};
 pub(crate) use context::{CpuAssociation, CpuGate};

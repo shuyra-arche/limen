@@ -985,8 +985,8 @@ impl Editor<'_, '_, '_> {
                 {
                     return Err(Error::State);
                 }
-                self.work.finish(true);
                 if original.projection.phase() == ProjectionPhase::Installing {
+                    self.work.finish(true);
                     original.projection.activate();
                     Ok(ProjectionProgress::Active)
                 } else {

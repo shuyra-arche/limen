@@ -1053,6 +1053,7 @@ fn retain_other_context(
 fn drain_last_context(
     nest: &'static Nest,
     owner: &mut CpuWorker<'_, '_>,
+    tree: &Tree<'_>,
     other: (
         Node,
         nest::ContextId,
@@ -1068,6 +1069,7 @@ fn drain_last_context(
         nest.context_cpu_use(last_context),
         Ok(Some(nest::CpuUse::Starting(smp::peer())))
     );
+    distinct::protect_during_close(owner, tree);
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
     smp::withdraw_context(last_context);
@@ -1351,7 +1353,7 @@ pub fn check(boot: &mut Boot<'_>) {
     unsafe { asm!("ld {}, 0({})", out(reg) witness, in(reg) ALIAS, options(nostack, readonly)) };
     assert_eq!(witness, WITNESS.0[0]);
     limen_server::metal::platform::boot::treaty::write("BEGIN owned root retirement\n");
-    drain_last_context(nest, &mut owner, other);
+    drain_last_context(nest, &mut owner, &tree, other);
     assert_eq!(Context::current(), Some(Context::BARE));
     // More than one real subtree is owned by this root. Each refund
     // must settle before its detached original branch can disappear.

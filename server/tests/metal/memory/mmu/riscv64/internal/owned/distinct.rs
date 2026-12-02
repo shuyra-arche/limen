@@ -51,7 +51,31 @@ impl Data {
         }
     }
 
-    fn admit(
+    fn map(
+        &'static self,
+        owner: &mut CpuWorker<'_, '_>,
+        cell: CellId,
+        address: u64,
+    ) -> ProjectionId {
+        let id = self.stage_map(owner, cell, address);
+        assert_eq!(
+            unsafe { owner.advance_projection(id, Fast) },
+            Ok(ProjectionProgress::Active)
+        );
+        let observed = owner
+            .mapping_at(InternalAddress::new(address).into())
+            .unwrap()
+            .unwrap();
+        assert_eq!(observed.id, id.mapping());
+        assert_eq!(observed.target.cell, cell);
+        assert_eq!(
+            observed.target.bytes,
+            ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap(),
+        );
+        id
+    }
+
+    fn stage_map(
         &'static self,
         owner: &mut CpuWorker<'_, '_>,
         cell: CellId,
@@ -73,27 +97,7 @@ impl Data {
             )
             .unwrap();
         let address = InternalAddress::new(address);
-        let id =
-            unsafe { owner.map(Placement::Standalone, address, &self.input, input, Fast) }.unwrap();
-        let observed = owner.mapping_at(address.into()).unwrap().unwrap();
-        assert_eq!(observed.id, id.mapping());
-        assert_eq!(observed.target.cell, cell);
-        assert_eq!(observed.target.bytes, bytes);
-        id
-    }
-
-    fn map(
-        &'static self,
-        owner: &mut CpuWorker<'_, '_>,
-        cell: CellId,
-        address: u64,
-    ) -> ProjectionId {
-        let id = self.admit(owner, cell, address);
-        assert_eq!(
-            unsafe { owner.advance_projection(id, Fast) },
-            Ok(ProjectionProgress::Active)
-        );
-        id
+        unsafe { owner.map(Placement::Standalone, address, &self.input, input, Fast) }.unwrap()
     }
 
     fn refund(&self, cell: CellId, expected: AllocationId) {
@@ -158,7 +162,7 @@ pub(super) fn check_empty_domain() -> Domain {
     static NEXT: DirectSlot<nest::NestManagement> = DirectSlot::new();
     static CONTROLS: [DirectSlot<nest::ContextPermit>; 4] = [const { DirectSlot::new() }; 4];
     static CONTEXT_CLOSES: [ContextClose; 4] = [const { ContextClose::new() }; 4];
-    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
+    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<2> =
         limen_server::basis::nest::AssociationStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut PEER_NEST)).write(
@@ -427,29 +431,31 @@ pub(super) fn close() {
         .unwrap();
     let original = owner.context();
     let nest = unsafe { (&*(&raw const PEER_NEST)).assume_init_ref() };
+    static mut OFFER: MaybeUninit<limen_server::metal::memory::mmu::internal::Peer> =
+        MaybeUninit::uninit();
+    let processor = usize::from(smp::peer() == 0);
+    let offered = unsafe {
+        owner.share_installed_context::<3, 2, 38>(
+            owner.prepare_shared_offer::<3, 2>().unwrap(),
+            processor,
+            &mut *(&raw mut OFFER),
+        )
+    }
+    .unwrap();
+    let active = nest.context_projection(original).unwrap().unwrap();
+    let cold = PEER.stage_map(owner, mapping.target.cell, ADDRESS + 2 * PAGE);
+    let pending = PEER.stage_map(owner, mapping.target.cell, ADDRESS + PAGE);
+    assert_eq!(
+        unsafe { owner.advance_projection(pending, Fast) },
+        Ok(ProjectionProgress::Pending)
+    );
     static QUALIFIED_RESERVE: DirectSlot<nest::NestReserve> = DirectSlot::new();
-    let active = owner
-        .next_mapping_projection(mapping.id, None)
-        .unwrap()
-        .unwrap();
-    let protecting = PEER.map(owner, mapping.target.cell, ADDRESS + 2 * PAGE);
-    // The same physical Cell may back a second view. Admit it but do not
-    // claim its native install before closing the permanent qualification.
-    let installing = PEER.admit(owner, mapping.target.cell, ADDRESS + PAGE);
-    assert_eq!(
-        owner.observe_projection(installing).unwrap().phase,
-        nest::ProjectionPhase::Installing
-    );
-    assert_eq!(
-        owner.begin_protect(protecting, 1, Rights::READ, None, Fast),
-        Ok(2)
-    );
-    assert_eq!(
-        owner.observe_projection(protecting).unwrap().phase,
-        nest::ProjectionPhase::Protecting
-    );
     owner.qualification().close().unwrap();
     assert_eq!(nest.observe(owner.id()).unwrap().phase, nest::Phase::Open);
+    assert_eq!(
+        nest.observe_context(original).unwrap().phase,
+        nest::Phase::Open
+    );
     assert!(matches!(
         owner
             .reserve_issuer()
@@ -457,18 +463,20 @@ pub(super) fn close() {
         Err(nest::Error::Shut)
     ));
     assert_eq!(
-        nest.observe_context(original).unwrap().phase,
-        nest::Phase::Open
+        unsafe { owner.advance_projection(pending, Fast) },
+        Ok(ProjectionProgress::Pending)
     );
-    // The protection wave is already claimed; retire it first. No step
-    // may report a positive revision after the qualification closes.
-    for id in [protecting, installing, active] {
-        assert!((0..(CAPACITY * 8 + 16)).any(|_| {
-            let result = unsafe { owner.advance_projection(id, Fast) }.unwrap();
-            assert_ne!(result, ProjectionProgress::Active);
-            result == ProjectionProgress::Removed
-        }));
-        assert_eq!(owner.observe_mapping(id.mapping()), Err(nest::Error::Gone));
+    assert_eq!(
+        owner.observe_projection(pending).unwrap().phase,
+        nest::ProjectionPhase::Removing
+    );
+    offered.close();
+    assert!(offered.returned());
+    for id in [pending, cold, active] {
+        assert_eq!(
+            unsafe { owner.advance_projection(id, Fast) },
+            Ok(ProjectionProgress::Removed)
+        );
     }
     owner.shut_context(original).unwrap();
     assert!((0..(CAPACITY * 8 + 16)).any(|_| {
@@ -491,6 +499,66 @@ pub(super) fn close() {
         (&mut *(&raw mut OWNER)).assume_init_drop();
         (&mut *(&raw mut CONTROL)).assume_init_drop();
     }
+}
+
+#[inline(never)]
+pub(super) fn protect_during_close(owner: &mut CpuWorker<'_, '_>, tree: &Tree<'_>) {
+    use limen_server::metal::memory::mmu::internal::Peer;
+    static DATA: Data = Data::new();
+    static mut CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+    static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
+    static mut PEER: MaybeUninit<Peer> = MaybeUninit::uninit();
+    static RESULT: nest::ProtectCompletion = nest::ProtectCompletion::new();
+
+    let balance = tree.allowance.balance().unwrap();
+    let (cell, allocation) = unsafe {
+        DATA.publish(
+            tree,
+            &mut *(&raw mut CELL),
+            &mut *(&raw mut ACCESSES),
+            BASE + (PAGES as u64 - 1) * PAGE,
+        )
+    };
+    let view = DATA.map(owner, cell, ADDRESS);
+    let offered = unsafe {
+        owner.share_installed_context::<3, 2, 38>(
+            owner.prepare_shared_offer::<3, 2>().unwrap(),
+            smp::peer(),
+            &mut *(&raw mut PEER),
+        )
+    }
+    .unwrap();
+    let request = owner
+        .begin_protect_observed(view, 1, Rights::READ, None, &RESULT, Fast)
+        .unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(view, Fast) },
+        Ok(ProjectionProgress::Pending)
+    );
+    owner.qualification().close().unwrap();
+    assert_eq!(
+        owner.observe_context(owner.context()).unwrap().phase,
+        nest::Phase::Open
+    );
+    assert_eq!(RESULT.observe(request), Ok(None));
+    assert_eq!(
+        unsafe { owner.advance_projection(view, Fast) },
+        Ok(ProjectionProgress::Pending)
+    );
+    assert_eq!(owner.observe_projection(view).unwrap().revision, 1);
+    offered.close();
+    assert_eq!(
+        unsafe { owner.advance_projection(view, Fast) },
+        Ok(ProjectionProgress::Removed)
+    );
+    let result = nest::ProtectOutcome::Withdrawn(request);
+    assert_eq!(RESULT.observe(request), Ok(Some(result)));
+    RESULT.acknowledge(result).unwrap();
+    DATA.refund(cell, allocation);
+    assert_eq!(tree.allowance.balance(), Ok(balance));
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS qualification-close protect-pending=1 withdrawn-receipt=1 refund=1\n",
+    );
 }
 
 #[inline(never)]
@@ -560,6 +628,6 @@ pub(super) fn check(
     }
     assert_eq!(primary.allowance.balance(), Ok(before));
     limen_server::metal::platform::boot::treaty::write(
-        "PASS distinct-nests harts=2 same-va=1 distinct-cells=1 independent-writes=1 primary-unmapped=1 peer-still-live=1 exact-refund=1\n",
+        "PASS distinct-nests harts=2 same-va=1 distinct-cells=1 independent-writes=1 primary-unmapped=1 peer-still-live=1 qualification-close-cold=1 qualification-close-pending=1 qualification-close-active=1 exact-refund=1\n",
     );
 }

@@ -173,6 +173,11 @@ pub(super) fn check(
     static mut PEER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     static PROTECT: nest::ProtectCompletion = nest::ProtectCompletion::new();
     static RETIRE: nest::MappingRetirement = nest::MappingRetirement::new();
+    static RESERVE: DirectSlot<nest::NestReserve> = DirectSlot::new();
+    static mut STALE_OFFER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
+    static mut REVOKED_OFFER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
+    static mut CLOSED_CELL_OFFER: MaybeUninit<HartPeer> = MaybeUninit::uninit();
+    static mut AFTER_REJECTION: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     let balance = tree.allowance.balance().unwrap();
     let slot = unsafe {
@@ -190,29 +195,83 @@ pub(super) fn check(
         )
     };
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
-    let access = SOURCE
-        .prepare(
-            cell,
-            bytes,
-            cell::AccessRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ_WRITE,
-            ),
-            &ACCESS,
-            Fast,
-        )
-        .unwrap();
     let addr = InternalAddress::new(VA);
-    let mapping = unsafe { owner.map(Placement::Standalone, addr, &ACCESS, access, Fast) }.unwrap();
+    let map = |owner: &mut CpuWorker<'_, '_>, placement| {
+        let access = SOURCE
+            .prepare(
+                cell,
+                bytes,
+                cell::AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ_WRITE,
+                ),
+                &ACCESS,
+                Fast,
+            )
+            .unwrap();
+        let view = unsafe { owner.map(placement, addr, &ACCESS, access, Fast) }.unwrap();
+        assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Active));
+        view
+    };
+    let interval = addr.range(bytes.length()).unwrap().into();
+    let (reserve, revoker) = owner
+        .reserve_issuer()
+        .issue_reserve(&RESERVE, interval, Fast)
+        .unwrap();
+    let span = owner
+        .reserve_span_authorized(interval, reserve, Fast)
+        .unwrap();
+    let discovered = owner
+        .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+        .unwrap();
+    let revoked = map(owner, Placement::Reserved(span));
+    assert!(matches!(
+        unsafe {
+            owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+                discovered,
+                smp::peer(),
+                &mut *(&raw mut STALE_OFFER),
+            )
+        },
+        Err(nest::Error::Busy)
+    ));
+    revoker.revoke().unwrap();
+    assert_eq!(
+        owner.observe_projection(revoked).unwrap().phase,
+        nest::ProjectionPhase::Active
+    );
+    assert!(matches!(
+        unsafe {
+            owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+                owner
+                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+                    .unwrap(),
+                smp::peer(),
+                &mut *(&raw mut REVOKED_OFFER),
+            )
+        },
+        Err(nest::Error::Shut)
+    ));
+    assert_eq!(
+        unsafe { owner.advance_projection(revoked, Fast) },
+        Ok(Removed)
+    );
+    owner.begin_release_span(span).unwrap();
+    owner.finish_release_span(span).unwrap();
+    reserve.release().unwrap();
+
+    let mapping = map(owner, Placement::Standalone);
     let view = mapping;
-    assert_eq!(unsafe { owner.advance_projection(view, Fast) }, Ok(Active));
     owner
         .observe_retirement(mapping.mapping(), &RETIRE, Fast)
         .unwrap();
     unsafe { (VA as *mut u64).write_volatile(WORD - 1) };
     let original = unsafe {
         owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+            owner
+                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+                .unwrap(),
             smp::peer(),
             &mut *(&raw mut PEER),
         )
@@ -222,6 +281,9 @@ pub(super) fn check(
     assert!(matches!(
         unsafe {
             owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+                owner
+                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+                    .unwrap(),
                 smp::peer(),
                 &mut *(&raw mut DUPLICATE),
             )
@@ -307,45 +369,41 @@ pub(super) fn check(
     shared_third::advance(5);
     assert!(third.returned());
 
-    // A live logical Active snapshot is not permission to expose the Cell
-    // to another source. Close only its actual physical admission first.
-    let access = SOURCE
-        .prepare(
-            cell,
-            bytes,
-            cell::AccessRequest::for_admitted(
-                owner.context(),
-                owner.qualification().id(),
-                Rights::READ_WRITE,
-            ),
-            &ACCESS,
-            Fast,
-        )
-        .unwrap();
-    let closed = unsafe { owner.map(Placement::Standalone, addr, &ACCESS, access, Fast) }.unwrap();
-    assert_eq!(
-        unsafe { owner.advance_projection(closed, Fast) },
-        Ok(Active)
-    );
+    let closing = map(owner, Placement::Standalone);
     SOURCE.shut(cell, Fast).unwrap();
     assert_eq!(
-        owner.observe_projection(closed).unwrap().phase,
+        owner.observe_projection(closing).unwrap().phase,
         nest::ProjectionPhase::Active
     );
-    static mut REJECTED: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     assert!(matches!(
         unsafe {
             owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+                owner
+                    .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+                    .unwrap(),
                 smp::peer(),
-                &mut *(&raw mut REJECTED),
+                &mut *(&raw mut CLOSED_CELL_OFFER),
             )
         },
         Err(nest::Error::Shut)
     ));
     assert_eq!(
-        unsafe { owner.advance_projection(closed, Fast) },
+        unsafe { owner.advance_projection(closing, Fast) },
         Ok(Removed)
     );
+    let after = unsafe {
+        owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+            owner
+                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+                .unwrap(),
+            smp::peer(),
+            &mut *(&raw mut AFTER_REJECTION),
+        )
+    }
+    .unwrap();
+    after.close();
+    assert!(after.returned());
+
     SOURCE.release_grant(cell).unwrap();
     let mut material = None;
     unsafe { SOURCE.retire(cell, &mut material, Fast) }.unwrap();
@@ -358,6 +416,6 @@ pub(super) fn check(
     receipt.acknowledge().unwrap();
     assert_eq!(tree.allowance.balance(), Ok(balance));
     limen_server::metal::platform::boot::treaty::write(
-        "PASS shared-root harts=3 delayed-break=1 delayed-make=1 remote-write-fault=1 unit-resume=1 ipi-stop=1 delayed-unmap=1 refund=1\n",
+        "PASS shared-root harts=3 delayed-break=1 delayed-make=1 remote-write-fault=1 unit-resume=1 ipi-stop=1 delayed-unmap=1 reject-changed-set=1 reject-revoked-grant=1 reject-closed-cell=1 refund=1\n",
     );
 }

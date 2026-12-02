@@ -214,8 +214,7 @@ impl ContextIndex {
 
 impl super::NestLocator {
     pub(crate) fn has_context_units(self, id: ContextId) -> Result<bool, Error> {
-        self.state()
-            .acquire(|state| state.context_has_units(id))?
+        self.state().acquire(|state| state.context_has_units(id))?
     }
 
     pub(super) fn material_position(self, id: ContextId) -> Result<usize, Error> {
@@ -934,7 +933,33 @@ fn publish_context<R, P>(
     result.map_err(|e| (original.expect("rejected Context retains original root"), e))
 }
 
+/// The exact shared-root membership observed before an offer is attempted.
+#[must_use]
+pub struct PreparedSharedOffer<const P: usize, const U: usize> {
+    context: ContextId,
+    views: super::mapping::ContextViews<P>,
+    associations: [Option<(super::AssociationId, association::Stage)>; 3],
+    members: (usize, Option<[Option<crate::basis::unit::UnitId>; U]>),
+}
+
 impl CpuWorker<'_, '_> {
+    /// Capture the retained projection, source and Unit membership for one offer.
+    pub fn prepare_shared_offer<const P: usize, const U: usize>(
+        &self,
+    ) -> Result<PreparedSharedOffer<P, U>, Error> {
+        let context = self.context();
+        let qualification = self.qualification();
+        let views = self.binding().context_views::<P>(qualification)?;
+        self.locator.state().acquire(|state| {
+            Ok(PreparedSharedOffer {
+                context,
+                views,
+                associations: state.shared_associations(context, qualification)?,
+                members: state.shared_members::<U>(context)?,
+            })
+        })?
+    }
+
     /// Offer the installed tree to an additional CPU. The root retains two secondary positions.
     ///
     /// # Safety
@@ -948,6 +973,7 @@ impl CpuWorker<'_, '_> {
     #[cfg(limen_cooperative)]
     pub unsafe fn share_installed_context<const P: usize, const U: usize, const TURNS: usize>(
         &mut self,
+        offer: PreparedSharedOffer<P, U>,
         processor: usize,
         slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::Peer>,
     ) -> Result<&'static crate::metal::memory::mmu::internal::Peer, Error> {
@@ -963,13 +989,15 @@ impl CpuWorker<'_, '_> {
         let binding = self.locator;
         let context = self.context();
         let qualification = self.qualification();
-        let views = self.binding().context_views::<P>(qualification)?;
-        let (original_associations, original_members) = binding.state().acquire(|state| {
-            Ok::<_, Error>((
-                state.shared_associations(context, qualification)?,
-                state.shared_members::<U>(context)?,
-            ))
-        })??;
+        if offer.context != context {
+            return Err(Error::Scope);
+        }
+        let PreparedSharedOffer {
+            views,
+            associations: original_associations,
+            members: original_members,
+            ..
+        } = offer;
         let mut space = TurnWorkspace::<TURNS>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
@@ -1006,11 +1034,18 @@ impl CpuWorker<'_, '_> {
                 },
                 generation: crate::metal::identity::treaty::Generation::FIRST,
             };
-            record.peers[index] = Some(PeerUse {
+            let returned = record.peers[index].replace(PeerUse {
                 native: peer,
                 association: id,
             });
             state.attach_association(association_slot, id, None);
+            if let Some(original) = returned {
+                // The original peer may return between the reap and the native offer.
+                let position = state
+                    .association_position(original.association)
+                    .expect("original returned peer");
+                state.detach_association(position, original.association);
+            }
             Ok(peer)
         })?
     }

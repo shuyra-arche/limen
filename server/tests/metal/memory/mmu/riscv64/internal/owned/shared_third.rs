@@ -36,6 +36,9 @@ pub(super) fn start(owner: &mut CpuWorker<'_, '_>, boot: &Boot<'_>) -> &'static 
         .unwrap();
     let original = unsafe {
         owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+            owner
+                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+                .unwrap(),
             hart,
             &mut *(&raw mut SLOT),
         )

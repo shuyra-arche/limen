@@ -15,6 +15,7 @@ pub(crate) use effect::DeviceWork;
 pub(crate) use project::ProjectPosition;
 pub use project::ProjectRequest;
 
+pub(in crate::basis::nest) use projection::ContextViews;
 pub(crate) use projection::Editor;
 pub(crate) use projection::UNIT_VIEW_LIMIT;
 use projection::cpu_projection_input;
