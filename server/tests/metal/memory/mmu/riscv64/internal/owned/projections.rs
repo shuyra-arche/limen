@@ -1,12 +1,10 @@
 //! Two separately granted, actual ordinary views of one address and Cell.
 use super::*;
+use limen_server::cross::CpuContextSlot;
 use limen_server::{
     basis::{
         cell::{self, AccessId, AccessPreparation, AccessStorage, CellOrigin, Rights},
-        nest::{
-            CpuContextSlot, MappingRetirement, Placement, ProjectRequest, ProjectionId,
-            ProjectionProgress,
-        },
+        nest::{MappingRetirement, Placement, ProjectRequest, ProjectionId, ProjectionProgress},
         pend::{BranchRevoker, HoldingAccess},
     },
     metal::sync::treaty::TurnLock,

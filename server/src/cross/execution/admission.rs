@@ -1,9 +1,10 @@
 //! Trusted supply, participation and Unit publication.
 
+use crate::cross::CpuContextSlot;
 use crate::{
     basis::{
         cage::CageRef,
-        nest::{ContextId, ContextPermit, ContextRef, CpuContextSlot, CpuWorker, Nest},
+        nest::{ContextId, ContextPermit, ContextRef, CpuWorker, Nest},
         pend::{HOLDING_TURNS, HoldingAccess},
         room::{AdmissionId, Admissions, Occupancy, Participants, Processors, Room},
         unit::{self, KernelProfile, Queue, Stacks, UnitId, UnitRecord, Units},

@@ -1,10 +1,7 @@
 //! Discover and recheck the original logical fault and its selected route.
 use super::*;
 use crate::{
-    basis::{
-        cell::table::CellPage,
-        nest::{ContextId, ContextRef, CpuContextSlot},
-    },
+    basis::{cell::table::CellPage, nest::ContextRef},
     metal::{
         memory::mmu::internal::Usage,
         sync::treaty::{TurnAccess, TurnPlan},
@@ -23,16 +20,6 @@ impl CpuWorker<'_, '_> {
         qualify: impl FnOnce(ContextRef, &Usage<'_, '_, CellPage>) -> Result<FaultTarget, Error>,
     ) -> Result<FaultTarget, Error> {
         qualify(self.binding(), &self.native.payload.root)
-    }
-}
-
-impl CpuContextSlot {
-    pub(crate) fn with_fault_usage(
-        &self,
-        context: ContextId,
-        qualify: impl FnOnce(ContextRef, &Usage<'_, '_, CellPage>) -> Result<FaultTarget, Error>,
-    ) -> Result<FaultTarget, Error> {
-        self.with_editor(context, |editor| qualify(editor.binding, editor.root))
     }
 }
 

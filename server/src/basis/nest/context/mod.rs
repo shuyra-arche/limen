@@ -12,8 +12,9 @@ pub use device::RequesterBinding;
 pub type DeviceRoot = device::DeviceRoot<CellPage>;
 mod processor;
 mod requester;
+pub use processor::CpuUse;
 use processor::ProcessorState;
-pub use processor::{CpuContextSlot, CpuProgress, CpuUse};
+pub(crate) use processor::{CpuAssociation, CpuGate};
 pub use requester::{
     RequesterAssociation, RequesterControl, RequesterMembers, RequesterPairObservation,
     RequesterPeer, RequesterProgress, RequesterSlot,

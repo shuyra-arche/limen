@@ -1,6 +1,9 @@
 //! Joint admission of a Flat Resident page, an original Cell access and a Nest address.
 
+mod adoption;
 mod context;
+mod processor;
+pub use processor::{CpuContextSlot, CpuProgress};
 mod device;
 mod fixed;
 pub use context::RootObservation;

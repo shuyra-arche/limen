@@ -15,7 +15,7 @@ pub(crate) use effect::DeviceWork;
 pub(crate) use project::ProjectPosition;
 pub use project::ProjectRequest;
 
-pub(super) use projection::Editor;
+pub(crate) use projection::Editor;
 pub(crate) use projection::UNIT_VIEW_LIMIT;
 use projection::cpu_projection_input;
 pub(crate) use projection::{Projection, RequesterAudience};
@@ -392,7 +392,7 @@ pub(super) struct ActiveWork {
 
 /// The exact NestWorker owner is the bounded native step receiver. It does
 /// not expose another mapping index or forget a failed preparation.
-pub(super) struct Work {
+pub(crate) struct Work {
     slots: &'static mut [EffectSlot<Translation<CellPage>>],
     pub(super) prepared: Option<Translation<CellPage>>,
     pub(super) active: Option<ActiveWork>,
@@ -405,6 +405,10 @@ impl ActiveWork {
 }
 
 impl Work {
+    pub(crate) fn with_effects<const E: usize>(effects: &'static mut CpuEffects<E>) -> Self {
+        Self::new(effects.slots())
+    }
+
     pub(super) fn new(slots: &'static mut [EffectSlot<Translation<CellPage>>]) -> Self {
         Self {
             slots,

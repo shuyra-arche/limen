@@ -44,12 +44,13 @@ pub use qualification::Qualification;
 mod context;
 pub use context::{
     AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
-    ContextPublication, ContextRights, ContextStorage, CpuContextSlot, CpuProgress, CpuUse,
-    CustodyPosition, DeviceRoot, DeviceStorage, MemberStorage, ProcessorSource, ProcessorStorage,
-    RequesterAssociation, RequesterBinding, RequesterControl, RequesterMembers,
-    RequesterPairObservation, RequesterPeer, RequesterProgress, RequesterSlot,
+    ContextPublication, ContextRights, ContextStorage, CpuUse, CustodyPosition, DeviceRoot,
+    DeviceStorage, MemberStorage, ProcessorSource, ProcessorStorage, RequesterAssociation,
+    RequesterBinding, RequesterControl, RequesterMembers, RequesterPairObservation, RequesterPeer,
+    RequesterProgress, RequesterSlot,
 };
 use context::{ContextIndex, Custody, DeviceMaterial, Materials};
+pub(crate) use context::{CpuAssociation, CpuGate};
 pub(crate) mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
 mod recovery;
@@ -64,12 +65,13 @@ pub use recovery::{
 mod retirement;
 mod span;
 pub use authority::{NestReserve, RevocationProgress};
+pub(crate) use mapping::Work;
 pub use mapping::{
     CpuEffects, MappingId, MappingObservation, MappingStorage, Placement, ProjectRequest,
     ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress, ProjectionStorage,
     ProtectRequest,
 };
-use mapping::{MappingIndex, ProjectionIndex, Work};
+use mapping::{MappingIndex, ProjectionIndex};
 pub use retirement::{
     MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
     ProtectId, ProtectOutcome,
@@ -454,88 +456,6 @@ impl Nest {
         })
     }
 
-    /// Accept an already installed root with its original execution
-    /// qualification and publish the first Context grant in the same Turn.
-    /// Rejection returns the original Usage intact.
-    pub fn publish<'control, 'scope, const E: usize>(
-        &'static self,
-        root: Usage<'control, 'scope, CellPage>,
-        effects: &'static mut CpuEffects<E>,
-        source: &'static ProcessorSource,
-        initial: ContextPublication,
-        mode: TurnMode,
-    ) -> Result<
-        (
-            CpuWorker<'control, 'scope>,
-            super::pend::HoldingAccess<ContextPermit>,
-            super::pend::BranchRevoker,
-        ),
-        (
-            Usage<'control, 'scope, CellPage>,
-            &'static mut CpuEffects<E>,
-            Error,
-        ),
-    > {
-        if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
-            return Err((root, effects, Error::Busy));
-        }
-        let Some((_, context)) = root.installed() else {
-            return Err((root, effects, Error::State));
-        };
-        let mut workspace = TurnWorkspace::<6>::new();
-        let mut plan = workspace.plan();
-        plan.insert(&self.state).expect("original Nest");
-        if let Err(error) = source.plan(&mut plan) {
-            return Err((root, effects, error));
-        }
-        initial.plan(&mut plan);
-        let published = plan
-            .acquire(mode, |held| {
-                let state = held.access(&self.state).expect("original Nest");
-                let id = state.next_nest(self)?;
-                let context_id = state.contexts.next_id(id)?;
-                let association = state.prepare_association()?;
-                let original_source = source.prepare(held, context_id)?;
-                let (permit, revoker) =
-                    initial.publish(held, ContextPermit::fixed_management(context_id))?;
-                original_source.publish(held);
-                let state = held.access(&self.state).expect("original Nest");
-                state.publish_nest(self, id, None);
-                state.attach_installed(
-                    context_id,
-                    context,
-                    source.qualification(),
-                    association,
-                    original_source.id,
-                );
-                Ok((
-                    context_id,
-                    original_source,
-                    Some(state.contexts.take_materials()),
-                    permit,
-                    revoker,
-                ))
-            })
-            .map_err(Error::from)
-            .and_then(core::convert::identity);
-        match published {
-            Ok((id, original_source, context_material, permit, revoker)) => {
-                let locator = NestLocator::new(self, id.nest());
-                Ok((
-                    NestWorker {
-                        context_material,
-                        locator,
-                        native: InstalledCpu::adopt(locator, id, root, effects, original_source),
-                        scope: core::marker::PhantomData,
-                    },
-                    permit,
-                    revoker,
-                ))
-            }
-            Err(error) => Err((root, effects, error)),
-        }
-    }
-
     pub fn observe(&self, id: NestId) -> Result<Observation, Error> {
         self.state.acquire(|state| {
             let record = state.record(id)?;
@@ -574,6 +494,39 @@ impl<'control, 'scope> InstalledCpu<'control, 'scope> {
         let position =
             crate::metal::identity::treaty::Slot::new(0).expect("primary CPU custody position");
         Custody::new(locator, context, position, native)
+    }
+}
+
+pub(crate) struct AdoptedCpu {
+    locator: NestLocator,
+    context: ContextId,
+    material: Materials,
+    source: context::association::SourceUse,
+    permit: pend::HoldingAccess<ContextPermit>,
+    revoker: pend::BranchRevoker,
+}
+
+impl AdoptedCpu {
+    pub(crate) fn receive<'control, 'scope, const E: usize>(
+        self,
+        root: Usage<'control, 'scope, CellPage>,
+        effects: &'static mut CpuEffects<E>,
+    ) -> (
+        CpuWorker<'control, 'scope>,
+        pend::HoldingAccess<ContextPermit>,
+        pend::BranchRevoker,
+    ) {
+        let native = InstalledCpu::adopt(self.locator, self.context, root, effects, self.source);
+        (
+            NestWorker {
+                context_material: Some(self.material),
+                locator: self.locator,
+                native,
+                scope: core::marker::PhantomData,
+            },
+            self.permit,
+            self.revoker,
+        )
     }
 }
 

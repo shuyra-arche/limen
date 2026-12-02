@@ -79,7 +79,7 @@ impl CpuWorker<'_, '_> {
 }
 
 impl Editor<'_, '_, '_> {
-    pub(in crate::basis::nest) fn protect_selected(
+    pub(crate) fn protect_selected(
         &mut self,
         request: ProtectRequest,
         replacement: Option<(&'static AccessPreparation, AccessId)>,

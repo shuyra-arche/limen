@@ -125,7 +125,7 @@ impl CpuWorker<'_, '_> {
     }
 }
 impl super::super::mapping::Editor<'_, '_, '_> {
-    pub(in crate::basis::nest) unsafe fn publish_recovery(
+    pub(crate) unsafe fn publish_recovery(
         &mut self,
         attempt: RecoveryAttempt,
         input: RecoveryInput,

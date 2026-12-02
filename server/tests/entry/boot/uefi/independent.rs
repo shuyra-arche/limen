@@ -9,12 +9,10 @@ use core::{
 };
 use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::basis::nest::{DeviceStorage, ProcessorStorage, ProjectionStorage};
+use limen_server::cross::{CpuContextSlot, CpuProgress};
 use limen_server::{
     basis::{
-        nest::{
-            self, ContextStorage, CpuContextSlot, CpuProgress, MappingStorage, Nest, Progress,
-            SpanStorage,
-        },
+        nest::{self, ContextStorage, MappingStorage, Nest, Progress, SpanStorage},
         pend::DirectSlot,
     },
     entry::boot::{Boot, Retirement},

@@ -120,7 +120,7 @@ impl State {
 }
 
 impl Editor<'_, '_, '_> {
-    pub(in super::super) unsafe fn project(
+    pub(crate) unsafe fn project(
         &mut self,
         request: ProjectRequest,
         receiver: &'static AccessPreparation,

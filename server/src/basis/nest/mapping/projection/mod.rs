@@ -647,11 +647,44 @@ impl ProjectionAdmission {
     }
 }
 
-pub(in super::super) struct Editor<'a, 'control, 'scope> {
+pub(crate) struct Editor<'a, 'control, 'scope> {
     pub(in super::super) binding: ContextRef,
     pub(in super::super) root:
         &'a mut crate::metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
     pub(in super::super) work: &'a mut super::Work,
+}
+
+impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
+    pub(crate) fn processor(
+        binding: ContextRef,
+        root: &'a mut crate::metal::memory::mmu::internal::Usage<'control, 'scope, CellPage>,
+        work: &'a mut super::Work,
+    ) -> Self {
+        Self {
+            binding,
+            root,
+            work,
+        }
+    }
+
+    pub(crate) fn has_preparation(&self) -> bool {
+        self.work.prepared.is_some()
+    }
+
+    pub(crate) fn editing_projection(&self) -> Option<ProjectionId> {
+        self.work.active.as_ref().map(|work| work.id())
+    }
+
+    #[cfg(target_arch = "riscv64")]
+    pub(crate) fn with_fault_usage<R>(
+        &self,
+        query: impl FnOnce(
+            ContextRef,
+            &crate::metal::memory::mmu::internal::Usage<'_, '_, CellPage>,
+        ) -> R,
+    ) -> R {
+        query(self.binding, self.root)
+    }
 }
 
 impl<'control, 'scope> CpuWorker<'control, 'scope> {
@@ -828,7 +861,7 @@ impl CpuWorker<'_, '_> {
 }
 
 impl Editor<'_, '_, '_> {
-    pub(in super::super) fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
+    pub(crate) fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
         if let Some(translation) = self.work.prepared.as_mut() {
             assert!(matches!(
                 translation.phase(),
@@ -843,7 +876,7 @@ impl Editor<'_, '_, '_> {
         }
         Ok(())
     }
-    pub(in super::super) unsafe fn advance_projection(
+    pub(crate) unsafe fn advance_projection(
         &mut self,
         id: ProjectionId,
         mode: TurnMode,

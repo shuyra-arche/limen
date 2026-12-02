@@ -1,7 +1,8 @@
 //! Observe an exact Context using its original native owner.
 
+use crate::cross::CpuContextSlot;
 use crate::{
-    basis::nest::{ContextId, CpuContextSlot, CpuWorker, Error, Nest, NestWorker, Phase},
+    basis::nest::{ContextId, CpuWorker, Error, Nest, NestWorker, Phase},
     metal::memory::mmu::table::TableId,
 };
 

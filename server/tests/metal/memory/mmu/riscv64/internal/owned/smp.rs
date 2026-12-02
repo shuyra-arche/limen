@@ -13,6 +13,7 @@ use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::cross::execution::{self as handoff, Current, KernelBinding};
+use limen_server::cross::{CpuContextSlot, CpuProgress};
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -152,7 +153,7 @@ fn use_root(root: FrozenRoot, firmware: core::ops::Range<usize>) {
         .unwrap();
 }
 
-use limen_server::basis::nest::{ContextId, CpuContextSlot, CpuProgress, Nest};
+use limen_server::basis::nest::{ContextId, Nest};
 use limen_server::metal::memory::mmu::treaty::LocalContext;
 use limen_treaty::model::PhysicalAddress;
 

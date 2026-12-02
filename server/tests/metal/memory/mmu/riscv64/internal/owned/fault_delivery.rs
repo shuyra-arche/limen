@@ -3,6 +3,7 @@
 use super::*;
 use core::arch::naked_asm;
 use guest::execution::Resident;
+use limen_server::cross::CpuContextSlot;
 use limen_server::{
     basis::{
         nest::delivery,
@@ -126,7 +127,7 @@ fn start(
         .unwrap();
 }
 
-pub(super) fn on_peer(exec: &'static Resident, slot: &nest::CpuContextSlot, step: Step) {
+pub(super) fn on_peer(exec: &'static Resident, slot: &CpuContextSlot, step: Step) {
     match step {
         Step::StartWriter(nest, context, permit, span, address, value, sentinel) => {
             WRITE_BEFORE_FAULT

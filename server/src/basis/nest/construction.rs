@@ -307,93 +307,99 @@ impl Nest {
         Ok(progress)
     }
 
-    /// Add a real installed root and its original execution qualification to
-    /// the published domain. Existing grants and Contexts retain their generations.
-    pub fn attach_local_root<'control, 'scope, const E: usize>(
+    pub(crate) fn publish_cpu(
         &'static self,
-        management: HoldingAccess<NestManagement>,
-        root: Usage<'control, 'scope, CellPage>,
-        effects: &'static mut CpuEffects<E>,
+        context: Context,
         source: &'static ProcessorSource,
         initial: ContextPublication,
         mode: TurnMode,
-    ) -> Result<
-        (
-            CpuWorker<'control, 'scope>,
-            HoldingAccess<ContextPermit>,
-            BranchRevoker,
-        ),
-        (
-            Usage<'control, 'scope, CellPage>,
-            &'static mut CpuEffects<E>,
-            Error,
-        ),
-    > {
-        let accepted = (|| {
-            let (_, installed) = root.installed().ok_or(Error::State)?;
-            if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
-                return Err(Error::Busy);
-            }
-            let mut space = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
-            let mut plan = space.plan();
-            plan.insert(&self.state).expect("original Nest");
-            source.plan(&mut plan)?;
-            management.plan(&mut plan).map_err(Error::Pend)?;
-            initial.plan(&mut plan);
-            plan.acquire(mode, |held| {
-                let id = management.resolve(held).map_err(Error::Pend)?.0;
-                let state = held.access(&self.state).expect("original Nest");
-                let record = state.record(id)?;
-                if record.phase != Phase::Open {
-                    return Err(Error::Shut);
-                }
-                if record.custody != DirectoryLease::Available {
-                    return Err(Error::Busy);
-                }
-                if !root.supports_window(super::cpu_range(record.domain.ok_or(Error::State)?)) {
-                    return Err(Error::Scope);
-                }
-                let context = state.contexts.next_id(id)?;
-                let slot = state.prepare_association()?;
-                let original = source.prepare(held, context)?;
-                let (permit, revoker) =
-                    initial.publish(held, ContextPermit::fixed_management(context))?;
-                original.publish(held);
-                let state = held.access(&self.state).expect("original Nest");
-                state.attach_installed(
-                    context,
-                    installed,
-                    source.qualification(),
-                    slot,
-                    original.id,
-                );
-                Ok((
-                    ContextRef::candidate(self, context),
-                    original,
-                    Some(state.contexts.take_materials()),
-                    permit,
-                    revoker,
-                ))
-            })?
-        })();
-        match accepted {
-            Ok((binding, original, context_material, permit, revoker)) => Ok((
-                CpuWorker {
-                    locator: binding.nest,
-                    context_material,
-                    native: InstalledCpu::adopt(
-                        binding.nest,
-                        binding.context(),
-                        root,
-                        effects,
-                        original,
-                    ),
-                    scope: core::marker::PhantomData,
-                },
+    ) -> Result<AdoptedCpu, Error> {
+        let mut workspace = TurnWorkspace::<6>::new();
+        let mut plan = workspace.plan();
+        plan.insert(&self.state).expect("original Nest");
+        source.plan(&mut plan)?;
+        initial.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let state = held.access(&self.state).expect("original Nest");
+            let id = state.next_nest(self)?;
+            let context_id = state.contexts.next_id(id)?;
+            let association = state.prepare_association()?;
+            let original_source = source.prepare(held, context_id)?;
+            let (permit, revoker) =
+                initial.publish(held, ContextPermit::fixed_management(context_id))?;
+            original_source.publish(held);
+            let state = held.access(&self.state).expect("original Nest");
+            state.publish_nest(self, id, None);
+            state.attach_installed(
+                context_id,
+                context,
+                source.qualification(),
+                association,
+                original_source.id,
+            );
+            Ok(AdoptedCpu {
+                locator: NestLocator::new(self, id),
+                context: context_id,
+                source: original_source,
+                material: state.contexts.take_materials(),
                 permit,
                 revoker,
-            )),
-            Err(error) => Err((root, effects, error)),
-        }
+            })
+        })
+        .map_err(Error::from)
+        .and_then(core::convert::identity)
+    }
+
+    pub(crate) fn attach_cpu(
+        &'static self,
+        management: HoldingAccess<NestManagement>,
+        installed: Context,
+        source: &'static ProcessorSource,
+        initial: ContextPublication,
+        supports_window: impl FnOnce(NestRange) -> bool,
+        mode: TurnMode,
+    ) -> Result<AdoptedCpu, Error> {
+        let mut space = TurnWorkspace::<{ 6 + HOLDING_TURNS }>::new();
+        let mut plan = space.plan();
+        plan.insert(&self.state).expect("original Nest");
+        source.plan(&mut plan)?;
+        management.plan(&mut plan).map_err(Error::Pend)?;
+        initial.plan(&mut plan);
+        plan.acquire(mode, |held| {
+            let id = management.resolve(held).map_err(Error::Pend)?.0;
+            let state = held.access(&self.state).expect("original Nest");
+            let record = state.record(id)?;
+            if record.phase != Phase::Open {
+                return Err(Error::Shut);
+            }
+            if record.custody != DirectoryLease::Available {
+                return Err(Error::Busy);
+            }
+            if !supports_window(record.domain.ok_or(Error::State)?) {
+                return Err(Error::Scope);
+            }
+            let context = state.contexts.next_id(id)?;
+            let slot = state.prepare_association()?;
+            let original = source.prepare(held, context)?;
+            let (permit, revoker) =
+                initial.publish(held, ContextPermit::fixed_management(context))?;
+            original.publish(held);
+            let state = held.access(&self.state).expect("original Nest");
+            state.attach_installed(
+                context,
+                installed,
+                source.qualification(),
+                slot,
+                original.id,
+            );
+            Ok(AdoptedCpu {
+                locator: NestLocator::new(self, id),
+                context,
+                source: original,
+                material: state.contexts.take_materials(),
+                permit,
+                revoker,
+            })
+        })?
     }
 }

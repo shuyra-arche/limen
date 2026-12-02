@@ -1,13 +1,14 @@
 //! Publish a trusted page-fault description after the exact native departure.
 mod parked;
 mod qualification;
+use crate::cross::CpuContextSlot;
 pub use parked::Parked;
 
 use super::{Current, Error, UnitPool, check_dispatchers};
 use crate::{
     basis::{
         nest::FaultNotice,
-        nest::{ContextId, ContextPermit, CpuContextSlot, CpuWorker, FaultTarget, RecoveryAttempt},
+        nest::{ContextId, ContextPermit, CpuWorker, FaultTarget, RecoveryAttempt},
         pend::{self, HoldingAccess},
         room::{LeaveDestination, Occupancy, Room},
         sign::Sign,
