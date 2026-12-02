@@ -43,10 +43,21 @@ impl RequesterSlotId {
     }
 }
 
-/// One prepaid future association of an exact physical source with a Context.
+/// The exact association of a qualified requester with a Context. A prepaid
+/// reservation names this same identity before the original binding begins.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RequesterReservation {
+pub struct AssociationId {
     pub(in crate::basis) context: ContextId,
     pub(in crate::basis) source: RequesterSlotId,
     pub(super) generation: Generation,
+}
+
+impl AssociationId {
+    pub fn context(self) -> ContextId {
+        self.context
+    }
+
+    pub fn source(self) -> RequesterSlotId {
+        self.source
+    }
 }

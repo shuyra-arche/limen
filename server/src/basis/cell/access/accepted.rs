@@ -282,7 +282,7 @@ impl AcceptedAccess {
         &self,
         context: crate::basis::nest::identity::ContextId,
         source: crate::basis::nest::identity::RequesterSlotId,
-        reservation: Option<crate::basis::nest::identity::RequesterReservation>,
+        reservation: Option<crate::basis::nest::identity::AssociationId>,
     ) -> bool {
         let member = match reservation {
             Some(id) if id.context == context && id.source == source => {

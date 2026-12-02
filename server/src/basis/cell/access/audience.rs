@@ -4,7 +4,7 @@ use super::super::Error;
 
 #[cfg(limen_cooperative)]
 use crate::basis::{
-    nest::{ContextId, QualificationId, RequesterReservation, RequesterSlotId},
+    nest::{AssociationId, ContextId, QualificationId, RequesterSlotId},
     unit::UnitId,
 };
 
@@ -67,8 +67,8 @@ pub(in crate::basis) struct ContextAudience {
 pub(in crate::basis) enum SourceSelection {
     Open,
     Slot(RequesterSlotId),
-    Association(RequesterReservation),
-    Associations(&'static [RequesterReservation]),
+    Association(AssociationId),
+    Associations(&'static [AssociationId]),
 }
 
 #[cfg(limen_cooperative)]
@@ -139,7 +139,7 @@ impl Audience {
         )
     }
 
-    pub(in crate::basis) fn reserved_source(reservation: RequesterReservation) -> Self {
+    pub(in crate::basis) fn reserved_source(reservation: AssociationId) -> Self {
         Self::device(
             reservation.context,
             reservation.source.qualification(),
@@ -233,7 +233,7 @@ impl AccessRequest {
     pub fn for_reservations(
         context: ContextId,
         qualification: QualificationId,
-        members: &'static [RequesterReservation],
+        members: &'static [AssociationId],
         rights: Rights,
     ) -> Result<Self, Error> {
         if members.is_empty()

@@ -3,7 +3,7 @@ use super::{DeviceAccess, DeviceWork, Material, Projection, ProjectionPhase};
 use crate::basis::{
     cell::{AccessId, AccessPreparation, Audience, Rights},
     nest::{
-        ContextPermit, Error, NestManagement, NestWorker, ProjectionId, RequesterReservation,
+        AssociationId, ContextPermit, Error, NestManagement, NestWorker, ProjectionId,
         RequesterSlot, mapping::Placement,
     },
     pend::{HOLDING_TURNS, HoldingAccess},
@@ -20,7 +20,7 @@ impl<W> NestWorker<'_, '_, W> {
         management: HoldingAccess<NestManagement>,
         permit: HoldingAccess<ContextPermit>,
         source: &'static RequesterSlot,
-        reservation: RequesterReservation,
+        reservation: AssociationId,
         address: ExternalAddress,
         receiver: &'static AccessPreparation,
         access: AccessId,

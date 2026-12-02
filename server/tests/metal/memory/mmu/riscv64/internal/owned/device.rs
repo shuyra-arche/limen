@@ -763,7 +763,7 @@ pub(super) fn check_binding(
         "PASS nest-requester-revoke ancestor=1 branch-handoff=1 active-withdrawn=1 late-withdrawn=1 caller-released=1 context-open=1\n",
     );
     let second = owner.bind_requester(id, admin, source, 5, Fast).unwrap();
-    assert_ne!(first, second);
+    assert_ne!(first.id(), second.id());
     assert_eq!(source.begin_unbind(first), Err(nest::Error::Gone));
     assert_eq!(
         owner.advance_requester(first, source, Fast),

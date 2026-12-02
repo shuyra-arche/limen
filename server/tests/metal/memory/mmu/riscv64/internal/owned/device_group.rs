@@ -13,7 +13,7 @@ pub(super) fn recover(
     // live worker from Context and source records and can only advance its cleanup.
     assert_eq!(nest.context_requester(context), Ok(Some(source.id())));
     let recovering = source.association().unwrap().unwrap();
-    assert_eq!(recovering.context, context);
+    assert_eq!(recovering.context(), context);
     let peer = source.observe_pair(recovering).unwrap().peer.unwrap();
     let duty = nest.exclusion_at(owner.id(), 0).unwrap().unwrap();
     assert_eq!(duty.source, source.id());

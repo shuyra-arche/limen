@@ -489,7 +489,7 @@ pub(super) fn check(
     source.cancel_reservation(stale).unwrap();
     let reserved = source.reserve(context).unwrap();
     assert_ne!(stale, reserved);
-    static mut MEMBERS: core::mem::MaybeUninit<[nest::RequesterReservation; 2]> =
+    static mut MEMBERS: core::mem::MaybeUninit<[nest::AssociationId; 2]> =
         core::mem::MaybeUninit::uninit();
     // Exclusive, once-run guest owns and freezes this storage before issuance.
     let members = unsafe { (&mut *(&raw mut MEMBERS)).write([stale, reserved]) };
@@ -613,6 +613,7 @@ pub(super) fn check(
     let binding = owner
         .bind_reserved_requester(second, admin, source, reserved, 3, Fast)
         .unwrap();
+    assert_eq!(binding.id(), reserved);
     let write = installed(owner, binding, source);
     assert_eq!(
         unsafe { owner.submit_requester_dma(read, source, size, WriteMemory, Fast) },

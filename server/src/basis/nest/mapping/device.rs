@@ -86,7 +86,7 @@ impl<W> NestWorker<'_, '_, W> {
         context: ContextId,
         permit: HoldingAccess<ContextPermit>,
         source: &'static RequesterSlot,
-        reservation: super::super::RequesterReservation,
+        reservation: super::super::AssociationId,
         receiver: &'static AccessPreparation,
         access: AccessId,
         mode: TurnMode,

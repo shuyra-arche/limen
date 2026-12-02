@@ -2,7 +2,7 @@
 mod dma;
 mod group;
 
-use super::super::{ProjectionId, Qualification, RequesterReservation};
+use super::super::{AssociationId, ProjectionId, Qualification};
 use super::device::{Controller as NativeController, RequesterBinding, UsePhase};
 use super::{
     ContextId, ContextOperation, ContextPermit, Error, Material, Nest, NestId, NestWorker, Phase,
@@ -23,8 +23,18 @@ use crate::metal::memory::mmu::treaty::device::source::{Route, SourceProvider};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequesterAssociation {
-    pub context: ContextId,
+    id: AssociationId,
     pub binding: RequesterBinding,
+}
+
+impl RequesterAssociation {
+    pub fn id(self) -> AssociationId {
+        self.id
+    }
+
+    pub fn context(self) -> ContextId {
+        self.id.context()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,7 +46,6 @@ pub enum RequesterProgress {
 
 #[derive(Clone, Copy)]
 struct Association {
-    reservation: Option<RequesterReservation>,
     original: RequesterAssociation,
     projection: Option<ProjectionId>,
     withdrawing: bool,
@@ -47,7 +56,7 @@ struct Association {
 /// occupies this Context, and each continuous bind has its own Pend ordinal.
 #[derive(Clone, Copy)]
 pub(super) struct Member {
-    source: RequesterSlotId,
+    id: AssociationId,
     grant: Option<Registration>,
     revoking: bool,
 }
@@ -84,12 +93,12 @@ enum SourcePhase {
 
 enum Position {
     Vacant,
-    Reserved(RequesterReservation),
+    Reserved(AssociationId),
     Occupied(Association),
 }
 
 impl Position {
-    fn reservation(&self) -> Option<RequesterReservation> {
+    fn reservation(&self) -> Option<AssociationId> {
         match self {
             Self::Reserved(id) => Some(*id),
             _ => None,
@@ -201,7 +210,7 @@ impl RequesterSlot {
     }
 
     /// Reserve one original future association without enabling a native source.
-    pub fn reserve(&'static self, context: ContextId) -> Result<RequesterReservation, Error> {
+    pub fn reserve(&'static self, context: ContextId) -> Result<AssociationId, Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
         if local.phase == SourcePhase::Closing {
@@ -212,7 +221,7 @@ impl RequesterSlot {
                 return Err(Error::Busy);
             }
             let generation = Generation::next(local.generation).ok_or(Error::Exhausted)?;
-            let id = RequesterReservation {
+            let id = AssociationId {
                 context,
                 source: self.id(),
                 generation,
@@ -237,7 +246,7 @@ impl RequesterSlot {
 
     pub(in crate::basis::nest) fn while_reserved<R>(
         &self,
-        id: RequesterReservation,
+        id: AssociationId,
         action: impl FnOnce() -> Result<R, Error>,
     ) -> Result<R, Error> {
         let inner = self.0.try_borrow().map_err(|_| Error::Busy)?;
@@ -248,7 +257,7 @@ impl RequesterSlot {
         action()
     }
 
-    pub fn cancel_reservation(&self, id: RequesterReservation) -> Result<(), Error> {
+    pub fn cancel_reservation(&self, id: AssociationId) -> Result<(), Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
         if local.position.reservation() != Some(id) {
@@ -346,7 +355,7 @@ impl Nest {
             Ok(state
                 .context_record(context)?
                 .requester
-                .map(|member| member.source))
+                .map(|member| member.id.source()))
         })?
     }
 }
@@ -405,7 +414,7 @@ impl<W> NestWorker<'_, '_, W> {
         projection: ProjectionId,
         permit: HoldingAccess<ContextPermit>,
         source: &'static RequesterSlot,
-        reservation: RequesterReservation,
+        reservation: AssociationId,
         pscid: u32,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
@@ -432,7 +441,7 @@ impl<W> NestWorker<'_, '_, W> {
         pscid: u32,
         continuous: bool,
         projection: Option<ProjectionId>,
-        reservation: Option<RequesterReservation>,
+        reservation: Option<AssociationId>,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
         if context.nest() != self.id() {
@@ -452,6 +461,14 @@ impl<W> NestWorker<'_, '_, W> {
         if local.position.association().is_some() {
             return Err(Error::Busy);
         }
+        let association = match reservation {
+            Some(original) => original,
+            None => AssociationId {
+                context,
+                source: source.id(),
+                generation: Generation::next(local.generation).ok_or(Error::Exhausted)?,
+            },
+        };
         if local.control.function.enabled().map_err(|_| Error::State)? {
             return Err(Error::Busy);
         }
@@ -479,7 +496,7 @@ impl<W> NestWorker<'_, '_, W> {
                 return Err(Error::Scope);
             }
             if let Some(original) = &admission
-                && !original.device_active(nesting, held, source.id(), reservation)?
+                && !original.device_active(nesting, held, source.id(), Some(association))?
             {
                 return Err(Error::Shut);
             }
@@ -528,19 +545,22 @@ impl<W> NestWorker<'_, '_, W> {
             }
             let binding =
                 unsafe { custody.bind(&mut local.control.controller, local.input, pscid) }?;
-            let original = RequesterAssociation { context, binding };
+            let original = RequesterAssociation {
+                id: association,
+                binding,
+            };
             let grant = edge.map(|prepared| prepared.publish(held));
             let state = held.access(nesting.state()).expect("original Nest");
             state
                 .context_record(context)
                 .expect("validated Context")
                 .requester = Some(Member {
-                source: source.id(),
+                id: association,
                 grant,
                 revoking: false,
             });
+            local.generation = Some(association.generation);
             local.position = Position::Occupied(Association {
-                reservation,
                 original,
                 projection,
                 withdrawing: false,
@@ -558,7 +578,7 @@ impl<W> NestWorker<'_, '_, W> {
         source: &'static RequesterSlot,
         mode: TurnMode,
     ) -> Result<RequesterProgress, Error> {
-        if original.context.nest() != self.id() {
+        if original.context().nest() != self.id() {
             return Err(Error::Scope);
         }
         let mut inner = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
@@ -566,7 +586,7 @@ impl<W> NestWorker<'_, '_, W> {
         if local.position.association().map(|a| a.original) != Some(original) {
             return Err(Error::Gone);
         }
-        let context = original.context;
+        let context = original.context();
         let nesting = self.locator;
         // An accepted aperture belongs to exactly one preclaimed device
         // request. Keep its driver, tree and data exposure until all effects
@@ -604,7 +624,7 @@ impl<W> NestWorker<'_, '_, W> {
                 .context_record(context)?
                 .requester
                 .ok_or(Error::Gone)?;
-            if member.source != source.id() {
+            if member.id != original.id() {
                 return Err(Error::Scope);
             }
             Ok(member.grant)
@@ -631,17 +651,8 @@ impl<W> NestWorker<'_, '_, W> {
             let scope_open = source.qualification().is_open(held);
             let projected = admission
                 .as_ref()
-                .map(|original| {
-                    original.device_active(
-                        nesting,
-                        held,
-                        source.id(),
-                        local
-                            .position
-                            .association()
-                            .expect("original association")
-                            .reservation,
-                    )
+                .map(|admission| {
+                    admission.device_active(nesting, held, source.id(), Some(original.id()))
                 })
                 .transpose()?
                 .unwrap_or(true);
@@ -657,7 +668,7 @@ impl<W> NestWorker<'_, '_, W> {
             let parent = state.record(context.nest())?.phase;
             let record = state.context_record(context)?;
             let member = record.requester.ok_or(Error::Gone)?;
-            if member.source != source.id() || member.grant != grant {
+            if member.id != original.id() || member.grant != grant {
                 return Err(Error::Scope);
             }
             let position = record.material.ok_or(Error::Scope)?.index();

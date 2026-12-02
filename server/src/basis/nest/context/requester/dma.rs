@@ -95,7 +95,7 @@ impl<W> NestWorker<'_, '_, W> {
         if members == RequesterMembers::Both && direction == Direction::WriteMemory {
             return Err(Error::Scope);
         }
-        if original.context.nest() != self.id() || bytes.get() == 0 {
+        if original.context().nest() != self.id() || bytes.get() == 0 {
             return Err(Error::Scope);
         }
         let mut slot = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
@@ -113,10 +113,11 @@ impl<W> NestWorker<'_, '_, W> {
         let binding = self.locator;
         let admission = binding.projection_admission(projection)?;
         let (grant, position) = binding.state().acquire(|state| {
-            let record = state.context_record(original.context)?;
+            let record = state.context_record(original.context())?;
             Ok::<_, Error>((
                 record
                     .requester
+                    .filter(|member| member.id == original.id())
                     .and_then(|member| member.grant)
                     .ok_or(Error::Scope)?,
                 record.material.ok_or(Error::Scope)?.index(),
@@ -179,19 +180,19 @@ impl<W> NestWorker<'_, '_, W> {
         plan.acquire(mode, |held| {
             source.qualification().check_open(held)?;
             grant.check_admission(held).map_err(Error::Pend)?;
-            if !admission.device_active(binding, held, source.id(), run.reservation)? {
+            if !admission.device_active(binding, held, source.id(), Some(original.id()))? {
                 return Err(Error::Shut);
             }
             let state = held.access(binding.state()).expect("original Nest");
             let member = state
-                .context_record(original.context)?
+                .context_record(original.context())?
                 .requester
                 .ok_or(Error::Gone)?;
-            if member.source != source.id() || member.grant != Some(grant) || member.revoking {
+            if member.id != original.id() || member.grant != Some(grant) || member.revoking {
                 return Err(Error::Shut);
             }
             let current_position = state
-                .context_record(original.context)?
+                .context_record(original.context())?
                 .material
                 .ok_or(Error::Scope)?
                 .index();

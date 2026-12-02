@@ -449,7 +449,7 @@ impl ProjectionAdmission {
         binding: NestLocator,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
         source: super::super::RequesterSlotId,
-        reservation: Option<super::super::RequesterReservation>,
+        reservation: Option<super::super::AssociationId>,
     ) -> Result<bool, Error> {
         self.with_view(binding, super::Backend::Device, held, |view, _| {
             if !view
@@ -963,7 +963,7 @@ impl State {
         &mut self,
         id: ProjectionId,
         source: super::super::RequesterSlotId,
-        reservation: Option<super::super::RequesterReservation>,
+        reservation: Option<super::super::AssociationId>,
     ) -> Result<NestRange, Error> {
         let original = self.view(id)?;
         let range = original.range;
