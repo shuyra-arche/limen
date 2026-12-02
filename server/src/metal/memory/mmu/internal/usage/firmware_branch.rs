@@ -1,18 +1,18 @@
 //! An x86 CPU borrows its own preceding firmware branch for one local use.
 use super::{
-    BorrowedBranch, Exposure, LocalRoot, LocalTableError, Node, Stage, SwitchError, TableError,
-    TableMaterial, TurnMode,
+    BorrowedBranch, Exposure, LocalTableError, Node, Stage, SwitchError, TableError, TableMaterial,
+    TurnMode, Usage,
 };
 use crate::metal::memory::mmu::internal::table::live_entry;
-impl<M: TableMaterial> LocalRoot<'_, '_, M> {
+impl<M: TableMaterial> Usage<'_, '_, M> {
     /// The ready tree is still offline and was bound on this processor.
-    pub(crate) unsafe fn borrow_predecessor(
+    pub(super) unsafe fn borrow_predecessor(
         &mut self,
         original: core::ptr::NonNull<u64>,
         index: usize,
         mode: TurnMode,
     ) -> Result<(), LocalTableError<M::Error>> {
-        if self.stage != Stage::Prepared || !self.previous.is_current() {
+        if self.stage != Stage::AwaitingPredecessor || !self.previous.is_current() {
             return Err(SwitchError::Current.into());
         }
         let branch = BorrowedBranch {
@@ -42,7 +42,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
 
     /// Remove the local firmware loan before the independent tree can be
     /// returned for transfer. This operation never runs with a live successor.
-    pub(crate) fn release_predecessor(
+    pub(super) fn release_predecessor(
         &mut self,
         mode: TurnMode,
     ) -> Result<(), TableError<M::Error>> {

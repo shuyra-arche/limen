@@ -2,7 +2,11 @@
 
 use core::mem::MaybeUninit;
 
-use super::{Cell, CellAccess, CellId, CellPermit, CellSlot, CellTurn, Error, TableOwner};
+use super::{
+    AccessId, AccessPhase, AccessRecord, Admission, Cell, CellAccess, CellId, CellPermit, CellSlot,
+    CellTurn, Error, Record, Rights, Role, Storage, TableOwner, full_range,
+};
+use crate::metal::identity::treaty::{Generation, Key, Slot};
 use crate::{
     basis::pend::{self, LeafAuthorization, initial::Handle},
     metal::{
@@ -242,4 +246,186 @@ pub fn publish<F: TableFormat>(
                 error,
             )
         })
+}
+
+impl Cell {
+    fn table_permit<'held>(
+        &self,
+        held: &'held mut CellTurn<'_>,
+        permit: CellPermit,
+    ) -> Result<&'held mut Option<AccessRecord<AccessPhase>>, Error> {
+        let state = self.state(held)?;
+        let record = state.cell.as_ref().expect("live Cell");
+        if record.admission != Admission::Open {
+            return Err(Error::Shut);
+        }
+        let Role::Table(_) = record.role else {
+            return Err(Error::Scope);
+        };
+        if permit.cell != self.0.id
+            || permit.role != record.role
+            || permit.range != full_range(self.0.physical)
+            || permit.rights != Rights::READ_WRITE
+        {
+            return Err(Error::Scope);
+        }
+        state.accesses.table_mut()
+    }
+
+    pub(crate) fn prepare(
+        &self,
+        held: &mut CellTurn<'_>,
+        permit: CellPermit,
+    ) -> Result<CellAccess, Error> {
+        let record = self.table_permit(held, permit)?;
+        if record.is_some() {
+            return Err(Error::Access);
+        }
+        // The dedicated table slot is never recycled within this Cell.
+        let id = AccessId(Key::new(
+            self.0.id,
+            Slot::new(0).expect("dedicated access slot"),
+            Generation::FIRST,
+        ));
+        let (entry, access) =
+            AccessRecord::prepare(id, permit.range, permit.rights, AccessPhase::Prepared);
+        *record = Some(entry);
+        Ok(access)
+    }
+
+    pub(crate) fn accept(
+        &self,
+        held: &mut CellTurn<'_>,
+        permit: CellPermit,
+        access: &CellAccess,
+    ) -> Result<(), Error> {
+        let record = self.table_permit(held, permit)?;
+        let record = record.as_mut().ok_or(Error::Access)?;
+        record.check(access)?;
+        if record.state != AccessPhase::Prepared {
+            return Err(Error::Access);
+        }
+        if record.range != permit.range || record.rights != permit.rights {
+            return Err(Error::Scope);
+        }
+        record.state = AccessPhase::Accepted;
+        Ok(())
+    }
+
+    pub(crate) fn bytes<'held>(
+        &self,
+        held: &'held mut CellTurn<'_>,
+        access: &CellAccess,
+    ) -> Result<&'held mut [MaybeUninit<u8>], Error> {
+        let state = self.state(held)?;
+        let range = state.accesses.table_accepted(access)?.range;
+        let record = state.cell.as_mut().expect("live Cell");
+        let Storage::Exclusive(mapping) = &mut record.storage else {
+            return Err(Error::Access);
+        };
+        let start = usize::try_from(range.start().get()).map_err(|_| Error::Scope)?;
+        let end = usize::try_from(range.end().get()).map_err(|_| Error::Scope)?;
+        mapping.bytes().get_mut(start..end).ok_or(Error::Scope)
+    }
+
+    /// Locate the bytes of this exact accepted, retained table use. The
+    /// caller keeps both owners protected during any native access.
+    #[cfg(limen_cooperative)]
+    pub(crate) fn retained_table(
+        &self,
+        held: &mut CellTurn<'_>,
+        access: &CellAccess,
+    ) -> Result<core::ptr::NonNull<[MaybeUninit<u8>]>, Error> {
+        let state = self.state(held)?;
+        let registered = state.accesses.table_accepted(access)?;
+        if registered.range != full_range(self.0.physical)
+            || registered.rights != Rights::READ_WRITE
+        {
+            return Err(Error::Scope);
+        }
+        let record = state.cell.as_ref().expect("live Cell");
+        let Storage::Retained(storage) = &record.storage else {
+            return Err(Error::Access);
+        };
+        Ok(storage.bytes())
+    }
+
+    /// Retain the exact storage while ending its exclusive byte reference.
+    pub(crate) fn freeze(&self, held: &mut CellTurn<'_>, access: &CellAccess) -> Result<(), Error> {
+        let state = self.state(held)?;
+        state.accesses.table_accepted(access)?;
+        let record = state.cell.as_ref().expect("live Cell");
+        if !matches!(record.storage, Storage::Exclusive(_)) {
+            return Err(Error::Access);
+        }
+        let record = held.state.cell.take().expect("checked Cell access");
+        let Storage::Exclusive(mapping) = record.storage else {
+            unreachable!("checked exclusive mapping");
+        };
+        held.state.cell = Some(Record {
+            storage: Storage::Retained(mapping.into_retained()),
+            ..record
+        });
+        Ok(())
+    }
+
+    /// # Safety
+    /// The original owner has excluded all hardware and conflicting access to
+    /// this page and kept its original working mapping live.
+    pub(crate) unsafe fn thaw(
+        &self,
+        held: &mut CellTurn<'_>,
+        access: &CellAccess,
+    ) -> Result<(), Error> {
+        let state = self.state(held)?;
+        state.accesses.table_accepted(access)?;
+        let record = state.cell.as_ref().expect("live Cell");
+        if !matches!(record.storage, Storage::Retained(_)) {
+            return Err(Error::Access);
+        }
+        let record = held.state.cell.take().expect("checked Cell access");
+        let Storage::Retained(mapping) = record.storage else {
+            unreachable!("checked retained mapping");
+        };
+        held.state.cell = Some(Record {
+            storage: Storage::Exclusive(unsafe { mapping.into_exclusive() }),
+            ..record
+        });
+        Ok(())
+    }
+
+    /// Withdraw the original table's only private use and end its mapped borrow.
+    ///
+    /// The actual table owner has excluded publication to hardware and retains
+    /// the TableStore Turn. Prepared and accepted private uses both end here.
+    pub(in crate::basis) fn retire_private(
+        &self,
+        held: &mut CellTurn<'_>,
+        owner: TableOwner,
+        access: Option<&CellAccess>,
+    ) -> Result<Retired, Error> {
+        let state = self.state(held)?;
+        let record = state.cell.as_ref().expect("live Cell");
+        let registered = state.accesses.table()?;
+        if record.role != Role::Table(owner) || registered.is_some() != access.is_some() {
+            return Err(Error::Scope);
+        }
+        if let Some(access) = access {
+            registered.as_ref().expect("registered use").check(access)?;
+        }
+        if !matches!(record.storage, Storage::Exclusive(_)) {
+            return Err(Error::Access);
+        }
+        let Record {
+            allocation,
+            storage,
+            ..
+        } = state.cell.take().expect("validated Cell");
+        let Storage::Exclusive(_ended) = storage else {
+            unreachable!("checked exclusive mapping");
+        };
+        // Hardware reachability has ended and the former mapping is no longer used.
+        *state.accesses.table_mut().expect("validated table storage") = None;
+        Ok(unsafe { allocation.retire() })
+    }
 }

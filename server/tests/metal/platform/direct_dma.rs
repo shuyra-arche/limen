@@ -4,17 +4,17 @@ use core::{
     mem::MaybeUninit,
     sync::atomic::{AtomicBool, Ordering},
 };
+use limen_server::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
 use limen_server::{
     basis::{
         cell::{
-            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellConstruction,
-            CellId, CellSlot, Error, Rights,
+            AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin,
+            CellSlot, Error, Rights,
             direct::{ByteRequest, Operation, Outcome as CpuOutcome, Permit as CpuPermit},
-            dma::{CoherentWindow, DirectDma, DmaOwner, Outcome, Permit},
         },
-        nest::{DmaDirection, RequesterDma},
         pend::{DirectSlot, initial::InitialSpend},
     },
+    cross::direct_dma::{CoherentWindow, DirectDma, DmaOwner, Outcome, Permit},
     entry::boot::Boot,
     metal::{
         memory::{
@@ -49,6 +49,17 @@ static HOLD: AtomicBool = AtomicBool::new(false);
 static LOSE_ACK: AtomicBool = AtomicBool::new(false);
 fn order() {
     unsafe { asm!("fence iorw, iorw", options(nostack)) };
+}
+
+static CELL: CellOrigin = CellOrigin::new();
+static CLOSE_BEFORE_ENABLE: limen_server::metal::sync::treaty::TurnLock<Option<CellId>> =
+    limen_server::metal::sync::treaty::TurnLock::new(None);
+
+fn order_request() {
+    order();
+    if let Some(cell) = CLOSE_BEFORE_ENABLE.acquire(Option::take).unwrap() {
+        CELL.shut(cell, Fast).unwrap();
+    }
 }
 
 fn time() -> u64 {
@@ -143,7 +154,7 @@ fn controller(boot: &Boot<'_>) -> (DmaOwner, OriginalConfig) {
     static mut CONTROL: MaybeUninit<DirectDma> = MaybeUninit::uninit();
     let driver = unsafe { (&mut *(&raw mut DRIVER)).write(Driver(bar)) };
     let path = unsafe { CoherentWindow::admit(owned, bus) }.unwrap();
-    let control = unsafe { DirectDma::admit(source, driver, path, order) }
+    let control = unsafe { DirectDma::admit(source, driver, path, order_request) }
         .map_err(|(_, _, e)| e)
         .unwrap();
     (
@@ -155,7 +166,7 @@ fn controller(boot: &Boot<'_>) -> (DmaOwner, OriginalConfig) {
 /// Exercise the original resident RAM through four independent CPU byte
 /// grants while the coherent device has no pending command.
 fn cpu_word(
-    cell: &'static CellConstruction,
+    cell: &'static CellOrigin,
     id: CellId,
     offset: u64,
     write: Option<u32>,
@@ -199,7 +210,6 @@ fn cpu_word(
 static CPU: ByteRequest = ByteRequest::new();
 
 pub(super) fn check(boot: &Boot<'_>) {
-    static CELL: CellConstruction = CellConstruction::new();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
@@ -249,7 +259,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     let allowance = allowance.as_ref().unwrap();
     let original = allowance.balance().unwrap();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let (cell, allocation) = unsafe {
         ordinary_ram::publish_data(
@@ -267,7 +277,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         CELL.prepare(
             cell,
             ByteOffset::new(byte).range(ByteLength::new(4)).unwrap(),
-            AccessRequest::for_direct_dma(owner, rights),
+            owner.access_request(rights),
             &INPUT,
             Fast,
         )
@@ -363,6 +373,9 @@ pub(super) fn check(boot: &Boot<'_>) {
     CPU.shut().unwrap();
     // This transfer reaches hardware but loses the submit acknowledgement.
     let write = prepare(20, Rights::WRITE);
+    CLOSE_BEFORE_ENABLE
+        .acquire(|slot| *slot = Some(cell))
+        .unwrap();
     LOSE_ACK.store(true, Ordering::Release);
     assert_eq!(
         owner.submit(&INPUT, write, permit, DmaDirection::WriteMemory, Fast),
@@ -376,7 +389,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         CELL.prepare(
             cell,
             ByteOffset::new(24).range(ByteLength::new(4)).unwrap(),
-            AccessRequest::for_direct_dma(owner, Rights::READ),
+            owner.access_request(Rights::READ),
             &OTHER,
             Fast
         )
@@ -386,8 +399,8 @@ pub(super) fn check(boot: &Boot<'_>) {
     let sweep = revoke.revoke().unwrap();
     admin.shut().unwrap();
     assert!(admin.detach().is_err());
-    CELL.shut(cell, Fast).unwrap();
-    CELL.release(cell).unwrap();
+    assert!(CLOSE_BEFORE_ENABLE.acquire(|slot| slot.is_none()).unwrap());
+    CELL.release_grant(cell).unwrap();
     let mut cursor = CELL.closed_accesses(cell).unwrap();
     let accepted = (0..2).find_map(|_| match cursor.advance(Fast).unwrap() {
         AccessDiscovery::More => None,

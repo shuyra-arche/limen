@@ -5,6 +5,8 @@ mod binding;
 pub mod iommu;
 pub mod smmu;
 pub mod table;
+#[cfg(limen_cooperative)]
+pub mod usage;
 pub mod vtd;
 
 #[cfg(test)]

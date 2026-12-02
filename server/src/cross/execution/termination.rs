@@ -38,7 +38,7 @@ pub unsafe fn stop_ready_fixed(
     unit: UnitId,
 ) -> Result<(), Error> {
     room.check_scope(units.scope)?;
-    let original = crate::basis::nest::Binding::candidate(nest, context);
+    let original = crate::basis::nest::ContextRef::candidate(nest, context);
     let mut workspace = TurnWorkspace::<3>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");

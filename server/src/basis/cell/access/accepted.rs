@@ -4,9 +4,9 @@ use core::ptr;
 
 use limen_treaty::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange};
 
-use super::{
+use super::super::{
     AccessConsumer, AccessId, AccessPreparation, AccessState, Admission, Audience, CellAccess,
-    CellConstruction, CellSlot, Error, Rights, Role, TurnAccess, TurnPlan,
+    CellOrigin, CellSlot, Error, Rights, Role, TurnAccess, TurnPlan,
 };
 
 fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
@@ -18,9 +18,9 @@ fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Er
 
 /// Discovery snapshot of a real preparation. None of these copied values
 /// authorizes acceptance after dropping protection.
-pub(in crate::basis) struct PreparedAccess {
+pub(crate) struct PreparedAccess {
     receiver: &'static AccessPreparation,
-    source: &'static CellConstruction,
+    source: &'static CellOrigin,
     slot: &'static CellSlot,
     id: AccessId,
     range: ByteRange,
@@ -30,7 +30,7 @@ pub(in crate::basis) struct PreparedAccess {
 }
 
 impl AccessPreparation {
-    pub(in crate::basis) fn discover(&'static self, id: AccessId) -> Result<PreparedAccess, Error> {
+    pub(crate) fn discover(&'static self, id: AccessId) -> Result<PreparedAccess, Error> {
         let (slot, original_source, audience) = self.0.acquire(|state| {
             state
                 .as_ref()
@@ -65,6 +65,34 @@ impl AccessPreparation {
 }
 
 impl PreparedAccess {
+    /// Exclusively accept a retained ordinary Cell for the original direct consumer.
+    /// The original access record releases the direct gate when it settles.
+    pub(crate) fn accept_direct_dma(
+        &self,
+        held: &mut TurnAccess<'_>,
+        consumer: AccessConsumer,
+        owner: usize,
+    ) -> Result<AcceptedAccess, Error> {
+        let cell = held.access(&self.slot.0).expect("original Cell");
+        if cell.accesses.ordinary()?.active != 1 {
+            return Err(Error::Occupied);
+        }
+        if !matches!(
+            cell.cell.as_ref().ok_or(Error::Scope)?.storage,
+            super::super::Storage::Retained(_)
+        ) {
+            return Err(Error::Access);
+        }
+        let access = self.accept(held, consumer, Audience::DirectDma(owner))?;
+        held.access(&self.slot.0)
+            .expect("original Cell")
+            .accesses
+            .ordinary()
+            .expect("ordinary access")
+            .direct = true;
+        Ok(access)
+    }
+
     pub(in crate::basis) fn check_fixed_ram(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let cell = held
             .access(&self.slot.0)
@@ -72,7 +100,7 @@ impl PreparedAccess {
             .cell
             .as_ref()
             .ok_or(Error::Scope)?;
-        let super::Storage::Retained(ram) = &cell.storage else {
+        let super::super::Storage::Retained(ram) = &cell.storage else {
             return Err(Error::Access);
         };
         if ram
@@ -84,29 +112,29 @@ impl PreparedAccess {
             Err(Error::Scope)
         }
     }
-    pub(super) fn source(&self) -> &'static CellConstruction {
+    pub(in crate::basis::cell) fn source(&self) -> &'static CellOrigin {
         self.source
     }
-    pub(in crate::basis) fn region(&self) -> super::CellRegion {
-        super::CellRegion {
+    pub(in crate::basis) fn region(&self) -> super::super::CellRegion {
+        super::super::CellRegion {
             cell: self.id.0.scope(),
             bytes: self.range,
         }
     }
 
-    pub(in crate::basis) fn physical(&self) -> PhysicalRange {
+    pub(crate) fn physical(&self) -> PhysicalRange {
         self.physical
     }
 
-    pub(in crate::basis) fn rights(&self) -> Rights {
+    pub(crate) fn rights(&self) -> Rights {
         self.rights
     }
 
-    pub(in crate::basis) fn slot(&self) -> &'static CellSlot {
+    pub(crate) fn slot(&self) -> &'static CellSlot {
         self.slot
     }
 
-    pub(in crate::basis) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
+    pub(crate) fn plan<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
         plan.insert(&self.source.0).expect("original Cell holding");
         self.slot.plan(plan);
         plan.insert(&self.receiver.0)
@@ -129,7 +157,7 @@ impl PreparedAccess {
     ) -> Result<Audience, Error> {
         let cell_id = self.id.0.scope();
         let source = held.access(&self.source.0).expect("original Cell holding");
-        let original = CellConstruction::original(source, cell_id)?;
+        let original = CellOrigin::original(source, cell_id)?;
         let permit = original.holding.resolve()?;
         if !ptr::eq(original.cell.slot(), self.slot)
             || permit.cell != cell_id
@@ -210,7 +238,7 @@ impl PreparedAccess {
 
 /// Linear credential retained by the exact accepted consumer until settlement.
 #[must_use]
-pub(in crate::basis) struct AcceptedAccess {
+pub(crate) struct AcceptedAccess {
     slot: &'static CellSlot,
     access: CellAccess,
     // Selected by the physical issuer and checked at the joint commit.
@@ -256,17 +284,17 @@ impl AcceptedAccess {
         self.audience.covers(member) && self.target.covers(member)
     }
 
-    pub(in crate::basis) fn id(&self) -> AccessId {
+    pub(crate) fn id(&self) -> AccessId {
         self.access.id
     }
 
-    pub(in crate::basis) fn slot(&self) -> &'static CellSlot {
+    pub(crate) fn slot(&self) -> &'static CellSlot {
         self.slot
     }
 
     pub(in crate::basis) fn admission_open(
         &self,
-        held: &super::CellTurn<'_>,
+        held: &super::super::CellTurn<'_>,
     ) -> Result<bool, Error> {
         if !ptr::eq(held.slot, self.slot)
             || held.state.generation != Some(self.id().0.scope().generation)
@@ -278,10 +306,10 @@ impl AcceptedAccess {
 
     fn original_locked<'a>(
         &self,
-        held: &'a mut super::CellTurn<'_>,
+        held: &'a mut super::super::CellTurn<'_>,
         owner: AccessConsumer,
         extent: PhysicalRange,
-    ) -> Result<&'a mut super::AccessRecord, Error> {
+    ) -> Result<&'a mut super::super::AccessRecord, Error> {
         if !ptr::eq(held.slot, self.slot) {
             return Err(Error::Scope);
         }
@@ -305,7 +333,7 @@ impl AcceptedAccess {
     /// The target holding is revalidated by accept.
     pub(in crate::basis) fn check_protection(
         &self,
-        held: &mut super::CellTurn<'_>,
+        held: &mut super::super::CellTurn<'_>,
         owner: AccessConsumer,
         extent: PhysicalRange,
         old: Rights,
@@ -330,7 +358,7 @@ impl AcceptedAccess {
     /// Narrow the original accepted access once the consumer has retired its previous write or execute effect.
     pub(in crate::basis) fn narrow(
         &self,
-        held: &mut super::CellTurn<'_>,
+        held: &mut super::super::CellTurn<'_>,
         owner: AccessConsumer,
         extent: PhysicalRange,
     ) -> Result<(), Error> {
@@ -344,7 +372,7 @@ impl AcceptedAccess {
 
     fn check_pair(
         &self,
-        held: &mut super::CellTurn<'_>,
+        held: &mut super::super::CellTurn<'_>,
         owner: AccessConsumer,
         replacement: &Self,
         extent: PhysicalRange,
@@ -367,21 +395,21 @@ impl AcceptedAccess {
         Ok(new.rights)
     }
 
-    fn settle(&self, held: &mut super::CellTurn<'_>) {
+    fn settle(&self, held: &mut super::super::CellTurn<'_>) {
         let id = self.access.id;
         let store = held
             .state
             .accesses
             .ordinary()
             .expect("validated ordinary access store");
-        let key = super::Key::new(store.scope, id.0.slot(), id.0.generation());
+        let key = super::super::Key::new(store.scope, id.0.slot(), id.0.generation());
         store.remove(key);
     }
 
     /// Settle the old access after the consumer installs its replacement.
     pub(in crate::basis) fn settle_replaced(
         &self,
-        held: &mut super::CellTurn<'_>,
+        held: &mut super::super::CellTurn<'_>,
         owner: AccessConsumer,
         replacement: &Self,
         extent: PhysicalRange,
@@ -392,9 +420,9 @@ impl AcceptedAccess {
     }
 
     /// Validate every original access before settling any of them.
-    pub(in crate::basis) fn finish_locked(
+    pub(crate) fn finish_locked(
         &self,
-        held: &mut super::CellTurn<'_>,
+        held: &mut super::super::CellTurn<'_>,
         owner: AccessConsumer,
         extent: PhysicalRange,
         rights: Rights,

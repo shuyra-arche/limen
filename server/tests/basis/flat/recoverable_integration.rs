@@ -12,7 +12,7 @@ use super::{
 use crate::{
     basis::{
         cell::{
-            AccessPreparation, AccessStorage, CellConstruction, CellSlot, Error as CellError,
+            AccessPreparation, AccessStorage, CellOrigin, CellSlot, Error as CellError,
             MaintenancePhase, Rights,
         },
         flat::{
@@ -172,9 +172,9 @@ fn withdraw_candidate_with_history<const LOSE_HISTORY: bool>() {
         let allocation = material.id();
         let physical = material.physical();
         let slot = Box::leak(Box::new(
-            CellSlot::for_cells(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
+            CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
         ));
-        let construction = Box::leak(Box::new(CellConstruction::new()));
+        let construction = Box::leak(Box::new(CellOrigin::new()));
         let request = Box::leak(Box::new(MaintenanceRequest::new()));
         let page = PageOffset::new(0);
         let (material, denied) = flat
@@ -492,9 +492,9 @@ fn restore_and_preserve<const DELETE: bool>() {
     let allocation = material.id();
     let physical = material.physical();
     let cell_slot = Box::leak(Box::new(
-        CellSlot::for_cells(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
+        CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
     ));
-    let construction = Box::leak(Box::new(CellConstruction::new()));
+    let construction = Box::leak(Box::new(CellOrigin::new()));
     let request = Box::leak(Box::new(MaintenanceRequest::new()));
     let page = PageOffset::new(0);
     let (held, round, ticket) = flat
@@ -626,10 +626,10 @@ fn fulfill_preserve_and_refund<const DELETE: bool>(
     authority: &RecoveryHolding,
     [current, release, successor]: [&RecoveryHolding; 3],
     old_evidence: &ContentEvidence,
-    original: flat::HoldingInfo,
+    original: flat::HoldingObservation,
     version: NonZeroU64,
     allocation: AllocationId,
-    construction: &'static CellConstruction,
+    construction: &'static CellOrigin,
 ) {
     let held = original.held;
     let request = Box::leak(Box::new(MaintenanceRequest::new()));

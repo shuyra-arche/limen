@@ -3,12 +3,12 @@
 use crate::{
     basis::{
         cage::{self, CageOwner, Delivery, LocalHandle, LocalReceive},
-        nest::{self, LocalNest, NestIssuer, NestReserve, SpanId},
+        nest::{self, NestIssuer, NestReserve, NestWorker, SpanId},
         pend::{self, BranchRevoker, DeliveryMode, HOLDING_TURNS, HoldingAccess, RecordSlot},
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
-use limen_treaty::model::InternalRange;
+use limen_treaty::model::NestRange;
 
 use super::{
     HoldingSource,
@@ -130,10 +130,9 @@ pub fn derive_reserve_to_cage(
     storage: &'static RecordSlot<NestReserve>,
     owner: &CageOwner,
     receive: LocalReceive,
-    window: InternalRange,
+    window: NestRange,
     mode: TurnMode,
 ) -> Result<(LocalHandle, BranchRevoker), Error> {
-    nest::check_span_alignment(window)?;
     let delivery = owner.delivery(receive)?;
     let mut workspace = TurnWorkspace::<{ 1 + HOLDING_TURNS + 1 + 2 }>::new();
     let mut plan = workspace.plan();
@@ -149,8 +148,8 @@ pub fn derive_reserve_to_cage(
 
 pub fn reserve_nest_span(
     source: (CageSource<'_>, LocalHandle),
-    nest: &mut LocalNest<'_, '_>,
-    range: InternalRange,
+    nest: &mut NestWorker<'_, '_>,
+    range: NestRange,
     mode: TurnMode,
 ) -> Result<SpanId, Error> {
     nest.check_span_reservation(range)?;

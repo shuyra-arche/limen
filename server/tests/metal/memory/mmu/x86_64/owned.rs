@@ -5,9 +5,7 @@ use core::{
     ptr::{self, NonNull},
 };
 use limen_server::metal::memory::mmu::internal::InternalFormat;
-use limen_server::metal::memory::mmu::internal::{
-    LocalRoot, LocalTableError, map_leaf, read_private,
-};
+use limen_server::metal::memory::mmu::internal::{LocalTableError, Usage, map_leaf, read_private};
 
 use limen_server::{
     basis::cell::table::TableError,
@@ -96,21 +94,18 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     ))
     .unwrap();
     assert!(matches!(
-        unsafe {
-            LocalRoot::prepare_shared(root.store, root.id, &mut control, wrong, INHERITED, Fast)
-        },
+        unsafe { Usage::prepare_shared(root.store, root.id, &mut control, wrong, INHERITED, Fast) },
         Err(LocalTableError::Switch(SwitchError::Scope))
     ));
     assert!(matches!(
-        unsafe { LocalRoot::prepare_shared(root.store, root.id, &mut control, old, slot, Fast) },
+        unsafe { Usage::prepare_shared(root.store, root.id, &mut control, old, slot, Fast) },
         Err(LocalTableError::Switch(SwitchError::Scope))
     ));
     assert_eq!(read_private(root.store, root.id, INHERITED, Fast), Ok(0));
 
-    let mut active = unsafe {
-        LocalRoot::prepare_shared(root.store, root.id, &mut control, old, INHERITED, Fast)
-    }
-    .unwrap();
+    let mut active =
+        unsafe { Usage::prepare_shared(root.store, root.id, &mut control, old, INHERITED, Fast) }
+            .unwrap();
     let mut retired = None;
     assert_eq!(
         unsafe { root.store.retire_private(root.id, &mut retired, Fast) },

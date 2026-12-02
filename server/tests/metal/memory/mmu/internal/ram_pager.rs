@@ -51,7 +51,7 @@ pub(super) struct Eviction {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start(
     nest: &'static Nest,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     pager: Permit,
     peer: (ContextId, Permit),
     reserve: pend::HoldingAccess<NestReserve>,
@@ -72,7 +72,7 @@ pub(super) fn start(
     let (push, _) = queue_owner.issue_push(&PUSH, Fast).unwrap();
     let (pull, _) = queue_owner.issue_pull(&PULL, Fast).unwrap();
     let previous = owner
-        .reserve_recoverable_span(domain, reserve, window, Rights::READ_WRITE, Fast)
+        .reserve_recoverable_span(domain.into(), reserve, window, Rights::READ_WRITE, Fast)
         .unwrap();
     nest.configure_fault_route(previous, reserve, push, Fast)
         .unwrap();
@@ -82,7 +82,7 @@ pub(super) fn start(
     assert_eq!(owner.finish_release_span(previous), Err(nest::Error::Busy));
     owner.finish_release_span(previous).unwrap();
     let span = owner
-        .reserve_recoverable_span(domain, reserve, window, Rights::READ_WRITE, Fast)
+        .reserve_recoverable_span(domain.into(), reserve, window, Rights::READ_WRITE, Fast)
         .unwrap();
     nest.configure_fault_route(span, reserve, push, Fast)
         .unwrap();
@@ -132,7 +132,7 @@ pub(super) fn start(
     }
     .unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Active)
     );
     let route = Route {
@@ -147,7 +147,7 @@ pub(super) fn start(
     check_cancelled_wait(route);
     assert_material_busy(fill);
     let project = owner
-        .prepare_project(mapping, peer.0, peer.1, Rights::READ_WRITE)
+        .prepare_project(mapping.mapping(), peer.0, peer.1, Rights::READ_WRITE)
         .unwrap();
     let second = projections::project_from(project, select(peer.0, &PEER), &PEER).unwrap();
     projections::advance(second, ProjectionProgress::Active);
@@ -235,14 +235,14 @@ fn assert_material_busy(fill: &recovery_fill::Fill<'_>) {
 }
 
 impl Eviction {
-    pub(super) fn retire_peer(&self, owner: &mut LocalNest<'_, '_>) {
+    pub(super) fn retire_peer(&self, owner: &mut NestWorker<'_, '_>) {
         owner.unproject(self.second, 1).unwrap();
         projections::advance(self.second, ProjectionProgress::Removed);
     }
 }
 
 static ROUTE: TurnLock<Option<Route>> = TurnLock::new(None);
-static OUTPUT: TurnLock<Option<(RecoveryAttempt, MappingId, recovery_fill::Restored)>> =
+static OUTPUT: TurnLock<Option<(RecoveryAttempt, ProjectionId, recovery_fill::Restored)>> =
     TurnLock::new(None);
 // One synchronously lent, immutable offer. The major retains this value and
 // every reference in it until the peer has returned and reaped the Pager.
@@ -294,7 +294,7 @@ fn publish(
     attempt: RecoveryAttempt,
     fill: &recovery_fill::Fill<'_>,
     page: &recovery_fill::Restored,
-) -> MappingId {
+) -> ProjectionId {
     let access = fill
         .flat
         .select_recoverable(
@@ -362,7 +362,7 @@ pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
 }
 pub(super) fn restore(
     evicted: Eviction,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     fill: &recovery_fill::Fill<'_>,
 ) -> recovery_fill::Restored {
     fn share<T: Sync>(input: &T) -> *mut () {
@@ -370,7 +370,10 @@ pub(super) fn restore(
     }
     let r = evicted.route;
     assert_eq!(fill.flat.inspect(fill.page), Ok(None));
-    assert_eq!(owner.mapping_at(InternalAddress::new(r.address)), Ok(None));
+    assert_eq!(
+        owner.mapping_at(InternalAddress::new(r.address).into()),
+        Ok(None)
+    );
     let old = r.nest.recovery_decision(evicted.original).unwrap();
     r.nest.acknowledge_recovery(evicted.original, old).unwrap();
     smp::fault_work(Step::Refault);
@@ -395,12 +398,12 @@ pub(super) fn restore(
     let (attempt, mapping, page) = OUTPUT.acquire(|r| r.take().unwrap()).unwrap();
     assert_eq!(attempt, request);
     assert!(!r.nest.recovery_ready(attempt, Fast).unwrap());
-    projections::advance(mapping.projection(), ProjectionProgress::Active);
+    projections::advance(mapping, ProjectionProgress::Active);
     smp::fault_work(Step::Wake(true));
     smp::fault_work(Step::Resume(Some(UPDATED_WORD)));
     let decision = r.nest.recovery_decision(attempt).unwrap();
-    owner.retract_recovery(attempt, mapping).unwrap();
-    projections::advance(mapping.projection(), ProjectionProgress::Removed);
+    owner.retract_recovery(attempt, mapping.mapping()).unwrap();
+    projections::advance(mapping, ProjectionProgress::Removed);
     let RecoveryDecision::Published { input, .. } = decision else {
         panic!("accepted restore");
     };
@@ -408,7 +411,10 @@ pub(super) fn restore(
         projections::publish(r.context, attempt, input, &RESTORED, r.permit),
         Ok(mapping)
     );
-    assert_eq!(owner.mapping_at(InternalAddress::new(r.address)), Ok(None));
+    assert_eq!(
+        owner.mapping_at(InternalAddress::new(r.address).into()),
+        Ok(None)
+    );
     r.nest.acknowledge_recovery(attempt, decision).unwrap();
     assert_eq!(
         projections::publish(r.context, attempt, input, &RESTORED, r.permit),

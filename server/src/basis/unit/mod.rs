@@ -106,7 +106,7 @@ struct Bound<Binding> {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub enum KernelProfile {
     Direct,
-    LocalNest,
+    NestWorker,
 }
 
 /// The dispatch class appointed when publishing the original Unit.

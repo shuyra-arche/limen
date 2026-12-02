@@ -24,11 +24,11 @@ impl Funding {
 }
 
 #[inline(never)]
-pub(super) fn closures(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, address: u64) {
+pub(super) fn closures(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, address: u64) {
     static mut FUNDING: [Funding; 2] = [const { Funding::new() }; 2];
     static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
     let range = range(address, address + PAGE);
-    let (grant, _) = issuer.issue_reserve(&RESERVE, range, Fast).unwrap();
+    let (grant, _) = issuer.issue_reserve(&RESERVE, range.into(), Fast).unwrap();
     for (i, fund) in unsafe { &mut *(&raw mut FUNDING) }.iter_mut().enumerate() {
         let slot = fund.flat.write(FlatSlot::new(&mut fund.holdings).unwrap());
         let pages = PageCount::new(1);
@@ -70,7 +70,7 @@ pub(super) fn closures(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, addre
             )
             .unwrap();
         let span = owner
-            .reserve_recoverable_span(range, grant, &selection, Rights::READ, Fast)
+            .reserve_recoverable_span(range.into(), grant, &selection, Rights::READ, Fast)
             .unwrap();
         if i == 0 {
             roles[6].release().unwrap();

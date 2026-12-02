@@ -7,7 +7,7 @@ use limen_treaty::model::{
 
 use crate::{
     basis::{
-        cell::{AccessStorage, CellConstruction, CellSlot, MaintenanceMode, MaintenancePhase},
+        cell::{AccessStorage, CellOrigin, CellSlot, MaintenanceMode, MaintenancePhase},
         flat::MaintenanceSlice,
         flat::{
             FlatRetirement, FlatRight, FlatSlot, HoldingOperation, HoldingRequest, HoldingStorage,
@@ -143,9 +143,9 @@ fn boundaries() -> (ContentBoundary, ContentBoundary) {
     let storage = unsafe { MappedStorage::prepare(material, mapped) }
         .ok()
         .unwrap();
-    let construction = Box::leak(Box::new(CellConstruction::new()));
+    let construction = Box::leak(Box::new(CellOrigin::new()));
     let accesses = Box::leak(Box::new(AccessStorage::<1>::new()));
-    let slot = Box::leak(Box::new(CellSlot::for_cells(accesses).unwrap()));
+    let slot = Box::leak(Box::new(CellSlot::for_ordinary(accesses).unwrap()));
     let cell = construction
         .publish(slot, spending, storage, Fast)
         .ok()
@@ -300,7 +300,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
                 .err(),
             Some(ContentError::Busy)
         );
-        let bound = index.evidence(id).unwrap();
+        let bound = index.evidence(id, Phase::Open).unwrap();
         assert_eq!(
             resolve(bound, &first_proof, |verified| index
                 .plan_commit(
@@ -339,7 +339,11 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             index.replay(restored, first, Phase::Open),
             Err(ContentError::Scope)
         );
-        let bound = index.evidence(restored).unwrap();
+        assert!(matches!(
+            index.evidence(restored, Phase::Shutting),
+            Err(ContentError::Action)
+        ));
+        let bound = index.evidence(restored, Phase::Open).unwrap();
         let (unrelated, revoker) = issue(second, |_, _| {});
         assert_eq!(
             resolve(bound, &unrelated, |_| ()).err(),
@@ -444,7 +448,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             index.inspect(resumed, Phase::Shutting).unwrap().state,
             ContentState::Cancelled
         );
-        let bound = index.evidence(resumed).unwrap();
+        let bound = index.evidence(resumed, Phase::Open).unwrap();
         assert_eq!(
             resolve(bound, &resume_proof, |verified| index
                 .plan_commit(
@@ -476,7 +480,7 @@ fn decisions_preserve_original_boundaries_and_history_across_reuse() {
             .unwrap();
         let (discarded, discard_proof, _) =
             publish_prepared(&mut index, &mut holding, plan, discard);
-        let bound = index.evidence(discarded).unwrap();
+        let bound = index.evidence(discarded, Phase::Shutting).unwrap();
         assert_eq!(
             resolve(bound, &resume_proof, |_| ()).err(),
             Some(ContentError::Pend(pend::Error::Receiver))

@@ -1,15 +1,14 @@
 //! One ordinary RAM Cell accessed by its actual CPU consumer before paging.
 use super::*;
 use limen_server::basis::cell::{
-    AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellConstruction, Error,
-    Rights,
+    AccessDiscovery, AccessPreparation, AccessRequest, AccessStorage, CellOrigin, Error, Rights,
     direct::{ByteRequest, Operation, Outcome, Permit},
 };
 use limen_treaty::model::ByteOffset;
 
 #[inline(never)]
 pub(super) fn check(tree: &Tree<'_>) {
-    static DATA: CellConstruction = CellConstruction::new();
+    static DATA: CellOrigin = CellOrigin::new();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static INPUT: AccessPreparation = AccessPreparation::new();
@@ -24,7 +23,7 @@ pub(super) fn check(tree: &Tree<'_>) {
     let end = BASE + PAGES as u64 * PAGE;
     assert_eq!(Context::current(), Some(Context::BARE));
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let (cell, allocation) = unsafe {
         mapping::publish_data(
@@ -128,7 +127,7 @@ pub(super) fn check(tree: &Tree<'_>) {
         .submit(&INPUT, pending, last, Operation::Read, Fast)
         .unwrap();
     DATA.shut(cell, Fast).unwrap();
-    DATA.release(cell).unwrap();
+    DATA.release_grant(cell).unwrap();
     let mut material = None;
     assert!(unsafe { DATA.retire(cell, &mut material, Fast) }.is_err());
     let mut cursor = DATA.closed_accesses(cell).unwrap();

@@ -1,10 +1,11 @@
 //! A shared ordinary Mapping with independently authorized CPU and PCI EDU accesses.
 use super::*;
+use limen_server::metal::memory::access::treaty::dma::DmaDirection;
 #[path = "device_group.rs"]
 mod group;
 use limen_server::{
     basis::{
-        cell::{self, AccessPreparation, AccessRequest, AccessStorage, CellConstruction, Rights},
+        cell::{self, AccessPreparation, AccessRequest, AccessStorage, CellOrigin, Rights},
         nest::{MappingRetirement, Placement, ProjectionProgress},
     },
     metal::memory::mmu::{
@@ -20,7 +21,7 @@ type Link = TableBranch<CellPage, Sv39>;
 static mut NODES: [MaybeUninit<Table>; 9] = [const { MaybeUninit::uninit() }; 9];
 static mut LINKS: [[Link; 1]; 9] = [const { [Link::EMPTY] }; 9];
 static BUILD: [AllocationConstruction; 9] = [const { AllocationConstruction::new() }; 9];
-static CELLS: [CellSlot; 9] = [const { CellSlot::new() }; 9];
+static CELLS: [CellSlot; 9] = [const { CellSlot::for_table() }; 9];
 
 pub(super) fn empty_path(
     tree: &Tree<'_>,
@@ -52,11 +53,11 @@ pub(super) fn empty_path(
 
 #[inline(never)]
 fn third_view(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     tree: &Tree<'_>,
     format: Sv39,
-    mapping: nest::MappingId,
-    construction: &'static CellConstruction,
+    mapping: nest::ProjectionId,
+    construction: &'static CellOrigin,
     bytes: ByteRange,
     cell: cell::CellId,
     source: nest::RequesterSlotId,
@@ -83,7 +84,15 @@ fn third_view(
         )
         .unwrap();
     let id = owner
-        .project_device(mapping, context, admin, source, &ACCESS, access, Fast)
+        .project_device(
+            mapping.mapping(),
+            context,
+            admin,
+            source,
+            &ACCESS,
+            access,
+            Fast,
+        )
         .unwrap();
     assert_eq!(
         owner.advance_device_projection(id, Fast),
@@ -94,7 +103,7 @@ fn third_view(
 
 pub(super) fn check(
     nest: &Nest,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     tree: &Tree<'_>,
     format: Sv39,
     source: &'static nest::RequesterSlot,
@@ -103,7 +112,7 @@ pub(super) fn check(
 ) {
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static SOURCE: CellConstruction = CellConstruction::new();
+    static SOURCE: CellOrigin = CellOrigin::new();
     static SPEND: InitialSpend = InitialSpend::for_cells();
     static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
     static PRIMARY: AccessPreparation = AccessPreparation::new();
@@ -123,7 +132,7 @@ pub(super) fn check(
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     let range = extent(start, start + 2 * PAGE);
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let (cell, allocation) = unsafe {
         mapping::publish_data(
@@ -157,7 +166,7 @@ pub(super) fn check(
         )
         .unwrap();
     let mapping = unsafe { owner.map(Placement::Standalone, va, &PRIMARY, primary, Fast) }.unwrap();
-    let inline = mapping.projection();
+    let inline = mapping;
     assert_eq!(
         unsafe { owner.advance_projection(inline, Fast) },
         Ok(ProjectionProgress::Active)
@@ -174,20 +183,36 @@ pub(super) fn check(
     ] {
         let access = prepare(range, request);
         assert_eq!(
-            owner.project_device(mapping, context, grant, source.id(), &DEVICE, access, Fast),
+            owner.project_device(
+                mapping.mapping(),
+                context,
+                grant,
+                source.id(),
+                &DEVICE,
+                access,
+                Fast
+            ),
             Err(expected)
         );
         assert_eq!(DEVICE.observe(), Ok(Some(access)));
         DEVICE.cancel(access, Fast).unwrap();
         assert_eq!(unsafe { pte.read_volatile() }, 0);
     }
-    let project = |owner: &mut LocalNest<'_, '_>, permit, rights| {
+    let project = |owner: &mut NestWorker<'_, '_>, permit, rights| {
         let access = prepare(
             bytes,
             AccessRequest::for_requester(context, source.id(), rights),
         );
         owner
-            .project_device(mapping, context, permit, source.id(), &DEVICE, access, Fast)
+            .project_device(
+                mapping.mapping(),
+                context,
+                permit,
+                source.id(),
+                &DEVICE,
+                access,
+                Fast,
+            )
             .unwrap()
     };
     let first = project(owner, grant, Rights::READ);
@@ -200,7 +225,7 @@ pub(super) fn check(
     );
     assert!(
         owner
-            .mapping_projections(mapping)
+            .mapping_projections(mapping.mapping())
             .unwrap()
             .eq([inline, first])
     );
@@ -214,25 +239,28 @@ pub(super) fn check(
         cell,
         source.id(),
     );
-    assert_eq!(owner.mapping_projection_counts(mapping), Ok((3, 3)));
+    assert_eq!(
+        owner.mapping_projection_counts(mapping.mapping()),
+        Ok((3, 3))
+    );
     assert!(matches!(
-        owner.mapping_projections(mapping),
+        owner.mapping_projections(mapping.mapping()),
         Err(nest::Error::Capacity)
     ));
     assert_eq!(
-        owner.next_mapping_projection(mapping, None),
+        owner.next_mapping_projection(mapping.mapping(), None),
         Ok(Some(inline))
     );
     assert_eq!(
-        owner.next_mapping_projection(mapping, Some(inline)),
+        owner.next_mapping_projection(mapping.mapping(), Some(inline)),
         Ok(Some(third))
     );
     assert_eq!(
-        owner.next_mapping_projection(mapping, Some(third)),
+        owner.next_mapping_projection(mapping.mapping(), Some(third)),
         Ok(Some(first))
     );
     assert_eq!(
-        owner.next_mapping_projection(mapping, Some(first)),
+        owner.next_mapping_projection(mapping.mapping(), Some(first)),
         Ok(None)
     );
     let entry = unsafe { pte.read_volatile() };
@@ -257,7 +285,7 @@ pub(super) fn check(
     assert_eq!(DEVICE.observe(), Ok(Some(unrelated)));
     DEVICE.cancel(unrelated, Fast).unwrap();
     let size = ByteLength::new(4);
-    use nest::DmaDirection::{ReadMemory, WriteMemory};
+    use DmaDirection::{ReadMemory, WriteMemory};
     assert_eq!(
         unsafe { owner.submit_requester_dma(read, source, size, WriteMemory, Fast) },
         Err(nest::Error::Scope)
@@ -275,11 +303,15 @@ pub(super) fn check(
         Err(nest::Error::Scope)
     );
     let old_peer = source.observe_pair(read).unwrap().peer.unwrap();
-    let primary_route = read.binding.context();
+    let nest::RequesterBinding::Riscv(read_binding) = read.binding;
+    let primary_route = read_binding.context();
     assert_eq!(primary_route.device, 0x30);
     assert_eq!(old_peer.context().device, 0x38);
     assert_eq!(old_peer.context().root, primary_route.root);
     assert_eq!(old_peer.context().pscid, primary_route.pscid);
+    device::REVOKE_AT_ISSUE
+        .acquire(|slot| *slot = Some(revoke))
+        .unwrap();
     device::PEER_HOLD_DRAIN.store(true, Ordering::Release);
     unsafe { owner.submit_requester_group_dma(read, source, size, ReadMemory, Both, Fast) }
         .unwrap();
@@ -291,7 +323,11 @@ pub(super) fn check(
         unsafe { owner.submit_requester_dma(read, source, size, ReadMemory, Fast) },
         Err(nest::Error::Shut)
     );
-    let _sweep = revoke.revoke().unwrap();
+    assert!(
+        device::REVOKE_AT_ISSUE
+            .acquire(|slot| slot.is_none())
+            .unwrap()
+    );
     grant.release().unwrap();
     assert_eq!(unsafe { pte.read_volatile() }, entry);
     assert_eq!(group::recover(nest, owner, context, source), old_peer);
@@ -308,11 +344,11 @@ pub(super) fn check(
         0xfedc
     );
     assert_eq!(
-        owner.next_mapping_projection(mapping, Some(first)),
+        owner.next_mapping_projection(mapping.mapping(), Some(first)),
         Err(nest::Error::Gone)
     );
     assert_eq!(
-        owner.next_mapping_projection(mapping, Some(third)),
+        owner.next_mapping_projection(mapping.mapping(), Some(third)),
         Ok(None)
     );
     nest.settle_requester_exclusion(first_duty, source).unwrap();
@@ -320,7 +356,15 @@ pub(super) fn check(
     assert_eq!(nest.exclusion_at(owner.id(), 1), Ok(Some(third_duty)));
     let denied = prepare(bytes, device_access(source.id()));
     assert_eq!(
-        owner.project_device(mapping, context, admin, source.id(), &DEVICE, denied, Fast),
+        owner.project_device(
+            mapping.mapping(),
+            context,
+            admin,
+            source.id(),
+            &DEVICE,
+            denied,
+            Fast
+        ),
         Err(nest::Error::Conflict)
     );
     DEVICE.cancel(denied, Fast).unwrap();
@@ -329,9 +373,15 @@ pub(super) fn check(
         Err(nest::Error::Gone)
     );
     assert_eq!(unsafe { other_pte.read_volatile() }, entry);
-    assert_eq!(owner.mapping_projection_counts(mapping), Ok((2, 2)));
+    assert_eq!(
+        owner.mapping_projection_counts(mapping.mapping()),
+        Ok((2, 2))
+    );
     owner.unproject(third, 1).unwrap();
-    assert_eq!(owner.mapping_projection_counts(mapping), Ok((1, 2)));
+    assert_eq!(
+        owner.mapping_projection_counts(mapping.mapping()),
+        Ok((1, 2))
+    );
     assert_eq!(
         owner.advance_device_projection(third, Fast),
         Ok(ProjectionProgress::Removed)
@@ -357,13 +407,40 @@ pub(super) fn check(
     let (successor, _) = owner
         .derive_context(admin, &SUCCESSOR, nest::ContextRights::BindRequester, Fast)
         .unwrap();
+    static CLOSING: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    let (closing, stop) = owner
+        .derive_context(admin, &CLOSING, nest::ContextRights::BindRequester, Fast)
+        .unwrap();
+    let denied = arm(owner, witness, closing, source);
+    device::REVOKE_IN_PREFLIGHT
+        .acquire(|slot| *slot = Some(stop))
+        .unwrap();
+    assert_eq!(
+        unsafe { owner.submit_requester_group_dma(denied, source, size, ReadMemory, Both, Fast) },
+        Err(nest::Error::Pend(pend::Error::Revoked))
+    );
+    assert_eq!(source.observe_pair(denied).unwrap().pending, [false, false]);
+    returned(owner, denied, source);
+    closing.release().unwrap();
+
+    const PARTIAL_TAG: u32 = 0x5d3e_b187;
+    unsafe { word.write_volatile(PARTIAL_TAG) };
+    let partial = arm(owner, witness, successor, source);
+    device::LOSE_SUBMIT_ACK.store(true, Ordering::Release);
+    assert_eq!(
+        unsafe { owner.submit_requester_group_dma(partial, source, size, ReadMemory, Both, Fast) },
+        Err(nest::Error::State)
+    );
+    assert_eq!(source.observe_pair(partial).unwrap().pending, [true, false]);
+    returned(owner, partial, source);
     let next = arm(owner, witness, successor, source);
     successor.release().unwrap();
     let next_peer = source.observe_pair(next).unwrap().peer.unwrap();
     assert_ne!(next_peer, old_peer);
     assert_eq!(next_peer.context(), old_peer.context());
     assert_ne!(next, read);
-    assert_eq!(next.binding.context(), read.binding.context());
+    let nest::RequesterBinding::Riscv(next_binding) = next.binding;
+    assert_eq!(next_binding.context(), read_binding.context());
     assert_eq!(
         source.observe_pair(read).map(|v| v.pending),
         Err(nest::Error::Gone)
@@ -406,19 +483,41 @@ pub(super) fn check(
     let access = child.prepare(&DEVICE, Fast).unwrap();
     assert_eq!(
         owner.project_reserved_device(
-            mapping, context, admin, source, stale, &DEVICE, access, Fast
+            mapping.mapping(),
+            context,
+            admin,
+            source,
+            stale,
+            &DEVICE,
+            access,
+            Fast
         ),
         Err(nest::Error::Gone)
     );
     assert_eq!(
-        owner.project_device(mapping, context, admin, source.id(), &DEVICE, access, Fast),
+        owner.project_device(
+            mapping.mapping(),
+            context,
+            admin,
+            source.id(),
+            &DEVICE,
+            access,
+            Fast
+        ),
         Err(wrong_audience)
     );
     assert_eq!(DEVICE.observe(), Ok(Some(access)));
     assert_eq!(unsafe { pte.read_volatile() }, 0);
     let second = owner
         .project_reserved_device(
-            mapping, context, admin, source, reserved, &DEVICE, access, Fast,
+            mapping.mapping(),
+            context,
+            admin,
+            source,
+            reserved,
+            &DEVICE,
+            access,
+            Fast,
         )
         .unwrap();
     assert_ne!(first, second);
@@ -426,7 +525,9 @@ pub(super) fn check(
         owner.advance_device_projection(first, Fast),
         Err(nest::Error::Gone)
     );
-    owner.observe_retirement(mapping, &RECEIPT, Fast).unwrap();
+    owner
+        .observe_retirement(mapping.mapping(), &RECEIPT, Fast)
+        .unwrap();
     unsafe { word.write_volatile(0) };
     assert_eq!(
         owner.bind_reserved_requester(second, admin, source, stale, 3, Fast),
@@ -468,7 +569,7 @@ pub(super) fn check(
         unsafe { owner.advance_projection(inline, Fast) },
         Ok(ProjectionProgress::Removed)
     );
-    assert_eq!(RECEIPT.observe(mapping), Ok(None));
+    assert_eq!(RECEIPT.observe(mapping.mapping()), Ok(None));
     assert_ne!(unsafe { pte.read_volatile() }, 0);
     nest.shut_context_authorized(admin, Fast).unwrap();
     admin.release().unwrap();
@@ -476,7 +577,7 @@ pub(super) fn check(
         owner.advance_context_retirement(context, Fast),
         Ok(Progress::Pending)
     );
-    assert_eq!(RECEIPT.observe(mapping), Ok(None));
+    assert_eq!(RECEIPT.observe(mapping.mapping()), Ok(None));
     for _ in 0..3 {
         assert_eq!(
             owner.advance_requester(write, source, Fast),
@@ -486,14 +587,14 @@ pub(super) fn check(
             owner.advance_device_projection(second, Fast),
             Ok(ProjectionProgress::Pending)
         );
-        assert_eq!(RECEIPT.observe(mapping), Ok(None));
+        assert_eq!(RECEIPT.observe(mapping.mapping()), Ok(None));
         assert_ne!(unsafe { pte.read_volatile() }, 0);
     }
     device::HOLD_DRAIN.store(false, Ordering::Release);
     returned(owner, write, source);
     assert_eq!(
         unsafe { ((start + PAGE) as *const u32).read_volatile() },
-        TAG
+        PARTIAL_TAG
     );
 
     limen_server::metal::platform::boot::treaty::write(
@@ -506,12 +607,12 @@ pub(super) fn check(
     }
     assert_eq!(nest.observe_context(context), Err(nest::Error::Gone));
     RECEIPT
-        .acknowledge(RECEIPT.observe(mapping).unwrap().unwrap())
+        .acknowledge(RECEIPT.observe(mapping.mapping()).unwrap().unwrap())
         .unwrap();
-    assert_eq!(owner.mapping_at(va), Ok(None));
+    assert_eq!(owner.mapping_at(va.into()), Ok(None));
     SOURCE.shut(cell, Fast).unwrap();
     assert_eq!(child.prepare(&DEVICE, Fast), Err(cell::Error::Shut));
-    SOURCE.release(cell).unwrap();
+    SOURCE.release_grant(cell).unwrap();
     let mut material = None;
     unsafe { SOURCE.retire(cell, &mut material, Fast) }.unwrap();
     let mut receipt = None;
@@ -541,7 +642,7 @@ pub(super) fn check(
 }
 
 fn arm(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     projection: nest::ProjectionId,
     grant: pend::HoldingAccess<nest::ContextPermit>,
     source: &'static nest::RequesterSlot,
@@ -553,7 +654,7 @@ fn arm(
 }
 
 fn installed(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     binding: nest::RequesterAssociation,
     source: &'static nest::RequesterSlot,
 ) -> nest::RequesterAssociation {
@@ -568,7 +669,7 @@ fn installed(
 }
 
 fn returned(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     binding: nest::RequesterAssociation,
     source: &'static nest::RequesterSlot,
 ) {

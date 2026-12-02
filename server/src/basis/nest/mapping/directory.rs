@@ -2,13 +2,13 @@
 use super::{Error, MappingId, Projection, ProjectionId};
 use crate::{
     basis::{
-        nest::{ContextId, Nest, NestId, State},
+        nest::{ContextId, NestId, State},
         pend::{Registration, UseTarget},
     },
-    metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot},
+    metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError},
 };
 
-pub(super) struct ViewRecord {
+pub(super) struct ProjectionRecord {
     pub(super) id: ProjectionId,
     pub(super) projection: Projection,
     span: Option<Registration>,
@@ -18,7 +18,7 @@ pub(super) struct ViewRecord {
     context_next: Option<ProjectionId>,
 }
 
-pub struct ProjectionStorage<const N: usize>(pub(super) [Entry<ViewRecord>; N]);
+pub struct ProjectionStorage<const N: usize>(pub(super) [Entry<ProjectionRecord>; N]);
 impl<const N: usize> ProjectionStorage<N> {
     pub const fn new() -> Self {
         Self([const { Entry::EMPTY }; N])
@@ -30,137 +30,58 @@ impl<const N: usize> Default for ProjectionStorage<N> {
     }
 }
 
-type Bank = GenerationTable<'static, usize, ViewRecord>;
+type Bank = GenerationTable<'static, (), ProjectionRecord>;
 
-pub(in crate::basis::nest) struct Views {
-    base: Bank,
-    extension: Option<Bank>,
+pub(in crate::basis::nest) struct ProjectionIndex {
+    records: Bank,
 }
 
-impl Views {
+impl ProjectionIndex {
     pub(in crate::basis::nest) fn new<const N: usize>(
         storage: &'static mut ProjectionStorage<N>,
     ) -> Result<Self, Error> {
         Ok(Self {
-            base: GenerationTable::new(0, &mut storage.0).map_err(|_| Error::Capacity)?,
-            extension: None,
+            records: GenerationTable::new((), &mut storage.0).map_err(|_| Error::Capacity)?,
         })
     }
 
-    fn bank_key(&self, key: Key<()>) -> Key<usize> {
-        let index = key.slot().index();
-        let extension = index >= self.base.capacity();
-        let offset = if extension {
-            index - self.base.capacity()
-        } else {
-            index
-        };
-        Key::new(
-            extension as usize,
-            Slot::new(offset).expect("original position"),
-            key.generation(),
-        )
-    }
-    fn bank(&self, scope: usize) -> Option<&Bank> {
-        if scope == 0 {
-            Some(&self.base)
-        } else {
-            self.extension.as_ref()
-        }
-    }
-    fn bank_mut(&mut self, scope: usize) -> Option<&mut Bank> {
-        if scope == 0 {
-            Some(&mut self.base)
-        } else {
-            self.extension.as_mut()
-        }
-    }
     pub(super) fn prepare(&self) -> Result<Key<()>, Error> {
-        let mut exhausted = true;
-        for bank in [Some(&self.base), self.extension.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            match bank.next_key() {
-                Ok(key) => {
-                    let offset = if key.scope() == 0 {
-                        0
-                    } else {
-                        self.base.capacity()
-                    };
-                    return Ok(Key::new(
-                        (),
-                        Slot::new(offset + key.slot().index()).ok_or(Error::Capacity)?,
-                        key.generation(),
-                    ));
-                }
-                Err(ReserveError::IdentityExhausted) => (),
-                Err(_) => exhausted = false,
-            }
-        }
-        Err(if exhausted {
-            Error::Exhausted
-        } else {
-            Error::Capacity
+        self.records.next_key().map_err(|error| match error {
+            ReserveError::IdentityExhausted => Error::Exhausted,
+            _ => Error::Capacity,
         })
     }
-    fn by_key(&self, key: Key<()>) -> Option<&ViewRecord> {
-        let key = self.bank_key(key);
-        self.bank(key.scope())?.get(key)
+
+    fn by_key(&self, key: Key<()>) -> Option<&ProjectionRecord> {
+        self.records.get(key)
     }
-    pub(super) fn original(&self, id: ProjectionId) -> Result<&ViewRecord, Error> {
+    pub(super) fn original(&self, id: ProjectionId) -> Result<&ProjectionRecord, Error> {
         self.by_key(id.position)
             .filter(|r| r.id == id)
             .ok_or(Error::Gone)
     }
-    pub(super) fn original_mut(&mut self, id: ProjectionId) -> Result<&mut ViewRecord, Error> {
-        let key = self.bank_key(id.position);
-        self.bank_mut(key.scope())
-            .and_then(|bank| bank.get_mut(key))
+    pub(super) fn original_mut(
+        &mut self,
+        id: ProjectionId,
+    ) -> Result<&mut ProjectionRecord, Error> {
+        self.records
+            .get_mut(id.position)
             .filter(|r| r.id == id)
             .ok_or(Error::Gone)
     }
-    fn publish(&mut self, record: ViewRecord) {
-        let key = self.bank_key(record.id.position);
-        let bank = self.bank_mut(key.scope()).expect("funded view");
+    fn publish(&mut self, record: ProjectionRecord) {
+        let key = record.id.position;
+        let bank = &mut self.records;
         let position = bank.reserve().expect("preflighted view");
         assert_eq!(key, position.key());
         assert!(bank.publish(position, record).is_ok());
     }
     fn reclaim(&mut self, id: ProjectionId) {
-        let key = self.bank_key(id.position);
-        let bank = self.bank_mut(key.scope()).expect("retained view");
+        let key = id.position;
+        let bank = &mut self.records;
         bank.detach(key).expect("original settled view");
         let (duty, _) = bank.reclaim(key).expect("detached view");
         bank.release(duty).expect("original position");
-    }
-}
-
-impl Nest {
-    pub fn track_projections<const N: usize>(
-        &mut self,
-        storage: &'static mut ProjectionStorage<N>,
-    ) -> Result<(), Error> {
-        if N == 0 {
-            return Err(Error::Capacity);
-        }
-        let state = self.state.get_mut();
-        if state.generation.is_some() || state.views.extension.is_some() {
-            return Err(Error::State);
-        }
-        if state
-            .views
-            .base
-            .capacity()
-            .checked_add(N - 1)
-            .and_then(Slot::new)
-            .is_none()
-        {
-            return Err(Error::Capacity);
-        }
-        state.views.extension =
-            Some(GenerationTable::new(1, &mut storage.0).map_err(|_| Error::Capacity)?);
-        Ok(())
     }
 }
 
@@ -169,7 +90,7 @@ impl State {
         &mut self,
         id: ProjectionId,
     ) -> Result<[Option<Registration>; 2], Error> {
-        let record = self.views.original(id)?;
+        let record = self.projection_index.original(id)?;
         Ok([record.projection.authorization, record.span])
     }
     pub(in crate::basis::nest) fn projection_target(
@@ -179,7 +100,7 @@ impl State {
     ) -> Option<ProjectionId> {
         let key = nest.use_identity::<ProjectionId>(target)?;
         let id = self
-            .views
+            .projection_index
             .by_key(Key::new((), key.slot(), key.generation()))?
             .id;
         (id.mapping().nest() == nest).then_some(id)
@@ -189,16 +110,16 @@ impl State {
         mapping: MappingId,
         context: ContextId,
     ) -> Result<Option<ProjectionId>, Error> {
-        let mut cursor = self.mappings.original(mapping)?.first_view;
+        let mut cursor = self.mappings.original(mapping)?.projection_head;
         while let Some(id) = cursor {
             if id.context() == context {
                 return Ok(Some(id));
             }
-            cursor = self.views.original(id)?.next;
+            cursor = self.projection_index.original(id)?.next;
         }
         Ok(None)
     }
-    pub(super) fn publish_view(
+    pub(super) fn link_projection(
         &mut self,
         id: ProjectionId,
         projection: Projection,
@@ -208,23 +129,25 @@ impl State {
             .mappings
             .original(id.mapping())
             .expect("retained address");
-        // Preserve historical enumeration order for the first view of a Mapping.
-        let previous = mapping
-            .first_view
-            .filter(|head| *head == mapping.id.projection());
+        let previous = mapping.projection_head;
         let next = if let Some(previous) = previous {
-            self.views.original(previous).expect("original head").next
+            self.projection_index
+                .original(previous)
+                .expect("original head")
+                .next
         } else {
-            mapping.first_view
+            mapping.projection_head
         };
         if previous.is_none() {
-            mapping.first_view = Some(id);
+            mapping.projection_head = Some(id);
         }
         mapping.not_removing += 1;
         mapping.retained += 1;
         let context_next = self.context_head(id.context()).replace(id);
-        *self.view_count(id.context()).expect("original Context") += 1;
-        self.views.publish(ViewRecord {
+        *self
+            .projection_count(id.context())
+            .expect("original Context") += 1;
+        self.projection_index.publish(ProjectionRecord {
             id,
             projection,
             span,
@@ -234,20 +157,26 @@ impl State {
             context_next,
         });
         if let Some(previous) = previous {
-            self.views.original_mut(previous).expect("predecessor").next = Some(id);
+            self.projection_index
+                .original_mut(previous)
+                .expect("predecessor")
+                .next = Some(id);
         }
         if let Some(next) = next {
-            self.views.original_mut(next).expect("successor").previous = Some(id);
+            self.projection_index
+                .original_mut(next)
+                .expect("successor")
+                .previous = Some(id);
         }
         if let Some(next) = context_next {
-            self.views
+            self.projection_index
                 .original_mut(next)
                 .expect("Context successor")
                 .context_previous = Some(id);
         }
     }
-    pub(super) fn unlink_view(&mut self, id: ProjectionId) {
-        let record = self.views.original(id).expect("settled view");
+    pub(super) fn unlink_projection(&mut self, id: ProjectionId) {
+        let record = self.projection_index.original(id).expect("settled view");
         let (previous, next, context_previous, context_next) = (
             record.previous,
             record.next,
@@ -259,23 +188,29 @@ impl State {
             .original(id.mapping())
             .expect("retained address");
         mapping.retained -= 1;
-        if mapping.first_view == Some(id) {
-            mapping.first_view = next;
+        if mapping.projection_head == Some(id) {
+            mapping.projection_head = next;
         }
         if let Some(previous) = previous {
-            self.views.original_mut(previous).expect("predecessor").next = next;
+            self.projection_index
+                .original_mut(previous)
+                .expect("predecessor")
+                .next = next;
         }
         if let Some(next) = next {
-            self.views.original_mut(next).expect("successor").previous = previous;
+            self.projection_index
+                .original_mut(next)
+                .expect("successor")
+                .previous = previous;
         }
         if let Some(previous) = context_previous {
-            self.views
+            self.projection_index
                 .original_mut(previous)
                 .expect("Context predecessor")
                 .context_next = context_next;
         }
         if let Some(next) = context_next {
-            self.views
+            self.projection_index
                 .original_mut(next)
                 .expect("Context successor")
                 .context_previous = context_previous;
@@ -284,13 +219,15 @@ impl State {
         if *head == Some(id) {
             *head = context_next;
         }
-        *self.view_count(id.context()).expect("original Context") -= 1;
-        self.views.reclaim(id);
+        *self
+            .projection_count(id.context())
+            .expect("original Context") -= 1;
+        self.projection_index.reclaim(id);
     }
-    pub(in crate::basis::nest) fn next_context_view(
+    pub(in crate::basis::nest) fn next_context_projection_link(
         &self,
         id: ProjectionId,
     ) -> Result<Option<ProjectionId>, Error> {
-        Ok(self.views.original(id)?.context_next)
+        Ok(self.projection_index.original(id)?.context_next)
     }
 }

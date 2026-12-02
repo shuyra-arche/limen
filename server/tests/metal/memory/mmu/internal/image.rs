@@ -57,7 +57,7 @@ unsafe extern "C" {
 pub(crate) struct Image {
     spend: InitialSpend,
     allocation: AllocationConstruction,
-    source: CellConstruction,
+    source: CellOrigin,
     access: AccessPreparation,
 }
 
@@ -66,7 +66,7 @@ impl Image {
         Self {
             spend: InitialSpend::for_executable_cells(),
             allocation: AllocationConstruction::new(),
-            source: CellConstruction::new(),
+            source: CellOrigin::new(),
             access: AccessPreparation::new(),
         }
     }
@@ -75,7 +75,7 @@ impl Image {
 #[inline(never)]
 pub(crate) unsafe fn check(
     fixture: &'static Image,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -121,9 +121,8 @@ pub(crate) unsafe fn check(
             Fast,
         )
     }
-    .unwrap()
-    .projection();
-    let active = |owner: &mut LocalNest<'_, '_>| {
+    .unwrap();
+    let active = |owner: &mut NestWorker<'_, '_>| {
         for _ in 0..8 {
             if unsafe { owner.advance_projection(id, Fast) }.unwrap() == ProjectionProgress::Active
             {
@@ -194,7 +193,7 @@ pub(crate) unsafe fn check(
         uefi_fetch::expect_fetch_fault(address, false);
     }
     fixture.source.shut(cell, Fast).unwrap();
-    fixture.source.release(cell).unwrap();
+    fixture.source.release_grant(cell).unwrap();
     let mut retired = None;
     unsafe { fixture.source.retire(cell, &mut retired, Fast) }.unwrap();
     let mut receipt = None;

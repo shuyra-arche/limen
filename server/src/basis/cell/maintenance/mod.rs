@@ -32,11 +32,19 @@ pub enum MaintenancePhase {
     Accessing { access: AccessId },
 }
 
+/// Progress between exception uses. An outstanding use is discovered from its
+/// independent prepaid exception slot and keeps its exact receiver and generation.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum RoundProgress {
+    Draining { next: usize },
+    Synchronizing { after: Option<AccessId> },
+    Quiescent { after: Option<AccessId> },
+}
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) struct Maintenance {
     pub(super) id: MaintenanceId,
     mode: MaintenanceMode,
-    pub(super) phase: MaintenancePhase,
+    pub(super) progress: RoundProgress,
     current: ControlRef,
 }
 
@@ -45,16 +53,27 @@ fn phase(state: &State) -> MaintenancePhase {
     else {
         unreachable!("validated maintenance");
     };
-    maintenance.phase
+    if let super::AccessStore::Ordinary(store) = &state.accesses
+        && let Some(exception) = &store.exception
+    {
+        return MaintenancePhase::Accessing {
+            access: exception.id(),
+        };
+    }
+    match maintenance.progress {
+        RoundProgress::Draining { next } => MaintenancePhase::Draining { next },
+        RoundProgress::Synchronizing { after } => MaintenancePhase::Synchronizing { after },
+        RoundProgress::Quiescent { after } => MaintenancePhase::Quiescent { after },
+    }
 }
 
-fn set_phase(state: &mut State, phase: MaintenancePhase) {
+fn set_progress(state: &mut State, progress: RoundProgress) {
     let Admission::Maintaining(maintenance) =
         &mut state.cell.as_mut().expect("original Cell").admission
     else {
         unreachable!("validated maintenance");
     };
-    maintenance.phase = phase;
+    maintenance.progress = progress;
 }
 
 impl Maintenance {
@@ -65,7 +84,7 @@ impl Maintenance {
                 round: Generation::FIRST,
             },
             mode: MaintenanceMode::ReadWrite,
-            phase: MaintenancePhase::Quiescent { after: None },
+            progress: RoundProgress::Quiescent { after: None },
             current,
         }
     }
@@ -92,7 +111,7 @@ impl CellRef {
             Maintenance {
                 id,
                 mode,
-                phase: MaintenancePhase::Draining { next: 0 },
+                progress: RoundProgress::Draining { next: 0 },
                 current,
             },
         );
@@ -153,14 +172,14 @@ impl CellRef {
     ) -> Result<(), Error> {
         self.check_maintenance_control(held, id, current)?;
         let state = self.maintained(held, id)?;
+        if matches!(phase(state), MaintenancePhase::Accessing { .. }) {
+            return Err(Error::Access);
+        }
         let Admission::Maintaining(maintenance) =
             &mut state.cell.as_mut().expect("live Cell").admission
         else {
             unreachable!("validated maintenance round");
         };
-        if matches!(maintenance.phase, MaintenancePhase::Accessing { .. }) {
-            return Err(Error::Access);
-        }
         maintenance.current = successor;
         Ok(())
     }
@@ -201,7 +220,7 @@ impl CellRef {
     ) -> Result<MaintenancePhase, Error> {
         let state = self.maintained(held, id)?;
         if matches!(phase(state), MaintenancePhase::Draining { .. }) && state.accesses.is_empty() {
-            set_phase(state, MaintenancePhase::Synchronizing { after: None });
+            set_progress(state, RoundProgress::Synchronizing { after: None });
         }
         Ok(phase(state))
     }
@@ -225,7 +244,7 @@ impl CellRef {
         }
         match phase(state) {
             MaintenancePhase::Synchronizing { after: original } if original == after => {
-                set_phase(state, MaintenancePhase::Quiescent { after });
+                set_progress(state, RoundProgress::Quiescent { after });
                 Ok(MaintenancePhase::Quiescent { after })
             }
             MaintenancePhase::Quiescent { after: original } if original == after => {
@@ -247,7 +266,7 @@ impl CellRef {
             return Err(Error::Scope);
         }
         match record.admission {
-            Admission::Maintaining(maintenance) => Ok(Some((maintenance.id, maintenance.phase))),
+            Admission::Maintaining(maintenance) => Ok(Some((maintenance.id, phase(state)))),
             Admission::Open | Admission::Shut => Ok(None),
         }
     }

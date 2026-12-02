@@ -515,7 +515,7 @@ pub(super) fn start(boot: &mut Boot<'_>) {
     let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
-        KernelProfile::LocalNest,
+        KernelProfile::NestWorker,
         stacks,
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
@@ -592,6 +592,8 @@ fn dispatch(_: &'static ()) -> ! {
             Work::ClaimContext(nest, id) => {
                 let slot = unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() };
                 slot.claim(nest, id).unwrap();
+                // Bind the original control, then let the parent close before install.
+                assert_eq!(unsafe { slot.advance(id, Fast) }, Ok(CpuProgress::Pending));
             }
             Work::WithdrawContext(id) => return_context(id),
             Work::EndContextUnit(id) => end_context_unit(id),
@@ -704,11 +706,13 @@ pub(super) fn check_unit_commit(
 ) {
     let source = SOURCE.create().unwrap();
     let target = unsafe { (&mut *(&raw mut TARGET_OWNER)).write(TARGET.create().unwrap()) };
-    let (root, _) = issuer.issue_reserve(&ROOT, window, Fast).unwrap();
+    let (root, _) = issuer.issue_reserve(&ROOT, window.into(), Fast).unwrap();
     let mut holding = root;
     let mut chain = [root; PATH.len()];
     for (slot, child) in PATH.iter().zip(&mut chain) {
-        (holding, _) = issuer.derive_reserve(holding, slot, window, Fast).unwrap();
+        (holding, _) = issuer
+            .derive_reserve(holding, slot, window.into(), Fast)
+            .unwrap();
         *child = holding;
     }
     for order in 0..10 {

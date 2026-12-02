@@ -131,7 +131,7 @@ pub(super) fn dispatch(exec: &'static Resident, input: &shared::Peer) {
 
 pub(super) fn stop(
     boot: &Boot<'_>,
-    peer: &'static limen_server::metal::memory::mmu::internal::SharedHart,
+    peer: &'static limen_server::metal::memory::mmu::internal::Peer,
 ) {
     smp::await_condition(|| READY.load(Acquire), "remote Unit stop window");
     peer.close();

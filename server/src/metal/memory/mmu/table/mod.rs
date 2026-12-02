@@ -12,6 +12,9 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
+#[cfg(limen_target)]
+mod root;
+
 pub(super) mod branch;
 pub use branch::TableBranch;
 
@@ -20,7 +23,7 @@ pub(super) mod path;
 #[cfg(limen_cooperative)]
 pub(super) mod retirement;
 #[cfg(limen_cooperative)]
-pub use retirement::{TableProgress, TreeRetirement};
+pub use retirement::{Retirement, TableProgress};
 #[cfg(limen_cooperative)]
 pub(super) mod subtree;
 

@@ -1,10 +1,39 @@
 //! A recoverable Span owns its selected Copy PUSH registration.
 use super::*;
 use crate::basis::{
-    copy::{FaultCopy, Push, RouteUse},
+    copy::{FaultCopy, Owner, Push},
     pend::{HoldingAccess, Registration, UseTarget},
 };
 use crate::metal::sync::treaty::TurnAccess;
+
+#[derive(Clone, Copy)]
+pub(crate) struct RouteUse {
+    pub nest: &'static Nest,
+    pub span: SpanId,
+    pub grant: Registration,
+}
+
+impl Owner {
+    pub fn close_route_at(
+        &self,
+        at: usize,
+        mode: TurnMode,
+    ) -> Result<(), crate::basis::nest::Error> {
+        let route = self.queue.0.acquire(|s| {
+            if s.open {
+                return Err(crate::basis::nest::Error::Busy);
+            }
+            s.routes
+                .get(at)
+                .copied()
+                .ok_or(crate::basis::nest::Error::Capacity)
+        })??;
+        if let Some(r) = route {
+            r.nest.settle_copy_route(r.span, r.grant, mode)?;
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(in crate::basis::nest) struct FaultRoute {

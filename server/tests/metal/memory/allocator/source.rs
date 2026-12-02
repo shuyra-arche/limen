@@ -30,7 +30,7 @@ use limen_treaty::model::{Alignment, ByteLength, PageRange, PhysicalRange};
 use std::{boxed::Box, vec::Vec};
 
 use crate::basis::{
-    cell::{CellConstruction, CellId, MaintenanceId, MaintenanceMode},
+    cell::{CellId, CellOrigin, MaintenanceId, MaintenanceMode},
     flat::{
         self, Flat, FlatIssuer, FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt,
         HoldingOperation, HoldingRequest, HoldingResult, HoldingStorage,
@@ -80,7 +80,7 @@ fn holding_request() -> &'static HoldingRequest {
 fn place_cell(
     flat: &Flat,
     at: limen_treaty::model::PageOffset,
-    construction: &'static CellConstruction,
+    construction: &'static CellOrigin,
     cell: CellId,
     hold: HoldingAccess<FlatPermit>,
 ) -> Result<HeldAt, flat::Error> {
@@ -833,7 +833,7 @@ fn ordinary_cell_spending_cannot_publish_a_table_page() {
         Ok(InitialAccess::ReadWrite)
     );
 
-    let cell = Box::leak(Box::new(CellSlot::new()));
+    let cell = Box::leak(Box::new(CellSlot::for_table()));
     let tables = Box::leak(Box::new(InternalFormat::Riscv64(Format::Sv39).root()));
     let (storage, error) = publish_table_cell(tables, cell, spending, storage, Fast)
         .err()
@@ -885,8 +885,8 @@ fn flat_maintenance_drains_reopens_and_releases_the_original_round() {
 fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
     use crate::{
         basis::cell::{
-            AccessDiscovery, AccessPreparation, AccessStorage, CellConstruction, CellReturn,
-            CellSlot, Error as CellError, MaintenancePhase, Rights,
+            AccessDiscovery, AccessPreparation, AccessStorage, CellOrigin, CellReturn, CellSlot,
+            Error as CellError, MaintenancePhase, Rights,
         },
         basis::flat::{self, MaintenanceSlice, Phase as FlatPhase},
         basis::flat::{
@@ -953,8 +953,8 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         .ok()
         .unwrap();
     let accesses = Box::leak(Box::new(AccessStorage::<2>::new()));
-    let cell = Box::leak(Box::new(CellSlot::for_cells(accesses).unwrap()));
-    let construction = Box::leak(Box::new(CellConstruction::new()));
+    let cell = Box::leak(Box::new(CellSlot::for_ordinary(accesses).unwrap()));
+    let construction = Box::leak(Box::new(CellOrigin::new()));
 
     let (material, error) = construction
         .publish(cell, other, material, Fast)
@@ -1180,7 +1180,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 right.begin_maintenance(next, ticket, new_current, Fast),
                 Err(flat::Error::Scope)
             );
-            assert_eq!(ticket.observe(), Ok(MaintenanceRequestState::Ready));
+            assert_eq!(ticket.observe(), Ok(MaintenanceRequestState::Consented));
             flat::cancel_maintenance_offer(ticket, current).unwrap();
             current.release().unwrap();
             successor.release().unwrap();
@@ -1253,7 +1253,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
                 right.begin_maintenance(next, challenged, initial, Fast),
                 Err(flat::Error::Pend(PendError::Revoked))
             );
-            assert_eq!(challenged.observe(), Ok(MaintenanceRequestState::Ready));
+            assert_eq!(challenged.observe(), Ok(MaintenanceRequestState::Consented));
             assert_eq!(first.observe(), Ok(Some(c)));
             assert_eq!(second.observe(), Ok(Some(b)));
             flat::cancel_maintenance_offer(challenged, initial).unwrap();
@@ -1747,7 +1747,7 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
         construction.initial_range(published),
         Err(CellError::Pend(PendError::Revoked))
     );
-    construction.release(published).unwrap();
+    construction.release_grant(published).unwrap();
     assert_eq!(
         construction.initial_range(published),
         Err(CellError::Pend(PendError::Exhausted))
@@ -1882,7 +1882,7 @@ fn closing_the_allowance_rejects_first_cell_publication_and_retains_the_allocati
     let storage = unsafe { MappedStorage::prepare(material, map) }
         .ok()
         .unwrap();
-    let cell = Box::leak(Box::new(CellSlot::new()));
+    let cell = Box::leak(Box::new(CellSlot::for_table()));
     let tables = Box::leak(Box::new(InternalFormat::Riscv64(Format::Sv39).root()));
     let (storage, error) = publish_table_cell(tables, cell, spending, storage, Fast)
         .err()
@@ -3068,8 +3068,7 @@ fn maintenance_copy_counts_both_disjoint_maximum_holding_paths_and_byte_grants()
 fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     use crate::basis::{
         cell::{
-            AccessStorage, CellConstruction, CellReturn, CellSlot, Error as CellError,
-            MaintenancePhase,
+            AccessStorage, CellOrigin, CellReturn, CellSlot, Error as CellError, MaintenancePhase,
         },
         flat,
         flat::MaintenanceSlice,
@@ -3134,9 +3133,9 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
             .ok()
             .unwrap();
         let slot = Box::leak(Box::new(
-            CellSlot::for_cells(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
+            CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
         ));
-        let authority: &'static CellConstruction = Box::leak(Box::new(CellConstruction::new()));
+        let authority: &'static CellOrigin = Box::leak(Box::new(CellOrigin::new()));
         let cell = authority
             .publish(slot, spending, material, Fast)
             .ok()

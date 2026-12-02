@@ -191,14 +191,4 @@ pub unsafe fn map_leaf<M: TableMaterial, F: DeviceFormat>(
 #[cfg(limen_cooperative)]
 mod root;
 #[cfg(limen_cooperative)]
-pub use root::{FrozenTree, TreeRetirement};
-
-#[cfg(limen_cooperative)]
-mod binding;
-#[cfg(limen_cooperative)]
-pub use binding::{TreeUse, TreeUsePhase};
-
-#[cfg(limen_cooperative)]
-mod edit;
-#[cfg(limen_cooperative)]
-pub use edit::{DeviceLeaf, IdleEdit};
+pub use root::{FrozenTree, Retirement};

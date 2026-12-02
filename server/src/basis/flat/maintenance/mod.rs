@@ -12,9 +12,8 @@ use crate::{
 use crate::{
     basis::{
         cell::{
-            AccessCursor, AccessId, CellConstruction, CellRef, CellReturn, ControlRef,
-            MaintenanceExit, MaintenanceId, MaintenanceMode, MaintenancePhase,
-            maintenance::access::AccessSpec,
+            AccessCursor, AccessId, CellOrigin, CellRef, CellReturn, ControlRef, MaintenanceExit,
+            MaintenanceId, MaintenanceMode, MaintenancePhase, maintenance::access::AccessSpec,
         },
         pend::{HOLDING_TURNS, HoldingAccess, HoldingLocator},
     },
@@ -61,7 +60,7 @@ struct ObservedSlice {
     round: MaintenanceId,
     after: Option<AccessId>,
     control: ControlRef,
-    authority: &'static CellConstruction,
+    authority: &'static CellOrigin,
     range: ByteRange,
 }
 
@@ -84,7 +83,7 @@ pub struct MaintenanceSlice<C = HoldingAccess<FlatPermit>> {
     pub round: MaintenanceId,
     pub after: Option<AccessId>,
     pub control: C,
-    pub authority: &'static CellConstruction,
+    pub authority: &'static CellOrigin,
     pub range: ByteRange,
 }
 
@@ -116,6 +115,27 @@ pub fn cancel_maintenance_offer(
 pub(crate) const PAIR_MAINTENANCE_TURNS: usize = 3 + 2 * HOLDING_TURNS;
 
 impl Flat {
+    fn ordinary_controllers(
+        &self,
+        held: &mut TurnAccess<'_>,
+        expected: HeldAt,
+        current: HoldingAccess<FlatPermit>,
+        successor: HoldingLocator<FlatPermit>,
+    ) -> Result<(ControlObservation, ControlObservation), Error> {
+        if expected.flat != self.id {
+            return Err(Error::Scope);
+        }
+        let state = self.locked(held)?;
+        state.check_ordinary()?;
+        state.check_open()?;
+        self.check_right(held, expected, current.reference(), FlatRight::Maintain)?;
+        self.check_right(held, expected, successor, FlatRight::Maintain)?;
+        Ok((
+            control::ordinary(current.reference()),
+            control::ordinary(successor),
+        ))
+    }
+
     pub(crate) fn offer_maintenance_held(
         &self,
         original: HoldingPlan,
@@ -127,22 +147,8 @@ impl Flat {
     ) -> Result<MaintenanceRequestId, Error> {
         let cell = original.cell(held)?;
         let expected = original.at();
-        if expected.flat != self.id {
-            return Err(Error::Scope);
-        }
-        let state = self.locked(held)?;
-        state.check_ordinary()?;
-        state.check_open()?;
-        self.check_right(held, expected, current.reference(), FlatRight::Maintain)?;
-        self.check_right(held, expected, successor, FlatRight::Maintain)?;
-        Ok(request.offer(
-            held,
-            expected,
-            cell.id(),
-            maintenance,
-            control::ordinary(current.reference()),
-            control::ordinary(successor),
-        )?)
+        let (current, successor) = self.ordinary_controllers(held, expected, current, successor)?;
+        Ok(request.offer(held, expected, cell.id(), maintenance, current, successor)?)
     }
 
     pub(crate) fn begin_maintenance_held(
@@ -155,22 +161,8 @@ impl Flat {
     ) -> Result<MaintenanceId, Error> {
         let cell = original.cell(held)?;
         let expected = original.at();
-        if expected.flat != self.id {
-            return Err(Error::Scope);
-        }
-        let state = self.locked(held)?;
-        state.check_ordinary()?;
-        state.check_open()?;
-        self.check_right(held, expected, current.reference(), FlatRight::Maintain)?;
-        self.check_right(held, expected, successor, FlatRight::Maintain)?;
-        self.begin_consented(
-            held,
-            expected,
-            cell,
-            ticket,
-            control::ordinary(current.reference()),
-            control::ordinary(successor),
-        )
+        let (current, successor) = self.ordinary_controllers(held, expected, current, successor)?;
+        self.begin_consented(held, expected, cell, ticket, current, successor)
     }
 }
 
@@ -213,7 +205,7 @@ impl Flat {
         current: ControlObservation,
         successor: ControlObservation,
     ) -> Result<MaintenanceId, Error> {
-        let offer = ticket.ready(held, at, cell.id(), current, successor)?;
+        let offer = ticket.consented_offer(held, at, cell.id(), current, successor)?;
         self.check_unmaintained(held, at)?;
         let round = cell.begin_maintenance(held, offer.mode, current.physical())?;
         self.bind_request(held, at, ticket);

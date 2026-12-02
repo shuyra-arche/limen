@@ -1,7 +1,9 @@
 //! A Cell-backed Nest Context on the virt SMMUv3 and its original EDU stream.
 use core::{arch::asm, mem::MaybeUninit, ptr};
+use limen_server::metal::memory::access::treaty::dma::RequesterDma;
+use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::{
-    basis::nest::{self, RequesterDma},
+    basis::nest,
     entry::boot::Boot,
     metal::{
         memory::{
@@ -144,14 +146,15 @@ pub fn check(boot: Boot<'_>) {
         controller,
         function: edu.source,
     };
-    let (original, e) =
-        unsafe { nest::RequesterSlot::admit_smmu(&tree, host.id(), pci::RID + 8, original) }
-            .err()
-            .unwrap();
+    let (original, e) = unsafe {
+        nest::RequesterSlot::admit(Route::DeviceTree(&tree, host.id(), pci::RID + 8), original)
+    }
+    .err()
+    .unwrap();
     assert_eq!(e, nest::Error::Scope);
     let source = unsafe {
         (&mut *(&raw mut SLOT)).write(
-            nest::RequesterSlot::admit_smmu(&tree, host.id(), pci::RID, original)
+            nest::RequesterSlot::admit(Route::DeviceTree(&tree, host.id(), pci::RID), original)
                 .ok()
                 .unwrap(),
         )
@@ -164,7 +167,7 @@ pub fn check(boot: Boot<'_>) {
     let nest::RequesterControl {
         mut controller,
         mut function,
-    } = source.reclaim_smmu().unwrap();
+    } = source.reclaim::<smmu::Controller>().unwrap();
     assert_eq!(function.physical(), config);
     assert!(!function.enabled().unwrap());
     assert_eq!(controller.registers(), range);

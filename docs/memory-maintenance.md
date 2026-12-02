@@ -3,7 +3,7 @@
 Flat gives a Cell disposition a sparse logical position. Its Holding identifies
 that position and retains any active maintenance request and operation receiver.
 Cell owns the original physical instance, admission gate, drain and access
-register. In a LocalRoot Nest, each Mapping owns its range and one inline
+register. In a Usage Nest, each Mapping owns its range and one inline
 projection for the original logical Context. That projection owns the accepted
 access, any replacement, the continuous reservation registration and the native
 translation until its effects settle. Metal Allocator owns physical allocation, conversion and refund.
@@ -172,7 +172,7 @@ A native step claim and a positive Active result check the Cell gate, Span
 and continuous grant ancestry under joint protection. Work claimed before
 closure remains covered by the original access. A late completion advances
 retirement if closure won. `unproject` checks the exact projection and current
-committed revision under the Nest Turn. This LocalRoot has one Context per
+committed revision under the Nest Turn. This Usage has one Context per
 Nest, no independently selectable second execution or device environment,
 and no storage for an exclusion that outlives address retirement.
 
@@ -205,7 +205,7 @@ finish an accepted publication.
 
 The RV64 compiler layout is 264 bytes per `TableStore`, 200 per node,
 40 per branch slot and 280 per retirement cursor, including its 256-byte
-pending refund position. `LocalRoot` is 792 bytes, including the 192-byte
+pending refund position. `Usage` is 792 bytes, including the 192-byte
 two-root supply slot and 128-byte prune slot. The Cell adapter's 160-byte
 prepared page and 88-byte accepted page occupy alternative states in the node.
 The physical table pages and Cell slots remain independently supplied.

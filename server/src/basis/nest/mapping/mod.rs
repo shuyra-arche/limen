@@ -1,4 +1,4 @@
-//! Address ownership and retirement of ordinary LocalRoot Mappings.
+//! Address ownership and retirement of ordinary Usage Mappings.
 
 mod device;
 mod directory;
@@ -7,19 +7,19 @@ mod project;
 mod projection;
 mod recovery;
 pub(super) use device::DeviceWork;
+pub(super) use directory::ProjectionIndex;
 pub use directory::ProjectionStorage;
-pub(super) use directory::Views;
 pub use project::ProjectRequest;
 
 pub(super) use projection::Editor;
 pub(crate) use projection::UNIT_VIEW_LIMIT;
-use projection::{Projection, projection_input};
+use projection::{Projection, cpu_projection_input};
 pub use projection::{
     ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress, ProtectRequest,
 };
 
 use super::{
-    Error, LocalNest, MappingRetired, MappingRetirement, NestId, Phase, Progress,
+    Error, MappingRetired, MappingRetirement, NestId, NestWorker, Phase, Progress,
     ProjectionRetired, ProjectionRetirement, SpanId, SpanPhase,
 };
 use crate::{
@@ -30,42 +30,31 @@ use crate::{
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Insertion, Link, Tree},
-        memory::mmu::internal::{LocalTranslation, TranslationPhase},
+        memory::mmu::internal::{Translation, TranslationPhase},
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
 use core::{cmp::Ordering, ptr};
-use limen_treaty::model::{InternalAddress, InternalRange};
+use limen_treaty::model::{InternalAddress, NestAddress, NestRange};
 
 /// Additional source obligations held through the same Mapping publication.
 pub(crate) trait MappingSource {
-    fn recovery_publish(&self) -> Option<&super::recovery::publication::Publish> {
-        None
-    }
     fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error>;
     fn validate(
         &self,
         held: &mut TurnAccess<'_>,
-        span: InternalRange,
-        target: InternalRange,
+        span: NestRange,
+        target: NestRange,
         region: cell::CellRegion,
     ) -> Result<(), Error>;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MappingId(Key<NestId>, Key<()>, super::ContextId);
+pub struct MappingId(Key<NestId>);
 
 impl MappingId {
     pub fn nest(self) -> NestId {
         self.0.scope()
-    }
-
-    pub fn projection(self) -> ProjectionId {
-        ProjectionId {
-            mapping: self,
-            context: self.2,
-            position: self.1,
-        }
     }
 }
 
@@ -101,12 +90,65 @@ impl From<SpanId> for Placement {
     }
 }
 
+impl super::State {
+    fn prepare_mapping(
+        &mut self,
+        context: super::ContextId,
+        placement: Placement,
+        range: NestRange,
+        recoverable: bool,
+    ) -> Result<(Insertion, ProjectionId), Error> {
+        if self.record(context.nest())?.phase == Phase::Draining
+            || self.context_phase(context)? != Phase::Open
+        {
+            return Err(Error::Shut);
+        }
+        self.allows_new_effect(range)?;
+        placement.check(self, context.nest(), range)?;
+        if let Placement::Reserved(span) = placement
+            && self.spans.is_recoverable(span)? != recoverable
+        {
+            return Err(Error::Scope);
+        }
+        self.mappings
+            .prepare(context, range, &self.projection_index)
+    }
+
+    /// Publish the address and the first independently issued Projection under the same Nest Turn.
+    fn publish_mapping(
+        &mut self,
+        position: Insertion,
+        id: ProjectionId,
+        placement: Placement,
+        range: NestRange,
+        target: cell::CellRegion,
+        projection: Projection,
+        span: Option<crate::basis::pend::Registration>,
+    ) {
+        self.mappings.publish(
+            position,
+            Mapping {
+                id: id.mapping(),
+                target,
+                placement,
+                range,
+                projection_head: None,
+                explicitly_closed: false,
+                not_removing: 0,
+                retained: 0,
+                retirement: None,
+            },
+        );
+        self.link_projection(id, projection, span);
+    }
+}
+
 impl Placement {
     pub(super) fn check(
         self,
         state: &mut super::State,
         nest: NestId,
-        range: InternalRange,
+        range: NestRange,
     ) -> Result<(), Error> {
         match self {
             Self::Reserved(span) => state.spans.check_map(span, range),
@@ -132,20 +174,20 @@ impl Placement {
 pub struct MappingObservation {
     pub id: MappingId,
     pub placement: Placement,
-    pub range: InternalRange,
+    pub range: NestRange,
     pub target: cell::CellRegion,
 }
 
 struct Mapping {
     target: cell::CellRegion,
-    first_view: Option<ProjectionId>,
+    projection_head: Option<ProjectionId>,
     /// K counts original views that have not entered Removing. R includes all.
     explicitly_closed: bool,
     not_removing: usize,
     retained: usize,
     id: MappingId,
     placement: Placement,
-    range: InternalRange,
+    range: NestRange,
     retirement: Option<&'static MappingRetirement>,
 }
 
@@ -166,8 +208,6 @@ impl Mapping {
 
 pub struct MappingStorage<const CAPACITY: usize> {
     entries: [Entry<Mapping>; CAPACITY],
-    views: ProjectionStorage<CAPACITY>,
-    bootstrap: super::ContextStorage<1>,
     links: [Link; CAPACITY],
 }
 
@@ -175,8 +215,6 @@ impl<const CAPACITY: usize> MappingStorage<CAPACITY> {
     pub const fn new() -> Self {
         Self {
             entries: [const { Entry::EMPTY }; CAPACITY],
-            views: ProjectionStorage::new(),
-            bootstrap: super::ContextStorage::new(),
             links: [Link::EMPTY; CAPACITY],
         }
     }
@@ -189,13 +227,13 @@ impl<const CAPACITY: usize> Default for MappingStorage<CAPACITY> {
 }
 
 pub(super) struct MappingIndex {
-    retirement_after: InternalAddress,
+    retirement_after: NestAddress,
     scope: usize,
     entries: GenerationTable<'static, usize, Mapping>,
     tree: Tree,
 }
 
-fn compare(range: InternalRange, existing: InternalRange) -> Ordering {
+fn compare(range: NestRange, existing: NestRange) -> Ordering {
     if range.end() <= existing.start() {
         Ordering::Less
     } else if range.start() >= existing.end() {
@@ -208,23 +246,16 @@ fn compare(range: InternalRange, existing: InternalRange) -> Ordering {
 impl MappingIndex {
     pub(super) fn new<const CAPACITY: usize>(
         storage: &'static mut MappingStorage<CAPACITY>,
-    ) -> Result<(Self, Views, super::ContextIndex), Error> {
-        if CAPACITY == 0 {
-            return Err(Error::Capacity);
-        }
+    ) -> Result<Self, Error> {
         let scope = ptr::from_ref(storage).addr();
         let entries =
             GenerationTable::new(scope, &mut storage.entries).map_err(|_| Error::Capacity)?;
-        Ok((
-            Self {
-                retirement_after: InternalAddress::new(0),
-                scope,
-                entries,
-                tree: Tree::new(&mut storage.links),
-            },
-            Views::new(&mut storage.views)?,
-            super::ContextIndex::new(&mut storage.bootstrap, true)?,
-        ))
+        Ok(Self {
+            retirement_after: NestAddress::new(0),
+            scope,
+            entries,
+            tree: Tree::new(&mut storage.links),
+        })
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -255,7 +286,7 @@ impl MappingIndex {
         Some(mapping.id)
     }
 
-    pub(super) fn at(&self, address: InternalAddress) -> Option<MappingObservation> {
+    pub(super) fn at(&self, address: NestAddress) -> Option<MappingObservation> {
         let slot = self.tree.find(|slot| {
             let (_, mapping) = self
                 .entries
@@ -278,7 +309,7 @@ impl MappingIndex {
         )
     }
 
-    fn first_in(&self, span: SpanId, range: InternalRange) -> Option<MappingId> {
+    fn first_in(&self, span: SpanId, range: NestRange) -> Option<MappingId> {
         let slot = self.tree.lower_bound(|slot| {
             let mapping = self
                 .entries
@@ -296,7 +327,7 @@ impl MappingIndex {
             .then_some(mapping.id)
     }
 
-    fn position(&self, range: InternalRange) -> Result<Insertion, Error> {
+    fn position(&self, range: NestRange) -> Result<Insertion, Error> {
         self.tree
             .prepare(|slot| {
                 let (_, mapping) = self
@@ -308,16 +339,16 @@ impl MappingIndex {
             .map_err(|_| Error::Conflict)
     }
 
-    pub(super) fn overlaps(&self, range: InternalRange) -> bool {
+    pub(super) fn overlaps(&self, range: NestRange) -> bool {
         self.position(range).is_err()
     }
 
     fn prepare(
         &self,
         context: super::ContextId,
-        range: InternalRange,
-        views: &Views,
-    ) -> Result<(Insertion, MappingId), Error> {
+        range: NestRange,
+        views: &ProjectionIndex,
+    ) -> Result<(Insertion, ProjectionId), Error> {
         let position = self.position(range)?;
         let key = self.entries.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
@@ -325,11 +356,11 @@ impl MappingIndex {
         })?;
         Ok((
             position,
-            MappingId(
-                Key::new(context.nest(), key.slot(), key.generation()),
-                views.prepare()?,
+            ProjectionId {
+                mapping: MappingId(Key::new(context.nest(), key.slot(), key.generation())),
                 context,
-            ),
+                position: views.prepare()?,
+            },
         ))
     }
 
@@ -366,14 +397,14 @@ impl MappingIndex {
 
 pub(super) struct ActiveWork {
     pub(super) id: ProjectionId,
-    translation: LocalTranslation<CellPage>,
+    translation: Translation<CellPage>,
     failed_install: bool,
 }
 
-/// The exact LocalNest owner is the bounded native step receiver. It does
+/// The exact NestWorker owner is the bounded native step receiver. It does
 /// not expose another mapping index or forget a failed preparation.
 pub(super) struct Work {
-    pub(super) prepared: Option<LocalTranslation<CellPage>>,
+    pub(super) prepared: Option<Translation<CellPage>>,
     pub(super) active: Option<ActiveWork>,
 }
 
@@ -386,7 +417,7 @@ impl Work {
     }
 }
 
-impl<W> LocalNest<'_, '_, W> {
+impl<W> NestWorker<'_, '_, W> {
     /// Inspect the exact retained address relation, including a partially
     /// installed or withdrawing Mapping. Observation grants no access.
     pub fn observe_mapping(&self, id: MappingId) -> Result<MappingObservation, Error> {
@@ -398,10 +429,7 @@ impl<W> LocalNest<'_, '_, W> {
 
     /// Look up one byte in the original half-open address index. A Span
     /// reservation or a vacant slot has no Mapping target.
-    pub fn mapping_at(
-        &self,
-        address: InternalAddress,
-    ) -> Result<Option<MappingObservation>, Error> {
+    pub fn mapping_at(&self, address: NestAddress) -> Result<Option<MappingObservation>, Error> {
         self.binding.state().acquire(|state| {
             state.record(self.id())?;
             Ok(state.mappings.at(address))
@@ -409,7 +437,7 @@ impl<W> LocalNest<'_, '_, W> {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Consume a Prepared access only if the selected placement, Cell authority,
     /// Mapping slot and retained native leaf can jointly admit it.
     /// Failure leaves the original preparation in its original receiver.
@@ -426,7 +454,7 @@ impl LocalNest<'_, '_> {
         receiver: &'static AccessPreparation,
         access: AccessId,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         unsafe {
             self.map_checked::<{ 4 + MAX_DEPTH }>(
                 placement.into(),
@@ -447,7 +475,7 @@ impl LocalNest<'_, '_> {
         access: AccessId,
         source: Option<&dyn MappingSource>,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         unsafe {
             self.projection_editor()
                 .map_checked::<TURNS>(placement, address, receiver, access, source, mode)
@@ -455,41 +483,36 @@ impl LocalNest<'_, '_> {
     }
 }
 
+/// The Cell preparation, selected logical range and original Span grant discovered
+/// before taking the joint Turn. Publication revalidates all three under protection.
+pub(in crate::basis::nest) struct MapInput {
+    placement: Placement,
+    range: NestRange,
+    access: cell::PreparedAccess,
+    leaf: crate::metal::memory::mmu::treaty::LeafAccess,
+    authorization: Option<crate::basis::pend::Registration>,
+}
+
 impl Editor<'_, '_, '_> {
-    pub(crate) unsafe fn map_checked<const TURNS: usize>(
-        &mut self,
+    pub(in crate::basis::nest) fn map_input(
+        &self,
         placement: Placement,
         address: InternalAddress,
         receiver: &'static AccessPreparation,
         access: AccessId,
-        source: Option<&dyn MappingSource>,
+        recoverable: bool,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<MapInput, Error> {
         if self.work.prepared.is_some() {
             return Err(Error::Busy);
         }
-        let (input, leaf) = projection_input(receiver, access).map_err(Error::Cell)?;
+        let (input, leaf) = cpu_projection_input(receiver, access).map_err(Error::Cell)?;
         let physical = input.physical();
-        let range = address.range(physical.length()).ok_or(Error::Scope)?;
+        let range: limen_treaty::model::NestRange =
+            address.range(physical.length()).ok_or(Error::Scope)?.into();
         let binding = self.binding;
-        let recovery = source.and_then(MappingSource::recovery_publish);
         let authorization = binding.state().acquire(|state| {
-            if state.record(binding.id())?.phase == Phase::Draining {
-                return Err(Error::Shut);
-            }
-            if state.context_phase(binding.context())? != Phase::Open {
-                return Err(Error::Shut);
-            }
-            state.allows_new_effect(range)?;
-            placement.check(state, binding.id(), range)?;
-            if let Placement::Reserved(span) = placement
-                && state.spans.is_recoverable(span)? != recovery.is_some()
-            {
-                return Err(Error::Scope);
-            }
-            state
-                .mappings
-                .prepare(binding.context(), range, &state.views)?;
+            state.prepare_mapping(binding.context(), placement, range, recoverable)?;
             match placement {
                 Placement::Reserved(span) => state.spans.authorization(span),
                 Placement::Standalone => Ok(None),
@@ -498,126 +521,160 @@ impl Editor<'_, '_, '_> {
         if self.root.has_pending_edit() {
             return Err(Error::Table(super::TableError::State));
         }
-        if (placement == Placement::Standalone || !binding.context().in_bootstrap_position())
-            && !self.root.admits_span(range, mode).map_err(Error::Table)?
+        if !self
+            .root
+            .admits_span(super::cpu_range(range), mode)
+            .map_err(Error::Table)?
         {
             return Err(Error::Scope);
         }
-        let mut workspace = TurnWorkspace::<TURNS>::new();
-        let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
-        input.plan(&mut plan);
+        Ok(MapInput {
+            placement,
+            range,
+            access: input,
+            leaf,
+            authorization,
+        })
+    }
+
+    pub(in crate::basis::nest) fn stage_map<'a>(
+        &mut self,
+        input: &'a MapInput,
+        source: Option<&dyn MappingSource>,
+        plan: &mut TurnPlan<'a, '_>,
+        mode: TurnMode,
+    ) -> Result<(), Error> {
+        plan.insert(self.binding.state()).expect("original Nest");
+        input.access.plan(plan);
         if let Some(source) = source {
-            source.plan(&mut plan)?;
+            source.plan(plan)?;
         }
-        if let Some(authorization) = authorization {
-            authorization
-                .plan_admission(&mut plan)
-                .map_err(Error::Pend)?;
+        if let Some(grant) = input.authorization {
+            grant.plan_admission(plan).map_err(Error::Pend)?;
         }
+        let physical = input.access.physical();
+        let address = super::cpu_range(input.range).start();
         let translation = self
             .root
-            .prepare_translation(address, physical.start(), physical.length(), leaf, mode)
+            .prepare_translation(
+                address,
+                physical.start(),
+                physical.length(),
+                input.leaf,
+                mode,
+            )
             .map_err(Error::Table)?;
         self.work.prepared = Some(translation);
+        Ok(())
+    }
 
-        let committed = plan
+    pub(in crate::basis::nest) fn publish_map(
+        &mut self,
+        held: &mut TurnAccess<'_>,
+        candidate: &MapInput,
+        source: Option<&dyn MappingSource>,
+        context_permit: Option<crate::basis::pend::HoldingAccess<super::ContextPermit>>,
+    ) -> Result<ProjectionId, Error> {
+        let binding = self.binding;
+        let input = &candidate.access;
+        let (placement, range, leaf, authorization) = (
+            candidate.placement,
+            candidate.range,
+            candidate.leaf,
+            candidate.authorization,
+        );
+        let physical = input.physical();
+        let state = held.access(binding.state()).expect("original Nest");
+        let (position, projection) = state.prepare_mapping(
+            binding.context(),
+            placement,
+            range,
+            context_permit.is_some(),
+        )?;
+        let audience = state.cpu_audience(projection.context(), input.audience)?;
+        if let Some(source) = source {
+            let Placement::Reserved(span) = placement else {
+                return Err(Error::Scope);
+            };
+            let interval = state.spans.observe(span)?.range;
+            source.validate(held, interval, range, input.region())?;
+        }
+
+        let prepared_authorization = authorization
+            .map(|source| source.prepare_use(held, projection.target()))
+            .transpose()
+            .map_err(Error::Pend)?;
+        let translation = self
+            .work
+            .prepared
+            .as_ref()
+            .expect("original leaf preparation");
+        if translation.phase() != TranslationPhase::Prepared
+            || translation.physical() != physical
+            || NestRange::from(translation.range()) != range
+            || translation.access() != leaf
+        {
+            return Err(Error::Cell(cell::Error::Scope));
+        }
+        let context_grant = context_permit
+            .map(|p| p.prepare_use(held, projection.target()))
+            .transpose()
+            .map_err(Error::Pend)?;
+        let accepted = input
+            .accept(held, projection.consumer(), audience)
+            .map_err(Error::Cell)?;
+        let span_grant = prepared_authorization.map(|p| p.publish(held));
+        let context_grant = context_grant.map(|p| p.publish(held));
+        let (authorization, span_registration) = if context_permit.is_some() {
+            (context_grant, span_grant)
+        } else {
+            (span_grant, None)
+        };
+        let state = held.access(binding.state()).expect("original Nest");
+        let native = self
+            .work
+            .prepared
+            .take()
+            .expect("original leaf preparation");
+        state.publish_mapping(
+            position,
+            projection,
+            placement,
+            range,
+            input.region(),
+            Projection::installing(input.rights(), accepted, authorization, native),
+            span_registration,
+        );
+        Ok(projection)
+    }
+
+    pub(crate) unsafe fn map_checked<const TURNS: usize>(
+        &mut self,
+        placement: Placement,
+        address: InternalAddress,
+        receiver: &'static AccessPreparation,
+        access: AccessId,
+        source: Option<&dyn MappingSource>,
+        mode: TurnMode,
+    ) -> Result<ProjectionId, Error> {
+        let candidate = self.map_input(placement, address, receiver, access, false, mode)?;
+        let mut workspace = TurnWorkspace::<TURNS>::new();
+        let mut plan = workspace.plan();
+        self.stage_map(&candidate, source, &mut plan, mode)?;
+        let result = plan
             .acquire(mode, |held| {
-                let state = held.access(binding.state()).expect("original Nest");
-                if state.record(binding.id())?.phase == Phase::Draining {
-                    return Err(Error::Shut);
-                }
-                if state.context_phase(binding.context())? != Phase::Open {
-                    return Err(Error::Shut);
-                }
-                state.allows_new_effect(range)?;
-                placement.check(state, binding.id(), range)?;
-                let (position, id) =
-                    state
-                        .mappings
-                        .prepare(binding.context(), range, &state.views)?;
-                let audience = state.cpu_audience(id.projection().context(), input.audience)?;
-                if let Some(source) = source {
-                    let Placement::Reserved(span) = placement else {
-                        return Err(Error::Scope);
-                    };
-                    let interval = state.spans.observe(span)?.range;
-                    source.validate(held, interval, range, input.region())?;
-                }
-                let projection = id.projection();
-                let prepared_authorization = authorization
-                    .map(|source| source.prepare_use(held, projection.target()))
-                    .transpose()
-                    .map_err(Error::Pend)?;
-                let translation = self
-                    .work
-                    .prepared
-                    .as_ref()
-                    .expect("original leaf preparation");
-                if translation.phase() != TranslationPhase::Prepared
-                    || translation.physical() != physical
-                    || translation.range() != range
-                    || translation.access() != leaf
-                {
-                    return Err(Error::Cell(cell::Error::Scope));
-                }
-                let context_grant = recovery
-                    .map(|p| p.permit.prepare_use(held, projection.target()))
-                    .transpose()
-                    .map_err(Error::Pend)?;
-                let accepted = input
-                    .accept(held, projection.consumer(), audience)
-                    .map_err(Error::Cell)?;
-                let span_grant = prepared_authorization.map(|p| p.publish(held));
-                let context_grant = context_grant.map(|p| p.publish(held));
-                let (authorization, span_registration) = if recovery.is_some() {
-                    (context_grant, span_grant)
-                } else {
-                    (span_grant, None)
-                };
-                let state = held.access(binding.state()).expect("original Nest");
-                state.mappings.publish(
-                    position,
-                    Mapping {
-                        target: input.region(),
-                        first_view: None,
-                        explicitly_closed: false,
-                        not_removing: 0,
-                        retained: 0,
-                        id,
-                        placement,
-                        range,
-                        retirement: None,
-                    },
-                );
-                let native = self
-                    .work
-                    .prepared
-                    .take()
-                    .expect("original leaf preparation");
-                state.publish_view(
-                    projection,
-                    Projection::installing(input.rights(), accepted, authorization, native),
-                    span_registration,
-                );
-                if let Some(publish) = recovery {
-                    publish.record(held, projection, 1);
-                }
-                Ok(id)
+                self.publish_map(held, &candidate, source, None)
             })
             .map_err(Error::from)
             .and_then(core::convert::identity);
-
-        if committed.is_err() {
-            // A failed cancellation retains the original claim in the local
-            // owner. No CellAccess has been accepted; retry cleanup explicitly.
+        if result.is_err() {
             self.cancel_preparation(mode)?;
         }
-        committed
+        result
     }
 }
 
-impl<W> LocalNest<'_, '_, W> {
+impl<W> NestWorker<'_, '_, W> {
     /// Observe the final release of the exact address relation.
     pub fn observe_retirement(
         &self,
@@ -698,7 +755,7 @@ impl<W> LocalNest<'_, '_, W> {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Resume the original shutdown after a revoke handoff or a lost hint.
     ///
     /// # Safety
@@ -765,7 +822,7 @@ impl Editor<'_, '_, '_> {
             .ok_or(Error::State)?;
         let result = self.binding.complete_projection_removal(
             id,
-            work.translation.range(),
+            work.translation.range().into(),
             mode,
             |view, cell| view.finish_access(cell, id, &work.translation),
         )?;
@@ -774,11 +831,11 @@ impl Editor<'_, '_, '_> {
     }
 }
 
-impl super::Binding {
+impl super::ContextRef {
     fn complete_projection_removal(
         self,
         id: ProjectionId,
-        range: InternalRange,
+        range: NestRange,
         mode: TurnMode,
         finish: impl FnOnce(&Projection, &mut cell::CellTurn<'_>) -> Result<(), Error>,
     ) -> Result<ProjectionProgress, Error> {
@@ -856,7 +913,7 @@ impl super::Binding {
             let (state, mut cell) = slot.together(held, binding.state());
             let view = state.view(id)?;
             finish(view.projection, &mut cell)?;
-            state.unlink_view(id);
+            state.unlink_projection(id);
             if last {
                 if let Some(record) = state
                     .requests

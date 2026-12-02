@@ -100,6 +100,23 @@ impl<Kind> ByteCoordinate<Kind> {
     }
 }
 
+/// Logical byte coordinate in a Nest. Its identity and native interpretation
+/// are supplied separately by the owning Nest and the selected Context.
+pub enum NestSpace {}
+pub type NestAddress = ByteCoordinate<NestSpace>;
+
+impl From<InternalAddress> for NestAddress {
+    fn from(address: InternalAddress) -> Self {
+        Self::new(address.get())
+    }
+}
+
+impl From<Range<InternalAddress>> for Range<NestAddress> {
+    fn from(range: Range<InternalAddress>) -> Self {
+        Self::new(range.start().into(), range.end().into()).expect("nonempty original range")
+    }
+}
+
 /// Physical byte coordinates, not physical access authority.
 pub enum Physical {}
 /// CPU address-space byte coordinates.

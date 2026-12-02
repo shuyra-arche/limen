@@ -1,8 +1,8 @@
 //! A frozen CPU translation tree between exclusive native uses.
 
 use super::{
-    BorrowedBranch, Exposure, LocalRoot, LocalTableError, Node, Stage, TableError, TableId,
-    TableMaterial, TableStore, TurnMode, descriptor, private_entry,
+    BorrowedBranch, Exposure, LocalTableError, Node, Stage, TableError, TableId, TableMaterial,
+    TableStore, TurnMode, Usage, descriptor, private_entry,
 };
 use crate::metal::memory::mmu::treaty::{LocalContext, SwitchError};
 #[cfg(limen_cooperative)]
@@ -47,7 +47,7 @@ impl<M: TableMaterial> RetainedRoot<M> {
         borrowed: Option<BorrowedBranch>,
         qualify: impl FnOnce(PhysicalAddress) -> Result<R, SwitchError>,
     ) -> Result<(Self, R), LocalTableError<M::Error>> {
-        if table.level + 1 != table.format.levels() {
+        if table.level.checked_add(1) != Some(table.format.levels()) {
             return Err(TableError::Layout.into());
         }
         #[cfg(limen_cooperative)]
@@ -77,16 +77,15 @@ impl<M: TableMaterial> RetainedRoot<M> {
                 }
                 descriptor::encode(entry, branch.descriptor);
             }
-            if let Err(error) = page.material.freeze(held) {
+            if let Err(error) = page.freeze_root(held, borrowed) {
                 if let Some(branch) = borrowed {
                     descriptor::encode(
                         private_entry(page, held, branch.index).expect("unchanged private root"),
                         0,
                     );
                 }
-                return Err(TableError::Material(error));
+                return Err(error);
             }
-            page.exposure = Exposure::Root(borrowed);
             Ok(Ok(qualification))
         })??;
         Ok((
@@ -111,7 +110,7 @@ impl<M: TableMaterial> RetainedRoot<M> {
         self,
         control: &'control mut LocalContext<'scope>,
         mode: TurnMode,
-    ) -> Result<LocalRoot<'control, 'scope, M>, (Self, LocalTableError<M::Error>)> {
+    ) -> Result<Usage<'control, 'scope, M>, (Self, LocalTableError<M::Error>)> {
         unsafe { self.bind_control(control, mode) }.map_err(|(tree, _, error)| (tree, error))
     }
 
@@ -122,7 +121,7 @@ impl<M: TableMaterial> RetainedRoot<M> {
         control: &'control mut LocalContext<'scope>,
         mode: TurnMode,
     ) -> Result<
-        LocalRoot<'control, 'scope, M>,
+        Usage<'control, 'scope, M>,
         (
             Self,
             &'control mut LocalContext<'scope>,
@@ -142,7 +141,7 @@ impl<M: TableMaterial> RetainedRoot<M> {
             Ok(unsafe { control.prepare_table(self.table.format, page.physical().start()) })
         });
         match next {
-            Ok(Ok(next)) => Ok(LocalRoot::from_tree(self, control, previous, next)),
+            Ok(Ok(next)) => Ok(Usage::from_tree(self, control, previous, next)),
             Ok(Err(e)) => Err((self, control, e.into())),
             Err(e) => Err((self, control, e.into())),
         }
@@ -155,30 +154,15 @@ impl<M: TableMaterial> RetainedRoot<M> {
         self,
         mode: TurnMode,
     ) -> Result<RootRetirement<M>, (Self, TableError<M::Error>)> {
-        let result = self.table.with_node(self.id, mode, |node, held| {
-            let Node::Admitted(page) = node else {
-                return Err(TableError::State);
-            };
-            if page.exposure != Exposure::Root(None) {
-                return Err(TableError::State);
-            }
-            // This linear owner can only exist before installation or after
-            // the previous native use confirmed withdrawal and synchronization.
-            unsafe { page.material.thaw(held) }.map_err(TableError::Material)?;
-            page.exposure = Exposure::Retiring(self.id);
-            Ok(())
-        });
-        match result {
-            Ok(()) => Ok(RootRetirement::new(self.table, self.id)),
-            Err(e) => Err((self, e)),
-        }
+        unsafe { self.table.retire_unbound_root(self.id, None, mode) }
+            .map_err(|error| (self, error))
     }
 }
 
 #[cfg(limen_cooperative)]
-pub type RootRetirement<M> = crate::metal::memory::mmu::table::TreeRetirement<M, InternalFormat>;
+pub type RootRetirement<M> = crate::metal::memory::mmu::table::Retirement<M, InternalFormat>;
 
-impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
+impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     /// Transfer a never-installed or fully withdrawn private tree. A live
     /// installation, pending write or borrowed predecessor stays with its
     /// original local owner. Failure returns that owner for retry/retirement.

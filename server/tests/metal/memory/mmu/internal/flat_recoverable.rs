@@ -4,8 +4,8 @@ use core::{mem::MaybeUninit, num::NonZeroU64};
 use limen_server::{
     basis::{
         cell::{
-            self, AccessDiscovery, AccessId, AccessPreparation, AccessStorage, CellConstruction,
-            CellId, CellSlot, MaintenanceId, MaintenanceMode, MaintenancePhase, Rights,
+            self, AccessDiscovery, AccessId, AccessPreparation, AccessStorage, CellId, CellOrigin,
+            CellSlot, MaintenanceId, MaintenanceMode, MaintenancePhase, Rights,
         },
         flat::{
             self, ContentAction, ContentBoundary, ContentConfirmation, ContentDecisionId,
@@ -20,7 +20,7 @@ use limen_server::{
             MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt, MaintenanceRequest,
             MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
         },
-        nest::{LocalNest, MappingId, ProjectionProgress, SpanId},
+        nest::{NestWorker, ProjectionId, ProjectionProgress, SpanId},
         pend::{
             self, DirectSlot,
             first_issue::{ReceiveId, Receiver},
@@ -82,7 +82,7 @@ static mut ACCESSES: [AccessStorage<3>; 2] = [const { AccessStorage::new() }; 2]
 static mut CELLS: [MaybeUninit<CellSlot>; 2] = [const { MaybeUninit::uninit() }; 2];
 static STAGE_SPENDING: InitialSpend = InitialSpend::for_cells();
 static STAGE_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static STAGE_CELL: CellConstruction = CellConstruction::new();
+static STAGE_CELL: CellOrigin = CellOrigin::new();
 static STAGE_HOLD: DirectSlot<flat::FlatPermit> = DirectSlot::new();
 static STAGE_CONTROL: [DirectSlot<flat::FlatPermit>; 2] = [const { DirectSlot::new() }; 2];
 static STAGE_HOLD_REQUEST: HoldingRequest = HoldingRequest::new();
@@ -90,7 +90,7 @@ static STAGE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static CANDIDATE_SPENDING: [InitialSpend; 2] = [const { InitialSpend::for_cells() }; 2];
 static CANDIDATE_ALLOCATION: [AllocationConstruction; 2] =
     [const { AllocationConstruction::new() }; 2];
-static RECOVERED_CELL: CellConstruction = CellConstruction::new();
+static RECOVERED_CELL: CellOrigin = CellOrigin::new();
 static CANDIDATE_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static RESIDENT_MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
 static NATIVE_ACCESS: AccessPreparation = AccessPreparation::new();
@@ -144,12 +144,14 @@ fn confirm(
 
 struct NativeView {
     span: SpanId,
-    mapping: MappingId,
+    mapping: ProjectionId,
     access: AccessId,
 }
 
-unsafe fn map(owner: &mut LocalNest<'_, '_>, address: u64, access: AccessId) -> NativeView {
-    let span = owner.reserve_span(range(address, address + PAGE)).unwrap();
+unsafe fn map(owner: &mut NestWorker<'_, '_>, address: u64, access: AccessId) -> NativeView {
+    let span = owner
+        .reserve_span(range(address, address + PAGE).into())
+        .unwrap();
     let mapping = unsafe {
         owner.map(
             span,
@@ -161,7 +163,7 @@ unsafe fn map(owner: &mut LocalNest<'_, '_>, address: u64, access: AccessId) -> 
     }
     .unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Active)
     );
     NativeView {
@@ -171,9 +173,9 @@ unsafe fn map(owner: &mut LocalNest<'_, '_>, address: u64, access: AccessId) -> 
     }
 }
 
-unsafe fn finish_unmap(owner: &mut LocalNest<'_, '_>, view: NativeView) {
+unsafe fn finish_unmap(owner: &mut NestWorker<'_, '_>, view: NativeView) {
     assert_eq!(
-        unsafe { owner.advance_projection(view.mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(view.mapping, Fast) },
         Ok(ProjectionProgress::Removed)
     );
     owner.begin_release_span(view.span).unwrap();
@@ -181,7 +183,7 @@ unsafe fn finish_unmap(owner: &mut LocalNest<'_, '_>, view: NativeView) {
 }
 
 unsafe fn drain(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     flat: &Flat,
     held: HeldAt,
     round: MaintenanceId,
@@ -200,17 +202,12 @@ unsafe fn drain(
     assert_eq!(
         next(&mut cursor),
         Ok(AccessDiscovery::Accepted {
-            consumer: view.mapping.projection().consumer(),
+            consumer: view.mapping.consumer(),
             access: view.access
         })
     );
     owner
-        .accept_closed_access(
-            &mut cursor,
-            view.mapping.projection().consumer(),
-            view.access,
-            Fast,
-        )
+        .accept_closed_access(&mut cursor, view.mapping.consumer(), view.access, Fast)
         .unwrap();
     assert_eq!(next(&mut cursor), Ok(AccessDiscovery::End));
     #[cfg(target_arch = "riscv64")]
@@ -219,7 +216,7 @@ unsafe fn drain(
     let retained = false;
     if retained {
         assert_eq!(
-            unsafe { owner.advance_projection(view.mapping.projection(), Fast) },
+            unsafe { owner.advance_projection(view.mapping, Fast) },
             Ok(ProjectionProgress::Removed)
         );
     } else {
@@ -371,7 +368,7 @@ unsafe fn candidate_input(
 
 unsafe fn refund(
     delete: FlatDelete,
-    construction: &CellConstruction,
+    construction: &CellOrigin,
     cell: CellId,
     physical: PhysicalRange,
     allocation: AllocationId,
@@ -397,7 +394,7 @@ unsafe fn refund(
 /// This fixture runs once after both original pages have been refunded.
 #[inline(never)]
 pub(crate) unsafe fn check(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     nest: &'static limen_server::basis::nest::Nest,
     pager: pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
     #[cfg(target_arch = "riscv64")] peer: (
@@ -418,7 +415,7 @@ pub(crate) unsafe fn check(
     use limen_server::basis::nest::{Error as NestError, NestReserve};
     static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
     let domain = range(address, address + 2 * PAGE);
-    let (reserve, _) = issuer.issue_reserve(&RESERVE, domain, Fast).unwrap();
+    let (reserve, _) = issuer.issue_reserve(&RESERVE, domain.into(), Fast).unwrap();
     let mut old_source = None;
     let boundary = physical.start().advance(ByteLength::new(PAGE)).unwrap();
     let (stage_ram, candidate_ram) = physical.split(boundary).unwrap();
@@ -434,9 +431,9 @@ pub(crate) unsafe fn check(
     let recovery_slot = recovery_slot.write(FlatSlot::new(recovery_holdings).unwrap());
     let [stage_cell_slot, candidate_cell_slot] = unsafe { &mut *(&raw mut CELLS) };
     let [stage_access, candidate_access] = unsafe { &mut *(&raw mut ACCESSES) };
-    let stage_cell_slot = stage_cell_slot.write(CellSlot::for_cells(stage_access).unwrap());
+    let stage_cell_slot = stage_cell_slot.write(CellSlot::for_ordinary(stage_access).unwrap());
     let candidate_cell_slot =
-        candidate_cell_slot.write(CellSlot::for_cells(candidate_access).unwrap());
+        candidate_cell_slot.write(CellSlot::for_ordinary(candidate_access).unwrap());
 
     let (stage, stage_issuer, stage_delete) = stage_slot
         .publish(pages, granule, &STAGE_RETURN, Fast)
@@ -672,7 +669,7 @@ pub(crate) unsafe fn check(
         );
         assert_eq!(
             owner.reserve_recoverable_span(
-                range(address, address + PAGE),
+                range(address, address + PAGE).into(),
                 reserve,
                 &window,
                 Rights::READ,
@@ -681,11 +678,11 @@ pub(crate) unsafe fn check(
             Err(NestError::Flat(flat::Error::Scope))
         );
         let bound = owner
-            .reserve_recoverable_span(domain, reserve, &window, Rights::READ, Fast)
+            .reserve_recoverable_span(domain.into(), reserve, &window, Rights::READ, Fast)
             .unwrap();
         assert_eq!(flat.recovery_span(), Ok(Some(bound)));
         assert_eq!(
-            owner.reserve_recoverable_span(domain, reserve, &window, Rights::READ, Fast),
+            owner.reserve_recoverable_span(domain.into(), reserve, &window, Rights::READ, Fast),
             Err(NestError::Flat(flat::Error::Capacity))
         );
         if let Some(prior) = old_source {
@@ -730,7 +727,7 @@ pub(crate) unsafe fn check(
         assert_eq!(flat.recovery_span(), Ok(None));
         old_source = Some(bound);
         let span = owner
-            .reserve_span(range(address, address + 2 * PAGE))
+            .reserve_span(range(address, address + 2 * PAGE).into())
             .unwrap();
         for (destination, proposed) in [(address, &resident), (resident_address, &obsolete)] {
             assert_eq!(
@@ -748,7 +745,7 @@ pub(crate) unsafe fn check(
             );
             assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
             assert_eq!(
-                owner.mapping_at(InternalAddress::new(destination)),
+                owner.mapping_at(InternalAddress::new(destination).into()),
                 Ok(None)
             );
         }
@@ -775,7 +772,7 @@ pub(crate) unsafe fn check(
                     .is_err()
                 );
                 assert_eq!(
-                    owner.mapping_at(InternalAddress::new(resident_address)),
+                    owner.mapping_at(InternalAddress::new(resident_address).into()),
                     Ok(None)
                 );
                 assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
@@ -793,7 +790,7 @@ pub(crate) unsafe fn check(
         }
         .unwrap();
         assert_eq!(
-            unsafe { owner.advance_projection(mapping.projection(), Fast) },
+            unsafe { owner.advance_projection(mapping, Fast) },
             Ok(ProjectionProgress::Active)
         );
         let first_view = NativeView {
@@ -818,7 +815,7 @@ pub(crate) unsafe fn check(
         let resident_view = if cycle == 0 {
             #[cfg(target_arch = "riscv64")]
             {
-                owner.begin_unmap(first_view.mapping).unwrap();
+                owner.begin_unmap(first_view.mapping.mapping()).unwrap();
                 unsafe { finish_unmap(owner, first_view) };
                 let (active, view) = ram_pager::start(
                     nest,
@@ -839,7 +836,7 @@ pub(crate) unsafe fn check(
             #[cfg(not(target_arch = "riscv64"))]
             first_view
         } else {
-            owner.begin_unmap(mapping).unwrap();
+            owner.begin_unmap(mapping.mapping()).unwrap();
             unsafe { finish_unmap(owner, first_view) };
             let next = flat
                 .select_recoverable(
@@ -854,7 +851,7 @@ pub(crate) unsafe fn check(
                 )
                 .unwrap();
             let bound = owner
-                .reserve_recoverable_span(domain, reserve, &window, Rights::READ_WRITE, Fast)
+                .reserve_recoverable_span(domain.into(), reserve, &window, Rights::READ_WRITE, Fast)
                 .unwrap();
             use limen_server::basis::nest::{RecoveryAddress, RecoveryDecision, RecoveryInput};
             static ACTIVE: AccessPreparation = AccessPreparation::new();
@@ -887,7 +884,7 @@ pub(crate) unsafe fn check(
                 unsafe { owner.publish_recovery(accepted, accepted_input, &ACTIVE, pager, Fast) }
                     .unwrap();
             assert_eq!(
-                unsafe { owner.advance_projection(accepted_mapping.projection(), Fast) },
+                unsafe { owner.advance_projection(accepted_mapping, Fast) },
                 Ok(ProjectionProgress::Active)
             );
             assert!(nest.recovery_ready(accepted, Fast).unwrap());
@@ -934,7 +931,7 @@ pub(crate) unsafe fn check(
                 Err(NestError::Busy)
             );
             assert_eq!(
-                unsafe { owner.advance_projection(accepted_mapping.projection(), Fast) },
+                unsafe { owner.advance_projection(accepted_mapping, Fast) },
                 Ok(ProjectionProgress::Removed)
             );
             nest.acknowledge_recovery(pending, RecoveryDecision::Cancelled)
@@ -943,7 +940,7 @@ pub(crate) unsafe fn check(
                 accepted,
                 RecoveryDecision::Published {
                     input: accepted_input,
-                    projection: accepted_mapping.projection(),
+                    projection: accepted_mapping,
                     revision: 1,
                 },
             )
@@ -971,7 +968,7 @@ pub(crate) unsafe fn check(
             );
             owner.begin_release_span(bound).unwrap();
             owner.finish_release_span(bound).unwrap();
-            let span = owner.reserve_span(domain).unwrap();
+            let span = owner.reserve_span(domain.into()).unwrap();
             assert_ne!(bound, span);
             assert!(matches!(
                 unsafe {
@@ -987,7 +984,7 @@ pub(crate) unsafe fn check(
                 Err(limen_server::basis::nest::Error::Flat(flat::Error::Pend(_)))
             ));
             assert_eq!(
-                owner.mapping_at(InternalAddress::new(resident_address)),
+                owner.mapping_at(InternalAddress::new(resident_address).into()),
                 Ok(None)
             );
             assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(next)));
@@ -1131,7 +1128,7 @@ pub(crate) unsafe fn check(
             .unwrap();
     }
 
-    owner.begin_unmap(stage_view.mapping).unwrap();
+    owner.begin_unmap(stage_view.mapping.mapping()).unwrap();
     unsafe { finish_unmap(owner, stage_view) };
     stage.begin_delete(stage_delete, Fast).unwrap();
     assert_eq!(

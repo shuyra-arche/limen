@@ -1,11 +1,12 @@
 //! Original fixed RAM relation, retained until the Bare Unit really leaves.
 use super::*;
 use guest::execution::Resident;
+use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
 use limen_server::{
     basis::{
         cell::{
-            self, AccessId, AccessPreparation, AccessRequest, AccessStorage, CellConstruction,
-            CellId, Rights,
+            self, AccessId, AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin,
+            Rights,
             direct::{ByteRequest, Operation, Outcome, Permit},
         },
         unit::End,
@@ -19,7 +20,7 @@ const END: u64 = BASE + PAGES as u64 * PAGE;
 const START: u64 = END - PAGE;
 const BYTE: u64 = START + 11;
 const NEIGHBOR: u64 = BYTE - 1;
-static DATA: CellConstruction = CellConstruction::new();
+static DATA: CellOrigin = CellOrigin::new();
 static INPUT: AccessPreparation = AccessPreparation::new();
 static DIRECT: ByteRequest = ByteRequest::new();
 static BYTE_INPUT: AccessPreparation = AccessPreparation::new();
@@ -65,7 +66,9 @@ fn open(input: &Input) -> Fixed {
     let window = InternalAddress::new(START)
         .range(ByteLength::new(PAGE))
         .unwrap();
-    let (owner, management, _) = nest.publish_empty(window, &MANAGE, &CLOSE, Fast).unwrap();
+    let (owner, management, _) = nest
+        .publish_empty(window.into(), &MANAGE, &CLOSE, Fast)
+        .unwrap();
     let (context, permit, _) =
         unsafe { nest.create_fixed_context(management, &GRANT, &control, Fast) }.unwrap();
     assert_eq!(nest.inspect_context(permit, Fast).unwrap().root, None);
@@ -123,7 +126,7 @@ fn map(
     fixed: Fixed,
     cell: CellId,
 ) -> (
-    nest::MappingId,
+    nest::ProjectionId,
     limen_server::basis::cell::AccessId,
     pend::BranchRevoker,
 ) {
@@ -179,7 +182,7 @@ fn map(
         )
     }
     .unwrap();
-    let view = mapping.projection();
+    let view = mapping;
     assert_eq!(
         nest.advance_fixed(view, Fast),
         Ok(nest::ProjectionProgress::Active)
@@ -240,7 +243,7 @@ fn withdraw(
     revoke: pend::BranchRevoker,
     fixed: Fixed,
     execution: &'static Resident,
-    mapping: nest::MappingId,
+    mapping: nest::ProjectionId,
     unit: limen_server::basis::unit::UnitId,
     (read, byte_permit): (AccessId, BytePermit),
 ) -> nest::FixedExclusion {
@@ -250,7 +253,7 @@ fn withdraw(
         permit,
         ..
     } = fixed;
-    let view = mapping.projection();
+    let view = mapping;
     let bind = || unsafe {
         handoff::create_with_context_permit(&execution.units, use_byte, nest, context, permit, None)
     };
@@ -282,7 +285,7 @@ fn withdraw(
     );
     nest.unproject_fixed(view, 1, permit, &WITHDRAW, Fast)
         .unwrap();
-    nest.unmap_fixed(fixed.management, mapping, &RETIRE, Fast)
+    nest.unmap_fixed(fixed.management, mapping.mapping(), &RETIRE, Fast)
         .unwrap();
     assert!(bind().is_err());
     assert!(enter().is_err());
@@ -290,7 +293,7 @@ fn withdraw(
         nest.advance_fixed(view, Fast),
         Ok(nest::ProjectionProgress::Pending)
     );
-    assert_eq!(RETIRE.observe(mapping), Ok(None));
+    assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
     assert_eq!(
         DIRECT.submit(&BYTE_INPUT, read, byte_permit, Operation::Read, Fast),
         Err(cell::Error::Occupied)
@@ -298,7 +301,7 @@ fn withdraw(
     assert_eq!(BYTE_INPUT.observe(), Ok(Some(read)));
     unsafe { handoff::stop_ready_fixed(&execution.units, &execution.room, nest, context, unit) }
         .unwrap();
-    assert_eq!(RETIRE.observe(mapping), Ok(None));
+    assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
@@ -315,7 +318,7 @@ fn withdraw(
 fn retire(
     fixed: Fixed,
     cell: CellId,
-    mapping: nest::MappingId,
+    mapping: nest::ProjectionId,
     access: limen_server::basis::cell::AccessId,
     exclusion: nest::FixedExclusion,
 ) {
@@ -326,7 +329,7 @@ fn retire(
         owner,
         management,
     } = fixed;
-    let view = mapping.projection();
+    let view = mapping;
     let region = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
     assert_eq!(nest.fixed_exclusion(owner), Ok(Some(exclusion)));
     let retry = DATA
@@ -377,13 +380,14 @@ fn retire(
             break;
         }
     }
-    let receipt = RETIRE.observe(mapping).unwrap().unwrap();
-    assert_eq!(receipt.mapping, mapping);
+    let receipt = RETIRE.observe(mapping.mapping()).unwrap().unwrap();
+    assert_eq!(receipt.mapping, mapping.mapping());
     assert_eq!(
         receipt.range,
         InternalAddress::new(BYTE)
             .range(ByteLength::new(1))
             .unwrap()
+            .into()
     );
     RETIRE.acknowledge(receipt).unwrap();
     let withdrawn = WITHDRAW.observe(view).unwrap().unwrap();
@@ -400,7 +404,7 @@ fn retire(
 fn map_neighbor(
     fixed: Fixed,
     cell: CellId,
-) -> (nest::MappingId, limen_server::basis::cell::AccessId) {
+) -> (nest::ProjectionId, limen_server::basis::cell::AccessId) {
     static ADMIT: AccessPreparation = AccessPreparation::new();
     let bytes = ByteOffset::new(NEIGHBOR - START)
         .range(ByteLength::new(1))
@@ -427,19 +431,15 @@ fn map_neighbor(
     }
     .unwrap();
     assert_eq!(
-        fixed.nest.protect_fixed(
-            mapping.projection(),
-            1,
-            Rights::READ_WRITE,
-            fixed.permit,
-            Fast
-        ),
+        fixed
+            .nest
+            .protect_fixed(mapping, 1, Rights::READ_WRITE, fixed.permit, Fast),
         Err(nest::Error::Scope)
     );
     assert_eq!(
         fixed
             .nest
-            .protect_fixed(mapping.projection(), 1, Rights::READ, fixed.permit, Fast),
+            .protect_fixed(mapping, 1, Rights::READ, fixed.permit, Fast),
         Ok(())
     );
     (mapping, access)
@@ -457,11 +457,11 @@ fn read_neighbor(current: &mut Current) -> u64 {
 fn settle_neighbor(
     fixed: Fixed,
     execution: &'static Resident,
-    mapping: nest::MappingId,
+    mapping: nest::ProjectionId,
     access: limen_server::basis::cell::AccessId,
 ) {
     static RECEIPT: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
-    let view = mapping.projection();
+    let view = mapping;
     assert_eq!(fixed.nest.context_projection(fixed.context), Ok(Some(view)));
     assert_eq!(
         fixed.nest.advance_fixed(view, Fast),
@@ -550,7 +550,7 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     let before = tree.allowance.balance().unwrap();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let (cell, allocation) = unsafe {
         mapping::publish_data(
@@ -565,14 +565,18 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     };
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<2> = MappingStorage::new();
+    static mut PROJECTIONS: ProjectionStorage<2> = ProjectionStorage::new();
+    static mut NATIVE: NativeStorage<0> = NativeStorage::new();
     static mut CONTEXTS: ContextStorage<2> = ContextStorage::new();
     static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new_with_contexts(
+            Nest::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut NATIVE),
             )
             .unwrap(),
         )
@@ -583,7 +587,7 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
         firmware: boot.device_tree().unwrap(),
     });
     DATA.shut(cell, Fast).unwrap();
-    DATA.release(cell).unwrap();
+    DATA.release_grant(cell).unwrap();
     let mut material = None;
     unsafe { DATA.retire(cell, &mut material, Fast) }.unwrap();
     let mut receipt = None;

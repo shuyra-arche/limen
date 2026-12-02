@@ -1,6 +1,6 @@
 //! Qualify CPU addresses before walking the original owned table tree.
 
-use super::{LocalRoot, TableError};
+use super::{TableError, Usage};
 use crate::metal::{
     memory::mmu::{
         internal::{
@@ -17,7 +17,7 @@ use limen_treaty::model::InternalAddress;
 pub(super) type Position<M> = path::Position<M, InternalFormat>;
 pub(super) type Path<M> = path::Path<M, InternalFormat>;
 
-impl<M: TableMaterial> LocalRoot<'_, '_, M> {
+impl<M: TableMaterial> Usage<'_, '_, M> {
     /// Inspect the exact owned branch and descriptor at every level. An
     /// invalid descriptor is a usable hole only when no original child
     /// occupies that entry. A nonzero descriptor without an owned branch
@@ -45,7 +45,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             .format
             .indices(address, top)
             .ok_or(TableError::Layout)?;
-        // LocalRoot retains the exact installed root and exclusive edits.
+        // Usage retains the exact installed root and exclusive edits.
         unsafe { path::walk(self.table, self.id, &indices[..=top], mode) }
     }
 

@@ -1,6 +1,7 @@
 //! Real Cell-backed Sv39 tables for the retained PCI EDU requester.
 use super::{Page, iommu, order, pci};
 use core::mem::MaybeUninit;
+use limen_server::metal::memory::mmu::external::usage::UsagePhase;
 use limen_server::{
     basis::{
         cell::{
@@ -18,7 +19,7 @@ use limen_server::{
             },
             mmu::{
                 external::iommu::{
-                    table::{FrozenTree, TreeUsePhase, map_leaf},
+                    table::{FrozenTree, map_leaf},
                     translation::{Access, Sv39},
                 },
                 table::{TableBranch, TableError, TableId, TableProgress, TableStore},
@@ -44,7 +45,7 @@ type Link = TableBranch<CellPage, Sv39>;
 static mut NODES: [MaybeUninit<Table>; 3] = [const { MaybeUninit::uninit() }; 3];
 static mut LINKS: [[Link; 1]; 3] = [const { [Link::EMPTY] }; 3];
 static BUILD: [AllocationConstruction; 3] = [const { AllocationConstruction::new() }; 3];
-static CELLS: [CellSlot; 3] = [const { CellSlot::new() }; 3];
+static CELLS: [CellSlot; 3] = [const { CellSlot::for_table() }; 3];
 static SPEND: InitialSpend = InitialSpend::for_page_tables();
 static mut DATA: Page = Page([0; 512]);
 
@@ -206,7 +207,7 @@ pub(super) fn check(
     let mut usage = unsafe { tree.begin_binding(controller, endpoint.input(), 9) }
         .ok()
         .unwrap();
-    assert!(matches!(usage.phase(), TreeUsePhase::Publishing(_)));
+    assert!(matches!(usage.phase(), UsagePhase::Publishing(_)));
     assert_eq!(
         unsafe { usage.begin_withdrawal(controller) },
         Err(iommu::Error::Busy)
@@ -214,7 +215,7 @@ pub(super) fn check(
     let mut usage = usage.into_withdrawn_tree().err().unwrap();
     assert_eq!(
         super::retry(|| usage.observe(controller)),
-        TreeUsePhase::Active
+        UsagePhase::Active
     );
     assert_eq!(controller.binding(endpoint.input()), Some(usage.binding()));
     assert_eq!(usage.tree_id(), r);
@@ -230,7 +231,7 @@ pub(super) fn check(
     assert_eq!(unsafe { word.read_volatile() }, TAG);
     endpoint.source.stop().unwrap();
     unsafe { usage.begin_withdrawal(controller) }.unwrap();
-    assert!(matches!(usage.phase(), TreeUsePhase::Withdrawing(_)));
+    assert!(matches!(usage.phase(), UsagePhase::Withdrawing(_)));
     let mut usage = usage.into_withdrawn_tree().err().unwrap();
     assert_eq!(allowance.balance(), Ok(charged));
     for (store, id, allocation) in pages {
@@ -238,7 +239,7 @@ pub(super) fn check(
     }
     assert_eq!(
         super::retry(|| usage.observe(controller)),
-        TreeUsePhase::Withdrawn
+        UsagePhase::Withdrawn
     );
     let mut tree = usage.into_withdrawn_tree().ok().unwrap();
     assert_eq!(tree.id(), r);
@@ -262,7 +263,7 @@ pub(super) fn check(
         .unwrap();
     assert_eq!(
         super::retry(|| next.observe(controller)),
-        TreeUsePhase::Active
+        UsagePhase::Active
     );
     unsafe { endpoint.source.enable() }.unwrap();
     endpoint.transfer(IOVA, true);
@@ -274,7 +275,7 @@ pub(super) fn check(
     unsafe { next.begin_withdrawal(controller) }.unwrap();
     assert_eq!(
         super::retry(|| next.observe(controller)),
-        TreeUsePhase::Withdrawn
+        UsagePhase::Withdrawn
     );
     let mut tree = next.into_withdrawn_tree().ok().unwrap();
     let replacement = unsafe {
@@ -288,7 +289,7 @@ pub(super) fn check(
         .unwrap();
     assert_eq!(
         super::retry(|| last.observe(controller)),
-        TreeUsePhase::Active
+        UsagePhase::Active
     );
     unsafe {
         word.write_volatile(TAG);
@@ -300,7 +301,7 @@ pub(super) fn check(
     unsafe { last.begin_withdrawal(controller) }.unwrap();
     assert_eq!(
         super::retry(|| last.observe(controller)),
-        TreeUsePhase::Withdrawn
+        UsagePhase::Withdrawn
     );
     let mut tree = last.into_withdrawn_tree().ok().unwrap();
     unsafe { tree.edit_idle() }

@@ -2,7 +2,7 @@
 use super::*;
 use crate::basis::{
     cell::Rights,
-    nest::{Binding, ContextId, ContextPermit, FixedExclusion, Nest, NestManagement},
+    nest::{ContextId, ContextPermit, ContextRef, FixedExclusion, Nest, NestManagement},
     pend::{HOLDING_TURNS, HoldingAccess},
 };
 use limen_treaty::model::{ByteLength, PhysicalAddress};
@@ -72,7 +72,7 @@ impl Nest {
         receiver: &'static AccessPreparation,
         access: AccessId,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         let input = receiver.discover(access).map_err(Error::Cell)?;
         let physical = input.physical();
         if address.get() != physical.start().get()
@@ -80,7 +80,7 @@ impl Nest {
         {
             return Err(Error::Scope);
         }
-        let range = address.range(physical.length()).ok_or(Error::Scope)?;
+        let range: NestRange = address.range(physical.length()).ok_or(Error::Scope)?.into();
         let mut ws = TurnWorkspace::<{ 4 + 2 * HOLDING_TURNS }>::new();
         let mut plan = ws.plan();
         plan.insert(&self.state).expect("Nest");
@@ -111,14 +111,12 @@ impl Nest {
             if *state.context_unit_count(context)? != 0 {
                 return Err(Error::Busy);
             }
-            if *state.view_count(context)? >= UNIT_VIEW_LIMIT {
+            if *state.projection_count(context)? >= UNIT_VIEW_LIMIT {
                 return Err(Error::Capacity);
             }
-            state.allows_new_effect(range)?;
-            Placement::Standalone.check(state, context.nest(), range)?;
-            let (position, id) = state.mappings.prepare(context, range, &state.views)?;
+            let (position, projection) =
+                state.prepare_mapping(context, Placement::Standalone, range, false)?;
             let audience = state.cpu_audience(context, input.audience)?;
-            let projection = id.projection();
             let edge = permit
                 .prepare_use(held, projection.target())
                 .map_err(Error::Pend)?;
@@ -129,22 +127,16 @@ impl Nest {
                 Projection::installing(input.rights(), access, Some(edge.publish(held)), None);
             view.phase = ProjectionPhase::Active;
             let state = held.access(&self.state).expect("Nest");
-            state.mappings.publish(
+            state.publish_mapping(
                 position,
-                Mapping {
-                    target: input.region(),
-                    first_view: None,
-                    explicitly_closed: false,
-                    not_removing: 0,
-                    retained: 0,
-                    id,
-                    placement: Placement::Standalone,
-                    range,
-                    retirement: None,
-                },
+                projection,
+                Placement::Standalone,
+                range,
+                input.region(),
+                view,
+                None,
             );
-            state.publish_view(projection, view, None);
-            Ok(id)
+            Ok(projection)
         })?
     }
 
@@ -158,7 +150,7 @@ impl Nest {
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let binding = Binding::candidate(self, id.context());
+        let binding = ContextRef::candidate(self, id.context());
         let admission = binding.projection_admission(id)?;
         let mut workspace = TurnWorkspace::<{ 2 + 2 * MAX_DEPTH + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
@@ -253,16 +245,21 @@ impl Nest {
         receipt.plan(&mut plan);
         management.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
-            let context = id.projection().context();
             if !management
                 .resolve(held)
                 .map_err(Error::Pend)?
-                .owns(context.nest())
+                .owns(id.nest())
             {
                 return Err(Error::Scope);
             }
             let state = held.access(&self.state).expect("Nest");
+            let context = state
+                .record(id.nest())?
+                .custody
+                .installed()
+                .ok_or(Error::Scope)?;
             state.fixed_processor(context)?;
+            let projection = state.at_endpoints(id, context)?.ok_or(Error::Gone)?;
             let record = state.mappings.original(id)?;
             if record.retirement.is_some_and(|r| !ptr::eq(r, receipt)) {
                 return Err(Error::Busy);
@@ -275,7 +272,7 @@ impl Nest {
                 .expect("original Mapping")
                 .retirement = Some(receipt);
             state.mappings.close(id)?;
-            state.view(id.projection())?.remove();
+            state.view(projection)?.remove();
             Ok(())
         })?
     }
@@ -287,7 +284,7 @@ impl Nest {
         id: ProjectionId,
         mode: TurnMode,
     ) -> Result<ProjectionProgress, Error> {
-        let binding = Binding::candidate(self, id.context());
+        let binding = ContextRef::candidate(self, id.context());
         let range = self.state.acquire(|state| {
             state.fixed_processor(id.context())?;
             Ok::<_, Error>(state.mappings.original(id.mapping())?.range)

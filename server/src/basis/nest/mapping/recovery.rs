@@ -1,7 +1,7 @@
 //! Observation rechecks the surviving native view. The incoming Cell
 //! preparation stays with its original owner when no new view is installed.
 use super::super::{
-    Binding, Error, Nest, RecoveryAttempt, RecoveryDecision, recovery::publication::Publish,
+    ContextRef, Error, Nest, RecoveryAttempt, RecoveryDecision, recovery::publication::Publish,
 };
 use super::{Backend, Editor, MappingId, MappingSource, Placement, ProjectionPhase};
 use crate::basis::{
@@ -17,7 +17,7 @@ impl Editor<'_, '_, '_> {
         publish: &Publish,
         input: &PreparedAccess,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<super::ProjectionId, Error> {
         let binding = self.binding;
         let mapping = id.mapping();
         let admission = binding.projection_admission(id)?;
@@ -52,7 +52,7 @@ impl Editor<'_, '_, '_> {
                     Ok(view.projection.revision)
                 })?;
             publish.record(held, id, revision);
-            Ok(mapping)
+            Ok(id)
         })?
     }
 }
@@ -99,7 +99,7 @@ impl Nest {
         let Some(grant) = r.grant else {
             return Ok(None);
         };
-        let binding = Binding::candidate(self, r.terms.context);
+        let binding = ContextRef::candidate(self, r.terms.context);
         let mapping = id.mapping();
         let admission = match binding.projection_admission(id) {
             Ok(a) => a,
@@ -130,9 +130,18 @@ impl Nest {
             }
             let (range, target) = (m.range, m.target);
             let span = state.spans.observe(r.terms.span)?.range;
+            let selected =
+                crate::basis::nest::relative_source_range(span, range, source.source.granule())?;
             source
                 .source
-                .check_resident(held, span, range, target, input.held, input.publication)
+                .check_resident(
+                    held,
+                    span.length(),
+                    selected,
+                    target,
+                    input.held,
+                    input.publication,
+                )
                 .map_err(Error::Flat)?;
             let ready = admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
                 Ok(view.projection.revision == revision
@@ -184,7 +193,7 @@ impl super::super::State {
         })
     }
 }
-impl Binding {
+impl ContextRef {
     pub(super) fn check_recovery_view(
         self,
         id: super::ProjectionId,
@@ -212,7 +221,9 @@ impl Binding {
         let (range, target) = (map.range, map.target);
         let interval = state.spans.observe(span)?.range;
         use crate::basis::{flat, pend};
-        match source.check_resident(held, interval, range, target, at, publication) {
+        let selected =
+            crate::basis::nest::relative_source_range(interval, range, source.granule())?;
+        match source.check_resident(held, interval.length(), selected, target, at, publication) {
             Ok(()) => Ok(true),
             Err(
                 flat::Error::Scope
@@ -235,8 +246,8 @@ impl super::super::State {
         let page = InternalAddress::new(terms.address.get() & !(super::super::PAGE_BYTES - 1))
             .range(ByteLength::new(super::super::PAGE_BYTES))
             .ok_or(Error::Scope)?;
-        self.allows_new_effect(page)?;
-        if let Some(mapping) = self.mappings.at(terms.address) {
+        self.allows_new_effect(page.into())?;
+        if let Some(mapping) = self.mappings.at(terms.address.into()) {
             if mapping.placement != super::super::Placement::Reserved(terms.span)
                 || !self.mappings.original(mapping.id)?.admits_project()
                 || self.at_endpoints(mapping.id, terms.context)?.is_some()

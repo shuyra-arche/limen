@@ -3,7 +3,7 @@ use super::DeviceFormat;
 use crate::metal::memory::mmu::external::iommu::translation::Sv39;
 use crate::metal::{
     memory::mmu::{
-        table::{Exposure, Node, TableError, TableId, TableStore},
+        table::{TableError, TableId, TableStore},
         treaty::TableMaterial,
     },
     sync::treaty::TurnMode,
@@ -14,7 +14,7 @@ use limen_treaty::model::PhysicalAddress;
 /// address is never evidence that an IOMMU finished using the tree.
 #[must_use]
 pub struct FrozenTree<M: TableMaterial, F: DeviceFormat = Sv39> {
-    pub(super) table: &'static TableStore<M, F>,
+    pub(in crate::metal::memory::mmu::external) table: &'static TableStore<M, F>,
     id: TableId,
     root: PhysicalAddress,
 }
@@ -32,8 +32,7 @@ impl<M: TableMaterial, F: DeviceFormat> FrozenTree<M, F> {
         }
         let root = table.with_node(id, mode, |node, held| {
             let page = node.private()?;
-            page.material.freeze(held).map_err(TableError::Material)?;
-            page.exposure = Exposure::Root(());
+            page.freeze_root(held, ())?;
             Ok(page.physical().start())
         })?;
         Ok(Self { table, id, root })
@@ -59,23 +58,9 @@ impl<M: TableMaterial, F: DeviceFormat> FrozenTree<M, F> {
     pub unsafe fn begin_retirement(
         self,
         mode: TurnMode,
-    ) -> Result<TreeRetirement<M, F>, (Self, TableError<M::Error>)> {
-        let result = self.table.with_node(self.id, mode, |node, held| {
-            let Node::Admitted(page) = node else {
-                return Err(TableError::State);
-            };
-            if page.exposure != Exposure::Root(()) {
-                return Err(TableError::State);
-            }
-            unsafe { page.material.thaw(held) }.map_err(TableError::Material)?;
-            page.exposure = Exposure::Retiring(self.id);
-            Ok(())
-        });
-        match result {
-            Ok(()) => Ok(TreeRetirement::new(self.table, self.id)),
-            Err(e) => Err((self, e)),
-        }
+    ) -> Result<Retirement<M, F>, (Self, TableError<M::Error>)> {
+        unsafe { self.table.retire_unbound_root(self.id, (), mode) }.map_err(|error| (self, error))
     }
 }
 
-pub type TreeRetirement<M, F = Sv39> = crate::metal::memory::mmu::table::TreeRetirement<M, F>;
+pub type Retirement<M, F = Sv39> = crate::metal::memory::mmu::table::Retirement<M, F>;

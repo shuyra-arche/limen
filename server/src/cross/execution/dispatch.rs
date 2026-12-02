@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        nest::{Binding as NestBinding, ExecutionRef},
+        nest::{ContextRef, ExecutionRef},
         room::{LeaveDestination, Occupancy, Room},
         unit::{End, KernelProfile, UnitId},
     },
@@ -31,7 +31,7 @@ pub fn enter(
     dispatchers: &DispatchSet<Occupancy>,
     terminal: Terminal,
 ) -> Result<Option<Occupancy>, Error> {
-    let (id, local) = if units.profile == KernelProfile::LocalNest {
+    let (id, local) = if units.profile == KernelProfile::NestWorker {
         check_dispatchers(room, dispatchers)?;
         dispatchers.resident_dispatcher()?
     } else {
@@ -50,7 +50,7 @@ pub fn enter(
     let Some((unit, memory)) = candidate else {
         return Ok(None);
     };
-    let native = memory.map(NestBinding::native).transpose()?;
+    let native = memory.map(ContextRef::native).transpose()?;
     if native.is_some() && !crate::metal::processor::treaty::cooperative_ready_in(native) {
         return Err(Error::Unsupported);
     }
@@ -65,7 +65,7 @@ pub fn enter(
             return Err(Error::Busy);
         }
         let (binding, context) = units.live(unit)?;
-        if binding.memory.as_ref().map(ExecutionRef::context) != memory.map(NestBinding::context) {
+        if binding.memory.as_ref().map(ExecutionRef::context) != memory.map(ContextRef::context) {
             return Err(Error::State);
         }
         if unsafe { context.suspended() }
@@ -120,7 +120,7 @@ pub fn enter(
 fn occupy_fixed<R>(
     units: &UnitPool,
     room: &Room,
-    binding: NestBinding,
+    binding: ContextRef,
     unit: UnitId,
     occupy: impl FnOnce(&mut TurnAccess<'_>) -> Result<R, Error>,
 ) -> Result<R, Error> {
@@ -187,7 +187,7 @@ unsafe fn enter_with_stop(
     discard: bool,
 ) -> Result<Option<Occupancy>, Error> {
     let (id, local) = dispatcher(room, dispatchers)?;
-    if units.profile == KernelProfile::LocalNest || span.is_empty() {
+    if units.profile == KernelProfile::NestWorker || span.is_empty() {
         return Err(Error::Unsupported);
     }
     let Some((occupancy, context, entry, segment)) = with_unit_room(units, room, |units, room| {

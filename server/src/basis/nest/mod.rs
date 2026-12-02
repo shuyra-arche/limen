@@ -4,7 +4,33 @@
 
 use core::ptr;
 
-use limen_treaty::model::{ByteLength, InternalAddress, InternalRange};
+use limen_treaty::model::{ByteLength, InternalAddress, NestRange};
+
+/// Locate a target in a source window after checking the original Nest interval.
+pub(crate) fn relative_source_range(
+    span: NestRange,
+    target: NestRange,
+    granule: limen_treaty::model::PageSize,
+) -> Result<limen_treaty::model::ByteRange, Error> {
+    use limen_treaty::model::ByteOffset;
+    if !span.covers(target) || !span.start().get().is_multiple_of(granule.get()) {
+        return Err(Error::Scope);
+    }
+    let offset = target.start().distance(span.start()).ok_or(Error::Scope)?;
+    ByteOffset::new(offset.get())
+        .range(target.length())
+        .ok_or(Error::Scope)
+}
+
+/// Native CPU operations independently admit geometry, permissions and the
+/// installed root before a logical proposal can have any effect.
+fn cpu_range(range: NestRange) -> limen_treaty::model::InternalRange {
+    limen_treaty::model::InternalRange::new(
+        InternalAddress::new(range.start().get()),
+        InternalAddress::new(range.end().get()),
+    )
+    .expect("nonempty original range")
+}
 
 mod authority;
 mod construction;
@@ -17,15 +43,17 @@ mod context;
 use context::{ContextIndex, Material};
 pub use context::{
     ContextObservation, ContextPermit, ContextRights, ContextStorage, CpuContextSlot, CpuProgress,
-    CpuUse, DeviceRoot, DmaDirection, MemberStorage, RequesterAssociation, RequesterBinding,
-    RequesterControl, RequesterDma, RequesterMembers, RequesterPairObservation, RequesterPeer,
-    RequesterProgress, RequesterSlot,
+    CpuUse, DeviceRoot, MemberStorage, NativeStorage, RequesterAssociation, RequesterBinding,
+    RequesterControl, RequesterMembers, RequesterPairObservation, RequesterPeer, RequesterProgress,
+    RequesterSlot,
 };
 mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
 mod recovery;
 #[cfg(target_arch = "riscv64")]
-pub(crate) use recovery::FaultTarget;
+pub use recovery::FaultNotice;
+#[cfg(target_arch = "riscv64")]
+pub(crate) use recovery::{FaultTarget, route::RouteUse};
 pub use recovery::{
     RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryObservation,
     RecoveryRequestId, RecoveryRequests, RecoveryStorage,
@@ -37,7 +65,7 @@ pub use mapping::{
     MappingId, MappingObservation, MappingStorage, Placement, ProjectRequest, ProjectionId,
     ProjectionObservation, ProjectionPhase, ProjectionProgress, ProjectionStorage, ProtectRequest,
 };
-use mapping::{MappingIndex, Views, Work};
+use mapping::{MappingIndex, ProjectionIndex, Work};
 pub use retirement::{
     MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
     ProtectId, ProtectOutcome,
@@ -56,7 +84,7 @@ use crate::basis::{
 use crate::metal::{
     identity::treaty::{Generation, Key},
     memory::mmu::{
-        internal::{LocalRoot, LocalTableError, OwnedTable, PAGE_BYTES},
+        internal::{LocalTableError, OwnedTable, PAGE_BYTES, Usage},
         table::{TableId, TableProgress},
         treaty::{Context, SwitchError},
     },
@@ -92,7 +120,7 @@ pub enum Progress {
 pub struct Observation {
     pub root: Option<TableId>,
     /// Explicit Internal address window when supplied at construction.
-    pub domain: Option<InternalRange>,
+    pub domain: Option<NestRange>,
     pub phase: Phase,
     pub recoverable_refs: usize,
 }
@@ -104,13 +132,7 @@ pub enum Error {
     Acquire(TurnAcquireError),
     Table(TableError),
     Switch(SwitchError),
-    Iommu(crate::metal::memory::mmu::external::iommu::Error),
-    #[cfg(target_arch = "aarch64")]
-    Smmu(crate::metal::memory::mmu::external::smmu::Error),
-    #[cfg(target_arch = "x86_64")]
-    Vtd(crate::metal::memory::mmu::external::vtd::Error),
-    #[cfg(target_arch = "x86_64")]
-    Amdvi(crate::metal::memory::mmu::external::amdvi::Error),
+    Device(crate::metal::memory::mmu::treaty::device::Error),
     Cell(cell::Error),
     Flat(crate::basis::flat::Error),
     Pend(pend::Error),
@@ -122,6 +144,17 @@ pub enum Error {
     Scope,
     State,
     Exhausted,
+}
+
+impl From<crate::metal::memory::mmu::treaty::device::Error> for Error {
+    fn from(error: crate::metal::memory::mmu::treaty::device::Error) -> Self {
+        use crate::metal::memory::mmu::treaty::device::Error as Native;
+        match error {
+            Native::Scope => Self::Scope,
+            Native::State => Self::State,
+            native => Self::Device(native),
+        }
+    }
 }
 
 impl From<TurnAcquireError> for Error {
@@ -152,26 +185,47 @@ pub(crate) struct State {
     requests: &'static mut [recovery::request::Entry],
     generation: Option<Generation>,
     record: Option<Record>,
-    contexts: Option<ContextIndex>,
+    contexts: ContextIndex,
     members: Option<context::members::Members>,
-    views: Views,
-    bootstrap: ContextIndex,
+    projection_index: ProjectionIndex,
+
     spans: SpanIndex,
     mappings: MappingIndex,
+}
+
+/// Exclusive custody of the installed profile or the caller's native directory.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum NativeCustody {
+    Available,
+    Fixed(ContextId),
+    CpuWorker(Option<ContextId>),
+    DeviceWorker,
+}
+
+impl NativeCustody {
+    fn worker_held(self) -> bool {
+        matches!(self, Self::CpuWorker(_) | Self::DeviceWorker)
+    }
+
+    fn installed(self) -> Option<ContextId> {
+        match self {
+            Self::Fixed(id) | Self::CpuWorker(Some(id)) => Some(id),
+            _ => None,
+        }
+    }
 }
 
 struct Record {
     original: &'static Nest,
     id: NestId,
-    owner_context: Option<ContextId>,
-    worker_attached: bool,
-    domain: Option<InternalRange>,
+    custody: NativeCustody,
+    domain: Option<NestRange>,
     phase: Phase,
     recoverable_refs: usize,
 }
 
 impl State {
-    fn check_reservation(&self, range: InternalRange) -> Result<(), Error> {
+    fn check_reservation(&self, range: NestRange) -> Result<(), Error> {
         if self
             .record
             .as_ref()
@@ -196,7 +250,7 @@ impl State {
 
     pub(crate) fn retain(
         &mut self,
-        binding: Binding,
+        binding: ContextRef,
         processor: usize,
         unit: crate::basis::unit::UnitId,
     ) -> Result<ExecutionRef, Error> {
@@ -259,7 +313,7 @@ impl State {
 /// A non-cloneable execution-lifetime relation. Only Unit publication can
 /// commit it; the original Ended commit explicitly consumes its count.
 pub(crate) struct ExecutionRef {
-    binding: Binding,
+    binding: ContextRef,
     position: Option<Key<usize>>,
 }
 
@@ -268,7 +322,7 @@ impl ExecutionRef {
         self.binding.context()
     }
 
-    pub(crate) fn binding(&self) -> Binding {
+    pub(crate) fn binding(&self) -> ContextRef {
         self.binding
     }
     pub(crate) fn position(&self) -> Option<Key<usize>> {
@@ -276,15 +330,15 @@ impl ExecutionRef {
     }
 }
 
-/// Exact installed Kernel Nest identity. This identity
-/// alone does not extend the Nest lifetime or permit another Unit.
+/// Copyable locator for one generational Context in its original Nest.
+/// Actual execution requires a live association and an admitted Unit.
 #[derive(Clone, Copy)]
-pub(crate) struct Binding {
+pub(crate) struct ContextRef {
     nest: &'static Nest,
     context: ContextId,
 }
 
-impl Binding {
+impl ContextRef {
     /// Only a candidate until the original Bind grant, Unit and Nest are
     /// checked jointly. A caller-supplied identity alone does not admit a Unit.
     pub(crate) fn candidate(nest: &'static Nest, context: ContextId) -> Self {
@@ -329,27 +383,16 @@ impl Binding {
 }
 
 impl Nest {
-    pub fn new<const SPANS: usize, const MAPPINGS: usize>(
-        spans: &'static mut SpanStorage<SPANS>,
-        mappings: &'static mut MappingStorage<MAPPINGS>,
+    pub fn new<const S: usize, const M: usize, const P: usize, const C: usize, const N: usize>(
+        spans: &'static mut SpanStorage<S>,
+        mappings: &'static mut MappingStorage<M>,
+        projections: &'static mut ProjectionStorage<P>,
+        contexts: &'static mut ContextStorage<C>,
+        native: &'static mut NativeStorage<N>,
     ) -> Result<Self, Error> {
-        Self::with_storage(spans, mappings, None)
-    }
-
-    pub fn new_with_contexts<const SPANS: usize, const MAPPINGS: usize, const CONTEXTS: usize>(
-        spans: &'static mut SpanStorage<SPANS>,
-        mappings: &'static mut MappingStorage<MAPPINGS>,
-        contexts: &'static mut ContextStorage<CONTEXTS>,
-    ) -> Result<Self, Error> {
-        Self::with_storage(spans, mappings, Some(ContextIndex::new(contexts, false)?))
-    }
-
-    fn with_storage<const SPANS: usize, const MAPPINGS: usize>(
-        spans: &'static mut SpanStorage<SPANS>,
-        mappings: &'static mut MappingStorage<MAPPINGS>,
-        contexts: Option<ContextIndex>,
-    ) -> Result<Self, Error> {
-        let (mappings, views, bootstrap) = MappingIndex::new(mappings)?;
+        let mappings = MappingIndex::new(mappings)?;
+        let projection_index = ProjectionIndex::new(projections)?;
+        let contexts = ContextIndex::new(contexts, native)?;
         Ok(Self {
             state: TurnLock::new(State {
                 fixed_exclusion: None,
@@ -360,8 +403,7 @@ impl Nest {
                 record: None,
                 contexts,
                 members: None,
-                views,
-                bootstrap,
+                projection_index,
                 spans: SpanIndex::new(spans)?,
                 mappings,
             }),
@@ -372,8 +414,8 @@ impl Nest {
     /// address or merely prepared tree can establish this relation.
     pub fn publish<'control, 'scope>(
         &'static self,
-        root: LocalRoot<'control, 'scope, CellPage>,
-    ) -> Result<LocalNest<'control, 'scope>, (LocalRoot<'control, 'scope, CellPage>, Error)> {
+        root: Usage<'control, 'scope, CellPage>,
+    ) -> Result<NestWorker<'control, 'scope>, (Usage<'control, 'scope, CellPage>, Error)> {
         if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
             return Err((root, Error::Busy));
         }
@@ -384,28 +426,23 @@ impl Nest {
             .state
             .acquire(|state| {
                 let id = state.next_nest(self)?;
-                state.bootstrap.next_id(id)?;
+                state.contexts.next_id(id)?;
                 state.publish_nest(self, id, None);
                 let context = state
-                    .attach_bootstrap(id, (table, context))
+                    .attach_installed(id, (table, context))
                     .expect("preflighted Context");
-                Ok((
-                    context,
-                    state.contexts.as_mut().map(ContextIndex::take_materials),
-                ))
+                Ok((context, Some(state.contexts.take_materials())))
             })
             .map_err(Error::from)
             .and_then(core::convert::identity);
         match published {
-            Ok((id, context_material)) => Ok(LocalNest {
+            Ok((id, context_material)) => Ok(NestWorker {
                 context_material,
-                binding: Binding {
+                binding: ContextRef {
                     nest: self,
                     context: id,
                 },
-                root,
-                work: Work::new(),
-                retired: false,
+                native: InstalledCpu::new(root),
                 scope: core::marker::PhantomData,
             }),
             Err(error) => Err((root, error)),
@@ -416,7 +453,7 @@ impl Nest {
         self.state.acquire(|state| {
             let record = state.record(id)?;
             let (context, domain, phase, recoverable_refs) = (
-                record.owner_context,
+                record.custody.installed(),
                 record.domain,
                 record.phase,
                 record.recoverable_refs,
@@ -435,23 +472,38 @@ impl Nest {
     }
 }
 
-/// The trusted Kernel Nest's actual local owner. It retains the unique
-/// root installation, including any original inherited branch. Losing the
-/// handle does not reopen its table pages or erase the stable record.
-#[must_use]
-pub struct LocalNest<'control, 'scope, R = LocalRoot<'control, 'scope, CellPage>> {
-    context_material: Option<&'static mut [Option<Material>]>,
-    binding: Binding,
-    root: R,
-    scope: core::marker::PhantomData<(&'control (), &'scope ())>,
+/// The installed CPU usage and its outstanding local translation work move
+/// together. External-only workers do not reserve a CPU edit or CPU exit flag.
+pub struct InstalledCpu<'control, 'scope> {
+    root: Usage<'control, 'scope, CellPage>,
     work: Work,
     retired: bool,
 }
 
-/// An exclusive worker over a Nest with only external device material.
-pub type DeviceNest = LocalNest<'static, 'static, ()>;
+impl<'control, 'scope> InstalledCpu<'control, 'scope> {
+    fn new(root: Usage<'control, 'scope, CellPage>) -> Self {
+        Self {
+            root,
+            work: Work::new(),
+            retired: false,
+        }
+    }
+}
 
-impl<R> LocalNest<'_, '_, R> {
+/// Exclusive worker for the caller-prepaid native material directory. A CPU
+/// worker also owns the original installation and the uncommitted leaf work
+/// needed to cancel or finish its edits. An external worker holds no CPU root.
+/// Retiring the installation can precede returning the directory. The worker
+/// retains the latter until the remaining contexts and original exits settle.
+#[must_use]
+pub struct NestWorker<'control, 'scope, R = InstalledCpu<'control, 'scope>> {
+    context_material: Option<&'static mut [Option<Material>]>,
+    binding: ContextRef,
+    native: R,
+    scope: core::marker::PhantomData<(&'control (), &'scope ())>,
+}
+
+impl<R> NestWorker<'_, '_, R> {
     pub fn id(&self) -> NestId {
         self.binding.id()
     }
@@ -460,16 +512,16 @@ impl<R> LocalNest<'_, '_, R> {
         self.binding.context()
     }
 
-    pub(crate) fn binding(&self) -> Binding {
+    pub(crate) fn binding(&self) -> ContextRef {
         self.binding
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Reserve a page-aligned ordinary interval in the exact owned local
     /// root's original unoccupied layout. This trusted owner does not imply
     /// a public NestPermit or a Recoverable Span.
-    pub fn reserve_span(&mut self, range: InternalRange) -> Result<SpanId, Error> {
+    pub fn reserve_span(&mut self, range: NestRange) -> Result<SpanId, Error> {
         self.check_span_reservation(range)?;
         self.binding.state().acquire(|state| {
             let record = state.record(self.id())?;
@@ -481,8 +533,8 @@ impl LocalNest<'_, '_> {
         })?
     }
 
-    pub(crate) fn check_span_reservation(&self, range: InternalRange) -> Result<(), Error> {
-        check_span_alignment(range)?;
+    pub(crate) fn check_span_reservation(&self, range: NestRange) -> Result<(), Error> {
+        check_cpu_span_alignment(range)?;
         self.binding.state().acquire(|state| {
             let record = state.record(self.id())?;
             if record.phase != Phase::Open {
@@ -490,11 +542,12 @@ impl LocalNest<'_, '_> {
             }
             state.check_reservation(range)
         })??;
-        // The exclusive LocalRoot keeps this layout check valid across the
+        // The exclusive Usage keeps this layout check valid across the
         // Nest Turn acquisition. Never acquire table Turns under the Nest.
         if !self
+            .native
             .root
-            .admits_span(range, TurnMode::Slow)
+            .admits_span(cpu_range(range), TurnMode::Slow)
             .map_err(Error::Table)?
         {
             return Err(Error::Scope);
@@ -505,15 +558,19 @@ impl LocalNest<'_, '_> {
     fn check_layout(
         &self,
         placement: Placement,
-        range: InternalRange,
+        range: NestRange,
         mode: TurnMode,
     ) -> Result<(), Error> {
         // A reserved span already checked the root's original layout.
-        if self.root.has_pending_edit() {
+        if self.native.root.has_pending_edit() {
             return Err(Error::Table(TableError::State));
         }
         if placement == Placement::Standalone
-            && !self.root.admits_span(range, mode).map_err(Error::Table)?
+            && !self
+                .native
+                .root
+                .admits_span(cpu_range(range), mode)
+                .map_err(Error::Table)?
         {
             return Err(Error::Scope);
         }
@@ -523,13 +580,13 @@ impl LocalNest<'_, '_> {
     fn check_supply(
         &self,
         placement: Placement,
-        range: InternalRange,
+        range: NestRange,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        if self.work.prepared.is_some() || self.work.active.is_some() {
+        if self.native.work.prepared.is_some() || self.native.work.active.is_some() {
             return Err(Error::Busy);
         }
-        check_span_alignment(range)?;
+        check_cpu_span_alignment(range)?;
         self.binding.state().acquire(|state| {
             if state.record(self.id())?.phase == Phase::Draining {
                 return Err(Error::Shut);
@@ -553,8 +610,11 @@ impl LocalNest<'_, '_> {
         let range = address
             .range(ByteLength::new(PAGE_BYTES))
             .ok_or(Error::Scope)?;
-        self.check_supply(placement.into(), range, mode)?;
-        self.root.missing_table(address, mode).map_err(Error::Table)
+        self.check_supply(placement.into(), range.into(), mode)?;
+        self.native
+            .root
+            .missing_table(address, mode)
+            .map_err(Error::Table)
     }
 
     /// Supply all already linked private subtrees required by this range.
@@ -568,14 +628,15 @@ impl LocalNest<'_, '_> {
     pub unsafe fn supply_paths(
         &mut self,
         placement: impl Into<Placement>,
-        range: InternalRange,
+        range: NestRange,
         roots: &[(&'static OwnedTable<CellPage>, TableId)],
         mode: TurnMode,
     ) -> Result<(), Error> {
         self.check_supply(placement.into(), range, mode)?;
-        // The trusted LocalNest is the exclusive Span/translation editor.
+        // The trusted NestWorker is the exclusive Span/translation editor.
         // No Nest Turn is held across the actual table/Cell commit.
-        unsafe { self.root.supply_paths(range, roots, mode) }.map_err(Error::Table)
+        unsafe { self.native.root.supply_paths(cpu_range(range), roots, mode) }
+            .map_err(Error::Table)
     }
 
     /// Complete an already accepted table supply even if its Span closed.
@@ -583,7 +644,7 @@ impl LocalNest<'_, '_> {
     /// # Safety
     /// Retain the original local context and all table material.
     pub unsafe fn advance_supply(&mut self, mode: TurnMode) -> Result<(), Error> {
-        unsafe { self.root.advance_supply(mode) }.map_err(Error::from)
+        unsafe { self.native.root.advance_supply(mode) }.map_err(Error::from)
     }
 
     /// Start removing the deepest empty owned table on this path.
@@ -598,7 +659,7 @@ impl LocalNest<'_, '_> {
         address: InternalAddress,
         mode: TurnMode,
     ) -> Result<Option<TableId>, Error> {
-        if self.work.prepared.is_some() || self.work.active.is_some() {
+        if self.native.work.prepared.is_some() || self.native.work.active.is_some() {
             return Err(Error::Busy);
         }
         self.binding.state().acquire(|state| {
@@ -607,7 +668,7 @@ impl LocalNest<'_, '_> {
             }
             Ok(())
         })??;
-        unsafe { self.root.begin_prune(address, mode) }.map_err(Error::Table)
+        unsafe { self.native.root.begin_prune(address, mode) }.map_err(Error::Table)
     }
 
     /// Complete a previously accepted non-leaf retirement, regardless of
@@ -616,7 +677,7 @@ impl LocalNest<'_, '_> {
     /// # Safety
     /// Retain the original control and table storage through settlement.
     pub unsafe fn advance_prune(&mut self, mode: TurnMode) -> Result<TableProgress, Error> {
-        unsafe { self.root.advance_prune(mode) }.map_err(Error::from)
+        unsafe { self.native.root.advance_prune(mode) }.map_err(Error::from)
     }
 
     pub fn observe_span(&self, id: SpanId) -> Result<SpanObservation, Error> {
@@ -660,8 +721,8 @@ impl LocalNest<'_, '_> {
                 return Err(Error::State);
             }
             if state.mappings.overlaps(span.range)
-                || self.work.prepared.is_some()
-                || self.root.has_pending_edit()
+                || self.native.work.prepared.is_some()
+                || self.native.root.has_pending_edit()
             {
                 return Err(Error::Busy);
             }
@@ -688,7 +749,7 @@ impl LocalNest<'_, '_> {
                 Phase::Draining => return Err(Error::State),
             }
 
-            if let Some(id) = record.owner_context {
+            if let Some(id) = record.custody.installed() {
                 state.close_shared_hart(id)?;
             }
             Ok(())
@@ -720,10 +781,10 @@ impl LocalNest<'_, '_> {
     /// The trusted platform has ended every independent use of this root
     /// except the actual restore path. Keep both working mappings and the
     /// original exclusive control live until native withdrawal is settled.
-    /// The receiving LocalNest remains resident through all outstanding
+    /// The receiving NestWorker remains resident through all outstanding
     /// table-page Return duties. No other owner may use its private tables.
     pub unsafe fn advance_retirement(&mut self) -> Result<Progress, Error> {
-        if self.retired {
+        if self.native.retired {
             return Ok(Progress::Retired);
         }
         self.binding.state().acquire(|state| {
@@ -733,15 +794,15 @@ impl LocalNest<'_, '_> {
             }
             Ok(())
         })??;
-        if self.root.has_pending_supply() {
+        if self.native.root.has_pending_supply() {
             unsafe { self.advance_supply(TurnMode::Slow) }?;
             return Ok(Progress::Pending);
         }
-        if self.root.has_pending_prune() {
+        if self.native.root.has_pending_prune() {
             unsafe { self.advance_prune(TurnMode::Slow) }?;
             return Ok(Progress::Pending);
         }
-        if self.work.prepared.is_some() {
+        if self.native.work.prepared.is_some() {
             self.cancel_preparation(TurnMode::Slow)?;
             return Ok(Progress::Pending);
         }
@@ -771,7 +832,7 @@ impl LocalNest<'_, '_> {
             match phase {
                 SpanPhase::Open => self.begin_release_span(span)?,
                 SpanPhase::Shutting
-                    if self.work.prepared.is_none() && self.work.active.is_none() =>
+                    if self.native.work.prepared.is_none() && self.native.work.active.is_none() =>
                 {
                     self.finish_release_span(span)?
                 }
@@ -779,6 +840,7 @@ impl LocalNest<'_, '_> {
             }
         }
         if let Some(mapping) = self
+            .native
             .work
             .active
             .as_ref()
@@ -799,7 +861,7 @@ impl LocalNest<'_, '_> {
         }
         // Draining closes new admission. Never retain the Nest Turn across
         // native root installation or an independently protected refund.
-        if unsafe { self.root.advance_retirement(TurnMode::Slow) }.map_err(Error::from)?
+        if unsafe { self.native.root.advance_retirement(TurnMode::Slow) }.map_err(Error::from)?
             == TableProgress::Pending
         {
             return Ok(Progress::Pending);
@@ -813,24 +875,20 @@ impl LocalNest<'_, '_> {
             assert_eq!(record.recoverable_refs, 0);
             assert!(state.spans.is_empty());
             assert!(state.mappings.is_empty());
-            if let Some(material) = self.context_material.take() {
-                state
-                    .contexts
-                    .as_mut()
-                    .expect("original Context directory")
-                    .return_materials(material);
+            if state.record(self.id())?.custody.installed() == Some(self.context()) {
+                state.retire_installed(self.context())?;
             }
-            if state.record(self.id())?.owner_context == Some(self.context()) {
-                state.detach_bootstrap(self.context())?;
+            if let Some(material) = self.context_material.take() {
+                state.contexts.return_materials(material);
             }
             state.record = None;
-            self.retired = true;
+            self.native.retired = true;
             Ok::<_, Error>(Progress::Retired)
         })?
     }
 }
 
-pub(crate) fn check_span_alignment(range: InternalRange) -> Result<(), Error> {
+fn check_cpu_span_alignment(range: NestRange) -> Result<(), Error> {
     if !range.start().get().is_multiple_of(PAGE_BYTES)
         || !range.end().get().is_multiple_of(PAGE_BYTES)
     {

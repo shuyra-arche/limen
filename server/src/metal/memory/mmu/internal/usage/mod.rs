@@ -20,23 +20,27 @@ use limen_treaty::model::{InternalAddress, InternalRange};
 #[cfg(limen_cooperative)]
 mod path;
 #[cfg(limen_cooperative)]
-mod shared_hart;
+mod peer;
 #[cfg(limen_cooperative)]
-pub use shared_hart::{SharedHart, SharedInstallation};
+pub use peer::{Peer, SharedInstallation};
 #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
 mod firmware_branch;
+#[cfg(limen_cooperative)]
+mod processor;
+#[cfg(limen_cooperative)]
+pub(crate) use processor::ProcessorControl;
 mod retained;
 pub use retained::RetainedRoot;
 #[cfg(limen_cooperative)]
 pub use retained::RootRetirement;
 #[cfg(limen_cooperative)]
+mod edit;
+#[cfg(limen_cooperative)]
 mod prune;
 #[cfg(limen_cooperative)]
 mod supply;
 #[cfg(limen_cooperative)]
-mod translation;
-#[cfg(limen_cooperative)]
-pub use translation::{LocalTranslation, TranslationPhase};
+pub use edit::{Translation, TranslationPhase};
 
 use crate::metal::memory::mmu::treaty::TableMaterial;
 
@@ -61,6 +65,8 @@ impl<Material> From<SwitchError> for LocalTableError<Material> {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Stage {
+    #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+    AwaitingPredecessor,
     Prepared,
     Installing,
     Installed,
@@ -76,7 +82,7 @@ enum Stage {
 /// The original owned root and its exclusive Processor control scope.
 /// Dropping the handle leaves the table retained.
 #[must_use]
-pub struct LocalRoot<'control, 'scope, M: TableMaterial> {
+pub struct Usage<'control, 'scope, M: TableMaterial> {
     table: &'static TableStore<M>,
     id: TableId,
     control: &'control mut LocalContext<'scope>,
@@ -84,7 +90,7 @@ pub struct LocalRoot<'control, 'scope, M: TableMaterial> {
     next: Context,
     stage: Stage,
     #[cfg(limen_cooperative)]
-    peers: [Option<&'static SharedHart>; 2],
+    peers: [Option<&'static Peer>; 2],
     #[cfg(limen_cooperative)]
     available: [u64; super::format::CLAIM_WORDS],
     #[cfg(limen_cooperative)]
@@ -94,10 +100,10 @@ pub struct LocalRoot<'control, 'scope, M: TableMaterial> {
     #[cfg(limen_cooperative)]
     pruning: Option<prune::Pruning<M>>,
     #[cfg(limen_cooperative)]
-    retirement: retirement::Retirement<M, InternalFormat>,
+    retirement: retirement::Traversal<M, InternalFormat>,
 }
 
-impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
+impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
     /// Retain the original owned tree before publishing its native address.
     ///
     /// # Safety
@@ -176,7 +182,7 @@ impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
             #[cfg(limen_cooperative)]
             available,
         } = tree;
-        LocalRoot {
+        Usage {
             table,
             id,
             control,
@@ -194,12 +200,12 @@ impl<'control, 'scope, M: TableMaterial> LocalRoot<'control, 'scope, M> {
             #[cfg(limen_cooperative)]
             pruning: None,
             #[cfg(limen_cooperative)]
-            retirement: retirement::Retirement::new(table, id),
+            retirement: retirement::Traversal::new(table, id),
         }
     }
 }
 
-impl<M: TableMaterial> LocalRoot<'_, '_, M> {
+impl<M: TableMaterial> Usage<'_, '_, M> {
     #[cfg(limen_cooperative)]
     pub(crate) fn has_live_peer(&self) -> bool {
         self.peers.iter().flatten().any(|peer| !peer.returned())
@@ -226,7 +232,7 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
 
     /// Admit an original vacant layout range or an exactly checked vacant
     /// interval of one already owned leaf table. Borrowed firmware paths
-    /// never qualify. The exclusive LocalRoot owner preserves the layout
+    /// never qualify. The exclusive Usage owner preserves the layout
     /// check until the Nest commits its address reservation.
     #[cfg(limen_cooperative)]
     pub(crate) fn admits_span(
@@ -382,14 +388,13 @@ impl<M: TableMaterial> LocalRoot<'_, '_, M> {
             // Either the native write never started, or the original control
             // has completed maintenance and confirmed withdrawal. Detach the
             // inherited descriptor before reopening ordinary root operations.
-            unsafe { page.material.thaw(held) }.map_err(TableError::Material)?;
+            unsafe { page.thaw_root(held, borrowed, next) }?;
             if let Some(branch) = borrowed {
                 descriptor::encode(
                     private_entry(page, held, branch.index).expect("original retained branch"),
                     0,
                 );
             }
-            page.exposure = next;
             Ok(())
         })
     }

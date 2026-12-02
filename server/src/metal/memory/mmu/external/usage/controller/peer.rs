@@ -1,0 +1,177 @@
+//! The second original PCI source, its native command and independent DMA drain.
+use super::{Bound, Controller as NativeController, DeviceRoot, Error};
+use crate::metal::{
+    memory::{
+        access::treaty::dma::{DmaDirection, RequesterDma},
+        mmu::{
+            external::iommu::{self, Binding, Command, Controller, Effect},
+            treaty::TableMaterial,
+        },
+    },
+    platform::pci::EcamBusMaster,
+};
+use limen_treaty::model::{ByteLength, ExternalAddress};
+
+/// Original PCI enable and DMA drain controls for the second physical member.
+#[must_use]
+pub struct RequesterPeer {
+    pub function: EcamBusMaster<'static>,
+    pub driver: &'static mut dyn RequesterDma,
+}
+
+pub(crate) struct Peer {
+    pub(crate) control: RequesterPeer,
+    pub(crate) input: u32,
+    native: Native,
+    pub(crate) pending: bool,
+}
+
+enum Native {
+    Idle,
+    Publishing(Binding, Command),
+    Active(Binding),
+    Withdrawing(Binding, Command),
+}
+
+impl Peer {
+    pub(crate) fn new(control: RequesterPeer, input: u32) -> Self {
+        Self {
+            control,
+            input,
+            native: Native::Idle,
+            pending: false,
+        }
+    }
+    pub(crate) fn binding(&self) -> Option<Binding> {
+        match self.native {
+            Native::Idle => None,
+            Native::Publishing(binding, _)
+            | Native::Active(binding)
+            | Native::Withdrawing(binding, _) => Some(binding),
+        }
+    }
+
+    pub(crate) fn check<M: TableMaterial>(
+        &self,
+        controller: &NativeController,
+        primary: u32,
+        root: &DeviceRoot<M>,
+        tag: u32,
+    ) -> Result<(), Error> {
+        match (controller, root) {
+            (NativeController::Riscv(controller), DeviceRoot::Riscv(tree)) => controller
+                .check_pair(primary, self.input, tree.physical(), tag)
+                .map_err(Error::Iommu),
+            #[cfg(not(target_arch = "riscv64"))]
+            _ => Err(Error::Scope),
+        }
+    }
+
+    pub(crate) fn advance_bound<M: TableMaterial>(
+        &mut self,
+        controller: &mut NativeController,
+        usage: &Bound<M>,
+        closing: bool,
+    ) -> Result<bool, Error> {
+        match (controller, usage) {
+            (NativeController::Riscv(controller), Bound::Riscv(usage)) => {
+                match self.advance(controller, usage.binding(), closing) {
+                    Err(iommu::Error::Busy) => Ok(false),
+                    other => other.map_err(Error::Iommu),
+                }
+            }
+            #[cfg(not(target_arch = "riscv64"))]
+            _ => Err(Error::Iommu(iommu::Error::Stale)),
+        }
+    }
+
+    pub(crate) fn ready(&self) -> bool {
+        matches!(self.native, Native::Active(_))
+    }
+
+    pub(crate) fn stopped(&mut self) -> Result<bool, Error> {
+        self.control
+            .function
+            .enabled()
+            .map(|v| !v)
+            .map_err(|_| Error::State)
+    }
+
+    pub(crate) fn supports(
+        &self,
+        start: ExternalAddress,
+        bytes: ByteLength,
+        direction: DmaDirection,
+    ) -> bool {
+        self.control.driver.supports(start, bytes, direction)
+    }
+
+    pub(crate) unsafe fn issue_claimed(
+        &mut self,
+        start: ExternalAddress,
+        bytes: ByteLength,
+        direction: DmaDirection,
+    ) -> Result<(), Error> {
+        debug_assert!(self.pending);
+        unsafe { self.control.function.enable() }.map_err(|_| Error::State)?;
+        if !unsafe { self.control.driver.submit(start, bytes, direction) } {
+            return Err(Error::State);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn drain(&mut self) -> Result<bool, Error> {
+        if self.pending {
+            if !self.control.driver.drained() {
+                return Ok(false);
+            }
+            self.control.function.stop().map_err(|_| Error::State)?;
+            self.pending = false;
+        }
+        self.stopped()
+    }
+
+    fn advance(
+        &mut self,
+        controller: &mut Controller<'_>,
+        primary: Binding,
+        closing: bool,
+    ) -> Result<bool, iommu::Error> {
+        match self.native {
+            Native::Idle if closing => return Ok(true),
+            Native::Idle => {
+                let mut target = primary.context();
+                target.device = self.input;
+                let command = unsafe { controller.begin_bind(target) }?;
+                let Some(Effect::Bound(binding)) = controller.unsettled_effect() else {
+                    unreachable!("original peer publication")
+                };
+                self.native = Native::Publishing(binding, command);
+            }
+            Native::Publishing(binding, command) => {
+                if controller.unsettled_effect() != Some(Effect::Bound(binding))
+                    || controller.pending_command() != Some(command)
+                {
+                    return Err(iommu::Error::Stale);
+                }
+                controller.observe(command)?;
+                self.native = Native::Active(binding);
+            }
+            Native::Active(_) if !closing => return Ok(true),
+            Native::Active(binding) => {
+                let command = unsafe { controller.begin_unbind(binding) }?;
+                self.native = Native::Withdrawing(binding, command);
+            }
+            Native::Withdrawing(binding, command) => {
+                if controller.unsettled_effect() != Some(Effect::Unbound(binding))
+                    || controller.pending_command() != Some(command)
+                {
+                    return Err(iommu::Error::Stale);
+                }
+                controller.observe(command)?;
+                self.native = Native::Idle;
+            }
+        }
+        Ok(false)
+    }
+}

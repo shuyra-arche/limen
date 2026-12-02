@@ -3,9 +3,9 @@
 use limen_treaty::model::{InternalAddress, InternalRange, PhysicalAddress};
 
 use super::{
-    Exposure, LocalRoot, LocalTableError, TableError, TableId, TableStore,
+    Exposure, LocalTableError, TableError, TableId, TableStore, Usage,
+    edit::LEAVES,
     path::{Path, Position},
-    translation::LEAVES,
 };
 use crate::metal::memory::mmu::{
     internal::{
@@ -143,7 +143,7 @@ impl<M: TableMaterial> Candidate<M> {
     }
 }
 
-impl<M: TableMaterial> LocalRoot<'_, '_, M> {
+impl<M: TableMaterial> Usage<'_, '_, M> {
     pub(crate) fn has_pending_supply(&self) -> bool {
         self.supply.is_some()
     }

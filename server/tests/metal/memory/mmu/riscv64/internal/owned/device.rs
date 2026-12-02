@@ -1,5 +1,7 @@
 //! A CPU and an unbound device use successive slots in one Nest directory.
 use super::*;
+use limen_server::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
+use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::metal::platform::{
     description::treaty::devicetree::{DeviceTree, NodeId},
     pci::EcamBusMaster,
@@ -33,7 +35,7 @@ use limen_server::metal::memory::{
 type DeviceTable = TableStore<CellPage, Sv39>;
 static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
 static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
-static CELL: CellSlot = CellSlot::new();
+static CELL: CellSlot = CellSlot::for_table();
 static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static RECEIVER: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 
@@ -81,6 +83,10 @@ pub(super) static HOLD_DRAIN: AtomicBool = AtomicBool::new(false);
 pub(super) static LOSE_SUBMIT_ACK: AtomicBool = AtomicBool::new(false);
 pub(super) static PEER_HOLD_DRAIN: AtomicBool = AtomicBool::new(false);
 pub(super) static NATIVE_RUNNING: [AtomicBool; 2] = [const { AtomicBool::new(false) }; 2];
+use limen_server::metal::sync::treaty::TurnLock;
+pub(super) static REVOKE_IN_PREFLIGHT: TurnLock<Option<pend::BranchRevoker>> = TurnLock::new(None);
+pub(super) static REVOKE_AT_ISSUE: TurnLock<Option<pend::BranchRevoker>> = TurnLock::new(None);
+
 struct Traffic {
     registers: DeviceWindow<'static>,
     peer: bool,
@@ -89,13 +95,16 @@ struct Traffic {
 // The QEMU EDU completes its one synchronous guest-memory transaction
 // before clearing START. Its coherent virt RAM has no posted PCI fabric,
 // autonomous traffic or endpoint translations requiring a separate drain.
-unsafe impl nest::RequesterDma for Traffic {
+unsafe impl RequesterDma for Traffic {
     fn supports(
         &self,
         start: limen_treaty::model::ExternalAddress,
         bytes: ByteLength,
-        _: nest::DmaDirection,
+        _: DmaDirection,
     ) -> bool {
+        if let Some(branch) = REVOKE_IN_PREFLIGHT.acquire(Option::take).unwrap() {
+            branch.revoke().unwrap();
+        }
         bytes.get() == u64::from(edu_request::BYTES)
             && start.get() <= u64::from(u32::MAX - (edu_request::BYTES - 1))
     }
@@ -103,11 +112,14 @@ unsafe impl nest::RequesterDma for Traffic {
         &mut self,
         start: limen_treaty::model::ExternalAddress,
         _: ByteLength,
-        dir: nest::DmaDirection,
+        dir: DmaDirection,
     ) -> bool {
+        if let Some(branch) = REVOKE_AT_ISSUE.acquire(Option::take).unwrap() {
+            branch.revoke().unwrap();
+        }
         let dir = match dir {
-            nest::DmaDirection::ReadMemory => edu_request::Direction::FromRam,
-            nest::DmaDirection::WriteMemory => edu_request::Direction::ToRam,
+            DmaDirection::ReadMemory => edu_request::Direction::FromRam,
+            DmaDirection::WriteMemory => edu_request::Direction::ToRam,
         };
         unsafe { edu_request::start(&mut self.registers, order, start.get() as u32, dir) };
         !LOSE_SUBMIT_ACK.swap(false, Ordering::AcqRel)
@@ -245,23 +257,25 @@ pub(super) fn with_controller(
         function: source,
     };
     assert!(!original.function.enabled().unwrap());
-    let (mut original, rejection) =
-        unsafe { nest::RequesterSlot::admit(tree, controls.host, RID + 8, original) }
-            .err()
-            .unwrap();
+    let (mut original, rejection) = unsafe {
+        nest::RequesterSlot::admit(Route::DeviceTree(tree, controls.host, RID + 8), original)
+    }
+    .err()
+    .unwrap();
     assert_eq!(rejection, nest::Error::Scope);
     // This EDU has no queued work and the installed directory is empty.
     unsafe { original.function.enable() }.unwrap();
-    let (mut original, rejection) =
-        unsafe { nest::RequesterSlot::admit(tree, controls.host, RID, original) }
-            .err()
-            .unwrap();
+    let (mut original, rejection) = unsafe {
+        nest::RequesterSlot::admit(Route::DeviceTree(tree, controls.host, RID), original)
+    }
+    .err()
+    .unwrap();
     assert_eq!(rejection, nest::Error::Busy);
     original.function.stop().unwrap();
     static mut PRIOR: MaybeUninit<nest::RequesterSlot> = MaybeUninit::uninit();
     let prior = unsafe {
         (&mut *(&raw mut PRIOR)).write(
-            nest::RequesterSlot::admit(tree, controls.host, RID, original)
+            nest::RequesterSlot::admit(Route::DeviceTree(tree, controls.host, RID), original)
                 .ok()
                 .unwrap(),
         )
@@ -271,13 +285,15 @@ pub(super) fn with_controller(
         Err(nest::Error::Scope)
     );
     assert_eq!(
-        prior.recheck_topology(tree, controls.host, RID),
+        prior.recheck_topology(Route::DeviceTree(tree, controls.host, RID)),
         Err(nest::Error::Shut)
     );
-    let original = prior.reclaim().unwrap();
-    let primary = unsafe { nest::RequesterSlot::admit(tree, controls.host, RID, original) }
-        .ok()
-        .unwrap();
+    let original = prior.reclaim::<iommu::Controller>().unwrap();
+    let primary = unsafe {
+        nest::RequesterSlot::admit(Route::DeviceTree(tree, controls.host, RID), original)
+    }
+    .ok()
+    .unwrap();
     let peer_config = unsafe {
         DeviceWindow::admit(
             controls.peer_config,
@@ -336,7 +352,10 @@ pub(super) fn with_controller(
         .unwrap();
     check(profile, slot, prior.id());
     slot.detach_dma().unwrap();
-    assert!(matches!(slot.reclaim(), Err(nest::Error::Busy)));
+    assert!(matches!(
+        slot.reclaim::<iommu::Controller>(),
+        Err(nest::Error::Busy)
+    ));
     let (
         nest::RequesterControl {
             mut controller,
@@ -405,7 +424,7 @@ impl Fixture {
         }
     }
 
-    pub(super) fn reject_full(mut self, owner: &mut LocalNest<'_, '_>) -> Self {
+    pub(super) fn reject_full(mut self, owner: &mut NestWorker<'_, '_>) -> Self {
         let id = self.root.id();
         let (root, error) = unsafe { owner.create_device_context(self.root, &ADMIN, Fast) }
             .err()
@@ -419,7 +438,7 @@ impl Fixture {
     pub(super) fn check(
         self,
         nest: &Nest,
-        owner: &mut LocalNest<'_, '_>,
+        owner: &mut NestWorker<'_, '_>,
         tree: &Tree<'_>,
     ) -> nest::ContextId {
         let charged = tree.allowance.balance().unwrap().occupied().get();
@@ -480,14 +499,14 @@ impl Fixture {
 
 pub(super) fn check_binding(
     nest: &Nest,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     tree: &Tree<'_>,
     format: Sv39,
     source: &'static nest::RequesterSlot,
 ) {
     static mut TABLE: MaybeUninit<DeviceTable> = MaybeUninit::uninit();
     static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
-    static CELL: CellSlot = CellSlot::new();
+    static CELL: CellSlot = CellSlot::for_table();
     static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static BIND: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
@@ -515,19 +534,27 @@ pub(super) fn check_binding(
     );
     assert_eq!(
         owner.bind_requester(id, bind, source, 1 << 20, Fast),
-        Err(nest::Error::Iommu(iommu::Error::Address))
+        Err(nest::Error::Device(
+            limen_server::metal::memory::mmu::external::usage::controller::Error::Iommu(
+                iommu::Error::Address
+            )
+        ))
     );
     assert_eq!(source.association(), Ok(None));
     assert_eq!(nest.context_requester(id), Ok(None));
     let first = owner.bind_requester(id, bind, source, 5, Fast).unwrap();
-    assert_eq!(first.binding.context().device, u32::from(RID));
+    let nest::RequesterBinding::Riscv(first_binding) = first.binding;
+    assert_eq!(first_binding.context().device, u32::from(RID));
     assert_eq!(source.association(), Ok(Some(first)));
     assert_eq!(
         owner.bind_requester(id, bind, source, 5, Fast),
         Err(nest::Error::Busy)
     );
     assert_eq!(nest.context_requester(id), Ok(Some(source.id())));
-    assert!(matches!(source.reclaim(), Err(nest::Error::Busy)));
+    assert!(matches!(
+        source.reclaim::<iommu::Controller>(),
+        Err(nest::Error::Busy)
+    ));
     for _ in 0..100_000 {
         if owner.advance_requester(first, source, Fast).unwrap()
             == nest::RequesterProgress::Installed

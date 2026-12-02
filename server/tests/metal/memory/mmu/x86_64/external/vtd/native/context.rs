@@ -2,8 +2,10 @@
 use super::edu::{Endpoint, REQUESTER};
 use crate::external_context;
 use core::{mem::MaybeUninit, ptr};
+use limen_server::metal::memory::access::treaty::dma::RequesterDma;
+use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::{
-    basis::nest::{Error, RequesterControl, RequesterDma, RequesterSlot},
+    basis::nest::{Error, RequesterControl, RequesterSlot},
     entry::boot::Boot,
     metal::{
         memory::mmu::external::vtd::{Controller, State},
@@ -31,19 +33,22 @@ pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: E
     // The guest admits just these two distinct root endpoints. Their commands
     // have drained, both BME bits are clear and both directory slots are empty.
     // A different PCI segment cannot consume these same controls.
-    let (control, error) = unsafe { RequesterSlot::admit_vtd(acpi, 1, REQUESTER, control) }
-        .err()
-        .expect("wrong PCI segment rejected");
+    let (control, error) =
+        unsafe { RequesterSlot::admit(Route::Acpi(acpi, 1, REQUESTER), control) }
+            .err()
+            .expect("wrong PCI segment rejected");
     assert_eq!(error, Error::Scope);
-    let (control, error) = unsafe { RequesterSlot::admit_vtd(acpi, 0, 7 << 3, control) }
+    let (control, error) = unsafe { RequesterSlot::admit(Route::Acpi(acpi, 0, 7 << 3), control) }
         .err()
         .expect("the peer ECAM page cannot name this endpoint");
     assert_eq!(error, Error::Scope);
-    let source = unsafe { RequesterSlot::admit_vtd(acpi, 0, REQUESTER, control) }
+    let source = unsafe { RequesterSlot::admit(Route::Acpi(acpi, 0, REQUESTER), control) }
         .map_err(|(_, error)| error)
         .unwrap();
     let source = unsafe { &mut *(&raw mut SOURCE) }.write(source);
-    source.recheck_vtd(acpi, 0, REQUESTER).unwrap();
+    source
+        .recheck_topology(Route::Acpi(acpi, 0, REQUESTER))
+        .unwrap();
     unsafe { source.attach_dma(driver) }
         .map_err(|(_, error)| error)
         .unwrap();
@@ -53,7 +58,7 @@ pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: E
     let returned: &mut dyn RequesterDma = source.detach_dma().unwrap();
     assert_eq!(ptr::from_mut(returned).cast::<()>(), original_driver);
     assert!(returned.drained());
-    let mut returned = source.reclaim_vtd().unwrap();
+    let mut returned = source.reclaim::<Controller>().unwrap();
     assert_eq!(returned.function.physical(), ecam);
     assert!(!returned.function.enabled().unwrap());
     assert_eq!(returned.controller.unit().registers(), registers);

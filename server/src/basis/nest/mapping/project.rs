@@ -1,6 +1,6 @@
 //! Joint projection into an existing address relation.
 use super::super::{ContextId, Error, State};
-use super::{Editor, LocalNest, MappingObservation, Phase, Placement, projection_input};
+use super::{Editor, MappingObservation, NestWorker, Phase, Placement, cpu_projection_input};
 use super::{MappingId, Projection, ProjectionId};
 use crate::basis::{
     cell::{AccessId, AccessPreparation},
@@ -25,7 +25,7 @@ impl ProjectRequest {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Apply the same Project registration and native checks on the installed worker.
     ///
     /// # Safety
@@ -125,7 +125,7 @@ impl State {
         let id = ProjectionId {
             mapping: request.mapping,
             context,
-            position: self.views.prepare()?,
+            position: self.projection_index.prepare()?,
         };
         Ok((relation, id, span))
     }
@@ -159,7 +159,7 @@ impl Editor<'_, '_, '_> {
             return Err(Error::Busy);
         }
         let binding = self.binding;
-        let (input, leaf) = projection_input(receiver, access).map_err(Error::Cell)?;
+        let (input, leaf) = cpu_projection_input(receiver, access).map_err(Error::Cell)?;
         let (relation, _, span) = binding
             .state()
             .acquire(|state| state.project_position(request, super::Backend::InstalledCpu))??;
@@ -167,7 +167,7 @@ impl Editor<'_, '_, '_> {
             || input.region() != relation.target
             || !self
                 .root
-                .admits_span(relation.range, mode)
+                .admits_span(super::super::cpu_range(relation.range), mode)
                 .map_err(Error::Table)?
         {
             return Err(Error::Scope);
@@ -194,7 +194,7 @@ impl Editor<'_, '_, '_> {
         self.work.prepared = Some(
             self.root
                 .prepare_translation(
-                    relation.range.start(),
+                    super::super::cpu_range(relation.range).start(),
                     physical.start(),
                     physical.length(),
                     leaf,
@@ -241,7 +241,7 @@ impl Editor<'_, '_, '_> {
                 if !native.is_current()
                     || current != relation
                     || input.region() != current.target
-                    || translation.range() != current.range
+                    || limen_treaty::model::NestRange::from(translation.range()) != current.range
                     || translation.physical() != physical
                     || translation.access() != leaf
                     || translation.phase()
@@ -291,7 +291,7 @@ impl Editor<'_, '_, '_> {
                         .expect("accepted native preparation"),
                 );
                 let state = held.access(binding.state()).expect("original Nest");
-                state.publish_view(id, projection, span_registration);
+                state.link_projection(id, projection, span_registration);
                 if let Some(publish) = publish {
                     publish.record(held, id, 1);
                 }

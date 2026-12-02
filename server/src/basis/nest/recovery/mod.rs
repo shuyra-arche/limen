@@ -5,7 +5,7 @@ pub(super) mod publication;
 pub(super) mod request;
 #[cfg(target_arch = "riscv64")]
 pub(super) mod route;
-use super::{Error, LocalNest, Nest, NestId, NestReserve, Phase, SpanId, SpanPhase};
+use super::{Error, Nest, NestId, NestReserve, NestWorker, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
         cell::Rights,
@@ -15,8 +15,10 @@ use crate::{
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
 #[cfg(target_arch = "riscv64")]
+pub use fault::FaultNotice;
+#[cfg(target_arch = "riscv64")]
 pub(crate) use fault::FaultTarget;
-use limen_treaty::model::{InternalRange, PageRange};
+use limen_treaty::model::{NestRange, PageRange};
 pub use request::{
     RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryRequestId,
     RecoveryRequests,
@@ -95,12 +97,12 @@ enum SourceExit {
     DetachRoute,
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Jointly publish the previously qualified range, its two live Flat roles
     /// and its original Nest reservation branch. The creator can then leave.
     pub fn reserve_recoverable_span(
         &mut self,
-        range: InternalRange,
+        range: NestRange,
         grant: HoldingAccess<NestReserve>,
         window: &RecoveryWindow<'_>,
         ceiling: Rights,
@@ -113,7 +115,12 @@ impl LocalNest<'_, '_> {
             return Err(Error::Scope);
         }
         self.check_span_reservation(range)?;
-        let source = window.for_span(range).map_err(Error::Flat)?;
+        if window.granule().get() != super::PAGE_BYTES
+            || !range.start().get().is_multiple_of(window.granule().get())
+        {
+            return Err(Error::Scope);
+        }
+        let source = window.for_extent(range.length()).map_err(Error::Flat)?;
         let mut space = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
         let mut plan = space.plan();
         self.plan_span_reservation(&mut plan);
@@ -249,7 +256,8 @@ impl super::State {
             terms
                 .address
                 .range(limen_treaty::model::ByteLength::new(1))
-                .ok_or(Error::Scope)?,
+                .ok_or(Error::Scope)?
+                .into(),
         ) || !source.ceiling.covers(terms.access)
         {
             return Err(Error::Scope);

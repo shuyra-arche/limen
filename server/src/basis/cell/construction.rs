@@ -5,9 +5,8 @@ use core::marker::PhantomData;
 use limen_treaty::model::PhysicalRange;
 
 use super::{
-    Admission, AllocationId, Cell, CellConstruction, CellId, CellPermit, CellSlot, Construction,
-    Error, Handle, LeafAuthorization, MappedStorage, Role, TurnAccess, TurnMode, TurnPlan,
-    TurnWorkspace,
+    Admission, AllocationId, Cell, CellId, CellOrigin, CellPermit, CellSlot, Construction, Error,
+    Handle, LeafAuthorization, MappedStorage, Role, TurnAccess, TurnMode, TurnPlan, TurnWorkspace,
 };
 use crate::metal::memory::allocator::treaty::{InitialAccess, RamPurpose};
 
@@ -38,15 +37,15 @@ impl InitializedCell {
 /// Checked original material, receiving position and fresh exact CellId,
 /// all protected by the same joint Turn until publication.
 pub(in crate::basis) struct PreparedInitialCell<'held> {
-    construction: &'static CellConstruction,
+    construction: &'static CellOrigin,
     slot: &'static CellSlot,
-    id: CellId,
+    publication: super::Publication,
     allocation: AllocationId,
     physical: PhysicalRange,
     turn: PhantomData<&'held mut ()>,
 }
 
-impl CellConstruction {
+impl CellOrigin {
     /// Publish the original cleared RAM and an independent first Read/Write
     /// holding. Failure returns the same original unpublished material.
     pub fn publish(
@@ -147,11 +146,11 @@ impl CellConstruction {
         if held.access(&self.0).ok_or(Error::Scope)?.is_some() {
             return Err(Error::Occupied);
         }
-        let id = slot.preflight_publication(held, Role::Ordinary)?;
+        let publication = slot.preflight_publication(held, Role::Ordinary)?;
         Ok(PreparedInitialCell {
             construction: self,
             slot,
-            id,
+            publication,
             allocation: initialized.0.id(),
             physical: initialized.physical(),
             turn: PhantomData,
@@ -162,8 +161,9 @@ impl CellConstruction {
 impl<'held> PreparedInitialCell<'held> {
     /// Exact planned identity, available to the actual receiving owner for
     /// joint request admission without exposing an uncommitted Cell.
+    #[cfg(any(limen_cooperative, test))]
     pub(in crate::basis) fn id(&self) -> CellId {
-        self.id
+        self.publication.id
     }
 
     fn publish_material(
@@ -178,8 +178,7 @@ impl<'held> PreparedInitialCell<'held> {
         };
         self.slot.publish_preflighted(
             held,
-            self.id(),
-            Role::Ordinary,
+            self.publication,
             admission,
             initialized.into_material(),
             rights,

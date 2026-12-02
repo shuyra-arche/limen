@@ -31,7 +31,7 @@ impl Cell {
 #[cfg(any(limen_cooperative, test))]
 mod ordinary {
     use super::super::{
-        AccessCursor, Admission, Cell, CellConstruction, CellId, CellRef, CellSlot, Error, Role,
+        AccessCursor, Admission, Cell, CellId, CellOrigin, CellRef, CellSlot, Error, Role,
         TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
     };
     use super::Retired;
@@ -69,7 +69,7 @@ mod ordinary {
         }
     }
 
-    impl CellConstruction {
+    impl CellOrigin {
         pub(in crate::basis) fn disposition(&self, id: CellId) -> Result<CellRef, Error> {
             self.0.acquire(|state| {
                 let original = Self::original(state, id)?;

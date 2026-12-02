@@ -15,13 +15,13 @@ mod native_installation;
 mod table;
 pub use table::{OwnedBranch, OwnedTable, map_leaf, read_private};
 #[cfg(limen_target)]
-mod owned;
+pub mod usage;
 #[cfg(limen_target)]
-pub use owned::{LocalRoot, LocalTableError, RetainedRoot};
+pub use usage::{LocalTableError, RetainedRoot, Usage};
 #[cfg(limen_cooperative)]
-pub use owned::{LocalTranslation, RootRetirement, TranslationPhase};
+pub use usage::{Peer, SharedInstallation};
 #[cfg(limen_cooperative)]
-pub use owned::{SharedHart, SharedInstallation};
+pub use usage::{RootRetirement, Translation, TranslationPhase};
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]
 type Native<'scope> = aarch64::installation::NativeRoot;

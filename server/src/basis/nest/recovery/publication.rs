@@ -2,14 +2,14 @@
 use super::{request::Request, *};
 use crate::basis::{
     cell::{AccessPreparation, CellRegion},
-    nest::{Binding, ContextPermit, MappingId, MappingSource, Placement, ProjectionId},
+    nest::{ContextPermit, ContextRef, MappingId, MappingSource, Placement, ProjectionId},
     pend::{MAX_DEPTH, Registration},
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 use limen_treaty::model::{ByteLength, InternalAddress};
 
 pub(crate) struct Publish {
-    binding: Binding,
+    binding: ContextRef,
     source: BoundSource,
     pub(in crate::basis::nest) original: Request,
     grant: Registration,
@@ -20,9 +20,6 @@ pub(crate) struct Publish {
 }
 
 impl MappingSource for Publish {
-    fn recovery_publish(&self) -> Option<&Self> {
-        Some(self)
-    }
     fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.source.plan(plan).map_err(Error::Flat)?;
         self.grant.plan_admission(plan).map_err(Error::Pend)?;
@@ -31,8 +28,8 @@ impl MappingSource for Publish {
     fn validate(
         &self,
         held: &mut TurnAccess<'_>,
-        span: InternalRange,
-        target: InternalRange,
+        span: NestRange,
+        target: NestRange,
         region: CellRegion,
     ) -> Result<(), Error> {
         let ctx = self.original.terms.context;
@@ -62,16 +59,19 @@ impl MappingSource for Publish {
                     .terms
                     .address
                     .range(ByteLength::new(1))
-                    .ok_or(Error::Scope)?,
+                    .ok_or(Error::Scope)?
+                    .into(),
             )
         {
             return Err(Error::Scope);
         }
+        let selected =
+            crate::basis::nest::relative_source_range(span, target, self.source.granule())?;
         self.source
             .check_resident(
                 held,
-                span,
-                target,
+                span.length(),
+                selected,
                 region,
                 self.input.held,
                 self.input.publication,
@@ -113,7 +113,7 @@ impl Publish {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Commit a current Resident page under its original request. An exact
     /// replay reads the retained result even after the native mapping retires.
     ///
@@ -126,7 +126,7 @@ impl LocalNest<'_, '_> {
         receiver: &'static AccessPreparation,
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         unsafe {
             self.projection_editor()
                 .publish_recovery(attempt, input, receiver, permit, mode)
@@ -141,7 +141,7 @@ impl super::super::mapping::Editor<'_, '_, '_> {
         receiver: &'static AccessPreparation,
         permit: HoldingAccess<ContextPermit>,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         let binding = self.binding;
         let original = binding.state().acquire(|s| s.request(attempt).copied())??;
         if original.terms.context != binding.context() {
@@ -152,7 +152,7 @@ impl super::super::mapping::Editor<'_, '_, '_> {
                 input: prior,
                 projection,
                 ..
-            } if prior == input => return Ok(projection.mapping()),
+            } if prior == input => return Ok(projection),
             RecoveryDecision::Published { .. } => return Err(Error::Conflict),
             RecoveryDecision::Cancelled => return Err(Error::Shut),
             RecoveryDecision::Waiting => {}
@@ -165,7 +165,7 @@ impl super::super::mapping::Editor<'_, '_, '_> {
             InternalAddress::new(original.terms.address.get() & !(super::super::PAGE_BYTES - 1));
         let existing = binding
             .state()
-            .acquire(|state| state.mappings.at(address).map(|m| m.id))?;
+            .acquire(|state| state.mappings.at(address.into()).map(|m| m.id))?;
         let work = Publish {
             binding,
             existing,
@@ -189,25 +189,39 @@ impl super::super::mapping::Editor<'_, '_, '_> {
                 rights: work.rights,
                 permit,
             };
-            unsafe {
-                self.project_checked(project, receiver, input.access, Some(&work), mode)?;
-            }
-            return Ok(existing);
+            return unsafe {
+                self.project_checked(project, receiver, input.access, Some(&work), mode)
+            };
         }
-        unsafe {
-            self.map_checked::<{ 7 + 2 * MAX_DEPTH + HOLDING_TURNS }>(
-                Placement::Reserved(original.terms.span),
-                address,
-                receiver,
-                input.access,
-                Some(&work),
-                mode,
-            )
+        let candidate = self.map_input(
+            Placement::Reserved(original.terms.span),
+            address,
+            receiver,
+            input.access,
+            true,
+            mode,
+        )?;
+        let mut workspace = crate::metal::sync::treaty::TurnWorkspace::<
+            { 7 + 2 * MAX_DEPTH + HOLDING_TURNS },
+        >::new();
+        let mut plan = workspace.plan();
+        self.stage_map(&candidate, Some(&work), &mut plan, mode)?;
+        let result = plan
+            .acquire(mode, |held| {
+                let projection = self.publish_map(held, &candidate, Some(&work), Some(permit))?;
+                work.record(held, projection, 1);
+                Ok(projection)
+            })
+            .map_err(Error::from)
+            .and_then(core::convert::identity);
+        if result.is_err() {
+            self.cancel_preparation(mode)?;
         }
+        result
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     pub fn retract_recovery(
         &mut self,
         attempt: RecoveryAttempt,

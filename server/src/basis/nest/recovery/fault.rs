@@ -3,8 +3,8 @@
 use super::*;
 use crate::{
     basis::{
-        copy::FaultNotice,
-        nest::{Binding, ContextId, CpuContextSlot, mapping::Editor},
+        nest::{ContextId, ContextRef, CpuContextSlot, mapping::Editor},
+        room::Occupancy,
     },
     metal::{
         processor::treaty::{PageFaultCause, PageFaultReport},
@@ -13,12 +13,39 @@ use crate::{
 };
 use limen_treaty::model::{ByteLength, InternalAddress};
 
+/// A descriptor names an original request. The Pager uses its own Nest and
+/// Flat holdings to act on it. No page-table or kernel object pointer is encoded.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FaultNotice {
+    pub attempt: RecoveryAttempt,
+    pub target: RecoveryAddress,
+    pub occupancy: Occupancy,
+    pub pc: InternalAddress,
+    pub cause: PageFaultCause,
+    pub deadline: u64,
+}
+
+impl FaultNotice {
+    /// Fixed little-endian CPU fault description. The sequence resolves to the
+    /// retained typed identities at the receiving queue. Reserved bytes are zero.
+    pub(crate) fn descriptor(&self, serial: u64) -> [u8; 40] {
+        let mut bytes = [0; 40];
+        bytes[0] = 1;
+        bytes[1] = self.cause as u8;
+        bytes[8..16].copy_from_slice(&serial.to_le_bytes());
+        bytes[16..24].copy_from_slice(&self.pc.get().to_le_bytes());
+        bytes[24..32].copy_from_slice(&self.target.address.get().to_le_bytes());
+        bytes[32..].copy_from_slice(&self.deadline.to_le_bytes());
+        bytes
+    }
+}
+
 pub(crate) struct FaultTarget {
     pub terms: RecoveryAddress,
-    binding: Binding,
+    binding: ContextRef,
     route: route::FaultRoute,
 }
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     pub(crate) fn fault_target(
         &mut self,
         report: PageFaultReport,
@@ -62,7 +89,12 @@ impl Editor<'_, '_, '_> {
                 .iter()
                 .flatten()
                 .map(|r| r.id)
-                .find(|id| state.spans.observe(*id).is_ok_and(|s| s.range.covers(page)))
+                .find(|id| {
+                    state
+                        .spans
+                        .observe(*id)
+                        .is_ok_and(|s| s.range.covers(page.into()))
+                })
                 .ok_or(Error::Scope)?;
             let access = match report.cause {
                 PageFaultCause::Load => Rights::READ,

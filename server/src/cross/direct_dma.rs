@@ -1,14 +1,20 @@
 //! One local, exclusive PCI source with a retained coherent DMA aperture.
-use super::*;
-use crate::{
-    basis::{
-        nest::{DmaDirection, RequesterDma},
-        pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
+use crate::basis::{
+    cell::{
+        AcceptedAccess, AccessConsumer, AccessCursor, AccessId, AccessPreparation, Error, Rights,
     },
+    pend,
+};
+use crate::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
+use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
+use crate::{
+    basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, Registration},
     metal::platform::pci::EcamBusMaster,
 };
 use core::cell::{Ref, RefCell, RefMut};
+use core::ptr;
 use limen_treaty::model::ExternalRange;
+use limen_treaty::model::PhysicalRange;
 
 /// An original bus window retained by the actual platform controller.
 #[derive(Clone, Copy)]
@@ -85,16 +91,12 @@ struct Controller {
 /// retains this position independently of every request and control holding.
 pub struct DirectDma(RefCell<Option<Controller>>);
 
-impl AccessRequest {
-    pub fn for_direct_dma(owner: &'static DirectDma, rights: Rights) -> Self {
-        Self {
-            rights,
-            audience: Some(Audience::DirectDma(ptr::from_ref(owner).addr())),
-        }
-    }
-}
-
 impl DirectDma {
+    /// Select this exact qualified source as the physical access audience.
+    pub fn access_request(&'static self, rights: Rights) -> crate::basis::cell::AccessRequest {
+        crate::basis::cell::AccessRequest::for_direct_dma_source(ptr::from_ref(self).addr(), rights)
+    }
+
     /// # Safety
     /// Supply the exact same exclusively owned, initially idle function,
     /// trusted driver and coherent inbound bus aperture. The driver issues
@@ -144,14 +146,7 @@ impl DirectDma {
     }
 
     fn target(id: AccessId) -> AccessConsumer {
-        let key = id.0;
-        let cell = key.scope();
-        AccessConsumer(UseTarget::new::<Self>(
-            cell.slot,
-            cell.generation,
-            key.slot(),
-            key.generation(),
-        ))
+        id.consumer::<Self>()
     }
 
     pub fn original(&self) -> Result<Option<AccessId>, Error> {
@@ -208,25 +203,9 @@ impl DirectDma {
             if authority.resolve(held)?.0 != owner {
                 return Err(Error::Scope);
             }
-            let cell = held.access(&input.slot().0).expect("original Cell");
-            if cell.accesses.ordinary()?.active != 1 {
-                return Err(Error::Occupied);
-            }
-            if !matches!(
-                cell.cell.as_ref().ok_or(Error::Scope)?.storage,
-                Storage::Retained(_)
-            ) {
-                return Err(Error::Access);
-            }
             let target = Self::target(id);
             let registration = authority.prepare_use(held, target.0)?;
-            let access = input.accept(held, target, Audience::DirectDma(owner))?;
-            held.access(&input.slot().0)
-                .expect("original Cell")
-                .accesses
-                .ordinary()
-                .expect("ordinary")
-                .direct = true;
+            let access = input.accept_direct_dma(held, target, owner)?;
             state.request = Request::Active(Active {
                 access,
                 extent,
@@ -234,17 +213,19 @@ impl DirectDma {
                 grant: registration.publish(held),
                 confirmed: false,
             });
-            (state.order)();
-            if unsafe { state.function.enable() }.is_ok() {
-                let confirmed =
-                    unsafe { state.driver.submit(addr.start(), addr.length(), direction) };
-                let Request::Active(work) = &mut state.request else {
-                    unreachable!()
-                };
-                work.confirmed = confirmed;
-            }
-            Ok(Outcome::Pending)
-        })?
+            Ok::<_, Error>(())
+        })??;
+        // This source remains exclusively borrowed across the claim and issue.
+        // A later revoke discovers Active and must wait for its original drain.
+        (state.order)();
+        if unsafe { state.function.enable() }.is_ok() {
+            let confirmed = unsafe { state.driver.submit(addr.start(), addr.length(), direction) };
+            let Request::Active(work) = &mut state.request else {
+                unreachable!()
+            };
+            work.confirmed = confirmed;
+        }
+        Ok(Outcome::Pending)
     }
 
     pub fn advance(&self, id: AccessId, mode: TurnMode) -> Result<Outcome, Error> {
@@ -268,10 +249,7 @@ impl DirectDma {
         work.grant.plan_branch(&mut plan);
         slot.plan(&mut plan);
         plan.acquire(mode, |held| {
-            let mut cell = CellTurn {
-                slot,
-                state: held.access(&slot.0).expect("original Cell"),
-            };
+            let mut cell = slot.locked(held);
             work.access.finish_locked(
                 &mut cell,
                 Self::target(id),
@@ -338,7 +316,7 @@ impl DirectDma {
         let mut plan = ws.plan();
         slot.plan(&mut plan);
         plan.acquire(mode, |held| {
-            let mut cell = CellTurn { slot, state: held.access(&slot.0).expect("original Cell") };
+            let mut cell = slot.locked(held);
             if cursor.check_consumer(&mut cell, consumer, id)?
                 && !matches!(&state.request, Request::Active(work) if work.access.id() == id && ptr::eq(work.access.slot(),slot)) {
                 return Err(Error::Scope);

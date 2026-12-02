@@ -5,7 +5,7 @@ use core::sync::atomic::Ordering;
 #[inline(never)]
 pub(super) fn recover(
     nest: &Nest,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     context: nest::ContextId,
     source: &'static nest::RequesterSlot,
 ) -> limen_server::metal::memory::mmu::external::iommu::Binding {

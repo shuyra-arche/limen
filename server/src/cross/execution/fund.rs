@@ -376,7 +376,7 @@ fn funded_processor(units: &UnitPool, room: &Room, fund: FundId) -> Result<Proce
     let processor = check_local()?;
     room.check_scope(units.scope)?;
     // The installed Nest profile has not admitted the funded stop path.
-    if units.profile == KernelProfile::LocalNest {
+    if units.profile == KernelProfile::NestWorker {
         return Err(Error::Unsupported);
     }
     room.state

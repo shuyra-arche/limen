@@ -5,7 +5,7 @@ use core::mem::MaybeUninit;
 use limen_server::{
     basis::{
         cell::{
-            self, AccessDiscovery, AccessPreparation, AccessStorage, CellConstruction, CellSlot,
+            self, AccessDiscovery, AccessPreparation, AccessStorage, CellOrigin, CellSlot,
             MaintenanceMode, MaintenancePhase, Rights,
         },
         flat::ConversionSource,
@@ -17,7 +17,7 @@ use limen_server::{
         flat::{
             MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestState, MaintenanceResult,
         },
-        nest::{LocalNest, ProjectionProgress},
+        nest::{NestWorker, ProjectionProgress},
         pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
     },
     metal::{
@@ -41,7 +41,7 @@ const WITNESSES: [u64; 2] = [0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210];
 
 static SPENDING: InitialSpend = InitialSpend::for_cells();
 static ALLOCATION: AllocationConstruction = AllocationConstruction::new();
-static CONSTRUCTION: CellConstruction = CellConstruction::new();
+static CONSTRUCTION: CellOrigin = CellOrigin::new();
 static ACCESS: AccessPreparation = AccessPreparation::new();
 static mut ACCESS_STORES: [AccessStorage<1>; 4] = [const { AccessStorage::new() }; 4];
 static mut CELLS: [MaybeUninit<CellSlot>; 4] = [const { MaybeUninit::uninit() }; 4];
@@ -135,7 +135,7 @@ unsafe fn cell_slots() -> [&'static CellSlot; 4] {
     let mut pairs = stores.into_iter().zip(slots);
     core::array::from_fn(|_| {
         let (storage, slot) = pairs.next().unwrap();
-        &*slot.write(CellSlot::for_cells(storage).unwrap())
+        &*slot.write(CellSlot::for_ordinary(storage).unwrap())
     })
 }
 
@@ -144,7 +144,7 @@ unsafe fn cell_slots() -> [&'static CellSlot; 4] {
 /// two-page range and left its native table paths resident.
 #[inline(never)]
 pub(super) unsafe fn check(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -178,16 +178,16 @@ pub(super) unsafe fn check(
         )
         .unwrap();
     let span = owner
-        .reserve_span(range(address, address + 2 * PAGE))
+        .reserve_span(range(address, address + 2 * PAGE).into())
         .unwrap();
     let mapping =
         unsafe { owner.map(span, InternalAddress::new(address), &ACCESS, access, Fast) }.unwrap();
     assert_eq!(
-        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Active)
     );
     for (index, witness) in WITNESSES.into_iter().enumerate() {
@@ -248,20 +248,20 @@ pub(super) unsafe fn check(
     assert_eq!(
         cursor.advance(Fast),
         Ok(AccessDiscovery::Accepted {
-            consumer: mapping.projection().consumer(),
+            consumer: mapping.consumer(),
             access
         })
     );
     owner
-        .accept_closed_access(&mut cursor, mapping.projection().consumer(), access, Fast)
+        .accept_closed_access(&mut cursor, mapping.consumer(), access, Fast)
         .unwrap();
     assert_eq!(cursor.advance(Fast), Ok(AccessDiscovery::End));
     assert_eq!(
-        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Pending)
     );
     assert_eq!(
-        unsafe { owner.advance_projection(mapping.projection(), Fast) },
+        unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Removed)
     );
     owner.begin_release_span(span).unwrap();

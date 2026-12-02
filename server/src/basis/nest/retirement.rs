@@ -1,6 +1,6 @@
 //! Prepaid completion positions for original address relations and projections.
 
-use limen_treaty::model::InternalRange;
+use limen_treaty::model::NestRange;
 
 use crate::{
     basis::cell::AccessId,
@@ -14,7 +14,7 @@ use super::{Error, MappingId, Placement, ProjectionId};
 pub struct MappingRetired {
     pub mapping: MappingId,
     pub placement: Placement,
-    pub range: InternalRange,
+    pub range: NestRange,
 }
 
 /// Native effects and original/target Cell accesses of this projection settled.

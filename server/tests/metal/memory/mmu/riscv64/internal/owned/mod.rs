@@ -2,9 +2,10 @@
 //! The guest maps only its retained image, qualified RAM, original DTB and the major's IOMMU control window.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
+use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
-use limen_server::metal::memory::mmu::internal::{LocalRoot, RetainedRoot, map_leaf, read_private};
+use limen_server::metal::memory::mmu::internal::{RetainedRoot, Usage, map_leaf, read_private};
 use limen_server::metal::memory::mmu::table::TableId;
 
 use limen_server::cross::delivery::{
@@ -16,7 +17,7 @@ use limen_server::{
         cell::CellSlot,
         cell::table::{CellPage, TableError, publish as publish_table_cell},
         nest::{
-            self, ContextStorage, LocalNest, MappingStorage, Nest, NestIssuer, NestReserve,
+            self, ContextStorage, MappingStorage, Nest, NestIssuer, NestReserve, NestWorker,
             Progress, SpanStorage,
         },
         pend::{
@@ -109,9 +110,11 @@ static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static SUCCESSOR_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static LAST_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static mut MEMBERS: nest::MemberStorage<2> = nest::MemberStorage::new();
-static mut CONTEXTS: ContextStorage<2> = ContextStorage::new();
+static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
+static mut PROJECTIONS: ProjectionStorage<3> = ProjectionStorage::new();
+static mut NATIVE: NativeStorage<2> = NativeStorage::new();
 static RESERVE_AUTHORITY: DirectSlot<NestReserve> = DirectSlot::new();
 static SHARE_RECEIVER: DirectSlot<NestReserve> = DirectSlot::new();
 static SPACE_CHILD: RecordSlot<NestReserve> = RecordSlot::new();
@@ -126,7 +129,7 @@ static PEER_SPACE: CageStorage = CageStorage::new();
 static SPENDING: InitialSpend = InitialSpend::for_page_tables();
 static CONSTRUCTION: [AllocationConstruction; TABLE_SLOTS] =
     [const { AllocationConstruction::new() }; TABLE_SLOTS];
-static CELLS: [CellSlot; TABLE_SLOTS] = [const { CellSlot::new() }; TABLE_SLOTS];
+static CELLS: [CellSlot; TABLE_SLOTS] = [const { CellSlot::for_table() }; TABLE_SLOTS];
 static mut BRANCHES: [[TableBranch; CAPACITY]; TABLE_SLOTS] =
     [const { [const { TableBranch::EMPTY }; CAPACITY] }; TABLE_SLOTS];
 static mut TABLES: [MaybeUninit<TableStore>; TABLE_SLOTS] =
@@ -373,12 +376,7 @@ fn prepare_working_tree(
 }
 
 #[inline(never)]
-fn check_leaf(
-    active: &mut LocalRoot<'_, '_, CellPage>,
-    witness: u64,
-    read_only: u64,
-    writable: u64,
-) {
+fn check_leaf(active: &mut Usage<'_, '_, CellPage>, witness: u64, read_only: u64, writable: u64) {
     // Retain the actual live leaf slot, not a second private byte borrow.
     use limen_server::{
         metal::memory::mmu::internal::TranslationPhase, metal::memory::mmu::treaty::SwitchError,
@@ -458,7 +456,7 @@ fn check_retained_root<'control, 'scope>(
     root: Node,
     control: &'control mut limen_server::metal::memory::mmu::treaty::LocalContext<'scope>,
     boot: &Boot<'_>,
-) -> LocalRoot<'control, 'scope, CellPage> {
+) -> Usage<'control, 'scope, CellPage> {
     let charged = tree.allowance.balance().unwrap();
     let physical = root.store.material(root.id).unwrap().1.start();
     // Two independently frozen roots. Retire the unused tree through its
@@ -512,7 +510,7 @@ fn retained_node(tree: &Tree<'_>, slot: usize) -> (Node, RetainedRoot<CellPage>)
 #[inline(never)]
 fn check_contexts(
     nest: &Nest,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     tree: &Tree<'_>,
     format: device::Sv39,
 ) {
@@ -633,7 +631,7 @@ fn check_contexts(
 
 #[inline(never)]
 fn check_private_image(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     tree: &Tree<'_>,
     other: &Tree<'_>,
     peer: nest::ContextId,
@@ -644,7 +642,7 @@ fn check_private_image(
     static mut ACCESSES: AccessStorage<2> = AccessStorage::new();
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     let slot = unsafe {
-        (&mut *(&raw mut SLOT)).write(CellSlot::for_cells(&mut *(&raw mut ACCESSES)).unwrap())
+        (&mut *(&raw mut SLOT)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
     let address = ALIAS + PAGE;
     let table = tree.find(0, address).unwrap();
@@ -678,7 +676,7 @@ fn check_private_image(
 
 fn check_processor_context(
     nest: &'static Nest,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     primary: &Tree<'_>,
     boot: &Boot<'_>,
     range: PhysicalRange,
@@ -876,7 +874,7 @@ fn check_processor_context(
 
 #[inline(never)]
 fn retain_other_context(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     tree: &Tree<'_>,
 ) -> (
     Node,
@@ -891,7 +889,7 @@ fn retain_other_context(
 #[inline(never)]
 fn drain_last_context(
     nest: &'static Nest,
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     other: (
         Node,
         nest::ContextId,
@@ -1046,15 +1044,16 @@ pub fn check(boot: &mut Boot<'_>) {
 
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new_with_contexts(
+            Nest::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut NATIVE),
             )
             .unwrap(),
         )
     };
-    static mut PROJECTIONS: nest::ProjectionStorage<2> = nest::ProjectionStorage::new();
     static mut EXCLUSIONS: nest::ExclusionStorage<2> = nest::ExclusionStorage::new();
     static mut REQUESTS: limen_server::basis::nest::RecoveryRequests<3> =
         limen_server::basis::nest::RecoveryRequests::new();
@@ -1065,8 +1064,6 @@ pub fn check(boot: &mut Boot<'_>) {
     nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) })
         .unwrap();
     nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
-        .unwrap();
-    nest.track_projections(unsafe { &mut *(&raw mut PROJECTIONS) })
         .unwrap();
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
         .unwrap();
@@ -1222,7 +1219,7 @@ pub fn check(boot: &mut Boot<'_>) {
 }
 
 #[inline(never)]
-fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, start: u64) {
+fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, issuer: &NestIssuer, start: u64) {
     let page = |start| {
         InternalRange::new(
             InternalAddress::new(start),
@@ -1232,35 +1229,35 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     };
     let window = page(start);
     let (original, revoker) = issuer
-        .issue_reserve(&RESERVE_AUTHORITY, window, Fast)
+        .issue_reserve(&RESERVE_AUTHORITY, window.into(), Fast)
         .unwrap();
     assert_eq!(
-        owner.reserve_span_authorized(page(start + PAGE), original, Fast),
+        owner.reserve_span_authorized(page(start + PAGE).into(), original, Fast),
         Err(nest::Error::Scope)
     );
     let span = owner
-        .reserve_span_authorized(window, original, Fast)
+        .reserve_span_authorized(window.into(), original, Fast)
         .unwrap();
     revoker.revoke().unwrap();
     assert_eq!(
-        owner.reserve_span_authorized(window, original, Fast),
+        owner.reserve_span_authorized(window.into(), original, Fast),
         Err(nest::Error::Pend(pend::Error::Revoked))
     );
-    assert_eq!(owner.observe_span(span).unwrap().range, window);
+    assert_eq!(owner.observe_span(span).unwrap().range, window.into());
     owner.begin_release_span(span).unwrap();
     owner.finish_release_span(span).unwrap();
     original.release().unwrap();
 
     let (reissued, _) = issuer
-        .issue_reserve(&RESERVE_AUTHORITY, window, Fast)
+        .issue_reserve(&RESERVE_AUTHORITY, window.into(), Fast)
         .unwrap();
     assert!(matches!(revoker.revoke(), Err(pend::Error::Receiver)));
     assert_eq!(
-        owner.reserve_span_authorized(window, original, Fast),
+        owner.reserve_span_authorized(window.into(), original, Fast),
         Err(nest::Error::Pend(pend::Error::Receiver))
     );
     let next = owner
-        .reserve_span_authorized(window, reissued, Fast)
+        .reserve_span_authorized(window.into(), reissued, Fast)
         .unwrap();
     assert_ne!(next, span);
     owner.begin_release_span(next).unwrap();
@@ -1284,7 +1281,7 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
             &SPACE_CHILD,
             &space,
             child_receive,
-            page(start + PAGE),
+            page(start + PAGE).into(),
             Fast,
         ),
         Err(DeliveryError::Nest(nest::Error::Scope)),
@@ -1296,7 +1293,7 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
         &SPACE_CHILD,
         &space,
         child_receive,
-        window,
+        window.into(),
         Fast,
     )
     .unwrap();
@@ -1314,7 +1311,7 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     let transferred =
         transfer_reserve_to_cage(issuer, (source, moved), &peer, peer_receive, Fast).unwrap();
     let authorized =
-        reserve_nest_span((peer_source, transferred), &mut *owner, window, Fast).unwrap();
+        reserve_nest_span((peer_source, transferred), &mut *owner, window.into(), Fast).unwrap();
     owner.begin_release_span(authorized).unwrap();
     owner.finish_release_span(authorized).unwrap();
     peer_source.release(transferred, Fast).unwrap();
@@ -1326,12 +1323,12 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
     assert_eq!(peer.advance_close(Fast), Ok(CloseProgress::Retired));
     assert_eq!(space.receipts().result(receive), Ok(Some(moved)));
     assert_eq!(
-        reserve_nest_span((source, moved), &mut *owner, window, Fast),
+        reserve_nest_span((source, moved), &mut *owner, window.into(), Fast),
         Err(DeliveryError::Source(SourceError::Cage(
             cage::Error::StaleHandle
         ))),
     );
-    let authorized = reserve_nest_span((source, child), &mut *owner, window, Fast).unwrap();
+    let authorized = reserve_nest_span((source, child), &mut *owner, window.into(), Fast).unwrap();
     let child_id = child_revocation.revoke().unwrap().branch_id();
     drop(child_revocation);
     let sweep = SPACE_CHILD.resume_revocation().unwrap().unwrap();
@@ -1361,16 +1358,16 @@ fn check_reserve_authority(owner: &mut LocalNest<'_, '_>, issuer: &NestIssuer, s
 
 #[inline(never)]
 fn check_pooled_pend(
-    owner: &mut LocalNest<'_, '_>,
+    owner: &mut NestWorker<'_, '_>,
     issuer: &NestIssuer,
     pooled: &'static DirectSlot<NestReserve>,
     start: u64,
 ) {
     let address = InternalAddress::new(start);
     let window = address.range(ByteLength::new(PAGE)).unwrap();
-    let (holding, revoker) = issuer.issue_reserve(pooled, window, Fast).unwrap();
+    let (holding, revoker) = issuer.issue_reserve(pooled, window.into(), Fast).unwrap();
     let span = owner
-        .reserve_span_authorized(window, holding, Fast)
+        .reserve_span_authorized(window.into(), holding, Fast)
         .unwrap();
     let sweep = revoker.revoke().unwrap();
     holding
@@ -1396,7 +1393,7 @@ fn check_pooled_pend(
         })
         .unwrap();
     pooled.reclaim(sweep.branch_id(), Fast).unwrap();
-    let (next, _) = issuer.issue_reserve(pooled, window, Fast).unwrap();
+    let (next, _) = issuer.issue_reserve(pooled, window.into(), Fast).unwrap();
     assert_ne!(next.pend_id(), holding.pend_id());
     assert_eq!(holding.release(), Err(pend::Error::Receiver));
     next.release().unwrap();
@@ -1405,7 +1402,7 @@ fn check_pooled_pend(
 
 #[inline(never)]
 fn check_cage_pooled_record(
-    owner: &LocalNest<'_, '_>,
+    owner: &NestWorker<'_, '_>,
     issuer: &NestIssuer,
     pool: &'static PendPool,
     group: GroupId,
@@ -1417,7 +1414,9 @@ fn check_cage_pooled_record(
     let window = InternalAddress::new(start)
         .range(ByteLength::new(PAGE))
         .unwrap();
-    let (parent, parent_revoker) = issuer.issue_reserve(parent_slot, window, Fast).unwrap();
+    let (parent, parent_revoker) = issuer
+        .issue_reserve(parent_slot, window.into(), Fast)
+        .unwrap();
     let cage = EXTRA_SPACE.create().unwrap();
     let observer = cage.receipts();
     let receive = cage.reserve().unwrap();
@@ -1425,7 +1424,15 @@ fn check_cage_pooled_record(
 
     smp::with_pend_pool_held(pool, || {
         assert!(matches!(
-            derive_reserve_to_cage(issuer, parent, child_slot, &cage, receive, window, Fast),
+            derive_reserve_to_cage(
+                issuer,
+                parent,
+                child_slot,
+                &cage,
+                receive,
+                window.into(),
+                Fast
+            ),
             Err(DeliveryError::Acquire(
                 limen_server::metal::sync::treaty::TurnAcquireError::Busy
             ))
@@ -1443,7 +1450,15 @@ fn check_cage_pooled_record(
     }
     assert_eq!(pool.capacity().unwrap().free, 0);
     assert!(matches!(
-        derive_reserve_to_cage(issuer, parent, child_slot, &cage, receive, window, Fast),
+        derive_reserve_to_cage(
+            issuer,
+            parent,
+            child_slot,
+            &cage,
+            receive,
+            window.into(),
+            Fast
+        ),
         Err(DeliveryError::Cage(cage::Error::Pend(pend::Error::Pool(
             pool::Error::Full
         ))))
@@ -1454,8 +1469,16 @@ fn check_cage_pooled_record(
     for reservation in reservations.into_iter().flatten() {
         reservation.cancel().ok().unwrap();
     }
-    let (handle, _) =
-        derive_reserve_to_cage(issuer, parent, child_slot, &cage, receive, window, Fast).unwrap();
+    let (handle, _) = derive_reserve_to_cage(
+        issuer,
+        parent,
+        child_slot,
+        &cage,
+        receive,
+        window.into(),
+        Fast,
+    )
+    .unwrap();
     assert_eq!(observer.result(receive), Ok(Some(handle)));
     assert_eq!(pool.capacity().unwrap().free + 2, slots);
     assert_eq!(child_slot.advance_child_reclamation(Fast), Ok(false));

@@ -4,12 +4,12 @@ use crate::{
     basis::{
         cell::{AccessId, AccessPreparation, CellRegion},
         flat::ResidentPage,
-        nest::{Error, LocalNest, MappingId, MappingSource, Placement, SpanId},
+        nest::{Error, MappingSource, NestWorker, Placement, ProjectionId, SpanId},
         pend::MAX_DEPTH,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
 };
-use limen_treaty::model::{InternalAddress, InternalRange};
+use limen_treaty::model::{InternalAddress, NestRange};
 
 impl MappingSource for ResidentPage<'_> {
     fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
@@ -19,16 +19,20 @@ impl MappingSource for ResidentPage<'_> {
     fn validate(
         &self,
         held: &mut TurnAccess<'_>,
-        span: InternalRange,
-        target: InternalRange,
+        span: NestRange,
+        target: NestRange,
         region: CellRegion,
     ) -> Result<(), Error> {
-        self.validate(held, span, target, region)
+        if self.granule().get() != crate::metal::memory::mmu::internal::PAGE_BYTES {
+            return Err(Error::Scope);
+        }
+        let selected = crate::basis::nest::relative_source_range(span, target, self.granule())?;
+        self.validate(held, span.length(), selected, region)
             .map_err(Error::Flat)
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Map one original Resident source page into an ordinary reserved CPU span.
     /// Both original roles, the publication and the Cell are checked in the
     /// same Turn that accepts the access. This is a one-shot source selection.
@@ -43,7 +47,7 @@ impl LocalNest<'_, '_> {
         access: AccessId,
         page: &ResidentPage<'_>,
         mode: TurnMode,
-    ) -> Result<MappingId, Error> {
+    ) -> Result<ProjectionId, Error> {
         unsafe {
             self.map_checked::<{ 7 + MAX_DEPTH }>(
                 Placement::Reserved(span),

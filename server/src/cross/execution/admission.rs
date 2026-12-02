@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cage::CageRef,
-        nest::{Binding as NestBinding, ContextId, ContextPermit, CpuContextSlot, LocalNest, Nest},
+        nest::{ContextId, ContextPermit, ContextRef, CpuContextSlot, Nest, NestWorker},
         pend::{HOLDING_TURNS, HoldingAccess},
         room::{AdmissionId, Admissions, Occupancy, Participants, Processors, Room},
         unit::{self, KernelProfile, Queue, Stacks, UnitId, UnitRecord, Units},
@@ -62,7 +62,7 @@ pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
 ) -> Result<(UnitPool, Room, DispatchSet<Occupancy>), EstablishFailure<ADMISSIONS, PARTICIPANTS>> {
     // Both profiles allow an original Cage. Reserve the largest possible
     // joint terminal plan independently of the smaller publication plan.
-    let settlement_nodes = settlement_nodes(profile == KernelProfile::LocalNest, true);
+    let settlement_nodes = settlement_nodes(profile == KernelProfile::NestWorker, true);
     let reason = if !major.is_current() {
         Some(EstablishError::WrongProcessor)
     } else if !treaty::cooperative_ready() {
@@ -154,7 +154,7 @@ pub unsafe fn create_in_cage(
 pub unsafe fn create_local(
     units: &UnitPool,
     entry: Entry,
-    nest: &LocalNest<'_, '_>,
+    nest: &NestWorker<'_, '_>,
     cage: Option<CageRef>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
@@ -209,7 +209,7 @@ pub unsafe fn create_with_context_permit(
         units,
         binding,
         cage,
-        Some(NestBinding::candidate(nest, context)),
+        Some(ContextRef::candidate(nest, context)),
         Some(permit),
         &mut workspace,
     )
@@ -220,7 +220,7 @@ fn create_unit(
     entry: Entry,
     affinity: Option<ProcessorId>,
     space: Option<CageRef>,
-    memory: Option<NestBinding>,
+    memory: Option<ContextRef>,
 ) -> Result<UnitId, Error> {
     publish_unit_with_space(units, ordinary_binding(entry, affinity), space, memory)
 }
@@ -247,7 +247,7 @@ pub(super) fn publish_unit_with_space(
     units: &UnitPool,
     binding: KernelBinding,
     space: Option<CageRef>,
-    memory: Option<NestBinding>,
+    memory: Option<ContextRef>,
 ) -> Result<UnitId, Error> {
     let mut workspace = TurnWorkspace::<{ 3 + UNIT_PROJECTION_TURNS }>::new();
     publish_with_plan(units, binding, space, memory, None, &mut workspace)
@@ -257,14 +257,14 @@ fn publish_with_plan<'a, const N: usize>(
     units: &'a UnitPool,
     mut binding: KernelBinding,
     space: Option<CageRef>,
-    memory: Option<NestBinding>,
+    memory: Option<ContextRef>,
     grant: Option<HoldingAccess<ContextPermit>>,
     workspace: &mut TurnWorkspace<'a, N>,
 ) -> Result<UnitId, Error> {
-    if memory.is_some() != (units.profile == KernelProfile::LocalNest) {
+    if memory.is_some() != (units.profile == KernelProfile::NestWorker) {
         return Err(Error::Unsupported);
     }
-    let views = memory.map(NestBinding::unit_views).transpose()?;
+    let views = memory.map(ContextRef::unit_views).transpose()?;
     let mut plan = workspace.plan();
     if let Some(views) = &views {
         views.plan(&mut plan)?;

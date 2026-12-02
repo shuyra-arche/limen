@@ -1,6 +1,6 @@
-//! Restricted source interval and exact Resident page admitted by a CPU mapping.
+//! Restricted source interval and exact Resident page admitted by a mapping.
 
-use limen_treaty::model::{InternalRange, PageCount, PageRange};
+use limen_treaty::model::{ByteLength, ByteRange, PageCount, PageRange, PageSize};
 
 use super::{ContentDisposition, ContentPublication, RecoveryHolding, RecoveryRole};
 use crate::basis::{
@@ -81,6 +81,10 @@ impl RecoveryWindow<'_> {
 }
 
 impl ResidentPage<'_> {
+    pub(crate) fn granule(&self) -> PageSize {
+        self.window.flat.granule
+    }
+
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.window.plan(plan)
     }
@@ -88,21 +92,15 @@ impl ResidentPage<'_> {
     pub(crate) fn validate(
         &self,
         held: &mut TurnAccess<'_>,
-        span: InternalRange,
-        target: InternalRange,
+        extent: ByteLength,
+        target: ByteRange,
         region: CellRegion,
     ) -> Result<(), Error> {
         let window = self.window;
         let size = window.flat.granule.get();
-        let offset = target
-            .start()
-            .distance(span.start())
-            .ok_or(Error::Scope)?
-            .get();
-        if !span.covers(target)
-            || !span.start().get().is_multiple_of(size)
-            || !span.length().get().is_multiple_of(size)
-            || span.length().get() / size != window.pages.length().get()
+        let offset = target.start().get();
+        if target.end().get() > extent.get()
+            || window.pages.length().get().checked_mul(size) != Some(extent.get())
             || !offset.is_multiple_of(size)
             || target.length().get() != size
             || region.bytes.start().get() != 0
@@ -149,11 +147,13 @@ pub(in crate::basis) struct BoundSource {
 }
 
 impl RecoveryWindow<'_> {
-    pub(in crate::basis) fn for_span(&self, range: InternalRange) -> Result<BoundSource, Error> {
+    pub(in crate::basis) fn granule(&self) -> PageSize {
+        self.flat.granule
+    }
+
+    pub(in crate::basis) fn for_extent(&self, length: ByteLength) -> Result<BoundSource, Error> {
         let granule = self.flat.granule;
-        if !range.start().get().is_multiple_of(granule.get())
-            || self.pages.length().get().checked_mul(granule.get()) != Some(range.length().get())
-        {
+        if self.pages.length().get().checked_mul(granule.get()) != Some(length.get()) {
             return Err(Error::Scope);
         }
         Ok(BoundSource {
@@ -270,11 +270,15 @@ impl BoundSource {
 }
 
 impl BoundSource {
+    pub(in crate::basis) fn granule(&self) -> PageSize {
+        self.granule
+    }
+
     pub(in crate::basis) fn check_resident(
         &self,
         held: &mut TurnAccess<'_>,
-        span: InternalRange,
-        target: InternalRange,
+        extent: ByteLength,
+        target: ByteRange,
         region: CellRegion,
         at: HeldAt,
         publication: ContentPublication,
@@ -287,7 +291,7 @@ impl BoundSource {
             select: self.select,
         }
         .page(at, publication)
-        .validate(held, span, target, region)
+        .validate(held, extent, target, region)
     }
     pub(in crate::basis) fn open(&self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         match self.validate(held) {

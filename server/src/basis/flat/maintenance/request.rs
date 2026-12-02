@@ -64,7 +64,7 @@ pub(in crate::basis::flat) struct Active {
 enum Phase {
     Empty,
     Offered(Offer),
-    Ready(Offer),
+    Consented(Offer),
     Active(Active),
     Done(MaintenanceReceipt),
 }
@@ -96,7 +96,7 @@ impl fmt::Debug for MaintenanceRequestId {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MaintenanceRequestState {
     Offered,
-    Ready,
+    Consented,
     Active(MaintenanceId),
     Done(MaintenanceReceipt),
 }
@@ -158,7 +158,7 @@ impl MaintenanceRequest {
                 request.phase = Phase::Offered(offer);
                 generation
             }
-            Phase::Offered(original) | Phase::Ready(original) if original == offer => {
+            Phase::Offered(original) | Phase::Consented(original) if original == offer => {
                 request.generation.expect("original maintenance offer")
             }
             _ => return Err(Error::Conflict),
@@ -222,19 +222,19 @@ impl MaintenanceRequestId {
     ) -> Result<(), Error> {
         let request = self.original(held)?;
         let offer = match request.phase {
-            Phase::Offered(offer) | Phase::Ready(offer) => offer,
+            Phase::Offered(offer) | Phase::Consented(offer) => offer,
             _ => return Err(Error::Conflict),
         };
         if offer.held != at || offer.cell != cell || offer.successor != successor {
             return Err(Error::Scope);
         }
-        request.phase = Phase::Ready(offer);
+        request.phase = Phase::Consented(offer);
         Ok(())
     }
 
     /// Match both roots revalidated by Flat in this same Turn to the
     /// actual offer and consent.
-    pub(in crate::basis::flat) fn ready(
+    pub(in crate::basis::flat) fn consented_offer(
         self,
         held: &mut TurnAccess<'_>,
         at: HeldAt,
@@ -242,7 +242,7 @@ impl MaintenanceRequestId {
         current: ControlObservation,
         successor: ControlObservation,
     ) -> Result<Offer, Error> {
-        let Phase::Ready(offer) = self.original(held)?.phase else {
+        let Phase::Consented(offer) = self.original(held)?.phase else {
             return Err(Error::Conflict);
         };
         if offer.held != at
@@ -259,7 +259,7 @@ impl MaintenanceRequestId {
         self.request.0.acquire(|request| {
             self.check(request)?;
             match request.phase {
-                Phase::Ready(offer) => Ok(offer.successor),
+                Phase::Consented(offer) => Ok(offer.successor),
                 _ => Err(Error::Conflict),
             }
         })?
@@ -363,7 +363,7 @@ impl MaintenanceRequestId {
             Ok(match request.phase {
                 Phase::Empty => unreachable!("validated maintenance request"),
                 Phase::Offered(_) => MaintenanceRequestState::Offered,
-                Phase::Ready(_) => MaintenanceRequestState::Ready,
+                Phase::Consented(_) => MaintenanceRequestState::Consented,
                 Phase::Active(active) => MaintenanceRequestState::Active(active.round),
                 Phase::Done(receipt) => MaintenanceRequestState::Done(receipt),
             })
@@ -391,7 +391,7 @@ impl MaintenanceRequestId {
         self.request.0.acquire(|request| {
             self.check(request)?;
             match request.phase {
-                Phase::Offered(offer) | Phase::Ready(offer) if offer.current == current => {
+                Phase::Offered(offer) | Phase::Consented(offer) if offer.current == current => {
                     request.phase = Phase::Empty;
                     Ok(())
                 }

@@ -1,9 +1,9 @@
 //! An additional Context's exclusive use on one original processor.
 use core::cell::RefCell;
 
-use super::{CellPage, ContextId, Error, LocalNest, Material, Nest, Phase, TurnMode};
+use super::{CellPage, ContextId, Error, Material, Nest, NestWorker, Phase, TurnMode};
 use crate::metal::memory::mmu::{
-    internal::{LocalRoot, RetainedRoot},
+    internal::{RetainedRoot, usage::ProcessorControl},
     treaty::{Context, LocalContext},
 };
 
@@ -16,22 +16,23 @@ pub enum CpuUse {
     Withdrawing(usize),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ProcessorState {
-    Offered(usize),
+    Offered(usize, RetainedRoot<CellPage>),
     Starting(usize),
     Installed(Context),
     Withdrawing(usize),
+    Returned(RetainedRoot<CellPage>),
 }
 
 impl ProcessorState {
-    fn observation(self) -> CpuUse {
-        match self {
-            Self::Offered(cpu) => CpuUse::Offered(cpu),
-            Self::Starting(cpu) => CpuUse::Starting(cpu),
+    fn observation(&self) -> Option<CpuUse> {
+        Some(match self {
+            Self::Offered(cpu, _) => CpuUse::Offered(*cpu),
+            Self::Starting(cpu) => CpuUse::Starting(*cpu),
             Self::Installed(native) => CpuUse::Installed(native.processor()),
-            Self::Withdrawing(cpu) => CpuUse::Withdrawing(cpu),
-        }
+            Self::Withdrawing(cpu) => CpuUse::Withdrawing(*cpu),
+            Self::Returned(_) => return None,
+        })
     }
 }
 
@@ -49,7 +50,7 @@ pub enum CpuProgress {
     Returned,
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Offer the exact frozen tree to a single processor under the trusted
     /// Nest owner. An unclaimed offer is recoverable directly by parent close.
     pub fn offer_cpu_context(&mut self, id: ContextId, processor: usize) -> Result<(), Error> {
@@ -61,15 +62,15 @@ impl LocalNest<'_, '_> {
             if state.record(binding.id())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            let index = state.contexts.as_mut().ok_or(Error::Gone)?;
-            let key = index.key(id)?;
+            let index = &mut state.contexts;
+            let key = index.key(id);
             let record = index.records.get_mut(key).ok_or(Error::Gone)?;
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
             let slot = &mut self.context_material.as_mut().expect("published Contexts")
-                [key.slot().index()];
-            if matches!(slot, Some(Material::Device(..) | Material::DeviceBound(..))) {
+                [record.material.ok_or(Error::Scope)?.index()];
+            if matches!(slot, Some(Material::Device(..))) {
                 return Err(Error::Scope);
             }
             if !matches!(slot, Some(Material::Frozen(_))) {
@@ -78,8 +79,7 @@ impl LocalNest<'_, '_> {
             let Some(Material::Frozen(tree)) = slot.replace(Material::Processor) else {
                 unreachable!()
             };
-            assert!(record.transfer.replace(tree).is_none());
-            record.cpu = Some(ProcessorState::Offered(processor));
+            record.cpu = Some(ProcessorState::Offered(processor, tree));
             Ok(())
         })?
     }
@@ -91,25 +91,13 @@ impl Nest {
             Ok(state
                 .context_record(id)?
                 .cpu
-                .map(ProcessorState::observation))
+                .as_ref()
+                .and_then(ProcessorState::observation))
         })?
     }
 }
 
-type Frozen = RetainedRoot<CellPage>;
-type Bound = LocalRoot<'static, 'static, CellPage>;
 type Control = &'static mut LocalContext<'static>;
-
-#[derive(Clone, Copy)]
-enum Step {
-    #[cfg(target_arch = "x86_64")]
-    Borrowing,
-    Prepared,
-    Installing,
-    Installed,
-    Restoring,
-    Restored,
-}
 
 struct Original {
     nest: &'static Nest,
@@ -150,16 +138,9 @@ impl Original {
     }
 }
 
-enum Native {
-    Frozen(Frozen),
-    Bound(Bound, Step),
-    Returning(Frozen),
-}
-
 struct Resident {
-    control: Option<Control>,
+    control: ProcessorControl<CellPage>,
     owner: Option<Original>,
-    native: Option<Native>,
     work: super::super::Work,
 }
 
@@ -168,21 +149,20 @@ struct Resident {
 /// RefCell and the native control keep it local to the original processor.
 pub struct CpuContextSlot {
     resident: RefCell<Resident>,
-    #[cfg(target_arch = "x86_64")]
-    firmware_branch: Option<(core::ptr::NonNull<u64>, usize)>,
 }
 
 impl CpuContextSlot {
     pub fn new(control: Control) -> Self {
+        Self::from_control(ProcessorControl::new(control))
+    }
+
+    fn from_control(control: ProcessorControl<CellPage>) -> Self {
         Self {
             resident: RefCell::new(Resident {
-                control: Some(control),
+                control,
                 owner: None,
-                native: None,
                 work: super::super::Work::new(),
             }),
-            #[cfg(target_arch = "x86_64")]
-            firmware_branch: None,
         }
     }
 
@@ -201,9 +181,9 @@ impl CpuContextSlot {
         original: core::ptr::NonNull<u64>,
         index: usize,
     ) -> Self {
-        let mut slot = Self::new(control);
-        slot.firmware_branch = Some((original, index));
-        slot
+        Self::from_control(unsafe {
+            ProcessorControl::with_firmware_branch(control, original, index)
+        })
     }
 
     /// Receive an offered frozen tree into the resident slot. No native write
@@ -213,12 +193,7 @@ impl CpuContextSlot {
         if local.owner.is_some() {
             return Err(Error::Busy);
         }
-        let current = local
-            .control
-            .as_ref()
-            .expect("idle CPU control")
-            .current()
-            .ok_or(Error::State)?;
+        let current = local.control.idle_context().ok_or(Error::State)?;
         if !current.is_current() {
             return Err(Error::Scope);
         }
@@ -231,12 +206,13 @@ impl CpuContextSlot {
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            if record.cpu != Some(ProcessorState::Offered(processor)) {
+            if !matches!(&record.cpu, Some(ProcessorState::Offered(cpu, _)) if *cpu == processor) {
                 return Err(Error::Scope);
             }
-            local.native = Some(Native::Frozen(
-                record.transfer.take().expect("offered CPU tree"),
-            ));
+            let Some(ProcessorState::Offered(_, tree)) = record.cpu.take() else {
+                unreachable!("checked processor offer")
+            };
+            local.control.receive(tree);
             local.owner = Some(Original {
                 nest,
                 id,
@@ -255,7 +231,7 @@ impl CpuContextSlot {
         let mut local = self.resident.try_borrow_mut().map_err(|_| Error::Busy)?;
         let Resident {
             owner,
-            native,
+            control,
             work,
             ..
         } = &mut *local;
@@ -263,11 +239,9 @@ impl CpuContextSlot {
             .as_ref()
             .filter(|original| original.id == context)
             .ok_or(Error::Gone)?;
-        let Some(Native::Bound(root, Step::Installed)) = native else {
-            return Err(Error::State);
-        };
+        let root = control.installed_mut().ok_or(Error::State)?;
         root.installed().ok_or(Error::Scope)?;
-        let binding = super::super::Binding {
+        let binding = super::super::ContextRef {
             nest: original.nest,
             context,
         };
@@ -310,7 +284,7 @@ impl CpuContextSlot {
         receiver: &'static crate::basis::cell::AccessPreparation,
         permit: crate::basis::pend::HoldingAccess<super::super::ContextPermit>,
         mode: TurnMode,
-    ) -> Result<super::super::MappingId, Error> {
+    ) -> Result<super::super::ProjectionId, Error> {
         self.with_editor(context, |editor| unsafe {
             editor.publish_recovery(attempt, input, receiver, permit, mode)
         })
@@ -349,18 +323,19 @@ impl CpuContextSlot {
         })
     }
 
-    pub(crate) fn execution_binding(&self, id: ContextId) -> Result<super::super::Binding, Error> {
+    pub(crate) fn execution_binding(
+        &self,
+        id: ContextId,
+    ) -> Result<super::super::ContextRef, Error> {
         let local = self.resident.try_borrow().map_err(|_| Error::Busy)?;
         let original = local
             .owner
             .as_ref()
             .filter(|owner| owner.id == id)
             .ok_or(Error::Gone)?;
-        let Some(Native::Bound(root, Step::Installed)) = &local.native else {
-            return Err(Error::State);
-        };
+        let root = local.control.installed().ok_or(Error::State)?;
         root.installed().ok_or(Error::Scope)?;
-        Ok(super::super::Binding {
+        Ok(super::super::ContextRef {
             nest: original.nest,
             context: id,
         })
@@ -382,19 +357,16 @@ impl CpuContextSlot {
         let Resident {
             owner,
             control,
-            native,
             work,
         } = &mut *local;
         let original = owner
             .as_ref()
             .filter(|original| original.id == id)
             .ok_or(Error::Gone)?;
-        if let Some(Native::Bound(root, step)) = native.as_mut()
-            && matches!(step, Step::Installed)
-        {
+        let open = if let Some(root) = control.installed_mut() {
             let (_, current) = root.installed().ok_or(Error::Scope)?;
             let mut editor = super::super::mapping::Editor {
-                binding: super::super::Binding {
+                binding: super::super::ContextRef {
                     nest: original.nest,
                     context: id,
                 },
@@ -415,118 +387,21 @@ impl CpuContextSlot {
                 }
                 Gate::Open => return Ok(CpuProgress::Installed),
                 Gate::Retained => return Ok(CpuProgress::Pending),
-                Gate::Closed => *step = Step::Restoring,
+                Gate::Closed => false,
             }
-            return Ok(CpuProgress::Pending);
-        }
-        unsafe { self.advance_control(owner, native, control, mode) }
-    }
-
-    // Tree ownership transitions move the native root by value. Keep those
-    // stack frames off the installed processor's projection-drain path.
-    #[inline(never)]
-    unsafe fn advance_control(
-        &self,
-        owner: &mut Option<Original>,
-        native: &mut Option<Native>,
-        control: &mut Option<Control>,
-        mode: TurnMode,
-    ) -> Result<CpuProgress, Error> {
-        let original = owner.as_ref().expect("claimed CPU use");
-        let id = original.id;
-        match native.as_mut().expect("claimed CPU use") {
-            Native::Frozen(_) => {
-                let open = matches!(original.gate(None, None)?, Gate::Open);
-                let Some(Native::Frozen(tree)) = native.take() else {
-                    unreachable!()
-                };
-                if !open {
-                    *native = Some(Native::Returning(tree));
-                } else {
-                    let cpu = control.take().expect("unbound CPU control");
-                    match unsafe { tree.bind_control(cpu, mode) } {
-                        Ok(bound) => {
-                            let step = Step::Prepared;
-                            #[cfg(target_arch = "x86_64")]
-                            let step = if self.firmware_branch.is_some() {
-                                Step::Borrowing
-                            } else {
-                                step
-                            };
-                            *native = Some(Native::Bound(bound, step));
-                        }
-                        Err((tree, cpu, e)) => {
-                            *control = Some(cpu);
-                            *native = Some(Native::Frozen(tree));
-                            return Err(e.into());
-                        }
-                    }
-                }
-            }
-            Native::Bound(root, step) => match step {
-                #[cfg(target_arch = "x86_64")]
-                Step::Borrowing => {
-                    if matches!(original.gate(None, None)?, Gate::Open) {
-                        let (page, index) = self.firmware_branch.expect("local firmware loan");
-                        unsafe { root.borrow_predecessor(page, index, mode) }?;
-                        *step = Step::Prepared;
-                    } else {
-                        *step = Step::Restored;
-                    }
-                }
-                Step::Prepared | Step::Installing => {
-                    if matches!(step, Step::Prepared)
-                        && !matches!(original.gate(None, None)?, Gate::Open)
-                    {
-                        *step = Step::Restored;
-                    } else {
-                        // Publish a durable retry position before the first
-                        // possible write. An unconfirmed write must settle
-                        // even if the parent closes before a retry.
-                        *step = Step::Installing;
-                        unsafe { root.install() }.map_err(Error::Switch)?;
-                        *step = Step::Installed;
-                    }
-                }
-                Step::Installed => unreachable!("installed use handled separately"),
-                Step::Restoring => {
-                    unsafe { root.restore() }.map_err(Error::Switch)?;
-                    *step = Step::Restored;
-                }
-                Step::Restored => {
-                    #[cfg(target_arch = "x86_64")]
-                    if self.firmware_branch.is_some() {
-                        root.release_predecessor(mode).map_err(Error::Table)?;
-                    }
-                    let Some(Native::Bound(bound, _)) = native.take() else {
-                        unreachable!()
-                    };
-                    match bound.detach_control(mode) {
-                        Ok((tree, cpu)) => {
-                            *control = Some(cpu);
-                            *native = Some(Native::Returning(tree));
-                        }
-                        Err((bound, e)) => {
-                            *native = Some(Native::Bound(bound, Step::Restored));
-                            return Err(Error::Table(e));
-                        }
-                    }
-                }
-            },
-            Native::Returning(_) => {
-                original.nest.state.acquire(|state| {
-                    let record = state.context_record(id)?;
-                    let Some(Native::Returning(tree)) = native.take() else {
-                        unreachable!()
-                    };
-                    assert_eq!(Some(tree.id()), record.view.root);
-                    assert!(record.transfer.replace(tree).is_none());
-                    record.cpu = None;
-                    Ok::<_, Error>(())
-                })??;
-                *owner = None;
-                return Ok(CpuProgress::Returned);
-            }
+        } else {
+            matches!(original.gate(None, None)?, Gate::Open)
+        };
+        if unsafe { control.advance(open, mode) }? {
+            original.nest.state.acquire(|state| {
+                let record = state.context_record(id)?;
+                let tree = control.take_tree();
+                assert_eq!(Some(tree.id()), record.view.root);
+                record.cpu = Some(ProcessorState::Returned(tree));
+                Ok::<_, Error>(())
+            })??;
+            *owner = None;
+            return Ok(CpuProgress::Returned);
         }
         Ok(CpuProgress::Pending)
     }

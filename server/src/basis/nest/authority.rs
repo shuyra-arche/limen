@@ -1,6 +1,6 @@
 //! Range-scoped reservation authority from the actual installed Nest owner.
 
-use limen_treaty::model::InternalRange;
+use limen_treaty::model::NestRange;
 
 use crate::{
     basis::{
@@ -10,31 +10,31 @@ use crate::{
         },
     },
     metal::{
-        memory::mmu::internal::LocalRoot,
+        memory::mmu::internal::Usage,
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
 
-use super::{Binding, Error, LocalNest, Nest, NestId, Phase, SpanId, check_span_alignment};
+use super::{ContextRef, Error, Nest, NestId, NestWorker, Phase, SpanId};
 
 /// RESERVE for one address window on one exact installed Internal Nest.
 /// This role grants address reservation only.
 #[derive(Clone, Copy)]
 pub struct NestReserve {
     nest: NestId,
-    window: InternalRange,
+    window: NestRange,
 }
 
 #[cfg(target_arch = "riscv64")]
 impl NestReserve {
-    pub(super) fn admits(self, nest: NestId, range: InternalRange) -> bool {
+    pub(super) fn admits(self, nest: NestId, range: NestRange) -> bool {
         self.nest == nest && self.window.covers(range)
     }
 }
 
 /// The original installed Nest constructor's root-issuance authority.
 /// A Nest observation or Span reservation cannot construct an issuer.
-pub struct NestIssuer(Binding);
+pub struct NestIssuer(ContextRef);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RevocationProgress {
@@ -48,10 +48,10 @@ impl Nest {
     /// instance's reservation roots. The unique original root is consumed.
     pub fn publish_with_issuer<'control, 'scope>(
         &'static self,
-        root: LocalRoot<'control, 'scope, CellPage>,
+        root: Usage<'control, 'scope, CellPage>,
     ) -> Result<
-        (LocalNest<'control, 'scope>, NestIssuer),
-        (LocalRoot<'control, 'scope, CellPage>, Error),
+        (NestWorker<'control, 'scope>, NestIssuer),
+        (Usage<'control, 'scope, CellPage>, Error),
     > {
         let local = self.publish(root)?;
         let issuer = NestIssuer(local.binding());
@@ -59,7 +59,7 @@ impl Nest {
     }
 }
 
-impl Binding {
+impl ContextRef {
     fn check_current_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let state = held.access(self.state()).expect("original installed Nest");
         let record = state.record(self.id())?;
@@ -78,7 +78,7 @@ impl Binding {
 }
 
 impl NestIssuer {
-    pub(super) fn for_binding(binding: Binding) -> Self {
+    pub(super) fn for_binding(binding: ContextRef) -> Self {
         Self(binding)
     }
 
@@ -87,10 +87,9 @@ impl NestIssuer {
     pub fn issue_reserve(
         &self,
         receiver: &'static DirectSlot<NestReserve>,
-        window: InternalRange,
+        window: NestRange,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
-        check_span_alignment(window)?;
         let binding = self.0;
         let permit = NestReserve {
             nest: binding.id(),
@@ -148,7 +147,7 @@ impl NestIssuer {
         &self,
         held: &mut TurnAccess<'_>,
         source: HoldingAccess<NestReserve>,
-        window: InternalRange,
+        window: NestRange,
     ) -> Result<NestReserve, Error> {
         let parent = self.check_reserve_delivery(held, source)?;
         if !parent.window.covers(window) {
@@ -182,10 +181,9 @@ impl NestIssuer {
         &self,
         source: HoldingAccess<NestReserve>,
         receiver: &'static DirectSlot<NestReserve>,
-        window: InternalRange,
+        window: NestRange,
         mode: TurnMode,
     ) -> Result<(HoldingAccess<NestReserve>, BranchRevoker), Error> {
-        check_span_alignment(window)?;
         let mut workspace = TurnWorkspace::<{ HOLDING_TURNS + 3 }>::new();
         let mut plan = workspace.plan();
         self.plan_reserve_issuer(&mut plan);
@@ -198,7 +196,7 @@ impl NestIssuer {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Deliver one outstanding revoke to its resident recovery owner.
     /// The affected Span or Mapping remains indexed through native retirement.
     pub fn advance_reservation_revoke(
@@ -272,12 +270,12 @@ impl super::Nest {
     }
 }
 
-impl LocalNest<'_, '_> {
+impl NestWorker<'_, '_> {
     /// Reserve an ordinary span in the exact authorized window. Completion
     /// keeps the original Span's independent lifecycle and address ownership.
     pub fn reserve_span_authorized(
         &mut self,
-        range: InternalRange,
+        range: NestRange,
         source: HoldingAccess<NestReserve>,
         mode: TurnMode,
     ) -> Result<SpanId, Error> {
@@ -296,7 +294,7 @@ impl LocalNest<'_, '_> {
     pub(crate) fn reserve_span_held(
         &self,
         held: &mut TurnAccess<'_>,
-        range: InternalRange,
+        range: NestRange,
         reserve: HoldingAccess<NestReserve>,
     ) -> Result<SpanId, Error> {
         let binding = self.binding();

@@ -7,6 +7,7 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
+use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
 use limen_server::{
     basis::{
         nest::{
@@ -18,7 +19,7 @@ use limen_server::{
     entry::boot::{Boot, Retirement},
     metal::{
         memory::mmu::{
-            internal::{InternalFormat, LocalRoot, RetainedRoot, map_leaf},
+            internal::{InternalFormat, RetainedRoot, Usage, map_leaf},
             treaty::{LeafAccess, LocalContext, Memory},
         },
         sync::treaty::TurnMode::Fast,
@@ -36,7 +37,9 @@ static SECONDARY: Word = Word([202; 512]);
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
-static mut CONTEXTS: ContextStorage<2> = ContextStorage::new();
+static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
+static mut NATIVE: NativeStorage<2> = NativeStorage::new();
+static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
 static GRANT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
 static mut SLOT: MaybeUninit<CpuContextSlot> = MaybeUninit::uninit();
@@ -178,21 +181,22 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     #[cfg(target_arch = "x86_64")]
     let mut active = {
         let old = firmware(&control);
-        unsafe { LocalRoot::prepare_shared(root.store, root.id, &mut control, old, 0, Fast) }
+        unsafe { Usage::prepare_shared(root.store, root.id, &mut control, old, 0, Fast) }
     }
     .unwrap();
     #[cfg(target_arch = "aarch64")]
-    let mut active =
-        unsafe { LocalRoot::prepare(root.store, root.id, &mut control, Fast) }.unwrap();
+    let mut active = unsafe { Usage::prepare(root.store, root.id, &mut control, Fast) }.unwrap();
     unsafe { active.install() }.unwrap();
     let major_root = actual_root();
     assert_ne!(major_root, remote_root.get());
     let nest: &'static Nest = unsafe {
         (&mut *(&raw mut NEST)).write(
-            Nest::new_with_contexts(
+            Nest::new(
                 &mut *(&raw mut SPANS),
                 &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut NATIVE),
             )
             .unwrap(),
         )

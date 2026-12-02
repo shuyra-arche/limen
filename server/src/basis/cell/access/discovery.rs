@@ -1,12 +1,12 @@
 //! Bounded discovery of original uses under a closed ordinary admission gate.
 
 #[cfg(limen_cooperative)]
-use super::AccessConsumer;
+use super::super::AccessConsumer;
 #[cfg(any(limen_cooperative, test))]
-use super::maintenance::{MaintenanceId, MaintenancePhase};
-use super::{
-    AccessId, AccessPreparation, AccessState, Admission, CellConstruction, CellId, CellSlot, Error,
-    Role, State, TurnMode,
+use super::super::maintenance::{MaintenanceId, RoundProgress};
+use super::super::{
+    AccessId, AccessPreparation, AccessState, Admission, CellId, CellOrigin, CellSlot, Error, Role,
+    State, TurnMode,
 };
 
 /// A single original position is examined per discovery step. End means
@@ -53,7 +53,7 @@ pub struct AccessCursor {
     gate: Gate,
 }
 
-impl CellConstruction {
+impl CellOrigin {
     /// Discover the original accepted and prepared uses without reopening
     /// physical admission or relying on the first holding remaining live.
     pub fn closed_accesses(&self, id: CellId) -> Result<AccessCursor, Error> {
@@ -65,7 +65,10 @@ impl CellConstruction {
 }
 
 impl AccessCursor {
-    pub(super) fn new(cell: CellId, slot: &'static CellSlot) -> Result<Self, Error> {
+    pub(in crate::basis::cell) fn new(
+        cell: CellId,
+        slot: &'static CellSlot,
+    ) -> Result<Self, Error> {
         let cursor = Self {
             cell,
             slot,
@@ -79,7 +82,7 @@ impl AccessCursor {
     pub(in crate::basis) fn maintaining(
         id: MaintenanceId,
         slot: &'static CellSlot,
-        held: &mut super::TurnAccess<'_>,
+        held: &mut super::super::TurnAccess<'_>,
     ) -> Result<Self, Error> {
         let cursor = Self {
             cell: id.cell,
@@ -106,8 +109,8 @@ impl AccessCursor {
             (Gate::Maintenance(id), Admission::Maintaining(maintenance))
                 if maintenance.id == id =>
             {
-                match maintenance.phase {
-                    MaintenancePhase::Draining { next } => Ok(next),
+                match maintenance.progress {
+                    RoundProgress::Draining { next } => Ok(next),
                     _ => Err(Error::Access),
                 }
             }
@@ -138,7 +141,7 @@ impl AccessCursor {
                 else {
                     unreachable!("validated maintenance cursor");
                 };
-                maintenance.phase = MaintenancePhase::Draining { next };
+                maintenance.progress = RoundProgress::Draining { next };
             }
         }
         Ok(())
@@ -166,7 +169,8 @@ impl AccessCursor {
                 consumer,
                 access: record.id,
             }),
-            _ => Err(Error::Access),
+            #[cfg(all(test, not(limen_cooperative)))]
+            AccessState::Accepted(_) => Err(Error::Access),
         }
     }
 
@@ -203,7 +207,7 @@ impl AccessCursor {
     }
 
     #[cfg(limen_cooperative)]
-    pub(in crate::basis) fn slot(&self) -> &'static CellSlot {
+    pub(crate) fn slot(&self) -> &'static CellSlot {
         self.slot
     }
 
@@ -211,9 +215,9 @@ impl AccessCursor {
     /// this exact discovered use still belongs to that consumer; an empty
     /// position in the same closed generation is already settled.
     #[cfg(limen_cooperative)]
-    pub(in crate::basis) fn check_consumer(
+    pub(crate) fn check_consumer(
         &self,
-        held: &mut super::CellTurn<'_>,
+        held: &mut super::super::CellTurn<'_>,
         consumer: AccessConsumer,
         access: AccessId,
     ) -> Result<bool, Error> {
@@ -236,11 +240,7 @@ impl AccessCursor {
     /// Called only after the original joint consumer handoff or proof
     /// of absence. Not a public cursor skip.
     #[cfg(limen_cooperative)]
-    pub(in crate::basis) fn acknowledge(
-        &mut self,
-        held: &mut super::CellTurn<'_>,
-        access: AccessId,
-    ) {
+    pub(crate) fn acknowledge(&mut self, held: &mut super::super::CellTurn<'_>, access: AccessId) {
         self.step(held.state, access.0.slot().index())
             .expect("original jointly validated discovery position");
     }

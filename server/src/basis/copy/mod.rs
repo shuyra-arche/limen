@@ -1,12 +1,9 @@
 //! Prepaid, fixed-record Copy delivery for synchronous CPU faults.
 use crate::basis::{
-    nest::{Nest, RecoveryAddress, RecoveryAttempt, SpanId},
-    pend::{self, BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, Registration},
-    room::Occupancy,
+    nest::{FaultNotice, RouteUse},
+    pend::{self, BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess},
 };
-use crate::metal::processor::treaty::PageFaultCause;
 use crate::metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnWorkspace};
-use limen_treaty::model::InternalAddress;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -34,18 +31,6 @@ pub struct Pull {
     queue: &'static FaultCopy,
 }
 
-/// A descriptor names an original request. The Pager uses its own Nest and
-/// Flat holdings to act on it. No page-table or kernel object pointer is encoded.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FaultNotice {
-    pub attempt: RecoveryAttempt,
-    pub target: RecoveryAddress,
-    pub occupancy: Occupancy,
-    pub pc: InternalAddress,
-    pub cause: PageFaultCause,
-    pub deadline: u64,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MessageId {
     queue: usize,
@@ -63,27 +48,6 @@ struct Message {
     claimed: Option<Claim>,
 }
 
-impl FaultNotice {
-    /// Fixed little-endian CPU fault description. The sequence resolves to the
-    /// retained typed identities at the receiving queue. Reserved bytes are zero.
-    fn descriptor(&self, id: MessageId) -> [u8; 40] {
-        let mut bytes = [0; 40];
-        bytes[0] = 1;
-        bytes[1] = self.cause as u8;
-        bytes[8..16].copy_from_slice(&id.serial.to_le_bytes());
-        bytes[16..24].copy_from_slice(&self.pc.get().to_le_bytes());
-        bytes[24..32].copy_from_slice(&self.target.address.get().to_le_bytes());
-        bytes[32..].copy_from_slice(&self.deadline.to_le_bytes());
-        bytes
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct RouteUse {
-    pub nest: &'static Nest,
-    pub span: SpanId,
-    pub grant: Registration,
-}
 pub struct Storage<const M: usize, const R: usize> {
     messages: [Option<Message>; M],
     routes: [Option<RouteUse>; R],
@@ -111,7 +75,7 @@ pub(crate) struct State {
 }
 pub struct FaultCopy(pub(crate) TurnLock<State>);
 pub struct Owner {
-    queue: &'static FaultCopy,
+    pub(crate) queue: &'static FaultCopy,
 }
 
 impl FaultCopy {
@@ -213,7 +177,7 @@ impl FaultCopy {
                 .iter()
                 .flatten()
                 .find(|m| m.claimed == Some(claim))
-                .map(|m| m.notice.descriptor(m.id))
+                .map(|m| m.notice.descriptor(m.id.serial))
                 .ok_or(Error::Gone)
         })?
     }
@@ -284,25 +248,6 @@ impl Owner {
     }
     pub fn shut(&self) -> Result<(), Error> {
         self.queue.0.acquire(|s| s.open = false)?;
-        Ok(())
-    }
-    pub fn close_route_at(
-        &self,
-        at: usize,
-        mode: TurnMode,
-    ) -> Result<(), crate::basis::nest::Error> {
-        let route = self.queue.0.acquire(|s| {
-            if s.open {
-                return Err(crate::basis::nest::Error::Busy);
-            }
-            s.routes
-                .get(at)
-                .copied()
-                .ok_or(crate::basis::nest::Error::Capacity)
-        })??;
-        if let Some(r) = route {
-            r.nest.settle_copy_route(r.span, r.grant, mode)?;
-        }
         Ok(())
     }
     pub fn drain_at(&self, at: usize) -> Result<Option<FaultNotice>, Error> {

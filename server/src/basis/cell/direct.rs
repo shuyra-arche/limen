@@ -26,7 +26,7 @@ pub struct Permit(usize);
 struct Pending {
     access: AcceptedAccess,
     registration: Registration,
-    source: &'static CellConstruction,
+    source: &'static CellOrigin,
     range: ByteRange,
     extent: PhysicalRange,
     rights: Rights,
@@ -40,7 +40,7 @@ enum Request {
 }
 enum Step {
     Finished(Outcome),
-    Pending(&'static CellSlot, &'static CellConstruction, Registration),
+    Pending(&'static CellSlot, &'static CellOrigin, Registration),
 }
 
 struct State {
@@ -213,7 +213,7 @@ impl ByteRequest {
                 Err(pend::Error::Revoked) => false,
                 Err(e) => return Err(Error::Pend(e)),
             };
-            let source_open = !CellConstruction::original(
+            let source_open = !CellOrigin::original(
                 held.access(&source.0).expect("physical issuer"),
                 id.0.scope(),
             )?

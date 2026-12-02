@@ -4,31 +4,28 @@ mod initial;
 
 use super::super::{ContextId, ContextPermit, Error, Material, RequesterSlotId};
 use super::{
-    LocalNest, MappingId, ProjectRequest, Projection, ProjectionId, ProjectionPhase,
-    ProjectionProgress, projection_input,
+    MappingId, NestWorker, ProjectRequest, Projection, ProjectionId, ProjectionPhase,
+    ProjectionProgress,
 };
 use crate::basis::{
     cell::{AccessId, AccessPreparation, Audience, Rights},
     pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
 };
 use crate::metal::{
-    memory::mmu::{
-        external::table::{DeviceAccess, DeviceLeaf},
-        internal::PAGE_BYTES,
-    },
+    memory::mmu::external::{table::DeviceAccess, usage::DeviceLeaf},
     sync::treaty::{TurnMode, TurnWorkspace},
 };
-use limen_treaty::model::{ExternalAddress, InternalRange, PhysicalRange};
+use limen_treaty::model::{ExternalAddress, ExternalRange, PhysicalRange};
 
 pub(in crate::basis::nest) struct DeviceWork {
     pub(in crate::basis::nest) id: ProjectionId,
-    pub(in crate::basis::nest) range: InternalRange,
+    pub(in crate::basis::nest) range: ExternalRange,
     physical: PhysicalRange,
     pub(in crate::basis::nest) rights: Rights,
     leaf: Option<DeviceLeaf>,
 }
 
-impl<W> LocalNest<'_, '_, W> {
+impl<W> NestWorker<'_, '_, W> {
     /// Project one page of an existing ordinary Mapping. The closed physical
     /// audience and the Context grant join the original Nest, target Cell,
     /// descriptor and any Span branch before publication. A subsequent
@@ -117,7 +114,7 @@ impl<W> LocalNest<'_, '_, W> {
         if mapping.nest() != self.id() || context.nest() != self.id() {
             return Err(Error::Scope);
         }
-        let (input, _) = projection_input(receiver, access).map_err(Error::Cell)?;
+        let input = receiver.discover(access).map_err(Error::Cell)?;
         let native = match input.rights() {
             Rights::READ => DeviceAccess::Read,
             Rights::READ_WRITE => DeviceAccess::ReadWrite,
@@ -134,36 +131,35 @@ impl<W> LocalNest<'_, '_, W> {
             .state()
             .acquire(|state| state.project_position(request, super::Backend::Device))??;
         let physical = input.physical();
-        if input.region() != relation.target
-            || physical.length().get() != PAGE_BYTES
-            || relation.range.length() != physical.length()
-        {
+        if input.region() != relation.target || relation.range.length() != physical.length() {
             return Err(Error::Scope);
         }
-        let key = context.directory_position().ok_or(Error::Scope)?;
+        let position = binding.material_position(context)?;
         let slot = self
             .context_material
             .as_mut()
-            .and_then(|slots| slots.get_mut(key.slot().index()))
+            .and_then(|slots| slots.get_mut(position))
             .and_then(Option::as_mut)
             .ok_or(Error::Gone)?;
-        let Material::Device(tree, work) = slot else {
+        let Material::Device(custody, work) = slot else {
             return Err(Error::Scope);
         };
+        let tree = custody.idle().ok_or(Error::Scope)?;
         if work.is_some() {
             return Err(Error::Busy);
         }
-        super::super::context::device::with_root!(tree, |tree| {
+        crate::metal::memory::mmu::treaty::device::with_root!(tree, |tree| {
             // Exclusive idle custody excludes old uses, installations and table edits.
             let mut edit = unsafe { tree.edit_idle() };
             let prepared = edit
                 .prepare_page(
                     ExternalAddress::new(relation.range.start().get()),
-                    physical.start(),
+                    physical,
                     native,
                     mode,
                 )
                 .map_err(Error::Table)?;
+            let native_range = prepared.range();
             let mut workspace = TurnWorkspace::<{ 6 + HOLDING_TURNS + MAX_DEPTH }>::new();
             let mut plan = workspace.plan();
             plan.insert(binding.state()).expect("original Nest");
@@ -203,7 +199,7 @@ impl<W> LocalNest<'_, '_, W> {
                 let leaf = unsafe { checked.publish(held) };
                 *work = Some(DeviceWork {
                     id,
-                    range: relation.range,
+                    range: native_range,
                     physical,
                     rights: input.rights(),
                     leaf: Some(leaf),
@@ -213,7 +209,7 @@ impl<W> LocalNest<'_, '_, W> {
                 projection.phase = ProjectionPhase::Active;
                 held.access(binding.state())
                     .expect("original Nest")
-                    .publish_view(id, projection, span_registration);
+                    .link_projection(id, projection, span_registration);
                 Ok(id)
             })?
         })
@@ -224,7 +220,6 @@ impl<W> LocalNest<'_, '_, W> {
         if id.mapping().nest() != self.id() {
             return Err(Error::Scope);
         }
-        id.context().directory_position().ok_or(Error::Scope)?;
         self.binding.state().acquire(|state| {
             state
                 .view(id)?
@@ -247,14 +242,16 @@ impl<W> LocalNest<'_, '_, W> {
         if id.mapping().nest() != self.id() {
             return Err(Error::Scope);
         }
-        let key = id.context().directory_position().ok_or(Error::Scope)?;
+        let position = binding.material_position(id.context())?;
         let slot = self
             .context_material
             .as_mut()
-            .and_then(|slots| slots.get_mut(key.slot().index()))
+            .and_then(|slots| slots.get_mut(position))
             .and_then(Option::as_mut)
             .ok_or(Error::Gone)?;
-        if let Material::DeviceBound(_, Some(work)) = slot {
+        if let Material::Device(custody, Some(work)) = slot
+            && custody.bound().is_some()
+        {
             if work.id != id {
                 return Err(Error::Gone);
             }
@@ -268,9 +265,10 @@ impl<W> LocalNest<'_, '_, W> {
                 ProjectionProgress::Pending
             });
         }
-        let Material::Device(tree, position) = slot else {
+        let Material::Device(custody, position) = slot else {
             return Err(Error::Scope);
         };
+        let tree = custody.idle().ok_or(Error::Scope)?;
         let work = position
             .as_mut()
             .filter(|work| work.id == id)
@@ -286,18 +284,26 @@ impl<W> LocalNest<'_, '_, W> {
         }
         if let Some(leaf) = work.leaf.take() {
             if let Err((original, error)) =
-                super::super::context::device::with_root!(tree, |tree| unsafe { tree.edit_idle() }
-                    .unmap_page(leaf, mode))
+                crate::metal::memory::mmu::treaty::device::with_root!(tree, |tree| {
+                    unsafe { tree.edit_idle() }.unmap_page(leaf, mode)
+                })
             {
                 work.leaf = Some(original);
                 return Err(Error::Table(error));
             }
         }
-        let result = binding.complete_projection_removal(id, work.range, mode, |view, cell| {
-            view.access
-                .finish_locked(cell, id.consumer(), work.physical, work.rights, None)
-                .map_err(Error::Cell)
-        })?;
+        let result = binding.complete_projection_removal(
+            id,
+            limen_treaty::model::NestAddress::new(work.range.start().get())
+                .range(work.range.length())
+                .expect("validated device range"),
+            mode,
+            |view, cell| {
+                view.access
+                    .finish_locked(cell, id.consumer(), work.physical, work.rights, None)
+                    .map_err(Error::Cell)
+            },
+        )?;
         *position = None;
         Ok(result)
     }

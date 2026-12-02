@@ -1,8 +1,8 @@
 //! QEMU EDU endpoints at the PCI functions wired by the q35 launcher.
 use core::arch::{asm, x86_64::_mm_mfence};
 use limen_server::{
-    basis::nest::{DmaDirection, RequesterDma},
     entry::boot::Boot,
+    metal::memory::access::treaty::dma::{DmaDirection, RequesterDma},
     metal::{memory::access::treaty::device::DeviceWindow, platform::pci::EcamBusMaster},
 };
 use limen_treaty::model::{ByteLength, ExternalAddress, InternalAddress, PhysicalAddress};

@@ -8,6 +8,7 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 use guest::execution::Resident;
+use limen_server::basis::nest::{ContextStorage, NativeStorage, ProjectionStorage};
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::cross::delivery::{
@@ -15,14 +16,14 @@ use limen_server::cross::delivery::{
 };
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
-use limen_server::metal::memory::mmu::internal::{LocalRoot, map_leaf, read_private};
+use limen_server::metal::memory::mmu::internal::{Usage, map_leaf, read_private};
 use limen_server::metal::processor::treaty::RuntimeEntry;
 use limen_server::{
     basis::{
         cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
         cell::table::{CellPage, TableError},
         nest::{
-            self, LocalNest, MappingStorage, Nest, NestId, NestIssuer, NestReserve, Phase,
+            self, MappingStorage, Nest, NestId, NestIssuer, NestReserve, NestWorker, Phase,
             Progress, SpanPhase, SpanStorage,
         },
         pend::{self, BranchId, DirectSlot},
@@ -57,6 +58,9 @@ static WINDOW: window::Window<{ tree::PAGES }> = window::Window::new();
 static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<2> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
+static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
+static mut NATIVE: NativeStorage<0> = NativeStorage::new();
+static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 static mut MEMBERS: nest::MemberStorage<3> = nest::MemberStorage::new();
 static ALIAS: AtomicUsize = AtomicUsize::new(0);
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
@@ -89,7 +93,7 @@ pub fn prepare() -> Result<(), Status> {
 }
 
 struct Prepared {
-    owner: LocalNest<'static, 'static>,
+    owner: NestWorker<'static, 'static>,
     issuer: NestIssuer,
     tree: Tree,
     original: Controls,
@@ -97,7 +101,7 @@ struct Prepared {
 }
 
 struct Initial {
-    owner: RefCell<LocalNest<'static, 'static>>,
+    owner: RefCell<NestWorker<'static, 'static>>,
     tree: RefCell<Option<Tree>>,
     original: Controls,
     id: NestId,
@@ -216,7 +220,7 @@ fn leave_open_receipts(current: &mut Current) -> u64 {
 #[inline(never)]
 fn check_open_receipt_retirement(
     execution: &'static Resident,
-    nest_owner: &LocalNest<'_, '_>,
+    nest_owner: &NestWorker<'_, '_>,
     issuer: &NestIssuer,
     base: u64,
 ) {
@@ -226,7 +230,7 @@ fn check_open_receipt_retirement(
     let source = CageSource::from_owner(&space);
     let window = range(base, base + 4096);
     let (holding, revoker) = issuer
-        .issue_reserve(&OPEN_RECEIPT_ROOT, window, Fast)
+        .issue_reserve(&OPEN_RECEIPT_ROOT, window.into(), Fast)
         .unwrap();
     let kept = space.reserve().unwrap();
     let kept_handle = share_reserve_to_cage(issuer, holding, &space, kept, Fast).unwrap();
@@ -311,7 +315,7 @@ fn check_open_receipt_retirement(
 
     let receiving = space.reserve().unwrap();
     let (child, _) = issuer
-        .derive_reserve(holding, &OPEN_RECEIPT_CHILD, window, Fast)
+        .derive_reserve(holding, &OPEN_RECEIPT_CHILD, window.into(), Fast)
         .unwrap();
     let prepared = ReserveDelivery::prepare(issuer, child, &space, receiving).unwrap();
     let sweep = revoker.revoke().unwrap();
@@ -347,7 +351,7 @@ fn check_open_receipt_retirement(
 #[inline(never)]
 fn check_receipt_retirement(
     execution: &'static Resident,
-    owner: &LocalNest<'_, '_>,
+    owner: &NestWorker<'_, '_>,
     issuer: &NestIssuer,
     base: u64,
 ) {
@@ -382,7 +386,7 @@ fn check_receipt_retirement(
         .unwrap();
         let [delivered, cancelled] = RECEIPT_WITNESS.acquire(|stored| stored.unwrap()).unwrap();
         let (holding, revoker) = issuer
-            .issue_reserve(&RECEIPT_ROOT, range(base, base + 4096), Fast)
+            .issue_reserve(&RECEIPT_ROOT, range(base, base + 4096).into(), Fast)
             .unwrap();
         let kept_handle = share_reserve_to_cage(issuer, holding, &space, kept, Fast).unwrap();
         share_reserve_to_cage(issuer, holding, &space, delivered, Fast).unwrap();
@@ -524,9 +528,9 @@ unsafe fn prepare_borrowed<'control, 'scope>(
     root: tree::Node,
     control: &'control mut LocalContext<'scope>,
     old: NonNull<u64>,
-) -> LocalRoot<'control, 'scope, CellPage> {
+) -> Usage<'control, 'scope, CellPage> {
     let prepared =
-        unsafe { LocalRoot::prepare_shared(root.store, root.id, control, old, 0, Fast) }.unwrap();
+        unsafe { Usage::prepare_shared(root.store, root.id, control, old, 0, Fast) }.unwrap();
     let (prepared, failure) = prepared.detach(Fast).err().unwrap();
     assert_eq!(failure, TableError::Scope);
     prepared
@@ -575,8 +579,16 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     ALIAS.store(slot << 39, Ordering::Relaxed);
     let prepared = unsafe { prepare_borrowed(root, control, old) };
     unsafe {
-        let first = (&mut *(&raw mut NEST))
-            .write(Nest::new(&mut *(&raw mut SPANS), &mut *(&raw mut MAPPINGS)).unwrap());
+        let first = (&mut *(&raw mut NEST)).write(
+            Nest::new(
+                &mut *(&raw mut SPANS),
+                &mut *(&raw mut MAPPINGS),
+                &mut *(&raw mut PROJECTIONS),
+                &mut *(&raw mut CONTEXTS),
+                &mut *(&raw mut NATIVE),
+            )
+            .unwrap(),
+        );
         static mut REQUESTS: limen_server::basis::nest::RecoveryRequests<3> =
             limen_server::basis::nest::RecoveryRequests::new();
         first
@@ -600,26 +612,28 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     let vacant = (1..256).find(|&index| index != slot).unwrap() as u64;
     let base = vacant << 39;
     assert_eq!(
-        owner.reserve_span(range(0x1000, 0x2000)),
+        owner.reserve_span(range(0x1000, 0x2000).into()),
         Err(nest::Error::Scope)
     );
     let alias = (slot as u64) << 39;
     assert_eq!(
-        owner.reserve_span(range(alias, alias + 4096)),
+        owner.reserve_span(range(alias, alias + 4096).into()),
         Err(nest::Error::Scope)
     );
     assert_eq!(
-        owner.reserve_span(range(base + 1, base + 4096)),
+        owner.reserve_span(range(base + 1, base + 4096).into()),
         Err(nest::Error::Scope)
     );
-    let first = owner.reserve_span(range(base, base + 4096)).unwrap();
+    let first = owner.reserve_span(range(base, base + 4096).into()).unwrap();
     assert_eq!(
-        owner.reserve_span(range(base, base + 8192)),
+        owner.reserve_span(range(base, base + 8192).into()),
         Err(nest::Error::Conflict)
     );
-    let second = owner.reserve_span(range(base + 4096, base + 8192)).unwrap();
+    let second = owner
+        .reserve_span(range(base + 4096, base + 8192).into())
+        .unwrap();
     assert_eq!(
-        owner.reserve_span(range(base + 8192, base + 12288)),
+        owner.reserve_span(range(base + 8192, base + 12288).into()),
         Err(nest::Error::Capacity)
     );
     owner.begin_release_span(first).unwrap();
@@ -628,11 +642,11 @@ fn construct(boot: &Boot<'_>) -> Prepared {
         SpanPhase::Shutting
     );
     assert_eq!(
-        owner.reserve_span(range(base, base + 4096)),
+        owner.reserve_span(range(base, base + 4096).into()),
         Err(nest::Error::Conflict)
     );
     owner.finish_release_span(first).unwrap();
-    let replacement = owner.reserve_span(range(base, base + 4096)).unwrap();
+    let replacement = owner.reserve_span(range(base, base + 4096).into()).unwrap();
     assert_ne!(replacement, first);
     assert_eq!(owner.finish_release_span(first), Err(nest::Error::Gone));
     owner.begin_release_span(replacement).unwrap();
@@ -724,7 +738,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     assert_eq!(tree.allowance.balance().unwrap().occupied().get(), 4 * 4096);
     // The original Nest retirement must close and settle this reservation
     // before it can withdraw its native root.
-    let remaining = owner.reserve_span(range(base, base + 4096)).unwrap();
+    let remaining = owner.reserve_span(range(base, base + 4096).into()).unwrap();
     uefi_fixture::check_major_guard();
     Prepared {
         owner,
@@ -749,7 +763,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     let execution = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
-        KernelProfile::LocalNest,
+        KernelProfile::NestWorker,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
@@ -762,7 +776,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     let peer = PEER_SPACE.create().unwrap();
     let peer_receive = peer.reserve().unwrap();
     let (holding, revoker) = issuer
-        .issue_reserve(&PROBE_ROOT, range(base, base + 4096), Fast)
+        .issue_reserve(&PROBE_ROOT, range(base, base + 4096).into(), Fast)
         .unwrap();
     let receipts = core::array::from_fn(|_| space.reserve().unwrap());
     let handles = receipts
@@ -916,7 +930,7 @@ fn schedule(initial: &'static Initial) -> ! {
 
     owner.begin_delete().unwrap();
     assert_eq!(
-        owner.reserve_span(range(base + 4096, base + 8192)),
+        owner.reserve_span(range(base + 4096, base + 8192).into()),
         Err(nest::Error::Shut)
     );
     check_refs(id, Phase::Shutting, 2);

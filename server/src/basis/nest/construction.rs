@@ -54,13 +54,13 @@ impl NestClose {
     pub fn shut(&self, nest: &Nest, id: NestId, mode: TurnMode) -> Result<(), Error> {
         self.with_original(nest, id, mode, |_, state| {
             let record = state.record(id)?;
-            if !record.worker_attached {
+            if !record.custody.worker_held() {
                 record.phase = Phase::Draining;
             } else if record.phase == Phase::Open {
                 record.phase = Phase::Shutting;
             }
 
-            if let Some(id) = record.owner_context {
+            if let Some(id) = record.custody.installed() {
                 state.close_shared_hart(id)?;
             }
             Ok(())
@@ -88,7 +88,7 @@ impl Default for NestClose {
 impl State {
     fn shut_empty(&mut self, id: NestId) -> Result<(), Error> {
         let record = self.record(id)?;
-        if record.worker_attached {
+        if record.custody.worker_held() {
             return Err(Error::State);
         }
         record.phase = Phase::Draining;
@@ -109,15 +109,14 @@ impl State {
         &mut self,
         original: &'static Nest,
         id: NestId,
-        domain: Option<InternalRange>,
+        domain: Option<NestRange>,
     ) {
         self.generation = Some(id.generation);
         self.record = Some(Record {
             original,
             id,
             domain,
-            owner_context: None,
-            worker_attached: false,
+            custody: NativeCustody::Available,
             phase: Phase::Open,
             recoverable_refs: 0,
         });
@@ -128,12 +127,11 @@ impl Nest {
     /// Publish a page-aligned Internal domain and its first grant in one Turn.
     pub fn publish_empty(
         &'static self,
-        domain: InternalRange,
+        domain: NestRange,
         receiver: &'static DirectSlot<NestManagement>,
         close: &'static NestClose,
         mode: TurnMode,
     ) -> Result<(NestId, HoldingAccess<NestManagement>, BranchRevoker), Error> {
-        check_span_alignment(domain)?;
         let mut space = TurnWorkspace::<4>::new();
         let mut plan = space.plan();
         plan.insert(&self.state).expect("original Nest");
@@ -210,18 +208,14 @@ impl Nest {
             }
             if let Some(native) = fixed {
                 let record = state.record(nest)?;
-                if record.worker_attached || record.owner_context.is_some() {
+                if record.custody != NativeCustody::Available {
                     return Err(Error::Busy);
                 }
                 if native.root().is_some() || !native.is_current() {
                     return Err(Error::Scope);
                 }
             }
-            let id = state
-                .contexts
-                .as_ref()
-                .ok_or(Error::Capacity)?
-                .next_id(nest)?;
+            let id = state.contexts.next_id(nest)?;
             let (grant, revoker) = receiver
                 .publish(
                     held,
@@ -235,9 +229,7 @@ impl Nest {
             held.access(&self.state)
                 .expect("original Nest")
                 .contexts
-                .as_mut()
-                .expect("preflighted directory")
-                .publish(id, None);
+                .publish(id, None, None);
             if let Some(native) = fixed {
                 let state = held.access(&self.state).expect("original Nest");
                 state.bind_fixed_processor(id, native);
@@ -256,14 +248,10 @@ impl Nest {
             {
                 return Err(Error::Busy);
             }
-            state
-                .contexts
-                .as_mut()
-                .ok_or(Error::Gone)?
-                .settle_empty(id)?;
+            state.contexts.settle_empty(id)?;
             let record = state.record(id.nest())?;
-            if record.owner_context == Some(id) {
-                record.owner_context = None;
+            if record.custody == NativeCustody::Fixed(id) {
+                record.custody = NativeCustody::Available;
             }
             Ok(())
         })?
@@ -290,11 +278,11 @@ impl Nest {
     pub fn advance_empty_retirement(&self, id: NestId) -> Result<Progress, Error> {
         let (progress, next) = self.state.acquire(|state| {
             let record = state.record(id)?;
-            if record.worker_attached || record.phase != Phase::Draining {
+            if record.custody.worker_held() || record.phase != Phase::Draining {
                 return Err(Error::State);
             }
             let original = record.original;
-            if let Some(context) = record.owner_context {
+            if let Some(context) = record.custody.installed() {
                 state.close_context(context)?;
                 if let Some(view) = state.context_projection(context)? {
                     return Ok((Progress::Pending, Some((original, view))));
@@ -302,18 +290,10 @@ impl Nest {
                 if *state.context_unit_count(context)? != 0 || state.has_exclusions() {
                     return Ok((Progress::Pending, None));
                 }
-                state
-                    .contexts
-                    .as_mut()
-                    .expect("original Context")
-                    .settle_empty(context)?;
-                state.record(id)?.owner_context = None;
+                state.contexts.settle_empty(context)?;
+                state.record(id)?.custody = NativeCustody::Available;
             }
-            if state
-                .contexts
-                .as_mut()
-                .is_some_and(ContextIndex::drain_empty)
-            {
+            if state.contexts.drain_empty() {
                 return Ok((Progress::Pending, None));
             }
             state.record = None;
@@ -333,11 +313,11 @@ impl Nest {
     pub fn attach_local_root<'control, 'scope>(
         &'static self,
         management: HoldingAccess<NestManagement>,
-        root: LocalRoot<'control, 'scope, CellPage>,
+        root: Usage<'control, 'scope, CellPage>,
         mode: TurnMode,
     ) -> Result<
-        (LocalNest<'control, 'scope>, NestIssuer),
-        (LocalRoot<'control, 'scope, CellPage>, Error),
+        (NestWorker<'control, 'scope>, NestIssuer),
+        (Usage<'control, 'scope, CellPage>, Error),
     > {
         let accepted = (|| {
             let installed = root.installed().ok_or(Error::State)?;
@@ -355,27 +335,25 @@ impl Nest {
                 if record.phase != Phase::Open {
                     return Err(Error::Shut);
                 }
-                if record.worker_attached || record.owner_context.is_some() {
+                if record.custody != NativeCustody::Available {
                     return Err(Error::Busy);
                 }
-                if !root.supports_window(record.domain.ok_or(Error::State)?) {
+                if !root.supports_window(super::cpu_range(record.domain.ok_or(Error::State)?)) {
                     return Err(Error::Scope);
                 }
-                let context = state.attach_bootstrap(id, installed)?;
+                let context = state.attach_installed(id, installed)?;
                 Ok((
-                    Binding::candidate(self, context),
-                    state.contexts.as_mut().map(ContextIndex::take_materials),
+                    ContextRef::candidate(self, context),
+                    Some(state.contexts.take_materials()),
                 ))
             })?
         })();
         match accepted {
             Ok((binding, context_material)) => Ok((
-                LocalNest {
+                NestWorker {
                     binding,
                     context_material,
-                    root,
-                    work: Work::new(),
-                    retired: false,
+                    native: InstalledCpu::new(root),
                     scope: core::marker::PhantomData,
                 },
                 NestIssuer::for_binding(binding),

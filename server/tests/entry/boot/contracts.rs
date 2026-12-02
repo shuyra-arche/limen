@@ -165,7 +165,7 @@ pub fn attach_native_switch(
 }
 
 #[cfg(contract = "cell-root-alias")]
-pub use limen_server::basis::cell::table::LocalRoot;
+pub use limen_server::basis::cell::table::Usage;
 
 #[cfg(contract = "flat-holding-plan")]
 pub fn expose_holding_plan(_: limen_server::basis::flat::holding::reference::HoldingPlan) {}

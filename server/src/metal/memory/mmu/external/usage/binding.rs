@@ -7,7 +7,7 @@ use crate::metal::memory::mmu::{
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum TreeUsePhase<I = Command> {
+pub enum UsagePhase<I = Command> {
     Publishing(I),
     Active,
     Withdrawing(I),
@@ -17,8 +17,7 @@ pub enum TreeUsePhase<I = Command> {
 /// One frozen tree and its controller-issued identity. An uncertain native
 /// submission or observation leaves the original change in this owner.
 #[must_use]
-pub struct TreeUse<M: TableMaterial, F: DeviceFormat = Sv39, B = Binding, R = Refresh, I = Command>
-{
+pub struct Usage<M: TableMaterial, F: DeviceFormat = Sv39, B = Binding, R = Refresh, I = Command> {
     tree: FrozenTree<M, F>,
     state: State<B, R, I>,
 }
@@ -40,7 +39,7 @@ impl<M: TableMaterial, F: DeviceFormat> FrozenTree<M, F> {
         controller: &mut C,
         requester: u32,
         tag: u32,
-    ) -> Result<TreeUse<M, F, C::Binding, C::Refresh, C::Command>, (Self, C::Error)> {
+    ) -> Result<Usage<M, F, C::Binding, C::Refresh, C::Command>, (Self, C::Error)> {
         let context = match controller.tree_context(self.format(), self.physical(), requester, tag)
         {
             Ok(context) => context,
@@ -53,7 +52,7 @@ impl<M: TableMaterial, F: DeviceFormat> FrozenTree<M, F> {
         let BindingEffect::Bound(_) = change.effect() else {
             unreachable!("native publication names its bound requester")
         };
-        Ok(TreeUse {
+        Ok(Usage {
             tree: self,
             state: State::Publishing(change),
         })
@@ -61,7 +60,7 @@ impl<M: TableMaterial, F: DeviceFormat> FrozenTree<M, F> {
 }
 
 impl<M: TableMaterial, F: DeviceFormat, B: Copy + Eq, R: Copy + Eq, I: Copy + Eq>
-    TreeUse<M, F, B, R, I>
+    Usage<M, F, B, R, I>
 {
     pub fn tree_id(&self) -> TableId {
         self.tree.id()
@@ -72,18 +71,18 @@ impl<M: TableMaterial, F: DeviceFormat, B: Copy + Eq, R: Copy + Eq, I: Copy + Eq
             State::Publishing(change) | State::Withdrawing(change) => change.effect().binding(),
         }
     }
-    pub fn phase(&self) -> TreeUsePhase<I> {
+    pub fn phase(&self) -> UsagePhase<I> {
         match self.state {
-            State::Publishing(change) => TreeUsePhase::Publishing(change.command()),
-            State::Withdrawing(change) => TreeUsePhase::Withdrawing(change.command()),
-            State::Active(_) => TreeUsePhase::Active,
-            State::Withdrawn(_) => TreeUsePhase::Withdrawn,
+            State::Publishing(change) => UsagePhase::Publishing(change.command()),
+            State::Withdrawing(change) => UsagePhase::Withdrawing(change.command()),
+            State::Active(_) => UsagePhase::Active,
+            State::Withdrawn(_) => UsagePhase::Withdrawn,
         }
     }
 
     /// Observe only the retained command. An inconclusive observation changes
     /// neither the requested phase nor the original tree ownership.
-    pub fn observe_native<C>(&mut self, controller: &mut C) -> Result<TreeUsePhase<I>, C::Error>
+    pub fn observe_native<C>(&mut self, controller: &mut C) -> Result<UsagePhase<I>, C::Error>
     where
         C: DeviceBinding<Format = F, Binding = B, Refresh = R, Command = I>,
     {
@@ -144,13 +143,13 @@ impl<M: TableMaterial> FrozenTree<M> {
         controller: &mut Controller<'_>,
         device: u32,
         pscid: u32,
-    ) -> Result<TreeUse<M>, (Self, Error)> {
+    ) -> Result<Usage<M>, (Self, Error)> {
         unsafe { self.begin_native(controller, device, pscid) }
     }
 }
 
-impl<M: TableMaterial> TreeUse<M> {
-    pub fn observe(&mut self, controller: &mut Controller<'_>) -> Result<TreeUsePhase, Error> {
+impl<M: TableMaterial> Usage<M> {
+    pub fn observe(&mut self, controller: &mut Controller<'_>) -> Result<UsagePhase, Error> {
         self.observe_native(controller)
     }
 

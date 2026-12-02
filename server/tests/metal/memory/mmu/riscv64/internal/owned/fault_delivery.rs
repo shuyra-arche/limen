@@ -403,7 +403,7 @@ pub(super) fn check(
         let (claim, updated) = queue.claim(pull, Fast).unwrap().unwrap();
         assert_eq!(
             updated,
-            copy::FaultNotice {
+            nest::FaultNotice {
                 attempt: successor,
                 ..notice
             }
