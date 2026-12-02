@@ -423,6 +423,8 @@ pub(super) fn check(
     returned(owner, denied, source);
     closing.release().unwrap();
 
+    const PARTIAL_TAG: u32 = 0x5d3e_b187;
+    unsafe { word.write_volatile(PARTIAL_TAG) };
     let partial = arm(owner, witness, successor, source);
     device::LOSE_SUBMIT_ACK.store(true, Ordering::Release);
     assert_eq!(
@@ -592,7 +594,7 @@ pub(super) fn check(
     returned(owner, write, source);
     assert_eq!(
         unsafe { ((start + PAGE) as *const u32).read_volatile() },
-        TAG
+        PARTIAL_TAG
     );
 
     limen_server::metal::platform::boot::treaty::write(

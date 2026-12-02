@@ -97,6 +97,11 @@ impl<M: TableMaterial> ProcessorControl<M> {
                     unreachable!("claimed processor tree")
                 };
                 self.position = Some(match unsafe { tree.bind_control(control, mode) } {
+                    #[cfg(target_arch = "x86_64")]
+                    Ok(mut root) if self.firmware.is_some() => {
+                        root.stage = Stage::AwaitingPredecessor;
+                        Position::Bound(root)
+                    }
                     Ok(root) => Position::Bound(root),
                     Err((tree, control, err)) => {
                         self.position = Some(Position::Unbound(control, Some(tree)));
@@ -105,13 +110,16 @@ impl<M: TableMaterial> ProcessorControl<M> {
                 });
             }
             Position::Bound(root) => match root.stage {
-                Stage::Prepared if open => {
-                    #[cfg(target_arch = "x86_64")]
-                    if let Some((page, index)) = self.firmware {
+                #[cfg(target_arch = "x86_64")]
+                Stage::AwaitingPredecessor => {
+                    if open {
+                        let (page, index) = self.firmware.expect("original firmware branch");
                         unsafe { root.borrow_predecessor(page, index, mode) }?;
                     }
-                    unsafe { root.install() }?;
+                    // Recheck the logical gate before the first possible root write.
+                    root.stage = Stage::Prepared;
                 }
+                Stage::Prepared if open => unsafe { root.install() }?,
                 Stage::Installing => unsafe { root.install() }?,
                 Stage::Installed if open => (),
                 Stage::Installed | Stage::Restoring => unsafe { root.restore() }?,
