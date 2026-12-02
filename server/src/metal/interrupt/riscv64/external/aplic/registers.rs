@@ -5,7 +5,7 @@ use super::{
     SOURCE_LIMIT,
     encoding::{DomainConfiguration, SourceConfiguration},
 };
-use crate::metal::memory::access::treaty::device::DeviceWindow;
+use crate::metal::memory::access::treaty::register::RegisterWindow;
 
 const DOMAIN: usize = 0;
 const PENDING: usize = 0x1c00;
@@ -16,12 +16,12 @@ const CLEAR_ENABLE: usize = 0x1fdc;
 const TARGET: usize = 0x3000;
 
 pub(super) struct Words<'a> {
-    mapping: DeviceWindow<'a>,
+    mapping: RegisterWindow<'a>,
     barrier: Barrier,
 }
 
 impl<'a> Words<'a> {
-    pub(super) fn new(mapping: DeviceWindow<'a>, barrier: Barrier) -> Self {
+    pub(super) fn new(mapping: RegisterWindow<'a>, barrier: Barrier) -> Self {
         Self { mapping, barrier }
     }
 

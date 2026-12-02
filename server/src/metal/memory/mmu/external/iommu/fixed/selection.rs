@@ -3,7 +3,7 @@ use super::super::{
     DeviceOrder, Directory, Error,
     registers::{DirectoryWord, Registers},
 };
-use crate::metal::memory::access::treaty::device::DeviceWindow;
+use crate::metal::memory::access::treaty::register::RegisterWindow;
 use limen_treaty::model::PhysicalRange;
 
 pub(super) struct Selection<'a> {
@@ -18,9 +18,9 @@ impl<'a> Selection<'a> {
     /// Own the original controller, all source gates, DMA effects and fabric.
     /// An inherited translated or active queue configuration cannot be taken over.
     pub(super) unsafe fn admit(
-        window: DeviceWindow<'a>,
+        window: RegisterWindow<'a>,
         order: DeviceOrder,
-    ) -> Result<Self, (DeviceWindow<'a>, Error)> {
+    ) -> Result<Self, (RegisterWindow<'a>, Error)> {
         let (mut registers, original) = unsafe { Registers::from_owned(window, order) }?;
         if original.mode() != Directory::Off {
             return Err((registers.release(), Error::Mode));
@@ -59,7 +59,7 @@ impl<'a> Selection<'a> {
         Ok(())
     }
 
-    pub(super) fn release(self) -> DeviceWindow<'a> {
+    pub(super) fn release(self) -> RegisterWindow<'a> {
         self.registers.release()
     }
 

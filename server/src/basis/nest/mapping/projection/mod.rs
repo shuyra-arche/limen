@@ -555,30 +555,6 @@ impl<W> NestWorker<'_, '_, W> {
         })?
     }
 
-    /// Return the two-position compatibility snapshot. For larger fanout, use
-    /// [Self::next_mapping_projection]. Includes original projection identities still
-    /// held by this Mapping, including native effects awaiting withdrawal.
-    /// Revalidate each identity before acting on it after this observation.
-    pub fn mapping_projections(
-        &self,
-        id: MappingId,
-    ) -> Result<impl Iterator<Item = ProjectionId> + use<W>, Error> {
-        let views = self.binding.state().acquire(|state| {
-            state.record(self.id())?;
-            let mapping = state.mappings.original(id)?;
-            if mapping.retained > 2 {
-                return Err(Error::Capacity);
-            }
-            let head = mapping.projection_head;
-            let next = head
-                .map(|id| state.projection_index.original(id).map(|r| r.next))
-                .transpose()?
-                .flatten();
-            Ok::<_, Error>([head, next])
-        })??;
-        Ok(views.into_iter().flatten())
-    }
-
     /// Return K (projections yet to enter Removing) and R (all unsettled projections)
     /// from one observation of the original address relation.
     pub fn mapping_projection_counts(&self, id: MappingId) -> Result<(usize, usize), Error> {

@@ -1,7 +1,7 @@
 //! A CPU and an unbound device use successive slots in one Nest directory.
 use super::*;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
-use limen_server::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
+use limen_server::metal::memory::access::treaty::command::{CommandControl, Direction};
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::metal::platform::{
     description::treaty::devicetree::{DeviceTree, NodeId},
@@ -29,7 +29,7 @@ pub(super) struct Controls<'a> {
 }
 pub(super) use iommu::translation::Sv39;
 use limen_server::metal::memory::{
-    access::treaty::device::DeviceWindow,
+    access::treaty::register::RegisterWindow,
     mmu::{external::iommu, table::TableStore},
 };
 
@@ -53,13 +53,14 @@ pub(super) fn registers<'a>(tree: &DeviceTree<'a>) -> Controls<'a> {
     census::check(host);
     let peer_config = host.pci_ecam_function(PEER_RID).unwrap();
     let mut peer_ecam = unsafe {
-        DeviceWindow::admit(peer_config, InternalAddress::new(peer_config.start().get()))
+        RegisterWindow::admit(peer_config, InternalAddress::new(peer_config.start().get()))
     }
     .unwrap();
     let peer_bar = aperture::prepare(&mut peer_ecam, host, PEER_RID, Some(1), order);
     let config = host.pci_ecam_function(RID).unwrap();
-    let mut ecam =
-        unsafe { DeviceWindow::admit(config, InternalAddress::new(config.start().get())).unwrap() };
+    let mut ecam = unsafe {
+        RegisterWindow::admit(config, InternalAddress::new(config.start().get())).unwrap()
+    };
     let bar = aperture::prepare(&mut ecam, host, RID, Some(0), order);
     Controls {
         controller,
@@ -89,19 +90,19 @@ pub(super) static REVOKE_IN_PREFLIGHT: TurnLock<Option<pend::BranchRevoker>> = T
 pub(super) static REVOKE_AT_ISSUE: TurnLock<Option<pend::BranchRevoker>> = TurnLock::new(None);
 
 struct Traffic {
-    registers: DeviceWindow<'static>,
+    registers: RegisterWindow<'static>,
     peer: bool,
 }
 
 // The QEMU EDU completes its one synchronous guest-memory transaction
 // before clearing START. Its coherent virt RAM has no posted PCI fabric,
 // autonomous traffic or endpoint translations requiring a separate drain.
-unsafe impl RequesterDma for Traffic {
+unsafe impl CommandControl for Traffic {
     fn supports(
         &self,
         start: limen_treaty::model::ExternalAddress,
         bytes: ByteLength,
-        _: DmaDirection,
+        _: Direction,
     ) -> bool {
         if let Some(branch) = REVOKE_IN_PREFLIGHT.acquire(Option::take).unwrap() {
             branch.revoke().unwrap();
@@ -113,14 +114,14 @@ unsafe impl RequesterDma for Traffic {
         &mut self,
         start: limen_treaty::model::ExternalAddress,
         _: ByteLength,
-        dir: DmaDirection,
+        dir: Direction,
     ) -> bool {
         if let Some(branch) = REVOKE_AT_ISSUE.acquire(Option::take).unwrap() {
             branch.revoke().unwrap();
         }
         let dir = match dir {
-            DmaDirection::ReadMemory => edu_request::Direction::FromRam,
-            DmaDirection::WriteMemory => edu_request::Direction::ToRam,
+            Direction::ReadMemory => edu_request::Direction::FromRam,
+            Direction::WriteMemory => edu_request::Direction::ToRam,
         };
         unsafe { edu_request::start(&mut self.registers, order, start.get() as u32, dir) };
         !LOSE_SUBMIT_ACK.swap(false, Ordering::AcqRel)
@@ -212,10 +213,10 @@ pub(super) fn with_controller(
     // The major now uses the installed Nest root. No native directory is
     // installed and this independent control page is still accessible.
     assert_ne!(Context::current(), Some(Context::BARE));
-    static mut WINDOW: MaybeUninit<DeviceWindow<'static>> = MaybeUninit::uninit();
+    static mut WINDOW: MaybeUninit<RegisterWindow<'static>> = MaybeUninit::uninit();
     let window = unsafe {
         (&mut *(&raw mut WINDOW))
-            .write(DeviceWindow::admit(range, InternalAddress::new(range.start().get())).unwrap())
+            .write(RegisterWindow::admit(range, InternalAddress::new(range.start().get())).unwrap())
     };
     static mut DIRECTORY: iommu::directory::Page = iommu::directory::Page::EMPTY;
     static mut SEQUENCE: iommu::Sequence = iommu::Sequence::FRESH;
@@ -243,7 +244,7 @@ pub(super) fn with_controller(
     let address = PhysicalAddress::new((&raw mut QUEUE).addr() as u64);
     unsafe { controller.open_queue(&mut *(&raw mut QUEUE), address) }.unwrap();
     let config = unsafe {
-        DeviceWindow::admit(
+        RegisterWindow::admit(
             controls.config,
             InternalAddress::new(controls.config.start().get()),
         )
@@ -296,7 +297,7 @@ pub(super) fn with_controller(
     .ok()
     .unwrap();
     let peer_config = unsafe {
-        DeviceWindow::admit(
+        RegisterWindow::admit(
             controls.peer_config,
             InternalAddress::new(controls.peer_config.start().get()),
         )
@@ -306,7 +307,7 @@ pub(super) fn with_controller(
         .ok()
         .unwrap();
     let registers = unsafe {
-        DeviceWindow::admit(
+        RegisterWindow::admit(
             controls.peer_bar,
             InternalAddress::new(controls.peer_bar.start().get()),
         )
@@ -335,7 +336,7 @@ pub(super) fn with_controller(
     let slot = unsafe { (&mut *(&raw mut SLOT)).write(group) };
     static mut TRAFFIC: MaybeUninit<Traffic> = MaybeUninit::uninit();
     let mut bar = unsafe {
-        DeviceWindow::admit(
+        RegisterWindow::admit(
             controls.bar,
             InternalAddress::new(controls.bar.start().get()),
         )

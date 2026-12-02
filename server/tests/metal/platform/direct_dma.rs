@@ -4,7 +4,7 @@ use core::{
     mem::MaybeUninit,
     sync::atomic::{AtomicBool, Ordering},
 };
-use limen_server::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
+use limen_server::metal::memory::access::treaty::command::{CommandControl, Direction};
 use limen_server::{
     basis::{
         cell::{
@@ -18,7 +18,7 @@ use limen_server::{
     entry::boot::Boot,
     metal::{
         memory::{
-            access::treaty::device::DeviceWindow,
+            access::treaty::register::RegisterWindow,
             allocator::treaty::{AllocationConstruction, Config},
         },
         platform::pci::EcamBusMaster,
@@ -82,20 +82,20 @@ fn complete<T>(ticks: u64, mut poll: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-struct Driver(DeviceWindow<'static>);
-unsafe impl RequesterDma for Driver {
-    fn supports(&self, base: ExternalAddress, length: ByteLength, _: DmaDirection) -> bool {
+struct Driver(RegisterWindow<'static>);
+unsafe impl CommandControl for Driver {
+    fn supports(&self, base: ExternalAddress, length: ByteLength, _: Direction) -> bool {
         length.get() == 4 && base.get().is_multiple_of(4) && base.get() <= u64::from(u32::MAX - 3)
     }
     unsafe fn submit(
         &mut self,
         base: ExternalAddress,
         _: ByteLength,
-        direction: DmaDirection,
+        direction: Direction,
     ) -> bool {
         let direction = match direction {
-            DmaDirection::ReadMemory => edu::Direction::FromRam,
-            DmaDirection::WriteMemory => edu::Direction::ToRam,
+            Direction::ReadMemory => edu::Direction::FromRam,
+            Direction::WriteMemory => edu::Direction::ToRam,
         };
         COMMANDS.fetch_add(1, Ordering::Relaxed);
         unsafe { edu::start(&mut self.0, order, base.get() as u32, direction) };
@@ -136,7 +136,7 @@ fn controller(boot: &Boot<'_>) -> (Owner, OriginalConfig) {
     let (host, bus) = virt_dma::inbound(&tree, RID, owned, u32::MAX).unwrap();
     let cfg = host.pci_ecam_function(RID).unwrap();
     let mut cfg =
-        unsafe { DeviceWindow::admit(cfg, InternalAddress::new(cfg.start().get())) }.unwrap();
+        unsafe { RegisterWindow::admit(cfg, InternalAddress::new(cfg.start().get())) }.unwrap();
     assert_eq!(unsafe { cfg.read_u32(0).unwrap() }, 0x11e8_1234);
     let original = OriginalConfig {
         range: cfg.physical(),
@@ -146,7 +146,7 @@ fn controller(boot: &Boot<'_>) -> (Owner, OriginalConfig) {
     assert_eq!(original.command & 6, 0);
     let bar = aperture::prepare(&mut cfg, host, RID, Some(0), order);
     let registers = memory::extent(bar, bar + (1 << 20));
-    let bar = unsafe { DeviceWindow::admit(registers, InternalAddress::new(bar)) }.unwrap();
+    let bar = unsafe { RegisterWindow::admit(registers, InternalAddress::new(bar)) }.unwrap();
     let source = unsafe { EcamBusMaster::admit(cfg, order) }
         .map_err(|(_, e)| e)
         .unwrap();
@@ -290,14 +290,14 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert_eq!(cpu_word(&CELL, cell, 16, None, cpu), 0);
     let outside = prepare(24, Rights::READ);
     assert_eq!(
-        owner.submit(&INPUT, outside, permit, DmaDirection::ReadMemory, Fast),
+        owner.submit(&INPUT, outside, permit, Direction::ReadMemory, Fast),
         Err(Error::Scope)
     );
     assert_eq!(INPUT.observe(), Ok(Some(outside)));
     INPUT.cancel(outside, Fast).unwrap();
     let unaligned = prepare(9, Rights::READ);
     assert_eq!(
-        owner.submit(&INPUT, unaligned, permit, DmaDirection::ReadMemory, Fast),
+        owner.submit(&INPUT, unaligned, permit, Direction::ReadMemory, Fast),
         Err(Error::Access)
     );
     INPUT.cancel(unaligned, Fast).unwrap();
@@ -312,20 +312,14 @@ pub(super) fn check(boot: &Boot<'_>) {
         )
         .unwrap();
     assert_eq!(
-        owner.submit(
-            &INPUT,
-            other_audience,
-            permit,
-            DmaDirection::ReadMemory,
-            Fast
-        ),
+        owner.submit(&INPUT, other_audience, permit, Direction::ReadMemory, Fast),
         Err(Error::Scope)
     );
     assert_eq!(INPUT.observe(), Ok(Some(other_audience)));
     INPUT.cancel(other_audience, Fast).unwrap();
     let read = prepare(8, Rights::READ);
     assert_eq!(
-        owner.submit(&INPUT, read, permit, DmaDirection::WriteMemory, Fast),
+        owner.submit(&INPUT, read, permit, Direction::WriteMemory, Fast),
         Err(Error::Access)
     );
     assert_eq!(COMMANDS.load(Ordering::Relaxed), 0);
@@ -334,7 +328,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     let (expired, branch) = admin.issue(&EXPIRED, Fast).unwrap();
     let stale = branch.revoke().unwrap();
     assert!(matches!(
-        owner.submit(&INPUT, read, expired, DmaDirection::ReadMemory, Fast),
+        owner.submit(&INPUT, read, expired, Direction::ReadMemory, Fast),
         Err(Error::Pend(limen_server::basis::pend::Error::Revoked))
     ));
     assert_eq!(INPUT.observe(), Ok(Some(read)));
@@ -342,7 +336,7 @@ pub(super) fn check(boot: &Boot<'_>) {
     assert!((0..32).any(|_| owner.advance_revocation(&stale, Fast).unwrap()));
 
     assert_eq!(
-        owner.submit(&INPUT, read, permit, DmaDirection::ReadMemory, Fast),
+        owner.submit(&INPUT, read, permit, Direction::ReadMemory, Fast),
         Ok(Outcome::Pending)
     );
     let wait = |id| {
@@ -356,13 +350,13 @@ pub(super) fn check(boot: &Boot<'_>) {
     // Until the previous receipt is acknowledged the one request slot is full.
     let copy = prepare(16, Rights::WRITE);
     assert_eq!(
-        owner.submit(&INPUT, copy, permit, DmaDirection::WriteMemory, Fast),
+        owner.submit(&INPUT, copy, permit, Direction::WriteMemory, Fast),
         Err(Error::Occupied)
     );
     assert_eq!(INPUT.observe(), Ok(Some(copy)));
     admin.forget(read).unwrap();
     assert_eq!(
-        owner.submit(&INPUT, copy, permit, DmaDirection::WriteMemory, Fast),
+        owner.submit(&INPUT, copy, permit, Direction::WriteMemory, Fast),
         Ok(Outcome::Pending)
     );
     assert_eq!(wait(copy), Outcome::Drained);
@@ -378,7 +372,7 @@ pub(super) fn check(boot: &Boot<'_>) {
         .unwrap();
     LOSE_ACK.store(true, Ordering::Release);
     assert_eq!(
-        owner.submit(&INPUT, write, permit, DmaDirection::WriteMemory, Fast),
+        owner.submit(&INPUT, write, permit, Direction::WriteMemory, Fast),
         Ok(Outcome::Pending)
     );
     HOLD.store(true, Ordering::Release);

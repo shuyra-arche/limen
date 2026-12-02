@@ -5,7 +5,7 @@ use crate::basis::{
     },
     pend,
 };
-use crate::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
+use crate::metal::memory::access::treaty::command::{CommandControl, Direction};
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 use crate::{
     basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, Registration},
@@ -80,7 +80,7 @@ enum Request {
 
 struct Controller {
     function: EcamBusMaster<'static>,
-    driver: &'static mut dyn RequesterDma,
+    driver: &'static mut dyn CommandControl,
     path: CoherentWindow,
     request: Request,
     closed: bool,
@@ -105,10 +105,17 @@ impl Command {
     /// request is live. The order primitive synchronizes CPU and DMA access.
     pub unsafe fn admit(
         mut function: EcamBusMaster<'static>,
-        driver: &'static mut dyn RequesterDma,
+        driver: &'static mut dyn CommandControl,
         path: CoherentWindow,
         order: fn(),
-    ) -> Result<Self, (EcamBusMaster<'static>, &'static mut dyn RequesterDma, Error)> {
+    ) -> Result<
+        Self,
+        (
+            EcamBusMaster<'static>,
+            &'static mut dyn CommandControl,
+            Error,
+        ),
+    > {
         if function.enabled() != Ok(false) || !driver.drained() {
             return Err((function, driver, Error::Occupied));
         }
@@ -165,7 +172,7 @@ impl Command {
         receiver: &'static AccessPreparation,
         id: AccessId,
         authority: HoldingAccess<Permit>,
-        direction: DmaDirection,
+        direction: Direction,
         mode: TurnMode,
     ) -> Result<Outcome, Error> {
         let mut state = self.controller_mut()?;
@@ -179,8 +186,8 @@ impl Command {
         let extent = input.physical();
         let addr = state.path.locate(extent)?;
         let required = match direction {
-            DmaDirection::ReadMemory => Rights::READ,
-            DmaDirection::WriteMemory => Rights::WRITE,
+            Direction::ReadMemory => Rights::READ,
+            Direction::WriteMemory => Rights::WRITE,
         };
         let rights = input.rights();
         if !rights.covers(required)
@@ -343,7 +350,9 @@ impl Owner {
 
     /// Return the original native controls after closure and acknowledgement
     /// of the last result. This consumer identity remains permanently closed.
-    pub fn detach(&self) -> Result<(EcamBusMaster<'static>, &'static mut dyn RequesterDma), Error> {
+    pub fn detach(
+        &self,
+    ) -> Result<(EcamBusMaster<'static>, &'static mut dyn CommandControl), Error> {
         let mut slot = self
             .original
             .0

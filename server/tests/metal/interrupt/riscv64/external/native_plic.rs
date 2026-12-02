@@ -29,7 +29,7 @@ use limen_server::{
             },
             internal::supervisor::Supervisor,
         },
-        memory::access::treaty::device::DeviceWindow,
+        memory::access::treaty::register::RegisterWindow,
     },
 };
 use limen_treaty::model::{InternalAddress, PhysicalRange};
@@ -42,15 +42,15 @@ const RTC_ENABLE: usize = 0x10;
 const RTC_CLEAR_ALARM: usize = 0x14;
 const RTC_CLEAR_INTERRUPT: usize = 0x1c;
 
-fn mapped(range: PhysicalRange) -> DeviceWindow<'static> {
-    unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap()
+fn mapped(range: PhysicalRange) -> RegisterWindow<'static> {
+    unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap()
 }
 
 fn synchronize() {
     unsafe { core::arch::asm!("fence iorw, iorw", options(nostack)) };
 }
 
-fn clear_alarm(rtc: &mut DeviceWindow<'_>) {
+fn clear_alarm(rtc: &mut RegisterWindow<'_>) {
     unsafe {
         rtc.write_u32(RTC_ENABLE, 0).unwrap();
         rtc.write_u32(RTC_CLEAR_ALARM, 1).unwrap();
@@ -59,7 +59,7 @@ fn clear_alarm(rtc: &mut DeviceWindow<'_>) {
     synchronize();
 }
 
-fn arm_alarm(rtc: &mut DeviceWindow<'_>) {
+fn arm_alarm(rtc: &mut RegisterWindow<'_>) {
     unsafe {
         let low = rtc.read_u32(RTC_TIME_LOW).unwrap();
         let high = rtc.read_u32(RTC_TIME_HIGH).unwrap();

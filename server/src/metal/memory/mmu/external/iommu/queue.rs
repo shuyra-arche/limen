@@ -1,6 +1,6 @@
 //! One exclusive command queue with one outstanding invalidation and its fence.
 
-use super::{DeviceOrder, DeviceWindow, Error, PhysicalAddress};
+use super::{DeviceOrder, Error, PhysicalAddress, RegisterWindow};
 
 const BASE: usize = 0x18;
 const HEAD: usize = 0x20;
@@ -69,7 +69,7 @@ impl Queue {
     /// Keep original controls, queue storage and unsettled translations retained
     /// if the observer is lost or the controller fails.
     pub(super) unsafe fn prepare(
-        window: &mut DeviceWindow<'_>,
+        window: &mut RegisterWindow<'_>,
         page: &'static mut Page,
         physical: PhysicalAddress,
         generation: u64,
@@ -112,7 +112,7 @@ impl Queue {
     /// readback blocks further admission while that storage remains held.
     pub(super) fn start(
         &mut self,
-        window: &mut DeviceWindow<'_>,
+        window: &mut RegisterWindow<'_>,
         order: &DeviceOrder,
     ) -> Result<(), Error> {
         let base = (self.physical.get() >> 2) | 7;
@@ -144,13 +144,17 @@ impl Queue {
         Error::Rejected
     }
 
-    fn read(window: &mut DeviceWindow<'_>, offset: usize) -> Result<u32, Error> {
+    fn read(window: &mut RegisterWindow<'_>, offset: usize) -> Result<u32, Error> {
         unsafe { window.read_u32(offset) }
             .map(u32::from_le)
             .map_err(|_| Error::Window)
     }
 
-    fn active(&mut self, window: &mut DeviceWindow<'_>, order: &DeviceOrder) -> Result<(), Error> {
+    fn active(
+        &mut self,
+        window: &mut RegisterWindow<'_>,
+        order: &DeviceOrder,
+    ) -> Result<(), Error> {
         order.fence();
         let status = Self::read(window, STATUS)?;
         if status & ERRORS != 0 || status & ENABLE == 0 {
@@ -167,7 +171,7 @@ impl Queue {
     /// all affected resources. No new batch is admitted until observation.
     pub(super) fn submit(
         &mut self,
-        window: &mut DeviceWindow<'_>,
+        window: &mut RegisterWindow<'_>,
         order: &DeviceOrder,
         invalidate: Invalidate,
     ) -> Result<(), Error> {
@@ -199,7 +203,7 @@ impl Queue {
     /// the invalidation and PR/PW is retired by this observation.
     pub(super) fn observe(
         &mut self,
-        window: &mut DeviceWindow<'_>,
+        window: &mut RegisterWindow<'_>,
         order: &DeviceOrder,
     ) -> Result<Invalidate, Error> {
         let operation = match self.state {
@@ -221,7 +225,7 @@ impl Queue {
 
     pub(super) fn shut(
         &mut self,
-        window: &mut DeviceWindow<'_>,
+        window: &mut RegisterWindow<'_>,
         order: &DeviceOrder,
     ) -> Result<(), Error> {
         if matches!(self.state, State::Starting | State::Idle) {

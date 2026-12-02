@@ -1,4 +1,4 @@
-use super::{DeviceMapping, DeviceWindow, Error, Extent};
+use super::{Error, Extent, RegisterMapping, RegisterWindow};
 use core::marker::PhantomData;
 use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
 
@@ -12,7 +12,7 @@ fn device_subranges_inherit_the_virtual_displacement_and_are_disjoint() {
         .range(ByteLength::new(0x20))
         .unwrap();
     let mut window =
-        unsafe { DeviceWindow::admit(physical, InternalAddress::new(0x4000)) }.unwrap();
+        unsafe { RegisterWindow::admit(physical, InternalAddress::new(0x4000)) }.unwrap();
     let middle = PhysicalAddress::new(0x1004)
         .range(ByteLength::new(12))
         .unwrap();
@@ -55,7 +55,7 @@ fn retained_mapping_returns_the_original_owner_after_child_access() {
     let physical = PhysicalAddress::new(0x1000)
         .range(ByteLength::new(16))
         .unwrap();
-    let mut mapping = DeviceMapping {
+    let mut mapping = RegisterMapping {
         extent: geometry(physical),
         retention: Retention(&live),
         local: PhantomData,

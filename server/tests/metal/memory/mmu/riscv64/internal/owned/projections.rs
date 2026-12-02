@@ -178,11 +178,13 @@ pub(super) fn check(
             unsafe { owner.advance_projection(inline, Fast) },
             Ok(ProjectionProgress::Active)
         );
-        assert!(
-            owner
-                .mapping_projections(mapping.mapping())
-                .unwrap()
-                .eq([inline])
+        assert_eq!(
+            owner.next_mapping_projection(mapping.mapping(), None),
+            Ok(Some(inline))
+        );
+        assert_eq!(
+            owner.next_mapping_projection(mapping.mapping(), Some(inline)),
+            Ok(None)
         );
         let request = owner
             .prepare_project(mapping.mapping(), context, grant, Rights::READ)
@@ -229,11 +231,17 @@ pub(super) fn check(
             assert_eq!(project(request, duplicate), Err(nest::Error::Conflict));
             PEER.cancel(duplicate, Fast).unwrap();
         }
-        assert!(
-            owner
-                .mapping_projections(mapping.mapping())
-                .unwrap()
-                .eq([inline, additional])
+        assert_eq!(
+            owner.next_mapping_projection(mapping.mapping(), None),
+            Ok(Some(inline))
+        );
+        assert_eq!(
+            owner.next_mapping_projection(mapping.mapping(), Some(inline)),
+            Ok(Some(additional))
+        );
+        assert_eq!(
+            owner.next_mapping_projection(mapping.mapping(), Some(additional)),
+            Ok(None)
         );
         assert_ne!(inline, additional);
         assert_eq!(additional.context(), context);
@@ -319,8 +327,14 @@ pub(super) fn check(
             issue(Command::Advance(additional, ProjectionProgress::Active));
             issue(Command::Write(value + 2));
             assert_eq!(unsafe { (start as *const u64).read_volatile() }, value + 2);
-            let sole = owner.mapping_projections(mapping.mapping()).unwrap();
-            assert!(sole.eq([additional]));
+            assert_eq!(
+                owner.next_mapping_projection(mapping.mapping(), None),
+                Ok(Some(additional))
+            );
+            assert_eq!(
+                owner.next_mapping_projection(mapping.mapping(), Some(additional)),
+                Ok(None)
+            );
             check_unproject(owner, additional, grant, admin);
             assert!(matches!(
                 owner.prepare_project(mapping.mapping(), context, grant, Rights::READ),
@@ -394,7 +408,7 @@ pub(super) fn check(
         assert_eq!(descriptor(peer_table), 0);
         assert_eq!(owner.mapping_at(address.into()), Ok(None));
         assert!(matches!(
-            owner.mapping_projections(mapping.mapping()),
+            owner.next_mapping_projection(mapping.mapping(), None),
             Err(nest::Error::Gone)
         ));
         let receipt = RECEIPT.observe(mapping.mapping()).unwrap().unwrap();
@@ -815,9 +829,8 @@ fn check_unproject(
     child.release().unwrap();
     parent.release().unwrap();
     let original = owner
-        .mapping_projections(id.mapping())
+        .next_mapping_projection(id.mapping(), None)
         .unwrap()
-        .next()
         .unwrap();
     assert_eq!(original, id);
     let removing = owner.observe_projection(original).unwrap();

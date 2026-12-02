@@ -2,12 +2,12 @@
 //! The platform retains all affected sources and grants before selecting Bare.
 use super::selection::Selection;
 use crate::{
-    metal::memory::access::treaty::dma::{DmaDirection, RequesterDma},
+    metal::memory::access::treaty::command::{CommandControl, Direction},
     metal::{
         memory::{
             access::treaty::{
-                device::DeviceWindow,
                 ram::{MappedRange, RetainedRange},
+                register::RegisterWindow,
             },
             mmu::external::iommu::{DeviceOrder, Directory, Error},
         },
@@ -36,12 +36,12 @@ enum Command {
 /// One exact member of the original controlled PCI group and its one
 /// permitted command window. Retain the backing without an active CPU borrow.
 #[must_use]
-pub struct Member<D: RequesterDma + 'static> {
+pub struct Member<D: CommandControl + 'static> {
     config: EcamBusMaster<'static>,
     driver: D,
     ram: RetainedRange<'static>,
     bus: ExternalRange,
-    direction: DmaDirection,
+    direction: Direction,
     controller: PhysicalRange,
     input: u32,
     command: Command,
@@ -54,7 +54,7 @@ pub struct Grant<D> {
     pub ram: MappedRange<'static>,
 }
 
-impl<D: RequesterDma + 'static> Member<D> {
+impl<D: CommandControl + 'static> Member<D> {
     /// # Safety
     /// The grant owns initialized, coherent, exclusive DMA-safe RAM for the
     /// entire possible command. The fixed inbound bus range maps exactly to
@@ -68,7 +68,7 @@ impl<D: RequesterDma + 'static> Member<D> {
         rid: u16,
         mut grant: Grant<D>,
         bus: ExternalRange,
-        direction: DmaDirection,
+        direction: Direction,
     ) -> Result<Self, (Grant<D>, Error)> {
         let checked = (|| {
             let route = host
@@ -120,7 +120,7 @@ impl<D: RequesterDma + 'static> Member<D> {
 }
 
 #[must_use]
-pub struct Group<'a, D: RequesterDma + 'static, const N: usize> {
+pub struct Group<'a, D: CommandControl + 'static, const N: usize> {
     select: Selection<'a>,
     members: [Member<D>; N],
     phase: Progress,
@@ -128,7 +128,7 @@ pub struct Group<'a, D: RequesterDma + 'static, const N: usize> {
     shut_requested: bool,
 }
 
-impl<'a, D: RequesterDma + 'static, const N: usize> Group<'a, D, N> {
+impl<'a, D: CommandControl + 'static, const N: usize> Group<'a, D, N> {
     /// # Safety
     /// The supplied nonempty set is the entire group capable of reaching
     /// this physical IOMMU. Qualify every actual function and bypass route
@@ -138,10 +138,10 @@ impl<'a, D: RequesterDma + 'static, const N: usize> Group<'a, D, N> {
     /// original materials and a resident successor until Returned. The
     /// hardware coverage is global on this bus and has no subrange filter.
     pub unsafe fn admit(
-        window: DeviceWindow<'a>,
+        window: RegisterWindow<'a>,
         order: DeviceOrder,
         members: [Member<D>; N],
-    ) -> Result<Self, (DeviceWindow<'a>, [Member<D>; N], Error)> {
+    ) -> Result<Self, (RegisterWindow<'a>, [Member<D>; N], Error)> {
         if members.is_empty() {
             return Err((window, members, Error::Capacity));
         }
@@ -196,7 +196,7 @@ impl<'a, D: RequesterDma + 'static, const N: usize> Group<'a, D, N> {
         &mut self,
         input: u32,
         range: ExternalRange,
-        direction: DmaDirection,
+        direction: Direction,
     ) -> Result<(), Error> {
         if self.phase != Progress::Open {
             return Err(Error::Mode);
@@ -285,7 +285,7 @@ impl<'a, D: RequesterDma + 'static, const N: usize> Group<'a, D, N> {
     }
 
     /// All grants and controls remain in this owner until the physical configuration returns.
-    pub fn release(self) -> Result<(DeviceWindow<'a>, [Member<D>; N]), Self> {
+    pub fn release(self) -> Result<(RegisterWindow<'a>, [Member<D>; N]), Self> {
         if self.phase == Progress::Returned {
             Ok((self.select.release(), self.members))
         } else {

@@ -3,7 +3,7 @@
 use limen_treaty::model::Alignment;
 
 use crate::metal::{
-    memory::access::treaty::device::DeviceWindow, platform::description::acpi::Madt,
+    memory::access::treaty::register::RegisterWindow, platform::description::acpi::Madt,
 };
 
 pub mod launch;
@@ -46,7 +46,7 @@ impl Probe {
 pub struct LocalApic<'map> {
     base: Base,
     processor: usize,
-    window: DeviceWindow<'map>,
+    window: RegisterWindow<'map>,
     probe: Probe,
     icr: Icr,
     ipi_round: u64,
@@ -66,9 +66,9 @@ impl<'map> LocalApic<'map> {
     pub unsafe fn admit(
         processor: usize,
         madt: Madt<'_>,
-        mut window: DeviceWindow<'map>,
+        mut window: RegisterWindow<'map>,
         probe: Probe,
-    ) -> Result<Self, (DeviceWindow<'map>, Failure)> {
+    ) -> Result<Self, (RegisterWindow<'map>, Failure)> {
         let Some(base) = probe.base_for(processor) else {
             return Err((window, Failure::Scope));
         };

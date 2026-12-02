@@ -262,9 +262,6 @@ impl super::State {
         Ok(self.active_context(id)?.1)
     }
 
-    pub(super) fn context_root(&mut self, id: ContextId) -> Result<Option<TableId>, Error> {
-        Ok(self.context_record(id)?.view.root)
-    }
     pub(super) fn context_phase(&mut self, id: ContextId) -> Result<Phase, Error> {
         Ok(self.context_record(id)?.view.phase)
     }

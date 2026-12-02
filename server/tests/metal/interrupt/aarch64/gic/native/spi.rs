@@ -16,7 +16,7 @@ use limen_server::metal::{
         },
         treaty::{ClaimId, Completion, HardwareClaim, RouteControl},
     },
-    memory::access::treaty::device::DeviceWindow,
+    memory::access::treaty::register::RegisterWindow,
     platform::boot::treaty as boot_diagnostic,
     sync::treaty::LeafLock,
 };
@@ -88,9 +88,9 @@ pub(super) fn on_minor(frame: Frame<'static>) -> ! {
 
 pub(super) fn close_remote(
     gic: GicV3<'_>,
-    window: DeviceWindow<'_>,
+    window: RegisterWindow<'_>,
     route: Route<'_>,
-    uart: &mut DeviceWindow<'_>,
+    uart: &mut RegisterWindow<'_>,
     major: &CpuInterface<'_>,
     minor: usize,
 ) {

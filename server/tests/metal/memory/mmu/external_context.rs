@@ -3,7 +3,7 @@
 use core::mem::MaybeUninit;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
-use limen_server::metal::memory::access::treaty::dma::DmaDirection;
+use limen_server::metal::memory::access::treaty::command::Direction;
 use limen_server::{
     basis::{
         cell::{AccessPreparation, AccessRequest, AccessStorage, CellOrigin, CellSlot, Rights},
@@ -127,7 +127,7 @@ fn transfer(
     allowance: &Allowance,
     target: PhysicalRange,
     slot: &'static CellSlot,
-    direction: DmaDirection,
+    direction: Direction,
 ) -> RequesterAssociation {
     static SOURCE: CellOrigin = CellOrigin::new();
     static ALLOCATIONS: [AllocationConstruction; 2] = [const { AllocationConstruction::new() }; 2];
@@ -137,7 +137,7 @@ fn transfer(
     static MAP: MappingRetirement = MappingRetirement::new();
     static VIEW: ProjectionRetirement = ProjectionRetirement::new();
     let before = allowance.balance().unwrap();
-    let read = direction == DmaDirection::ReadMemory;
+    let read = direction == Direction::ReadMemory;
     let (cell, allocation) = if read {
         unsafe {
             ordinary_ram::publish_initialized(
@@ -210,9 +210,9 @@ fn transfer(
     wait(owner, original, source, RequesterProgress::Installed);
     {
         let denied = if read {
-            DmaDirection::WriteMemory
+            Direction::WriteMemory
         } else {
-            DmaDirection::ReadMemory
+            Direction::ReadMemory
         };
         assert_eq!(
             unsafe {
@@ -337,7 +337,7 @@ pub(crate) fn check(
         allowance,
         target,
         slot,
-        DmaDirection::ReadMemory,
+        Direction::ReadMemory,
     );
     let second = transfer(
         &mut owner,
@@ -346,7 +346,7 @@ pub(crate) fn check(
         allowance,
         target,
         slot,
-        DmaDirection::WriteMemory,
+        Direction::WriteMemory,
     );
     assert_ne!(first, second);
     assert_eq!(

@@ -11,7 +11,7 @@ use core::{
 };
 use limen_server::entry::boot::Boot;
 use limen_server::metal::{
-    memory::access::treaty::device::DeviceWindow,
+    memory::access::treaty::register::RegisterWindow,
     memory::mmu::{
         external::vtd::{
             Controller, Error,
@@ -64,7 +64,7 @@ static mut PRIMARY_PAYLOAD: DataPage = DataPage([0; 1024]);
 static mut SECOND_PAYLOAD: DataPage = DataPage([0; 1024]);
 static mut BINDINGS: [Option<Binding>; 2] = [None, None];
 static mut SEQUENCE: Sequence = Sequence::FRESH;
-static mut REGISTERS: MaybeUninit<DeviceWindow<'static>> = MaybeUninit::uninit();
+static mut REGISTERS: MaybeUninit<RegisterWindow<'static>> = MaybeUninit::uninit();
 static mut SCOPES: [u8; 256] = [0; 256];
 
 fn physical<T>(page: *mut T) -> PhysicalAddress {
@@ -155,7 +155,7 @@ fn prove_fault(controller: &mut Controller<'_>, requester: u16, reason: u8) {
 fn check(
     boot: &Boot<'_>,
     unit: RemappingUnit<'static>,
-    registers: &'static mut DeviceWindow<'static>,
+    registers: &'static mut RegisterWindow<'static>,
 ) {
     let mut primary = Endpoint::open();
     let mut secondary = Endpoint::open_at(SECOND);
@@ -305,7 +305,7 @@ pub(super) fn check_firmware(boot: &Boot<'_>) {
         address.range(ByteLength::new(4096)).unwrap()
     );
     let registers =
-        unsafe { DeviceWindow::admit(unit.registers(), InternalAddress::new(address.get())) }
+        unsafe { RegisterWindow::admit(unit.registers(), InternalAddress::new(address.get())) }
             .unwrap();
     let registers = unsafe { &mut *(&raw mut REGISTERS) }.write(registers);
     check(boot, unit, registers);

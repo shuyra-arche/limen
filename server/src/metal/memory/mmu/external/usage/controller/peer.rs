@@ -2,7 +2,7 @@
 use super::{Bound, Controller as NativeController, DeviceRoot, Error};
 use crate::metal::{
     memory::{
-        access::treaty::dma::{DmaDirection, RequesterDma},
+        access::treaty::command::{CommandControl, Direction},
         mmu::{
             external::iommu::{self, Binding, Command, Controller, Effect},
             treaty::TableMaterial,
@@ -16,7 +16,7 @@ use limen_treaty::model::{ByteLength, ExternalAddress};
 #[must_use]
 pub struct RequesterPeer {
     pub function: EcamBusMaster<'static>,
-    pub driver: &'static mut dyn RequesterDma,
+    pub driver: &'static mut dyn CommandControl,
 }
 
 pub(crate) struct Peer {
@@ -101,7 +101,7 @@ impl Peer {
         &self,
         start: ExternalAddress,
         bytes: ByteLength,
-        direction: DmaDirection,
+        direction: Direction,
     ) -> bool {
         self.control.driver.supports(start, bytes, direction)
     }
@@ -110,7 +110,7 @@ impl Peer {
         &mut self,
         start: ExternalAddress,
         bytes: ByteLength,
-        direction: DmaDirection,
+        direction: Direction,
     ) -> Result<(), Error> {
         debug_assert!(self.pending);
         unsafe { self.control.function.enable() }.map_err(|_| Error::State)?;

@@ -1,7 +1,7 @@
 //! The exclusive legacy VT-d register window and its validated offsets.
 
 use super::{Description, Error};
-use crate::metal::memory::access::treaty::device::DeviceWindow;
+use crate::metal::memory::access::treaty::register::RegisterWindow;
 use limen_treaty::model::PhysicalRange;
 
 const VERSION: usize = 0;
@@ -23,7 +23,7 @@ pub(super) const GLOBAL_CONTEXT: u64 = 1 << 61;
 const GLOBAL_IOTLB: u64 = 1 << 60;
 
 pub(super) struct Registers<'a> {
-    window: DeviceWindow<'a>,
+    window: RegisterWindow<'a>,
     description: Description,
 }
 
@@ -31,7 +31,7 @@ impl<'a> Registers<'a> {
     /// # Safety
     /// The window maps this actual controller, exclusively owned by the caller.
     pub(super) unsafe fn admit(
-        window: &'a mut DeviceWindow<'_>,
+        window: &'a mut RegisterWindow<'_>,
         physical: PhysicalRange,
     ) -> Result<Self, Error> {
         if physical != window.physical() || !window.supports_u64(CONTEXT) {

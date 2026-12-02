@@ -3,7 +3,7 @@
 use limen_treaty::model::{ByteLength, ExternalAddress};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DmaDirection {
+pub enum Direction {
     ReadMemory,
     WriteMemory,
 }
@@ -19,8 +19,8 @@ pub enum DmaDirection {
 /// source can no longer issue for the request and all its reads, writes,
 /// caches and fabric effects have settled, including after partial submission.
 /// If the platform cannot prove this it must keep reporting pending.
-pub unsafe trait RequesterDma {
-    fn supports(&self, start: ExternalAddress, bytes: ByteLength, direction: DmaDirection) -> bool;
+pub unsafe trait CommandControl {
+    fn supports(&self, start: ExternalAddress, bytes: ByteLength, direction: Direction) -> bool;
     /// # Safety
     /// The original active binding authorizes this request and its source.
     /// Return false for uncertain submission; the original drain still owns it.
@@ -28,7 +28,7 @@ pub unsafe trait RequesterDma {
         &mut self,
         start: ExternalAddress,
         bytes: ByteLength,
-        direction: DmaDirection,
+        direction: Direction,
     ) -> bool;
     fn drained(&mut self) -> bool;
 }

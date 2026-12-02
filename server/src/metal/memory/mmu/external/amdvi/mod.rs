@@ -9,7 +9,7 @@ mod registers;
 pub mod translation;
 
 use crate::metal::{
-    memory::access::treaty::device::DeviceWindow,
+    memory::access::treaty::register::RegisterWindow,
     platform::description::acpi::{DeviceSelections, Ivhd},
 };
 use binding::{Admissions, Binding};
@@ -77,7 +77,7 @@ impl<'a> Controller<'a> {
     /// previous controllers and their storage have been replaced.
     pub unsafe fn admit(
         unit: Ivhd<'a>,
-        window: &'a mut DeviceWindow<'_>,
+        window: &'a mut RegisterWindow<'_>,
         storage: Storage<'a>,
         bindings: &'a mut [Option<Binding>],
         admissions: &'a mut Admissions,

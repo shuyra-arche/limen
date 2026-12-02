@@ -1,7 +1,7 @@
 #[path = "../internal/pages.rs"]
 mod pages;
 use core::{arch::asm, ptr};
-use limen_server::metal::memory::access::treaty::device::DeviceMapping;
+use limen_server::metal::memory::access::treaty::register::RegisterMapping;
 use limen_server::metal::memory::mmu::{
     internal::x86_64::{context::Controls, installation::admit_root},
     treaty::{LeafAccess, Memory, Privilege, SwitchError},
@@ -103,7 +103,7 @@ fn roundtrip(processor: usize, apic: PhysicalRange, version: u32) {
             // The read-only APIC alias exists only in this installed root.
             // Keep its exclusive root control borrowed until every child view ends.
             let alias = InternalAddress::new(((slot as u64) << 39) + 4096);
-            let mut mapping = DeviceMapping::admit(apic, alias, &mut *control)
+            let mut mapping = RegisterMapping::admit(apic, alias, &mut *control)
                 .ok()
                 .unwrap();
             {

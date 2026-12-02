@@ -30,7 +30,7 @@ use limen_server::{
                 Failure, IpiRoute, IpiTarget, LocalApic, Probe, Reception, Wake, WakeReceiver,
             },
         },
-        memory::access::treaty::device::DeviceWindow,
+        memory::access::treaty::register::RegisterWindow,
         platform::{boot::treaty::write, description::treaty::acpi::Madt},
         processor::treaty::{
             Dispatchers, Interrupt, LocalStorage, Minor, ProcessorId, RuntimeTrap, Stack, Startup,
@@ -132,7 +132,7 @@ fn minor(processor: usize, argument: usize) -> ! {
     let address = launch.madt.local_controller_address().unwrap();
     let physical = address.range(ByteLength::new(4096)).unwrap();
     let mut window =
-        unsafe { DeviceWindow::admit(physical, InternalAddress::new(address.get())) }.unwrap();
+        unsafe { RegisterWindow::admit(physical, InternalAddress::new(address.get())) }.unwrap();
     unsafe { hardware::prepare(&mut window) };
     let mut controller =
         unsafe { LocalApic::admit(processor, launch.madt, window, Probe::native()) }

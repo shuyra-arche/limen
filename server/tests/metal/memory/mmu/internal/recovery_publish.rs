@@ -237,11 +237,10 @@ fn check_publication(
         assert_eq!(view.mapping(), map.mapping());
         assert_ne!(view, map);
         assert_eq!(view.context(), context);
+        let head = owner.next_mapping_projection(map.mapping(), None).unwrap();
         assert!(
-            owner
-                .mapping_projections(map.mapping())
-                .unwrap()
-                .any(|id| id == view)
+            head == Some(view)
+                || owner.next_mapping_projection(map.mapping(), head) == Ok(Some(view))
         );
         assert!(!nest.recovery_ready(peer_attempt, Fast).unwrap());
         remote::advance(view, ProjectionProgress::Active);

@@ -44,7 +44,7 @@ use limen_server::metal::{
         },
         internal::timer::{Failure as TimerFailure, GenericTimer, LocalTimer, VirtualTimer},
     },
-    memory::access::treaty::device::DeviceWindow,
+    memory::access::treaty::register::RegisterWindow,
     platform::{
         description::treaty::devicetree::DeviceTree,
         firmware::treaty::psci::{PsciDescription, starts_with_psci},
@@ -54,8 +54,8 @@ use limen_server::metal::{
 };
 use limen_treaty::model::{InternalAddress, PhysicalRange};
 
-fn window(range: PhysicalRange) -> DeviceWindow<'static> {
-    unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() }
+fn window(range: PhysicalRange) -> RegisterWindow<'static> {
+    unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() }
 }
 
 fn sync() {
@@ -70,7 +70,7 @@ const UART_CLEAR: usize = 0x44;
 const UART_ENABLE_TRANSMIT: u32 = 1 | 1 << 8;
 const TX_INTERRUPT: u32 = 1 << 5;
 
-fn clear_transmit(uart: &mut DeviceWindow<'_>) {
+fn clear_transmit(uart: &mut RegisterWindow<'_>) {
     unsafe {
         uart.write_u32(UART_MASK, 0).unwrap();
         uart.write_u32(UART_CLEAR, TX_INTERRUPT).unwrap();
@@ -79,7 +79,7 @@ fn clear_transmit(uart: &mut DeviceWindow<'_>) {
     assert_eq!(unsafe { uart.read_u32(UART_STATUS) }.unwrap(), 0);
 }
 
-fn transmit(uart: &mut DeviceWindow<'_>) {
+fn transmit(uart: &mut RegisterWindow<'_>) {
     unsafe {
         uart.write_u32(UART_MASK, TX_INTERRUPT).unwrap();
         uart.write_u32(UART_DATA, u32::from(b'\n')).unwrap();

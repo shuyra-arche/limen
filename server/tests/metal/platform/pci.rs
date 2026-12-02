@@ -1,5 +1,5 @@
 use super::{EcamBusMaster, Error};
-use crate::metal::memory::access::treaty::device::DeviceMapping;
+use crate::metal::memory::access::treaty::register::RegisterMapping;
 use core::cell::UnsafeCell;
 use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress};
 
@@ -14,12 +14,12 @@ impl Page {
         Self(UnsafeCell::new(raw))
     }
 
-    fn mapping(&self, base: u64, length: u64) -> DeviceMapping<&Self> {
+    fn mapping(&self, base: u64, length: u64) -> RegisterMapping<&Self> {
         let extent = PhysicalAddress::new(base)
             .range(ByteLength::new(length))
             .unwrap();
         let cpu = InternalAddress::new(self.0.get().addr() as u64);
-        unsafe { DeviceMapping::admit(extent, cpu, self) }
+        unsafe { RegisterMapping::admit(extent, cpu, self) }
             .map_err(|(_, error)| error)
             .unwrap()
     }

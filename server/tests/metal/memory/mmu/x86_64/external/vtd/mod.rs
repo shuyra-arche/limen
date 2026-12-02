@@ -8,7 +8,7 @@ use super::{
     translation::Visibility,
 };
 use crate::metal::memory::{
-    access::treaty::device::DeviceWindow,
+    access::treaty::register::RegisterWindow,
     mmu::{
         external::table::DeviceBinding,
         treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
@@ -137,7 +137,7 @@ fn check_retirement(uncertain_at_start: bool) {
     registers[EXTENDED / 8] = 4 << 8;
     let base = registers.as_mut_ptr().expose_provenance() as u64;
     let mut window =
-        unsafe { DeviceWindow::admit(unit.registers(), InternalAddress::new(base)) }.unwrap();
+        unsafe { RegisterWindow::admit(unit.registers(), InternalAddress::new(base)) }.unwrap();
     let mut root = Table::EMPTY;
     let mut contexts = Table::EMPTY;
     let mut bindings = [None];

@@ -1,7 +1,7 @@
 //! A shared ordinary Mapping with independently authorized CPU and PCI EDU accesses.
 use super::*;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
-use limen_server::metal::memory::access::treaty::dma::DmaDirection;
+use limen_server::metal::memory::access::treaty::command::Direction;
 #[path = "device_group.rs"]
 mod group;
 use limen_server::{
@@ -245,11 +245,17 @@ pub(super) fn check(
         owner.advance_device_projection(first, Fast),
         Ok(ProjectionProgress::Active)
     );
-    assert!(
-        owner
-            .mapping_projections(mapping.mapping())
-            .unwrap()
-            .eq([inline, first])
+    assert_eq!(
+        owner.next_mapping_projection(mapping.mapping(), None),
+        Ok(Some(inline))
+    );
+    assert_eq!(
+        owner.next_mapping_projection(mapping.mapping(), Some(inline)),
+        Ok(Some(first))
+    );
+    assert_eq!(
+        owner.next_mapping_projection(mapping.mapping(), Some(first)),
+        Ok(None)
     );
     let (other, other_admin, third, other_pte) = third_view(
         owner,
@@ -265,10 +271,6 @@ pub(super) fn check(
         owner.mapping_projection_counts(mapping.mapping()),
         Ok((3, 3))
     );
-    assert!(matches!(
-        owner.mapping_projections(mapping.mapping()),
-        Err(nest::Error::Capacity)
-    ));
     assert_eq!(
         owner.next_mapping_projection(mapping.mapping(), None),
         Ok(Some(inline))
@@ -307,7 +309,7 @@ pub(super) fn check(
     assert_eq!(DEVICE.observe(), Ok(Some(unrelated)));
     DEVICE.cancel(unrelated, Fast).unwrap();
     let size = ByteLength::new(4);
-    use DmaDirection::{ReadMemory, WriteMemory};
+    use Direction::{ReadMemory, WriteMemory};
     assert_eq!(
         unsafe { owner.submit_requester_dma(read, source, size, WriteMemory, Fast) },
         Err(nest::Error::Scope)

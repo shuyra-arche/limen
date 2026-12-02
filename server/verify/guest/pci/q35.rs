@@ -2,8 +2,8 @@
 use core::arch::{asm, x86_64::_mm_mfence};
 use limen_server::{
     entry::boot::Boot,
-    metal::memory::access::treaty::dma::{DmaDirection, RequesterDma},
-    metal::{memory::access::treaty::device::DeviceWindow, platform::pci::EcamBusMaster},
+    metal::memory::access::treaty::command::{CommandControl, Direction},
+    metal::{memory::access::treaty::register::RegisterWindow, platform::pci::EcamBusMaster},
 };
 use limen_treaty::model::{ByteLength, ExternalAddress, InternalAddress, PhysicalAddress};
 use uefi_fixture::q35;
@@ -11,7 +11,7 @@ use uefi_fixture::q35;
 pub(super) const REQUESTER: u16 = 6 << 3;
 #[path = "edu.rs"]
 mod edu;
-use edu::{Direction, Edu};
+use edu::{Direction as EduDirection, Edu};
 const DMA_MASK: u32 = 0x0fff_ffff;
 
 fn select(device: u16, offset: u16) {
@@ -53,7 +53,7 @@ impl Endpoint {
             .unwrap();
         // The retained q35 identity map covers the BAR assigned by OVMF. The only
         // owner of the endpoint after ExitBootServices is this single major CPU.
-        let registers = unsafe { DeviceWindow::admit(range, InternalAddress::new(bar)) }.unwrap();
+        let registers = unsafe { RegisterWindow::admit(range, InternalAddress::new(bar)) }.unwrap();
         let hertz = q35::tsc_frequency();
         fn order() {
             unsafe { _mm_mfence() };
@@ -78,9 +78,10 @@ impl Endpoint {
             .pci_ecam_function(0, requester)
             .unwrap()
             .expect("q35 MCFG function");
-        let mut cfg =
-            unsafe { DeviceWindow::admit(function, InternalAddress::new(function.start().get())) }
-                .unwrap();
+        let mut cfg = unsafe {
+            RegisterWindow::admit(function, InternalAddress::new(function.start().get()))
+        }
+        .unwrap();
         assert_eq!(
             u32::from_le(unsafe { cfg.read_u32(0) }.unwrap()),
             0x11e8_1234
@@ -100,20 +101,20 @@ impl Endpoint {
     /// The caller retains initialized source storage with exclusive DMA ownership
     /// until the device completes or the guest terminates.
     pub(super) unsafe fn read_from_ram(&mut self, address: u32) {
-        unsafe { self.0.transfer(address, Direction::FromRam) };
+        unsafe { self.0.transfer(address, EduDirection::FromRam) };
     }
 
     /// Every possible target of this IOVA must be fixture-owned writable storage.
     /// The caller excludes CPU references until the device completes.
     pub(super) unsafe fn write_to_ram(&mut self, address: u32) {
-        unsafe { self.0.transfer(address, Direction::ToRam) };
+        unsafe { self.0.transfer(address, EduDirection::ToRam) };
     }
 }
 
 // The retained, exclusive BAR and the fixed q35 EDU have the same bounded
 // command and synchronous completion semantics as the virt PCI fixture.
-unsafe impl RequesterDma for Endpoint {
-    fn supports(&self, start: ExternalAddress, bytes: ByteLength, direction: DmaDirection) -> bool {
+unsafe impl CommandControl for Endpoint {
+    fn supports(&self, start: ExternalAddress, bytes: ByteLength, direction: Direction) -> bool {
         self.0.supports(start, bytes, direction)
     }
 
@@ -121,7 +122,7 @@ unsafe impl RequesterDma for Endpoint {
         &mut self,
         start: ExternalAddress,
         bytes: ByteLength,
-        direction: DmaDirection,
+        direction: Direction,
     ) -> bool {
         unsafe { self.0.submit(start, bytes, direction) }
     }

@@ -5,7 +5,7 @@ use super::{
 use crate::basis::cell::Rights;
 use limen_treaty::model::ByteLength;
 
-use crate::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
+use crate::metal::memory::access::treaty::command::{CommandControl, Direction};
 
 /// Select the original issuing functions of a fixed group. Both members can
 /// read the same authorized range concurrently. A writer must be exclusive.
@@ -19,11 +19,11 @@ pub enum RequesterMembers {
 impl RequesterSlot {
     /// # Safety
     /// The supplied device control belongs to this exact stopped group and
-    /// satisfies the RequesterDma contract over all of its transaction paths.
+    /// satisfies the CommandControl contract over all of its transaction paths.
     pub unsafe fn attach_dma(
         &self,
-        driver: &'static mut dyn RequesterDma,
-    ) -> Result<(), (&'static mut dyn RequesterDma, Error)> {
+        driver: &'static mut dyn CommandControl,
+    ) -> Result<(), (&'static mut dyn CommandControl, Error)> {
         let Ok(mut slot) = self.0.try_borrow_mut() else {
             return Err((driver, Error::Busy));
         };
@@ -37,7 +37,7 @@ impl RequesterSlot {
         Ok(())
     }
 
-    pub fn detach_dma(&self) -> Result<&'static mut dyn RequesterDma, Error> {
+    pub fn detach_dma(&self) -> Result<&'static mut dyn CommandControl, Error> {
         let mut slot = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let source = slot.as_mut().ok_or(Error::Gone)?;
         if source.position.association().is_some() {
@@ -61,7 +61,7 @@ impl<W> NestWorker<'_, '_, W> {
         original: RequesterAssociation,
         source: &'static RequesterSlot,
         bytes: ByteLength,
-        direction: DmaDirection,
+        direction: Direction,
         mode: TurnMode,
     ) -> Result<(), Error> {
         unsafe {
@@ -88,11 +88,11 @@ impl<W> NestWorker<'_, '_, W> {
         original: RequesterAssociation,
         source: &'static RequesterSlot,
         bytes: ByteLength,
-        direction: DmaDirection,
+        direction: Direction,
         members: RequesterMembers,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        if members == RequesterMembers::Both && direction == DmaDirection::WriteMemory {
+        if members == RequesterMembers::Both && direction == Direction::WriteMemory {
             return Err(Error::Scope);
         }
         if original.context.nest() != self.id() || bytes.get() == 0 {
@@ -142,8 +142,8 @@ impl<W> NestWorker<'_, '_, W> {
             || !matches!(
                 (direction, work.rights),
                 (_, Rights::READ_WRITE)
-                    | (DmaDirection::ReadMemory, Rights::READ)
-                    | (DmaDirection::WriteMemory, Rights::WRITE)
+                    | (Direction::ReadMemory, Rights::READ)
+                    | (Direction::WriteMemory, Rights::WRITE)
             )
             || (members != RequesterMembers::Peer && !driver.supports(start, bytes, direction))
         {

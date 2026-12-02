@@ -118,7 +118,6 @@ pub enum Progress {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Observation {
-    pub root: Option<TableId>,
     /// Explicit Internal address window when supplied at construction.
     pub domain: Option<NestRange>,
     pub phase: Phase,
@@ -475,21 +474,10 @@ impl Nest {
     pub fn observe(&self, id: NestId) -> Result<Observation, Error> {
         self.state.acquire(|state| {
             let record = state.record(id)?;
-            let (context, domain, phase, recoverable_refs) = (
-                record.custody.installed(),
-                record.domain,
-                record.phase,
-                record.recoverable_refs,
-            );
-            let root = context
-                .map(|id| state.context_root(id))
-                .transpose()?
-                .flatten();
             Ok(Observation {
-                root,
-                domain,
-                phase,
-                recoverable_refs,
+                domain: record.domain,
+                phase: record.phase,
+                recoverable_refs: record.recoverable_refs,
             })
         })?
     }

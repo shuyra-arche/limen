@@ -1,7 +1,8 @@
 //! Retain the PCI function and its current BAR0 for ordered, synchronous reads.
 use super::{BUS_MASTER, COMMAND, EcamBusMaster, Error};
 use crate::metal::{
-    memory::access::treaty::device::DeviceWindow, platform::description::treaty::devicetree::Node,
+    memory::access::treaty::register::RegisterWindow,
+    platform::description::treaty::devicetree::Node,
 };
 use core::cell::{Cell, RefCell};
 use limen_treaty::model::ExternalAddress;
@@ -20,7 +21,7 @@ enum Gate {
 /// This profile has one prepaid read position and no autonomous device work.
 pub struct MemoryDecode<'a> {
     source: RefCell<EcamBusMaster<'a>>,
-    registers: RefCell<DeviceWindow<'a>>,
+    registers: RefCell<RegisterWindow<'a>>,
     original: u32,
     gate: Cell<Gate>,
     occupied: Cell<bool>,
@@ -34,10 +35,10 @@ impl<'a> MemoryDecode<'a> {
     /// external configuration and outstanding transactions until withdrawal.
     pub unsafe fn admit(
         mut source: EcamBusMaster<'a>,
-        registers: DeviceWindow<'a>,
+        registers: RegisterWindow<'a>,
         host: Node<'_, '_>,
         requester: u16,
-    ) -> Result<Self, (EcamBusMaster<'a>, DeviceWindow<'a>, Error)> {
+    ) -> Result<Self, (EcamBusMaster<'a>, RegisterWindow<'a>, Error)> {
         let mut check = || -> Result<u32, Error> {
             if host
                 .pci_ecam_function(requester)
@@ -131,7 +132,7 @@ impl<'a> MemoryDecode<'a> {
         Ok(true)
     }
 
-    pub fn into_windows(self) -> Result<(EcamBusMaster<'a>, DeviceWindow<'a>), Self> {
+    pub fn into_windows(self) -> Result<(EcamBusMaster<'a>, RegisterWindow<'a>), Self> {
         if self.gate.get() != Gate::Disabled {
             return Err(self);
         }

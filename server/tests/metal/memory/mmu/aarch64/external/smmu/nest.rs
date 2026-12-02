@@ -1,13 +1,13 @@
 //! A Cell-backed Nest Context on the virt SMMUv3 and its original EDU stream.
 use core::{arch::asm, mem::MaybeUninit, ptr};
-use limen_server::metal::memory::access::treaty::dma::RequesterDma;
+use limen_server::metal::memory::access::treaty::command::CommandControl;
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::{
     basis::nest,
     entry::boot::Boot,
     metal::{
         memory::{
-            access::treaty::device::DeviceWindow,
+            access::treaty::register::RegisterWindow,
             mmu::external::smmu::{
                 self, Binding, Controller, DeviceOrder, Sequence, Storage, directory::Entry,
                 queue::Ring,
@@ -31,7 +31,7 @@ struct Directory([Entry; 64]);
 static mut STREAMS: Directory = Directory([const { Entry::EMPTY }; 64]);
 static mut RECORDS: [Option<Binding>; 1] = [None];
 static mut SEQUENCE: Sequence = Sequence::FRESH;
-static mut WINDOW: MaybeUninit<DeviceWindow<'static>> = MaybeUninit::uninit();
+static mut WINDOW: MaybeUninit<RegisterWindow<'static>> = MaybeUninit::uninit();
 static mut COMMANDS: Ring = Ring::EMPTY;
 static mut SLOT: MaybeUninit<nest::RequesterSlot> = MaybeUninit::uninit();
 static mut DRIVER: MaybeUninit<pci::edu::Edu> = MaybeUninit::uninit();
@@ -44,9 +44,9 @@ fn now() -> u64 {
     unsafe { asm!("mrs {}, cntvct_el0", out(reg) ticks, options(nostack)) };
     ticks
 }
-fn window(range: PhysicalRange) -> DeviceWindow<'static> {
+fn window(range: PhysicalRange) -> RegisterWindow<'static> {
     // The AAVMF mapping retained at handoff identity maps the discovered MMIO.
-    unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap()
+    unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap()
 }
 fn observe<T>(mut poll: impl FnMut() -> Result<T, smmu::Error>) -> T {
     for _ in 0..100_000 {

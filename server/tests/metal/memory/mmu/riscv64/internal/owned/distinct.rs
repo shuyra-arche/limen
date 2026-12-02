@@ -165,7 +165,6 @@ pub(super) fn check_empty_domain() -> Domain {
     let (id, grant, _) = nest
         .publish_empty(domain, &MANAGEMENT, &CLOSE, Fast)
         .unwrap();
-    assert_eq!(nest.observe(id).unwrap().root, None);
     assert_eq!(nest.observe(id).unwrap().domain, Some(domain));
     let ids = [0, 1, 2].map(|i| {
         let (context, admin, _) = nest
@@ -266,6 +265,7 @@ pub(super) fn start(
         )
         .unwrap();
     let installed = Context::current();
+    let domain = nest.observe(next).unwrap();
     let (bound, error) = nest
         .attach_local_root(
             management,
@@ -277,7 +277,7 @@ pub(super) fn start(
         .expect("occupied first receiver rejects adoption");
     assert_eq!(error, nest::Error::Pend(pend::Error::Installed));
     assert_eq!(Context::current(), installed);
-    assert_eq!(nest.observe(next).unwrap().root, None);
+    assert_eq!(nest.observe(next), Ok(domain));
     assert_eq!(INITIAL_CLOSE.original(), Ok(None));
     let (bound, error) = nest
         .attach_local_root(
@@ -290,7 +290,7 @@ pub(super) fn start(
         .expect("occupied close position rejects adoption");
     assert_eq!(error, nest::Error::Busy);
     assert_eq!(Context::current(), installed);
-    assert_eq!(nest.observe(next).unwrap().root, None);
+    assert_eq!(nest.observe(next), Ok(domain));
     existing.release().unwrap();
     assert_eq!(
         OCCUPIED_CLOSE.acknowledge(nest, empty, Fast),
@@ -320,7 +320,12 @@ pub(super) fn start(
     assert_eq!(INITIAL_CLOSE.original(), Ok(Some(owner.context())));
     let owner = unsafe { (&mut *(&raw mut OWNER)).write(owner) };
     assert_eq!(owner.id(), next);
-    assert!(nest.observe(next).unwrap().root.is_some());
+    assert!(
+        nest.observe_context(owner.context())
+            .unwrap()
+            .root
+            .is_some()
+    );
     let outside = InternalAddress::new(ADDRESS + 3 * PAGE)
         .range(limen_treaty::model::ByteLength::new(PAGE))
         .unwrap();
@@ -352,7 +357,7 @@ pub(super) fn map_peer(test: Peer) {
         Err(nest::Error::Gone)
     );
     assert!(matches!(
-        owner.mapping_projections(test.major.mapping()),
+        owner.next_mapping_projection(test.major.mapping(), None),
         Err(nest::Error::Gone)
     ));
     let word = ADDRESS as *mut u64;
@@ -381,7 +386,6 @@ pub(super) fn close() {
     assert_eq!(nest.observe_context(original), Err(nest::Error::Gone));
     let logical = nest.observe(owner.id()).unwrap();
     assert_eq!(logical.phase, nest::Phase::Open);
-    assert_eq!(logical.root, None);
     assert_eq!(Context::current(), Some(Context::BARE));
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();

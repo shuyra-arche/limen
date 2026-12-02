@@ -2,7 +2,7 @@
 use super::edu::{Endpoint, REQUESTER};
 use crate::external_context;
 use core::{mem::MaybeUninit, ptr};
-use limen_server::metal::memory::access::treaty::dma::RequesterDma;
+use limen_server::metal::memory::access::treaty::command::CommandControl;
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::{
     basis::nest::{Error, RequesterControl, RequesterSlot},
@@ -55,7 +55,7 @@ pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: E
 
     external_context::check(boot, source, format);
 
-    let returned: &mut dyn RequesterDma = source.detach_dma().unwrap();
+    let returned: &mut dyn CommandControl = source.detach_dma().unwrap();
     assert_eq!(ptr::from_mut(returned).cast::<()>(), original_driver);
     assert!(returned.drained());
     let mut returned = source.reclaim::<Controller>().unwrap();

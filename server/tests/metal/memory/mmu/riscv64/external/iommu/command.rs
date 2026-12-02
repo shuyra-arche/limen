@@ -39,7 +39,7 @@ fn a_faulted_table_backing_refresh_keeps_both_fences_under_one_command() {
 }
 
 fn check_second_fence(backing: bool) {
-    use super::super::{DeviceOrder, DeviceWindow, Error};
+    use super::super::{DeviceOrder, Error, RegisterWindow};
     use super::{Commands, Page, Queue, Registers};
     use core::cell::UnsafeCell;
     use limen_treaty::model::{ByteLength, InternalAddress};
@@ -62,7 +62,7 @@ fn check_second_fence(backing: bool) {
     device_update(0, 0x10);
     let controller = PhysicalAddress::new(0x1000);
     let mut window = unsafe {
-        DeviceWindow::admit(
+        RegisterWindow::admit(
             controller.range(ByteLength::new(0x50)).unwrap(),
             InternalAddress::new(base as u64),
         )

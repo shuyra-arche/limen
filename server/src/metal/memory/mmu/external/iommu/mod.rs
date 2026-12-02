@@ -1,6 +1,6 @@
 //! RISC-V IOMMU 1.0 directory and command-queue control.
 
-use crate::metal::memory::access::treaty::device::DeviceWindow;
+use crate::metal::memory::access::treaty::register::RegisterWindow;
 use limen_treaty::model::PhysicalAddress;
 
 mod binding;
@@ -58,7 +58,7 @@ impl<'a> Controller<'a> {
     /// sequence across this controller's resets and re-admissions. Only use
     /// FRESH for a physical scope with no previously issued identities.
     pub unsafe fn admit(
-        window: &'a mut DeviceWindow<'_>,
+        window: &'a mut RegisterWindow<'_>,
         order: DeviceOrder,
         storage: Storage<'a>,
     ) -> Result<Self, Error> {
@@ -299,7 +299,7 @@ impl<'a> Controller<'a> {
 
     /// Borrow only the optional hardware debug-translation registers.
     /// Debug operations are independent from normal requester authority.
-    pub fn debug_registers(&mut self) -> Result<DeviceWindow<'_>, Error> {
+    pub fn debug_registers(&mut self) -> Result<RegisterWindow<'_>, Error> {
         self.directory.selected_mode()?;
         if self.commands.is_some() {
             return Err(Error::Mode);

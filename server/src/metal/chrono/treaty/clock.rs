@@ -57,9 +57,11 @@ impl Clock {
     pub(in crate::metal::chrono) fn bind_mapped(
         processor: ProcessorId,
         frequency: core::num::NonZeroU64,
-        window: crate::metal::memory::access::treaty::device::DeviceWindow<'static>,
-        observe: fn(&crate::metal::memory::access::treaty::device::DeviceWindow<'_>) -> Option<u64>,
-    ) -> Result<Self, crate::metal::memory::access::treaty::device::DeviceWindow<'static>> {
+        window: crate::metal::memory::access::treaty::register::RegisterWindow<'static>,
+        observe: fn(
+            &crate::metal::memory::access::treaty::register::RegisterWindow<'_>,
+        ) -> Option<u64>,
+    ) -> Result<Self, crate::metal::memory::access::treaty::register::RegisterWindow<'static>> {
         if try_current_processor() != Some(processor) {
             return Err(window);
         }

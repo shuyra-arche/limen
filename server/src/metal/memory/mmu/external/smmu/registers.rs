@@ -1,7 +1,7 @@
 //! The little-endian SMMUv3 Non-secure register file.
 
 use super::Error;
-use crate::metal::memory::access::treaty::device::DeviceWindow;
+use crate::metal::memory::access::treaty::register::RegisterWindow;
 use limen_treaty::model::PhysicalRange;
 
 pub(super) struct Register(usize);
@@ -25,13 +25,13 @@ pub(super) const SMMU_ENABLE: u32 = 1;
 pub(super) const ABORT: u32 = 1 << 20;
 pub(super) const UPDATE: u32 = 1 << 31;
 
-pub(super) struct Registers<'a>(DeviceWindow<'a>);
+pub(super) struct Registers<'a>(RegisterWindow<'a>);
 
 impl<'a> Registers<'a> {
     /// # Safety
     /// The window must map the actual Non-secure register file of the interface
     /// exclusively controlled by this controller.
-    pub(super) unsafe fn new(window: &'a mut DeviceWindow<'_>) -> Self {
+    pub(super) unsafe fn new(window: &'a mut RegisterWindow<'_>) -> Self {
         Self(window.reborrow())
     }
 

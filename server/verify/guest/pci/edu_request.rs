@@ -1,5 +1,5 @@
 //! One bounded PCI EDU command and a separate completion observation.
-use limen_server::metal::memory::access::treaty::device::DeviceWindow;
+use limen_server::metal::memory::access::treaty::register::RegisterWindow;
 const SOURCE: usize = 0x80;
 const DESTINATION: usize = 0x88;
 const COUNT: usize = 0x90;
@@ -17,7 +17,7 @@ pub enum Direction {
 /// # Safety
 /// Authorize the original buffer and retain this exact exclusively held EDU.
 pub unsafe fn start(
-    registers: &mut DeviceWindow<'_>,
+    registers: &mut RegisterWindow<'_>,
     order: fn(),
     address: u32,
     direction: Direction,
@@ -36,7 +36,7 @@ pub unsafe fn start(
         order();
     }
 }
-pub fn drained(registers: &mut DeviceWindow<'_>, order: fn()) -> bool {
+pub fn drained(registers: &mut RegisterWindow<'_>, order: fn()) -> bool {
     let done = unsafe { registers.read_u32(COMMAND).unwrap() } & START == 0;
     order();
     done

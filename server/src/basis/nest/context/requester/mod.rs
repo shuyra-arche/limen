@@ -9,7 +9,7 @@ use super::{
     RequesterSlotId, TurnMode,
 };
 use crate::metal::identity::treaty::Generation;
-use crate::metal::memory::access::treaty::dma::RequesterDma;
+use crate::metal::memory::access::treaty::command::CommandControl;
 use crate::{
     basis::pend::{self, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
     metal::{identity::treaty::Key, sync::treaty::TurnWorkspace},
@@ -114,7 +114,7 @@ struct Resident {
     qualification: Qualification,
     guarded_nest: Option<NestId>,
     control: RequesterControl<NativeController>,
-    dma: Option<&'static mut dyn RequesterDma>,
+    dma: Option<&'static mut dyn CommandControl>,
     peer: Option<crate::metal::memory::mmu::treaty::device::peer::Peer>,
     input: u32,
     position: Position,

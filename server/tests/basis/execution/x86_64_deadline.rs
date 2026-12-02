@@ -27,7 +27,7 @@ use limen_server::{
     metal::{
         chrono::hpet::Hpet,
         interrupt::x86_64::internal::apic::{CountdownTimer, LocalApic},
-        memory::access::treaty::device::DeviceWindow,
+        memory::access::treaty::register::RegisterWindow,
         platform::boot::treaty::write,
         processor::treaty::{Dispatchers, InstallError, Interrupt, RuntimeTrap},
     },
@@ -108,7 +108,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     let description = boot.acpi().unwrap().hpet().unwrap().expect("original HPET");
     let range = description.registers();
     let window =
-        unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap();
+        unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap();
     let hpet = unsafe { Hpet::prepare(description, window) }
         .unwrap_or_else(|(_, reason)| panic!("HPET preparation: {reason:?}"))
         .start()

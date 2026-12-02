@@ -1,7 +1,7 @@
 //! Physical register access and original directory-pointer readback.
 
 use super::{Description, Directory, Error, Profile};
-use crate::metal::memory::access::treaty::device::DeviceWindow;
+use crate::metal::memory::access::treaty::register::RegisterWindow;
 use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
 const CAPABILITIES: usize = 0;
@@ -89,7 +89,7 @@ impl Directory {
 
 /// Owns one admitted register file and its required ordering.
 pub(super) struct Registers<'a> {
-    window: DeviceWindow<'a>,
+    window: RegisterWindow<'a>,
     order: DeviceOrder,
     description: Description,
 }
@@ -99,7 +99,7 @@ impl<'a> Registers<'a> {
     /// The window is the exclusive, actual little-endian IOMMU register
     /// mapping. All accesses and external users obey the controller contract.
     pub(super) unsafe fn admit(
-        window: &'a mut DeviceWindow<'_>,
+        window: &'a mut RegisterWindow<'_>,
         order: DeviceOrder,
     ) -> Result<(Self, DirectoryWord), Error> {
         unsafe { Self::from_owned(window.reborrow(), order) }.map_err(|(_, error)| error)
@@ -108,9 +108,9 @@ impl<'a> Registers<'a> {
     /// Take the original exclusive window so an independent owner can hold it
     /// across calls and return it only after the selected configuration exits.
     pub(super) unsafe fn from_owned(
-        mut window: DeviceWindow<'a>,
+        mut window: RegisterWindow<'a>,
         order: DeviceOrder,
-    ) -> Result<(Self, DirectoryWord), (DeviceWindow<'a>, Error)> {
+    ) -> Result<(Self, DirectoryWord), (RegisterWindow<'a>, Error)> {
         let checked = (|| {
             let caps =
                 u64::from_le(unsafe { window.read_u64(CAPABILITIES) }.map_err(|_| Error::Window)?);
@@ -138,7 +138,7 @@ impl<'a> Registers<'a> {
     }
 
     #[cfg(limen_cooperative)]
-    pub(super) fn release(self) -> DeviceWindow<'a> {
+    pub(super) fn release(self) -> RegisterWindow<'a> {
         self.window
     }
 
@@ -168,7 +168,7 @@ impl<'a> Registers<'a> {
         unsafe { read_directory(&mut self.window) }
     }
 
-    pub(super) fn debug_window(&mut self) -> Result<DeviceWindow<'_>, Error> {
+    pub(super) fn debug_window(&mut self) -> Result<RegisterWindow<'_>, Error> {
         if !self.description.debug_translation() {
             return Err(Error::Mode);
         }
@@ -181,12 +181,12 @@ impl<'a> Registers<'a> {
         self.window.subrange(physical).map_err(|_| Error::Window)
     }
 
-    pub(super) fn queue_window(&mut self) -> (&mut DeviceWindow<'a>, &DeviceOrder) {
+    pub(super) fn queue_window(&mut self) -> (&mut RegisterWindow<'a>, &DeviceOrder) {
         (&mut self.window, &self.order)
     }
 }
 
-unsafe fn read_directory(window: &mut DeviceWindow<'_>) -> Result<DirectoryWord, Error> {
+unsafe fn read_directory(window: &mut RegisterWindow<'_>) -> Result<DirectoryWord, Error> {
     let word = u64::from_le(unsafe { window.read_u64(DDTP) }.map_err(|_| Error::Window)?);
     if word & BUSY != 0 {
         return Err(Error::Busy);

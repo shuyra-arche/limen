@@ -1,5 +1,5 @@
 //! Bus-master command access for one exclusively held PCI endpoint.
-use crate::metal::memory::access::treaty::device::DeviceWindow;
+use crate::metal::memory::access::treaty::register::RegisterWindow;
 use limen_treaty::model::PhysicalRange;
 
 pub mod memory_decode;
@@ -17,7 +17,7 @@ pub enum Error {
 
 /// Holds the configuration window independently of the endpoint's DMA maps.
 pub struct EcamBusMaster<'a> {
-    configuration: DeviceWindow<'a>,
+    configuration: RegisterWindow<'a>,
     order: fn(),
     identity: u32,
 }
@@ -29,9 +29,9 @@ impl<'a> EcamBusMaster<'a> {
     /// identity (including across reset or removal) for this ownership period.
     /// The platform must permit byte command accesses and supply PCI ordering.
     pub unsafe fn admit(
-        mut configuration: DeviceWindow<'a>,
+        mut configuration: RegisterWindow<'a>,
         order: fn(),
-    ) -> Result<Self, (DeviceWindow<'a>, Error)> {
+    ) -> Result<Self, (RegisterWindow<'a>, Error)> {
         let page = configuration.physical();
         if page.length().get() != 4096
             || !page.start().get().is_multiple_of(4096)
@@ -74,7 +74,7 @@ impl<'a> EcamBusMaster<'a> {
         self.set(true)
     }
 
-    pub fn into_configuration(self) -> DeviceWindow<'a> {
+    pub fn into_configuration(self) -> RegisterWindow<'a> {
         self.configuration
     }
 

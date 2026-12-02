@@ -630,7 +630,10 @@ fn construct(boot: &Boot<'_>) -> Prepared {
         .ok()
         .unwrap();
     let id = owner.id();
-    assert_eq!(nest().observe(id).unwrap().root, Some(root.id));
+    assert_eq!(
+        nest().observe_context(owner.context()).unwrap().root,
+        Some(root.id)
+    );
     check_refs(id, Phase::Open, 0);
     let vacant = (1..256).find(|&index| index != slot).unwrap() as u64;
     let base = vacant << 39;

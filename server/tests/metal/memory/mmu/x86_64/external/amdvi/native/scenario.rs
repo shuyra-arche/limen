@@ -8,7 +8,7 @@ mod binding;
 use super::edu::{self, Endpoint, REQUESTER};
 use core::{arch::x86_64::_mm_mfence, mem::MaybeUninit};
 use limen_server::metal::{
-    memory::access::treaty::device::DeviceWindow,
+    memory::access::treaty::register::RegisterWindow,
     memory::mmu::{
         external::amdvi::{
             Controller, Error, Storage,
@@ -52,7 +52,7 @@ fn settle(controller: &mut Controller<'_>, mut result: Result<(), Error>) {
 
 pub(super) fn check(boot: Boot<'_>) {
     static mut SELECTIONS: [u8; 256] = [0; 256];
-    static mut WINDOW: MaybeUninit<DeviceWindow<'static>> = MaybeUninit::uninit();
+    static mut WINDOW: MaybeUninit<RegisterWindow<'static>> = MaybeUninit::uninit();
     static mut ADMISSIONS: MaybeUninit<Admissions> = MaybeUninit::uninit();
     let unit = boot.acpi().unwrap().ivhd().unwrap().unwrap();
     // The trusted image enters once and preserves the original IVHD selection
@@ -69,7 +69,7 @@ pub(super) fn check(boot: Boot<'_>) {
     assert_eq!(base, unit.registers().start().get());
     let window = unsafe {
         (&mut *(&raw mut WINDOW))
-            .write(DeviceWindow::admit(unit.registers(), InternalAddress::new(base)).unwrap())
+            .write(RegisterWindow::admit(unit.registers(), InternalAddress::new(base)).unwrap())
     };
     let mut endpoint = Endpoint::open();
     let data = (&raw mut PAYLOAD).cast::<u32>();

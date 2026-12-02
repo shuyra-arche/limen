@@ -1,6 +1,6 @@
 //! Arm SMMUv3 non-secure stage-two control for one physical interface.
 
-use crate::metal::memory::access::treaty::device::DeviceWindow;
+use crate::metal::memory::access::treaty::register::RegisterWindow;
 use binding::Bindings;
 pub use binding::{Binding, Context};
 use command::Commands;
@@ -75,7 +75,7 @@ impl<'a> Controller<'a> {
     /// pinned stream table, compatible with the current CR1 access attributes.
     /// Preserve this physical scope's sequence across reset and re-admission.
     pub unsafe fn admit(
-        window: &'a mut DeviceWindow<'_>,
+        window: &'a mut RegisterWindow<'_>,
         order: DeviceOrder,
         storage: Storage<'a>,
     ) -> Result<Self, Error> {

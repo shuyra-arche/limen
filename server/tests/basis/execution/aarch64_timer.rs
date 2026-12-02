@@ -25,7 +25,7 @@ use limen_server::{
             },
             internal::timer::GenericTimer,
         },
-        memory::access::treaty::device::DeviceWindow,
+        memory::access::treaty::register::RegisterWindow,
         platform::description::treaty::devicetree::DeviceTree,
         processor::treaty::Dispatchers,
     },
@@ -57,7 +57,7 @@ pub(super) struct Prepared {
     pub(super) description: GenericTimer<'static>,
     pub(super) receiver: CpuInterface<'static>,
     pub(super) ppi: Ppi<'static, 'static>,
-    pub(super) distributor: DeviceWindow<'static>,
+    pub(super) distributor: RegisterWindow<'static>,
     pub(super) control: u32,
     pub(super) complete: fn() -> !,
 }
@@ -98,8 +98,8 @@ pub(super) fn run(mut boot: Boot<'_>, scenario: fn(Prepared) -> !, complete: fn(
     unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher")
 }
 
-fn window(range: PhysicalRange) -> DeviceWindow<'static> {
-    unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() }
+fn window(range: PhysicalRange) -> RegisterWindow<'static> {
+    unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() }
 }
 
 /// The original Counter is resident after this fixture's native setup.
