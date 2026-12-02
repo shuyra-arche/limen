@@ -267,7 +267,11 @@ unsafe fn check_denied_audience(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &FIRST_ACCESS,
             Fast,
         )
@@ -401,7 +405,11 @@ unsafe fn check_translations(
         DATA_CONSTRUCTION.prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_EXECUTE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_EXECUTE
+            ),
             &FIRST_ACCESS,
             Fast
         ),
@@ -442,7 +450,11 @@ unsafe fn check_translations(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(audience, Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                audience,
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &FIRST_ACCESS,
             Fast,
         )
@@ -451,7 +463,11 @@ unsafe fn check_translations(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             &SECOND_ACCESS,
             Fast,
         )
@@ -665,7 +681,11 @@ unsafe fn check_translations(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &FIRST_ACCESS,
             Fast,
         )
@@ -829,7 +849,11 @@ unsafe fn check_translations(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &FIRST_ACCESS,
             Fast,
         )
@@ -911,7 +935,11 @@ unsafe fn check_translations(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &FIRST_ACCESS,
             Fast,
         )
@@ -1097,7 +1125,11 @@ unsafe fn check_cell_closure(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &FIRST_ACCESS,
             Fast,
         )
@@ -1106,7 +1138,11 @@ unsafe fn check_cell_closure(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &SECOND_ACCESS,
             Fast,
         )
@@ -1418,7 +1454,11 @@ unsafe fn check_cell_closure(
         DATA_CONSTRUCTION.prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ
+            ),
             &FIRST_ACCESS,
             Fast
         ),
@@ -1691,7 +1731,11 @@ unsafe fn check_maintenance(
         DATA_CONSTRUCTION.prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ
+            ),
             &FIRST_ACCESS,
             Fast
         ),
@@ -1825,7 +1869,11 @@ unsafe fn check_maintenance(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             &FIRST_ACCESS,
             Fast,
         )
@@ -1834,7 +1882,11 @@ unsafe fn check_maintenance(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &SECOND_ACCESS,
             Fast,
         )
@@ -2546,7 +2598,11 @@ unsafe fn check_expansion(
         .prepare(
             cell,
             short,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &SECOND_ACCESS,
             Fast,
         )
@@ -2568,7 +2624,11 @@ unsafe fn check_expansion(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &SECOND_ACCESS,
             Fast,
         )
@@ -2600,7 +2660,11 @@ unsafe fn check_expansion(
             DATA_CONSTRUCTION.prepare(
                 cell,
                 bytes,
-                cell::AccessRequest::for_context(owner.context(), Rights::READ),
+                cell::AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ
+                ),
                 &FIRST_ACCESS,
                 Fast
             ),
@@ -2636,7 +2700,11 @@ unsafe fn check_expansion(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             &SECOND_ACCESS,
             Fast,
         )
@@ -2646,7 +2714,11 @@ unsafe fn check_expansion(
         DATA_CONSTRUCTION.prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ
+            ),
             &FIRST_ACCESS,
             Fast
         ),
@@ -2688,7 +2760,11 @@ unsafe fn check_expansion_retirement(
             .prepare(
                 cell,
                 bytes,
-                cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                cell::AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ_WRITE,
+                ),
                 &FIRST_ACCESS,
                 Fast,
             )
@@ -2727,7 +2803,11 @@ unsafe fn check_expansion_retirement(
             DATA_CONSTRUCTION.prepare(
                 cell,
                 bytes,
-                cell::AccessRequest::for_context(owner.context(), Rights::READ),
+                cell::AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ
+                ),
                 &SECOND_ACCESS,
                 Fast
             ),
@@ -2764,7 +2844,11 @@ unsafe fn check_expansion_retirement(
             .prepare(
                 cell,
                 bytes,
-                cell::AccessRequest::for_context(owner.context(), Rights::READ),
+                cell::AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ,
+                ),
                 &SECOND_ACCESS,
                 Fast,
             )
@@ -2773,7 +2857,11 @@ unsafe fn check_expansion_retirement(
             .prepare(
                 cell,
                 bytes,
-                cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                cell::AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ_WRITE,
+                ),
                 &FIRST_ACCESS,
                 Fast,
             )

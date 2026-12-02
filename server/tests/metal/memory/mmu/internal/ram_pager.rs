@@ -36,6 +36,7 @@ struct Route {
     queue: &'static delivery::Queue,
     pull: pend::HoldingAccess<delivery::Pull>,
     context: ContextId,
+    qualification: nest::QualificationId,
     permit: Permit,
     span: SpanId,
     address: u64,
@@ -90,6 +91,7 @@ pub(super) fn start(
     assert_eq!(fault_delivery::deliver(), Err(execution::Error::Gone));
     assert!(queue.claim(pull, Fast).unwrap().is_none());
     smp::fault_work(Step::End);
+    let qualification = owner.qualification().id();
     let select = |context, receiver| {
         fill.flat
             .select_recoverable(
@@ -98,7 +100,7 @@ pub(super) fn start(
                 &fill.select,
                 &RECOVERED_CELL,
                 fill.bytes,
-                cell::AccessRequest::for_context(context, Rights::READ_WRITE),
+                cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE),
                 receiver,
                 Fast,
             )
@@ -136,6 +138,7 @@ pub(super) fn start(
         Ok(ProjectionProgress::Active)
     );
     let route = Route {
+        qualification: owner.qualification().id(),
         nest,
         queue,
         pull,
@@ -303,7 +306,7 @@ fn publish(
             &fill.select,
             &RECOVERED_CELL,
             fill.bytes,
-            cell::AccessRequest::for_context(route.context, Rights::READ),
+            cell::AccessRequest::for_admitted(route.context, route.qualification, Rights::READ),
             &RESTORED,
             Fast,
         )

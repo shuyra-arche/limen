@@ -456,7 +456,7 @@ impl NestWorker<'_, '_> {
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
         unsafe {
-            self.map_checked::<{ 4 + MAX_DEPTH }>(
+            self.map_checked::<{ 5 + MAX_DEPTH }>(
                 placement.into(),
                 address,
                 receiver,
@@ -491,6 +491,7 @@ pub(in crate::basis::nest) struct MapInput {
     access: cell::PreparedAccess,
     leaf: crate::metal::memory::mmu::treaty::LeafAccess,
     authorization: Option<crate::basis::pend::Registration>,
+    qualification: &'static super::Qualification,
 }
 
 impl Editor<'_, '_, '_> {
@@ -511,6 +512,7 @@ impl Editor<'_, '_, '_> {
         let range: limen_treaty::model::NestRange =
             address.range(physical.length()).ok_or(Error::Scope)?.into();
         let binding = self.binding;
+        let qualification = binding.qualification()?;
         let authorization = binding.state().acquire(|state| {
             state.prepare_mapping(binding.context(), placement, range, recoverable)?;
             match placement {
@@ -534,6 +536,7 @@ impl Editor<'_, '_, '_> {
             access: input,
             leaf,
             authorization,
+            qualification,
         })
     }
 
@@ -545,6 +548,7 @@ impl Editor<'_, '_, '_> {
         mode: TurnMode,
     ) -> Result<(), Error> {
         plan.insert(self.binding.state()).expect("original Nest");
+        input.qualification.plan(plan)?;
         input.access.plan(plan);
         if let Some(source) = source {
             source.plan(plan)?;
@@ -575,6 +579,7 @@ impl Editor<'_, '_, '_> {
         source: Option<&dyn MappingSource>,
         context_permit: Option<crate::basis::pend::HoldingAccess<super::ContextPermit>>,
     ) -> Result<ProjectionId, Error> {
+        candidate.qualification.check_open(held)?;
         let binding = self.binding;
         let input = &candidate.access;
         let (placement, range, leaf, authorization) = (

@@ -82,7 +82,7 @@ impl<'a> Parked<'a> {
     ) -> Result<RecoveryAttempt, Error> {
         let binding = self.binding()?;
         let retry = binding.owner().prepare_fault_retry(self.notice)?;
-        let mut space = TurnWorkspace::<{ 8 + 3 * pend::MAX_DEPTH }>::new();
+        let mut space = TurnWorkspace::<{ 9 + 3 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         retry.plan(&mut plan)?;
         plan.insert(&self.units.state).expect("Unit");
@@ -113,7 +113,7 @@ impl<'a> Parked<'a> {
         let binding = self.binding()?;
         let result = binding
             .owner()
-            .with_recovery_ready::<{ 9 + 3 * pend::MAX_DEPTH }, _>(
+            .with_recovery_ready::<{ 10 + 3 * pend::MAX_DEPTH }, _>(
                 self.notice.attempt,
                 TurnMode::Slow,
                 |plan| {

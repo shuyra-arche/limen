@@ -79,7 +79,11 @@ pub(super) fn check(
                         &select,
                         &RECOVERED_CELL,
                         bytes,
-                        cell::AccessRequest::for_context(context, Rights::READ_WRITE),
+                        cell::AccessRequest::for_admitted(
+                            context,
+                            owner.qualification().id(),
+                            Rights::READ_WRITE,
+                        ),
                         &RACING,
                         Fast,
                     )
@@ -171,6 +175,7 @@ fn check_publication(
     let retry = nest.retry_recovery(first, Fast).unwrap();
     assert_ne!(retry, first);
     assert_eq!(nest.recovery_decision(first), Err(nest::Error::Gone));
+    let qualification = owner.qualification().id();
     let prepare = |slot| {
         flat.select_recoverable(
             held,
@@ -178,7 +183,7 @@ fn check_publication(
             &select,
             &RECOVERED_CELL,
             bytes,
-            cell::AccessRequest::for_context(terms.context, Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(terms.context, qualification, Rights::READ_WRITE),
             slot,
             Fast,
         )
@@ -232,7 +237,11 @@ fn check_publication(
                     &select,
                     &RECOVERED_CELL,
                     bytes,
-                    cell::AccessRequest::for_context(context, Rights::READ),
+                    cell::AccessRequest::for_admitted(
+                        context,
+                        owner.qualification().id(),
+                        Rights::READ,
+                    ),
                     &PEER_INPUT,
                     Fast,
                 )
@@ -271,7 +280,11 @@ fn check_publication(
                 &select,
                 &RECOVERED_CELL,
                 bytes,
-                cell::AccessRequest::for_context(context, Rights::READ),
+                cell::AccessRequest::for_admitted(
+                    context,
+                    owner.qualification().id(),
+                    Rights::READ,
+                ),
                 &PEER_INPUT,
                 Fast,
             )
@@ -386,7 +399,11 @@ fn check_publication(
                     &select,
                     &RECOVERED_CELL,
                     bytes,
-                    cell::AccessRequest::for_context(context, Rights::READ),
+                    cell::AccessRequest::for_admitted(
+                        context,
+                        owner.qualification().id(),
+                        Rights::READ,
+                    ),
                     &FIRST_ON_PEER,
                     Fast,
                 )

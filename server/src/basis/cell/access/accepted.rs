@@ -8,7 +8,7 @@ use super::super::{
     AccessConsumer, AccessId, AccessPreparation, AccessState, Admission, Audience, CellAccess,
     CellOrigin, CellSlot, Error, OrdinaryMaterial, Rights, Role, TurnAccess, TurnPlan,
 };
-use super::audience::{ConsumerKey, SourceSelection, SubjectSelection};
+use super::audience::{ConsumerKey, SourceSelection};
 
 fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
     let start = base
@@ -251,17 +251,12 @@ pub(crate) struct AcceptedAccess {
 impl AcceptedAccess {
     pub(in crate::basis) fn admits_unit(
         &self,
-        context: crate::basis::nest::identity::ContextId,
+        context: crate::basis::nest::ContextId,
+        qualification: crate::basis::nest::QualificationId,
         unit: crate::basis::unit::UnitId,
     ) -> bool {
-        let allows = |audience| match audience {
-            Audience::Execution(original, SubjectSelection::Admitted) => original == context,
-            Audience::Execution(original, SubjectSelection::Units(members)) => {
-                original == context && members.contains(&unit)
-            }
-            _ => false,
-        };
-        allows(self.audience) && allows(self.target)
+        self.audience.allows_unit(context, qualification, unit)
+            && self.target.allows_unit(context, qualification, unit)
     }
 
     pub(in crate::basis) fn requester(

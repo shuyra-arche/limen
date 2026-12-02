@@ -81,13 +81,18 @@ impl Nest {
             return Err(Error::Scope);
         }
         let range: NestRange = address.range(physical.length()).ok_or(Error::Scope)?.into();
-        let mut ws = TurnWorkspace::<{ 4 + 2 * HOLDING_TURNS }>::new();
+        let qualification = self
+            .state
+            .acquire(|state| state.cpu_qualification(context))??;
+        let mut ws = TurnWorkspace::<{ 5 + 2 * HOLDING_TURNS }>::new();
         let mut plan = ws.plan();
         plan.insert(&self.state).expect("Nest");
         input.plan(&mut plan);
+        qualification.plan(&mut plan)?;
         management.plan(&mut plan).map_err(Error::Pend)?;
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
+            qualification.check_open(held)?;
             if !management
                 .resolve(held)
                 .map_err(Error::Pend)?
@@ -152,12 +157,17 @@ impl Nest {
     ) -> Result<(), Error> {
         let binding = NestLocator::new(self, id.context().nest());
         let admission = binding.projection_admission(id)?;
-        let mut workspace = TurnWorkspace::<{ 2 + 2 * MAX_DEPTH + HOLDING_TURNS }>::new();
+        let qualification = self
+            .state
+            .acquire(|state| state.cpu_qualification(id.context()))??;
+        let mut workspace = TurnWorkspace::<{ 3 + 2 * MAX_DEPTH + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.state).expect("Nest owner");
+        qualification.plan(&mut plan)?;
         admission.plan(&mut plan)?;
         permit.plan(&mut plan).map_err(Error::Pend)?;
         plan.acquire(mode, |held| {
+            qualification.check_open(held)?;
             if !permit
                 .resolve(held)
                 .map_err(Error::Pend)?

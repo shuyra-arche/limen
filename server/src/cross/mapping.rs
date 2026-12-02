@@ -54,7 +54,7 @@ impl NestWorker<'_, '_> {
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
         unsafe {
-            self.map_checked::<{ 7 + MAX_DEPTH }>(
+            self.map_checked::<{ 8 + MAX_DEPTH }>(
                 Placement::Reserved(span),
                 address,
                 receiver,

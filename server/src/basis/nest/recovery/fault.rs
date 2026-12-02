@@ -15,6 +15,7 @@ pub(crate) struct FaultTarget {
     pub terms: RecoveryAddress,
     binding: ContextRef,
     route: delivery::route::FaultRoute,
+    qualification: &'static crate::basis::nest::Qualification,
 }
 impl NestWorker<'_, '_> {
     pub(crate) fn with_fault_usage(
@@ -92,6 +93,7 @@ impl FaultCandidate {
                 binding: self.binding,
                 terms: self.terms,
                 route,
+                qualification: state.cpu_qualification(self.binding.context())?,
             })
         })?
     }
@@ -102,10 +104,12 @@ impl FaultTarget {
         self.binding.nest.slot
     }
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+        self.qualification.plan(plan)?;
         self.route.queue.plan(plan)?;
         self.route.grant.plan_admission(plan).map_err(Error::Pend)
     }
     pub(crate) fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        self.qualification.check_open(held)?;
         self.binding.check_current(held)?;
         let state = held.access(self.binding.state()).expect("original Nest");
         let (source, extent) = state.checked_recovery_extent(self.terms)?;

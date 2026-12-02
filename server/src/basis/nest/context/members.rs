@@ -129,12 +129,16 @@ impl super::super::State {
         audience: Option<crate::basis::cell::Audience>,
     ) -> Result<crate::basis::cell::Audience, Error> {
         use crate::basis::cell::{AccessRequest, Audience, SubjectSelection};
-        let Some(Audience::Execution(context, SubjectSelection::Units(allowed))) = audience else {
-            return Ok(Audience::Execution(id, SubjectSelection::Admitted));
+        let qualification = self.cpu_qualification(id)?.id();
+        let Some(allowed) =
+            audience.and_then(|audience| audience.selected_units(id, qualification))
+        else {
+            return Ok(Audience::units(
+                id,
+                qualification,
+                SubjectSelection::Admitted,
+            ));
         };
-        if context != id {
-            return Err(Error::Cell(crate::basis::cell::Error::Scope));
-        }
         let count = self.context_record(id)?.units;
         if count != 0 {
             let members = self.members.as_ref().ok_or(Error::Scope)?;
@@ -156,8 +160,9 @@ impl super::super::State {
                 return Err(Error::Scope);
             }
         }
-        Ok(Audience::Execution(
-            context,
+        Ok(Audience::units(
+            id,
+            qualification,
             SubjectSelection::Units(allowed),
         ))
     }

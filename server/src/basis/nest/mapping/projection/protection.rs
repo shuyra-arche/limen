@@ -39,7 +39,7 @@ impl NestWorker<'_, '_> {
         mode: TurnMode,
     ) -> Result<u64, Error> {
         self.projection_editor()
-            .begin_protect::<{ 7 + 2 * MAX_DEPTH }>(
+            .begin_protect::<{ 8 + 2 * MAX_DEPTH }>(
                 id,
                 revision,
                 rights,
@@ -62,7 +62,7 @@ impl NestWorker<'_, '_> {
     ) -> Result<ProtectId, Error> {
         let revision = self
             .projection_editor()
-            .begin_protect::<{ 8 + 2 * MAX_DEPTH }>(
+            .begin_protect::<{ 9 + 2 * MAX_DEPTH }>(
                 id,
                 revision,
                 rights,
@@ -85,7 +85,7 @@ impl Editor<'_, '_, '_> {
         replacement: Option<(&'static AccessPreparation, AccessId)>,
         mode: TurnMode,
     ) -> Result<u64, Error> {
-        self.begin_protect::<{ 8 + 2 * MAX_DEPTH + HOLDING_TURNS }>(
+        self.begin_protect::<{ 9 + 2 * MAX_DEPTH + HOLDING_TURNS }>(
             request.id,
             request.revision,
             request.rights,
@@ -120,6 +120,7 @@ impl Editor<'_, '_, '_> {
             return Err(Error::Scope);
         }
         let binding = self.binding;
+        let qualification = binding.qualification()?;
         let (slot, grants, recovery) = binding.state().acquire(|state| {
             state.record(binding.id())?;
             let slot = state.view(id)?.projection.access.slot();
@@ -143,6 +144,7 @@ impl Editor<'_, '_, '_> {
         let mut workspace = TurnWorkspace::<TURNS>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
         slot.plan(&mut plan);
         if let Some(r) = recovery {
             r.source.plan(&mut plan).map_err(Error::Flat)?;
@@ -162,6 +164,7 @@ impl Editor<'_, '_, '_> {
             permit.plan(&mut plan).map_err(Error::Pend)?;
         }
         plan.acquire(mode, |held| {
+            qualification.check_open(held)?;
             if let Some(permit) = operation
                 && !permit
                     .resolve(held)

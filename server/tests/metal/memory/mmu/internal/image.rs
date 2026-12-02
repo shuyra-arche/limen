@@ -105,7 +105,7 @@ pub(crate) unsafe fn check(
         fixture.source.prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), rights),
+            cell::AccessRequest::for_admitted(owner.context(), owner.qualification().id(), rights),
             &fixture.access,
             Fast,
         )
@@ -162,7 +162,11 @@ pub(crate) unsafe fn check(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_EXECUTE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_EXECUTE,
+            ),
             &fixture.access,
             Fast,
         )

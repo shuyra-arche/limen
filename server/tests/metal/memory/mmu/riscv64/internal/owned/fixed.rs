@@ -26,6 +26,8 @@ static INPUT: AccessPreparation = AccessPreparation::new();
 static DIRECT: ByteRequest = ByteRequest::new();
 static BYTE_INPUT: AccessPreparation = AccessPreparation::new();
 type BytePermit = pend::HoldingAccess<Permit>;
+static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+
 pub(super) struct Input {
     nest: &'static Nest,
     cell: CellId,
@@ -78,6 +80,7 @@ fn open(input: &Input) -> Fixed {
                 ContextPublication::new(&GRANT, &CLOSE)
             },
             &control,
+            &QUALIFICATION,
             Fast,
         )
     }
@@ -126,7 +129,7 @@ fn seed_byte(fixed: Fixed, cell: CellId) -> BytePermit {
         DATA.prepare(
             cell,
             region,
-            AccessRequest::for_context(fixed.context, Rights::READ_WRITE),
+            AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ_WRITE),
             &INPUT,
             Fast
         ),
@@ -168,7 +171,7 @@ fn map(
         .prepare(
             cell,
             region,
-            AccessRequest::for_context(context, Rights::READ_WRITE),
+            AccessRequest::for_admitted(context, QUALIFICATION.id(), Rights::READ_WRITE),
             &INPUT,
             Fast,
         )
@@ -353,7 +356,7 @@ fn retire(
         .prepare(
             cell,
             region,
-            AccessRequest::for_context(context, Rights::READ_WRITE),
+            AccessRequest::for_admitted(context, QUALIFICATION.id(), Rights::READ_WRITE),
             &INPUT,
             Fast,
         )
@@ -432,7 +435,7 @@ fn map_neighbor(
         .prepare(
             cell,
             bytes,
-            AccessRequest::for_context(fixed.context, Rights::READ),
+            AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ),
             &ADMIT,
             Fast,
         )

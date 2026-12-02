@@ -67,7 +67,16 @@ impl NestWorker<'_, '_> {
         if id.nest() != binding.id() {
             return Err(Error::Scope);
         }
-        binding.state().acquire(|state| {
+        let qualification = binding
+            .state()
+            .acquire(|state| state.cpu_qualification(id))??;
+        let mut space = super::TurnWorkspace::<2>::new();
+        let mut plan = space.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
+        plan.acquire(super::TurnMode::Fast, |held| {
+            qualification.check_open(held)?;
+            let state = held.access(binding.state()).expect("original Nest");
             if state.record(binding.id())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }
@@ -112,6 +121,7 @@ struct Original {
     nest: &'static Nest,
     id: ContextId,
     processor: usize,
+    qualification: &'static super::Qualification,
 }
 
 impl Original {
@@ -122,10 +132,16 @@ impl Original {
         installed: Option<Context>,
         editing: Option<super::super::ProjectionId>,
     ) -> Result<Gate, Error> {
-        self.nest.state.acquire(|state| {
+        let mut space = super::TurnWorkspace::<2>::new();
+        let mut plan = space.plan();
+        plan.insert(&self.nest.state).expect("original Nest");
+        self.qualification.plan(&mut plan)?;
+        plan.acquire(super::TurnMode::Fast, |held| {
+            let open = self.qualification.is_open(held);
+            let state = held.access(&self.nest.state).expect("original Nest");
             let parent = state.record(self.id.nest())?.phase;
             let record = state.context_record(self.id)?;
-            if parent == Phase::Open && record.view.phase == Phase::Open {
+            if open && parent == Phase::Open && record.view.phase == Phase::Open {
                 record.cpu = Some(match installed {
                     Some(context) => ProcessorState::Installed(context),
                     None => ProcessorState::Starting(self.processor),
@@ -207,7 +223,14 @@ impl CpuContextSlot {
             return Err(Error::Scope);
         }
         let processor = current.processor();
-        nest.state.acquire(|state| {
+        let qualification = nest.state.acquire(|state| state.cpu_qualification(id))??;
+        let mut space = super::TurnWorkspace::<2>::new();
+        let mut plan = space.plan();
+        plan.insert(&nest.state).expect("original Nest");
+        qualification.plan(&mut plan)?;
+        plan.acquire(super::TurnMode::Fast, |held| {
+            qualification.check_open(held)?;
+            let state = held.access(&nest.state).expect("original Nest");
             if state.record(id.nest())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }
@@ -226,6 +249,7 @@ impl CpuContextSlot {
                 nest,
                 id,
                 processor,
+                qualification,
             });
             record.cpu = Some(ProcessorState::Starting(processor));
             Ok(())

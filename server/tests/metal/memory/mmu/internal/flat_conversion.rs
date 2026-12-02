@@ -172,7 +172,11 @@ pub(super) unsafe fn check(
         .prepare(
             original,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &ACCESS,
             Fast,
         )

@@ -63,7 +63,11 @@ impl Data {
             .prepare(
                 cell,
                 bytes,
-                AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ_WRITE,
+                ),
                 &self.input,
                 Fast,
             )
@@ -399,6 +403,15 @@ pub(super) fn close() {
         .unwrap();
     let original = owner.context();
     let nest = unsafe { (&*(&raw const PEER_NEST)).assume_init_ref() };
+    static QUALIFIED_RESERVE: DirectSlot<nest::NestReserve> = DirectSlot::new();
+    owner.qualification().close().unwrap();
+    assert_eq!(nest.observe(owner.id()).unwrap().phase, nest::Phase::Open);
+    assert!(matches!(
+        owner
+            .reserve_issuer()
+            .issue_reserve(&QUALIFIED_RESERVE, mapping.range, Fast),
+        Err(nest::Error::Shut)
+    ));
     owner.shut_context(original).unwrap();
     assert!((0..(CAPACITY * 8 + 16)).any(|_| {
         unsafe { owner.advance_installed_context_retirement(original, Fast) }.unwrap()

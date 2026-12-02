@@ -19,16 +19,19 @@ impl Editor<'_, '_, '_> {
         input: &PreparedAccess,
         mode: TurnMode,
     ) -> Result<super::ProjectionId, Error> {
+        let qualification = self.binding.qualification()?;
         let binding = self.binding.nest;
         let mapping = id.mapping();
         let admission = binding.projection_admission(id)?;
-        let mut workspace = TurnWorkspace::<{ 12 + HOLDING_TURNS + 3 * MAX_DEPTH }>::new();
+        let mut workspace = TurnWorkspace::<{ 13 + HOLDING_TURNS + 3 * MAX_DEPTH }>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
         input.plan(&mut plan);
         admission.plan(&mut plan)?;
         publish.plan(&mut plan)?;
         plan.acquire(mode, |held| {
+            qualification.check_open(held)?;
             let state = held.access(binding.state()).expect("original Nest");
             let m = state.mappings.original(mapping)?;
             let (target, range) = (m.target, m.range);
@@ -75,7 +78,7 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<bool, Error> {
         Ok(self
-            .with_recovery_ready::<{ 5 + 3 * MAX_DEPTH }, _>(attempt, mode, |_| (), |_| ())?
+            .with_recovery_ready::<{ 6 + 3 * MAX_DEPTH }, _>(attempt, mode, |_| (), |_| ())?
             .is_some())
     }
 
@@ -107,13 +110,23 @@ impl Nest {
             Err(Error::Gone) => return Ok(None),
             Err(e) => return Err(e),
         };
+        let qualification = match self
+            .state
+            .acquire(|state| state.cpu_qualification(id.context()))?
+        {
+            Ok(qualification) => qualification,
+            Err(Error::Gone) => return Ok(None),
+            Err(error) => return Err(error),
+        };
         let mut space = TurnWorkspace::<{ N }>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
         join(&mut plan);
         admission.plan(&mut plan)?;
         grant.plan_admission(&mut plan).map_err(Error::Pend)?;
         let result = plan.acquire(mode, |held| {
+            qualification.check_open(held)?;
             match grant.check_admission(held) {
                 Ok(()) => {}
                 Err(crate::basis::pend::Error::Revoked) => return Ok(None),

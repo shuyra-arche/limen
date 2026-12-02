@@ -20,7 +20,7 @@ pub use members::MemberStorage;
 
 use super::{
     CellPage, ContextId, Error, NativeCustody, Nest, NestId, NestWorker, Phase, Progress,
-    RequesterSlotId, TableId, TurnMode,
+    Qualification, RequesterSlotId, TableId, TurnMode,
 };
 use crate::basis::pend::{BranchRevoker, HoldingAccess};
 use crate::metal::sync::treaty::TurnWorkspace;
@@ -52,6 +52,7 @@ enum CustodyKind {
 
 struct ContextRecord {
     view: ContextObservation,
+    cpu_qualification: Option<&'static Qualification>,
     #[cfg(limen_cooperative)]
     peers: [Option<&'static crate::metal::memory::mmu::internal::Peer>; 2],
     cpu: Option<ProcessorState>,
@@ -182,6 +183,7 @@ impl ContextIndex {
                 phase: Phase::Open,
             },
             cpu: None,
+            cpu_qualification: None,
             #[cfg(limen_cooperative)]
             peers: [None; 2],
             requester: None,
@@ -241,13 +243,24 @@ impl super::State {
         self.contexts.records.get_mut(key).ok_or(Error::Gone)
     }
 
+    pub(super) fn cpu_qualification(
+        &mut self,
+        id: ContextId,
+    ) -> Result<&'static Qualification, Error> {
+        self.context_record(id)?
+            .cpu_qualification
+            .ok_or(Error::Scope)
+    }
+
     pub(super) fn bind_fixed_processor(
         &mut self,
         id: ContextId,
         native: crate::metal::memory::mmu::treaty::Context,
+        qualification: &'static Qualification,
     ) {
         let record = self.context_record(id).expect("new fixed Context");
         record.cpu = Some(ProcessorState::Installed(native));
+        record.cpu_qualification = Some(qualification);
         record.view.custody = Some(CustodyPosition(CustodyKind::Fixed));
         self.record(id.nest()).expect("original Nest").custody = NativeCustody::Fixed(id);
     }
@@ -329,11 +342,13 @@ impl super::State {
         &mut self,
         id: ContextId,
         installed: crate::metal::memory::mmu::treaty::Context,
+        qualification: &'static Qualification,
     ) {
         self.contexts
             .publish(id, Some(CustodyPosition(CustodyKind::Primary)));
         let c = self.context_record(id).expect("original Context");
         c.cpu = Some(ProcessorState::Installed(installed));
+        c.cpu_qualification = Some(qualification);
         let r = self.record(id.nest()).expect("original Nest");
         r.custody = NativeCustody::CpuWorker(Some(id));
     }
@@ -666,7 +681,14 @@ impl NestWorker<'_, '_> {
         {
             return Err((root, Error::Scope));
         }
-        self.publish_context(root, initial, rights, mode, Material::Frozen)
+        self.publish_context(
+            root,
+            initial,
+            rights,
+            Some(self.qualification()),
+            mode,
+            Material::Frozen,
+        )
     }
 }
 
@@ -694,6 +716,7 @@ impl<W> NestWorker<'_, '_, W> {
                 ContextRights::new(&[ContextOperation::Inspect, ContextOperation::Shut])
                     .expect("valid Context rights")
             },
+            None,
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
@@ -727,6 +750,7 @@ impl<W> NestWorker<'_, '_, W> {
                 ])
                 .expect("valid Context rights")
             },
+            None,
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
@@ -763,6 +787,7 @@ impl<W> NestWorker<'_, '_, W> {
                 ])
                 .expect("valid Context rights")
             },
+            None,
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
@@ -776,17 +801,26 @@ impl<W> NestWorker<'_, '_, W> {
         root: R,
         initial: ContextPublication,
         rights: ContextRights,
+        qualification: Option<&'static Qualification>,
         mode: TurnMode,
         retain: impl FnOnce(R) -> Material,
     ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), (R, Error)> {
         let binding = self.locator;
         let mut original = Some(root);
-        let mut workspace = TurnWorkspace::<4>::new();
+        let mut workspace = TurnWorkspace::<5>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
+        if let Some(qualification) = qualification {
+            qualification
+                .plan(&mut plan)
+                .map_err(|error| (original.take().expect("original root"), error))?;
+        }
         initial.plan(&mut plan);
         let result = plan
             .acquire(mode, |held| {
+                if let Some(qualification) = qualification {
+                    qualification.check_open(held)?;
+                }
                 let state = held.access(binding.state()).expect("original Nest");
                 if state.record(binding.id())?.phase != Phase::Open {
                     return Err(Error::Shut);
@@ -806,6 +840,11 @@ impl<W> NestWorker<'_, '_, W> {
                     .expect("preflighted material")[position.index()];
                 assert!(slot.replace(material).is_none());
                 index.publish(id, Some(CustodyPosition(CustodyKind::Resident(position))));
+                index
+                    .records
+                    .get_mut(index.key(id))
+                    .expect("original Context")
+                    .cpu_qualification = qualification;
                 Ok((id, holding, revoker))
             })
             .map_err(Error::from)
@@ -829,7 +868,14 @@ impl NestWorker<'_, '_> {
         slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::Peer>,
     ) -> Result<&'static crate::metal::memory::mmu::internal::Peer, Error> {
         let binding = self.locator;
-        binding.state().acquire(|state| {
+        let qualification = self.qualification();
+        let mut space = TurnWorkspace::<2>::new();
+        let mut plan = space.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
+        plan.acquire(TurnMode::Fast, |held| {
+            qualification.check_open(held)?;
+            let state = held.access(binding.state()).expect("original Nest");
             if state.record(binding.id())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }

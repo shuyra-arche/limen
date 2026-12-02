@@ -871,21 +871,28 @@ impl Editor<'_, '_, '_> {
 /// Discovery releases the Nest between directory slots. Publication checks the
 /// count and every original identity, including any in-flight or closing view.
 pub(crate) const UNIT_VIEW_LIMIT: usize = 3;
-pub(crate) struct UnitViews([Option<ProjectionAdmission>; UNIT_VIEW_LIMIT]);
+pub(crate) struct UnitViews {
+    projections: [Option<ProjectionAdmission>; UNIT_VIEW_LIMIT],
+    qualification: &'static super::super::Qualification,
+}
 
 impl ContextRef {
     pub(crate) fn unit_views(self) -> Result<UnitViews, Error> {
-        let (count, mut next) = self.state().acquire(|state| {
+        let (count, mut next, qualification) = self.state().acquire(|state| {
             Ok::<_, Error>((
                 *state.projection_count(self.context())?,
                 state.context_projection(self.context())?,
+                state.cpu_qualification(self.context())?,
             ))
         })??;
         if count > UNIT_VIEW_LIMIT {
             return Err(Error::Capacity);
         }
-        let mut views = UnitViews([None; UNIT_VIEW_LIMIT]);
-        for entry in &mut views.0 {
+        let mut views = UnitViews {
+            projections: [None; UNIT_VIEW_LIMIT],
+            qualification,
+        };
+        for entry in &mut views.projections {
             let Some(id) = next else {
                 break;
             };
@@ -906,7 +913,8 @@ impl UnitViews {
         &self,
         plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
-        for view in self.0.iter().flatten() {
+        self.qualification.plan(plan)?;
+        for view in self.projections.iter().flatten() {
             view.plan(plan)?;
         }
         Ok(())
@@ -917,11 +925,13 @@ impl UnitViews {
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
         unit: crate::basis::unit::UnitId,
     ) -> Result<(), Error> {
+        self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
-        if *state.projection_count(binding.context())? != self.0.iter().flatten().count() {
+        if *state.projection_count(binding.context())? != self.projections.iter().flatten().count()
+        {
             return Err(Error::Busy);
         }
-        for view in self.0.iter().flatten() {
+        for view in self.projections.iter().flatten() {
             view.with_view(
                 binding.nest,
                 super::Backend::InstalledCpu,
@@ -930,11 +940,11 @@ impl UnitViews {
                     if record.projection.phase != ProjectionPhase::Active {
                         return Err(Error::Shut);
                     }
-                    if !record
-                        .projection
-                        .access
-                        .admits_unit(binding.context(), unit)
-                    {
+                    if !record.projection.access.admits_unit(
+                        binding.context(),
+                        self.qualification.id(),
+                        unit,
+                    ) {
                         return Err(Error::Scope);
                     }
                     Ok(())

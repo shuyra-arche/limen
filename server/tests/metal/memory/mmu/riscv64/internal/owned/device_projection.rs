@@ -182,7 +182,11 @@ pub(super) fn check(
         .prepare(
             cell,
             bytes,
-            AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &PRIMARY,
             Fast,
         )
@@ -197,7 +201,7 @@ pub(super) fn check(
     for (range, request, expected) in [
         (
             bytes,
-            AccessRequest::for_context(context, Rights::READ),
+            AccessRequest::for_admitted(context, owner.qualification().id(), Rights::READ),
             wrong_audience,
         ),
         (bytes, device_access(prior), wrong_audience),

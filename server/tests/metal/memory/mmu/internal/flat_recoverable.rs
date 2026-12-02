@@ -485,7 +485,11 @@ pub(crate) unsafe fn check(
         .prepare(
             stage_cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &NATIVE_ACCESS,
             Fast,
         )
@@ -601,6 +605,7 @@ pub(crate) unsafe fn check(
             bytes,
             page,
             context: owner.context(),
+            qualification: owner.qualification().id(),
         };
         let recovery_fill::Restored {
             allocation,
@@ -651,7 +656,11 @@ pub(crate) unsafe fn check(
                 &select,
                 &RECOVERED_CELL,
                 bytes,
-                cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                cell::AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ_WRITE,
+                ),
                 &NATIVE_ACCESS,
                 Fast,
             )
@@ -847,7 +856,11 @@ pub(crate) unsafe fn check(
                     &select,
                     &RECOVERED_CELL,
                     bytes,
-                    cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                    cell::AccessRequest::for_admitted(
+                        owner.context(),
+                        owner.qualification().id(),
+                        Rights::READ_WRITE,
+                    ),
                     &NATIVE_ACCESS,
                     Fast,
                 )
@@ -872,7 +885,11 @@ pub(crate) unsafe fn check(
                     &select,
                     &RECOVERED_CELL,
                     bytes,
-                    cell::AccessRequest::for_context(terms.context, Rights::READ),
+                    cell::AccessRequest::for_admitted(
+                        terms.context,
+                        owner.qualification().id(),
+                        Rights::READ,
+                    ),
                     &ACTIVE,
                     Fast,
                 )
@@ -1109,7 +1126,11 @@ pub(crate) unsafe fn check(
         .prepare(
             stage_cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             &NATIVE_ACCESS,
             Fast,
         )

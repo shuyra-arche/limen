@@ -165,7 +165,11 @@ pub(super) fn check(
             .prepare(
                 cell,
                 bytes,
-                cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                cell::AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ_WRITE,
+                ),
                 &PRIMARY,
                 Fast,
             )
@@ -191,15 +195,17 @@ pub(super) fn check(
         let wrong_scope = owner
             .prepare_project(mapping.mapping(), context, inspect, Rights::READ)
             .unwrap();
+        let qualification = owner.qualification().id();
         let prepare = |bytes| {
             SOURCE
                 .prepare(
                     cell,
                     bytes,
                     if primary_first {
-                        cell::AccessRequest::for_units(context, &[], Rights::READ).unwrap()
+                        cell::AccessRequest::for_units(context, qualification, &[], Rights::READ)
+                            .unwrap()
                     } else {
-                        cell::AccessRequest::for_context(context, Rights::READ)
+                        cell::AccessRequest::for_admitted(context, qualification, Rights::READ)
                     },
                     &PEER,
                     Fast,
@@ -297,7 +303,11 @@ pub(super) fn check(
                 .prepare(
                     cell,
                     bytes,
-                    cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                    cell::AccessRequest::for_admitted(
+                        owner.context(),
+                        owner.qualification().id(),
+                        Rights::READ_WRITE,
+                    ),
                     &PRIMARY,
                     Fast,
                 )
@@ -320,7 +330,7 @@ pub(super) fn check(
             let widen = owner
                 .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
                 .unwrap();
-            let input = writable(cell, bytes, context);
+            let input = writable(cell, bytes, context, owner.qualification().id());
             issue(Command::Protect(widen, Some(input), Ok(2)));
             issue(Command::Advance(additional, ProjectionProgress::Pending));
             issue(Command::Advance(additional, ProjectionProgress::Active));
@@ -350,7 +360,7 @@ pub(super) fn check(
             let widen = owner
                 .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
                 .unwrap();
-            let input = writable(cell, bytes, context);
+            let input = writable(cell, bytes, context, owner.qualification().id());
             let sweep = revoker.revoke().unwrap();
             issue(Command::Protect(
                 widen,
@@ -429,7 +439,11 @@ pub(super) fn check(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &PRIMARY,
             Fast,
         )
@@ -448,7 +462,11 @@ pub(super) fn check(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(context, Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                context,
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &PEER,
             Fast,
         )
@@ -459,7 +477,7 @@ pub(super) fn check(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(context, Rights::READ),
+            cell::AccessRequest::for_admitted(context, owner.qualification().id(), Rights::READ),
             &PEER,
             Fast,
         )
@@ -469,7 +487,7 @@ pub(super) fn check(
     let change = owner
         .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
         .unwrap();
-    let input = writable(cell, bytes, context);
+    let input = writable(cell, bytes, context, owner.qualification().id());
     close_context(owner, additional, change, input);
     assert_eq!(owner.observe_projection(additional), Err(nest::Error::Gone));
     assert_eq!(
@@ -533,7 +551,11 @@ fn check_reserved(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &PRIMARY,
             Fast,
         )
@@ -553,12 +575,13 @@ fn check_reserved(
             Fast,
         )
         .unwrap();
+    let qualification = owner.qualification().id();
     let access = || {
         SOURCE
             .prepare(
                 cell,
                 bytes,
-                cell::AccessRequest::for_context(context, Rights::READ),
+                cell::AccessRequest::for_admitted(context, qualification, Rights::READ),
                 &PEER,
                 Fast,
             )
@@ -591,7 +614,7 @@ fn check_reserved(
     let widening = owner
         .prepare_protect(extra, 1, Rights::READ_WRITE, admin)
         .unwrap();
-    let replacement = writable(cell, bytes, context);
+    let replacement = writable(cell, bytes, context, owner.qualification().id());
     issue(Command::Protect(widening, Some(replacement), Ok(2)));
     issue(Command::Advance(extra, ProjectionProgress::Pending));
     assert_eq!(
@@ -646,12 +669,17 @@ fn check_reserved(
     );
 }
 
-fn writable(cell: cell::CellId, bytes: ByteRange, context: nest::ContextId) -> AccessId {
+fn writable(
+    cell: cell::CellId,
+    bytes: ByteRange,
+    context: nest::ContextId,
+    qualification: nest::QualificationId,
+) -> AccessId {
     SOURCE
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(context, Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE),
             &PEER,
             Fast,
         )
@@ -693,21 +721,21 @@ fn check_protect(
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let other = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
-    let wrong = writable(cell, other, extra.context());
+    let wrong = writable(cell, other, extra.context(), owner.qualification().id());
     issue(Command::Protect(
         widen,
         Some(wrong),
         Err(nest::Error::Cell(cell::Error::Scope)),
     ));
     PEER.cancel(wrong, Fast).unwrap();
-    let wrong = writable(cell, bytes, owner.context());
+    let wrong = writable(cell, bytes, owner.context(), owner.qualification().id());
     issue(Command::Protect(
         widen,
         Some(wrong),
         Err(nest::Error::Cell(cell::Error::Scope)),
     ));
     PEER.cancel(wrong, Fast).unwrap();
-    let input = writable(cell, bytes, extra.context());
+    let input = writable(cell, bytes, extra.context(), owner.qualification().id());
     issue(Command::Protect(
         denied,
         Some(input),

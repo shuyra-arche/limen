@@ -191,7 +191,7 @@ impl super::super::mapping::Editor<'_, '_, '_> {
             mode,
         )?;
         let mut workspace = crate::metal::sync::treaty::TurnWorkspace::<
-            { 7 + 2 * MAX_DEPTH + HOLDING_TURNS },
+            { 8 + 2 * MAX_DEPTH + HOLDING_TURNS },
         >::new();
         let mut plan = workspace.plan();
         self.stage_map(&candidate, Some(&work), &mut plan, mode)?;

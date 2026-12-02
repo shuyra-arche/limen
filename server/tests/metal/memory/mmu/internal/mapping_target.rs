@@ -30,7 +30,11 @@ pub(super) unsafe fn check(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             &FIRST_ACCESS,
             Fast,
         )
@@ -77,7 +81,11 @@ pub(super) unsafe fn check(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             &FIRST_ACCESS,
             Fast,
         )

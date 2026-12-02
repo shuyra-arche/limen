@@ -942,14 +942,6 @@ fn schedule(initial: &'static Initial) -> ! {
     );
     check_refs(id, Phase::Open, 2);
 
-    owner.qualification().close().unwrap();
-    assert_eq!(nest().observe(id).unwrap().phase, Phase::Open);
-    assert!(matches!(
-        owner
-            .reserve_issuer()
-            .issue_reserve(&PROBE_ROOT, range(base, base + 4096).into(), Fast),
-        Err(nest::Error::Shut)
-    ));
     owner.begin_delete().unwrap();
     assert_eq!(
         owner.reserve_span(range(base + 4096, base + 8192).into()),

@@ -159,6 +159,7 @@ impl Editor<'_, '_, '_> {
             return Err(Error::Busy);
         }
         let binding = self.binding;
+        let qualification = binding.qualification()?;
         let (input, leaf) = cpu_projection_input(receiver, access).map_err(Error::Cell)?;
         let (relation, _, span) = binding
             .state()
@@ -177,9 +178,10 @@ impl Editor<'_, '_, '_> {
             .acquire(|s| s.placement_source(relation.placement))??;
         let physical = input.physical();
         let mut space =
-            TurnWorkspace::<{ 7 + HOLDING_TURNS + 2 * crate::basis::pend::MAX_DEPTH }>::new();
+            TurnWorkspace::<{ 8 + HOLDING_TURNS + 2 * crate::basis::pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
         request.permit.plan(&mut plan).map_err(Error::Pend)?;
         input.plan(&mut plan);
         if let Some(publish) = publish {
@@ -204,6 +206,7 @@ impl Editor<'_, '_, '_> {
         );
         let result = plan
             .acquire(mode, |held| {
+                qualification.check_open(held)?;
                 if !request
                     .permit
                     .resolve(held)

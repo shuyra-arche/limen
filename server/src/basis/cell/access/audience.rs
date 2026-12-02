@@ -49,7 +49,6 @@ impl ConsumerKey {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::basis) enum Audience {
     Direct(ConsumerKey),
-    Execution(ContextId, SubjectSelection),
     Context(ContextAudience),
 }
 
@@ -114,45 +113,87 @@ impl SubjectSelection {
 
 #[cfg(limen_cooperative)]
 impl Audience {
-    fn device(
+    fn selected(
         context: ContextId,
         qualification: QualificationId,
         sources: SourceSelection,
+        subjects: SubjectSelection,
     ) -> Self {
         Self::Context(ContextAudience {
             context,
             qualification,
             sources,
-            subjects: SubjectSelection::Any,
+            subjects,
         })
     }
 
     pub(in crate::basis) fn qualified_sources(context: ContextId, scope: QualificationId) -> Self {
-        Self::device(context, scope, SourceSelection::Open)
+        Self::selected(context, scope, SourceSelection::Open, SubjectSelection::Any)
     }
 
     pub(in crate::basis) fn selected_source(context: ContextId, source: RequesterSlotId) -> Self {
-        Self::device(
+        Self::selected(
             context,
             source.qualification(),
             SourceSelection::Slot(source),
+            SubjectSelection::Any,
         )
     }
 
     pub(in crate::basis) fn reserved_source(reservation: AssociationId) -> Self {
-        Self::device(
+        Self::selected(
             reservation.context,
             reservation.source.qualification(),
             SourceSelection::Association(reservation),
+            SubjectSelection::Any,
         )
+    }
+
+    pub(in crate::basis) fn units(
+        context: ContextId,
+        qualification: QualificationId,
+        subjects: SubjectSelection,
+    ) -> Self {
+        Self::selected(context, qualification, SourceSelection::Open, subjects)
+    }
+
+    pub(in crate::basis) fn selected_units(
+        self,
+        context: ContextId,
+        qualification: QualificationId,
+    ) -> Option<&'static [UnitId]> {
+        match self {
+            Self::Context(ContextAudience {
+                context: original,
+                qualification: scope,
+                subjects: SubjectSelection::Units(units),
+                ..
+            }) if original == context && scope == qualification => Some(units),
+            _ => None,
+        }
+    }
+
+    pub(in crate::basis::cell) fn allows_unit(
+        self,
+        context: ContextId,
+        qualification: QualificationId,
+        unit: UnitId,
+    ) -> bool {
+        let Self::Context(audience) = self else {
+            return false;
+        };
+        audience.context == context
+            && audience.qualification == qualification
+            && audience.sources == SourceSelection::Open
+            && match audience.subjects {
+                SubjectSelection::Any | SubjectSelection::Admitted => true,
+                SubjectSelection::Units(members) => members.contains(&unit),
+            }
     }
 
     pub(in crate::basis::cell) fn covers(self, child: Self) -> bool {
         match (self, child) {
             (Self::Direct(parent), Self::Direct(child)) => parent == child,
-            (Self::Execution(parent, allowed), Self::Execution(child, selected)) => {
-                parent == child && allowed.covers(selected)
-            }
             (Self::Context(parent), Self::Context(child)) => {
                 parent.context == child.context
                     && parent.qualification == child.qualification
@@ -212,6 +253,7 @@ impl AccessRequest {
     /// Authorize exactly these Unit generations, including an empty population.
     pub fn for_units(
         context: ContextId,
+        qualification: QualificationId,
         members: &'static [UnitId],
         rights: Rights,
     ) -> Result<Self, Error> {
@@ -220,8 +262,9 @@ impl AccessRequest {
         }
         Ok(Self {
             rights,
-            audience: Some(Audience::Execution(
+            audience: Some(Audience::units(
                 context,
+                qualification,
                 SubjectSelection::Units(members),
             )),
         })
@@ -246,10 +289,11 @@ impl AccessRequest {
         }
         Ok(Self {
             rights,
-            audience: Some(Audience::device(
+            audience: Some(Audience::selected(
                 context,
                 qualification,
                 SourceSelection::Associations(members),
+                SubjectSelection::Any,
             )),
         })
     }
@@ -268,10 +312,18 @@ impl AccessRequest {
         }
     }
 
-    pub fn for_context(context: ContextId, rights: Rights) -> Self {
+    pub fn for_admitted(
+        context: ContextId,
+        qualification: QualificationId,
+        rights: Rights,
+    ) -> Self {
         Self {
             rights,
-            audience: Some(Audience::Execution(context, SubjectSelection::Admitted)),
+            audience: Some(Audience::units(
+                context,
+                qualification,
+                SubjectSelection::Admitted,
+            )),
         }
     }
 }

@@ -387,6 +387,11 @@ impl ContextRef {
     pub(crate) fn owner(self) -> &'static Nest {
         self.nest.slot
     }
+    pub(crate) fn qualification(self) -> Result<&'static Qualification, Error> {
+        self.state()
+            .acquire(|state| state.cpu_qualification(self.context()))?
+    }
+
     pub(crate) fn native(self) -> Result<Context, Error> {
         self.state()
             .acquire(|state| Ok(state.execution_context(self.context(), false)?.1))?
@@ -476,7 +481,7 @@ impl Nest {
                     initial.publish(held, ContextPermit::fixed_management(context_id))?;
                 let state = held.access(&self.state).expect("original Nest");
                 state.publish_nest(self, id, None);
-                state.attach_installed(context_id, context);
+                state.attach_installed(context_id, context, qualification);
                 Ok((
                     context_id,
                     Some(state.contexts.take_materials()),
