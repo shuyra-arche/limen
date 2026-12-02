@@ -24,7 +24,7 @@ pub(crate) fn relative_source_range(
 
 /// Native CPU operations independently admit geometry, permissions and the
 /// installed root before a logical proposal can have any effect.
-fn cpu_range(range: NestRange) -> limen_treaty::model::InternalRange {
+pub(crate) fn cpu_range(range: NestRange) -> limen_treaty::model::InternalRange {
     limen_treaty::model::InternalRange::new(
         InternalAddress::new(range.start().get()),
         InternalAddress::new(range.end().get()),

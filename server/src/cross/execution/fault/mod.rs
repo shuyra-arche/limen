@@ -1,5 +1,6 @@
 //! Publish a trusted page-fault description after the exact native departure.
 mod parked;
+mod qualification;
 pub use parked::Parked;
 
 use super::{Current, Error, UnitPool, check_dispatchers};
@@ -130,7 +131,10 @@ impl<'a> Stopped<'a> {
         if let Some(old) = self.original()? {
             return Ok(old);
         }
-        self.deliver(owner.fault_target(self.report, mode)?, sign, mode)
+        let target = owner.with_fault_usage(|binding, root| {
+            qualification::target(binding, root, self.report, mode)
+        })?;
+        self.deliver(target, sign, mode)
     }
     /// Submit from the independently installed additional CPU Context.
     pub fn deliver_peer<const N: usize>(
@@ -142,11 +146,10 @@ impl<'a> Stopped<'a> {
         if let Some(old) = self.original()? {
             return Ok(old);
         }
-        self.deliver(
-            owner.fault_target(self.context, self.report, mode)?,
-            sign,
-            mode,
-        )
+        let target = owner.with_fault_usage(self.context, |binding, root| {
+            qualification::target(binding, root, self.report, mode)
+        })?;
+        self.deliver(target, sign, mode)
     }
     /// Transfer the captured departure into the ordinary Room wait. The
     /// continuation remains with the Unit and the dispatcher becomes available.

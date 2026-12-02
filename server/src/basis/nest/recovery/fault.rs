@@ -1,14 +1,15 @@
-//! Qualify an actual fault against this processor's native tree and the live
-//! address owner. A present leaf, a closing view or insufficient rights denies recovery.
+//! Discover and recheck the original logical fault and its selected route.
 use super::*;
 use crate::{
-    basis::nest::{ContextId, ContextRef, CpuContextSlot, mapping::Editor},
+    basis::{
+        cell::table::CellPage,
+        nest::{ContextId, ContextRef, CpuContextSlot},
+    },
     metal::{
-        processor::treaty::{PageFaultCause, PageFaultReport},
+        memory::mmu::internal::Usage,
         sync::treaty::{TurnAccess, TurnPlan},
     },
 };
-use limen_treaty::model::InternalAddress;
 
 pub(crate) struct FaultTarget {
     pub terms: RecoveryAddress,
@@ -16,39 +17,37 @@ pub(crate) struct FaultTarget {
     route: delivery::route::FaultRoute,
 }
 impl NestWorker<'_, '_> {
-    pub(crate) fn fault_target(
-        &mut self,
-        report: PageFaultReport,
-        mode: TurnMode,
+    pub(crate) fn with_fault_usage(
+        &self,
+        qualify: impl FnOnce(ContextRef, &Usage<'_, '_, CellPage>) -> Result<FaultTarget, Error>,
     ) -> Result<FaultTarget, Error> {
-        self.projection_editor().fault_target(report, mode)
+        qualify(self.binding, &self.native.root)
     }
 }
+
 impl CpuContextSlot {
-    pub(crate) fn fault_target(
+    pub(crate) fn with_fault_usage(
         &self,
         context: ContextId,
-        report: PageFaultReport,
-        mode: TurnMode,
+        qualify: impl FnOnce(ContextRef, &Usage<'_, '_, CellPage>) -> Result<FaultTarget, Error>,
     ) -> Result<FaultTarget, Error> {
-        self.with_editor(context, |editor| editor.fault_target(report, mode))
+        self.with_editor(context, |editor| qualify(editor.binding, editor.root))
     }
 }
-impl Editor<'_, '_, '_> {
-    fn fault_target(&self, report: PageFaultReport, mode: TurnMode) -> Result<FaultTarget, Error> {
-        use crate::metal::memory::mmu::internal::riscv64::context::Context;
-        let (_, native) = self.root.installed().ok_or(Error::Shut)?;
-        if !native.is_current()
-            || native.processor() != report.processor.get()
-            || native.root().is_none()
-            || Context::current()
-                .is_none_or(|r| r.bits() != report.satp || r.root() != native.root())
-        {
-            return Err(Error::Scope);
-        }
-        let address = report.address.into();
-        let binding = self.binding;
-        let (span, extent) = binding.state().acquire(|state| {
+
+pub(crate) struct FaultCandidate {
+    binding: ContextRef,
+    terms: RecoveryAddress,
+    extent: RecoveryExtent,
+}
+
+impl ContextRef {
+    pub(crate) fn locate_fault(
+        self,
+        address: NestAddress,
+        access: Rights,
+    ) -> Result<FaultCandidate, Error> {
+        self.state().acquire(|state| {
             let (source, span) = state
                 .recovery
                 .iter()
@@ -62,43 +61,42 @@ impl Editor<'_, '_, '_> {
                         .map(|span| (source, span))
                 })
                 .ok_or(Error::Scope)?;
-            Ok::<_, Error>((
-                source.id,
-                RecoveryExtent::resolve(span.range, address, source.source)?,
-            ))
-        })??;
-        if !self
-            .root
-            .admits_span(super::super::cpu_range(extent.range), mode)
-            .map_err(Error::Table)?
-        {
-            return Err(Error::Scope);
-        }
-        let terms = RecoveryAddress {
-            context: binding.context(),
-            span,
-            address,
-            access: match report.cause {
-                PageFaultCause::Load => Rights::READ,
-                PageFaultCause::Store => Rights::WRITE,
-                PageFaultCause::Instruction => Rights::EXECUTE,
-            },
-        };
-        binding.state().acquire(|state| {
-            let (source, current) = state.checked_recovery_extent(terms)?;
-            if current != extent {
+            Ok(FaultCandidate {
+                binding: self,
+                terms: RecoveryAddress {
+                    context: self.context(),
+                    span: source.id,
+                    address,
+                    access,
+                },
+                extent: RecoveryExtent::resolve(span.range, address, source.source)?,
+            })
+        })?
+    }
+}
+
+impl FaultCandidate {
+    pub(crate) fn range(&self) -> NestRange {
+        self.extent.range
+    }
+
+    pub(crate) fn resolve_route(self) -> Result<FaultTarget, Error> {
+        self.binding.state().acquire(|state| {
+            let (source, current) = state.checked_recovery_extent(self.terms)?;
+            if current != self.extent {
                 return Err(Error::Busy);
             }
             let route = source.route.ok_or(Error::Shut)?;
-            state.check_fault_position(terms, current.range)?;
+            state.check_fault_position(self.terms, current.range)?;
             Ok(FaultTarget {
-                binding,
-                terms,
+                binding: self.binding,
+                terms: self.terms,
                 route,
             })
         })?
     }
 }
+
 impl FaultTarget {
     pub(crate) fn nest(&self) -> &'static Nest {
         self.binding.nest
