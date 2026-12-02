@@ -44,9 +44,10 @@ pub use qualification::Qualification;
 mod context;
 pub use context::{
     ContextClose, ContextObservation, ContextOperation, ContextPermit, ContextPublication,
-    ContextRights, ContextStorage, CpuContextSlot, CpuProgress, CpuUse, DeviceRoot, MemberStorage,
-    NativeStorage, RequesterAssociation, RequesterBinding, RequesterControl, RequesterMembers,
-    RequesterPairObservation, RequesterPeer, RequesterProgress, RequesterSlot,
+    ContextRights, ContextStorage, CpuContextSlot, CpuProgress, CpuUse, CustodyPosition,
+    DeviceRoot, MemberStorage, NativeStorage, RequesterAssociation, RequesterBinding,
+    RequesterControl, RequesterMembers, RequesterPairObservation, RequesterPeer, RequesterProgress,
+    RequesterSlot,
 };
 use context::{ContextIndex, Material};
 mod mapping;
@@ -453,7 +454,7 @@ impl Nest {
         if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
             return Err((root, Error::Busy));
         }
-        let Some((table, context)) = root.installed() else {
+        let Some((_, context)) = root.installed() else {
             return Err((root, Error::State));
         };
         let mut workspace = TurnWorkspace::<4>::new();
@@ -469,7 +470,7 @@ impl Nest {
                     initial.publish(held, ContextPermit::fixed_management(context_id))?;
                 let state = held.access(&self.state).expect("original Nest");
                 state.publish_nest(self, id, None);
-                state.attach_installed(context_id, (table, context));
+                state.attach_installed(context_id, context);
                 Ok((
                     context_id,
                     Some(state.contexts.take_materials()),

@@ -118,6 +118,20 @@ pub(crate) enum Retiring<M: TableMaterial> {
     Amdvi(Retirement<M, amdvi::translation::Format>),
 }
 
+impl<M: TableMaterial> Retiring<M> {
+    fn root_id(&self) -> Option<TableId> {
+        match self {
+            Self::Riscv(retirement) => retirement.root_id(),
+            #[cfg(target_arch = "aarch64")]
+            Self::Smmu(retirement) => retirement.root_id(),
+            #[cfg(target_arch = "x86_64")]
+            Self::Vtd(retirement) => retirement.root_id(),
+            #[cfg(target_arch = "x86_64")]
+            Self::Amdvi(retirement) => retirement.root_id(),
+        }
+    }
+}
+
 type Use<M, F, C> = Usage<
     M,
     F,
@@ -133,6 +147,20 @@ pub(crate) enum Bound<M: TableMaterial> {
     Vtd(Use<M, vtd::translation::Format, vtd::Controller<'static>>),
     #[cfg(target_arch = "x86_64")]
     Amdvi(Use<M, amdvi::translation::Format, amdvi::Controller<'static>>),
+}
+
+impl<M: TableMaterial> Bound<M> {
+    fn root_id(&self) -> TableId {
+        match self {
+            Self::Riscv(bound) => bound.tree_id(),
+            #[cfg(target_arch = "aarch64")]
+            Self::Smmu(bound) => bound.tree_id(),
+            #[cfg(target_arch = "x86_64")]
+            Self::Vtd(bound) => bound.tree_id(),
+            #[cfg(target_arch = "x86_64")]
+            Self::Amdvi(bound) => bound.tree_id(),
+        }
+    }
 }
 
 /// Perform the same joint logical operation with the original typed material.

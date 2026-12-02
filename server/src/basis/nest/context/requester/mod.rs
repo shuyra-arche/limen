@@ -517,7 +517,7 @@ impl<W> NestWorker<'_, '_, W> {
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            let position = record.material.ok_or(Error::Scope)?.index();
+            let position = record.material().ok_or(Error::Scope)?.index();
             let edge = if continuous {
                 let target = NestId::use_target::<RequesterAssociation>(Key::new(
                     context.nest(),
@@ -671,7 +671,7 @@ impl<W> NestWorker<'_, '_, W> {
             if member.id != original.id() || member.grant != grant {
                 return Err(Error::Scope);
             }
-            let position = record.material.ok_or(Error::Scope)?.index();
+            let position = record.material().ok_or(Error::Scope)?.index();
             let slot = &mut self.context_material.as_mut().expect("published Contexts")[position];
             let Some(Material::Device(custody, work)) = slot.as_mut() else {
                 return Err(Error::State);

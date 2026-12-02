@@ -207,6 +207,11 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
 
 impl<M: TableMaterial> Usage<'_, '_, M> {
     #[cfg(limen_cooperative)]
+    pub(crate) fn root_id(&self) -> Option<TableId> {
+        (self.stage != Stage::Retired).then_some(self.id)
+    }
+
+    #[cfg(limen_cooperative)]
     pub(crate) fn has_live_peer(&self) -> bool {
         self.peers.iter().flatten().any(|peer| !peer.returned())
     }

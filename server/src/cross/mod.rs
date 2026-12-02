@@ -11,3 +11,4 @@ pub mod maintenance;
 
 pub use holding::HoldingSource;
 mod mapping;
+pub use mapping::RootObservation;

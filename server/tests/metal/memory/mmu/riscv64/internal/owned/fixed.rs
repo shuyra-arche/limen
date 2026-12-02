@@ -82,7 +82,13 @@ fn open(input: &Input) -> Fixed {
         )
     }
     .unwrap();
-    assert_eq!(nest.inspect_context(permit, Fast).unwrap().root, None);
+    assert!(
+        nest.inspect_context(permit, Fast)
+            .unwrap()
+            .custody
+            .is_some()
+    );
+    assert_eq!(nest.observe_rootless(context).unwrap().root, None);
     Fixed {
         nest,
         owner,

@@ -69,6 +69,13 @@ impl<M: TableMaterial> ProcessorControl<M> {
         }
     }
 
+    pub(crate) fn root_id(&self) -> Option<crate::metal::memory::mmu::table::TableId> {
+        match self.position.as_ref()? {
+            Position::Unbound(_, root) => root.as_ref().map(RetainedRoot::id),
+            Position::Bound(usage) => usage.root_id(),
+        }
+    }
+
     /// Take the settled original tree inside its receiving owner's commit.
     pub(crate) fn take_tree(&mut self) -> RetainedRoot<M> {
         let Some(Position::Unbound(_, tree)) = &mut self.position else {

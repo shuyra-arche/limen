@@ -1,5 +1,8 @@
 //! Joint admission of a Flat Resident page, an original Cell access and a Nest address.
 
+mod context;
+pub use context::RootObservation;
+
 use crate::{
     basis::{
         cell::{AccessId, AccessPreparation, CellRegion},

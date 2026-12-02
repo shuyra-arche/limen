@@ -25,6 +25,15 @@ pub(super) enum ProcessorState {
 }
 
 impl ProcessorState {
+    fn resident_processor(&self) -> Option<usize> {
+        match self.observation()? {
+            CpuUse::Starting(processor)
+            | CpuUse::Installed(processor)
+            | CpuUse::Withdrawing(processor) => Some(processor),
+            CpuUse::Offered(_) => None,
+        }
+    }
+
     fn observation(&self) -> Option<CpuUse> {
         Some(match self {
             Self::Offered(cpu, _) => CpuUse::Offered(*cpu),
@@ -69,7 +78,7 @@ impl NestWorker<'_, '_> {
                 return Err(Error::Shut);
             }
             let slot = &mut self.context_material.as_mut().expect("published Contexts")
-                [record.material.ok_or(Error::Scope)?.index()];
+                [record.material().ok_or(Error::Scope)?.index()];
             if matches!(slot, Some(Material::Device(..))) {
                 return Err(Error::Scope);
             }
@@ -220,6 +229,31 @@ impl CpuContextSlot {
             });
             record.cpu = Some(ProcessorState::Starting(processor));
             Ok(())
+        })?
+    }
+
+    pub(crate) fn observe_root(
+        &self,
+        id: ContextId,
+    ) -> Result<(Phase, Option<super::TableId>), Error> {
+        let local = self.resident.try_borrow().map_err(|_| Error::Busy)?;
+        let original = local
+            .owner
+            .as_ref()
+            .filter(|owner| owner.id == id)
+            .ok_or(Error::Gone)?;
+        original.nest.state.acquire(|state| {
+            let record = state.context_record(id)?;
+            if record.material().is_none()
+                || record
+                    .cpu
+                    .as_ref()
+                    .and_then(ProcessorState::resident_processor)
+                    != Some(original.processor)
+            {
+                return Err(Error::Scope);
+            }
+            Ok((record.view.phase, local.control.root_id()))
         })?
     }
 
@@ -386,8 +420,14 @@ impl CpuContextSlot {
         if unsafe { control.advance(open, mode) }? {
             original.nest.state.acquire(|state| {
                 let record = state.context_record(id)?;
+                assert_eq!(
+                    record
+                        .cpu
+                        .as_ref()
+                        .and_then(ProcessorState::resident_processor),
+                    Some(original.processor)
+                );
                 let tree = control.take_tree();
-                assert_eq!(Some(tree.id()), record.view.root);
                 record.cpu = Some(ProcessorState::Returned(tree));
                 Ok::<_, Error>(())
             })??;

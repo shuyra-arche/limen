@@ -174,7 +174,8 @@ pub(super) fn check_empty_domain() -> Domain {
                 Fast,
             )
             .unwrap();
-        assert_eq!(nest.inspect_context(admin, Fast).unwrap().root, None);
+        assert_eq!(nest.inspect_context(admin, Fast).unwrap().custody, None);
+        assert_eq!(nest.observe_rootless(context).unwrap().root, None);
         assert_eq!(nest.context_cpu_use(context), Ok(None));
         (context, admin)
     });
@@ -321,7 +322,8 @@ pub(super) fn start(
     let owner = unsafe { (&mut *(&raw mut OWNER)).write(owner) };
     assert_eq!(owner.id(), next);
     assert!(
-        nest.observe_context(owner.context())
+        owner
+            .observe_context(owner.context())
             .unwrap()
             .root
             .is_some()

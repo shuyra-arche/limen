@@ -227,7 +227,7 @@ impl Nest {
             held.access(&self.state)
                 .expect("original Nest")
                 .contexts
-                .publish(id, None, None);
+                .publish_empty(id);
             if let Some(native) = fixed {
                 let state = held.access(&self.state).expect("original Nest");
                 state.bind_fixed_processor(id, native);
@@ -314,7 +314,7 @@ impl Nest {
         (Usage<'control, 'scope, CellPage>, Error),
     > {
         let accepted = (|| {
-            let installed = root.installed().ok_or(Error::State)?;
+            let (_, installed) = root.installed().ok_or(Error::State)?;
             if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
                 return Err(Error::Busy);
             }

@@ -2,7 +2,7 @@
 use super::{Bound, Controller, DeviceRoot, Error, RequesterBinding, Retiring};
 use crate::metal::{
     memory::mmu::{
-        table::{TableError, TableProgress},
+        table::{TableError, TableId, TableProgress},
         treaty::TableMaterial,
     },
     sync::treaty::TurnMode,
@@ -21,6 +21,14 @@ pub(crate) struct Custody<M: TableMaterial>(Option<Stage<M>>);
 impl<M: TableMaterial> Custody<M> {
     pub(crate) fn new(root: DeviceRoot<M>) -> Self {
         Self(Some(Stage::Idle(root)))
+    }
+
+    pub(crate) fn root_id(&self) -> Option<TableId> {
+        match self.0.as_ref()? {
+            Stage::Idle(root) => Some(root.id()),
+            Stage::Bound(bound) => Some(bound.root_id()),
+            Stage::Retiring(retirement) => retirement.root_id(),
+        }
     }
     pub(crate) fn idle(&mut self) -> Option<&mut DeviceRoot<M>> {
         match self.0.as_mut()? {

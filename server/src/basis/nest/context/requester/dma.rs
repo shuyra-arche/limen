@@ -120,7 +120,7 @@ impl<W> NestWorker<'_, '_, W> {
                     .filter(|member| member.id == original.id())
                     .and_then(|member| member.grant)
                     .ok_or(Error::Scope)?,
-                record.material.ok_or(Error::Scope)?.index(),
+                record.material().ok_or(Error::Scope)?.index(),
             ))
         })??;
         // The exclusive worker and source keep this native material, range,
@@ -193,7 +193,7 @@ impl<W> NestWorker<'_, '_, W> {
             }
             let current_position = state
                 .context_record(original.context())?
-                .material
+                .material()
                 .ok_or(Error::Scope)?
                 .index();
             if position != current_position

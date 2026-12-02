@@ -35,13 +35,23 @@ use crate::metal::{
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ContextObservation {
-    pub root: Option<TableId>,
+    pub custody: Option<CustodyPosition>,
     pub phase: Phase,
+}
+
+/// The original custody position associated with this exact Context.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CustodyPosition(CustodyKind);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CustodyKind {
+    Fixed,
+    Primary,
+    Resident(Slot),
 }
 
 struct ContextRecord {
     view: ContextObservation,
-    material: Option<Slot>,
     #[cfg(limen_cooperative)]
     peers: [Option<&'static crate::metal::memory::mmu::internal::Peer>; 2],
     cpu: Option<ProcessorState>,
@@ -49,6 +59,22 @@ struct ContextRecord {
     units: usize,
     projections: usize,
     projection: Option<super::ProjectionId>,
+}
+
+impl ContextRecord {
+    fn material(&self) -> Option<Slot> {
+        match self.view.custody {
+            Some(CustodyPosition(CustodyKind::Resident(slot))) => Some(slot),
+            _ => None,
+        }
+    }
+
+    fn rootless(&self) -> bool {
+        matches!(
+            self.view.custody,
+            None | Some(CustodyPosition(CustodyKind::Fixed))
+        )
+    }
 }
 
 enum RetiredMaterial {
@@ -146,14 +172,13 @@ impl ContextIndex {
         ))
     }
 
-    pub(super) fn publish(&mut self, id: ContextId, root: Option<TableId>, material: Option<Slot>) {
+    fn publish(&mut self, id: ContextId, custody: Option<CustodyPosition>) {
         let key = self.key(id);
         let reservation = self.records.reserve().expect("preflighted Context");
         assert_eq!(reservation.key(), key);
         let record = ContextRecord {
-            material,
             view: ContextObservation {
-                root,
+                custody,
                 phase: Phase::Open,
             },
             cpu: None,
@@ -166,6 +191,10 @@ impl ContextIndex {
         };
         assert!(self.records.publish(reservation, record).is_ok());
         self.live += 1;
+    }
+
+    pub(super) fn publish_empty(&mut self, id: ContextId) {
+        self.publish(id, None);
     }
 
     fn settle(&mut self, key: Key<usize>) {
@@ -198,7 +227,7 @@ impl super::NestLocator {
         self.state().acquire(|state| {
             state
                 .context_record(id)?
-                .material
+                .material()
                 .map(Slot::index)
                 .ok_or(Error::Scope)
         })?
@@ -217,8 +246,9 @@ impl super::State {
         id: ContextId,
         native: crate::metal::memory::mmu::treaty::Context,
     ) {
-        self.context_record(id).expect("new fixed Context").cpu =
-            Some(ProcessorState::Installed(native));
+        let record = self.context_record(id).expect("new fixed Context");
+        record.cpu = Some(ProcessorState::Installed(native));
+        record.view.custody = Some(CustodyPosition(CustodyKind::Fixed));
         self.record(id.nest()).expect("original Nest").custody = NativeCustody::Fixed(id);
     }
 
@@ -298,11 +328,12 @@ impl super::State {
     pub(super) fn attach_installed(
         &mut self,
         id: ContextId,
-        installed: (TableId, crate::metal::memory::mmu::treaty::Context),
+        installed: crate::metal::memory::mmu::treaty::Context,
     ) {
-        self.contexts.publish(id, Some(installed.0), None);
+        self.contexts
+            .publish(id, Some(CustodyPosition(CustodyKind::Primary)));
         let c = self.context_record(id).expect("original Context");
-        c.cpu = Some(ProcessorState::Installed(installed.1));
+        c.cpu = Some(ProcessorState::Installed(installed));
         let r = self.record(id.nest()).expect("original Nest");
         r.custody = NativeCustody::CpuWorker(Some(id));
     }
@@ -347,10 +378,10 @@ impl super::State {
         }
         let next_custody = match returned {
             RetiredMaterial::Rootless => {
-                if record.view.root.is_some() {
+                if !record.rootless() {
                     return Err(Error::State);
                 }
-                if record.material.is_some() || record.peers.iter().any(Option::is_some) {
+                if record.peers.iter().any(Option::is_some) {
                     return Err(Error::Busy);
                 }
                 let fixed = custody == NativeCustody::Fixed(id);
@@ -376,8 +407,7 @@ impl super::State {
                 if custody != NativeCustody::CpuWorker(Some(id)) {
                     return Err(Error::Gone);
                 }
-                if record.view.root.is_none()
-                    || record.material.is_some()
+                if record.view.custody != Some(CustodyPosition(CustodyKind::Primary))
                     || !matches!(record.cpu, Some(ProcessorState::Installed(_)))
                 {
                     return Err(Error::State);
@@ -385,7 +415,7 @@ impl super::State {
                 Some(NativeCustody::CpuWorker(None))
             }
             RetiredMaterial::Resident(position) => {
-                if record.view.root.is_none() || record.material != Some(position) {
+                if record.material() != Some(position) {
                     return Err(Error::State);
                 }
                 if record.cpu.is_some() {
@@ -446,10 +476,73 @@ impl Nest {
         })?
     }
 
-    /// Observe the exact logical Context. An open, unbound root has no installed use.
+    /// Observe the exact logical Context and its opaque custody position.
     pub fn observe_context(&self, id: ContextId) -> Result<ContextObservation, Error> {
         self.state
             .acquire(|state| Ok(state.context_record(id)?.view))?
+    }
+
+    pub(crate) fn observe_rootless_context(&self, id: ContextId) -> Result<Phase, Error> {
+        self.state.acquire(|state| {
+            let ContextObservation { phase, custody } = state.context_record(id)?.view;
+            match custody {
+                None => Ok(phase),
+                Some(CustodyPosition(CustodyKind::Fixed))
+                    if state.fixed_processor(id)?.root().is_none() =>
+                {
+                    Ok(phase)
+                }
+                _ => Err(Error::Scope),
+            }
+        })?
+    }
+}
+
+impl<W> NestWorker<'_, '_, W> {
+    pub(crate) fn observe_resident_root(
+        &self,
+        id: ContextId,
+    ) -> Result<(Phase, Option<TableId>), Error> {
+        self.locator.state().acquire(|state| {
+            state.record(self.locator.id())?;
+            let record = state.context_record(id)?;
+            let position = record.material().ok_or(Error::Scope)?;
+            let material = self
+                .context_material
+                .as_deref()
+                .and_then(|slots| slots.get(position.index()))
+                .and_then(Option::as_ref)
+                .ok_or(Error::State)?;
+            let root = match material {
+                Material::Frozen(root) => Some(root.id()),
+                Material::Retiring(retirement) => retirement.root_id(),
+                Material::Device(custody, _) => custody.root_id(),
+                Material::Processor => match &record.cpu {
+                    Some(ProcessorState::Offered(_, root) | ProcessorState::Returned(root)) => {
+                        Some(root.id())
+                    }
+                    _ => return Err(Error::Busy),
+                },
+            };
+            Ok((record.view.phase, root))
+        })?
+    }
+}
+
+impl NestWorker<'_, '_> {
+    pub(crate) fn observe_primary_root(&self) -> Result<(Phase, Option<TableId>), Error> {
+        let id = self.context();
+        self.locator.state().acquire(|state| {
+            if state.record(id.nest())?.custody != NativeCustody::CpuWorker(Some(id)) {
+                return Err(Error::Gone);
+            }
+            let record = state.context_record(id)?;
+            assert_eq!(
+                record.view.custody,
+                Some(CustodyPosition(CustodyKind::Primary))
+            );
+            Ok((record.view.phase, self.native.root.root_id()))
+        })?
     }
 }
 
@@ -573,9 +666,7 @@ impl NestWorker<'_, '_> {
         {
             return Err((root, Error::Scope));
         }
-        self.publish_context(root, initial, rights, mode, |root| {
-            (root.id(), Material::Frozen(root))
-        })
+        self.publish_context(root, initial, rights, mode, Material::Frozen)
     }
 }
 
@@ -609,10 +700,7 @@ impl<W> NestWorker<'_, '_, W> {
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
-                (
-                    root.id(),
-                    Material::Device(device::Custody::new(root), None),
-                )
+                Material::Device(device::Custody::new(root), None)
             },
         )
     }
@@ -648,10 +736,7 @@ impl<W> NestWorker<'_, '_, W> {
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
-                (
-                    root.id(),
-                    Material::Device(device::Custody::new(root), None),
-                )
+                Material::Device(device::Custody::new(root), None)
             },
         )
     }
@@ -690,10 +775,7 @@ impl<W> NestWorker<'_, '_, W> {
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
-                (
-                    root.id(),
-                    Material::Device(device::Custody::new(root), None),
-                )
+                Material::Device(device::Custody::new(root), None)
             },
         )
     }
@@ -704,7 +786,7 @@ impl<W> NestWorker<'_, '_, W> {
         initial: ContextPublication,
         rights: ContextRights,
         mode: TurnMode,
-        retain: impl FnOnce(R) -> (TableId, Material),
+        retain: impl FnOnce(R) -> Material,
     ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), (R, Error)> {
         let binding = self.locator;
         let mut original = Some(root);
@@ -726,13 +808,13 @@ impl<W> NestWorker<'_, '_, W> {
                     .access(binding.state())
                     .expect("original Nest")
                     .contexts;
-                let (root, material) = retain(original.take().expect("unconsumed Context root"));
+                let material = retain(original.take().expect("unconsumed Context root"));
                 let slot = &mut self
                     .context_material
                     .as_mut()
                     .expect("preflighted material")[position.index()];
                 assert!(slot.replace(material).is_none());
-                index.publish(id, Some(root), Some(position));
+                index.publish(id, Some(CustodyPosition(CustodyKind::Resident(position))));
                 Ok((id, holding, revoker))
             })
             .map_err(Error::from)
@@ -871,11 +953,11 @@ impl<W> NestWorker<'_, '_, W> {
                 return Ok(Err(Progress::Pending));
             }
             record.view.phase = Phase::Draining;
-            if record.view.root.is_none() {
+            if record.rootless() {
                 state.settle_rootless_context(id)?;
                 return Ok(Err(Progress::Retired));
             }
-            Ok(Ok(record.material.ok_or(Error::Busy)?))
+            Ok(Ok(record.material().ok_or(Error::Busy)?))
         })??;
         let position = match step {
             Ok(position) => position,
@@ -1061,7 +1143,7 @@ impl Nest {
                 let state = held.access(&self.state).expect("original Nest");
                 let index = &mut state.contexts;
                 let tree: DeviceRoot = original.take().expect("original device tree").into();
-                index.publish(id, Some(tree.id()), Some(position));
+                index.publish(id, Some(CustodyPosition(CustodyKind::Resident(position))));
                 let material = index.take_materials();
                 assert!(
                     material[position.index()]

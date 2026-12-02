@@ -631,7 +631,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
         .unwrap();
     let id = owner.id();
     assert_eq!(
-        nest().observe_context(owner.context()).unwrap().root,
+        owner.observe_context(owner.context()).unwrap().root,
         Some(root.id)
     );
     check_refs(id, Phase::Open, 0);
