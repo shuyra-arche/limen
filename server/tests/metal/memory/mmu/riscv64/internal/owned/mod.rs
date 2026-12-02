@@ -121,6 +121,7 @@ const SHARE_VIEWS: usize = 3;
 const SHARE_TURNS: usize = 2 + SHARE_VIEWS * (4 + 2 * 4);
 static mut PROJECTIONS: ProjectionStorage<SHARE_VIEWS> = ProjectionStorage::new();
 static mut PROCESSORS: ProcessorStorage<2> = ProcessorStorage::new();
+static mut TRANSFERS: nest::ProcessorTransfers<2> = nest::ProcessorTransfers::new();
 static mut DEVICES: DeviceStorage<2> = DeviceStorage::new();
 static RESERVE_AUTHORITY: DirectSlot<NestReserve> = DirectSlot::new();
 static SHARE_RECEIVER: DirectSlot<NestReserve> = DirectSlot::new();
@@ -1218,8 +1219,7 @@ pub fn check(boot: &mut Boot<'_>) {
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut PROCESSORS),
-                &mut *(&raw mut DEVICES),
+                &mut *(&raw mut TRANSFERS),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -1239,21 +1239,40 @@ pub fn check(boot: &mut Boot<'_>) {
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
         .unwrap();
     static BOOTSTRAP: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static CLOSE: ContextClose = ContextClose::new();
     static mut EFFECTS: nest::CpuEffects<SHARE_VIEWS> = nest::CpuEffects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
+    // The caller's empty directory cannot cover the prepaid return positions.
+    // Rejection must preserve the original installed Usage and effect storage.
+    let (active, effects, _empty, error) = nest
+        .publish(
+            active,
+            effects,
+            nest::Materials::empty(),
+            &PROCESSOR_SOURCE,
+            ContextPublication::new(&BOOTSTRAP, &CLOSE),
+            Fast,
+        )
+        .err()
+        .expect("mismatched transfer capacity");
+    assert_eq!(error, nest::Error::Capacity);
+    assert_eq!(CLOSE.original(), Ok(None));
+    assert!(active.installed().is_some());
+    let materials = unsafe {
+        nest::Materials::new(&mut *(&raw mut PROCESSORS), &mut *(&raw mut DEVICES))
+    };
     let (mut owner, bootstrap, _) = nest
         .publish(
             active,
             effects,
+            materials,
             &PROCESSOR_SOURCE,
-            {
-                static CLOSE: ContextClose = ContextClose::new();
-                ContextPublication::new(&BOOTSTRAP, &CLOSE)
-            },
+            ContextPublication::new(&BOOTSTRAP, &CLOSE),
             Fast,
         )
         .ok()
         .unwrap();
+    assert!(matches!(owner.release_materials(), Err(nest::Error::Busy)));
     distinct::check(&mut owner, &tree, boot, range);
     device::with_controller(&device_tree, device_registers, |format, source, prior| {
         check_contexts(nest, &mut owner, &tree, format);
@@ -1363,6 +1382,8 @@ pub fn check(boot: &mut Boot<'_>) {
         }
     }
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Retired));
+    let _materials = owner.release_materials().unwrap();
+    assert!(matches!(owner.release_materials(), Err(nest::Error::Gone)));
     drop(owner);
     assert_eq!(control.current().unwrap().root(), None);
     assert_eq!(unsafe { (&raw const WRITABLE).read_volatile() }, 0x5678);

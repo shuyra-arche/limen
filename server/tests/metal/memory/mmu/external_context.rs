@@ -47,6 +47,7 @@ static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
 static mut PROCESSORS: ProcessorStorage<0> = ProcessorStorage::new();
+static mut TRANSFERS: nest::ProcessorTransfers<0> = nest::ProcessorTransfers::new();
 static mut DEVICES: DeviceStorage<1> = DeviceStorage::new();
 static CONTROL: DirectSlot<NestManagement> = DirectSlot::new();
 static ADMIN: DirectSlot<ContextPermit> = DirectSlot::new();
@@ -300,8 +301,7 @@ pub(crate) fn check(
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut PROCESSORS),
-                &mut *(&raw mut DEVICES),
+                &mut *(&raw mut TRANSFERS),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -313,10 +313,14 @@ pub(crate) fn check(
     let (id, management, _) = nest
         .publish_empty(domain.into(), &CONTROL, &CLOSE, Fast)
         .unwrap();
+    let materials = unsafe {
+        nest::Materials::new(&mut *(&raw mut PROCESSORS), &mut *(&raw mut DEVICES))
+    };
     let (mut owner, context, admin, _) = unsafe {
         nest.attach_device_context(
             management,
             root,
+            materials,
             {
                 static CLOSE: ContextClose = ContextClose::new();
                 ContextPublication::new(&ADMIN, &CLOSE)
@@ -367,7 +371,7 @@ pub(crate) fn check(
         }
     }
     assert_eq!(nest.observe_context(context), Err(nest::Error::Gone));
-    owner.detach_external().ok().unwrap();
+    let _materials = owner.detach_external().ok().unwrap();
     CLOSE.shut(nest, id, Fast).unwrap();
     management.release().unwrap();
     assert!((0..16).any(|_| nest.advance_empty_retirement(id).unwrap() == Progress::Retired));

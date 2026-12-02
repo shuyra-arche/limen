@@ -45,11 +45,11 @@ mod context;
 pub use context::{
     AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
     ContextPublication, ContextRights, ContextStorage, CpuUse, CustodyPosition, DeviceRoot,
-    DeviceStorage, MemberStorage, PreparedSharedOffer, ProcessorSource, ProcessorStorage,
-    RequesterAssociation, RequesterBinding, RequesterControl, RequesterMembers,
+    DeviceStorage, Materials, MemberStorage, PreparedSharedOffer, ProcessorSource, ProcessorStorage,
+    ProcessorTransfers, RequesterAssociation, RequesterBinding, RequesterControl, RequesterMembers,
     RequesterPairObservation, RequesterPeer, RequesterProgress, RequesterSlot,
 };
-use context::{ContextIndex, Custody, DeviceMaterial, Materials};
+use context::{ContextIndex, Custody, DeviceMaterial};
 pub(crate) use context::{CpuAssociation, CpuGate};
 pub(crate) mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
@@ -422,20 +422,18 @@ impl Nest {
         const P: usize,
         const C: usize,
         const N: usize,
-        const D: usize,
         const A: usize,
     >(
         spans: &'static mut SpanStorage<S>,
         mappings: &'static mut MappingStorage<M>,
         projections: &'static mut ProjectionStorage<P>,
         contexts: &'static mut ContextStorage<C>,
-        processors: &'static mut ProcessorStorage<N>,
-        devices: &'static mut DeviceStorage<D>,
+        transfers: &'static mut ProcessorTransfers<N>,
         associations: &'static mut AssociationStorage<A>,
     ) -> Result<Self, Error> {
         let mappings = MappingIndex::new(mappings)?;
         let projection_index = ProjectionIndex::new(projections)?;
-        let contexts = ContextIndex::new(contexts, processors, devices)?;
+        let contexts = ContextIndex::new(contexts, transfers)?;
         let associations = context::association::Associations::new(associations)?;
         Ok(Self {
             state: TurnLock::new(State {
@@ -498,7 +496,6 @@ impl<'control, 'scope> InstalledCpu<'control, 'scope> {
 pub(crate) struct AdoptedCpu {
     locator: NestLocator,
     context: ContextId,
-    material: Materials,
     source: context::association::SourceUse,
     permit: pend::HoldingAccess<ContextPermit>,
     revoker: pend::BranchRevoker,
@@ -509,6 +506,7 @@ impl AdoptedCpu {
         self,
         root: Usage<'control, 'scope, CellPage>,
         effects: &'static mut CpuEffects<E>,
+        materials: Materials,
     ) -> (
         CpuWorker<'control, 'scope>,
         pend::HoldingAccess<ContextPermit>,
@@ -517,7 +515,7 @@ impl AdoptedCpu {
         let native = InstalledCpu::adopt(self.locator, self.context, root, effects, self.source);
         (
             NestWorker {
-                context_material: Some(self.material),
+                context_material: Some(materials),
                 locator: self.locator,
                 native,
                 scope: core::marker::PhantomData,
@@ -574,6 +572,15 @@ impl<'control, 'scope> CpuWorker<'control, 'scope> {
 impl CpuWorker<'_, '_> {
     pub fn context(&self) -> ContextId {
         self.binding().context()
+    }
+
+    /// Return the native material directory to its actual caller after the
+    /// original Nest and all retained roots have retired.
+    pub fn release_materials(&mut self) -> Result<Materials, Error> {
+        if !self.native.payload.retired {
+            return Err(Error::Busy);
+        }
+        self.context_material.take().ok_or(Error::Gone)
     }
 
     pub fn qualification(&self) -> &'static Qualification {
@@ -974,9 +981,13 @@ impl CpuWorker<'_, '_> {
             if state.record(self.id())?.custody.installed() == Some(self.context()) {
                 state.retire_installed(self.context(), self.native.payload.source)?;
             }
-            if let Some(material) = self.context_material.take() {
-                state.contexts.return_materials(material);
-            }
+            assert!(state.contexts.is_empty());
+            assert!(
+                self.context_material
+                    .as_ref()
+                    .expect("original native directory")
+                    .is_empty()
+            );
             state.record = None;
             self.native.payload.retired = true;
             Ok::<_, Error>(Progress::Retired)

@@ -311,6 +311,7 @@ impl Nest {
         &'static self,
         context: Context,
         source: &'static ProcessorSource,
+        processor_capacity: usize,
         initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<AdoptedCpu, Error> {
@@ -322,6 +323,7 @@ impl Nest {
         plan.acquire(mode, |held| {
             let state = held.access(&self.state).expect("original Nest");
             let id = state.next_nest(self)?;
+            state.contexts.check_transfer_capacity(processor_capacity)?;
             let context_id = state.contexts.next_id(id)?;
             let association = state.prepare_association()?;
             let original_source = source.prepare(held, context_id)?;
@@ -337,11 +339,11 @@ impl Nest {
                 association,
                 original_source.id,
             );
+            state.contexts.begin_worker();
             Ok(AdoptedCpu {
                 locator: NestLocator::new(self, id),
                 context: context_id,
                 source: original_source,
-                material: state.contexts.take_materials(),
                 permit,
                 revoker,
             })
@@ -355,6 +357,7 @@ impl Nest {
         management: HoldingAccess<NestManagement>,
         installed: Context,
         source: &'static ProcessorSource,
+        processor_capacity: usize,
         initial: ContextPublication,
         supports_window: impl FnOnce(NestRange) -> bool,
         mode: TurnMode,
@@ -378,6 +381,7 @@ impl Nest {
             if !supports_window(record.domain.ok_or(Error::State)?) {
                 return Err(Error::Scope);
             }
+            state.contexts.check_transfer_capacity(processor_capacity)?;
             let context = state.contexts.next_id(id)?;
             let slot = state.prepare_association()?;
             let original = source.prepare(held, context)?;
@@ -392,11 +396,11 @@ impl Nest {
                 slot,
                 original.id,
             );
+            state.contexts.begin_worker();
             Ok(AdoptedCpu {
                 locator: NestLocator::new(self, id),
                 context,
                 source: original,
-                material: state.contexts.take_materials(),
                 permit,
                 revoker,
             })

@@ -38,6 +38,7 @@ static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
 static mut PROCESSORS: ProcessorStorage<2> = ProcessorStorage::new();
+static mut TRANSFERS: nest::ProcessorTransfers<2> = nest::ProcessorTransfers::new();
 static mut DEVICES: DeviceStorage<0> = DeviceStorage::new();
 static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
 static GRANT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
@@ -198,8 +199,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut PROCESSORS),
-                &mut *(&raw mut DEVICES),
+                &mut *(&raw mut TRANSFERS),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -211,10 +211,14 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         limen_server::basis::nest::ProcessorSource::new(&QUALIFICATION);
     static mut EFFECTS: nest::CpuEffects<1> = nest::CpuEffects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
+    let materials = unsafe {
+        nest::Materials::new(&mut *(&raw mut PROCESSORS), &mut *(&raw mut DEVICES))
+    };
     let (mut owner, initial, _) = nest
         .publish(
             active,
             effects,
+            materials,
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
@@ -286,6 +290,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         }
     }
     assert_eq!(unsafe { owner.advance_retirement() }, Ok(Progress::Retired));
+    let _materials = owner.release_materials().unwrap();
     drop(owner);
     assert_eq!(control.current(), Some(predecessor));
     tree.settle();

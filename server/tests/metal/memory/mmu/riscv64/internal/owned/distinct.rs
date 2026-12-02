@@ -1,8 +1,6 @@
 //! Two live Nests occupy the same virtual address with different ordinary Cells.
 use super::*;
-use limen_server::basis::nest::{
-    ContextClose, ContextPublication, DeviceStorage, ProcessorStorage, ProjectionStorage,
-};
+use limen_server::basis::nest::{ContextClose, ContextPublication, ProjectionStorage};
 use limen_server::basis::{
     cell::{AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin, Rights},
     nest::{Placement, ProjectionId, ProjectionProgress},
@@ -154,8 +152,7 @@ pub(super) fn check_empty_domain() -> Domain {
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<3> = MappingStorage::new();
     static mut PROJECTIONS: ProjectionStorage<3> = ProjectionStorage::new();
-    static mut PROCESSORS: ProcessorStorage<0> = ProcessorStorage::new();
-    static mut DEVICES: DeviceStorage<0> = DeviceStorage::new();
+    static mut TRANSFERS: nest::ProcessorTransfers<0> = nest::ProcessorTransfers::new();
     static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
     static CLOSE: nest::NestClose = nest::NestClose::new();
     static MANAGEMENT: DirectSlot<nest::NestManagement> = DirectSlot::new();
@@ -171,8 +168,7 @@ pub(super) fn check_empty_domain() -> Domain {
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut PROCESSORS),
-                &mut *(&raw mut DEVICES),
+                &mut *(&raw mut TRANSFERS),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -295,11 +291,13 @@ pub(super) fn start(
     let domain = nest.observe(next).unwrap();
     static mut EFFECTS: nest::CpuEffects<3> = nest::CpuEffects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
-    let (bound, effects, error) = nest
+    let materials = nest::Materials::empty();
+    let (bound, effects, materials, error) = nest
         .attach_local_root(
             management,
             bound,
             effects,
+            materials,
             &PROCESSOR_SOURCE,
             ContextPublication::new(&OCCUPIED, &INITIAL_CLOSE),
             Fast,
@@ -310,11 +308,12 @@ pub(super) fn start(
     assert_eq!(Context::current(), installed);
     assert_eq!(nest.observe(next), Ok(domain));
     assert_eq!(INITIAL_CLOSE.original(), Ok(None));
-    let (bound, effects, error) = nest
+    let (bound, effects, materials, error) = nest
         .attach_local_root(
             management,
             bound,
             effects,
+            materials,
             &PROCESSOR_SOURCE,
             ContextPublication::new(&INITIAL, &OCCUPIED_CLOSE),
             Fast,
@@ -340,11 +339,12 @@ pub(super) fn start(
     static CLOSED_QUALIFICATION: nest::Qualification = nest::Qualification::new();
     static CLOSED_SOURCE: nest::ProcessorSource = nest::ProcessorSource::new(&CLOSED_QUALIFICATION);
     CLOSED_QUALIFICATION.close().unwrap();
-    let (bound, effects, error) = nest
+    let (bound, effects, materials, error) = nest
         .attach_local_root(
             management,
             bound,
             effects,
+            materials,
             &CLOSED_SOURCE,
             ContextPublication::new(&INITIAL, &INITIAL_CLOSE),
             Fast,
@@ -360,6 +360,7 @@ pub(super) fn start(
             management,
             bound,
             effects,
+            materials,
             &PROCESSOR_SOURCE,
             ContextPublication::new(&INITIAL, &INITIAL_CLOSE),
             Fast,

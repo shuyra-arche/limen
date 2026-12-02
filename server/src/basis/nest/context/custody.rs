@@ -73,18 +73,26 @@ impl DeviceMaterial {
     }
 }
 
-/// Prepaid positions for independent CPU trees and their original return obligations.
+/// Prepaid positions for independently owned roots and their retirement.
 pub struct ProcessorStorage<const N: usize> {
-    pub(super) slots: [Option<Custody<ProcessorMaterial>>; N],
-    pub(super) transfers: [Option<Custody<ProcessorTransfer>>; N],
+    slots: [Option<Custody<ProcessorMaterial>>; N],
 }
 
 impl<const N: usize> ProcessorStorage<N> {
     pub const fn new() -> Self {
         Self {
             slots: [const { None }; N],
-            transfers: [const { None }; N],
         }
+    }
+}
+
+/// Original offer and return positions shared with the receiving processor.
+/// This handoff still uses the original Nest Turn; idle native storage does not.
+pub struct ProcessorTransfers<const N: usize>(pub(super) [Option<Custody<ProcessorTransfer>>; N]);
+
+impl<const N: usize> ProcessorTransfers<N> {
+    pub const fn new() -> Self {
+        Self([const { None }; N])
     }
 }
 
@@ -97,9 +105,40 @@ impl<const N: usize> DeviceStorage<N> {
     }
 }
 
-pub(in crate::basis::nest) struct Materials {
+/// Exclusive native material directory supplied at worker admission.
+/// Empty logical Nests neither hold nor receive these material positions.
+#[must_use]
+pub struct Materials {
     pub(super) processors: &'static mut [Option<Custody<ProcessorMaterial>>],
     pub(super) devices: &'static mut [Option<Custody<DeviceMaterial>>],
+}
+
+impl Materials {
+    pub fn new<const P: usize, const D: usize>(
+        processors: &'static mut ProcessorStorage<P>,
+        devices: &'static mut DeviceStorage<D>,
+    ) -> Self {
+        Self {
+            processors: &mut processors.slots,
+            devices: &mut devices.0,
+        }
+    }
+
+    pub fn empty() -> Self {
+        Self {
+            processors: &mut [],
+            devices: &mut [],
+        }
+    }
+
+    pub(crate) fn processor_capacity(&self) -> usize {
+        self.processors.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.processors.iter().all(Option::is_none)
+            && self.devices.iter().all(Option::is_none)
+    }
 }
 
 pub(super) fn vacant<P>(materials: &[Option<Custody<P>>]) -> Result<Slot, Error> {

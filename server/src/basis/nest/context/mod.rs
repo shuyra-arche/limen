@@ -5,8 +5,8 @@ mod authority;
 mod custody;
 use crate::metal::memory::mmu::treaty::device;
 pub use association::{AssociationStorage, ProcessorSource};
-pub(super) use custody::{Custody, DeviceMaterial, Materials};
-pub use custody::{DeviceStorage, ProcessorStorage};
+pub(super) use custody::{Custody, DeviceMaterial};
+pub use custody::{DeviceStorage, Materials, ProcessorStorage, ProcessorTransfers};
 use custody::{ProcessorMaterial, ProcessorTransfer};
 pub use device::RequesterBinding;
 pub type DeviceRoot = device::DeviceRoot<CellPage>;
@@ -121,28 +121,22 @@ impl<const N: usize> Default for ContextStorage<N> {
 pub(super) struct ContextIndex {
     scope: usize,
     records: GenerationTable<'static, usize, ContextRecord>,
-    materials: Option<Materials>,
     transfers: &'static mut [Option<Custody<ProcessorTransfer>>],
     live: usize,
     cursor: usize,
 }
 
 impl ContextIndex {
-    pub(super) fn new<const N: usize, const C: usize, const D: usize>(
+    pub(super) fn new<const N: usize, const T: usize>(
         storage: &'static mut ContextStorage<N>,
-        processors: &'static mut ProcessorStorage<C>,
-        devices: &'static mut DeviceStorage<D>,
+        transfers: &'static mut ProcessorTransfers<T>,
     ) -> Result<Self, Error> {
         let scope = core::ptr::from_ref(storage).addr();
         Ok(Self {
             scope,
             records: GenerationTable::new(scope, &mut storage.records)
                 .map_err(|_| Error::Capacity)?,
-            materials: Some(Materials {
-                processors: &mut processors.slots,
-                devices: &mut devices.0,
-            }),
-            transfers: &mut processors.transfers,
+            transfers: &mut transfers.0,
             live: 0,
             cursor: 0,
         })
@@ -196,14 +190,22 @@ impl ContextIndex {
         self.live -= 1;
     }
 
-    pub(super) fn take_materials(&mut self) -> Materials {
-        self.cursor = 0;
-        self.materials.take().expect("unpublished Context storage")
+    pub(super) fn check_transfer_capacity(&self, processors: usize) -> Result<(), Error> {
+        if self.transfers.len() != processors {
+            return Err(Error::Capacity);
+        }
+        if self.transfers.iter().any(Option::is_some) {
+            return Err(Error::Busy);
+        }
+        Ok(())
     }
 
-    pub(super) fn return_materials(&mut self, material: Materials) {
-        assert_eq!(self.live, 0);
-        assert!(self.materials.replace(material).is_none());
+    pub(super) fn begin_worker(&mut self) {
+        self.cursor = 0;
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.live == 0 && self.transfers.iter().all(Option::is_none)
     }
 
     fn key(&self, id: ContextId) -> Key<usize> {
@@ -1294,6 +1296,7 @@ impl Nest {
         &'static self,
         management: HoldingAccess<super::NestManagement>,
         root: Root<CellPage, F>,
+        materials: Materials,
         initial: ContextPublication,
         mode: TurnMode,
     ) -> Result<
@@ -1303,19 +1306,23 @@ impl Nest {
             HoldingAccess<ContextPermit>,
             BranchRevoker,
         ),
-        (Root<CellPage, F>, Error),
+        (Root<CellPage, F>, Materials, Error),
     >
     where
         DeviceRoot: From<Root<CellPage, F>>,
     {
+        if !materials.is_empty() {
+            return Err((root, materials, Error::Busy));
+        }
         let mut original = Some(root);
+        let mut materials = Some(materials);
         let mut space = TurnWorkspace::<{ 4 + crate::basis::pend::HOLDING_TURNS }>::new();
         let mut plan = space.plan();
         plan.insert(&self.state).expect("original Nest");
         management
             .plan(&mut plan)
             .map_err(Error::Pend)
-            .map_err(|e| (original.take().unwrap(), e))?;
+            .map_err(|e| (original.take().unwrap(), materials.take().unwrap(), e))?;
         initial.plan(&mut plan);
         let result = plan
             .acquire(mode, |held| {
@@ -1332,14 +1339,11 @@ impl Nest {
                     return Err(Error::Busy);
                 }
                 let id = state.contexts.next_id(record.id)?;
-                let position = custody::vacant(
-                    state
-                        .contexts
-                        .materials
-                        .as_ref()
-                        .ok_or(Error::Busy)?
-                        .devices,
-                )?;
+                let material = materials.as_ref().expect("original native directory");
+                state
+                    .contexts
+                    .check_transfer_capacity(material.processor_capacity())?;
+                let position = custody::vacant(&*material.devices)?;
                 let (permit, revoker) = initial.publish(
                     held,
                     ContextPermit {
@@ -1360,7 +1364,8 @@ impl Nest {
                 let index = &mut state.contexts;
                 let tree: DeviceRoot = original.take().expect("original device tree").into();
                 index.publish(id, Some(CustodyPosition(CustodyKind::Resident(position))));
-                let material = index.take_materials();
+                index.begin_worker();
+                let material = materials.take().expect("original native directory");
                 let locator = super::NestLocator::new(self, id.nest());
                 assert!(
                     material.devices[position.index()]
@@ -1388,14 +1393,20 @@ impl Nest {
             })
             .map_err(Error::from)
             .and_then(core::convert::identity);
-        result.map_err(|e| (original.expect("original tree retained on rejection"), e))
+        result.map_err(|e| {
+            (
+                original.expect("original tree retained on rejection"),
+                materials.expect("original directory retained on rejection"),
+                e,
+            )
+        })
     }
 }
 
 impl super::NestWorker<'static, 'static, ()> {
     /// Return the original material directory once its device Contexts and
     /// external address duties have all settled. Failure retains the worker.
-    pub fn detach_external(mut self) -> Result<(), (Self, Error)> {
+    pub fn detach_external(mut self) -> Result<Materials, (Self, Error)> {
         let result = self
             .locator
             .state()
@@ -1412,15 +1423,15 @@ impl super::NestWorker<'static, 'static, ()> {
                 {
                     return Err(Error::Busy);
                 }
-                let index = &mut state.contexts;
-                if index.live != 0 {
+                if !state.contexts.is_empty()
+                    || !self
+                        .context_material
+                        .as_ref()
+                        .expect("original device worker")
+                        .is_empty()
+                {
                     return Err(Error::Busy);
                 }
-                index.return_materials(
-                    self.context_material
-                        .take()
-                        .expect("original device worker"),
-                );
                 let record = state.record(id).expect("original Nest");
                 record.custody = DirectoryLease::Available;
                 if record.phase == Phase::Shutting {
@@ -1430,6 +1441,12 @@ impl super::NestWorker<'static, 'static, ()> {
             })
             .map_err(Error::from)
             .and_then(core::convert::identity);
-        result.map_err(|e| (self, e))
+        match result {
+            Ok(()) => Ok(self
+                .context_material
+                .take()
+                .expect("original native directory")),
+            Err(e) => Err((self, e)),
+        }
     }
 }
