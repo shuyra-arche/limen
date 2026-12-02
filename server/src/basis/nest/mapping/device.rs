@@ -19,8 +19,9 @@ use crate::metal::{
 };
 use limen_treaty::model::{ExternalAddress, ExternalRange, PhysicalRange};
 
+pub(in crate::basis::nest) type DeviceEffects = super::effect::EffectStorage<DeviceWork, 1>;
+
 pub(in crate::basis::nest) struct DeviceWork {
-    pub(in crate::basis::nest) id: ProjectionId,
     pub(in crate::basis::nest) range: ExternalRange,
     physical: PhysicalRange,
     pub(in crate::basis::nest) rights: Rights,
@@ -154,7 +155,7 @@ impl<W> NestWorker<'_, '_, W> {
             return Err(Error::Scope);
         };
         let tree = custody.idle().ok_or(Error::Scope)?;
-        if work.is_some() {
+        if work.only().original().is_some() {
             return Err(Error::Busy);
         }
         crate::metal::memory::mmu::treaty::device::with_root!(tree, |tree| {
@@ -208,15 +209,21 @@ impl<W> NestWorker<'_, '_, W> {
                 // No writer or walker can intervene. The original data Cell and
                 // the table page are both retained in this same publication Turn.
                 let leaf = unsafe { checked.publish(held) };
-                *work = Some(DeviceWork {
+                work.only_mut().publish(
                     id,
-                    range: native_range,
-                    physical,
-                    rights: input.rights(),
-                    leaf: Some(leaf),
-                });
-                let mut projection =
-                    Projection::installing(input.rights(), accepted, Some(authorization), None);
+                    DeviceWork {
+                        range: native_range,
+                        physical,
+                        rights: input.rights(),
+                        leaf: Some(leaf),
+                    },
+                );
+                let mut projection = Projection::installing(
+                    input.rights(),
+                    accepted,
+                    Some(authorization),
+                    crate::metal::identity::treaty::Slot::new(0),
+                );
                 projection.phase = ProjectionPhase::Active;
                 held.access(binding.state())
                     .expect("original Nest")
@@ -260,14 +267,19 @@ impl<W> NestWorker<'_, '_, W> {
             .and_then(|slots| slots.get_mut(position))
             .and_then(Option::as_mut)
             .ok_or(Error::Gone)?;
-        if let Material::Device(custody, Some(work)) = slot
-            && custody.bound().is_some()
-        {
-            if work.id != id {
+        let Material::Device(custody, effects) = slot else {
+            return Err(Error::Scope);
+        };
+        let position = effects.only_mut();
+        if custody.bound().is_some() {
+            if position.original() != Some(id) {
                 return Err(Error::Gone);
             }
             let active =
                 binding.with_projection_gates(id, mode, super::Backend::Device, |view, _| {
+                    if view.projection.ticket(id)?.slot.index() != 0 {
+                        return Err(Error::State);
+                    }
                     Ok(view.projection.phase == ProjectionPhase::Active)
                 })?;
             return Ok(if active {
@@ -276,16 +288,15 @@ impl<W> NestWorker<'_, '_, W> {
                 ProjectionProgress::Pending
             });
         }
-        let Material::Device(custody, position) = slot else {
-            return Err(Error::Scope);
-        };
         let tree = custody.idle().ok_or(Error::Scope)?;
-        let work = position
-            .as_mut()
-            .filter(|work| work.id == id)
-            .ok_or(Error::Gone)?;
+        if position.original() != Some(id) {
+            return Err(Error::Gone);
+        }
         let phase =
             binding.with_projection_gates(id, mode, super::Backend::Device, |view, _| {
+                if view.projection.ticket(id)?.slot.index() != 0 {
+                    return Err(Error::State);
+                }
                 Ok(view.projection.phase)
             })?;
         match phase {
@@ -293,6 +304,7 @@ impl<W> NestWorker<'_, '_, W> {
             ProjectionPhase::Removing => {}
             _ => return Err(Error::State),
         }
+        let mut work = position.lease(id)?;
         if let Some(leaf) = work.leaf.take() {
             if let Err((original, error)) =
                 crate::metal::memory::mmu::treaty::device::with_root!(tree, |tree| {
@@ -300,6 +312,7 @@ impl<W> NestWorker<'_, '_, W> {
                 })
             {
                 work.leaf = Some(original);
+                position.finish(id, Some(work));
                 return Err(Error::Table(error));
             }
         }
@@ -314,8 +327,9 @@ impl<W> NestWorker<'_, '_, W> {
                     .finish_locked(cell, id.consumer(), work.physical, work.rights, None)
                     .map_err(Error::Cell)
             },
-        )?;
-        *position = None;
-        Ok(result)
+        );
+        let retained = result.is_err().then_some(work);
+        position.finish(id, retained);
+        result
     }
 }

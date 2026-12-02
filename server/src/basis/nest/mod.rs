@@ -65,8 +65,9 @@ mod retirement;
 mod span;
 pub use authority::{NestReserve, RevocationProgress};
 pub use mapping::{
-    MappingId, MappingObservation, MappingStorage, Placement, ProjectRequest, ProjectionId,
-    ProjectionObservation, ProjectionPhase, ProjectionProgress, ProjectionStorage, ProtectRequest,
+    CpuEffects, MappingId, MappingObservation, MappingStorage, Placement, ProjectRequest,
+    ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress, ProjectionStorage,
+    ProtectRequest,
 };
 use mapping::{MappingIndex, ProjectionIndex, Work};
 pub use retirement::{
@@ -455,9 +456,10 @@ impl Nest {
     /// Accept an already installed root with its original execution
     /// qualification and publish the first Context grant in the same Turn.
     /// Rejection returns the original Usage intact.
-    pub fn publish<'control, 'scope>(
+    pub fn publish<'control, 'scope, const E: usize>(
         &'static self,
         root: Usage<'control, 'scope, CellPage>,
+        effects: &'static mut CpuEffects<E>,
         source: &'static ProcessorSource,
         initial: ContextPublication,
         mode: TurnMode,
@@ -467,19 +469,23 @@ impl Nest {
             super::pend::HoldingAccess<ContextPermit>,
             super::pend::BranchRevoker,
         ),
-        (Usage<'control, 'scope, CellPage>, Error),
+        (
+            Usage<'control, 'scope, CellPage>,
+            &'static mut CpuEffects<E>,
+            Error,
+        ),
     > {
         if root.has_live_peer() || root.has_translations() || root.has_pending_edit() {
-            return Err((root, Error::Busy));
+            return Err((root, effects, Error::Busy));
         }
         let Some((_, context)) = root.installed() else {
-            return Err((root, Error::State));
+            return Err((root, effects, Error::State));
         };
         let mut workspace = TurnWorkspace::<6>::new();
         let mut plan = workspace.plan();
         plan.insert(&self.state).expect("original Nest");
         if let Err(error) = source.plan(&mut plan) {
-            return Err((root, error));
+            return Err((root, effects, error));
         }
         initial.plan(&mut plan);
         let published = plan
@@ -516,13 +522,18 @@ impl Nest {
                 NestWorker {
                     context_material,
                     locator: NestLocator::new(self, id.nest()),
-                    native: InstalledCpu::new(root, id.directory_position(), original_source),
+                    native: InstalledCpu::new(
+                        root,
+                        effects,
+                        id.directory_position(),
+                        original_source,
+                    ),
                     scope: core::marker::PhantomData,
                 },
                 permit,
                 revoker,
             )),
-            Err(error) => Err((root, error)),
+            Err(error) => Err((root, effects, error)),
         }
     }
 
@@ -549,8 +560,9 @@ pub struct InstalledCpu<'control, 'scope> {
 }
 
 impl<'control, 'scope> InstalledCpu<'control, 'scope> {
-    fn new(
+    fn new<const E: usize>(
         root: Usage<'control, 'scope, CellPage>,
+        effects: &'static mut CpuEffects<E>,
         context: Key<()>,
         source: context::association::SourceUse,
     ) -> Self {
@@ -558,7 +570,7 @@ impl<'control, 'scope> InstalledCpu<'control, 'scope> {
             context,
             source,
             root,
-            work: Work::new(),
+            work: Work::new(effects.slots()),
             retired: false,
         }
     }
@@ -929,7 +941,7 @@ impl NestWorker<'_, '_> {
             .work
             .active
             .as_ref()
-            .map(|work| work.id.mapping())
+            .map(|work| work.id().mapping())
             .or(mapping)
         {
             self.begin_unmap(mapping)?;

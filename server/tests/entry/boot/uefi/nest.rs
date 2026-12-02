@@ -606,9 +606,12 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     static PROCESSOR_SOURCE: limen_server::basis::nest::ProcessorSource =
         limen_server::basis::nest::ProcessorSource::new(&QUALIFICATION);
     // A prepared root is not a real installed Nest.
-    let (mut prepared, failure) = nest()
+    static mut EFFECTS: nest::CpuEffects<1> = nest::CpuEffects::new();
+    let effects = unsafe { &mut *(&raw mut EFFECTS) };
+    let (mut prepared, effects, failure) = nest()
         .publish(
             prepared,
+            effects,
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
@@ -623,6 +626,7 @@ fn construct(boot: &Boot<'_>) -> Prepared {
     let (mut owner, pager, _) = nest()
         .publish(
             prepared,
+            effects,
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();

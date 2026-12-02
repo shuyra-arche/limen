@@ -534,7 +534,7 @@ impl<W> NestWorker<'_, '_, W> {
             let Some(Material::Device(custody, work)) = slot.as_mut() else {
                 return Err(Error::State);
             };
-            if work.as_ref().map(|w| w.id) != projection {
+            if work.only().original() != projection {
                 return Err(Error::State);
             }
             if let Some(peer) = &local.peer {
@@ -668,7 +668,7 @@ impl<W> NestWorker<'_, '_, W> {
             let Some(Material::Device(custody, work)) = slot.as_mut() else {
                 return Err(Error::State);
             };
-            if work.as_ref().map(|w| w.id) != projection {
+            if work.only().original() != projection {
                 return Err(Error::Scope);
             }
             let usage = custody.bound_mut().ok_or(Error::State)?;
@@ -742,7 +742,7 @@ impl<W> NestWorker<'_, '_, W> {
         }
         let context = projection.context();
         let position = self.locator.material_position(context)?;
-        if !matches!(self.context_material.as_ref().and_then(|slots| slots.get(position)), Some(Some(Material::Device(custody, Some(work)))) if custody.is_idle() && work.id == projection)
+        if !matches!(self.context_material.as_ref().and_then(|slots| slots.get(position)), Some(Some(Material::Device(custody, work))) if custody.is_idle() && work.only().retained(projection).is_ok())
         {
             return Err(Error::State);
         }

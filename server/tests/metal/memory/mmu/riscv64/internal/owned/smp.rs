@@ -259,7 +259,9 @@ fn install_context(
     let cpu = cpus.cpu(peer() as u64).unwrap();
     let control = unsafe { admit_context(RiscvMmu::describe(&cpu).unwrap().unwrap()) }.unwrap();
     let control = unsafe { (&mut *(&raw mut PEER_CONTROL)).write(control) };
-    let slot = unsafe { (&mut *(&raw mut PEER_CONTEXT)).write(CpuContextSlot::new(control)) };
+    static mut PEER_EFFECTS: limen_server::basis::nest::CpuEffects<1> = limen_server::basis::nest::CpuEffects::new();
+    let effects = unsafe { &mut *(&raw mut PEER_EFFECTS) };
+    let slot = unsafe { (&mut *(&raw mut PEER_CONTEXT)).write(CpuContextSlot::new(control, effects)) };
     slot.claim(nest, id).unwrap();
     assert!(matches!(
         slot.claim(nest, id),

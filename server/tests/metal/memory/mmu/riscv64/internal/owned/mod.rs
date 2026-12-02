@@ -1232,9 +1232,12 @@ pub fn check(boot: &mut Boot<'_>) {
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
         .unwrap();
     static BOOTSTRAP: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static mut EFFECTS: nest::CpuEffects<3> = nest::CpuEffects::new();
+    let effects = unsafe { &mut *(&raw mut EFFECTS) };
     let (mut owner, bootstrap, _) = nest
         .publish(
             active,
+            effects,
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();

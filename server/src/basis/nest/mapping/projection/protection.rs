@@ -190,7 +190,7 @@ impl Editor<'_, '_, '_> {
             if let Some(receiver) = completion {
                 receiver.require_empty(held)?;
             }
-            let (next, protection) = {
+            let (next, ticket, protection) = {
                 let (state, mut cell) = slot.together(held, binding.state());
                 let parent = state.record(binding.id())?.phase;
                 if operation.is_some() {
@@ -237,11 +237,8 @@ impl Editor<'_, '_, '_> {
                     _ => return Err(Error::Scope),
                 };
                 let next = revision.checked_add(1).ok_or(Error::Exhausted)?;
-                let translation = original
-                    .projection
-                    .translation
-                    .as_ref()
-                    .ok_or(Error::State)?;
+                let ticket = original.projection.ticket(id)?;
+                let translation = self.work.effect(ticket)?;
                 if NestRange::from(translation.range()) != range {
                     return Err(Error::Scope);
                 }
@@ -260,7 +257,7 @@ impl Editor<'_, '_, '_> {
                     )
                     .map_err(Error::Cell)?;
                 let protection = translation.prepare_protection(leaf).map_err(Error::Table)?;
-                (next, protection)
+                (next, ticket, protection)
             };
             // Every logical and native capacity check has succeeded. The
             // new access's final joint admission is the first possible
@@ -291,11 +288,14 @@ impl Editor<'_, '_, '_> {
             }
             let state = held.access(binding.state()).expect("original Nest");
             let original = state.view(id).expect("validated Mapping");
-            original
-                .projection
-                .translation
+            self.work
+                .lease(ticket)
+                .expect("preflighted original effect");
+            self.work
+                .active
                 .as_mut()
-                .expect("original Translation")
+                .expect("original effect lease")
+                .translation
                 .begin_protection(protection);
             original.projection.target = Some(Protection {
                 completion,

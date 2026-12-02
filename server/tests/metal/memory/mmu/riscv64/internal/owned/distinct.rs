@@ -277,10 +277,13 @@ pub(super) fn start(
         limen_server::basis::nest::ProcessorSource::new(&QUALIFICATION);
     let installed = Context::current();
     let domain = nest.observe(next).unwrap();
-    let (bound, error) = nest
+    static mut EFFECTS: nest::CpuEffects<3> = nest::CpuEffects::new();
+    let effects = unsafe { &mut *(&raw mut EFFECTS) };
+    let (bound, effects, error) = nest
         .attach_local_root(
             management,
             bound,
+            effects,
             &PROCESSOR_SOURCE,
             ContextPublication::new(&OCCUPIED, &INITIAL_CLOSE),
             Fast,
@@ -291,10 +294,11 @@ pub(super) fn start(
     assert_eq!(Context::current(), installed);
     assert_eq!(nest.observe(next), Ok(domain));
     assert_eq!(INITIAL_CLOSE.original(), Ok(None));
-    let (bound, error) = nest
+    let (bound, effects, error) = nest
         .attach_local_root(
             management,
             bound,
+            effects,
             &PROCESSOR_SOURCE,
             ContextPublication::new(&INITIAL, &OCCUPIED_CLOSE),
             Fast,
@@ -320,10 +324,11 @@ pub(super) fn start(
     static CLOSED_QUALIFICATION: nest::Qualification = nest::Qualification::new();
     static CLOSED_SOURCE: nest::ProcessorSource = nest::ProcessorSource::new(&CLOSED_QUALIFICATION);
     CLOSED_QUALIFICATION.close().unwrap();
-    let (bound, error) = nest
+    let (bound, effects, error) = nest
         .attach_local_root(
             management,
             bound,
+            effects,
             &CLOSED_SOURCE,
             ContextPublication::new(&INITIAL, &INITIAL_CLOSE),
             Fast,
@@ -338,6 +343,7 @@ pub(super) fn start(
         .attach_local_root(
             management,
             bound,
+            effects,
             &PROCESSOR_SOURCE,
             ContextPublication::new(&INITIAL, &INITIAL_CLOSE),
             Fast,

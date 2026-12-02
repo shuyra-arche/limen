@@ -51,7 +51,7 @@ impl<W> NestWorker<'_, '_, W> {
             return Err(Error::Busy);
         };
         let tree = custody.idle().ok_or(Error::Busy)?;
-        if work.is_some() {
+        if work.only().original().is_some() {
             return Err(Error::Busy);
         }
         source.while_reserved(reservation, || {
@@ -100,17 +100,23 @@ impl<W> NestWorker<'_, '_, W> {
                             Audience::reserved_source(reservation),
                         )
                         .map_err(Error::Cell)?;
-                    let mut projection =
-                        Projection::installing(rights, access, Some(grant.publish(held)), None);
+                    let mut projection = Projection::installing(
+                        rights,
+                        access,
+                        Some(grant.publish(held)),
+                        crate::metal::identity::treaty::Slot::new(0),
+                    );
                     projection.phase = ProjectionPhase::Active;
                     let leaf = unsafe { checked.publish(held) };
-                    *work = Some(DeviceWork {
-                        id: view,
-                        range: native_range,
-                        physical,
-                        rights,
-                        leaf: Some(leaf),
-                    });
+                    work.only_mut().publish(
+                        view,
+                        DeviceWork {
+                            range: native_range,
+                            physical,
+                            rights,
+                            leaf: Some(leaf),
+                        },
+                    );
                     let state = held.access(binding.state()).expect("original Nest");
                     state.publish_mapping(
                         at,

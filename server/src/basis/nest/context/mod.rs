@@ -98,10 +98,7 @@ pub(super) enum Material {
     Processor,
     Frozen(QualifiedRoot<CellPage>),
     Retiring(RootRetirement<CellPage>),
-    Device(
-        device::Custody<CellPage>,
-        Option<super::mapping::DeviceWork>,
-    ),
+    Device(device::Custody<CellPage>, super::mapping::DeviceEffects),
 }
 
 type Materials = &'static mut [Option<Material>];
@@ -779,7 +776,10 @@ impl<W> NestWorker<'_, '_, W> {
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
-                Material::Device(device::Custody::new(root), None)
+                Material::Device(
+                    device::Custody::new(root),
+                    super::mapping::DeviceEffects::new(),
+                )
             },
         )
     }
@@ -813,7 +813,10 @@ impl<W> NestWorker<'_, '_, W> {
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
-                Material::Device(device::Custody::new(root), None)
+                Material::Device(
+                    device::Custody::new(root),
+                    super::mapping::DeviceEffects::new(),
+                )
             },
         )
     }
@@ -850,7 +853,10 @@ impl<W> NestWorker<'_, '_, W> {
             mode,
             |root| {
                 let root = DeviceRoot::from(root);
-                Material::Device(device::Custody::new(root), None)
+                Material::Device(
+                    device::Custody::new(root),
+                    super::mapping::DeviceEffects::new(),
+                )
             },
         )
     }
@@ -1012,7 +1018,7 @@ impl NestWorker<'_, '_> {
             .work
             .active
             .as_ref()
-            .map(|work| work.id)
+            .map(|work| work.id())
             .or(view)
         {
             self.locator
@@ -1121,8 +1127,7 @@ impl<W> NestWorker<'_, '_, W> {
                 if custody.bound().is_some() {
                     return Ok(Progress::Pending);
                 }
-                if let Some(work) = work {
-                    let id = work.id;
+                if let Some(id) = work.only().original() {
                     self.advance_device_projection(id, mode)?;
                     return Ok(Progress::Pending);
                 }
@@ -1268,7 +1273,10 @@ impl Nest {
                 let material = index.take_materials();
                 assert!(
                     material[position.index()]
-                        .replace(Material::Device(device::Custody::new(tree), None))
+                        .replace(Material::Device(
+                            device::Custody::new(tree),
+                            super::mapping::DeviceEffects::new()
+                        ))
                         .is_none()
                 );
                 state.record(id.nest()).expect("original Nest").custody =

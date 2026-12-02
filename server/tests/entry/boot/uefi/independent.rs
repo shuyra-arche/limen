@@ -209,9 +209,12 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     static QUALIFICATION: nest::Qualification = nest::Qualification::new();
     static PROCESSOR_SOURCE: limen_server::basis::nest::ProcessorSource =
         limen_server::basis::nest::ProcessorSource::new(&QUALIFICATION);
+    static mut EFFECTS: nest::CpuEffects<1> = nest::CpuEffects::new();
+    let effects = unsafe { &mut *(&raw mut EFFECTS) };
     let (mut owner, initial, _) = nest
         .publish(
             active,
+            effects,
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
@@ -298,13 +301,15 @@ pub(super) fn run(cpu: usize) {
     let original = actual_root();
     let (control, _) = unsafe { admit(cpu) };
     let control = unsafe { (&mut *(&raw mut CONTROL)).write(control) };
+    static mut PEER_EFFECTS: nest::CpuEffects<1> = nest::CpuEffects::new();
+    let effects = unsafe { &mut *(&raw mut PEER_EFFECTS) };
     #[cfg(target_arch = "x86_64")]
     let slot = {
         let old = firmware(control);
-        unsafe { CpuContextSlot::with_firmware_branch(control, old, 0) }
+        unsafe { CpuContextSlot::with_firmware_branch(control, old, 0, effects) }
     };
     #[cfg(target_arch = "aarch64")]
-    let slot = CpuContextSlot::new(control);
+    let slot = CpuContextSlot::new(control, effects);
     let slot = unsafe { (&mut *(&raw mut SLOT)).write(slot) };
     slot.claim(nest, id).unwrap();
     for _ in 0..12 {

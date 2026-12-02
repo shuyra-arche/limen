@@ -176,6 +176,7 @@ impl Editor<'_, '_, '_> {
         let recovery = binding
             .state()
             .acquire(|s| s.placement_source(relation.placement))??;
+        let effect = self.work.free_effect()?;
         let physical = input.physical();
         let mut space =
             TurnWorkspace::<{ 8 + HOLDING_TURNS + 2 * crate::basis::pend::MAX_DEPTH }>::new();
@@ -287,14 +288,12 @@ impl Editor<'_, '_, '_> {
                     .map_err(Error::Cell)?;
                 let registration = branch.publish(held);
                 let span_registration = span_use.map(|prepared| prepared.publish(held));
+                self.work.publish_effect(effect, id);
                 let projection = Projection::installing(
                     input.rights(),
                     accepted,
                     Some(registration),
-                    self.work
-                        .prepared
-                        .take()
-                        .expect("accepted native preparation"),
+                    Some(effect),
                 );
                 let state = held.access(binding.state()).expect("original Nest");
                 state.link_projection(id, projection, span_registration);

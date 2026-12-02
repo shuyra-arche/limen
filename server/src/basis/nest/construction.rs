@@ -309,10 +309,11 @@ impl Nest {
 
     /// Add a real installed root and its original execution qualification to
     /// the published domain. Existing grants and Contexts retain their generations.
-    pub fn attach_local_root<'control, 'scope>(
+    pub fn attach_local_root<'control, 'scope, const E: usize>(
         &'static self,
         management: HoldingAccess<NestManagement>,
         root: Usage<'control, 'scope, CellPage>,
+        effects: &'static mut CpuEffects<E>,
         source: &'static ProcessorSource,
         initial: ContextPublication,
         mode: TurnMode,
@@ -322,7 +323,11 @@ impl Nest {
             HoldingAccess<ContextPermit>,
             BranchRevoker,
         ),
-        (Usage<'control, 'scope, CellPage>, Error),
+        (
+            Usage<'control, 'scope, CellPage>,
+            &'static mut CpuEffects<E>,
+            Error,
+        ),
     > {
         let accepted = (|| {
             let (_, installed) = root.installed().ok_or(Error::State)?;
@@ -376,13 +381,13 @@ impl Nest {
                 NestWorker {
                     locator: binding.nest,
                     context_material,
-                    native: InstalledCpu::new(root, binding.position, original),
+                    native: InstalledCpu::new(root, effects, binding.position, original),
                     scope: core::marker::PhantomData,
                 },
                 permit,
                 revoker,
             )),
-            Err(error) => Err((root, error)),
+            Err(error) => Err((root, effects, error)),
         }
     }
 }

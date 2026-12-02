@@ -2,11 +2,14 @@
 
 mod device;
 mod directory;
+mod effect;
+pub use effect::CpuEffects;
+use effect::{EffectSlot, EffectTicket};
 mod fixed;
 mod project;
 mod projection;
 mod recovery;
-pub(super) use device::DeviceWork;
+pub(super) use device::DeviceEffects;
 pub(super) use directory::ProjectionIndex;
 pub use directory::ProjectionStorage;
 pub use project::ProjectRequest;
@@ -396,7 +399,7 @@ impl MappingIndex {
 }
 
 pub(super) struct ActiveWork {
-    pub(super) id: ProjectionId,
+    ticket: EffectTicket,
     translation: Translation<CellPage>,
     failed_install: bool,
 }
@@ -404,16 +407,67 @@ pub(super) struct ActiveWork {
 /// The exact NestWorker owner is the bounded native step receiver. It does
 /// not expose another mapping index or forget a failed preparation.
 pub(super) struct Work {
+    slots: &'static mut [EffectSlot<Translation<CellPage>>],
     pub(super) prepared: Option<Translation<CellPage>>,
     pub(super) active: Option<ActiveWork>,
 }
 
+impl ActiveWork {
+    pub(in crate::basis::nest) fn id(&self) -> ProjectionId {
+        self.ticket.projection
+    }
+}
+
 impl Work {
-    pub(super) const fn new() -> Self {
+    pub(super) fn new(slots: &'static mut [EffectSlot<Translation<CellPage>>]) -> Self {
         Self {
+            slots,
             prepared: None,
             active: None,
         }
+    }
+
+    fn free_effect(&self) -> Result<crate::metal::identity::treaty::Slot, Error> {
+        EffectSlot::vacant(self.slots)
+    }
+
+    fn publish_effect(&mut self, slot: crate::metal::identity::treaty::Slot, id: ProjectionId) {
+        let effect = self.prepared.take().expect("preflighted original leaf");
+        self.slots[slot.index()].publish(id, effect);
+    }
+
+    fn effect(&self, ticket: EffectTicket) -> Result<&Translation<CellPage>, Error> {
+        self.slots
+            .get(ticket.slot.index())
+            .ok_or(Error::Scope)?
+            .retained(ticket.projection)
+    }
+
+    fn lease(&mut self, ticket: EffectTicket) -> Result<(), Error> {
+        if let Some(active) = &self.active {
+            return if active.ticket == ticket {
+                Ok(())
+            } else {
+                Err(Error::Busy)
+            };
+        }
+        let translation = self
+            .slots
+            .get_mut(ticket.slot.index())
+            .ok_or(Error::Scope)?
+            .lease(ticket.projection)?;
+        self.active = Some(ActiveWork {
+            ticket,
+            translation,
+            failed_install: false,
+        });
+        Ok(())
+    }
+
+    fn finish(&mut self, returned: bool) {
+        let original = self.active.take().expect("original leased effect");
+        self.slots[original.ticket.slot.index()]
+            .finish(original.id(), returned.then_some(original.translation));
     }
 }
 
@@ -530,6 +584,7 @@ impl Editor<'_, '_, '_> {
         {
             return Err(Error::Scope);
         }
+        self.work.free_effect()?;
         Ok(MapInput {
             placement,
             range,
@@ -597,6 +652,7 @@ impl Editor<'_, '_, '_> {
             context_permit.is_some(),
         )?;
         let audience = state.cpu_audience(projection.context(), input.audience)?;
+        let effect = self.work.free_effect()?;
         if let Some(source) = source {
             let Placement::Reserved(span) = placement else {
                 return Err(Error::Scope);
@@ -636,18 +692,14 @@ impl Editor<'_, '_, '_> {
             (span_grant, None)
         };
         let state = held.access(binding.state()).expect("original Nest");
-        let native = self
-            .work
-            .prepared
-            .take()
-            .expect("original leaf preparation");
+        self.work.publish_effect(effect, projection);
         state.publish_mapping(
             position,
             projection,
             placement,
             range,
             input.region(),
-            Projection::installing(input.rights(), accepted, authorization, native),
+            Projection::installing(input.rights(), accepted, authorization, Some(effect)),
             span_registration,
         );
         Ok(projection)
@@ -823,15 +875,20 @@ impl Editor<'_, '_, '_> {
             .work
             .active
             .as_ref()
-            .filter(|work| work.id == id)
+            .filter(|work| work.id() == id)
             .ok_or(Error::State)?;
         let result = self.binding.nest.complete_projection_removal(
             id,
             work.translation.range().into(),
             mode,
-            |view, cell| view.finish_access(cell, id, &work.translation),
+            |view, cell| {
+                if view.ticket(id)? != work.ticket {
+                    return Err(Error::State);
+                }
+                view.finish_access(cell, id, &work.translation)
+            },
         )?;
-        self.work.active = None;
+        self.work.finish(false);
         Ok(result)
     }
 }

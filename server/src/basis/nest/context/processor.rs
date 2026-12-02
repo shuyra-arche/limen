@@ -192,16 +192,22 @@ pub struct CpuContextSlot {
 }
 
 impl CpuContextSlot {
-    pub fn new(control: Control) -> Self {
-        Self::from_control(ProcessorControl::new(control))
+    pub fn new<const E: usize>(
+        control: Control,
+        effects: &'static mut super::super::CpuEffects<E>,
+    ) -> Self {
+        Self::from_control(ProcessorControl::new(control), effects)
     }
 
-    fn from_control(control: ProcessorControl<CellPage>) -> Self {
+    fn from_control<const E: usize>(
+        control: ProcessorControl<CellPage>,
+        effects: &'static mut super::super::CpuEffects<E>,
+    ) -> Self {
         Self {
             resident: RefCell::new(Resident {
                 control,
                 owner: None,
-                work: super::super::Work::new(),
+                work: super::super::Work::new(effects.slots()),
             }),
         }
     }
@@ -216,14 +222,16 @@ impl CpuContextSlot {
     /// exception entries and all working data through every installation.
     /// The platform keeps it stable until the last withdrawal on this slot.
     #[cfg(target_arch = "x86_64")]
-    pub unsafe fn with_firmware_branch(
+    pub unsafe fn with_firmware_branch<const E: usize>(
         control: Control,
         original: core::ptr::NonNull<u64>,
         index: usize,
+        effects: &'static mut super::super::CpuEffects<E>,
     ) -> Self {
-        Self::from_control(unsafe {
-            ProcessorControl::with_firmware_branch(control, original, index)
-        })
+        Self::from_control(
+            unsafe { ProcessorControl::with_firmware_branch(control, original, index) },
+            effects,
+        )
     }
 
     /// Receive an offered frozen tree into the resident slot. No native write
@@ -446,7 +454,7 @@ impl CpuContextSlot {
             }
             match original.gate(
                 Some(current),
-                editor.work.active.as_ref().map(|work| work.id),
+                editor.work.active.as_ref().map(|work| work.id()),
             )? {
                 Gate::DrainProjection(projection) => {
                     unsafe { editor.advance_projection(projection, mode) }?;

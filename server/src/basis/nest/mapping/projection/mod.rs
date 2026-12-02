@@ -3,7 +3,7 @@
 mod protection;
 use super::super::{ContextId, ContextRef, Error, NestId, NestLocator, NestWorker, Phase};
 use super::super::{ContextPermit, ProtectCompletion, ProtectId, ProtectOutcome, State};
-use super::{ActiveWork, MappingId, Placement};
+use super::{EffectTicket, MappingId, Placement};
 use crate::{
     basis::{
         cell::{
@@ -14,7 +14,7 @@ use crate::{
         pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH, Registration, UseTarget},
     },
     metal::{
-        identity::treaty::Key,
+        identity::treaty::{Key, Slot},
         memory::mmu::{
             internal::{PAGE_BYTES, Translation, TranslationPhase},
             treaty::LeafAccess,
@@ -158,9 +158,8 @@ pub(in super::super) struct Projection {
     pub(super) retirement: Option<&'static super::ProjectionRetirement>,
     pub(super) phase: ProjectionPhase,
     pub(super) authorization: Option<Registration>,
-    // Taken only by the exclusive local owner into its persistent work
-    // position while advancing this exact native effect.
-    translation: Option<Translation<CellPage>>,
+    // The owning Context supplies the custody position and the Projection supplies the generation.
+    effect: Option<Slot>,
 }
 
 impl Projection {
@@ -168,18 +167,23 @@ impl Projection {
         rights: Rights,
         access: AcceptedAccess,
         authorization: Option<Registration>,
-        translation: impl Into<Option<Translation<CellPage>>>,
+        effect: Option<Slot>,
     ) -> Self {
         Self {
             rights,
             access,
             authorization,
-            translation: translation.into(),
+            effect,
             revision: 1,
             target: None,
             retirement: None,
             phase: ProjectionPhase::Installing,
         }
+    }
+
+    pub(super) fn ticket(&self, projection: ProjectionId) -> Result<EffectTicket, Error> {
+        let slot = self.effect.ok_or(Error::Scope)?;
+        Ok(EffectTicket { slot, projection })
     }
 
     pub(super) fn protect_completion(
@@ -202,9 +206,6 @@ impl Projection {
         id: ProjectionId,
         translation: &Translation<CellPage>,
     ) -> Result<(), Error> {
-        if self.translation.is_some() {
-            return Err(Error::State);
-        }
         let replacement = self
             .target
             .as_ref()
@@ -728,7 +729,12 @@ impl Editor<'_, '_, '_> {
             return Err(Error::Busy);
         }
         let binding = self.binding;
-        if self.work.active.as_ref().is_some_and(|work| work.id != id) {
+        if self
+            .work
+            .active
+            .as_ref()
+            .is_some_and(|work| work.id() != id)
+        {
             return Err(Error::Busy);
         }
         let phase = binding.nest.with_projection(id, mode, |mut original, _| {
@@ -741,11 +747,7 @@ impl Editor<'_, '_, '_> {
                 original.remove();
             }
             if original.projection.phase == ProjectionPhase::Active {
-                let effect = original
-                    .projection
-                    .translation
-                    .as_ref()
-                    .ok_or(Error::State)?;
+                let effect = self.work.effect(original.projection.ticket(id)?)?;
                 if effect.phase() != TranslationPhase::Active
                     || NestRange::from(effect.range()) != original.range
                     || rights(effect.access()) != original.projection.rights
@@ -757,17 +759,7 @@ impl Editor<'_, '_, '_> {
                 }
                 return Ok(ProjectionPhase::Active);
             }
-            if self.work.active.is_none() {
-                self.work.active = Some(ActiveWork {
-                    id,
-                    translation: original
-                        .projection
-                        .translation
-                        .take()
-                        .expect("original Translation"),
-                    failed_install: false,
-                });
-            }
+            self.work.lease(original.projection.ticket(id)?)?;
             Ok(original.projection.phase)
         })?;
         if phase == ProjectionPhase::Active {
@@ -788,8 +780,17 @@ impl Editor<'_, '_, '_> {
                 return Ok(ProjectionProgress::Pending);
             }
             return binding.nest.with_projection(id, mode, |original, _| {
-                let work = self.work.active.take().expect("installed original work");
-                original.projection.translation = Some(work.translation);
+                if original.projection.ticket(id)?
+                    != self
+                        .work
+                        .active
+                        .as_ref()
+                        .expect("original installation")
+                        .ticket
+                {
+                    return Err(Error::State);
+                }
+                self.work.finish(true);
                 if original.projection.phase == ProjectionPhase::Installing {
                     original.projection.phase = ProjectionPhase::Active;
                     Ok(ProjectionProgress::Active)
@@ -817,7 +818,8 @@ impl Editor<'_, '_, '_> {
                 }
                 let target = original.projection.target.as_ref().ok_or(Error::State)?;
                 let work = self.work.active.as_ref().expect("original protection");
-                if original.range != work.translation.range().into()
+                if original.projection.ticket(id)? != work.ticket
+                    || original.range != work.translation.range().into()
                     || original.projection.revision.checked_add(1) != Some(target.revision)
                 {
                     return Err(Error::State);
@@ -845,12 +847,7 @@ impl Editor<'_, '_, '_> {
                 if let Some(replacement) = target.replacement {
                     original.projection.access = replacement;
                 }
-                let work = self
-                    .work
-                    .active
-                    .take()
-                    .expect("completed original protection");
-                original.projection.translation = Some(work.translation);
+                self.work.finish(true);
                 original.projection.revision = target.revision;
                 original.projection.rights = target.rights;
                 original.projection.phase = ProjectionPhase::Active;

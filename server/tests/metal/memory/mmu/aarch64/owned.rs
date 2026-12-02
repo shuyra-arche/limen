@@ -257,9 +257,12 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     static QUALIFICATION: Qualification = Qualification::new();
     static PROCESSOR_SOURCE: limen_server::basis::nest::ProcessorSource =
         limen_server::basis::nest::ProcessorSource::new(&QUALIFICATION);
+    static mut EFFECTS: nest::CpuEffects<1> = nest::CpuEffects::new();
+    let effects = unsafe { &mut *(&raw mut EFFECTS) };
     let (mut owner, pager, _) = nest
         .publish(
             active,
+            effects,
             &PROCESSOR_SOURCE,
             {
                 static CLOSE: ContextClose = ContextClose::new();
