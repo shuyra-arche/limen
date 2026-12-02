@@ -37,9 +37,22 @@ pub(super) fn check(
     let terms = RecoveryAddress {
         context: owner.context(),
         span,
-        address: InternalAddress::new(page + 8),
+        address: InternalAddress::new(page + 8).into(),
         access: Rights::READ,
     };
+    for outside in [address - 1, address + 2 * PAGE] {
+        assert!(matches!(
+            nest.request_recovery(
+                RecoveryAddress {
+                    address: InternalAddress::new(outside).into(),
+                    ..terms
+                },
+                pager,
+                Fast,
+            ),
+            Err(nest::Error::Scope)
+        ));
+    }
     #[cfg(target_arch = "riscv64")]
     super::super::super::fault_delivery::check(
         nest,

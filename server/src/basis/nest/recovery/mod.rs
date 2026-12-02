@@ -18,7 +18,7 @@ use crate::{
 pub use fault::FaultNotice;
 #[cfg(target_arch = "riscv64")]
 pub(crate) use fault::FaultTarget;
-use limen_treaty::model::{NestRange, PageRange};
+use limen_treaty::model::{ByteLength, NestAddress, NestRange, PageCount, PageOffset, PageRange};
 pub use request::{
     RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryRequestId,
     RecoveryRequests,
@@ -31,6 +31,45 @@ pub(super) struct Recovery {
     pub(super) id: SpanId,
     pub(super) source: BoundSource,
     pub(super) ceiling: Rights,
+}
+
+/// A checked logical content unit and its page in the bound Flat window.
+#[derive(Eq, PartialEq)]
+pub(in crate::basis::nest) struct RecoveryExtent {
+    pub(in crate::basis::nest) range: NestRange,
+    pub(in crate::basis::nest) offset: PageOffset,
+}
+
+impl RecoveryExtent {
+    pub(in crate::basis::nest) fn resolve(
+        span: NestRange,
+        address: NestAddress,
+        source: BoundSource,
+    ) -> Result<Self, Error> {
+        let granule = source.granule().get();
+        let pages = source.pages();
+        let start = span.start();
+        if !span.contains(address)
+            || !start.get().is_multiple_of(granule)
+            || pages.length().get().checked_mul(granule) != Some(span.length().get())
+        {
+            return Err(Error::Scope);
+        }
+        let displacement = address.distance(start).ok_or(Error::Scope)?.get();
+        let page = displacement / granule;
+        let byte_offset = page.checked_mul(granule).ok_or(Error::Scope)?;
+        let range = start
+            .advance(ByteLength::new(byte_offset))
+            .and_then(|first| first.range(ByteLength::new(granule)))
+            .filter(|range| span.covers(*range))
+            .ok_or(Error::Scope)?;
+        let offset = pages
+            .start()
+            .advance(PageCount::new(page))
+            .filter(|offset| pages.contains(*offset))
+            .ok_or(Error::Scope)?;
+        Ok(Self { range, offset })
+    }
 }
 
 pub struct RecoveryStorage<const N: usize>([Option<Recovery>; N]);
@@ -238,6 +277,14 @@ impl super::State {
         &mut self,
         terms: RecoveryAddress,
     ) -> Result<Recovery, Error> {
+        self.checked_recovery_extent(terms)
+            .map(|(source, _)| source)
+    }
+
+    pub(super) fn checked_recovery_extent(
+        &mut self,
+        terms: RecoveryAddress,
+    ) -> Result<(Recovery, RecoveryExtent), Error> {
         let nest = terms.context.nest();
         if terms.span.0.scope() != nest {
             return Err(Error::Scope);
@@ -252,16 +299,10 @@ impl super::State {
             return Err(Error::Shut);
         }
         let source = self.recovery_for(terms.span)?;
-        if !span.range.covers(
-            terms
-                .address
-                .range(limen_treaty::model::ByteLength::new(1))
-                .ok_or(Error::Scope)?
-                .into(),
-        ) || !source.ceiling.covers(terms.access)
-        {
+        if !source.ceiling.covers(terms.access) {
             return Err(Error::Scope);
         }
-        Ok(source)
+        let extent = RecoveryExtent::resolve(span.range, terms.address, source.source)?;
+        Ok((source, extent))
     }
 }

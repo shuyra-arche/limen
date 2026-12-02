@@ -11,7 +11,7 @@ use crate::{
         sync::treaty::{TurnAccess, TurnPlan},
     },
 };
-use limen_treaty::model::{ByteLength, InternalAddress};
+use limen_treaty::model::InternalAddress;
 
 /// A descriptor names an original request. The Pager uses its own Nest and
 /// Flat holdings to act on it. No page-table or kernel object pointer is encoded.
@@ -76,42 +76,51 @@ impl Editor<'_, '_, '_> {
         {
             return Err(Error::Scope);
         }
-        let page = InternalAddress::new(report.address.get() & !(super::super::PAGE_BYTES - 1))
-            .range(ByteLength::new(super::super::PAGE_BYTES))
-            .ok_or(Error::Scope)?;
-        if !self.root.admits_span(page, mode).map_err(Error::Table)? {
-            return Err(Error::Scope);
-        }
+        let address = report.address.into();
         let binding = self.binding;
-        binding.state().acquire(|state| {
-            let span = state
+        let (span, extent) = binding.state().acquire(|state| {
+            let (source, span) = state
                 .recovery
                 .iter()
                 .flatten()
-                .map(|r| r.id)
-                .find(|id| {
+                .find_map(|source| {
                     state
                         .spans
-                        .observe(*id)
-                        .is_ok_and(|s| s.range.covers(page.into()))
+                        .observe(source.id)
+                        .ok()
+                        .filter(|span| span.range.contains(address))
+                        .map(|span| (source, span))
                 })
                 .ok_or(Error::Scope)?;
-            let access = match report.cause {
+            Ok::<_, Error>((
+                source.id,
+                RecoveryExtent::resolve(span.range, address, source.source)?,
+            ))
+        })??;
+        if !self
+            .root
+            .admits_span(super::super::cpu_range(extent.range), mode)
+            .map_err(Error::Table)?
+        {
+            return Err(Error::Scope);
+        }
+        let terms = RecoveryAddress {
+            context: binding.context(),
+            span,
+            address,
+            access: match report.cause {
                 PageFaultCause::Load => Rights::READ,
                 PageFaultCause::Store => Rights::WRITE,
                 PageFaultCause::Instruction => Rights::EXECUTE,
-            };
-            let terms = RecoveryAddress {
-                context: binding.context(),
-                span,
-                address: report.address,
-                access,
-            };
-            let route = state
-                .check_recovery_address(terms)?
-                .route
-                .ok_or(Error::Shut)?;
-            state.check_fault_position(terms)?;
+            },
+        };
+        binding.state().acquire(|state| {
+            let (source, current) = state.checked_recovery_extent(terms)?;
+            if current != extent {
+                return Err(Error::Busy);
+            }
+            let route = source.route.ok_or(Error::Shut)?;
+            state.check_fault_position(terms, current.range)?;
             Ok(FaultTarget {
                 binding,
                 terms,
@@ -132,14 +141,12 @@ impl FaultTarget {
     pub(crate) fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.binding.check_current(held)?;
         let state = held.access(self.binding.state()).expect("original Nest");
-        let current = state
-            .check_recovery_address(self.terms)?
-            .route
-            .ok_or(Error::Shut)?;
+        let (source, extent) = state.checked_recovery_extent(self.terms)?;
+        let current = source.route.ok_or(Error::Shut)?;
         if self.route.grant != current.grant {
             return Err(Error::Shut);
         }
-        state.check_fault_position(self.terms)?;
+        state.check_fault_position(self.terms, extent.range)?;
         current.check(held)
     }
     pub(crate) fn publish(&self, held: &mut TurnAccess<'_>, notice: FaultNotice) {

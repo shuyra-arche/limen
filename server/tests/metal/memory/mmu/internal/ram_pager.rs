@@ -110,7 +110,7 @@ pub(super) fn start(
             RecoveryAddress {
                 context: owner.context(),
                 span,
-                address: InternalAddress::new(address + 8),
+                address: InternalAddress::new(address + 8).into(),
                 access: Rights::READ,
             },
             pager,
@@ -277,7 +277,7 @@ fn claim(current: &Current, route: Route) -> RecoveryAttempt {
         RecoveryAddress {
             context: route.context,
             span: route.span,
-            address: InternalAddress::new(route.address + 8),
+            address: InternalAddress::new(route.address + 8).into(),
             access: Rights::READ
         }
     );

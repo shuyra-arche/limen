@@ -8,7 +8,7 @@ use crate::basis::{
     pend::{Registration, UseTarget},
 };
 use crate::metal::identity::treaty::{Generation, Key, Slot};
-use limen_treaty::model::InternalAddress;
+use limen_treaty::model::NestAddress;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecoveryRequestId(Key<NestId>);
@@ -23,7 +23,7 @@ pub struct RecoveryAttempt {
 pub struct RecoveryAddress {
     pub context: ContextId,
     pub span: SpanId,
-    pub address: InternalAddress,
+    pub address: NestAddress,
     pub access: Rights,
 }
 

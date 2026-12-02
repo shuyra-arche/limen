@@ -6,7 +6,7 @@ use crate::basis::{
     pend::{MAX_DEPTH, Registration},
 };
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
-use limen_treaty::model::{ByteLength, InternalAddress};
+use limen_treaty::model::InternalAddress;
 
 pub(crate) struct Publish {
     binding: ContextRef,
@@ -43,7 +43,7 @@ impl MappingSource for Publish {
         if request.decision != RecoveryDecision::Waiting || request.grant != Some(self.grant) {
             return Err(Error::State);
         }
-        let source = state.check_recovery_address(request.terms)?;
+        let (source, extent) = state.checked_recovery_extent(request.terms)?;
         if let Some(mapping) = self.existing {
             if state.content_origin(mapping) != Some((self.input.held, self.input.publication)) {
                 return Err(Error::Conflict);
@@ -54,24 +54,15 @@ impl MappingSource for Publish {
 
         if !source.ceiling.covers(self.rights)
             || !self.rights.covers(request.terms.access)
-            || !target.covers(
-                request
-                    .terms
-                    .address
-                    .range(ByteLength::new(1))
-                    .ok_or(Error::Scope)?
-                    .into(),
-            )
+            || state.spans.observe(request.terms.span)?.range != span
+            || target != extent.range
         {
             return Err(Error::Scope);
         }
-        let selected =
-            crate::basis::nest::relative_source_range(span, target, self.source.granule())?;
         self.source
             .check_resident(
                 held,
-                span.length(),
-                selected,
+                extent.offset,
                 region,
                 self.input.held,
                 self.input.publication,
@@ -157,15 +148,13 @@ impl super::super::mapping::Editor<'_, '_, '_> {
             RecoveryDecision::Cancelled => return Err(Error::Shut),
             RecoveryDecision::Waiting => {}
         }
-        let source = binding
+        let (source, extent) = binding
             .state()
-            .acquire(|s| s.check_recovery_address(original.terms))??;
+            .acquire(|s| s.checked_recovery_extent(original.terms))??;
         let prepared = receiver.discover(input.access).map_err(Error::Cell)?;
-        let address =
-            InternalAddress::new(original.terms.address.get() & !(super::super::PAGE_BYTES - 1));
         let existing = binding
             .state()
-            .acquire(|state| state.mappings.at(address.into()).map(|m| m.id))?;
+            .acquire(|state| state.mappings.at(extent.range.start()).map(|m| m.id))?;
         let work = Publish {
             binding,
             existing,
@@ -195,7 +184,7 @@ impl super::super::mapping::Editor<'_, '_, '_> {
         }
         let candidate = self.map_input(
             Placement::Reserved(original.terms.span),
-            address,
+            InternalAddress::new(extent.range.start().get()),
             receiver,
             input.access,
             true,

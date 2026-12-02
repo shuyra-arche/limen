@@ -1,6 +1,6 @@
 //! Restricted source interval and exact Resident page admitted by a mapping.
 
-use limen_treaty::model::{ByteLength, ByteRange, PageCount, PageRange, PageSize};
+use limen_treaty::model::{ByteLength, ByteRange, PageCount, PageOffset, PageRange, PageSize};
 
 use super::{ContentDisposition, ContentPublication, RecoveryHolding, RecoveryRole};
 use crate::basis::{
@@ -103,8 +103,6 @@ impl ResidentPage<'_> {
             || window.pages.length().get().checked_mul(size) != Some(extent.get())
             || !offset.is_multiple_of(size)
             || target.length().get() != size
-            || region.bytes.start().get() != 0
-            || region.bytes.length().get() != size
         {
             return Err(Error::Scope);
         }
@@ -113,14 +111,30 @@ impl ResidentPage<'_> {
             .start()
             .advance(PageCount::new(offset / size))
             .ok_or(Error::Scope)?;
-        if self.at.start != page {
+        self.validate_page(held, page, region)
+    }
+
+    fn validate_page(
+        &self,
+        held: &mut TurnAccess<'_>,
+        page: PageOffset,
+        region: CellRegion,
+    ) -> Result<(), Error> {
+        let window = self.window;
+        let size = window.flat.granule.get();
+        let page_range = page.range(PageCount::new(1)).ok_or(Error::Scope)?;
+        if !window.pages.covers(page_range)
+            || self.at.start != page
+            || region.bytes.start().get() != 0
+            || region.bytes.length().get() != size
+        {
             return Err(Error::Scope);
         }
         window.validate(held)?;
         let state = window.flat.locked(held)?;
         let holding = state.original(self.at)?;
         if holding.cell.id() != region.cell
-            || holding.range != page.range(PageCount::new(1)).ok_or(Error::Scope)?
+            || holding.range != page_range
             || holding
                 .content
                 .as_ref()
@@ -277,8 +291,7 @@ impl BoundSource {
     pub(in crate::basis) fn check_resident(
         &self,
         held: &mut TurnAccess<'_>,
-        extent: ByteLength,
-        target: ByteRange,
+        page: PageOffset,
         region: CellRegion,
         at: HeldAt,
         publication: ContentPublication,
@@ -291,7 +304,7 @@ impl BoundSource {
             select: self.select,
         }
         .page(at, publication)
-        .validate(held, extent, target, region)
+        .validate_page(held, page, region)
     }
     pub(in crate::basis) fn open(&self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         match self.validate(held) {

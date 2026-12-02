@@ -858,7 +858,7 @@ pub(crate) unsafe fn check(
             let terms = RecoveryAddress {
                 context: owner.context(),
                 span: bound,
-                address: InternalAddress::new(resident_address),
+                address: InternalAddress::new(resident_address).into(),
                 access: Rights::READ,
             };
             let accepted = nest.request_recovery(terms, pager, Fast).unwrap();

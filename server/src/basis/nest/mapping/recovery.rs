@@ -1,7 +1,8 @@
 //! Observation rechecks the surviving native view. The incoming Cell
 //! preparation stays with its original owner when no new view is installed.
 use super::super::{
-    ContextRef, Error, Nest, RecoveryAttempt, RecoveryDecision, recovery::publication::Publish,
+    ContextRef, Error, Nest, RecoveryAttempt, RecoveryDecision,
+    recovery::{RecoveryExtent, publication::Publish},
 };
 use super::{Backend, Editor, MappingId, MappingSource, Placement, ProjectionPhase};
 use crate::basis::{
@@ -123,25 +124,18 @@ impl Nest {
             if current.decision != r.decision || current.grant != Some(grant) {
                 return Ok(None);
             }
-            let source = state.check_recovery_address(r.terms)?;
+            let (source, extent) = state.checked_recovery_extent(r.terms)?;
             let m = state.mappings.original(mapping)?;
-            if !m.admits_project() || m.placement != Placement::Reserved(r.terms.span) {
+            if !m.admits_project()
+                || m.placement != Placement::Reserved(r.terms.span)
+                || m.range != extent.range
+            {
                 return Ok(None);
             }
-            let (range, target) = (m.range, m.target);
-            let span = state.spans.observe(r.terms.span)?.range;
-            let selected =
-                crate::basis::nest::relative_source_range(span, range, source.source.granule())?;
+            let target = m.target;
             source
                 .source
-                .check_resident(
-                    held,
-                    span.length(),
-                    selected,
-                    target,
-                    input.held,
-                    input.publication,
-                )
+                .check_resident(held, extent.offset, target, input.held, input.publication)
                 .map_err(Error::Flat)?;
             let ready = admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
                 Ok(view.projection.revision == revision
@@ -221,9 +215,11 @@ impl ContextRef {
         let (range, target) = (map.range, map.target);
         let interval = state.spans.observe(span)?.range;
         use crate::basis::{flat, pend};
-        let selected =
-            crate::basis::nest::relative_source_range(interval, range, source.granule())?;
-        match source.check_resident(held, interval.length(), selected, target, at, publication) {
+        let extent = RecoveryExtent::resolve(interval, range.start(), source)?;
+        if range != extent.range {
+            return Ok(false);
+        }
+        match source.check_resident(held, extent.offset, target, at, publication) {
             Ok(()) => Ok(true),
             Err(
                 flat::Error::Scope
@@ -241,14 +237,12 @@ impl super::super::State {
     pub(in crate::basis::nest) fn check_fault_position(
         &mut self,
         terms: super::super::RecoveryAddress,
+        range: limen_treaty::model::NestRange,
     ) -> Result<(), Error> {
-        use limen_treaty::model::{ByteLength, InternalAddress};
-        let page = InternalAddress::new(terms.address.get() & !(super::super::PAGE_BYTES - 1))
-            .range(ByteLength::new(super::super::PAGE_BYTES))
-            .ok_or(Error::Scope)?;
-        self.allows_new_effect(page.into())?;
-        if let Some(mapping) = self.mappings.at(terms.address.into()) {
+        self.allows_new_effect(range)?;
+        if let Some(mapping) = self.mappings.at(terms.address) {
             if mapping.placement != super::super::Placement::Reserved(terms.span)
+                || mapping.range != range
                 || !self.mappings.original(mapping.id)?.admits_project()
                 || self.at_endpoints(mapping.id, terms.context)?.is_some()
             {
