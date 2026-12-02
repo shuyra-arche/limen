@@ -52,7 +52,7 @@ pub(super) struct Eviction {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start(
     nest: &'static Nest,
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     pager: Permit,
     peer: (ContextId, Permit),
     reserve: pend::HoldingAccess<NestReserve>,
@@ -238,7 +238,7 @@ fn assert_material_busy(fill: &recovery_fill::Fill<'_>) {
 }
 
 impl Eviction {
-    pub(super) fn retire_peer(&self, owner: &mut NestWorker<'_, '_>) {
+    pub(super) fn retire_peer(&self, owner: &mut CpuWorker<'_, '_>) {
         owner.unproject(self.second, 1).unwrap();
         projections::advance(self.second, ProjectionProgress::Removed);
     }
@@ -365,7 +365,7 @@ pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
 }
 pub(super) fn restore(
     evicted: Eviction,
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     fill: &recovery_fill::Fill<'_>,
 ) -> recovery_fill::Restored {
     fn share<T: Sync>(input: &T) -> *mut () {

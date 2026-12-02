@@ -5,7 +5,7 @@ pub mod delivery;
 mod fault;
 pub(super) mod publication;
 pub(super) mod request;
-use super::{Error, Nest, NestId, NestReserve, NestWorker, Phase, SpanId, SpanPhase};
+use super::{CpuWorker, Error, Nest, NestId, NestReserve, Phase, SpanId, SpanPhase};
 use crate::{
     basis::{
         cell::Rights,
@@ -136,7 +136,7 @@ enum SourceExit {
     DetachRoute,
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Jointly publish the previously qualified range, its two live Flat roles
     /// and its original Nest reservation branch. The creator can then leave.
     pub fn reserve_recoverable_span(

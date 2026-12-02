@@ -1,7 +1,9 @@
 //! Independent Mapping–Context projections, access changes and native withdrawal.
 
 mod protection;
-use super::super::{ContextId, ContextRef, Error, NestId, NestLocator, NestWorker, Phase};
+use super::super::{
+    ContextId, ContextRef, CpuWorker, Error, NestId, NestLocator, NestWorker, Phase,
+};
 use super::super::{ContextPermit, ProtectCompletion, ProtectId, ProtectOutcome, State};
 use super::{EffectTicket, MappingId, Placement};
 use crate::{
@@ -150,13 +152,19 @@ struct Protection {
     replacement: Option<AcceptedAccess>,
 }
 
+enum Stage {
+    Installing,
+    Active,
+    Protecting(Protection),
+    Removing(Option<Protection>),
+}
+
 pub(in super::super) struct Projection {
     pub(super) rights: Rights,
     pub(super) access: AcceptedAccess,
     pub(super) revision: u64,
-    target: Option<Protection>,
+    stage: Stage,
     pub(super) retirement: Option<&'static super::ProjectionRetirement>,
-    pub(super) phase: ProjectionPhase,
     pub(super) authorization: Option<Registration>,
     // The owning Context supplies the custody position and the Projection supplies the generation.
     effect: Option<Slot>,
@@ -175,9 +183,8 @@ impl Projection {
             authorization,
             effect,
             revision: 1,
-            target: None,
+            stage: Stage::Installing,
             retirement: None,
-            phase: ProjectionPhase::Installing,
         }
     }
 
@@ -213,6 +220,39 @@ impl Projection {
         ))
     }
 
+    pub(super) fn phase(&self) -> ProjectionPhase {
+        match self.stage {
+            Stage::Installing => ProjectionPhase::Installing,
+            Stage::Active => ProjectionPhase::Active,
+            Stage::Protecting(_) => ProjectionPhase::Protecting,
+            Stage::Removing(_) => ProjectionPhase::Removing,
+        }
+    }
+
+    pub(super) fn activate(&mut self) {
+        assert!(matches!(self.stage, Stage::Installing));
+        self.stage = Stage::Active;
+    }
+
+    fn target(&self) -> Option<&Protection> {
+        match &self.stage {
+            Stage::Protecting(target) | Stage::Removing(Some(target)) => Some(target),
+            _ => None,
+        }
+    }
+
+    fn begin_protection(&mut self, target: Protection) {
+        assert!(matches!(self.stage, Stage::Active));
+        self.stage = Stage::Protecting(target);
+    }
+
+    fn complete_protection(&mut self) -> Protection {
+        let Stage::Protecting(target) = core::mem::replace(&mut self.stage, Stage::Active) else {
+            unreachable!("preflighted protection")
+        };
+        target
+    }
+
     pub(super) fn ticket(&self, projection: ProjectionId) -> Result<EffectTicket, Error> {
         let slot = self.effect.ok_or(Error::Scope)?;
         Ok(EffectTicket { slot, projection })
@@ -222,7 +262,7 @@ impl Projection {
         &self,
         id: ProjectionId,
     ) -> Option<(ProtectId, &'static ProtectCompletion)> {
-        let target = self.target.as_ref()?;
+        let target = self.target()?;
         Some((
             ProtectId {
                 projection: id,
@@ -238,10 +278,7 @@ impl Projection {
         id: ProjectionId,
         translation: &Translation<CellPage>,
     ) -> Result<(), Error> {
-        let replacement = self
-            .target
-            .as_ref()
-            .and_then(|target| target.replacement.as_ref());
+        let replacement = self.target().and_then(|target| target.replacement.as_ref());
         if translation.phase() != TranslationPhase::Removed {
             return Err(Error::Cell(cell::Error::Access));
         }
@@ -266,8 +303,11 @@ pub(super) struct View<'a> {
 
 impl View<'_> {
     pub(super) fn remove(&mut self) {
-        if self.projection.phase != ProjectionPhase::Removing {
-            self.projection.phase = ProjectionPhase::Removing;
+        if self.projection.phase() != ProjectionPhase::Removing {
+            let stage = core::mem::replace(&mut self.projection.stage, Stage::Removing(None));
+            if let Stage::Protecting(target) = stage {
+                self.projection.stage = Stage::Removing(Some(target));
+            }
             *self.not_removing -= 1;
         }
     }
@@ -285,15 +325,11 @@ impl Projection {
             rights: self.rights,
             access: self.access.id(),
             revision: self.revision,
-            target: self
-                .target
-                .as_ref()
-                .map(|target| (target.revision, target.rights)),
+            target: self.target().map(|target| (target.revision, target.rights)),
             target_access: self
-                .target
-                .as_ref()
+                .target()
                 .and_then(|target| target.replacement.as_ref().map(AcceptedAccess::id)),
-            phase: self.phase,
+            phase: self.phase(),
         }
     }
 }
@@ -310,7 +346,7 @@ impl State {
         let mut cursor = self.context_projection(context)?;
         while let Some(id) = cursor {
             let view = self.projection_index.original(id)?;
-            if view.projection.phase != ProjectionPhase::Active
+            if view.projection.phase() != ProjectionPhase::Active
                 || !self.mappings.original(id.mapping())?.admits_project()
             {
                 return Err(Error::Busy);
@@ -437,7 +473,7 @@ impl NestLocator {
         let (slot, grants, recovery) = self.state().acquire(|state| {
             let projection = state.view(id)?.projection;
             let slot = projection.access.slot();
-            let grants = if projection.phase == ProjectionPhase::Removing {
+            let grants = if projection.phase() == ProjectionPhase::Removing {
                 [None, None]
             } else {
                 state.projection_grants(id)?
@@ -500,7 +536,7 @@ impl ProjectionAdmission {
             {
                 return Err(Error::Scope);
             }
-            Ok(view.projection.phase == ProjectionPhase::Active)
+            Ok(view.projection.phase() == ProjectionPhase::Active)
         })
     }
 
@@ -565,7 +601,7 @@ pub(in super::super) struct Editor<'a, 'control, 'scope> {
     pub(in super::super) work: &'a mut super::Work,
 }
 
-impl<'control, 'scope> NestWorker<'control, 'scope> {
+impl<'control, 'scope> CpuWorker<'control, 'scope> {
     pub(in crate::basis::nest) fn projection_editor(&mut self) -> Editor<'_, 'control, 'scope> {
         Editor {
             binding: self.binding(),
@@ -575,7 +611,7 @@ impl<'control, 'scope> NestWorker<'control, 'scope> {
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Settle an unaccepted native preparation. It never wrote a leaf.
     pub fn cancel_preparation(&mut self, mode: TurnMode) -> Result<(), Error> {
         self.projection_editor().cancel_preparation(mode)
@@ -667,7 +703,7 @@ impl<W> NestWorker<'_, '_, W> {
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Accept one discovered use of an exactly closed Cell into the same
     /// monotonic Mapping retirement as Unmap for the sole projection. An in-flight Protect may
     /// have two uses, both of which remain owned until native settlement.
@@ -785,7 +821,7 @@ impl Editor<'_, '_, '_> {
             {
                 original.remove();
             }
-            if original.projection.phase == ProjectionPhase::Active {
+            if original.projection.phase() == ProjectionPhase::Active {
                 let effect = self.work.effect(original.projection.ticket(id)?)?;
                 if effect.phase() != TranslationPhase::Active
                     || NestRange::from(effect.range()) != original.range
@@ -799,23 +835,31 @@ impl Editor<'_, '_, '_> {
                 return Ok(ProjectionPhase::Active);
             }
             self.work.lease(original.projection.ticket(id)?)?;
-            Ok(original.projection.phase)
+            Ok(original.projection.phase())
         })?;
         if phase == ProjectionPhase::Active {
             return Ok(ProjectionProgress::Active);
         }
-        let work = self.work.active.as_mut().expect("original native work");
+        let ticket = self
+            .work
+            .active
+            .as_ref()
+            .expect("original native work")
+            .ticket;
+        let translation = self.work.editing_mut(ticket);
         if phase == ProjectionPhase::Installing {
-            if let Err(error) =
-                unsafe { self.root.install_translation(&mut work.translation, mode) }
-            {
+            if let Err(error) = unsafe { self.root.install_translation(translation, mode) } {
                 let error = Error::from(error);
                 if error != Error::Table(TableError::Acquire(TurnAcquireError::Busy)) {
-                    work.failed_install = true;
+                    self.work
+                        .active
+                        .as_mut()
+                        .expect("original native work")
+                        .failed_install = true;
                 }
                 return Err(error);
             }
-            if work.translation.phase() != TranslationPhase::Active {
+            if translation.phase() != TranslationPhase::Active {
                 return Ok(ProjectionProgress::Pending);
             }
             return binding.nest.with_projection(id, mode, |original, _| {
@@ -830,8 +874,8 @@ impl Editor<'_, '_, '_> {
                     return Err(Error::State);
                 }
                 self.work.finish(true);
-                if original.projection.phase == ProjectionPhase::Installing {
-                    original.projection.phase = ProjectionPhase::Active;
+                if original.projection.phase() == ProjectionPhase::Installing {
+                    original.projection.activate();
                     Ok(ProjectionProgress::Active)
                 } else {
                     Ok(ProjectionProgress::Pending)
@@ -840,30 +884,32 @@ impl Editor<'_, '_, '_> {
         }
 
         if phase == ProjectionPhase::Protecting {
-            if let Err(error) = unsafe { self.root.advance_protection(&mut work.translation, mode) }
-            {
+            if let Err(error) = unsafe { self.root.advance_protection(translation, mode) } {
                 let error = Error::from(error);
                 if error != Error::Table(TableError::Acquire(TurnAcquireError::Busy)) {
-                    work.failed_install = true;
+                    self.work
+                        .active
+                        .as_mut()
+                        .expect("original native work")
+                        .failed_install = true;
                 }
                 return Err(error);
             }
-            if work.translation.phase() != TranslationPhase::Active {
+            if translation.phase() != TranslationPhase::Active {
                 return Ok(ProjectionProgress::Pending);
             }
             return binding.nest.finish_protect(id, mode, |original, cell| {
-                if original.projection.phase != ProjectionPhase::Protecting {
+                if original.projection.phase() != ProjectionPhase::Protecting {
                     return Ok(ProjectionProgress::Pending);
                 }
-                let target = original.projection.target.as_ref().ok_or(Error::State)?;
-                let work = self.work.active.as_ref().expect("original protection");
-                if original.projection.ticket(id)? != work.ticket
-                    || original.range != work.translation.range().into()
+                let target = original.projection.target().ok_or(Error::State)?;
+                let translation = self.work.editing(ticket);
+                if original.projection.ticket(id)? != ticket
+                    || original.range != translation.range().into()
                     || original.projection.revision.checked_add(1) != Some(target.revision)
                 {
                     return Err(Error::State);
                 }
-                let translation = &work.translation;
                 if translation.phase() != TranslationPhase::Active
                     || rights(translation.access()) != target.rights
                 {
@@ -882,21 +928,19 @@ impl Editor<'_, '_, '_> {
                         .map_err(Error::Cell)?,
                     _ => return Err(Error::State),
                 }
-                let target = original.projection.target.take().expect("settled target");
+                let target = original.projection.complete_protection();
                 if let Some(replacement) = target.replacement {
                     original.projection.access = replacement;
                 }
                 self.work.finish(true);
                 original.projection.revision = target.revision;
                 original.projection.rights = target.rights;
-                original.projection.phase = ProjectionPhase::Active;
                 Ok(ProjectionProgress::Active)
             });
         }
 
-        unsafe { self.root.remove_translation(&mut work.translation, mode) }
-            .map_err(Error::from)?;
-        if work.translation.phase() != TranslationPhase::Removed {
+        unsafe { self.root.remove_translation(translation, mode) }.map_err(Error::from)?;
+        if translation.phase() != TranslationPhase::Removed {
             return Ok(ProjectionProgress::Pending);
         }
         self.settle_projection(id, mode)
@@ -970,7 +1014,7 @@ impl UnitViews {
         for view in self.projections.iter().flatten() {
             binding.nest.require_processor(held, binding.context())?;
             view.with_view(binding.nest, held, |record, _| {
-                if record.projection.phase != ProjectionPhase::Active {
+                if record.projection.phase() != ProjectionPhase::Active {
                     return Err(Error::Shut);
                 }
                 if !record.projection.access.admits_unit(
@@ -1023,7 +1067,7 @@ impl State {
         let mut next = mapping.projection_head;
         while let Some(id) = next {
             let view = self.projection_index.original(id)?;
-            if view.projection.phase != ProjectionPhase::Active {
+            if view.projection.phase() != ProjectionPhase::Active {
                 return Err(Error::Busy);
             }
             next = view.next;

@@ -104,7 +104,7 @@ impl Publish {
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Commit a current Resident page under its original request. An exact
     /// replay reads the retained result even after the native mapping retires.
     ///
@@ -210,7 +210,7 @@ impl super::super::mapping::Editor<'_, '_, '_> {
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     pub fn retract_recovery(
         &mut self,
         attempt: RecoveryAttempt,

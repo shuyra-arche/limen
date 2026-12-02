@@ -35,7 +35,7 @@ use limen_server::{
             MaintenanceZero,
         },
         nest::{
-            self, NestReserve, NestWorker, ProjectionId, ProjectionPhase, ProjectionProgress,
+            self, NestReserve, CpuWorker, ProjectionId, ProjectionPhase, ProjectionProgress,
             RevocationProgress,
         },
         pend::{self, DirectSlot, HoldingAccess, initial::InitialSpend},
@@ -244,7 +244,7 @@ use ordinary_ram::publish_initialized;
 
 #[inline(never)]
 unsafe fn check_denied_audience(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     span: nest::SpanId,
     virtual_address: InternalAddress,
     cell: CellId,
@@ -282,7 +282,7 @@ unsafe fn check_denied_audience(
 /// mapping and exclusive local native scope until all accesses settle.
 #[inline(never)]
 pub(super) unsafe fn check(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     nest: &'static nest::Nest,
     pager: limen_server::basis::pend::HoldingAccess<nest::ContextPermit>,
     other_context: Option<nest::ContextId>,
@@ -366,7 +366,7 @@ pub(super) unsafe fn check(
 // maintenance, recovery and retirement paths on the funded guest stack.
 #[inline(never)]
 unsafe fn check_translations(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     other_context: Option<nest::ContextId>,
     allowance: &Allowance,
     physical: PhysicalRange,
@@ -1086,7 +1086,7 @@ unsafe fn check_translations(
 /// transfers the original Mapping into Removing.
 #[inline(never)]
 unsafe fn check_cell_closure(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -1568,7 +1568,7 @@ unsafe fn check_cell_closure(
 /// A separate later permanent closure still tests accepted Protect uses.
 #[inline(never)]
 unsafe fn check_maintenance(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     flat: &Flat,
     issuer: &FlatIssuer,
     held: HeldAt,
@@ -2565,7 +2565,7 @@ unsafe fn check_flat_reuse(
 /// original shared lifecycle still exercises conflict and capacity.
 #[inline(never)]
 unsafe fn check_expansion(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     cell: CellId,
     bytes: ByteRange,
     mapping: ProjectionId,
@@ -2729,7 +2729,7 @@ unsafe fn check_expansion(
 
 #[inline(never)]
 unsafe fn check_expansion_retirement(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     cell: CellId,
     bytes: ByteRange,
     span: nest::SpanId,
@@ -2911,7 +2911,7 @@ unsafe fn check_expansion_retirement(
 /// without consuming a new allocation or the live parent's material.
 #[inline(never)]
 pub(super) unsafe fn check_pruning(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     allowance: &Allowance,
     address: u64,
     roots: &[Table],

@@ -8,7 +8,7 @@ use limen_server::basis::nest::{
 #[inline(never)]
 pub(super) fn check(
     nest: &'static Nest,
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     pager: pend::HoldingAccess<ContextPermit>,
     #[cfg(target_arch = "riscv64")] peer: (nest::ContextId, pend::HoldingAccess<ContextPermit>),
     reserve: pend::HoldingAccess<NestReserve>,
@@ -143,7 +143,7 @@ pub(super) fn check(
 #[inline(never)]
 fn check_publication(
     nest: &'static Nest,
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     pager: pend::HoldingAccess<ContextPermit>,
     #[cfg(target_arch = "riscv64")] peer: (nest::ContextId, pend::HoldingAccess<ContextPermit>),
     flat: &Flat,

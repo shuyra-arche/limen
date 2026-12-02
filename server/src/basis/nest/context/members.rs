@@ -1,6 +1,6 @@
 //! Prepaid discovery of the exact Unit generations using a local CPU Context.
 
-use super::{ContextId, Nest, NestWorker};
+use super::{ContextId, CpuWorker, Nest};
 use crate::{
     basis::{nest::Error, unit::UnitId},
     metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError},
@@ -87,7 +87,7 @@ impl Nest {
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Inspect one prepaid position under the original Nest Turn. The returned
     /// Unit ID includes its pool and generation. A later observation can see
     /// a different occupant after the first Unit's exact lifetime ends.

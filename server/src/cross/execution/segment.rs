@@ -2,7 +2,7 @@
 
 use crate::{
     basis::{
-        nest::NestWorker,
+        nest::CpuWorker,
         unit::{Queue, UnitId},
     },
     metal::processor::treaty::{self, extension::Supply},
@@ -25,7 +25,7 @@ pub unsafe fn create_segment(
     units: &UnitPool,
     entry: Entry,
     supply: &'static Supply,
-    nest: Option<&NestWorker<'_, '_>>,
+    nest: Option<&CpuWorker<'_, '_>>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     if !treaty::cooperative_ready() || !treaty::can_switch() {
@@ -49,7 +49,7 @@ pub unsafe fn create_segment(
             extension: Some(lease),
         },
         None,
-        nest.map(NestWorker::binding),
+        nest.map(CpuWorker::binding),
     )
 }
 

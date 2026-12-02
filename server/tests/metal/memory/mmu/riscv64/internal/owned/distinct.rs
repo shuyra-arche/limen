@@ -1,7 +1,7 @@
 //! Two live Nests occupy the same virtual address with different ordinary Cells.
 use super::*;
 use limen_server::basis::nest::{
-    ContextClose, ContextPublication, NativeStorage, ProjectionStorage,
+    ContextClose, ContextPublication, DeviceStorage, ProcessorStorage, ProjectionStorage,
 };
 use limen_server::basis::{
     cell::{AccessPreparation, AccessRequest, AccessStorage, CellId, CellOrigin, Rights},
@@ -53,7 +53,7 @@ impl Data {
 
     fn map(
         &'static self,
-        owner: &mut NestWorker<'_, '_>,
+        owner: &mut CpuWorker<'_, '_>,
         cell: CellId,
         address: u64,
     ) -> ProjectionId {
@@ -109,7 +109,7 @@ pub(super) struct Peer {
     major: ProjectionId,
 }
 
-fn unmap(owner: &mut NestWorker<'_, '_>, id: ProjectionId) {
+fn unmap(owner: &mut CpuWorker<'_, '_>, id: ProjectionId) {
     owner.begin_unmap(id.mapping()).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(id, Fast) },
@@ -125,7 +125,7 @@ fn unmap(owner: &mut NestWorker<'_, '_>, id: ProjectionId) {
 // returns to the dispatcher before the major sends the next one.
 static mut CONTROL: MaybeUninit<limen_server::metal::memory::mmu::treaty::LocalContext<'static>> =
     MaybeUninit::uninit();
-static mut OWNER: MaybeUninit<NestWorker<'static, 'static>> = MaybeUninit::uninit();
+static mut OWNER: MaybeUninit<CpuWorker<'static, 'static>> = MaybeUninit::uninit();
 
 static mut PEER_NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 
@@ -140,7 +140,8 @@ pub(super) fn check_empty_domain() -> Domain {
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<3> = MappingStorage::new();
     static mut PROJECTIONS: ProjectionStorage<3> = ProjectionStorage::new();
-    static mut NATIVE: NativeStorage<0> = NativeStorage::new();
+    static mut PROCESSORS: ProcessorStorage<0> = ProcessorStorage::new();
+    static mut DEVICES: DeviceStorage<0> = DeviceStorage::new();
     static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
     static CLOSE: nest::NestClose = nest::NestClose::new();
     static MANAGEMENT: DirectSlot<nest::NestManagement> = DirectSlot::new();
@@ -156,7 +157,8 @@ pub(super) fn check_empty_domain() -> Domain {
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut NATIVE),
+                &mut *(&raw mut PROCESSORS),
+                &mut *(&raw mut DEVICES),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -449,7 +451,7 @@ pub(super) fn close() {
 
 #[inline(never)]
 pub(super) fn check(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     primary: &Tree<'_>,
     boot: &Boot<'_>,
     range: PhysicalRange,

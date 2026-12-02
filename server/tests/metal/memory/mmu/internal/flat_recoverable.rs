@@ -20,7 +20,7 @@ use limen_server::{
             MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt, MaintenanceRequest,
             MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
         },
-        nest::{NestWorker, ProjectionId, ProjectionProgress, SpanId},
+        nest::{CpuWorker, ProjectionId, ProjectionProgress, SpanId},
         pend::{
             self, DirectSlot,
             first_issue::{ReceiveId, Receiver},
@@ -148,7 +148,7 @@ struct NativeView {
     access: AccessId,
 }
 
-unsafe fn map(owner: &mut NestWorker<'_, '_>, address: u64, access: AccessId) -> NativeView {
+unsafe fn map(owner: &mut CpuWorker<'_, '_>, address: u64, access: AccessId) -> NativeView {
     let span = owner
         .reserve_span(range(address, address + PAGE).into())
         .unwrap();
@@ -173,7 +173,7 @@ unsafe fn map(owner: &mut NestWorker<'_, '_>, address: u64, access: AccessId) ->
     }
 }
 
-unsafe fn finish_unmap(owner: &mut NestWorker<'_, '_>, view: NativeView) {
+unsafe fn finish_unmap(owner: &mut CpuWorker<'_, '_>, view: NativeView) {
     assert_eq!(
         unsafe { owner.advance_projection(view.mapping, Fast) },
         Ok(ProjectionProgress::Removed)
@@ -183,7 +183,7 @@ unsafe fn finish_unmap(owner: &mut NestWorker<'_, '_>, view: NativeView) {
 }
 
 unsafe fn drain(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     flat: &Flat,
     held: HeldAt,
     round: MaintenanceId,
@@ -394,7 +394,7 @@ unsafe fn refund(
 /// This fixture runs once after both original pages have been refunded.
 #[inline(never)]
 pub(crate) unsafe fn check(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     nest: &'static limen_server::basis::nest::Nest,
     pager: pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
     #[cfg(target_arch = "riscv64")] peer: (

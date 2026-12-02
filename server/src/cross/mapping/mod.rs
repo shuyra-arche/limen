@@ -9,7 +9,7 @@ use crate::{
     basis::{
         cell::{AccessId, AccessPreparation, CellRegion},
         flat::ResidentPage,
-        nest::{Error, MappingSource, NestWorker, Placement, ProjectionId, SpanId},
+        nest::{CpuWorker, Error, MappingSource, Placement, ProjectionId, SpanId},
         pend::MAX_DEPTH,
     },
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan},
@@ -37,7 +37,7 @@ impl MappingSource for ResidentPage<'_> {
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Map one original Resident source page into an ordinary reserved CPU span.
     /// Both original roles, the publication and the Cell are checked in the
     /// same Turn that accepts the access. This is a one-shot source selection.

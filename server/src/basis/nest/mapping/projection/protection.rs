@@ -1,7 +1,7 @@
 //! Admit a new access revision and retain both old and replacement access until native settlement.
 use super::*;
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Select the exact additional projection and current revision to change.
     pub fn prepare_protect(
         &self,
@@ -221,11 +221,10 @@ impl Editor<'_, '_, '_> {
                 }
                 placement.check(state, binding.id(), range)?;
                 let original = state.view(id)?;
-                if original.projection.phase != ProjectionPhase::Active {
+                if original.projection.phase() != ProjectionPhase::Active {
                     return Err(Error::Busy);
                 }
-                if original.projection.revision != revision || original.projection.target.is_some()
-                {
+                if original.projection.revision != revision {
                     return Err(Error::State);
                 }
                 let leaf = match (original.projection.rights, rights, input.is_some()) {
@@ -291,19 +290,13 @@ impl Editor<'_, '_, '_> {
             self.work
                 .lease(ticket)
                 .expect("preflighted original effect");
-            self.work
-                .active
-                .as_mut()
-                .expect("original effect lease")
-                .translation
-                .begin_protection(protection);
-            original.projection.target = Some(Protection {
+            self.work.editing_mut(ticket).begin_protection(protection);
+            original.projection.begin_protection(Protection {
                 completion,
                 revision: next,
                 rights,
                 replacement,
             });
-            original.projection.phase = ProjectionPhase::Protecting;
             Ok(next)
         })?
     }

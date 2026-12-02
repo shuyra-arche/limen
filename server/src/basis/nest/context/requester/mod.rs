@@ -5,8 +5,8 @@ mod group;
 use super::super::{AssociationId, ProjectionId, Qualification};
 use super::device::{Controller as NativeController, RequesterBinding, UsePhase};
 use super::{
-    ContextId, ContextOperation, ContextPermit, Error, Material, Nest, NestId, NestWorker, Phase,
-    RequesterSlotId, TurnMode,
+    ContextId, ContextOperation, ContextPermit, DeviceMaterial, Error, Nest, NestId, NestWorker,
+    Phase, RequesterSlotId, TurnMode,
 };
 use crate::metal::identity::treaty::Generation;
 use crate::metal::memory::access::treaty::command::CommandControl;
@@ -469,10 +469,12 @@ impl<W> NestWorker<'_, '_, W> {
             .map(|id| nesting.projection_admission(id))
             .transpose()?;
         let position = nesting.material_position(context)?;
-        let material = self.context_material.as_deref().ok_or(Error::State)?;
-        let Some(Material::Device(custody, _)) = material[position].as_ref() else {
-            return Err(Error::State);
-        };
+        let custody = &self
+            .context_material
+            .as_ref()
+            .and_then(|materials| materials.device(context, position))
+            .ok_or(Error::State)?
+            .native;
         if !custody.is_idle() {
             return Err(Error::State);
         }
@@ -530,10 +532,14 @@ impl<W> NestWorker<'_, '_, W> {
             } else {
                 None
             };
-            let slot = &mut self.context_material.as_mut().expect("published Contexts")[position];
-            let Some(Material::Device(custody, work)) = slot.as_mut() else {
-                return Err(Error::State);
-            };
+            let DeviceMaterial {
+                native: custody,
+                effects: work,
+            } = self
+                .context_material
+                .as_mut()
+                .and_then(|materials| materials.device_mut(context, position))
+                .ok_or(Error::State)?;
             if work.only().original() != projection {
                 return Err(Error::State);
             }
@@ -664,10 +670,14 @@ impl<W> NestWorker<'_, '_, W> {
             let record = state.context_record(context)?;
             let position = record.material().ok_or(Error::Scope)?.index();
             let context_open = record.view.phase == Phase::Open;
-            let slot = &mut self.context_material.as_mut().expect("published Contexts")[position];
-            let Some(Material::Device(custody, work)) = slot.as_mut() else {
-                return Err(Error::State);
-            };
+            let DeviceMaterial {
+                native: custody,
+                effects: work,
+            } = self
+                .context_material
+                .as_mut()
+                .and_then(|materials| materials.device_mut(context, position))
+                .ok_or(Error::State)?;
             if work.only().original() != projection {
                 return Err(Error::Scope);
             }
@@ -742,8 +752,12 @@ impl<W> NestWorker<'_, '_, W> {
         }
         let context = projection.context();
         let position = self.locator.material_position(context)?;
-        if !matches!(self.context_material.as_ref().and_then(|slots| slots.get(position)), Some(Some(Material::Device(custody, work))) if custody.is_idle() && work.only().retained(projection).is_ok())
-        {
+        let material = self
+            .context_material
+            .as_ref()
+            .and_then(|materials| materials.device(context, position))
+            .ok_or(Error::State)?;
+        if !material.native.is_idle() || material.effects.only().retained(projection).is_err() {
             return Err(Error::State);
         }
         let mut local = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;

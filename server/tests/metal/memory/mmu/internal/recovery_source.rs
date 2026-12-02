@@ -24,7 +24,7 @@ impl Funding {
 }
 
 #[inline(never)]
-pub(super) fn closures(owner: &mut NestWorker<'_, '_>, address: u64) {
+pub(super) fn closures(owner: &mut CpuWorker<'_, '_>, address: u64) {
     static mut FUNDING: [Funding; 2] = [const { Funding::new() }; 2];
     static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
     let range = range(address, address + PAGE);

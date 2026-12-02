@@ -22,7 +22,7 @@ pub use projection::{
 };
 
 use super::{
-    Error, MappingRetired, MappingRetirement, NestId, NestWorker, Phase, Progress,
+    CpuWorker, Error, MappingRetired, MappingRetirement, NestId, NestWorker, Phase, Progress,
     ProjectionRetired, ProjectionRetirement, SpanId, SpanPhase,
 };
 use crate::{
@@ -381,7 +381,6 @@ impl MappingIndex {
 
 pub(super) struct ActiveWork {
     ticket: EffectTicket,
-    translation: Translation<CellPage>,
     failed_install: bool,
 }
 
@@ -432,23 +431,32 @@ impl Work {
                 Err(Error::Busy)
             };
         }
-        let translation = self
-            .slots
+        self.slots
             .get_mut(ticket.slot.index())
             .ok_or(Error::Scope)?
             .lease(ticket.projection)?;
         self.active = Some(ActiveWork {
             ticket,
-            translation,
             failed_install: false,
         });
         Ok(())
     }
 
+    fn editing(&self, ticket: EffectTicket) -> &Translation<CellPage> {
+        self.slots[ticket.slot.index()]
+            .editing(ticket.projection)
+            .expect("original leased effect")
+    }
+
+    fn editing_mut(&mut self, ticket: EffectTicket) -> &mut Translation<CellPage> {
+        self.slots[ticket.slot.index()]
+            .editing_mut(ticket.projection)
+            .expect("original leased effect")
+    }
+
     fn finish(&mut self, returned: bool) {
         let original = self.active.take().expect("original leased effect");
-        self.slots[original.ticket.slot.index()]
-            .finish(original.id(), returned.then_some(original.translation));
+        self.slots[original.ticket.slot.index()].finish(original.id(), returned);
     }
 }
 
@@ -472,7 +480,7 @@ impl<W> NestWorker<'_, '_, W> {
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Consume a Prepared access only if the selected placement, Cell authority,
     /// Mapping slot and retained native leaf can jointly admit it.
     /// Failure leaves the original preparation in its original receiver.
@@ -784,7 +792,7 @@ impl<W> NestWorker<'_, '_, W> {
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Resume the original shutdown after a revoke handoff or a lost hint.
     ///
     /// # Safety
@@ -849,15 +857,16 @@ impl Editor<'_, '_, '_> {
             .as_ref()
             .filter(|work| work.id() == id)
             .ok_or(Error::State)?;
+        let translation = self.work.editing(work.ticket);
         let result = self.binding.nest.complete_projection_removal(
             id,
-            work.translation.range().into(),
+            translation.range().into(),
             mode,
             |view, cell| {
                 if view.ticket(id)? != work.ticket {
                     return Err(Error::State);
                 }
-                view.finish_access(cell, id, &work.translation)
+                view.finish_access(cell, id, translation)
             },
         )?;
         self.work.finish(false);
@@ -911,7 +920,7 @@ impl super::NestLocator {
             }
             let last = mapping.retained == 1;
             let view = state.view(id)?;
-            if view.projection.phase != ProjectionPhase::Removing || view.range != range {
+            if view.projection.phase() != ProjectionPhase::Removing || view.range != range {
                 return Err(Error::State);
             }
             if view.projection.retirement.map(ptr::from_ref)

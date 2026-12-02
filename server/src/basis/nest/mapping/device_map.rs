@@ -1,5 +1,5 @@
 //! A first, source-specific device view in the ordinary Nest address index.
-use super::{DeviceAccess, DeviceWork, Material, Projection, ProjectionPhase, device_effect_slot};
+use super::{DeviceAccess, DeviceMaterial, DeviceWork, Projection, device_effect_slot};
 use crate::basis::{
     cell::{AccessId, AccessPreparation, Audience, Rights},
     nest::{
@@ -41,15 +41,14 @@ impl<W> NestWorker<'_, '_, W> {
             _ => return Err(Error::Scope),
         };
         let position = binding.material_position(context)?;
-        let slot = self
+        let DeviceMaterial {
+            native: custody,
+            effects: work,
+        } = self
             .context_material
             .as_mut()
-            .and_then(|slots| slots.get_mut(position))
-            .and_then(Option::as_mut)
-            .ok_or(Error::Gone)?;
-        let Material::Device(custody, work) = slot else {
-            return Err(Error::Busy);
-        };
+            .and_then(|materials| materials.device_mut(context, position))
+            .ok_or(Error::Busy)?;
         let tree = custody.idle().ok_or(Error::Busy)?;
         if work.only().original().is_some() {
             return Err(Error::Busy);
@@ -99,7 +98,7 @@ impl<W> NestWorker<'_, '_, W> {
                         device_effect_slot(),
                         held,
                     )?;
-                    projection.phase = ProjectionPhase::Active;
+                    projection.activate();
                     let leaf = unsafe { checked.publish(held) };
                     work.only_mut().publish(
                         view,

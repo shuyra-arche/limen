@@ -116,7 +116,7 @@ impl State {
             original,
             id,
             domain,
-            custody: NativeCustody::Available,
+            custody: DirectoryLease::Available,
             phase: Phase::Open,
             recoverable_refs: 0,
         });
@@ -212,7 +212,7 @@ impl Nest {
             }
             if let Some((native, _)) = fixed {
                 let record = state.record(nest)?;
-                if record.custody != NativeCustody::Available {
+                if record.custody != DirectoryLease::Available {
                     return Err(Error::Busy);
                 }
                 if native.root().is_some() || !native.is_current() {
@@ -319,7 +319,7 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<
         (
-            NestWorker<'control, 'scope>,
+            CpuWorker<'control, 'scope>,
             HoldingAccess<ContextPermit>,
             BranchRevoker,
         ),
@@ -347,7 +347,7 @@ impl Nest {
                 if record.phase != Phase::Open {
                     return Err(Error::Shut);
                 }
-                if record.custody != NativeCustody::Available {
+                if record.custody != DirectoryLease::Available {
                     return Err(Error::Busy);
                 }
                 if !root.supports_window(super::cpu_range(record.domain.ok_or(Error::State)?)) {
@@ -378,7 +378,7 @@ impl Nest {
         })();
         match accepted {
             Ok((binding, original, context_material, permit, revoker)) => Ok((
-                NestWorker {
+                CpuWorker {
                     locator: binding.nest,
                     context_material,
                     native: InstalledCpu::new(root, effects, binding.position, original),

@@ -3,7 +3,7 @@
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::nest::{ContextClose, ContextPublication};
-use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
+use limen_server::basis::nest::{DeviceStorage, ProcessorStorage, ProjectionStorage};
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{QualifiedRoot, Usage, map_leaf, read_private};
@@ -18,7 +18,7 @@ use limen_server::{
         cell::CellSlot,
         cell::table::{CellPage, TableError, publish as publish_table_cell},
         nest::{
-            self, ContextStorage, MappingStorage, Nest, NestReserve, NestWorker, Progress,
+            self, ContextStorage, MappingStorage, Nest, NestReserve, CpuWorker, Progress,
             SpanStorage,
         },
         pend::{
@@ -117,7 +117,8 @@ static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<3> = ProjectionStorage::new();
-static mut NATIVE: NativeStorage<2> = NativeStorage::new();
+static mut PROCESSORS: ProcessorStorage<2> = ProcessorStorage::new();
+static mut DEVICES: DeviceStorage<2> = DeviceStorage::new();
 static RESERVE_AUTHORITY: DirectSlot<NestReserve> = DirectSlot::new();
 static SHARE_RECEIVER: DirectSlot<NestReserve> = DirectSlot::new();
 static SPACE_CHILD: RecordSlot<NestReserve> = RecordSlot::new();
@@ -513,7 +514,7 @@ fn retained_node(tree: &Tree<'_>, slot: usize) -> (Node, QualifiedRoot<CellPage>
 #[inline(never)]
 fn check_contexts(
     nest: &Nest,
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     tree: &Tree<'_>,
     format: device::Sv39,
 ) {
@@ -701,7 +702,7 @@ fn check_contexts(
 
 #[inline(never)]
 fn check_private_image(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     tree: &Tree<'_>,
     other: &Tree<'_>,
     peer: nest::ContextId,
@@ -746,7 +747,7 @@ fn check_private_image(
 
 fn check_processor_context(
     nest: &'static Nest,
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     primary: &Tree<'_>,
     boot: &Boot<'_>,
     range: PhysicalRange,
@@ -1023,7 +1024,7 @@ fn check_processor_context(
 
 #[inline(never)]
 fn retain_other_context(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     tree: &Tree<'_>,
 ) -> (
     Node,
@@ -1048,7 +1049,7 @@ fn retain_other_context(
 #[inline(never)]
 fn drain_last_context(
     nest: &'static Nest,
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     other: (
         Node,
         nest::ContextId,
@@ -1212,7 +1213,8 @@ pub fn check(boot: &mut Boot<'_>) {
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut NATIVE),
+                &mut *(&raw mut PROCESSORS),
+                &mut *(&raw mut DEVICES),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -1395,7 +1397,7 @@ pub fn check(boot: &mut Boot<'_>) {
 }
 
 #[inline(never)]
-fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, start: u64) {
+fn check_reserve_authority(owner: &mut CpuWorker<'_, '_>, start: u64) {
     let page = |start| {
         InternalRange::new(
             InternalAddress::new(start),
@@ -1544,7 +1546,7 @@ fn check_reserve_authority(owner: &mut NestWorker<'_, '_>, start: u64) {
 
 #[inline(never)]
 fn check_pooled_pend(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     pooled: &'static DirectSlot<NestReserve>,
     start: u64,
 ) {
@@ -1593,7 +1595,7 @@ fn check_pooled_pend(
 
 #[inline(never)]
 fn check_cage_pooled_record(
-    owner: &NestWorker<'_, '_>,
+    owner: &CpuWorker<'_, '_>,
     pool: &'static PendPool,
     group: GroupId,
     parent_slot: &'static DirectSlot<NestReserve>,

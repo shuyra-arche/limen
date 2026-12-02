@@ -2,7 +2,7 @@
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
 use limen_server::basis::nest::{ContextClose, ContextPublication, Qualification};
-use limen_server::basis::nest::{ContextStorage, NativeStorage, ProjectionStorage};
+use limen_server::basis::nest::{ContextStorage, DeviceStorage, ProcessorStorage, ProjectionStorage};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
 
@@ -42,7 +42,8 @@ static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static mut NATIVE: NativeStorage<0> = NativeStorage::new();
+static mut PROCESSORS: ProcessorStorage<0> = ProcessorStorage::new();
+static mut DEVICES: DeviceStorage<0> = DeviceStorage::new();
 static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 
 fn translation(address: u64) -> u64 {
@@ -238,7 +239,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut NATIVE),
+                &mut *(&raw mut PROCESSORS),
+                &mut *(&raw mut DEVICES),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),

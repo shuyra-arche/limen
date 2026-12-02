@@ -124,7 +124,7 @@ impl Nest {
             let audience = state.cpu_audience(context, input.audience)?;
             let (mut view, _) =
                 Projection::adopt(&input, projection, audience, Some(permit), None, None, held)?;
-            view.phase = ProjectionPhase::Active;
+            view.activate();
             let state = held.access(&self.state).expect("Nest");
             state.publish_mapping(
                 position,
@@ -178,7 +178,7 @@ impl Nest {
             }
             admission.with_view(binding, held, |view, _| {
                 let original = view.projection;
-                if original.phase != ProjectionPhase::Active {
+                if original.phase() != ProjectionPhase::Active {
                     return Err(Error::Shut);
                 }
                 if original.revision != revision {
@@ -300,7 +300,7 @@ impl Nest {
         admission.plan(&mut plan)?;
         let phase = plan.acquire(mode, |held| {
             binding.require_processor(held, id.context())?;
-            admission.with_view(binding, held, |view, _| Ok(view.projection.phase))
+            admission.with_view(binding, held, |view, _| Ok(view.projection.phase()))
         })??;
         if phase == ProjectionPhase::Active {
             return Ok(ProjectionProgress::Active);

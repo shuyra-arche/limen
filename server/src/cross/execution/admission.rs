@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cage::CageRef,
-        nest::{ContextId, ContextPermit, ContextRef, CpuContextSlot, Nest, NestWorker},
+        nest::{ContextId, ContextPermit, ContextRef, CpuContextSlot, CpuWorker, Nest},
         pend::{HOLDING_TURNS, HoldingAccess},
         room::{AdmissionId, Admissions, Occupancy, Participants, Processors, Room},
         unit::{self, KernelProfile, Queue, Stacks, UnitId, UnitRecord, Units},
@@ -154,7 +154,7 @@ pub unsafe fn create_in_cage(
 pub unsafe fn create_local(
     units: &UnitPool,
     entry: Entry,
-    nest: &NestWorker<'_, '_>,
+    nest: &CpuWorker<'_, '_>,
     cage: Option<CageRef>,
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;

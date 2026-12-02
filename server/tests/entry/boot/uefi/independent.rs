@@ -8,7 +8,7 @@ use core::{
     },
 };
 use limen_server::basis::nest::{ContextClose, ContextPublication};
-use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
+use limen_server::basis::nest::{DeviceStorage, ProcessorStorage, ProjectionStorage};
 use limen_server::{
     basis::{
         nest::{
@@ -39,7 +39,8 @@ static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static mut NATIVE: NativeStorage<2> = NativeStorage::new();
+static mut PROCESSORS: ProcessorStorage<2> = ProcessorStorage::new();
+static mut DEVICES: DeviceStorage<0> = DeviceStorage::new();
 static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
 static GRANT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
@@ -199,7 +200,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut NATIVE),
+                &mut *(&raw mut PROCESSORS),
+                &mut *(&raw mut DEVICES),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),

@@ -2,7 +2,7 @@
 //! of fixture-owned ordinary RAM behind the same four-byte EDU transfer.
 use core::mem::MaybeUninit;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
-use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
+use limen_server::basis::nest::{DeviceStorage, ProcessorStorage, ProjectionStorage};
 use limen_server::metal::memory::access::treaty::command::Direction;
 use limen_server::{
     basis::{
@@ -46,7 +46,8 @@ static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static mut NATIVE: NativeStorage<1> = NativeStorage::new();
+static mut PROCESSORS: ProcessorStorage<0> = ProcessorStorage::new();
+static mut DEVICES: DeviceStorage<1> = DeviceStorage::new();
 static CONTROL: DirectSlot<NestManagement> = DirectSlot::new();
 static ADMIN: DirectSlot<ContextPermit> = DirectSlot::new();
 static CLOSE: NestClose = NestClose::new();
@@ -299,7 +300,8 @@ pub(crate) fn check(
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut NATIVE),
+                &mut *(&raw mut PROCESSORS),
+                &mut *(&raw mut DEVICES),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),

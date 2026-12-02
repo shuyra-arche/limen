@@ -3,7 +3,7 @@
 mod initial;
 
 use super::super::{
-    ContextId, ContextPermit, Error, Material, Qualification, RequesterSlot, RequesterSlotId,
+    ContextId, ContextPermit, DeviceMaterial, Error, Qualification, RequesterSlot, RequesterSlotId,
 };
 use super::{
     MappingId, NestWorker, ProjectRequest, Projection, ProjectionId, ProjectionPhase,
@@ -160,15 +160,14 @@ impl<W> NestWorker<'_, '_, W> {
             return Err(Error::Scope);
         }
         let position = binding.material_position(context)?;
-        let slot = self
+        let DeviceMaterial {
+            native: custody,
+            effects: work,
+        } = self
             .context_material
             .as_mut()
-            .and_then(|slots| slots.get_mut(position))
-            .and_then(Option::as_mut)
-            .ok_or(Error::Gone)?;
-        let Material::Device(custody, work) = slot else {
-            return Err(Error::Scope);
-        };
+            .and_then(|materials| materials.device_mut(context, position))
+            .ok_or(Error::Scope)?;
         let tree = custody.idle().ok_or(Error::Scope)?;
         if work.only().original().is_some() {
             return Err(Error::Capacity);
@@ -231,7 +230,7 @@ impl<W> NestWorker<'_, '_, W> {
                         leaf: Some(leaf),
                     },
                 );
-                projection.phase = ProjectionPhase::Active;
+                projection.activate();
                 held.access(binding.state())
                     .expect("original Nest")
                     .link_projection(id, projection, span_registration);
@@ -268,15 +267,14 @@ impl<W> NestWorker<'_, '_, W> {
             return Err(Error::Scope);
         }
         let position = binding.material_position(id.context())?;
-        let slot = self
+        let DeviceMaterial {
+            native: custody,
+            effects,
+        } = self
             .context_material
             .as_mut()
-            .and_then(|slots| slots.get_mut(position))
-            .and_then(Option::as_mut)
-            .ok_or(Error::Gone)?;
-        let Material::Device(custody, effects) = slot else {
-            return Err(Error::Scope);
-        };
+            .and_then(|materials| materials.device_mut(id.context(), position))
+            .ok_or(Error::Scope)?;
         let position = effects.only_mut();
         if custody.bound().is_some() {
             if position.original() != Some(id) {
@@ -286,7 +284,7 @@ impl<W> NestWorker<'_, '_, W> {
                 if view.projection.ticket(id)?.slot.index() != 0 {
                     return Err(Error::State);
                 }
-                Ok(view.projection.phase == ProjectionPhase::Active)
+                Ok(view.projection.phase() == ProjectionPhase::Active)
             })?;
             return Ok(if active {
                 ProjectionProgress::Active
@@ -302,14 +300,14 @@ impl<W> NestWorker<'_, '_, W> {
             if view.projection.ticket(id)?.slot.index() != 0 {
                 return Err(Error::State);
             }
-            Ok(view.projection.phase)
+            Ok(view.projection.phase())
         })?;
         match phase {
             ProjectionPhase::Active => return Ok(ProjectionProgress::Active),
             ProjectionPhase::Removing => {}
             _ => return Err(Error::State),
         }
-        let mut work = position.lease(id)?;
+        let work = position.lease(id)?;
         if let Some(leaf) = work.leaf.take() {
             if let Err((original, error)) =
                 crate::metal::memory::mmu::treaty::device::with_root!(tree, |tree| {
@@ -317,7 +315,7 @@ impl<W> NestWorker<'_, '_, W> {
                 })
             {
                 work.leaf = Some(original);
-                position.finish(id, Some(work));
+                position.finish(id, true);
                 return Err(Error::Table(error));
             }
         }
@@ -333,8 +331,7 @@ impl<W> NestWorker<'_, '_, W> {
                     .map_err(Error::Cell)
             },
         );
-        let retained = result.is_err().then_some(work);
-        position.finish(id, retained);
+        position.finish(id, result.is_err());
         result
     }
 }

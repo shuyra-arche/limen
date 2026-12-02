@@ -17,7 +17,7 @@ use limen_server::{
         flat::{
             MaintenanceReceipt, MaintenanceRequest, MaintenanceRequestState, MaintenanceResult,
         },
-        nest::{NestWorker, ProjectionProgress},
+        nest::{CpuWorker, ProjectionProgress},
         pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
     },
     metal::{
@@ -144,7 +144,7 @@ unsafe fn cell_slots() -> [&'static CellSlot; 4] {
 /// two-page range and left its native table paths resident.
 #[inline(never)]
 pub(super) unsafe fn check(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,

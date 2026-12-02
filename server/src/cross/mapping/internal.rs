@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         cell::table::CellPage,
-        nest::{ContextRef, Error, NestReserve, NestWorker, Qualification},
+        nest::{ContextRef, CpuWorker, Error, NestReserve, Qualification},
         pend::{BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess},
     },
     metal::{
@@ -13,7 +13,7 @@ use crate::{
 };
 use limen_treaty::model::NestRange;
 
-impl<'control, 'scope> NestWorker<'control, 'scope> {
+impl<'control, 'scope> CpuWorker<'control, 'scope> {
     /// Borrow the actual installed Usage through a reservation issuance operation.
     pub fn reserve_issuer(&self) -> ReserveIssuer<'_, 'control, 'scope> {
         ReserveIssuer::new(self.binding(), self.installed_usage(), self.qualification())

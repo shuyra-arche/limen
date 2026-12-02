@@ -7,7 +7,7 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-use super::{ContextRef, Error, NestId, NestWorker, Phase, SpanId};
+use super::{ContextRef, CpuWorker, Error, NestId, Phase, SpanId};
 
 /// RESERVE for one address window on one exact installed Internal Nest.
 /// This role grants address reservation only.
@@ -64,7 +64,7 @@ impl ContextRef {
     }
 }
 
-impl<'control, 'scope> NestWorker<'control, 'scope> {
+impl<'control, 'scope> CpuWorker<'control, 'scope> {
     /// Deliver one outstanding revoke to its resident recovery owner.
     /// The affected Span or Mapping remains indexed through native retirement.
     pub fn advance_reservation_revoke(
@@ -138,7 +138,7 @@ impl super::Nest {
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Reserve an ordinary span in the exact authorized window. Completion
     /// keeps the original Span's independent lifecycle and address ownership.
     pub fn reserve_span_authorized(

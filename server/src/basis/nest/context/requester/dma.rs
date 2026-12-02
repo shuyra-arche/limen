@@ -1,6 +1,6 @@
 //! One preclaimed, independently recoverable DMA operation per binding.
 use super::{
-    Error, Material, NestWorker, RequesterAssociation, RequesterSlot, TurnMode, TurnWorkspace, pend,
+    Error, NestWorker, RequesterAssociation, RequesterSlot, TurnMode, TurnWorkspace, pend,
 };
 use crate::basis::cell::Rights;
 use limen_treaty::model::ByteLength;
@@ -125,13 +125,10 @@ impl<W> NestWorker<'_, '_, W> {
         let material = self
             .context_material
             .as_ref()
-            .and_then(|slots| slots.get(position))
-            .and_then(Option::as_ref);
-        let Some(Material::Device(custody, effects)) = material else {
-            return Err(Error::State);
-        };
-        let work = effects.only().retained(projection)?;
-        let usage = custody.bound().ok_or(Error::State)?;
+            .and_then(|materials| materials.device(original.context(), position))
+            .ok_or(Error::State)?;
+        let work = material.effects.only().retained(projection)?;
+        let usage = material.native.bound().ok_or(Error::State)?;
         if usage.binding() != original.binding || !usage.active() {
             return Err(Error::Busy);
         }

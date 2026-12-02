@@ -9,7 +9,7 @@ use core::{
 };
 use guest::execution::Resident;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
-use limen_server::basis::nest::{ContextStorage, NativeStorage, ProjectionStorage};
+use limen_server::basis::nest::{ContextStorage, DeviceStorage, ProcessorStorage, ProjectionStorage};
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::cross::delivery::{
@@ -24,7 +24,7 @@ use limen_server::{
         cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
         cell::table::{CellPage, TableError},
         nest::{
-            self, MappingStorage, Nest, NestId, NestReserve, NestWorker, Phase, Progress,
+            self, MappingStorage, Nest, NestId, NestReserve, CpuWorker, NestWorker, Phase, Progress,
             SpanPhase, SpanStorage,
         },
         pend::{self, BranchId, DirectSlot},
@@ -60,7 +60,8 @@ static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<2> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static mut NATIVE: NativeStorage<0> = NativeStorage::new();
+static mut PROCESSORS: ProcessorStorage<0> = ProcessorStorage::new();
+static mut DEVICES: DeviceStorage<0> = DeviceStorage::new();
 static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 static mut MEMBERS: nest::MemberStorage<3> = nest::MemberStorage::new();
 static ALIAS: AtomicUsize = AtomicUsize::new(0);
@@ -94,14 +95,14 @@ pub fn prepare() -> Result<(), Status> {
 }
 
 struct Prepared {
-    owner: NestWorker<'static, 'static>,
+    owner: CpuWorker<'static, 'static>,
     tree: Tree,
     original: Controls,
     span: nest::SpanId,
 }
 
 struct Initial {
-    owner: &'static RefCell<NestWorker<'static, 'static>>,
+    owner: &'static RefCell<CpuWorker<'static, 'static>>,
     tree: RefCell<Option<Tree>>,
     original: Controls,
     id: NestId,
@@ -112,7 +113,7 @@ struct Initial {
 }
 
 struct CloseProbe {
-    owner: &'static RefCell<NestWorker<'static, 'static>>,
+    owner: &'static RefCell<CpuWorker<'static, 'static>>,
     space: CageOwner,
     peer: CageOwner,
     receipts: [LocalReceive; 3],
@@ -220,7 +221,7 @@ fn leave_open_receipts(current: &mut Current) -> u64 {
 #[inline(never)]
 fn check_open_receipt_retirement(
     execution: &'static Resident,
-    nest_owner: &NestWorker<'_, '_>,
+    nest_owner: &CpuWorker<'_, '_>,
     base: u64,
 ) {
     let space = OPEN_RECEIPT_SPACE.create().unwrap();
@@ -349,7 +350,7 @@ fn check_open_receipt_retirement(
 }
 
 #[inline(never)]
-fn check_receipt_retirement(execution: &'static Resident, owner: &NestWorker<'_, '_>, base: u64) {
+fn check_receipt_retirement(execution: &'static Resident, owner: &CpuWorker<'_, '_>, base: u64) {
     let (receipts, kept, kept_handle, branch) = {
         let space = RECEIPT_SPACE.create().unwrap();
         let kept = space.reserve().unwrap();
@@ -583,7 +584,8 @@ fn construct(boot: &Boot<'_>) -> Prepared {
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut NATIVE),
+                &mut *(&raw mut PROCESSORS),
+                &mut *(&raw mut DEVICES),
                 &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
@@ -844,7 +846,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
         space.receipts().result(pending),
         Err(cage::Error::Cancelled)
     );
-    static mut OWNER: MaybeUninit<RefCell<NestWorker<'static, 'static>>> = MaybeUninit::uninit();
+    static mut OWNER: MaybeUninit<RefCell<CpuWorker<'static, 'static>>> = MaybeUninit::uninit();
     let owner = unsafe { (&mut *(&raw mut OWNER)).write(RefCell::new(owner)) };
     unsafe {
         (&mut *(&raw mut PROBE)).write(CloseProbe {

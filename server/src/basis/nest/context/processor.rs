@@ -1,9 +1,10 @@
 //! An additional Context's exclusive use on one original processor.
 use core::cell::RefCell;
 
-use super::{CellPage, ContextId, Error, Material, Nest, NestWorker, Phase, TurnMode};
+use super::custody::{self, Custody, ProcessorMaterial, ProcessorTransfer};
+use super::{CellPage, ContextId, CpuWorker, Error, Nest, Phase, TurnMode};
 use crate::metal::memory::mmu::{
-    internal::{QualifiedRoot, usage::ProcessorControl},
+    internal::usage::ProcessorControl,
     treaty::{Context, LocalContext},
 };
 
@@ -17,15 +18,11 @@ pub enum CpuUse {
 }
 
 pub(super) enum ProcessorState {
-    Offered(
-        usize,
-        QualifiedRoot<CellPage>,
-        super::association::SourceUse,
-    ),
+    Offered(usize),
     Starting(usize),
     Installed(Context),
     Withdrawing(usize),
-    Returned(QualifiedRoot<CellPage>),
+    Returned,
 }
 
 impl ProcessorState {
@@ -40,11 +37,11 @@ impl ProcessorState {
 
     fn observation(&self) -> Option<CpuUse> {
         Some(match self {
-            Self::Offered(cpu, ..) => CpuUse::Offered(*cpu),
+            Self::Offered(cpu) => CpuUse::Offered(*cpu),
             Self::Starting(cpu) => CpuUse::Starting(*cpu),
             Self::Installed(native) => CpuUse::Installed(native.processor()),
             Self::Withdrawing(cpu) => CpuUse::Withdrawing(*cpu),
-            Self::Returned(_) => return None,
+            Self::Returned => return None,
         })
     }
 }
@@ -63,7 +60,7 @@ pub enum CpuProgress {
     Returned,
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Offer the exact frozen tree to a single processor under the trusted
     /// Nest owner. An unclaimed offer is recoverable directly by parent close.
     pub fn offer_cpu_context(
@@ -98,18 +95,30 @@ impl NestWorker<'_, '_> {
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            let slot = &mut self.context_material.as_mut().expect("published Contexts")
-                [record.material().ok_or(Error::Scope)?.index()];
-            if matches!(slot, Some(Material::Device(..))) {
-                return Err(Error::Scope);
-            }
-            if !matches!(slot, Some(Material::Frozen(_))) {
+            let position = record.material().ok_or(Error::Scope)?;
+            let materials = self.context_material.as_mut().expect("published Contexts");
+            let slot = custody::original_mut(materials.processors, id, position.index())
+                .ok_or(Error::Scope)?;
+            let native = &mut slot.as_mut().expect("original processor custody").payload;
+            if !matches!(native, ProcessorMaterial::Frozen(_)) {
                 return Err(Error::Busy);
             }
-            let Some(Material::Frozen(tree)) = slot.replace(Material::Processor) else {
+            let ProcessorMaterial::Frozen(tree) =
+                core::mem::replace(native, ProcessorMaterial::Assigned)
+            else {
                 unreachable!()
             };
-            record.cpu = Some(ProcessorState::Offered(processor, tree, original));
+            record.cpu = Some(ProcessorState::Offered(processor));
+            assert!(
+                index.transfers[position.index()]
+                    .replace(Custody::new(
+                        binding,
+                        id,
+                        position,
+                        ProcessorTransfer::Offered(tree, original),
+                    ))
+                    .is_none()
+            );
             original.publish(held);
             Ok(())
         })?
@@ -263,11 +272,16 @@ impl CpuContextSlot {
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            if !matches!(&record.cpu, Some(ProcessorState::Offered(cpu, ..)) if *cpu == processor) {
+            if !matches!(&record.cpu, Some(ProcessorState::Offered(cpu)) if *cpu == processor) {
                 return Err(Error::Scope);
             }
-            let Some(ProcessorState::Offered(_, tree, source)) = record.cpu.take() else {
-                unreachable!("checked processor offer")
+            let position = record.material().ok_or(Error::Scope)?;
+            let transfer = custody::original_mut(state.contexts.transfers, id, position.index())
+                .ok_or(Error::State)?;
+            let ProcessorTransfer::Offered(tree, source) =
+                transfer.take().expect("original processor offer").payload
+            else {
+                unreachable!("matched original offered CPU")
             };
             local.control.receive(tree);
             local.owner = Some(Original {
@@ -276,7 +290,7 @@ impl CpuContextSlot {
                 processor,
                 source,
             });
-            record.cpu = Some(ProcessorState::Starting(processor));
+            state.context_record(id)?.cpu = Some(ProcessorState::Starting(processor));
             state.attach_association(slot, source.id, None);
             Ok(())
         })?
@@ -477,8 +491,20 @@ impl CpuContextSlot {
                         .and_then(ProcessorState::resident_processor),
                     Some(original.processor)
                 );
+                let position = record.material().ok_or(Error::Scope)?;
+                record.cpu = Some(ProcessorState::Returned);
                 let tree = control.take_tree();
-                record.cpu = Some(ProcessorState::Returned(tree));
+                let binding = super::super::NestLocator::new(original.nest, id.nest());
+                assert!(
+                    state.contexts.transfers[position.index()]
+                        .replace(Custody::new(
+                            binding,
+                            id,
+                            position,
+                            ProcessorTransfer::Returned(tree),
+                        ))
+                        .is_none()
+                );
                 let slot = state
                     .association_position(original.source.id)
                     .expect("original processor association");

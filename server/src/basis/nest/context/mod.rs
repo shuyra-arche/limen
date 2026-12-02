@@ -2,8 +2,12 @@
 
 pub(super) mod association;
 mod authority;
+mod custody;
 use crate::metal::memory::mmu::treaty::device;
 pub use association::{AssociationStorage, ProcessorSource};
+use custody::{Custody, ProcessorMaterial, ProcessorTransfer};
+pub(super) use custody::{DeviceMaterial, Materials};
+pub use custody::{DeviceStorage, ProcessorStorage};
 pub use device::RequesterBinding;
 pub type DeviceRoot = device::DeviceRoot<CellPage>;
 mod processor;
@@ -21,8 +25,8 @@ pub use authority::{
 pub use members::MemberStorage;
 
 use super::{
-    CellPage, ContextId, Error, NativeCustody, Nest, NestId, NestWorker, Phase, Progress,
-    Qualification, RequesterSlotId, TableId, TurnMode,
+    CellPage, ContextId, CpuWorker, DirectoryLease, Error, Nest, NestId, NestWorker, Phase,
+    Progress, Qualification, RequesterSlotId, TableId, TurnMode,
 };
 use crate::basis::pend::{BranchRevoker, HoldingAccess};
 use crate::metal::sync::treaty::TurnWorkspace;
@@ -94,15 +98,6 @@ enum RetiredMaterial {
     Resident(Slot),
 }
 
-pub(super) enum Material {
-    Processor,
-    Frozen(QualifiedRoot<CellPage>),
-    Retiring(RootRetirement<CellPage>),
-    Device(device::Custody<CellPage>, super::mapping::DeviceEffects),
-}
-
-type Materials = &'static mut [Option<Material>];
-
 /// Caller-paid directory positions and independent native return positions.
 pub struct ContextStorage<const N: usize> {
     records: [Entry<ContextRecord>; N],
@@ -122,48 +117,31 @@ impl<const N: usize> Default for ContextStorage<N> {
     }
 }
 
-/// Native custody positions supplied independently from the logical directory.
-pub struct NativeStorage<const N: usize>([Option<Material>; N]);
-
-impl<const N: usize> NativeStorage<N> {
-    pub const fn new() -> Self {
-        Self([const { None }; N])
-    }
-}
-
-impl<const N: usize> Default for NativeStorage<N> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-fn vacant_material(materials: &[Option<Material>]) -> Result<Slot, Error> {
-    materials
-        .iter()
-        .position(Option::is_none)
-        .and_then(Slot::new)
-        .ok_or(Error::Capacity)
-}
-
 pub(super) struct ContextIndex {
     scope: usize,
     records: GenerationTable<'static, usize, ContextRecord>,
     materials: Option<Materials>,
+    transfers: &'static mut [Option<Custody<ProcessorTransfer>>],
     live: usize,
     cursor: usize,
 }
 
 impl ContextIndex {
-    pub(super) fn new<const N: usize, const M: usize>(
+    pub(super) fn new<const N: usize, const C: usize, const D: usize>(
         storage: &'static mut ContextStorage<N>,
-        material: &'static mut NativeStorage<M>,
+        processors: &'static mut ProcessorStorage<C>,
+        devices: &'static mut DeviceStorage<D>,
     ) -> Result<Self, Error> {
         let scope = core::ptr::from_ref(storage).addr();
         Ok(Self {
             scope,
             records: GenerationTable::new(scope, &mut storage.records)
                 .map_err(|_| Error::Capacity)?,
-            materials: Some(&mut material.0),
+            materials: Some(Materials {
+                processors: &mut processors.slots,
+                devices: &mut devices.0,
+            }),
+            transfers: &mut processors.transfers,
             live: 0,
             cursor: 0,
         })
@@ -274,7 +252,7 @@ impl super::State {
         record.fixed_source = Some(original);
         record.cpu_qualification = Some(original.source.qualification());
         record.view.custody = Some(CustodyPosition(CustodyKind::Fixed));
-        self.record(id.nest()).expect("original Nest").custody = NativeCustody::Fixed(id);
+        self.record(id.nest()).expect("original Nest").custody = DirectoryLease::Fixed(id);
     }
 
     pub(crate) fn fixed_processor(
@@ -282,7 +260,7 @@ impl super::State {
         id: ContextId,
     ) -> Result<crate::metal::memory::mmu::treaty::Context, Error> {
         let record = self.record(id.nest())?;
-        if record.custody != NativeCustody::Fixed(id) {
+        if record.custody != DirectoryLease::Fixed(id) {
             return Err(Error::Scope);
         }
         Ok(self.active_context(id)?.1)
@@ -309,7 +287,7 @@ impl super::State {
     ) -> Result<(Phase, crate::metal::memory::mmu::treaty::Context), Error> {
         let original = self.active_context(id)?;
         let nest = self.record(id.nest())?;
-        if nest.custody == NativeCustody::Fixed(id) {
+        if nest.custody == DirectoryLease::Fixed(id) {
             if nest.phase != Phase::Open || original.0 != Phase::Open {
                 return Err(Error::Shut);
             }
@@ -365,7 +343,7 @@ impl super::State {
         c.cpu = Some(ProcessorState::Installed(installed));
         c.cpu_qualification = Some(qualification);
         let r = self.record(id.nest()).expect("original Nest");
-        r.custody = NativeCustody::CpuWorker(Some(id));
+        r.custody = DirectoryLease::Held(Some(id));
     }
     pub(super) fn retire_installed(
         &mut self,
@@ -450,7 +428,7 @@ impl super::State {
                 if record.peers.iter().any(Option::is_some) {
                     return Err(Error::Busy);
                 }
-                let fixed = custody == NativeCustody::Fixed(id);
+                let fixed = custody == DirectoryLease::Fixed(id);
                 match (fixed, &record.cpu) {
                     (false, None) => {}
                     (true, Some(ProcessorState::Installed(native))) if native.root().is_none() => {}
@@ -467,10 +445,10 @@ impl super::State {
                 {
                     return Err(Error::Busy);
                 }
-                fixed.then_some(NativeCustody::Available)
+                fixed.then_some(DirectoryLease::Available)
             }
             RetiredMaterial::Primary(_) => {
-                if custody != NativeCustody::CpuWorker(Some(id)) {
+                if custody != DirectoryLease::Held(Some(id)) {
                     return Err(Error::Gone);
                 }
                 if record.view.custody != Some(CustodyPosition(CustodyKind::Primary))
@@ -478,7 +456,7 @@ impl super::State {
                 {
                     return Err(Error::State);
                 }
-                Some(NativeCustody::CpuWorker(None))
+                Some(DirectoryLease::Held(None))
             }
             RetiredMaterial::Resident(position) => {
                 if record.material() != Some(position) {
@@ -578,33 +556,34 @@ impl<W> NestWorker<'_, '_, W> {
             state.record(self.locator.id())?;
             let record = state.context_record(id)?;
             let position = record.material().ok_or(Error::Scope)?;
-            let material = self
-                .context_material
-                .as_deref()
-                .and_then(|slots| slots.get(position.index()))
-                .and_then(Option::as_ref)
-                .ok_or(Error::State)?;
-            let root = match material {
-                Material::Frozen(root) => Some(root.id()),
-                Material::Retiring(retirement) => retirement.root_id(),
-                Material::Device(custody, _) => custody.root_id(),
-                Material::Processor => match &record.cpu {
-                    Some(ProcessorState::Offered(_, root, _) | ProcessorState::Returned(root)) => {
-                        Some(root.id())
+            let phase = record.view.phase;
+            let materials = self.context_material.as_ref().ok_or(Error::State)?;
+            let root = if let Some(device) = materials.device(id, position.index()) {
+                device.native.root_id()
+            } else {
+                let processor = custody::original(materials.processors, id, position.index())
+                    .ok_or(Error::State)?;
+                match processor {
+                    ProcessorMaterial::Frozen(root) => Some(root.id()),
+                    ProcessorMaterial::Retiring(retirement) => retirement.root_id(),
+                    ProcessorMaterial::Assigned => {
+                        let transfer =
+                            custody::original(state.contexts.transfers, id, position.index())
+                                .ok_or(Error::Busy)?;
+                        Some(transfer.root().id())
                     }
-                    _ => return Err(Error::Busy),
-                },
+                }
             };
-            Ok((record.view.phase, root))
+            Ok((phase, root))
         })?
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     pub(crate) fn observe_primary_root(&self) -> Result<(Phase, Option<TableId>), Error> {
         let id = self.context();
         self.locator.state().acquire(|state| {
-            if state.record(id.nest())?.custody != NativeCustody::CpuWorker(Some(id)) {
+            if state.record(id.nest())?.custody != DirectoryLease::Held(Some(id)) {
                 return Err(Error::Gone);
             }
             let record = state.context_record(id)?;
@@ -617,7 +596,7 @@ impl NestWorker<'_, '_> {
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Publish a logical environment with no ordinary projections or processor
     /// associations. The trusted owner supplies a previously withdrawn or
     /// never-installed original tree. Rejection returns that same owner.
@@ -737,13 +716,18 @@ impl NestWorker<'_, '_> {
         {
             return Err((root, Error::Scope));
         }
-        self.publish_context(
+        let qualification = self.qualification();
+        publish_context(
+            self.locator,
+            self.context_material
+                .as_mut()
+                .map(|materials| &mut *materials.processors),
             root,
             initial,
             rights,
-            Some(self.qualification()),
+            Some(qualification),
             mode,
-            Material::Frozen,
+            ProcessorMaterial::Frozen,
         )
     }
 }
@@ -765,7 +749,11 @@ impl<W> NestWorker<'_, '_, W> {
     where
         DeviceRoot: From<Root<CellPage, F>>,
     {
-        self.publish_context(
+        publish_context(
+            self.locator,
+            self.context_material
+                .as_mut()
+                .map(|materials| &mut *materials.devices),
             root,
             initial,
             const {
@@ -774,13 +762,7 @@ impl<W> NestWorker<'_, '_, W> {
             },
             None,
             mode,
-            |root| {
-                let root = DeviceRoot::from(root);
-                Material::Device(
-                    device::Custody::new(root),
-                    super::mapping::DeviceEffects::new(),
-                )
-            },
+            |root| DeviceMaterial::new(root.into()),
         )
     }
 
@@ -798,7 +780,11 @@ impl<W> NestWorker<'_, '_, W> {
     where
         DeviceRoot: From<Root<CellPage, F>>,
     {
-        self.publish_context(
+        publish_context(
+            self.locator,
+            self.context_material
+                .as_mut()
+                .map(|materials| &mut *materials.devices),
             root,
             initial,
             const {
@@ -811,13 +797,7 @@ impl<W> NestWorker<'_, '_, W> {
             },
             None,
             mode,
-            |root| {
-                let root = DeviceRoot::from(root);
-                Material::Device(
-                    device::Custody::new(root),
-                    super::mapping::DeviceEffects::new(),
-                )
-            },
+            |root| DeviceMaterial::new(root.into()),
         )
     }
 
@@ -836,7 +816,11 @@ impl<W> NestWorker<'_, '_, W> {
     where
         DeviceRoot: From<Root<CellPage, F>>,
     {
-        self.publish_context(
+        publish_context(
+            self.locator,
+            self.context_material
+                .as_mut()
+                .map(|materials| &mut *materials.devices),
             root,
             initial,
             const {
@@ -851,74 +835,68 @@ impl<W> NestWorker<'_, '_, W> {
             },
             None,
             mode,
-            |root| {
-                let root = DeviceRoot::from(root);
-                Material::Device(
-                    device::Custody::new(root),
-                    super::mapping::DeviceEffects::new(),
-                )
-            },
+            |root| DeviceMaterial::new(root.into()),
         )
-    }
-
-    fn publish_context<R>(
-        &mut self,
-        root: R,
-        initial: ContextPublication,
-        rights: ContextRights,
-        qualification: Option<&'static Qualification>,
-        mode: TurnMode,
-        retain: impl FnOnce(R) -> Material,
-    ) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), (R, Error)> {
-        let binding = self.locator;
-        let mut original = Some(root);
-        let mut workspace = TurnWorkspace::<5>::new();
-        let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
-        if let Some(qualification) = qualification {
-            qualification
-                .plan(&mut plan)
-                .map_err(|error| (original.take().expect("original root"), error))?;
-        }
-        initial.plan(&mut plan);
-        let result = plan
-            .acquire(mode, |held| {
-                if let Some(qualification) = qualification {
-                    qualification.check_open(held)?;
-                }
-                let state = held.access(binding.state()).expect("original Nest");
-                if state.record(binding.id())?.phase != Phase::Open {
-                    return Err(Error::Shut);
-                }
-                let id = state.contexts.next_id(binding.id())?;
-                let position =
-                    vacant_material(self.context_material.as_deref().ok_or(Error::Capacity)?)?;
-                let (holding, revoker) = initial.publish(held, ContextPermit { id, rights })?;
-                let index = &mut held
-                    .access(binding.state())
-                    .expect("original Nest")
-                    .contexts;
-                let material = retain(original.take().expect("unconsumed Context root"));
-                let slot = &mut self
-                    .context_material
-                    .as_mut()
-                    .expect("preflighted material")[position.index()];
-                assert!(slot.replace(material).is_none());
-                index.publish(id, Some(CustodyPosition(CustodyKind::Resident(position))));
-                index
-                    .records
-                    .get_mut(index.key(id))
-                    .expect("original Context")
-                    .cpu_qualification = qualification;
-                Ok((id, holding, revoker))
-            })
-            .map_err(Error::from)
-            .and_then(core::convert::identity);
-        result.map_err(|e| (original.expect("rejected Context retains original root"), e))
     }
 }
 
-impl NestWorker<'_, '_> {
+fn publish_context<R, P>(
+    binding: super::NestLocator,
+    slots: Option<&mut [Option<Custody<P>>]>,
+    root: R,
+    initial: ContextPublication,
+    rights: ContextRights,
+    qualification: Option<&'static Qualification>,
+    mode: TurnMode,
+    retain: impl FnOnce(R) -> P,
+) -> Result<(ContextId, HoldingAccess<ContextPermit>, BranchRevoker), (R, Error)> {
+    let mut original = Some(root);
+    let mut workspace = TurnWorkspace::<5>::new();
+    let mut plan = workspace.plan();
+    plan.insert(binding.state()).expect("original Nest");
+    if let Some(qualification) = qualification {
+        qualification
+            .plan(&mut plan)
+            .map_err(|error| (original.take().expect("original root"), error))?;
+    }
+    initial.plan(&mut plan);
+    let result = plan
+        .acquire(mode, |held| {
+            if let Some(qualification) = qualification {
+                qualification.check_open(held)?;
+            }
+            let state = held.access(binding.state()).expect("original Nest");
+            if state.record(binding.id())?.phase != Phase::Open {
+                return Err(Error::Shut);
+            }
+            let id = state.contexts.next_id(binding.id())?;
+            let slots = slots.ok_or(Error::Capacity)?;
+            let position = custody::vacant(slots)?;
+            let (holding, revoker) = initial.publish(held, ContextPermit { id, rights })?;
+            let index = &mut held
+                .access(binding.state())
+                .expect("original Nest")
+                .contexts;
+            let material = retain(original.take().expect("unconsumed Context root"));
+            assert!(
+                slots[position.index()]
+                    .replace(Custody::new(binding, id, position, material))
+                    .is_none()
+            );
+            index.publish(id, Some(CustodyPosition(CustodyKind::Resident(position))));
+            index
+                .records
+                .get_mut(index.key(id))
+                .expect("original Context")
+                .cpu_qualification = qualification;
+            Ok((id, holding, revoker))
+        })
+        .map_err(Error::from)
+        .and_then(core::convert::identity);
+    result.map_err(|e| (original.expect("rejected Context retains original root"), e))
+}
+
+impl CpuWorker<'_, '_> {
     /// Offer the installed tree to an additional CPU. The root retains two secondary positions.
     ///
     /// # Safety
@@ -1080,77 +1058,67 @@ impl<W> NestWorker<'_, '_, W> {
             Ok(position) => position,
             Err(progress) => return Ok(progress),
         };
-        // Material is accessed only through the exclusive NestWorker. No Nest
-        // Turn is held while the original table and allocator Turns are acquired.
-        let slot = &mut self
-            .context_material
-            .as_mut()
-            .expect("published Context storage")[position.index()];
-        match slot.as_mut().expect("retained native Context material") {
-            Material::Processor => {
+        let materials = self.context_material.as_mut().ok_or(Error::State)?;
+        if let Some(slot) = custody::original_mut(materials.devices, id, position.index()) {
+            let device = &mut slot.as_mut().expect("original device custody").payload;
+            if device.native.bound().is_some() {
+                return Ok(Progress::Pending);
+            }
+            if let Some(id) = device.effects.only().original() {
+                self.advance_device_projection(id, mode)?;
+                return Ok(Progress::Pending);
+            }
+            if unsafe { device.native.retire(mode) }.map_err(Error::Table)?
+                == TableProgress::Pending
+            {
+                return Ok(Progress::Pending);
+            }
+            return settle_resident(binding, id, position, slot);
+        }
+        let slot = custody::original_mut(materials.processors, id, position.index())
+            .ok_or(Error::State)?;
+        let original = slot.as_mut().expect("original CPU custody");
+        match &mut original.payload {
+            ProcessorMaterial::Assigned => {
                 binding.state().acquire(|state| {
-                    let record = state.context_record(id)?;
-                    // A claimed use stays with the native processor until its
-                    // original control has confirmed withdrawal.
-                    if matches!(
-                        record.cpu,
-                        Some(ProcessorState::Returned(_) | ProcessorState::Offered(..))
-                    ) {
-                        let tree = match record.cpu.take().expect("original CPU transfer") {
-                            ProcessorState::Returned(tree) => tree,
-                            ProcessorState::Offered(_, tree, source) => {
-                                source.release();
-                                tree
-                            }
-                            _ => unreachable!("checked CPU transfer"),
-                        };
-                        *slot = Some(Material::Frozen(tree));
+                    // A claimed use stays with its original processor until confirmed withdrawal.
+                    if let Some(transfer) =
+                        custody::original_mut(state.contexts.transfers, id, position.index())
+                    {
+                        let tree = transfer
+                            .take()
+                            .expect("original transfer")
+                            .payload
+                            .into_root();
+                        state.context_record(id)?.cpu = None;
+                        original.payload = ProcessorMaterial::Frozen(tree);
                     }
                     Ok::<_, Error>(())
                 })??;
                 return Ok(Progress::Pending);
             }
-            Material::Frozen(_) => {
-                let Some(Material::Frozen(root)) = slot.take() else {
-                    unreachable!()
+            ProcessorMaterial::Frozen(_) => {
+                let ProcessorMaterial::Frozen(root) =
+                    core::mem::replace(&mut original.payload, ProcessorMaterial::Assigned)
+                else {
+                    unreachable!();
                 };
-                match root.begin_retirement(mode) {
-                    Ok(retirement) => *slot = Some(Material::Retiring(retirement)),
-                    Err((root, e)) => {
-                        *slot = Some(Material::Frozen(root));
-                        return Err(Error::Table(e));
+                original.payload = match root.begin_retirement(mode) {
+                    Ok(retirement) => ProcessorMaterial::Retiring(retirement),
+                    Err((root, error)) => {
+                        original.payload = ProcessorMaterial::Frozen(root);
+                        return Err(Error::Table(error));
                     }
-                }
+                };
                 return Ok(Progress::Pending);
             }
-            Material::Device(custody, work) => {
-                if custody.bound().is_some() {
-                    return Ok(Progress::Pending);
-                }
-                if let Some(id) = work.only().original() {
-                    self.advance_device_projection(id, mode)?;
-                    return Ok(Progress::Pending);
-                }
-                if unsafe { custody.retire(mode) }.map_err(Error::Table)? == TableProgress::Pending
-                {
-                    return Ok(Progress::Pending);
-                }
-            }
-            Material::Retiring(retirement) => {
+            ProcessorMaterial::Retiring(retirement) => {
                 if retirement.advance(mode).map_err(Error::Table)? == TableProgress::Pending {
                     return Ok(Progress::Pending);
                 }
             }
         }
-        binding.state().acquire(|state| {
-            match state.settle_context(id, RetiredMaterial::Resident(position)) {
-                Ok(()) => {}
-                Err(Error::Busy) => return Ok(Progress::Pending),
-                Err(error) => return Err(error),
-            }
-            *slot = None;
-            Ok::<_, Error>(Progress::Retired)
-        })?
+        settle_resident(binding, id, position, slot)
     }
 
     pub(super) fn drain_contexts(&mut self) -> Result<bool, Error> {
@@ -1199,6 +1167,23 @@ impl<W> NestWorker<'_, '_, W> {
     }
 }
 
+fn settle_resident<P>(
+    binding: super::NestLocator,
+    id: ContextId,
+    position: Slot,
+    slot: &mut Option<Custody<P>>,
+) -> Result<Progress, Error> {
+    binding.state().acquire(|state| {
+        match state.settle_context(id, RetiredMaterial::Resident(position)) {
+            Ok(()) => {}
+            Err(Error::Busy) => return Ok(Progress::Pending),
+            Err(error) => return Err(error),
+        }
+        *slot = None;
+        Ok(Progress::Retired)
+    })?
+}
+
 impl Nest {
     /// Attach an external-only worker to an existing empty Nest. The first
     /// Context contains the original device tree and has no CPU installation.
@@ -1244,12 +1229,18 @@ impl Nest {
                 if record.phase != Phase::Open {
                     return Err(Error::Shut);
                 }
-                if record.custody != NativeCustody::Available {
+                if record.custody != DirectoryLease::Available {
                     return Err(Error::Busy);
                 }
                 let id = state.contexts.next_id(record.id)?;
-                let position =
-                    vacant_material(state.contexts.materials.as_deref().ok_or(Error::Busy)?)?;
+                let position = custody::vacant(
+                    state
+                        .contexts
+                        .materials
+                        .as_ref()
+                        .ok_or(Error::Busy)?
+                        .devices,
+                )?;
                 let (permit, revoker) = initial.publish(
                     held,
                     ContextPermit {
@@ -1271,20 +1262,23 @@ impl Nest {
                 let tree: DeviceRoot = original.take().expect("original device tree").into();
                 index.publish(id, Some(CustodyPosition(CustodyKind::Resident(position))));
                 let material = index.take_materials();
+                let locator = super::NestLocator::new(self, id.nest());
                 assert!(
-                    material[position.index()]
-                        .replace(Material::Device(
-                            device::Custody::new(tree),
-                            super::mapping::DeviceEffects::new()
-                        ))
+                    material.devices[position.index()]
+                        .replace(Custody::new(
+                            locator,
+                            id,
+                            position,
+                            DeviceMaterial::new(tree)
+                        ),)
                         .is_none()
                 );
                 state.record(id.nest()).expect("original Nest").custody =
-                    NativeCustody::DeviceWorker;
+                    DirectoryLease::Held(None);
                 Ok((
                     NestWorker {
                         context_material: Some(material),
-                        locator: super::NestLocator::new(self, id.nest()),
+                        locator,
                         native: (),
                         scope: core::marker::PhantomData,
                     },
@@ -1309,7 +1303,7 @@ impl super::NestWorker<'static, 'static, ()> {
             .acquire(|state| {
                 let id = self.id();
                 let record = state.record(id)?;
-                if record.custody != NativeCustody::DeviceWorker {
+                if record.custody != DirectoryLease::Held(None) {
                     return Err(Error::State);
                 }
                 if record.recoverable_refs != 0
@@ -1329,7 +1323,7 @@ impl super::NestWorker<'static, 'static, ()> {
                         .expect("original device worker"),
                 );
                 let record = state.record(id).expect("original Nest");
-                record.custody = NativeCustody::Available;
+                record.custody = DirectoryLease::Available;
                 if record.phase == Phase::Shutting {
                     record.phase = Phase::Draining;
                 }

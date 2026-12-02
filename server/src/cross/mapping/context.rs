@@ -1,7 +1,7 @@
 //! Observe an exact Context using its original native owner.
 
 use crate::{
-    basis::nest::{ContextId, CpuContextSlot, Error, Nest, NestWorker, Phase},
+    basis::nest::{ContextId, CpuContextSlot, CpuWorker, Error, Nest, NestWorker, Phase},
     metal::memory::mmu::table::TableId,
 };
 
@@ -25,7 +25,7 @@ impl Nest {
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Observe the root of an exact Context held by this worker.
     pub fn observe_context(&self, id: ContextId) -> Result<RootObservation, Error> {
         let observed = if id == self.context() {

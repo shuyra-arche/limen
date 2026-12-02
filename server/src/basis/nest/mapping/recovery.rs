@@ -48,7 +48,7 @@ impl Editor<'_, '_, '_> {
             publish.validate(held, span, range, target)?;
             binding.require_processor(held, id.context())?;
             let revision = admission.with_view(binding, held, |view, _| {
-                if view.projection.phase != ProjectionPhase::Active
+                if view.projection.phase() != ProjectionPhase::Active
                     || !view.projection.rights.covers(publish.rights)
                 {
                     return Err(Error::Shut);
@@ -153,7 +153,7 @@ impl Nest {
             binding.require_processor(held, id.context())?;
             let ready = admission.with_view(binding, held, |view, _| {
                 Ok(view.projection.revision == revision
-                    && view.projection.phase == ProjectionPhase::Active
+                    && view.projection.phase() == ProjectionPhase::Active
                     && view.projection.rights.covers(r.terms.access))
             })?;
             Ok(ready.then(|| commit(held)))

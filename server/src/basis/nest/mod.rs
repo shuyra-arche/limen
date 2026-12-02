@@ -45,11 +45,11 @@ mod context;
 pub use context::{
     AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
     ContextPublication, ContextRights, ContextStorage, CpuContextSlot, CpuProgress, CpuUse,
-    CustodyPosition, DeviceRoot, MemberStorage, NativeStorage, ProcessorSource,
+    CustodyPosition, DeviceRoot, DeviceStorage, MemberStorage, ProcessorSource, ProcessorStorage,
     RequesterAssociation, RequesterBinding, RequesterControl, RequesterMembers,
     RequesterPairObservation, RequesterPeer, RequesterProgress, RequesterSlot,
 };
-use context::{ContextIndex, Material};
+use context::{ContextIndex, DeviceMaterial, Materials};
 mod mapping;
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
 mod recovery;
@@ -199,21 +199,20 @@ pub(crate) struct State {
 
 /// Exclusive custody of the installed profile or the caller's native directory.
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum NativeCustody {
+enum DirectoryLease {
     Available,
     Fixed(ContextId),
-    CpuWorker(Option<ContextId>),
-    DeviceWorker,
+    Held(Option<ContextId>),
 }
 
-impl NativeCustody {
+impl DirectoryLease {
     fn worker_held(self) -> bool {
-        matches!(self, Self::CpuWorker(_) | Self::DeviceWorker)
+        matches!(self, Self::Held(_))
     }
 
     fn installed(self) -> Option<ContextId> {
         match self {
-            Self::Fixed(id) | Self::CpuWorker(Some(id)) => Some(id),
+            Self::Fixed(id) | Self::Held(Some(id)) => Some(id),
             _ => None,
         }
     }
@@ -222,7 +221,7 @@ impl NativeCustody {
 struct Record {
     original: &'static Nest,
     id: NestId,
-    custody: NativeCustody,
+    custody: DirectoryLease,
     domain: Option<NestRange>,
     phase: Phase,
     recoverable_refs: usize,
@@ -422,18 +421,20 @@ impl Nest {
         const P: usize,
         const C: usize,
         const N: usize,
+        const D: usize,
         const A: usize,
     >(
         spans: &'static mut SpanStorage<S>,
         mappings: &'static mut MappingStorage<M>,
         projections: &'static mut ProjectionStorage<P>,
         contexts: &'static mut ContextStorage<C>,
-        native: &'static mut NativeStorage<N>,
+        processors: &'static mut ProcessorStorage<N>,
+        devices: &'static mut DeviceStorage<D>,
         associations: &'static mut AssociationStorage<A>,
     ) -> Result<Self, Error> {
         let mappings = MappingIndex::new(mappings)?;
         let projection_index = ProjectionIndex::new(projections)?;
-        let contexts = ContextIndex::new(contexts, native)?;
+        let contexts = ContextIndex::new(contexts, processors, devices)?;
         let associations = context::association::Associations::new(associations)?;
         Ok(Self {
             state: TurnLock::new(State {
@@ -465,7 +466,7 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<
         (
-            NestWorker<'control, 'scope>,
+            CpuWorker<'control, 'scope>,
             super::pend::HoldingAccess<ContextPermit>,
             super::pend::BranchRevoker,
         ),
@@ -582,12 +583,14 @@ impl<'control, 'scope> InstalledCpu<'control, 'scope> {
 /// Retiring the installation can precede returning the directory. The worker
 /// retains the latter until the remaining contexts and original exits settle.
 #[must_use]
-pub struct NestWorker<'control, 'scope, R = InstalledCpu<'control, 'scope>> {
-    context_material: Option<&'static mut [Option<Material>]>,
+pub struct NestWorker<'control, 'scope, R> {
+    context_material: Option<Materials>,
     locator: NestLocator,
     native: R,
     scope: core::marker::PhantomData<(&'control (), &'scope ())>,
 }
+
+pub type CpuWorker<'control, 'scope> = NestWorker<'control, 'scope, InstalledCpu<'control, 'scope>>;
 
 impl<R> NestWorker<'_, '_, R> {
     pub fn id(&self) -> NestId {
@@ -595,13 +598,13 @@ impl<R> NestWorker<'_, '_, R> {
     }
 }
 
-impl<'control, 'scope> NestWorker<'control, 'scope> {
+impl<'control, 'scope> CpuWorker<'control, 'scope> {
     pub(crate) fn installed_usage(&self) -> &Usage<'control, 'scope, CellPage> {
         &self.native.root
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     pub fn context(&self) -> ContextId {
         self.binding().context()
     }

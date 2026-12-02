@@ -155,7 +155,7 @@ pub(super) fn on_peer(input: Peer, execution: &'static Resident) {
 #[inline(never)]
 pub(super) fn check(
     nest: &'static Nest,
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut CpuWorker<'_, '_>,
     tree: &Tree<'_>,
     boot: &Boot<'_>,
     permit: Grant,

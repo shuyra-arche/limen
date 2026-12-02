@@ -1,6 +1,6 @@
 //! Joint projection into an existing address relation.
 use super::super::{ContextId, Error, State};
-use super::{Editor, MappingObservation, NestWorker, Phase, Placement, cpu_projection_input};
+use super::{CpuWorker, Editor, MappingObservation, Phase, Placement, cpu_projection_input};
 use super::{MappingId, Projection, ProjectionId};
 use crate::basis::{
     cell::{AccessId, AccessPreparation},
@@ -25,7 +25,7 @@ impl ProjectRequest {
     }
 }
 
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     /// Apply the same Project registration and native checks on the installed worker.
     ///
     /// # Safety

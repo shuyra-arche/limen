@@ -17,7 +17,7 @@ pub(crate) struct FaultTarget {
     route: delivery::route::FaultRoute,
     qualification: &'static crate::basis::nest::Qualification,
 }
-impl NestWorker<'_, '_> {
+impl CpuWorker<'_, '_> {
     pub(crate) fn with_fault_usage(
         &self,
         qualify: impl FnOnce(ContextRef, &Usage<'_, '_, CellPage>) -> Result<FaultTarget, Error>,
