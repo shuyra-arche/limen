@@ -6,8 +6,9 @@ use limen_treaty::model::{ByteLength, ByteRange, PhysicalAddress, PhysicalRange}
 
 use super::super::{
     AccessConsumer, AccessId, AccessPreparation, AccessState, Admission, Audience, CellAccess,
-    CellOrigin, CellSlot, Error, Rights, Role, TurnAccess, TurnPlan,
+    CellOrigin, CellSlot, Error, OrdinaryMaterial, Rights, Role, TurnAccess, TurnPlan,
 };
+use super::audience::ConsumerKey;
 
 fn physical(base: PhysicalAddress, range: ByteRange) -> Result<PhysicalRange, Error> {
     let start = base
@@ -39,17 +40,18 @@ impl AccessPreparation {
                 .ok_or(Error::Scope)
         })??;
         slot.0.acquire(|state| {
-            let cell = state.cell.as_ref().ok_or(Error::Scope)?;
             if state.generation != Some(id.0.scope().generation) {
                 return Err(Error::Scope);
             }
-            let record = state.accesses.ordinary()?.original(id)?;
+            let ordinary = state.ordinary_mut()?;
+            let base = ordinary.record()?.allocation.physical().start();
+            let record = ordinary.accesses.original(id)?;
             if !matches!(record.state, AccessState::Prepared { receiver, source }
                 if ptr::eq(receiver, self) && ptr::eq(source, original_source))
             {
                 return Err(Error::Scope);
             }
-            let physical = physical(cell.allocation.physical().start(), record.range)?;
+            let physical = physical(base, record.range)?;
             Ok(PreparedAccess {
                 receiver: self,
                 audience,
@@ -67,40 +69,27 @@ impl AccessPreparation {
 impl PreparedAccess {
     /// Exclusively accept a retained ordinary Cell for the original direct consumer.
     /// The original access record releases the direct gate when it settles.
-    pub(crate) fn accept_direct_dma(
+    pub(crate) fn accept_direct<T: 'static>(
         &self,
         held: &mut TurnAccess<'_>,
         consumer: AccessConsumer,
-        owner: usize,
+        owner: &'static T,
     ) -> Result<AcceptedAccess, Error> {
-        let cell = held.access(&self.slot.0).expect("original Cell");
-        if cell.accesses.ordinary()?.active != 1 {
-            return Err(Error::Occupied);
-        }
-        if !matches!(
-            cell.cell.as_ref().ok_or(Error::Scope)?.storage,
-            super::super::Storage::Retained(_)
-        ) {
-            return Err(Error::Access);
-        }
-        let access = self.accept(held, consumer, Audience::DirectDma(owner))?;
-        held.access(&self.slot.0)
-            .expect("original Cell")
-            .accesses
-            .ordinary()
-            .expect("ordinary access")
-            .direct = true;
-        Ok(access)
+        self.accept_for(
+            held,
+            consumer,
+            Audience::Direct(ConsumerKey::of(owner)),
+            true,
+        )
     }
 
     pub(in crate::basis) fn check_fixed_ram(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let cell = held
             .access(&self.slot.0)
             .ok_or(Error::Scope)?
-            .cell
-            .as_ref()
-            .ok_or(Error::Scope)?;
-        let super::super::Storage::Retained(ram) = &cell.storage else {
+            .ordinary()?
+            .record()?;
+        let OrdinaryMaterial::Retained(ram) = &cell.storage else {
             return Err(Error::Access);
         };
         if ram
@@ -153,7 +142,7 @@ impl PreparedAccess {
         &self,
         held: &mut TurnAccess<'_>,
         target: Audience,
-        consumer: Option<AccessConsumer>,
+        consumer: Option<(AccessConsumer, bool)>,
     ) -> Result<Audience, Error> {
         let cell_id = self.id.0.scope();
         let source = held.access(&self.source.0).expect("original Cell holding");
@@ -180,31 +169,34 @@ impl PreparedAccess {
             return Err(Error::Scope);
         }
         let state = locked.state;
-        let cell = state.cell.as_ref().ok_or(Error::Scope)?;
         if state.generation != Some(cell_id.generation)
-            || cell.role != Role::Ordinary
             || cell_id.slot != ptr::from_ref(self.slot).addr()
         {
             return Err(Error::Scope);
         }
+        let slot = state.ordinary_mut()?;
+        let cell = slot.record()?;
         if cell.admission != Admission::Open {
             return Err(Error::Shut);
         }
         if physical(cell.allocation.physical().start(), self.range)? != self.physical {
             return Err(Error::Scope);
         }
-        let record = state.accesses.ordinary()?.original(self.id)?;
-        if let Some(owner) = consumer {
-            record.accept_ordinary(
+        if let Some((owner, exclusive)) = consumer {
+            if exclusive && !matches!(cell.storage, OrdinaryMaterial::Retained(_)) {
+                return Err(Error::Access);
+            }
+            slot.accesses.accept(
                 &original.access,
                 self.receiver,
                 self.source,
                 self.range,
                 self.rights,
                 owner,
+                exclusive,
             )?;
         } else {
-            record.check_prepared_ordinary(
+            slot.accesses.original(self.id)?.check_prepared_ordinary(
                 &original.access,
                 self.receiver,
                 self.source,
@@ -224,7 +216,17 @@ impl PreparedAccess {
         owner: AccessConsumer,
         target: Audience,
     ) -> Result<AcceptedAccess, Error> {
-        let audience = self.resolve_preparation(held, target, Some(owner))?;
+        self.accept_for(held, owner, target, false)
+    }
+
+    fn accept_for(
+        &self,
+        held: &mut TurnAccess<'_>,
+        owner: AccessConsumer,
+        target: Audience,
+        exclusive: bool,
+    ) -> Result<AcceptedAccess, Error> {
+        let audience = self.resolve_preparation(held, target, Some((owner, exclusive)))?;
         let receiver = held.access(&self.receiver.0).expect("original receiver");
         let original = receiver.take().expect("validated prepared access");
         Ok(AcceptedAccess {
@@ -252,11 +254,12 @@ impl AcceptedAccess {
         context: crate::basis::nest::identity::ContextId,
         unit: crate::basis::unit::UnitId,
     ) -> bool {
-        match self.target {
+        let allows = |audience| match audience {
             Audience::Cpu(original) => original == context,
             Audience::Units(original, members) => original == context && members.contains(&unit),
             _ => false,
-        }
+        };
+        allows(self.audience) && allows(self.target)
     }
 
     pub(in crate::basis) fn requester(
@@ -301,7 +304,7 @@ impl AcceptedAccess {
         {
             return Err(Error::Scope);
         }
-        Ok(held.state.cell.as_ref().ok_or(Error::Scope)?.admission == Admission::Open)
+        Ok(held.state.ordinary()?.record()?.admission == Admission::Open)
     }
 
     fn original_locked<'a>(
@@ -315,12 +318,12 @@ impl AcceptedAccess {
         }
         let state = &mut *held.state;
         let id = self.access.id;
-        let cell = state.cell.as_ref().ok_or(Error::Scope)?;
-        if state.generation != Some(id.0.scope().generation) || cell.role != Role::Ordinary {
+        if state.generation != Some(id.0.scope().generation) {
             return Err(Error::Scope);
         }
-        let base = cell.allocation.physical().start();
-        let record = state.accesses.ordinary()?.original(id)?;
+        let slot = state.ordinary_mut()?;
+        let base = slot.record()?.allocation.physical().start();
+        let record = slot.accesses.original(id)?;
         record.check_consumer(&self.access, owner)?;
         if physical(base, record.range)? != extent {
             return Err(Error::Scope);
@@ -399,11 +402,9 @@ impl AcceptedAccess {
         let id = self.access.id;
         let store = held
             .state
-            .accesses
-            .ordinary()
+            .ordinary_mut()
             .expect("validated ordinary access store");
-        let key = super::super::Key::new(store.scope, id.0.slot(), id.0.generation());
-        store.remove(key);
+        store.accesses.settle(id);
     }
 
     /// Settle the old access after the consumer installs its replacement.

@@ -1,4 +1,5 @@
 use super::*;
+use std::boxed::Box;
 
 static FIRST: AccessPreparation = AccessPreparation::new();
 static SECOND: AccessPreparation = AccessPreparation::new();
@@ -100,4 +101,50 @@ fn reusing_the_cell_position_does_not_reuse_the_access_identity() {
         Err(Error::Scope)
     );
     assert_eq!(record.check_consumer(&current, consumer), Ok(()));
+}
+
+#[test]
+fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
+    let mut store = OrdinaryAccesses::new(Box::leak(Box::new(AccessStorage::<2>::new()))).unwrap();
+    let cell = instance(Generation::FIRST);
+    let range = ByteRange::new(ByteOffset::new(0), ByteOffset::new(4096)).unwrap();
+    let rights = Rights::READ;
+    let first = store.prepare(cell, range, rights, &FIRST, &SOURCE).unwrap();
+    let second = store
+        .prepare(cell, range, rights, &SECOND, &SOURCE)
+        .unwrap();
+    assert_eq!(
+        store.accept(&first, &FIRST, &SOURCE, range, rights, consumer(), true),
+        Err(Error::Occupied)
+    );
+    store.cancel(&second, &SECOND).unwrap();
+    assert_eq!(
+        store.accept(&first, &SECOND, &SOURCE, range, rights, consumer(), true),
+        Err(Error::Scope)
+    );
+    let next = store
+        .prepare(cell, range, rights, &SECOND, &SOURCE)
+        .unwrap();
+    store.cancel(&next, &SECOND).unwrap();
+    store
+        .accept(&first, &FIRST, &SOURCE, range, rights, consumer(), true)
+        .unwrap();
+    assert_eq!(store.cancel(&first, &FIRST), Err(Error::Scope));
+    assert_eq!(store.cancel(&second, &SECOND), Err(Error::Scope));
+    assert!(matches!(
+        store.prepare(cell, range, rights, &SECOND, &SOURCE),
+        Err(Error::Occupied)
+    ));
+    store.settle(first.id);
+    assert!(store.is_empty());
+    let next = store
+        .prepare(cell, range, rights, &SECOND, &SOURCE)
+        .unwrap();
+    store
+        .accept(&next, &SECOND, &SOURCE, range, rights, consumer(), false)
+        .unwrap();
+    let another = store.prepare(cell, range, rights, &FIRST, &SOURCE).unwrap();
+    store.cancel(&another, &FIRST).unwrap();
+    store.settle(next.id);
+    assert!(store.is_empty());
 }

@@ -1,5 +1,6 @@
 //! Whole-group protection of fixed coherent DMA through RISC-V DDTP Off/Bare.
 //! The platform retains all affected sources and grants before selecting Bare.
+use super::selection::Selection;
 use crate::{
     metal::memory::access::treaty::dma::{DmaDirection, RequesterDma},
     metal::{
@@ -8,7 +9,7 @@ use crate::{
                 device::DeviceWindow,
                 ram::{MappedRange, RetainedRange},
             },
-            mmu::external::iommu::{DeviceOrder, Directory, Error, fixed::Selection},
+            mmu::external::iommu::{DeviceOrder, Directory, Error},
         },
         platform::{description::treaty::devicetree::Node, pci::EcamBusMaster},
     },

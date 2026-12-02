@@ -24,9 +24,25 @@ impl Rights {
 
 #[cfg(limen_cooperative)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::basis) struct ConsumerKey {
+    contract: core::any::TypeId,
+    position: usize,
+}
+
+#[cfg(limen_cooperative)]
+impl ConsumerKey {
+    pub(in crate::basis::cell) fn of<T: 'static>(position: &'static T) -> Self {
+        Self {
+            contract: core::any::TypeId::of::<T>(),
+            position: core::ptr::from_ref(position).addr(),
+        }
+    }
+}
+
+#[cfg(limen_cooperative)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::basis) enum Audience {
-    Direct(usize),
-    DirectDma(usize),
+    Direct(ConsumerKey),
     Cpu(crate::basis::nest::identity::ContextId),
     Units(
         crate::basis::nest::identity::ContextId,
@@ -179,10 +195,10 @@ impl AccessRequest {
 
 #[cfg(limen_cooperative)]
 impl AccessRequest {
-    pub(crate) fn for_direct_dma_source(owner: usize, rights: Rights) -> Self {
+    pub(crate) fn for_direct<T: 'static>(owner: &'static T, rights: Rights) -> Self {
         Self {
             rights,
-            audience: Some(Audience::DirectDma(owner)),
+            audience: Some(Audience::Direct(ConsumerKey::of(owner))),
         }
     }
 }

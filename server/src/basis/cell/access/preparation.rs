@@ -55,11 +55,12 @@ impl AccessPreparation {
             if !core::ptr::eq(slot, original.slot)
                 || cell.slot != core::ptr::from_ref(slot).addr()
                 || state.generation != Some(cell.generation)
-                || state.cell.is_none()
             {
                 return Err(Error::Scope);
             }
-            state.accesses.ordinary()?.cancel(&original.access, self)?;
+            let slot = state.ordinary_mut()?;
+            slot.record()?;
+            slot.accesses.cancel(&original.access, self)?;
             *preparation = None;
             Ok(())
         })?

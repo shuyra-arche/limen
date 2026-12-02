@@ -60,14 +60,7 @@ impl CellOrigin {
             {
                 return Err(Error::Scope);
             }
-            if cell
-                .state(&mut locked)?
-                .cell
-                .as_ref()
-                .ok_or(Error::Scope)?
-                .admission
-                != Admission::Open
-            {
+            if cell.state(&mut locked)?.ordinary()?.record()?.admission != Admission::Open {
                 return Err(Error::Shut);
             }
             Ok(PhysicalGrant {

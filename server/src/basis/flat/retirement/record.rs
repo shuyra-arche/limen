@@ -41,7 +41,7 @@ impl Binding {
 #[derive(Clone, Copy)]
 pub(super) enum Record {
     Vacant,
-    Ready {
+    Held {
         binding: Binding,
         holding: DeleteHolding,
     },
@@ -59,7 +59,7 @@ impl Record {
     pub(super) fn belongs_to(self, flat: FlatId) -> bool {
         match self {
             Self::Vacant => false,
-            Self::Ready { binding, .. } | Self::Shutting(binding) => binding.id == flat,
+            Self::Held { binding, .. } | Self::Shutting(binding) => binding.id == flat,
             Self::Retired(receipt) => receipt.flat == flat,
         }
     }
@@ -122,7 +122,7 @@ impl FlatRetirement {
             .expect("preflighted Flat DELETE root");
         *held
             .access(&self.record)
-            .expect("original Flat retirement position") = Record::Ready {
+            .expect("original Flat retirement position") = Record::Held {
             binding: Binding::new(flat),
             holding: DeleteHolding::Ordinary(holding),
         };
@@ -173,7 +173,7 @@ impl FlatRetirement {
             .expect("jointly published DELETE");
         *held
             .access(&self.record)
-            .expect("original Flat retirement position") = Record::Ready {
+            .expect("original Flat retirement position") = Record::Held {
             binding: Binding::new(flat),
             holding: DeleteHolding::Recoverable(holding),
         };
@@ -191,7 +191,7 @@ impl FlatRetirement {
     /// binding. This position is held by the trusted, independent owner.
     pub fn resume(&'static self) -> Result<Option<(Flat, FlatDelete)>, Error> {
         let binding = self.record.acquire(|record| match *record {
-            Record::Ready { binding, .. } | Record::Shutting(binding) => Some(binding),
+            Record::Held { binding, .. } | Record::Shutting(binding) => Some(binding),
             _ => None,
         })?;
         Ok(binding.map(|binding| {
@@ -291,7 +291,7 @@ impl FlatDelete {
             return Err(Error::Scope);
         }
         match *self.record(held)? {
-            Record::Ready {
+            Record::Held {
                 holding: DeleteHolding::Recoverable(_),
                 ..
             }

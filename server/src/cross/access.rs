@@ -89,12 +89,12 @@ struct Controller {
 
 /// A prepaid, processor-local command owner. Its original platform owner
 /// retains this position independently of every request and control holding.
-pub struct DirectDma(RefCell<Option<Controller>>);
+pub struct Command(RefCell<Option<Controller>>);
 
-impl DirectDma {
+impl Command {
     /// Select this exact qualified source as the physical access audience.
     pub fn access_request(&'static self, rights: Rights) -> crate::basis::cell::AccessRequest {
-        crate::basis::cell::AccessRequest::for_direct_dma_source(ptr::from_ref(self).addr(), rights)
+        crate::basis::cell::AccessRequest::for_direct(self, rights)
     }
 
     /// # Safety
@@ -123,8 +123,8 @@ impl DirectDma {
     }
 
     /// Bind the unique original platform holder to this permanent position.
-    pub fn owner(&'static mut self) -> DmaOwner {
-        DmaOwner { original: self }
+    pub fn owner(&'static mut self) -> Owner {
+        Owner { original: self }
     }
 
     fn controller(&self) -> Result<Ref<'_, Controller>, Error> {
@@ -205,7 +205,7 @@ impl DirectDma {
             }
             let target = Self::target(id);
             let registration = authority.prepare_use(held, target.0)?;
-            let access = input.accept_direct_dma(held, target, owner)?;
+            let access = input.accept_direct(held, target, self)?;
             state.request = Request::Active(Active {
                 access,
                 extent,
@@ -330,14 +330,14 @@ impl DirectDma {
 /// Independent local ownership of the native controls and result position.
 /// The designated successor retains this holder through original detachment.
 #[must_use]
-pub struct DmaOwner {
-    original: &'static DirectDma,
+pub struct Owner {
+    original: &'static Command,
 }
 
-impl DmaOwner {
+impl Owner {
     /// The physical issuer may select this consumer without acquiring
     /// authority to issue permits, close the endpoint, or take its controls.
-    pub fn consumer(&self) -> &'static DirectDma {
+    pub fn consumer(&self) -> &'static Command {
         self.original
     }
 

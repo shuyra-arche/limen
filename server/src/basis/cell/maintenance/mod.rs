@@ -1,8 +1,8 @@
 //! Temporary ordinary admission closure of the exact held physical instance.
 
 use super::{
-    AccessId, Admission, CellId, CellRef, Error, Generation, Role, State, Storage, TurnAccess,
-    conversion::ConversionSource,
+    AccessId, Admission, CellId, CellRef, Error, Generation, OrdinaryMaterial, OrdinarySlot,
+    TurnAccess, conversion::ConversionSource,
 };
 pub(in crate::basis) mod access;
 mod control;
@@ -48,14 +48,12 @@ pub(super) struct Maintenance {
     current: ControlRef,
 }
 
-fn phase(state: &State) -> MaintenancePhase {
-    let Admission::Maintaining(maintenance) = state.cell.as_ref().expect("original Cell").admission
+fn phase(slot: &OrdinarySlot) -> MaintenancePhase {
+    let Admission::Maintaining(maintenance) = slot.record().expect("original Cell").admission
     else {
         unreachable!("validated maintenance");
     };
-    if let super::AccessStore::Ordinary(store) = &state.accesses
-        && let Some(exception) = &store.exception
-    {
+    if let Some(exception) = &slot.accesses.exception {
         return MaintenancePhase::Accessing {
             access: exception.id(),
         };
@@ -67,9 +65,9 @@ fn phase(state: &State) -> MaintenancePhase {
     }
 }
 
-fn set_progress(state: &mut State, progress: RoundProgress) {
+fn set_progress(slot: &mut OrdinarySlot, progress: RoundProgress) {
     let Admission::Maintaining(maintenance) =
-        &mut state.cell.as_mut().expect("original Cell").admission
+        &mut slot.record_mut().expect("original Cell").admission
     else {
         unreachable!("validated maintenance");
     };
@@ -121,15 +119,16 @@ impl CellRef {
     fn preflight_round(self, held: &mut TurnAccess<'_>) -> Result<MaintenanceId, Error> {
         self.check_open(held)?;
         let state = held.access(&self.slot.0).expect("original Cell");
-        let accesses = state.accesses.ordinary()?;
+        let slot = state.ordinary()?;
+        let accesses = &slot.accesses;
         if accesses.exception.is_some() {
             return Err(Error::Access);
         }
         if Generation::next(accesses.exception_generation).is_none() {
             return Err(Error::Exhausted);
         }
-        let record = state.cell.as_mut().expect("live Cell");
-        if !matches!(record.storage, Storage::Retained(_)) {
+        let record = slot.record()?;
+        if !matches!(record.storage, OrdinaryMaterial::Retained(_)) {
             return Err(Error::Access);
         }
         let round = Generation::next(record.last_maintenance).ok_or(Error::Exhausted)?;
@@ -141,7 +140,10 @@ impl CellRef {
 
     fn install_round(self, held: &mut TurnAccess<'_>, maintenance: Maintenance) {
         let state = held.access(&self.slot.0).expect("original Cell");
-        let record = state.cell.as_mut().expect("live Cell");
+        let record = state
+            .ordinary_mut()
+            .and_then(OrdinarySlot::record_mut)
+            .expect("preflighted ordinary Cell");
         record.last_maintenance = Some(maintenance.id.round);
         record.admission = Admission::Maintaining(maintenance);
     }
@@ -153,7 +155,7 @@ impl CellRef {
         current: ControlRef,
     ) -> Result<(), Error> {
         let state = self.maintained(held, id)?;
-        let Admission::Maintaining(maintenance) = state.cell.as_ref().expect("live Cell").admission
+        let Admission::Maintaining(maintenance) = state.record().expect("live Cell").admission
         else {
             unreachable!("validated maintenance round");
         };
@@ -176,7 +178,7 @@ impl CellRef {
             return Err(Error::Access);
         }
         let Admission::Maintaining(maintenance) =
-            &mut state.cell.as_mut().expect("live Cell").admission
+            &mut state.record_mut().expect("live Cell").admission
         else {
             unreachable!("validated maintenance round");
         };
@@ -188,17 +190,14 @@ impl CellRef {
         self,
         held: &'a mut TurnAccess<'_>,
         id: MaintenanceId,
-    ) -> Result<&'a mut State, Error> {
+    ) -> Result<&'a mut OrdinarySlot, Error> {
         let state = held.access(&self.slot.0).expect("original Cell");
         if self.id != id.cell || state.generation != Some(id.cell.generation) {
             return Err(Error::Scope);
         }
-        let record = state.cell.as_ref().ok_or(Error::Scope)?;
-        if record.role != Role::Ordinary {
-            return Err(Error::Scope);
-        }
-        match record.admission {
-            Admission::Maintaining(maintenance) if maintenance.id == id => Ok(state),
+        let slot = state.ordinary_mut()?;
+        match slot.record()?.admission {
+            Admission::Maintaining(maintenance) if maintenance.id == id => Ok(slot),
             _ => Err(Error::Scope),
         }
     }
@@ -261,12 +260,12 @@ impl CellRef {
         held: &mut TurnAccess<'_>,
     ) -> Result<Option<(MaintenanceId, MaintenancePhase)>, Error> {
         let state = held.access(&self.slot.0).expect("original Cell");
-        let record = state.cell.as_ref().ok_or(Error::Scope)?;
-        if state.generation != Some(self.id.generation) || record.role != Role::Ordinary {
+        if state.generation != Some(self.id.generation) {
             return Err(Error::Scope);
         }
-        match record.admission {
-            Admission::Maintaining(maintenance) => Ok(Some((maintenance.id, phase(state)))),
+        let slot = state.ordinary()?;
+        match slot.record()?.admission {
+            Admission::Maintaining(maintenance) => Ok(Some((maintenance.id, phase(slot)))),
             Admission::Open | Admission::Shut => Ok(None),
         }
     }
@@ -281,8 +280,8 @@ impl CellRef {
         if phase(state) != (MaintenancePhase::Quiescent { after })
             || !state.accesses.is_empty()
             || !matches!(
-                state.cell.as_ref().expect("live Cell").storage,
-                Storage::Retained(_)
+                state.record().expect("live Cell").storage,
+                OrdinaryMaterial::Retained(_)
             )
         {
             return Err(Error::Access);
@@ -300,7 +299,7 @@ impl CellRef {
         let state = self
             .maintained(held, id)
             .expect("preflighted physical exit");
-        state.cell.as_mut().expect("original Cell").admission = match exit {
+        state.record_mut().expect("original Cell").admission = match exit {
             MaintenanceExit::Open => Admission::Open,
             MaintenanceExit::Shut => Admission::Shut,
         };

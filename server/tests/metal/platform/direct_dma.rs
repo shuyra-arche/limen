@@ -14,7 +14,7 @@ use limen_server::{
         },
         pend::{DirectSlot, initial::InitialSpend},
     },
-    cross::direct_dma::{CoherentWindow, DirectDma, DmaOwner, Outcome, Permit},
+    cross::access::{CoherentWindow, Command, Outcome, Owner, Permit},
     entry::boot::Boot,
     metal::{
         memory::{
@@ -118,7 +118,7 @@ struct OriginalConfig {
 }
 
 #[inline(never)]
-fn controller(boot: &Boot<'_>) -> (DmaOwner, OriginalConfig) {
+fn controller(boot: &Boot<'_>) -> (Owner, OriginalConfig) {
     let tree = boot.device_tree_description().unwrap();
     // The controller is paid for these buffers within the original Cell.
     let owned = memory::extent(DATA + 8, DATA + 24);
@@ -151,10 +151,10 @@ fn controller(boot: &Boot<'_>) -> (DmaOwner, OriginalConfig) {
         .map_err(|(_, e)| e)
         .unwrap();
     static mut DRIVER: MaybeUninit<Driver> = MaybeUninit::uninit();
-    static mut CONTROL: MaybeUninit<DirectDma> = MaybeUninit::uninit();
+    static mut CONTROL: MaybeUninit<Command> = MaybeUninit::uninit();
     let driver = unsafe { (&mut *(&raw mut DRIVER)).write(Driver(bar)) };
     let path = unsafe { CoherentWindow::admit(owned, bus) }.unwrap();
-    let control = unsafe { DirectDma::admit(source, driver, path, order_request) }
+    let control = unsafe { Command::admit(source, driver, path, order_request) }
         .map_err(|(_, _, e)| e)
         .unwrap();
     (

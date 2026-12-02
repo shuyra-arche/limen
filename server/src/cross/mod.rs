@@ -1,9 +1,9 @@
 //! Joint operations over independently owned state.
 
+#[cfg(limen_cooperative)]
+pub mod access;
 pub mod cage;
 pub mod delivery;
-#[cfg(limen_cooperative)]
-pub mod direct_dma;
 #[cfg(limen_cooperative)]
 pub mod execution;
 mod holding;

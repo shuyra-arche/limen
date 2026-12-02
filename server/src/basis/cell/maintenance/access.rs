@@ -8,7 +8,7 @@ use super::{ControlRef, MaintenanceId, MaintenanceMode, MaintenancePhase, phase,
 use crate::{
     basis::cell::{
         AccessId, AccessPhase, AccessRecord, CellAccess, CellOrigin, CellRef, Error, Generation,
-        Key, Rights, Role, Slot, State, Storage, TurnAccess, full_range,
+        Key, OrdinaryMaterial, OrdinarySlot, Rights, Role, Slot, TurnAccess, full_range,
     },
     metal::memory::access::treaty::ram::{RetainedBytes, RetainedRange},
 };
@@ -137,7 +137,7 @@ fn check_authority(
 }
 
 fn check_record(
-    state: &mut State,
+    state: &mut OrdinarySlot,
     Check {
         spec,
         rights,
@@ -145,13 +145,13 @@ fn check_record(
         receiver,
     }: Check,
 ) -> Result<(), Error> {
-    let store = state.accesses.ordinary()?;
+    let store = &state.accesses;
     let exception = store.exception.as_ref().ok_or(Error::Scope)?;
     let record = &exception.record;
     if record.id != id || exception.receiver != receiver {
         return Err(Error::Scope);
     }
-    if store.active != 0
+    if !store.ordinary_empty()
         || !ptr::eq(record.state, spec.authority)
         || record.range != spec.range
         || record.rights != rights
@@ -161,14 +161,14 @@ fn check_record(
     Ok(())
 }
 
-fn check_mode(state: &State, rights: Rights) -> Result<(), Error> {
-    let cell = state.cell.as_ref().expect("live Cell");
+fn check_mode(state: &OrdinarySlot, rights: Rights) -> Result<(), Error> {
+    let cell = state.record().expect("live Cell");
     let super::Admission::Maintaining(maintenance) = cell.admission else {
         unreachable!("validated maintenance round");
     };
     if !matches!(rights, Rights::READ | Rights::WRITE)
         || (rights == Rights::WRITE && maintenance.mode != MaintenanceMode::ReadWrite)
-        || !matches!(cell.storage, Storage::Retained(_))
+        || !matches!(cell.storage, OrdinaryMaterial::Retained(_))
     {
         return Err(Error::Access);
     }
@@ -196,9 +196,9 @@ impl CellRef {
             return Err(Error::Access);
         }
         check_mode(state, rights)?;
-        let store = state.accesses.ordinary()?;
+        let store = &state.accesses;
         let generation = Generation::next(store.exception_generation).ok_or(Error::Exhausted)?;
-        let slot = Slot::new(store.entries.capacity()).expect("prepaid exception position");
+        let slot = Slot::new(store.capacity()).expect("prepaid exception position");
         Ok(Plan {
             check: Check {
                 spec,
@@ -225,7 +225,7 @@ impl CellRef {
         let state = self
             .maintained(held, spec.round)
             .expect("preflighted round");
-        let store = state.accesses.ordinary().expect("preflighted AccessStore");
+        let store = &mut state.accesses;
         assert!(store.exception.is_none());
         let (record, access) = AccessRecord::prepare(id, spec.range, rights, spec.authority);
         store.exception_generation = Some(id.0.generation());
@@ -263,9 +263,9 @@ impl CellRef {
         let state = self
             .maintained(held, prepared.spec().round)
             .expect("preflighted round");
-        let cell = state.cell.as_mut().expect("live Cell");
-        let Storage::Retained(storage) =
-            mem::replace(&mut cell.storage, Storage::WithMaintenanceReceiver)
+        let cell = state.record_mut().expect("live Cell");
+        let OrdinaryMaterial::Retained(storage) =
+            mem::replace(&mut cell.storage, OrdinaryMaterial::WithMaintenanceReceiver)
         else {
             unreachable!("preflighted retained mapping");
         };
@@ -283,9 +283,9 @@ impl CellRef {
         if phase(state) != (MaintenancePhase::Accessing { access: id }) {
             return Err(Error::Access);
         }
-        match (expected, &state.cell.as_ref().expect("live Cell").storage) {
-            (AccessPhase::Prepared, Storage::Retained(_)) => {}
-            (AccessPhase::Accepted, Storage::WithMaintenanceReceiver) => {}
+        match (expected, &state.record().expect("live Cell").storage) {
+            (AccessPhase::Prepared, OrdinaryMaterial::Retained(_)) => {}
+            (AccessPhase::Accepted, OrdinaryMaterial::WithMaintenanceReceiver) => {}
             _ => return Err(Error::Access),
         }
         check_record(state, access)
@@ -332,9 +332,9 @@ impl CellRef {
             .maintained(held, access.spec().round)
             .expect("preflighted round");
         if let Some(storage) = storage {
-            state.cell.as_mut().expect("live Cell").storage = Storage::Retained(storage);
+            state.record_mut().expect("live Cell").storage = OrdinaryMaterial::Retained(storage);
         }
-        state.accesses.ordinary().expect("ordinary Cell").exception = None;
+        state.accesses.exception = None;
         set_progress(
             state,
             super::RoundProgress::Synchronizing {
@@ -354,12 +354,7 @@ impl CellRef {
         if phase(state) != (MaintenancePhase::Accessing { access }) {
             return Err(Error::Scope);
         }
-        let exception = state
-            .accesses
-            .ordinary()?
-            .exception
-            .as_ref()
-            .ok_or(Error::Scope)?;
+        let exception = state.accesses.exception.as_ref().ok_or(Error::Scope)?;
         if exception.receiver != receiver || exception.record.id != access {
             return Err(Error::Scope);
         }

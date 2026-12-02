@@ -6,7 +6,7 @@ use core::{
 };
 use limen_server::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
 use limen_server::{
-    basis::cell::fixed_dma::{Grant, Group, Member, Progress},
+    metal::memory::mmu::external::iommu::fixed::{Grant, Group, Member, Progress},
     metal::{
         memory::{
             access::treaty::{device::DeviceWindow, ram::MappedRange},
