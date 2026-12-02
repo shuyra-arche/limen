@@ -77,6 +77,17 @@ impl<T: Copy + Eq, const N: usize> Index<T, N> {
         false
     }
 
+    #[cfg(any(limen_cooperative, test))]
+    pub(super) fn remove_exact(&mut self, ordinal: u64, value: T) -> bool {
+        for slot in &mut self.edges {
+            if slot.is_some_and(|edge| edge.ordinal == ordinal && edge.value == value) {
+                *slot = None;
+                return true;
+            }
+        }
+        false
+    }
+
     /// One complete pass over the prepaid array, including empty entries.
     #[cfg(any(limen_cooperative, test))]
     pub(super) fn after(&self, after: u64) -> Option<Edge<T>> {
