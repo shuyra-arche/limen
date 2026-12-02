@@ -112,11 +112,14 @@ static ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static INSPECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static SUCCESSOR_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static LAST_ADMIN: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-static mut MEMBERS: nest::MemberStorage<2> = nest::MemberStorage::new();
+const SHARE_MEMBERS: usize = 2;
+static mut MEMBERS: nest::MemberStorage<SHARE_MEMBERS> = nest::MemberStorage::new();
 static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
-static mut PROJECTIONS: ProjectionStorage<3> = ProjectionStorage::new();
+const SHARE_VIEWS: usize = 3;
+const SHARE_TURNS: usize = 2 + SHARE_VIEWS * (4 + 2 * 4);
+static mut PROJECTIONS: ProjectionStorage<SHARE_VIEWS> = ProjectionStorage::new();
 static mut PROCESSORS: ProcessorStorage<2> = ProcessorStorage::new();
 static mut DEVICES: DeviceStorage<2> = DeviceStorage::new();
 static RESERVE_AUTHORITY: DirectSlot<NestReserve> = DirectSlot::new();
@@ -1234,7 +1237,7 @@ pub fn check(boot: &mut Boot<'_>) {
     nest.track_members(unsafe { &mut *(&raw mut MEMBERS) })
         .unwrap();
     static BOOTSTRAP: DirectSlot<nest::ContextPermit> = DirectSlot::new();
-    static mut EFFECTS: nest::CpuEffects<3> = nest::CpuEffects::new();
+    static mut EFFECTS: nest::CpuEffects<SHARE_VIEWS> = nest::CpuEffects::new();
     let effects = unsafe { &mut *(&raw mut EFFECTS) };
     let (mut owner, bootstrap, _) = nest
         .publish(

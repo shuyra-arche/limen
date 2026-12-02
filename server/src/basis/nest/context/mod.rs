@@ -379,6 +379,34 @@ impl super::State {
         Ok(())
     }
 
+    // The current shared-root provider has its primary and at most two
+    // peers. These edges use its private construction authority, not a
+    // separate continuous Associate grant. Reject other provider edges.
+    fn shared_associations(
+        &mut self,
+        context: ContextId,
+        qualification: &'static Qualification,
+    ) -> Result<[Option<(super::AssociationId, association::Stage)>; 3], Error> {
+        let count = self.context_record(context)?.associations;
+        let mut snapshot = [None; 3];
+        let mut entries = self.context_associations(context)?;
+        for entry in &mut snapshot {
+            let Some((_, original)) = entries.next() else {
+                break;
+            };
+            if original.id.source().qualification() != qualification.id()
+                || original.grant.is_some()
+            {
+                return Err(Error::Scope);
+            }
+            *entry = Some((original.id, original.stage));
+        }
+        if entries.next().is_some() || snapshot.iter().flatten().count() != count {
+            return Err(Error::Busy);
+        }
+        Ok(snapshot)
+    }
+
     pub(super) fn close_shared_hart(&mut self, id: ContextId) -> Result<(), Error> {
         for peer in self.context_record(id)?.peers.iter().flatten() {
             peer.native.close();
@@ -910,25 +938,49 @@ impl CpuWorker<'_, '_> {
     /// original tree. Preserve every resident CPU working environment. The peer
     /// runs admitted Units only and can fence and stop independently. Quiesce
     /// users across native edits until the original revision commits.
+    ///
+    /// P and U are the caller's prepaid projection and member bounds.
+    /// TURNS must cover the full union of dependencies before any new offer.
     #[cfg(limen_cooperative)]
-    pub unsafe fn share_installed_context(
+    pub unsafe fn share_installed_context<const P: usize, const U: usize, const TURNS: usize>(
         &mut self,
         processor: usize,
         slot: &'static mut core::mem::MaybeUninit<crate::metal::memory::mmu::internal::Peer>,
     ) -> Result<&'static crate::metal::memory::mmu::internal::Peer, Error> {
+        // One Nest, one qualification, and the existing bounded recovery,
+        // Cell and two continuous grant paths per retained projection.
+        let needed = P
+            .checked_mul(4 + 2 * crate::basis::pend::MAX_DEPTH)
+            .and_then(|count| count.checked_add(2))
+            .ok_or(Error::Capacity)?;
+        if TURNS < needed {
+            return Err(Error::Capacity);
+        }
         let binding = self.locator;
+        let context = self.context();
         let qualification = self.qualification();
-        let mut space = TurnWorkspace::<2>::new();
+        let views = self.binding().context_views::<P>(qualification)?;
+        let (original_associations, original_members) = binding.state().acquire(|state| {
+            Ok::<_, Error>((
+                state.shared_associations(context, qualification)?,
+                state.shared_members::<U>(context)?,
+            ))
+        })??;
+        let mut space = TurnWorkspace::<TURNS>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
-        qualification.plan(&mut plan)?;
+        views.plan(&mut plan)?;
         plan.acquire(TurnMode::Fast, |held| {
-            qualification.check_open(held)?;
+            views.validate_shared(self.binding(), held)?;
             let state = held.access(binding.state()).expect("original Nest");
             if state.record(binding.id())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            state.check_shared_dispatch(self.context())?;
+            if state.shared_associations(context, qualification)? != original_associations
+                || state.shared_members::<U>(context)? != original_members
+            {
+                return Err(Error::Busy);
+            }
             state.reap_returned_peers(self.context())?;
             let association_slot = state.prepare_association()?;
             let record = state.context_record(self.context())?;

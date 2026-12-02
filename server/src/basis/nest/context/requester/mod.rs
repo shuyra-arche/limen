@@ -465,9 +465,8 @@ impl<W> NestWorker<'_, '_, W> {
             return Err(Error::Busy);
         }
         let nesting = self.locator;
-        let admission = projection
-            .map(|id| nesting.projection_admission(id))
-            .transpose()?;
+        let logical = super::super::ContextRef::candidate(nesting.slot, context);
+        let views = logical.context_views::<1>(source.qualification())?;
         let position = nesting.material_position(context)?;
         let custody = &self
             .context_material
@@ -481,32 +480,22 @@ impl<W> NestWorker<'_, '_, W> {
         // The exclusive worker retains this original frozen root while the
         // Nest and the qualification admit its native binding.
         let address = custody.binding_address(mode).map_err(Error::Table)?;
-        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 3 + 2 * pend::MAX_DEPTH }>::new();
+        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 6 + 2 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(nesting.state()).expect("original Nest");
-        source.qualification().plan(&mut plan)?;
+        views.plan(&mut plan)?;
         permit.plan(&mut plan).map_err(Error::Pend)?;
-        if let Some(original) = &admission {
-            original.plan(&mut plan)?;
-        }
         plan.acquire(mode, |held| {
             source.qualification().check_open(held)?;
             let grant = permit.resolve(held).map_err(Error::Pend)?;
             if grant.id != context || !grant.rights.contains(ContextOperation::Associate) {
                 return Err(Error::Scope);
             }
-            if let Some(original) = &admission
-                && !original.device_active(
-                    nesting,
-                    held,
-                    source.qualification(),
-                    source.id(),
-                    Some(association),
-                )?
-            {
-                return Err(Error::Shut);
-            }
+            views.validate_single_source(logical, held, projection, association)?;
             let state = held.access(nesting.state()).expect("original Nest");
+            if state.context_associations(context)?.next().is_some() {
+                return Err(Error::Busy);
+            }
             if state.record(context.nest())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }

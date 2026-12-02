@@ -34,7 +34,13 @@ pub(super) fn start(owner: &mut CpuWorker<'_, '_>, boot: &Boot<'_>) -> &'static 
                     .is_some_and(|c| c.enabled())
         })
         .unwrap();
-    let original = unsafe { owner.share_installed_context(hart, &mut *(&raw mut SLOT)) }.unwrap();
+    let original = unsafe {
+        owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+            hart,
+            &mut *(&raw mut SLOT),
+        )
+    }
+    .unwrap();
     let input = Input {
         original,
         firmware: boot.device_tree().unwrap(),

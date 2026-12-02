@@ -211,11 +211,21 @@ pub(super) fn check(
         .observe_retirement(mapping.mapping(), &RETIRE, Fast)
         .unwrap();
     unsafe { (VA as *mut u64).write_volatile(WORD - 1) };
-    let original =
-        unsafe { owner.share_installed_context(smp::peer(), &mut *(&raw mut PEER)) }.unwrap();
+    let original = unsafe {
+        owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+            smp::peer(),
+            &mut *(&raw mut PEER),
+        )
+    }
+    .unwrap();
     static mut DUPLICATE: MaybeUninit<HartPeer> = MaybeUninit::uninit();
     assert!(matches!(
-        unsafe { owner.share_installed_context(smp::peer(), &mut *(&raw mut DUPLICATE)) },
+        unsafe {
+            owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+                smp::peer(),
+                &mut *(&raw mut DUPLICATE),
+            )
+        },
         Err(nest::Error::Switch(_))
     ));
     assert_eq!(
@@ -296,7 +306,40 @@ pub(super) fn check(
     third.close();
     shared_third::advance(5);
     assert!(third.returned());
+
+    // A live logical Active snapshot is not permission to expose the Cell
+    // to another source. Close only its actual physical admission first.
+    let access = SOURCE
+        .prepare(
+            cell,
+            bytes,
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
+            &ACCESS,
+            Fast,
+        )
+        .unwrap();
+    let closed = unsafe { owner.map(Placement::Standalone, addr, &ACCESS, access, Fast) }.unwrap();
+    assert_eq!(unsafe { owner.advance_projection(closed, Fast) }, Ok(Active));
     SOURCE.shut(cell, Fast).unwrap();
+    assert_eq!(
+        owner.observe_projection(closed).unwrap().phase,
+        nest::ProjectionPhase::Active
+    );
+    static mut REJECTED: MaybeUninit<HartPeer> = MaybeUninit::uninit();
+    assert!(matches!(
+        unsafe {
+            owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+                smp::peer(),
+                &mut *(&raw mut REJECTED),
+            )
+        },
+        Err(nest::Error::Shut)
+    ));
+    assert_eq!(unsafe { owner.advance_projection(closed, Fast) }, Ok(Removed));
     SOURCE.release_grant(cell).unwrap();
     let mut material = None;
     unsafe { SOURCE.retire(cell, &mut material, Fast) }.unwrap();

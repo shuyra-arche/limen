@@ -203,7 +203,7 @@ impl Audience {
         )
     }
 
-    pub(in crate::basis::cell) fn covers(self, child: Self) -> bool {
+    pub(in crate::basis) fn covers(self, child: Self) -> bool {
         match (self, child) {
             (Self::Direct(parent), Self::Direct(child)) => parent == child,
             (Self::Context(parent), Self::Context(child)) => {

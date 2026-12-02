@@ -511,17 +511,22 @@ impl NestLocator {
         plan.insert(self.state()).expect("original Nest");
         qualification.plan(&mut plan)?;
         original.plan(&mut plan)?;
-        plan.acquire(mode, |held| original.with_view(self, held, qualification, operation))?
+        plan.acquire(mode, |held| {
+            original.with_view(self, held, qualification, operation)
+        })?
     }
 
     pub(crate) fn projection_admission(
         self,
         id: ProjectionId,
     ) -> Result<ProjectionAdmission, Error> {
-        let (slot, grants, recovery) = self.state().acquire(|state| {
+        let (slot, grants, recovery, revision, access, phase) = self.state().acquire(|state| {
             let projection = state.view(id)?.projection;
             let slot = projection.access.slot();
-            let grants = if projection.phase() == ProjectionPhase::Removing {
+            let revision = projection.revision;
+            let access = projection.access.id();
+            let phase = projection.phase();
+            let grants = if phase == ProjectionPhase::Removing {
                 [None, None]
             } else {
                 state.projection_grants(id)?
@@ -533,13 +538,16 @@ impl NestLocator {
                 }
                 _ => None,
             };
-            Ok::<_, Error>((slot, grants, recovery))
+            Ok::<_, Error>((slot, grants, recovery, revision, access, phase))
         })??;
         Ok(ProjectionAdmission {
             id,
             slot,
             grants,
             recovery,
+            revision,
+            access,
+            phase,
         })
     }
 }
@@ -552,6 +560,9 @@ pub(crate) struct ProjectionAdmission {
     slot: &'static cell::CellSlot,
     grants: [Option<Registration>; 2],
     recovery: Option<&'static super::super::Nest>,
+    revision: u64,
+    access: AccessId,
+    phase: ProjectionPhase,
 }
 
 impl ProjectionAdmission {
@@ -601,6 +612,7 @@ impl ProjectionAdmission {
             slot,
             grants,
             recovery,
+            ..
         } = *self;
         // The actual owner supplies the original permanent scope and has
         // planned its Turn. A closed scope stops new effects, not settlement.
@@ -1046,29 +1058,36 @@ impl Editor<'_, '_, '_> {
     }
 }
 
-/// The fixed supervisor profile joins all reachable views on Unit publication.
-/// Discovery releases the Nest between directory slots. Publication checks the
-/// count and every original identity, including any in-flight or closing view.
+/// Unit publication uses the current three-view supervisor profile.
+/// Other source admissions supply their actual prepaid projection bound.
 pub(crate) const UNIT_VIEW_LIMIT: usize = 3;
-pub(crate) struct UnitViews {
-    projections: [Option<ProjectionAdmission>; UNIT_VIEW_LIMIT],
-    qualification: &'static super::super::Qualification,
+
+/// Bounded discovery, not an authority or a second projection directory.
+pub(crate) struct ContextViews<const N: usize> {
+    projections: [Option<ProjectionAdmission>; N],
+    qualification: &'static Qualification,
 }
 
 impl ContextRef {
-    pub(crate) fn unit_views(self) -> Result<UnitViews, Error> {
-        let (count, mut next, qualification) = self.state().acquire(|state| {
+    pub(crate) fn unit_views(self) -> Result<ContextViews<UNIT_VIEW_LIMIT>, Error> {
+        self.context_views(self.qualification()?)
+    }
+
+    pub(in crate::basis::nest) fn context_views<const N: usize>(
+        self,
+        qualification: &'static Qualification,
+    ) -> Result<ContextViews<N>, Error> {
+        let (count, mut next) = self.state().acquire(|state| {
             Ok::<_, Error>((
                 *state.projection_count(self.context())?,
                 state.context_projection(self.context())?,
-                state.cpu_qualification(self.context())?,
             ))
         })??;
-        if count > UNIT_VIEW_LIMIT {
+        if count > N {
             return Err(Error::Capacity);
         }
-        let mut views = UnitViews {
-            projections: [None; UNIT_VIEW_LIMIT],
+        let mut views = ContextViews {
+            projections: [None; N],
             qualification,
         };
         for entry in &mut views.projections {
@@ -1083,11 +1102,14 @@ impl ContextRef {
         if next.is_some() {
             return Err(Error::Capacity);
         }
+        if views.projections.iter().flatten().count() != count {
+            return Err(Error::Busy);
+        }
         Ok(views)
     }
 }
 
-impl UnitViews {
+impl<const N: usize> ContextViews<N> {
     pub(crate) fn plan(
         &self,
         plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
@@ -1098,6 +1120,103 @@ impl UnitViews {
         }
         Ok(())
     }
+
+    fn check_set(&self, binding: ContextRef, state: &mut State) -> Result<(), Error> {
+        if *state.projection_count(binding.context())? != self.projections.iter().flatten().count()
+        {
+            return Err(Error::Busy);
+        }
+        let mut next = state.context_projection(binding.context())?;
+        for candidate in self.projections.iter().flatten() {
+            if next != Some(candidate.id) {
+                return Err(Error::Busy);
+            }
+            let view = &state.projection_index.original(candidate.id)?.projection;
+            if candidate.phase != ProjectionPhase::Active || view.phase() != candidate.phase {
+                return Err(Error::Busy);
+            }
+            if view.revision != candidate.revision
+                || view.access.id() != candidate.access
+                || !ptr::eq(view.access.slot(), candidate.slot)
+                || state.projection_grants(candidate.id)? != candidate.grants
+            {
+                return Err(Error::Busy);
+            }
+            next = state.next_context_projection_link(candidate.id)?;
+        }
+        if next.is_some() {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
+
+    /// The current shared-root provider admits only stable views and open
+    /// source selections. Every admitted software subject must fit both
+    /// physical audiences; the original member directory is read in this Turn.
+    pub(in crate::basis::nest) fn validate_shared(
+        &self,
+        binding: ContextRef,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+    ) -> Result<(), Error> {
+        self.qualification.check_open(held)?;
+        let state = held.access(binding.state()).expect("original Nest");
+        if !ptr::eq(state.cpu_qualification(binding.context())?, self.qualification) {
+            return Err(Error::Scope);
+        }
+        self.check_set(binding, state)?;
+        state.check_shared_dispatch(binding.context())?;
+        for candidate in self.projections.iter().flatten() {
+            let audiences = candidate.with_view(binding.nest, held, self.qualification, |view, _| {
+                if view.projection.phase() != ProjectionPhase::Active {
+                    return Err(Error::Shut);
+                }
+                Ok(view.projection.access.audiences())
+            })?;
+            let state = held.access(binding.state()).expect("original Nest");
+            for audience in audiences {
+                let required = state.cpu_audience(binding.context(), Some(audience))?;
+                if !audience.covers(required) {
+                    return Err(Error::Scope);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The current independent native root has at most one leaf position.
+    /// Bind must match the entire logical set, not just a supplied projection.
+    pub(in crate::basis::nest) fn validate_single_source(
+        &self,
+        binding: ContextRef,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        expected: Option<ProjectionId>,
+        association: super::super::AssociationId,
+    ) -> Result<(), Error> {
+        self.qualification.check_open(held)?;
+        let state = held.access(binding.state()).expect("original Nest");
+        self.check_set(binding, state)?;
+        if *state.context_unit_count(binding.context())? != 0 {
+            return Err(Error::Scope);
+        }
+        let mut candidates = self.projections.iter().flatten();
+        match (expected, candidates.next()) {
+            (None, None) => Ok(()),
+            (Some(id), Some(candidate)) if id == candidate.id && candidates.next().is_none() => {
+                if !candidate.device_active(
+                    binding.nest,
+                    held,
+                    self.qualification,
+                    association.source(),
+                    Some(association),
+                )? {
+                    return Err(Error::Shut);
+                }
+                Ok(())
+            }
+            _ => Err(Error::Scope),
+        }
+    }
+
     pub(crate) fn validate(
         &self,
         binding: ContextRef,

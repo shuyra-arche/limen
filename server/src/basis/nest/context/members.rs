@@ -121,6 +121,36 @@ impl CpuWorker<'_, '_> {
 }
 
 impl super::super::State {
+    /// Snapshot the original retained Unit generations when a directory is
+    /// supplied. The counted profile is only usable with an open subject
+    /// selection; cpu_audience still rejects an unprovable closed selection.
+    pub(in crate::basis::nest) fn shared_members<const N: usize>(
+        &mut self,
+        context: ContextId,
+    ) -> Result<(usize, Option<[Option<UnitId>; N]>), Error> {
+        let count = self.context_record(context)?.units;
+        let Some(members) = self.members.as_ref() else {
+            return Ok((count, None));
+        };
+        if members.records.capacity() > N || count > N {
+            return Err(Error::Capacity);
+        }
+        let mut snapshot = [None; N];
+        let mut retained = 0;
+        for position in 0..members.records.capacity() {
+            if let Some((_, member)) = members.records.published_at(position)
+                && member.context == context
+            {
+                snapshot[position] = Some(member.unit);
+                retained += 1;
+            }
+        }
+        if retained != count {
+            return Err(Error::Busy);
+        }
+        Ok((count, Some(snapshot)))
+    }
+
     /// All Units, including Ending and in-flight associations, remain in the
     /// paid member directory until the original joint Ended commit.
     pub(in crate::basis::nest) fn cpu_audience(

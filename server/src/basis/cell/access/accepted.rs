@@ -249,6 +249,10 @@ pub(crate) struct AcceptedAccess {
 }
 
 impl AcceptedAccess {
+    pub(in crate::basis) fn audiences(&self) -> [Audience; 2] {
+        [self.audience, self.target]
+    }
+
     pub(in crate::basis) fn matches_scope(
         &self,
         context: crate::basis::nest::ContextId,
