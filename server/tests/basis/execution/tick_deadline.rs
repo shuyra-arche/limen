@@ -4,12 +4,13 @@ use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use limen_server::{
     basis::{
+        pend::DirectSlot,
         room::Occupancy,
         sign::{Sign, Tick, TickOutcome},
-        unit::{End, Lifecycle},
+        unit::{End, Lifecycle, UnitPermit, UnitRights},
     },
     cross::execution::{self, Current, DeadlineError, DeadlineProgress},
-    metal::{chrono::treaty::Clock, interrupt::treaty::Reminder},
+    metal::{chrono::treaty::Clock, interrupt::treaty::Reminder, sync::treaty::TurnMode::Slow},
 };
 
 pub(super) type LocalSign = Sign<'static, 2, Occupancy>;
@@ -198,4 +199,60 @@ pub(super) fn check<T>(
         assert_eq!(units.reap(returned.unit()), Ok(End::Returned { value }));
     }
     assert_eq!(enter(), None);
+    stop_pure(runtime);
+}
+
+static STOP: DirectSlot<UnitPermit> = DirectSlot::new();
+
+fn parked(current: &mut Current) -> u64 {
+    let (clock, sign) = super::tick_sources();
+    let later = clock
+        .sample()
+        .unwrap()
+        .after(Duration::from_secs(60))
+        .unwrap();
+    unsafe { current.wait_until(sign, later) }.unwrap();
+    panic!("externally cancelled pure deadline resumed");
+}
+
+fn stop_pure(runtime: &'static Resident) {
+    let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
+    let (clock, sign) = super::tick_sources();
+    let other = LocalSign::new(clock);
+    for already_left in [false, true] {
+        let unit = unsafe { execution::create_stoppable(units, parked) }.unwrap();
+        let (grant, role) = units
+            .issue_permit(unit, UnitRights::STOP, &STOP, Slow)
+            .unwrap();
+        execution::submit(units, room, unit).unwrap();
+        let occupancy = execution::enter(units, room, dispatchers, runtime.terminal)
+            .unwrap()
+            .unwrap();
+        if already_left {
+            execution::vacate(units, room, dispatchers, occupancy).unwrap();
+        }
+        assert_eq!(
+            execution::stop_deadline_with_permit(units, room, grant, &other, Slow),
+            Err(execution::Error::Gone)
+        );
+        assert_eq!(
+            execution::stop_with_permit(units, room, grant, Slow),
+            Err(execution::Error::Busy)
+        );
+        assert_eq!(
+            execution::stop_deadline_with_permit(units, room, grant, sign, Slow),
+            Ok(execution::Stop::Selected)
+        );
+        if !already_left {
+            assert_eq!(
+                execution::finish_end(units, room, unit),
+                Err(execution::Error::Busy)
+            );
+            execution::vacate(units, room, dispatchers, occupancy).unwrap();
+        }
+        execution::finish_end(units, room, unit).unwrap();
+        assert_eq!(units.reap(unit), Ok(End::Cancelled));
+        grant.release().unwrap();
+        STOP.reclaim(role.branch_id(), Slow).unwrap();
+    }
 }
