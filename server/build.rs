@@ -15,6 +15,8 @@ enum Image {
 struct Profile {
     handoff: Handoff,
     image: Image,
+    // Compile the native protocol; actual services still require a BASE probe.
+    sbi: bool,
     cooperative: bool,
 }
 
@@ -25,12 +27,14 @@ fn profile(target: &str, arch: &str, os: &str) -> Option<Profile> {
             image: Image::Elf {
                 linker: RISCV64_ELF_LINKER,
             },
+            sbi: true,
             cooperative: true,
         }),
         ("x86_64-unknown-uefi", "x86_64", "uefi") | ("aarch64-unknown-uefi", "aarch64", "uefi") => {
             Some(Profile {
                 handoff: Handoff::Uefi,
                 image: Image::PeCoff,
+                sbi: false,
                 cooperative: true,
             })
         }
@@ -41,7 +45,8 @@ fn profile(target: &str, arch: &str, os: &str) -> Option<Profile> {
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rustc-check-cfg=cfg(limen_target)");
-    println!("cargo::rustc-check-cfg=cfg(limen_firmware, values(\"sbi\", \"uefi\"))");
+    println!("cargo::rustc-check-cfg=cfg(limen_handoff, values(\"sbi\", \"uefi\"))");
+    println!("cargo::rustc-check-cfg=cfg(limen_firmware, values(\"sbi\"))");
     println!("cargo::rustc-check-cfg=cfg(limen_image, values(\"elf\", \"pecoff\"))");
     println!("cargo::rustc-check-cfg=cfg(limen_cooperative)");
 
@@ -57,8 +62,11 @@ fn main() {
         Handoff::Sbi => "sbi",
         Handoff::Uefi => "uefi",
     };
-    println!("cargo::rustc-cfg=limen_firmware=\"{handoff}\"");
+    println!("cargo::rustc-cfg=limen_handoff=\"{handoff}\"");
     println!("cargo::metadata=handoff={handoff}");
+    if profile.sbi {
+        println!("cargo::rustc-cfg=limen_firmware=\"sbi\"");
+    }
     if profile.cooperative {
         println!("cargo::rustc-cfg=limen_cooperative");
     }

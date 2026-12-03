@@ -17,7 +17,7 @@ unsafe extern "Rust" {
 use crate::metal::platform::handoff::DescriptionStorage;
 #[cfg(limen_target)]
 use crate::metal::processor::treaty::{Console, Terminal};
-#[cfg(limen_firmware = "uefi")]
+#[cfg(limen_handoff = "uefi")]
 use crate::metal::{
     platform::firmware::uefi::Loader, processor::executor::startup::major as startup,
 };
@@ -54,7 +54,7 @@ impl MajorMaterial {
 
 /// Define the major materials required by the RV64 image entry ABI.
 /// The image selects both fixed bounds here, before firmware enters the CPU.
-#[cfg(limen_firmware = "sbi")]
+#[cfg(limen_handoff = "sbi")]
 #[macro_export]
 macro_rules! limen_riscv_major {
     (stack: $bytes:expr, nodes: $nodes:expr) => {
@@ -104,7 +104,7 @@ pub fn shutdown(success: bool) -> ! {
 /// read function must remain valid through admission. Descriptor, DTB and
 /// ACPI bytes used by admitted consumers remain independently reserved for
 /// those borrows.
-#[cfg(limen_firmware = "uefi")]
+#[cfg(limen_handoff = "uefi")]
 pub unsafe fn major(
     processor: usize,
     loader: &Loader<'_>,

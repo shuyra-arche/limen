@@ -1,27 +1,27 @@
 //! Trusted UEFI admission and retained description construction.
 
-#[cfg(any(limen_firmware = "uefi", test))]
+#[cfg(any(limen_handoff = "uefi", test))]
 use super::identity_extent;
-#[cfg(any(limen_firmware = "uefi", test))]
+#[cfg(any(limen_handoff = "uefi", test))]
 use super::{Descriptions, Facts};
-#[cfg(all(limen_firmware = "uefi", target_arch = "x86_64"))]
+#[cfg(all(limen_handoff = "uefi", target_arch = "x86_64"))]
 use crate::metal::interrupt::x86_64::internal::apic::native::matches_madt;
-#[cfg(any(limen_firmware = "uefi", test))]
+#[cfg(any(limen_handoff = "uefi", test))]
 use crate::metal::platform::{
     description::{acpi, devicetree},
     firmware::uefi::{DeviceTree, Loader, map::FirmwareMap},
 };
-#[cfg(limen_firmware = "uefi")]
+#[cfg(limen_handoff = "uefi")]
 use crate::metal::processor::{executor::startup::entry, treaty::Terminal};
 
-#[cfg(any(limen_firmware = "uefi", test))]
+#[cfg(any(limen_handoff = "uefi", test))]
 const LOADER_DATA: u32 = 2;
-#[cfg(any(limen_firmware = "uefi", test))]
+#[cfg(any(limen_handoff = "uefi", test))]
 const ACPI_RECLAIM: u32 = 9;
-#[cfg(any(limen_firmware = "uefi", test))]
+#[cfg(any(limen_handoff = "uefi", test))]
 const ACPI_NVS: u32 = 10;
 
-#[cfg(limen_firmware = "uefi")]
+#[cfg(limen_handoff = "uefi")]
 pub(crate) unsafe fn admit<'a>(
     processor: usize,
     input: *const (),
@@ -47,19 +47,19 @@ pub(crate) unsafe fn admit<'a>(
     Some(facts)
 }
 
-#[cfg(limen_firmware = "uefi")]
+#[cfg(limen_handoff = "uefi")]
 pub(crate) fn terminal_on_entry() -> Terminal {
     Terminal::early()
 }
 
-#[cfg(limen_firmware = "uefi")]
+#[cfg(limen_handoff = "uefi")]
 pub(in crate::metal) fn terminal_for_trap() -> Terminal {
     Terminal::early()
 }
 
 // The trusted loader supplies the original identity mapping for the retained
 // descriptor and DTB buffers. Host parser tests provide that relation in fixtures.
-#[cfg(any(limen_firmware = "uefi", test))]
+#[cfg(any(limen_handoff = "uefi", test))]
 pub(crate) unsafe fn describe<'a, 'b>(
     loader: &Loader<'a>,
     descriptions: &mut Descriptions<'b>,
@@ -120,7 +120,7 @@ where
             .ok()?,
         );
     }
-    #[cfg(limen_firmware = "uefi")]
+    #[cfg(limen_handoff = "uefi")]
     let map_storage = {
         let bytes = loader.descriptors.as_ptr_range();
         unsafe { identity_extent(bytes.start.addr()..bytes.end.addr()) }?
@@ -128,7 +128,7 @@ where
     Some(Facts {
         image: loader.image,
         firmware_map: Some(map),
-        #[cfg(limen_firmware = "uefi")]
+        #[cfg(limen_handoff = "uefi")]
         map_storage: Some(map_storage),
     })
 }
