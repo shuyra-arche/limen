@@ -1,20 +1,20 @@
-//! Original completion wait and its actual Room occupancy.
+//! Original completion wait and its exact receiving target.
 
 use core::ptr;
 
 use super::{UnitWaitId, UnitWaitOutcome};
-use crate::{
-    basis::room::Occupancy,
-    metal::{identity::treaty::{Generation, Slot}, sync::treaty::TurnLock},
+use crate::metal::{
+    identity::treaty::{Generation, Slot},
+    sync::treaty::TurnLock,
 };
 
 /// Independently supplied Sign storage. Its single accepted wait keeps a
 /// stable identity across executor departure, revocation, and settlement.
-pub struct UnitWait {
-    pub(crate) state: TurnLock<UnitTock>,
+pub struct CompletionWait<Target> {
+    pub(crate) state: TurnLock<UnitTock<Target>>,
 }
 
-impl UnitWait {
+impl<Target> CompletionWait<Target> {
     pub const fn new() -> Self {
         Self {
             state: TurnLock::new(UnitTock {
@@ -25,24 +25,24 @@ impl UnitWait {
     }
 }
 
-impl Default for UnitWait {
+impl<Target> Default for CompletionWait<Target> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-pub(crate) struct UnitTock {
+pub(crate) struct UnitTock<Target> {
     generation: Option<Generation>,
-    active: Option<Accepted>,
+    active: Option<Accepted<Target>>,
 }
 
-struct Accepted {
+struct Accepted<Target> {
     position: Slot,
-    target: Occupancy,
+    target: Target,
     winner: Option<UnitWaitOutcome>,
 }
 
-impl UnitTock {
+impl<Target: Copy> UnitTock<Target> {
     pub(crate) fn prepare(&self, position: Slot) -> Option<UnitWaitId> {
         if self.active.is_some() {
             return None;
@@ -54,7 +54,7 @@ impl UnitTock {
         })
     }
 
-    pub(crate) fn arm(&mut self, id: UnitWaitId, target: Occupancy) {
+    pub(crate) fn arm(&mut self, id: UnitWaitId, target: Target) {
         assert_eq!(self.prepare(id.position), Some(id));
         self.generation = Some(id.generation);
         self.active = Some(Accepted {
@@ -72,7 +72,7 @@ impl UnitTock {
         })
     }
 
-    pub(crate) fn original(&self, id: UnitWaitId) -> Option<(Occupancy, Option<UnitWaitOutcome>)> {
+    pub(crate) fn original(&self, id: UnitWaitId) -> Option<(Target, Option<UnitWaitOutcome>)> {
         let active = self.active.as_ref()?;
         (self.current() == Some(id)).then_some((active.target, active.winner))
     }

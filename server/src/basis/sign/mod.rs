@@ -19,7 +19,7 @@ pub(crate) use unit::{UnitObservation, UnitWaitId};
 #[cfg(limen_target)]
 pub use unit::UnitWait;
 #[cfg(any(limen_target, test))]
-pub use unit::UnitWaitOutcome;
+pub use unit::{CompletionWait, UnitWaitOutcome};
 
 pub use grant::{GrantError, SignPermit, SignRights, TickGrants};
 pub(crate) use tick::TickWaitId;

@@ -1,11 +1,9 @@
 //! Exact completion observation identities and their native wait owner.
 
 use crate::{
-    basis::pend::Registration,
+    basis::pend::{Registration, UseTarget},
     metal::identity::treaty::{Generation, Slot},
 };
-#[cfg(limen_target)]
-use crate::basis::pend::UseTarget;
 
 /// Event permits a fresh INSPECT query. The terminal result remains owned by
 /// the observed Unit and requires independent live authority on every query.
@@ -27,7 +25,6 @@ impl UnitWaitId {
         self.position
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn use_target(self) -> UseTarget {
         UseTarget::new::<Self>(
             self.owner,
@@ -46,7 +43,8 @@ pub(crate) struct UnitObservation {
     pub(crate) grant: Registration,
 }
 
-#[cfg(limen_target)]
 mod wait;
+pub use wait::CompletionWait;
+
 #[cfg(limen_target)]
-pub use wait::UnitWait;
+pub type UnitWait = CompletionWait<crate::basis::room::Occupancy>;
