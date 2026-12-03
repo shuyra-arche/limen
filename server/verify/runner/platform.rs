@@ -15,7 +15,7 @@ pub struct Machine {
     pub architecture: &'static str,
     pub platform: Platform,
     pub board: String,
-    pub cpu: Option<&'static str>,
+    pub cpu: Option<String>,
     pub devices: Vec<String>,
     pub secondary_serial: bool,
 }
@@ -50,32 +50,7 @@ impl Machine {
                     _ => unreachable!(),
                 };
                 let aclint = if platform.aclint { "on" } else { "off" };
-                let cpu = match (platform.sstc, platform.floating, platform.vector) {
-                    (Setting::Default, Floating::Default, Vector::Default) => "rv64",
-                    (Setting::On, Floating::Default, Vector::Default) => "rv64,sstc=true",
-                    (Setting::Off, Floating::Default, Vector::Default) => "rv64,sstc=false",
-                    (Setting::Default, Floating::Default, Vector::V128) => "rv64,v=true,vlen=128",
-                    (Setting::On, Floating::Default, Vector::V128) => {
-                        "rv64,sstc=true,v=true,vlen=128"
-                    }
-                    (Setting::Off, Floating::Default, Vector::V128) => {
-                        "rv64,sstc=false,v=true,vlen=128"
-                    }
-                    (Setting::Default, Floating::Default, Vector::V256) => "rv64,v=true,vlen=256",
-                    (Setting::On, Floating::Default, Vector::V256) => {
-                        "rv64,sstc=true,v=true,vlen=256"
-                    }
-                    (Setting::Off, Floating::Default, Vector::V256) => {
-                        "rv64,sstc=false,v=true,vlen=256"
-                    }
-                    (Setting::Default, Floating::Single, Vector::Default) => "rv64,d=false",
-                    (Setting::On, Floating::Single, Vector::Default) => "rv64,sstc=true,d=false",
-                    (Setting::Off, Floating::Single, Vector::Default) => "rv64,sstc=false,d=false",
-                    (_, Floating::Single, _) => return Err("full V requires D".into()),
-                    (_, _, Vector::Avx | Vector::Sve128 | Vector::Sme128) => {
-                        return Err("unsupported vector profile for RV64".into());
-                    }
-                };
+                let cpu = riscv64_cpu(platform.sstc, platform.floating, platform.vector)?;
                 (
                     "riscv64",
                     format!("virt,aia={aia},aclint={aclint}"),
@@ -104,7 +79,7 @@ impl Machine {
                 (
                     "aarch64",
                     "virt,gic-version=3,secure=off,virtualization=off,acpi=off".into(),
-                    Some(cpu),
+                    Some(cpu.into()),
                 )
             }
             (
@@ -122,7 +97,7 @@ impl Machine {
                     Firmware::OvmfStrictNx => "q35,smm=on",
                     _ => "q35",
                 };
-                let cpu = (platform.vector == Vector::Avx).then_some("max");
+                let cpu = (platform.vector == Vector::Avx).then(|| "max".into());
                 ("x86_64", board.into(), cpu)
             }
             _ => {
@@ -190,6 +165,31 @@ impl Machine {
             secondary_serial,
         })
     }
+}
+
+fn riscv64_cpu(sstc: Setting, floating: Floating, vector: Vector) -> Result<String> {
+    require(
+        floating != Floating::Single || vector == Vector::Default,
+        "full V requires D",
+    )?;
+    let sstc = match sstc {
+        Setting::Default => "",
+        Setting::On => ",sstc=true",
+        Setting::Off => ",sstc=false",
+    };
+    let floating = match floating {
+        Floating::Default => "",
+        Floating::Single => ",d=false",
+    };
+    let vector = match vector {
+        Vector::Default => "",
+        Vector::V128 => ",v=true,vlen=128",
+        Vector::V256 => ",v=true,vlen=256",
+        Vector::Avx | Vector::Sve128 | Vector::Sme128 => {
+            return Err("unsupported vector profile for RV64".into());
+        }
+    };
+    Ok(format!("rv64{sstc}{floating}{vector}"))
 }
 
 /// Inspect the actual compiled image, without selecting an execution purpose.
