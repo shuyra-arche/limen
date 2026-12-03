@@ -7,7 +7,7 @@ use crate::{
         nest::{ContextId, ContextPermit},
         pend::{HOLDING_TURNS, HoldingAccess},
         room::{AdmissionId, Admissions, Occupancy, Participants, Processors, Room},
-        unit::{self, KernelProfile, Queue, Stacks, UnitId, UnitRecord, Units},
+        unit::{self, ExecutionMemory, KernelProfile, Queue, Stacks, UnitId, UnitRecord, Units},
     },
     metal::{
         processor::treaty::{self, DispatchSet, Dispatchers, LocalExecution, Major, ProcessorId},
@@ -238,8 +238,7 @@ fn ordinary_binding(entry: Entry, affinity: Option<ProcessorId>) -> KernelBindin
         entry,
         affinity,
         queue: Queue::Ordinary,
-        memory: None,
-        native: None,
+        memory: ExecutionMemory::Direct,
         cage: None,
         span: None,
         extension: None,
@@ -310,16 +309,18 @@ fn publish_with_plan<'a, const N: usize>(
                 .as_ref()
                 .expect("original memory admission")
                 .validate(nest.logical, held, unit)?;
-            binding.memory = Some(
-                held.access(nest.logical.state())
-                    .expect("original Nest owner")
-                    .retain(nest.logical, unit)?,
-            );
-            binding.native = Some(nest);
+            let reference = held
+                .access(nest.logical.state())
+                .expect("original Nest owner")
+                .retain(nest.logical, unit)?;
+            binding.memory = ExecutionMemory::Context {
+                reference,
+                native: nest,
+            };
         }
         let position = binding
             .memory
-            .as_ref()
+            .reference()
             .and_then(|reference| reference.position());
         let result = (|| {
             if let Some(space) = space {

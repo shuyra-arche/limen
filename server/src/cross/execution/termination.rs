@@ -5,7 +5,7 @@ use crate::{
         cage::CageBinding,
         nest::ExecutionRef,
         room::Room,
-        unit::{self, End, UnitId},
+        unit::{self, End, ExecutionMemory, UnitId},
     },
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
@@ -52,7 +52,7 @@ pub unsafe fn stop_ready_fixed(
             .access_pair(&units.state, &room.state)
             .expect("original owners");
         let (binding, _) = units.live(unit)?;
-        if binding.memory.as_ref().map(ExecutionRef::context) != Some(context) {
+        if binding.memory.context() != Some(context) {
             return Err(Error::State);
         }
         room.cancel_ready(unit)?;
@@ -70,7 +70,7 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
     let (memory, space) = units.state.acquire(|units| {
         Ok::<_, unit::Error>(units.binding(unit)?.map_or((None, None), |binding| {
             (
-                binding.memory.as_ref().map(ExecutionRef::binding),
+                binding.memory.reference().map(ExecutionRef::binding),
                 binding.cage.as_ref().map(CageBinding::reference),
             )
         }))
@@ -97,7 +97,7 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
         // continuation, and releases its one recoverable ExecutionRef.
         let binding = unsafe { units.finish_end(unit) }?;
         if let Some(binding) = binding {
-            if let Some(reference) = binding.memory {
+            if let ExecutionMemory::Context { reference, .. } = binding.memory {
                 let nest = memory.expect("bound Unit retains its original Nest");
                 assert_eq!(reference.context(), nest.context());
                 held.access(nest.state())

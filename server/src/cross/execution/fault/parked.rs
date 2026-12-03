@@ -45,9 +45,9 @@ impl<'a> Parked<'a> {
         self.units.state.acquire(|u| {
             let (b, _) = u.live(original)?;
             b.memory
-                .as_ref()
+                .reference()
                 .filter(|m| m.context() == self.notice.target.context)
-                .and(b.native)
+                .and(b.memory.native())
                 .filter(|native| native.context() == self.notice.target.context)
                 .ok_or(Error::Gone)
         })?
@@ -97,7 +97,7 @@ impl<'a> Parked<'a> {
                 .expect("Unit")
                 .live(self.notice.occupancy.unit())?;
             if !b.fault.is_some_and(|s| core::ptr::eq(s, self.slot))
-                || b.native.map(|origin| origin.original.id) != Some(binding.original.id)
+                || b.memory.native().map(|origin| origin.original.id) != Some(binding.original.id)
             {
                 return Err(Error::Gone);
             }
@@ -137,7 +137,8 @@ impl<'a> Parked<'a> {
                         .expect("Unit")
                         .live(original.unit())?;
                     if !b.fault.is_some_and(|f| core::ptr::eq(f, self.slot))
-                        || b.native.map(|origin| origin.original.id) != Some(binding.original.id)
+                        || b.memory.native().map(|origin| origin.original.id)
+                            != Some(binding.original.id)
                     {
                         return Err(Error::Gone);
                     }
@@ -226,10 +227,11 @@ impl<'a> Parked<'a> {
                     }
                     let (b, frame) = units.live(original.unit())?;
                     if !b.fault.is_some_and(|f| core::ptr::eq(f, self.slot))
-                        || b.native.map(|origin| origin.original.id) != Some(binding.original.id)
+                        || b.memory.native().map(|origin| origin.original.id)
+                            != Some(binding.original.id)
                         || b.affinity != Some(id)
                         || b.memory
-                            .as_ref()
+                            .reference()
                             .is_none_or(|m| m.context() != binding.context())
                         || !unsafe { local.permits_fault_resume(frame, self.report, native) }
                     {
