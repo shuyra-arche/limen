@@ -20,7 +20,10 @@ record instead of the replacement runtime tables.
 The trusted image transfers the admitted Major from Boot to
 `cross::execution::establish` and receives the original Unit pool, Room and
 dispatcher set as independent values. It supplies resident Unit records
-and two 16 KiB Unit stacks. Room takes independent admission slots in
+and two 16 KiB Unit stacks by default. `establish_with_stacks` accepts a
+nonempty `Stacks<N>` supply independently of record or Room capacity. Each
+claim removes one stack from the free list, and FinishEnd returns it after
+the original continuation retires. Room takes independent admission slots in
 `room::Admissions<N>` and participation in `room::Participants<N>`.
 Processor holds machine continuations and dispatcher stacks in the
 separately supplied `processor::treaty::Dispatchers`.
@@ -48,12 +51,12 @@ stack and any bindings in one operation. No new stack or record is needed for
 recovery. Closing a Room participation leaves the Executor and its settlement
 supply resident.
 
-With `nightly-2026-11-25`, the RV64 compiler layout includes a 424-byte Unit
+With `nightly-2026-11-25`, the RV64 compiler layout includes a 640-byte Unit
 record, a 112-byte Room, a 168-byte participant slot, a 176-byte prepaid Period
 record and a 66,368-byte dispatcher including its 64 KiB stack and 256-byte
 accounting record. A 216-byte `PreparedFund` owns the original supplies until
-attachment commits. The Unit pool's `Stacks` supply occupies 33,632 bytes,
-including its two default 16 KiB stacks and continuations. These are compiler
+attachment commits. Each stack position pays separately for the 16 KiB
+stack, its machine continuation and the free-list entry. These are compiler
 layout observations from `cargo rustc --locked -p limen-server --target
 riscv64gc-unknown-none-elf -- -Zprint-type-sizes`, not ABI guarantees or peak
 stack-use measurements.
@@ -89,6 +92,25 @@ dispatch revalidates both under the joint protection after any snapshot.
 `Direct` retains the trusted entry's actual resident code, stack and machine
 profile obligations. It does not admit arbitrary direct execution. Cage
 custody and optional native segment supply remain independent relationships.
+
+### Staged Kernel creation
+
+A platform supplies a resident `creation::CreateSlot` for each simultaneous
+request or unacknowledged receipt. `prepare_unit` reserves an actual record,
+continuation stack, optional Cage and original Context membership. A Fresh Cage
+remains private through preparation. Existing Cage and Context bindings retain
+their original generations. `Current::prepare_delegated_child` captures the
+creator from the running occupancy and accepts the applicable Cage, Context
+and supervisor permissions. Publication rechecks those permissions and the
+admission gates.
+
+`publish_unit` makes the child, direct edge, selected bindings, promised
+initial grants and creation receipt visible together. A failed publish returns
+the processing credential. `cancel_unit` returns the unpublished material.
+The owner of the original key can take over a pending request. Recall of a
+published key returns its original result even after the child has been reaped.
+Acknowledging the creation receipt retires that request round. Each receiving
+Cage keeps its own delivery receipt.
 
 ## Dispatch and settlement
 
@@ -135,14 +157,49 @@ stack while a prior result remains observable.
 A trusted platform can appoint a supervisor with `create_supervised`. From
 a running Direct Unit, `Current::create_child` records the actual creator and
 an optional supervisor. The pool checks that both are Live and installs the
-child and its direct edge together. Its two prepaid stacks allow one live
-child alongside a live supervisor.
+child and its direct edge together. Each record includes one member slot.
+Before establishment the image can give a supervisor record a larger quota
+with `supply_members` and resident `MemberStorage<N>`. The storage stays with
+the record slot across generations. The supplied red-black index charges one
+position per direct edge and releases it when that child reaches Ended.
 
-The supervisor can reach Ended and return its stack while its child runs.
-`member` still identifies that child and `reap` returns `MembersRemaining`.
-The child's Ended commit clears the edge. `drained` becomes true after
-member admission closes and the last direct edge clears. Creator provenance
+A supervisor can reach Ended and return its stack while its children run.
+`member` returns its first outstanding child. `members` copies up to 32
+ordered identities after an exclusive cursor and reports whether another
+member exists. Each call samples the current edges. A removed child's cursor
+remains usable, and a new generation is a different key. `reap` returns
+`MembersRemaining` until the final direct edge clears. `drained` also
+requires the supervisor's member admission to be closed. Creator provenance
 remains readable by value after the creator is reaped.
+
+### Control and observation
+
+The trusted pool can issue independent `SUBMIT`, `STOP`, `INSPECT`, member
+query and member admission rights. The checked operations accept a direct
+holding or a local handle in the caller's Cage. At commit they validate the
+holding, its ancestor chain, the requested right and its original target.
+Sharing or moving an `INSPECT` holding carries the same claim on the terminal
+record. The last release or ancestor revocation permits collection once
+accepted observations and direct edges settle. Control rights alone retain
+no result. Every new result query checks its own authority.
+
+`Current::wait_unit` observes one exact Unit with a supplied `sign::UnitWait`.
+An already Ended subject returns an event immediately. A parked observation
+retains the subject and its Pend registration through the original dispatcher's
+physical leave. The dispatcher services the wait with `service_unit_wait`.
+The default slot accepts one observer per subject. Before establishment
+`UnitRecord::supply_observers` installs a larger prepaid quota. Concurrent
+observers have separate registrations, outcomes and settlement positions.
+
+An ordinary Kernel entry can be stopped before first entry. A trusted creator
+can opt into stop at cooperative suspension with `create_stoppable` or
+`KernelStart::stoppable` when the entry's stack can safely be abandoned at
+those points. Selecting Stop closes execution admission. The occupied Unit
+still owes its actual machine leave, and each parked wait uses its original
+source and Room to settle. Inspection reports the selected result only after
+FinishEnd. On the RV64 recoverable page-fault path the retained result contains
+the normalized cause and recovery reason. The privileged trap address and
+page-table state stay with the native dispatcher.
 
 ### Closing an ordinary participation
 
