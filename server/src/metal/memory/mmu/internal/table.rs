@@ -25,7 +25,7 @@ pub(super) fn private_entry<'held, M: TableMaterial>(
         .ok_or(TableError::Layout)
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(super) fn live_entry<M: TableMaterial>(
     page: &TablePage<M>,
     held: &mut M::Turn<'_>,

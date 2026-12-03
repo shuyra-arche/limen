@@ -1,8 +1,8 @@
 //! Bounded discovery of original uses under a closed ordinary admission gate.
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 use super::super::AccessConsumer;
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 use super::super::maintenance::{MaintenanceId, RoundProgress};
 use super::super::{
     AccessId, AccessPreparation, AccessState, Admission, CellId, CellOrigin, CellSlot, Error,
@@ -15,7 +15,7 @@ use super::super::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccessDiscovery {
     More,
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     Accepted {
         consumer: AccessConsumer,
         access: AccessId,
@@ -26,7 +26,7 @@ pub enum AccessDiscovery {
 enum Position {
     Empty,
     Prepared(&'static AccessPreparation, AccessId),
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     Accepted {
         consumer: AccessConsumer,
         access: AccessId,
@@ -39,7 +39,7 @@ enum Gate {
     Shut {
         next: usize,
     },
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     Maintenance(MaintenanceId),
 }
 
@@ -78,7 +78,7 @@ impl AccessCursor {
         Ok(cursor)
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(in crate::basis) fn maintaining(
         id: MaintenanceId,
         slot: &'static CellSlot,
@@ -102,7 +102,7 @@ impl AccessCursor {
         let record = state.ordinary()?.record()?;
         match (self.gate, record.admission) {
             (Gate::Shut { next }, Admission::Shut) => Ok(next),
-            #[cfg(any(limen_cooperative, test))]
+            #[cfg(any(limen_target, test))]
             (Gate::Maintenance(id), Admission::Maintaining(maintenance))
                 if maintenance.id == id =>
             {
@@ -111,7 +111,7 @@ impl AccessCursor {
                     _ => Err(Error::Access),
                 }
             }
-            #[cfg(any(limen_cooperative, test))]
+            #[cfg(any(limen_target, test))]
             (Gate::Maintenance(_), _) => Err(Error::Scope),
             _ => Err(Error::Access),
         }
@@ -131,7 +131,7 @@ impl AccessCursor {
         let next = next.checked_add(1).expect("bounded AccessStore cursor");
         match &mut self.gate {
             Gate::Shut { next: current } => *current = next,
-            #[cfg(any(limen_cooperative, test))]
+            #[cfg(any(limen_target, test))]
             Gate::Maintenance(_) => {
                 let Admission::Maintaining(maintenance) =
                     &mut state.ordinary_mut()?.record_mut()?.admission
@@ -161,12 +161,12 @@ impl AccessCursor {
         }
         match record.state {
             AccessState::Prepared { receiver, .. } => Ok(Position::Prepared(receiver, record.id)),
-            #[cfg(limen_cooperative)]
+            #[cfg(limen_target)]
             AccessState::Accepted(consumer) => Ok(Position::Accepted {
                 consumer,
                 access: record.id,
             }),
-            #[cfg(all(test, not(limen_cooperative)))]
+            #[cfg(all(test, not(limen_target)))]
             AccessState::Accepted(_) => Err(Error::Access),
         }
     }
@@ -196,14 +196,14 @@ impl AccessCursor {
                 slot.0.acquire(|state| self.step(state, index))??;
                 Ok(AccessDiscovery::More)
             }
-            #[cfg(limen_cooperative)]
+            #[cfg(limen_target)]
             Position::Accepted { consumer, access } => {
                 Ok(AccessDiscovery::Accepted { consumer, access })
             }
         }
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn slot(&self) -> &'static CellSlot {
         self.slot
     }
@@ -211,7 +211,7 @@ impl AccessCursor {
     /// The original Cell and consumer are jointly protected. Confirm that
     /// this exact discovered use still belongs to that consumer; an empty
     /// position in the same closed generation is already settled.
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn check_consumer(
         &self,
         held: &mut super::super::CellTurn<'_>,
@@ -236,7 +236,7 @@ impl AccessCursor {
 
     /// Called only after the original joint consumer handoff or proof
     /// of absence. Not a public cursor skip.
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn acknowledge(&mut self, held: &mut super::super::CellTurn<'_>, access: AccessId) {
         self.step(held.state, access.0.slot().index())
             .expect("original jointly validated discovery position");

@@ -2,7 +2,7 @@
 
 use core::sync::atomic::Ordering;
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 use crate::metal::sync::treaty::TurnPlan;
 use crate::metal::{identity::treaty::Generation, sync::treaty::TurnAccess};
 
@@ -38,7 +38,7 @@ impl<Permit> PartialEq for HoldingLocator<Permit> {
 impl<Permit> Eq for HoldingLocator<Permit> {}
 
 /// Exact installed holding identity, with no projection back to authority.
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::basis) struct HoldingIdentity {
     slot: PositionRef,
@@ -46,11 +46,11 @@ pub(in crate::basis) struct HoldingIdentity {
     pend: PendId,
 }
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 impl Eq for HoldingIdentity {}
 
 impl<Permit: Copy> HoldingLocator<Permit> {
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(in crate::basis) fn identity(self) -> HoldingIdentity {
         HoldingIdentity {
             slot: self.slot,
@@ -63,7 +63,7 @@ impl<Permit: Copy> HoldingLocator<Permit> {
         self.pend.id()
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.slot.plan(plan);
         self.pend.branch().plan_chain(plan)
@@ -77,7 +77,7 @@ impl<Permit: Copy> HoldingLocator<Permit> {
         Ok(())
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
         self.check_holding(held)?;
         self.pend.branch().check_chain(held)?;
@@ -87,14 +87,14 @@ impl<Permit: Copy> HoldingLocator<Permit> {
 
 /// An exact, non-retaining branch locator for a resource's external grants.
 /// Its only observation is whether any external holding still has this grant.
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct WeakGrant<Permit: Copy + Eq + 'static>(
     PendLocator,
     core::marker::PhantomData<fn() -> Permit>,
 );
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 impl<Permit: Copy + Eq> WeakGrant<Permit> {
     pub(crate) fn new(holding: super::HoldingAccess<Permit>) -> Self {
         Self(holding.0.pend, core::marker::PhantomData)

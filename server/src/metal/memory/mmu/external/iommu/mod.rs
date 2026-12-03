@@ -7,7 +7,7 @@ mod binding;
 mod command;
 mod description;
 pub mod directory;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub mod fixed;
 pub mod queue;
 mod registers;
@@ -174,7 +174,7 @@ impl<'a> Controller<'a> {
     }
 
     /// Check both original positions and tag compatibility before writing either entry.
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn check_pair(
         &self,
         first: u32,

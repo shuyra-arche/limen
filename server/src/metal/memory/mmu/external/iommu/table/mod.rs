@@ -1,5 +1,5 @@
 //! Owned Sv39 device pages and their original native directory bindings.
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub use crate::metal::memory::mmu::external::table::Root;
 
 use super::{

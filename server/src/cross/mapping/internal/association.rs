@@ -492,7 +492,6 @@ impl super::Custody<'_, '_> {
     ///
     /// P and U are the caller's prepaid projection and member bounds.
     /// TURNS must cover the full union of dependencies before any new offer.
-    #[cfg(limen_cooperative)]
     pub unsafe fn share_installed_context<const P: usize, const U: usize, const TURNS: usize>(
         &mut self,
         offer: PreparedSharedOffer<P, U>,

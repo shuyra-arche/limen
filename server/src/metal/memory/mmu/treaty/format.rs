@@ -1,7 +1,7 @@
 //! Structural operations needed by an owned tree independently of its material.
 
 use core::mem::MaybeUninit;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 use core::ptr::NonNull;
 use limen_treaty::model::{ByteLength, PhysicalAddress};
 
@@ -50,7 +50,7 @@ pub unsafe trait TableFormat: Copy + Eq + 'static {
     /// # Safety
     /// The material keeps the original aligned live mapping retained and
     /// the caller excludes software edits for the duration of this read.
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     unsafe fn read_live(
         self,
         level: usize,

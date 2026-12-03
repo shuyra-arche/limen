@@ -243,7 +243,7 @@ impl<'a> Table<'a> {
             .copied()
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(super) fn free_bindings(&self) -> usize {
         self.bindings
             .iter()

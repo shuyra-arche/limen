@@ -1,6 +1,6 @@
 //! Admission of the base ABI and exact native asynchronous xstate shapes.
 
-#[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+#[cfg(all(limen_target, target_arch = "x86_64"))]
 use crate::metal::processor::description::x86_64::status::Flags;
 use crate::metal::processor::description::x86_64::{
     isa::{X86Extension, X86Isa},
@@ -58,7 +58,7 @@ fn avx_xstate(bits: u64, avx: bool, bytes: u32, ymm: [u32; 4]) -> bool {
 
 /// One local observation of the common native execution profile.
 /// It stays within the immediate masked admission check.
-#[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+#[cfg(all(limen_target, target_arch = "x86_64"))]
 pub(in crate::metal::processor::execution) struct Observation {
     pub(in crate::metal::processor::execution) flags: Flags,
     control: StateControl,
@@ -66,7 +66,7 @@ pub(in crate::metal::processor::execution) struct Observation {
     avx: bool,
 }
 
-#[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+#[cfg(all(limen_target, target_arch = "x86_64"))]
 impl Observation {
     pub(in crate::metal::processor::execution) fn read() -> Option<Self> {
         use crate::metal::processor::description::x86_64::isa::Cpuid;
@@ -134,7 +134,7 @@ impl Observation {
     }
 }
 
-#[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+#[cfg(all(limen_target, target_arch = "x86_64"))]
 fn supervisor_state_empty() -> bool {
     const IA32_XSS: u32 = 0xda0;
     let (low, high): (u32, u32);

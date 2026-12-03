@@ -2,7 +2,7 @@
 
 use core::{marker::PhantomData, mem::MaybeUninit, ptr::NonNull, slice};
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 use limen_treaty::model::ByteRange;
 use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
@@ -42,14 +42,14 @@ struct RetainedOrigin {
 /// Geometry and provenance for preflight. This snapshot carries no access
 /// right. A successful check applies only to the retained inputs that remain
 /// protected through the matching commit.
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 #[derive(Clone, Copy)]
 pub(crate) struct RetainedSnapshot {
     physical: PhysicalRange,
     origin: RetainedOrigin,
 }
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 impl RetainedSnapshot {
     pub(crate) fn physical(self) -> PhysicalRange {
         self.physical
@@ -72,16 +72,16 @@ impl RetainedSnapshot {
 
 /// One checked byte span of retained storage. The caller must keep its
 /// original retention and exclusive access claim until this span is consumed.
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 pub(crate) struct RetainedBytes {
     bytes: NonNull<[MaybeUninit<u8>]>,
 }
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 impl RetainedBytes {
     /// This profile supports a real RV64 Bare byte through its identity-mapped
     /// original borrow. A retained physical allocation alone is insufficient.
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn is_bare_range(&self, physical: PhysicalRange) -> bool {
         #[cfg(target_arch = "riscv64")]
         {
@@ -98,14 +98,14 @@ impl RetainedBytes {
     }
 
     /// Read the initialized byte under its original exclusive claim.
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) unsafe fn read_byte(self) -> u8 {
         assert_eq!(self.bytes.len(), 1);
         unsafe { self.bytes.cast::<u8>().as_ptr().read_volatile() }
     }
 
     /// Write the byte under its original exclusive claim.
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) unsafe fn write_byte(self, value: u8) {
         assert_eq!(self.bytes.len(), 1);
         unsafe { self.bytes.cast::<u8>().as_ptr().write_volatile(value) }
@@ -163,7 +163,7 @@ impl<'a> RetainedRange<'a> {
 
     /// Check that the supplied parts exactly partition this original range
     /// in increasing order, with no overlap, gap, or omitted endpoint.
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn partitions<const PARTS: usize>(&self, parts: &[PhysicalRange; PARTS]) -> bool {
         if PARTS < 2 {
             return false;
@@ -180,7 +180,7 @@ impl<'a> RetainedRange<'a> {
 
     /// Repartition the one unique retained borrow without introducing any
     /// new address relationship or byte access. Failure returns the unchanged owner.
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn split_many<const PARTS: usize>(
         self,
         parts: [PhysicalRange; PARTS],
@@ -195,7 +195,7 @@ impl<'a> RetainedRange<'a> {
         }))
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn snapshot(&self) -> RetainedSnapshot {
         RetainedSnapshot {
             physical: self.physical,
@@ -205,7 +205,7 @@ impl<'a> RetainedRange<'a> {
 
     /// Preflight the forward union of retained pieces from one original
     /// borrow. Independently borrowed adjacent ranges do not qualify.
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn merged_range(&self, right: &Self) -> Option<PhysicalRange> {
         // The constructor received an exclusive borrow of the whole extent.
         // Distinct live origins cannot represent the same complete slice.
@@ -218,7 +218,7 @@ impl<'a> RetainedRange<'a> {
 
     /// Regroup two original adjacent pieces, keeping both inputs unchanged
     /// on rejection. The union retains the full original borrow provenance.
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn merge(self, right: Self) -> Result<Self, (Self, Self, Error)> {
         let Some(physical) = self.merged_range(&right) else {
             return Err((self, right, Error::Range));
@@ -227,7 +227,7 @@ impl<'a> RetainedRange<'a> {
     }
 
     /// Locate a checked byte span without borrowing the underlying bytes.
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn bytes_in(&self, range: ByteRange) -> Option<RetainedBytes> {
         let start = usize::try_from(range.start().get()).ok()?;
         let length = range.length().as_usize()?;
@@ -367,7 +367,7 @@ impl<'a> MappedRange<'a> {
 /// boundary. Call outside ordinary Turns. This is only a memory-ordering
 /// operation: the actual owners must independently exclude old accesses,
 /// and noncoherent memory or device users require their own completion.
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 pub(crate) fn synchronize_coherent() {
     core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
 }

@@ -18,12 +18,12 @@ mod content;
 mod conversion;
 mod holding;
 mod maintenance;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(crate) use maintenance::PAIR_MAINTENANCE_TURNS;
 mod retirement;
 
 pub use authority::{FlatIssuer, FlatPermit, FlatRight};
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(crate) use content::BoundSource;
 use content::Disposition;
 pub use content::{
@@ -36,7 +36,7 @@ pub use content::{
     RecoveryIssuer, RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference,
     RecoveryRole,
 };
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub use content::{RecoveryWindow, ResidentPage};
 #[cfg(test)]
 pub(crate) use conversion::tests::{interleave_merge, interleave_split};
@@ -48,7 +48,7 @@ pub use holding::request::{
     HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
 };
 pub use holding::{HeldAt, HoldingId, HoldingObservation};
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(crate) use maintenance::maintenance_successor;
 #[cfg(test)]
 pub(crate) use maintenance::while_copy_executing;

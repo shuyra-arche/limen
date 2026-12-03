@@ -1,12 +1,12 @@
 //! Actual control-flow transfer and machine execution descriptions.
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 mod accounting;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(super) mod continuation;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(super) mod dispatcher;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(super) mod extension;
 #[cfg(limen_target)]
 pub(super) mod runtime;

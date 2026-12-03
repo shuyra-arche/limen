@@ -6,12 +6,12 @@
 )]
 
 pub mod basis;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub mod cross;
 pub mod entry;
 pub mod metal;
 
-#[cfg(all(feature = "verification", limen_cooperative))]
+#[cfg(all(feature = "verification", limen_target))]
 #[path = "../tests/basis/nest/mod.rs"]
 pub mod verification;
 

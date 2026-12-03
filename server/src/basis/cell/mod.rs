@@ -18,7 +18,7 @@ use crate::metal::{
 use super::pend::{self, LeafAuthorization, initial::Handle};
 
 pub mod table;
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 use crate::metal::identity::treaty::Slot;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,7 +54,7 @@ struct OrdinaryRecord {
     allocation: Allocation,
     storage: OrdinaryMaterial,
     admission: Admission,
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     last_maintenance: Option<Generation>,
 }
 
@@ -112,7 +112,7 @@ impl OrdinarySlot {
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Admission {
     Open,
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     Maintaining(maintenance::Maintenance),
     Shut,
 }
@@ -140,7 +140,7 @@ struct Publication {
 
 enum OrdinaryMaterial {
     Retained(RetainedRange<'static>),
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     WithMaintenanceReceiver,
 }
 
@@ -190,7 +190,7 @@ impl CellSlot {
         plan.insert(&self.0).expect("Cell storage");
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn locked<'a>(&'a self, held: &'a mut TurnAccess<'_>) -> CellTurn<'a> {
         CellTurn {
             slot: self,
@@ -277,7 +277,7 @@ impl CellSlot {
                     allocation: issued,
                     storage: OrdinaryMaterial::Retained(mapping.into_retained()),
                     admission,
-                    #[cfg(any(limen_cooperative, test))]
+                    #[cfg(any(limen_target, test))]
                     last_maintenance: matches!(admission, Admission::Maintaining(_))
                         .then_some(Generation::FIRST),
                 });
@@ -376,7 +376,7 @@ impl CellRef {
         self.allocation
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(in crate::basis) fn physical(self) -> PhysicalRange {
         self.physical
     }
@@ -416,37 +416,37 @@ impl Cell {
 }
 
 pub(super) mod construction;
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 pub(super) mod conversion;
 mod disposition;
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 pub(super) mod maintenance;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub use access::PhysicalGrant;
 pub use access::{AccessCursor, AccessDiscovery};
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 pub use disposition::CellReturn;
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 pub(in crate::basis) use maintenance::{ControlRef, MaintenanceExit};
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 pub use maintenance::{MaintenanceId, MaintenanceMode, MaintenancePhase};
 
 mod access;
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 pub use access::AccessConsumer;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(crate) use access::Audience;
 use access::Preparation;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(in crate::basis) use access::SubjectSelection;
 pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
 mod origin;
 pub use origin::CellOrigin;
 use origin::Construction;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub mod direct;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(crate) use access::{AcceptedAccess, PreparedAccess};
 
 #[cfg(test)]

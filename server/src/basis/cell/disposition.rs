@@ -23,14 +23,14 @@ impl Cell {
         } = slot.record.take().expect("validated Cell");
         let _ended = match storage {
             OrdinaryMaterial::Retained(mapping) => mapping,
-            #[cfg(any(limen_cooperative, test))]
+            #[cfg(any(limen_target, test))]
             OrdinaryMaterial::WithMaintenanceReceiver => unreachable!("validated retained storage"),
         };
         Ok(unsafe { allocation.retire() })
     }
 }
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 mod ordinary {
     use super::super::{
         AccessCursor, Admission, Cell, CellId, CellOrigin, CellRef, CellSlot, Error, TurnAccess,
@@ -237,5 +237,5 @@ mod ordinary {
     }
 }
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 pub use ordinary::CellReturn;

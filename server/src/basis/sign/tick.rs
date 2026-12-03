@@ -14,7 +14,7 @@ pub struct TickId {
 }
 
 impl TickId {
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn generation(self) -> NonZeroU64 {
         self.generation
     }
@@ -68,7 +68,7 @@ pub(crate) enum TickArm {
 
 /// A coalescing notification. `new` supplies a trusted Kernel source.
 #[cfg_attr(
-    limen_cooperative,
+    limen_target,
     doc = " `with_grants` supplies reusable storage for Pend-authorized Ticks."
 )]
 /// A direct wait borrows a resident Tick. Its Tocks, observation capacity and
@@ -137,7 +137,7 @@ impl Level {
 /// only while its exact generation is published; vacant storage is not shut.
 pub(super) enum Source {
     Trusted(Level),
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     Managed(super::grant::Grants),
 }
 
@@ -145,7 +145,7 @@ impl Source {
     fn level(&self) -> Result<Level, TickError> {
         match self {
             Self::Trusted(level) => Ok(*level),
-            #[cfg(limen_cooperative)]
+            #[cfg(limen_target)]
             Self::Managed(grants) => grants.level(),
         }
     }
@@ -153,7 +153,7 @@ impl Source {
     fn level_mut(&mut self) -> Result<&mut Level, TickError> {
         match self {
             Self::Trusted(level) => Ok(level),
-            #[cfg(limen_cooperative)]
+            #[cfg(limen_target)]
             Self::Managed(grants) => grants.level_mut(),
         }
     }
@@ -161,7 +161,7 @@ impl Source {
     fn generation(&self) -> NonZeroU64 {
         match self {
             Self::Trusted(_) => NonZeroU64::MIN,
-            #[cfg(limen_cooperative)]
+            #[cfg(limen_target)]
             Self::Managed(grants) => grants.generation(),
         }
     }
@@ -242,7 +242,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
     }
 
     pub(crate) fn check_trusted(&self) -> Result<(), TickError> {
-        #[cfg(limen_cooperative)]
+        #[cfg(limen_target)]
         if matches!(self.source, Source::Managed(_)) {
             return Err(TickError::Denied);
         }
@@ -285,7 +285,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
         }
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(super) fn has_waits(&self) -> bool {
         self.armed != 0 || self.resolved != 0
     }
@@ -345,7 +345,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
     }
 
     /// Validate the original live registration before committing its Unit's End.
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn check_wait(&self, id: TickWaitId, target: Target) -> Result<(), TickError> {
         self.original(id, target).map(|_| ())
     }
@@ -377,7 +377,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
         Ok(())
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn use_target(&self, wait: TickWaitId) -> crate::basis::pend::UseTarget {
         crate::basis::pend::UseTarget::tick_wait(
             ptr::from_ref(&self.records[wait.slot]).addr(),
@@ -386,7 +386,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
         )
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn bind_grant(&mut self, wait: TickWaitId, target: Target, grant: Registration) {
         let Ok(Slot::Armed(mut observation)) = self.original(wait, target) else {
             unreachable!("newly published listen registration");
@@ -396,7 +396,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
         self.listeners += 1;
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn grant(
         &self,
         wait: TickWaitId,

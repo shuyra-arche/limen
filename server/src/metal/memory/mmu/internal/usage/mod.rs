@@ -5,44 +5,34 @@ use super::{
     format::BorrowedBranch,
     table::{TablePage, private_entry},
 };
-#[cfg(limen_cooperative)]
-use crate::metal::memory::mmu::table::retirement::{self, TableProgress};
-use crate::metal::memory::mmu::table::{self, Node, TableError, TableId};
-
-type Exposure = table::Exposure<Option<BorrowedBranch>>;
 use crate::metal::{
-    memory::mmu::treaty::{Context, LocalContext, SwitchError},
+    memory::mmu::{
+        table::{
+            self, Node, TableError, TableId,
+            retirement::{self, TableProgress},
+        },
+        treaty::{Context, LocalContext, SwitchError, TableMaterial},
+    },
     sync::treaty::TurnMode,
 };
-#[cfg(limen_cooperative)]
 use limen_treaty::model::{InternalAddress, InternalRange};
 
-#[cfg(limen_cooperative)]
-mod path;
-#[cfg(limen_cooperative)]
-mod peer;
-#[cfg(limen_cooperative)]
-pub use peer::{Peer, SharedInstallation};
-#[cfg(limen_cooperative)]
 mod control;
-#[cfg(all(limen_cooperative, target_arch = "x86_64"))]
-mod firmware_branch;
-#[cfg(limen_cooperative)]
-pub(crate) use control::Control;
-mod retained;
-pub use retained::QualifiedRoot;
-#[cfg(limen_cooperative)]
-pub use retained::RootRetirement;
-#[cfg(limen_cooperative)]
 mod edit;
-#[cfg(limen_cooperative)]
+#[cfg(target_arch = "x86_64")]
+mod firmware_branch;
+mod path;
+mod peer;
 mod prune;
-#[cfg(limen_cooperative)]
+mod retained;
 mod supply;
-#[cfg(limen_cooperative)]
-pub use edit::{Translation, TranslationPhase};
 
-use crate::metal::memory::mmu::treaty::TableMaterial;
+pub(crate) use control::Control;
+pub use edit::{Translation, TranslationPhase};
+pub use peer::{Peer, SharedInstallation};
+pub use retained::{QualifiedRoot, RootRetirement};
+
+type Exposure = table::Exposure<Option<BorrowedBranch>>;
 
 /// Failures from the original local root or its retained table.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,9 +55,9 @@ impl<Material> From<SwitchError> for LocalTableError<Material> {
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Stage {
-    #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+    #[cfg(target_arch = "x86_64")]
     AwaitingPredecessor,
-    #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+    #[cfg(target_arch = "x86_64")]
     BorrowingPredecessor,
     Prepared,
     Installing,
@@ -75,9 +65,7 @@ enum Stage {
     Restoring,
     Restored,
     Finished,
-    #[cfg(limen_cooperative)]
     Retiring,
-    #[cfg(limen_cooperative)]
     Retired,
 }
 
@@ -90,15 +78,10 @@ pub struct Usage<'control, 'scope, M: TableMaterial> {
     previous: Context,
     next: Context,
     stage: Stage,
-    #[cfg(limen_cooperative)]
     peers: [Option<&'static Peer>; 2],
-    #[cfg(limen_cooperative)]
     translations: usize,
-    #[cfg(limen_cooperative)]
     supply: Option<supply::Pending<M>>,
-    #[cfg(limen_cooperative)]
     pruning: Option<prune::Pruning<M>>,
-    #[cfg(limen_cooperative)]
     retirement: retirement::Traversal<M, InternalFormat>,
 }
 
@@ -175,7 +158,6 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         previous: Context,
         next: Context,
     ) -> Self {
-        #[cfg(limen_cooperative)]
         let retirement = retirement::Traversal::new(tree.root.table, tree.root.id());
         Usage {
             tree,
@@ -183,33 +165,25 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
             previous,
             next,
             stage: Stage::Prepared,
-            #[cfg(limen_cooperative)]
             peers: [None; 2],
-            #[cfg(limen_cooperative)]
             translations: 0,
-            #[cfg(limen_cooperative)]
             supply: None,
-            #[cfg(limen_cooperative)]
             pruning: None,
-            #[cfg(limen_cooperative)]
             retirement,
         }
     }
 }
 
 impl<M: TableMaterial> Usage<'_, '_, M> {
-    #[cfg(limen_cooperative)]
     pub(crate) fn root_id(&self) -> Option<TableId> {
         (self.stage != Stage::Retired).then_some(self.tree.root.id())
     }
 
-    #[cfg(limen_cooperative)]
     pub(crate) fn has_live_peer(&self) -> bool {
         self.peers.iter().flatten().any(|peer| !peer.returned())
     }
 
     /// Evidence from this original installed and retained root.
-    #[cfg(limen_cooperative)]
     pub(crate) fn installed(&self) -> Option<(TableId, Context)> {
         (self.stage == Stage::Installed
             && self.control.current() == Some(self.next)
@@ -217,12 +191,10 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         .then_some((self.tree.root.id(), self.next))
     }
 
-    #[cfg(limen_cooperative)]
     pub(crate) fn has_translations(&self) -> bool {
         self.translations != 0
     }
 
-    #[cfg(limen_cooperative)]
     pub(crate) fn supports_window(&self, range: InternalRange) -> bool {
         self.tree.root.table.format.is_canonical_range(range)
     }
@@ -231,7 +203,6 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     /// interval of one already owned leaf table. Borrowed firmware paths
     /// never qualify. The exclusive Usage owner preserves the layout
     /// check until the Nest commits its address reservation.
-    #[cfg(limen_cooperative)]
     pub(crate) fn admits_span(
         &self,
         range: InternalRange,
@@ -269,7 +240,6 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     /// All recoverable users have ended. The platform has independently
     /// excluded other native/software/device access to the owned tree,
     /// apart from the verified continuity needed to restore its predecessor.
-    #[cfg(limen_cooperative)]
     pub unsafe fn advance_retirement(
         &mut self,
         mode: TurnMode,
@@ -331,7 +301,6 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
     /// except the accesses needed for the verified switch itself.
     /// Continue both trees and their mappings through actual settlement.
     pub unsafe fn restore(&mut self) -> Result<(), SwitchError> {
-        #[cfg(limen_cooperative)]
         if self.has_live_peer() || self.translations != 0 || self.has_pending_edit() {
             return Err(SwitchError::Current);
         }

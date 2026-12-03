@@ -6,7 +6,7 @@ use super::super::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AccessId(pub(in crate::basis::cell) Key<CellId>);
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 impl AccessId {
     pub(crate) fn consumer<T: 'static>(self) -> AccessConsumer {
         let cell = self.0.scope();
@@ -20,7 +20,7 @@ impl AccessId {
 }
 
 /// Exact generational location of the original consumer's accepted effect.
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AccessConsumer(pub(crate) pend::UseTarget);
 
@@ -36,7 +36,7 @@ pub(in crate::basis::cell) enum AccessState {
         receiver: &'static AccessPreparation,
         source: &'static CellOrigin,
     },
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     Accepted(AccessConsumer),
 }
 
@@ -56,7 +56,7 @@ impl fmt::Debug for AccessState {
                 .field(&ptr::from_ref(receiver))
                 .field(&ptr::from_ref(source))
                 .finish(),
-            #[cfg(any(limen_cooperative, test))]
+            #[cfg(any(limen_target, test))]
             Self::Accepted(consumer) => formatter.debug_tuple("Accepted").field(&consumer).finish(),
         }
     }
@@ -88,7 +88,7 @@ impl<S> AccessRecord<S> {
     }
 }
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 impl AccessRecord {
     pub(in crate::basis::cell) fn check_consumer(
         &self,

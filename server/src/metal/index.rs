@@ -82,7 +82,7 @@ impl Tree {
     }
 
     /// Find the unique matching original interval using its ordered key.
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn find(&self, mut compare: impl FnMut(Slot) -> Ordering) -> Option<Slot> {
         let mut current = self.root;
         while let Some(slot) = current {
@@ -96,7 +96,7 @@ impl Tree {
     }
 
     /// Find the least key which is not less than the requested key.
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn lower_bound(&self, mut compare: impl FnMut(Slot) -> Ordering) -> Option<Slot> {
         let mut bound = None;
         let mut current = self.root;
@@ -223,17 +223,17 @@ impl Tree {
         self.color(self.root.expect("inserted root"), Color::Black);
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn len(&self) -> usize {
         self.length
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn is_empty(&self) -> bool {
         self.length == 0
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn first(&self) -> Option<Slot> {
         let mut node = self.root?;
         while let Some(left) = self.child(node, Side::Left) {
@@ -243,7 +243,7 @@ impl Tree {
     }
 
     /// In-order successor of an indexed node under its owner's protection.
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn successor(&self, mut node: Slot) -> Option<Slot> {
         if let Some(mut next) = self.child(node, Side::Right) {
             while let Some(left) = self.child(next, Side::Left) {
@@ -260,13 +260,13 @@ impl Tree {
         None
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     fn location(&self, node: Slot) -> Option<(Slot, Side)> {
         self.parent(node)
             .map(|parent| (parent, self.side(parent, node)))
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     fn transplant(&mut self, old: Slot, new: Option<Slot>) {
         let parent = self.location(old);
         match parent {
@@ -280,7 +280,7 @@ impl Tree {
 
     /// Remove an exact live member, not its business value. Move the actual
     /// successor links when it has two children; preserve all other slots.
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn remove(&mut self, node: Slot) {
         let left = self.child(node, Side::Left);
         let right = self.child(node, Side::Right);
@@ -327,7 +327,7 @@ impl Tree {
         }
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     fn repair(&mut self, mut child: Option<Slot>, mut hole: Option<(Slot, Side)>) {
         while child != self.root && !self.red(child) {
             let (parent, side) = hole.expect("non-root black deficit");

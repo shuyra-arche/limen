@@ -7,7 +7,7 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 use super::{
     branch::{MAX_DEPTH, Registration, UseTarget},
     record::DirectSlot,
@@ -21,7 +21,7 @@ use super::{
 };
 
 /// A separate holding position and all records in its ancestry.
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 pub(crate) const HOLDING_TURNS: usize = 1 + MAX_DEPTH;
 
 /// Exactly one contribution to the original Pend's holding count. Moving it
@@ -36,11 +36,11 @@ pub struct HoldingPosition {
 
 enum PositionState {
     Vacant,
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     Reserved,
     #[cfg_attr(
-        not(any(limen_cooperative, test)),
-        expect(dead_code, reason = "only cooperative targets publish branch holdings")
+        not(any(limen_target, test)),
+        expect(dead_code, reason = "native targets and tests publish branch holdings")
     )]
     Held(HeldPend),
 }
@@ -51,12 +51,12 @@ impl HoldingPosition {
         state: PositionState::Vacant,
     };
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(in crate::basis) fn is_vacant(&self) -> bool {
         matches!(self.state, PositionState::Vacant)
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(in crate::basis) fn next_generation(&self) -> Result<Generation, Error> {
         if !self.is_vacant() {
             return Err(Error::Installed);
@@ -64,24 +64,24 @@ impl HoldingPosition {
         Generation::next(self.generation).ok_or(Error::Exhausted)
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(in crate::basis) fn generation(&self) -> Option<Generation> {
         self.generation
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(in crate::basis) fn reserve(&mut self, generation: Generation) {
         assert_eq!(self.next_generation(), Ok(generation));
         self.generation = Some(generation);
         self.state = PositionState::Reserved;
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(in crate::basis) fn is_reserved(&self) -> bool {
         matches!(self.state, PositionState::Reserved)
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(in crate::basis) fn cancel_reservation(&mut self) {
         assert!(self.is_reserved());
         self.state = PositionState::Vacant;
@@ -95,7 +95,7 @@ impl HoldingPosition {
         }
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(in crate::basis) fn observe(&self, position: PositionRef) -> Option<ErasedHoldingRef> {
         Some(ErasedHoldingRef {
             position,
@@ -131,7 +131,7 @@ impl PartialEq for PositionRef {
 }
 
 impl PositionRef {
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(in crate::basis) const fn new(
         storage: &'static dyn PositionAccess,
         epoch: Option<Generation>,
@@ -144,7 +144,7 @@ impl PositionRef {
         }
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(in crate::basis) fn reserved(
         self,
         held: &mut TurnAccess<'_>,
@@ -189,7 +189,7 @@ impl PositionRef {
         holding
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(super) fn prepare(self, held: &mut TurnAccess<'_>) -> Result<Installation, Error> {
         let generation = self
             .storage
@@ -202,13 +202,13 @@ impl PositionRef {
     }
 }
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 pub(in crate::basis) struct Installation {
     position: PositionRef,
     generation: Generation,
 }
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 impl Installation {
     pub(super) fn install<Permit: Copy>(
         self,
@@ -224,7 +224,7 @@ impl Installation {
             .expect("protected holding position");
         match position.state {
             PositionState::Vacant => assert_eq!(position.next_generation(), Ok(self.generation)),
-            #[cfg(limen_cooperative)]
+            #[cfg(limen_target)]
             PositionState::Reserved => assert_eq!(position.generation, Some(self.generation)),
             PositionState::Held(_) => unreachable!("preflighted holding position"),
         }
@@ -241,7 +241,7 @@ impl Installation {
 
 /// An exact position observation. A typed projection checks the original
 /// storage's type and still needs the original position in the final Turn.
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::basis) struct ErasedHoldingRef {
     position: PositionRef,
@@ -249,7 +249,7 @@ pub(in crate::basis) struct ErasedHoldingRef {
     pend: PendLocator,
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 impl ErasedHoldingRef {
     pub(in crate::basis) fn typed<Permit: Copy>(self) -> Option<HoldingAccess<Permit>> {
         if !self.pend.has_permit::<Permit>() {
@@ -278,7 +278,7 @@ impl ErasedHoldingRef {
     }
 }
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 pub(crate) enum DeliveryMode {
     Share,
     Transfer,
@@ -317,7 +317,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self.0.pend.branch().id()
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.0.plan(plan)
     }
@@ -327,12 +327,12 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self.0.pend.plan(plan);
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn resolve(self, held: &mut TurnAccess<'_>) -> Result<Permit, Error> {
         self.0.resolve(held)
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn deliver(
         self,
         held: &mut TurnAccess<'_>,
@@ -346,7 +346,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self.deliver_to(held, receiver, mode)
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(in crate::basis) fn deliver_to(
         self,
         held: &mut TurnAccess<'_>,
@@ -400,9 +400,9 @@ impl<Permit: Copy> HoldingAccess<Permit> {
     }
 }
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 impl<Permit: Copy> HoldingAccess<Permit> {
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn prepare_use(
         self,
         held: &mut TurnAccess<'_>,

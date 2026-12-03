@@ -137,7 +137,7 @@ impl<'a> Registers<'a> {
         }
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(super) fn release(self) -> RegisterWindow<'a> {
         self.window
     }

@@ -1,10 +1,10 @@
 //! Native geometry and descriptor rules for owned CPU tables.
 
 use core::mem::MaybeUninit;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 use core::ptr::NonNull;
 use limen_treaty::model::{ByteLength, PhysicalAddress};
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 use limen_treaty::model::{InternalAddress, InternalRange};
 
 use super::{
@@ -17,7 +17,7 @@ use crate::metal::memory::mmu::{
     treaty::{LeafAccess, Memory, Privilege, TableFormat, TableLayout, TableMaterial},
 };
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 const MAX_LEVELS: usize = 5;
 
 pub(super) const CLAIM_WORDS: usize = TABLE_ENTRIES.div_ceil(u64::BITS as usize);
@@ -82,7 +82,7 @@ impl InternalFormat {
         }
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn is_canonical_range(self, range: InternalRange) -> bool {
         match self {
             Self::Riscv64(format) => format.is_canonical_range(range),
@@ -91,7 +91,7 @@ impl InternalFormat {
         }
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(super) fn indices(
         self,
         address: InternalAddress,
@@ -104,7 +104,7 @@ impl InternalFormat {
         Some(indices)
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn index(self, address: InternalAddress, level: usize) -> Option<usize> {
         match self {
             Self::Riscv64(format) => format.index(address, level),
@@ -113,7 +113,7 @@ impl InternalFormat {
         }
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn matches_leaf(self, expected: u64, observed: u64) -> bool {
         match self {
             // This IA-32e profile permits native Accessed/Dirty changes.
@@ -182,7 +182,7 @@ unsafe impl TableFormat for InternalFormat {
         descriptor::encode(entry, value);
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     unsafe fn read_live(
         self,
         level: usize,

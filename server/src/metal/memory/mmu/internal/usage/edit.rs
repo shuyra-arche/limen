@@ -316,7 +316,6 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                     }
                     leaf.phase = TranslationPhase::Installing;
                     unsafe { word.write(leaf.descriptor) };
-                    #[cfg(limen_cooperative)]
                     for peer in self.peers.iter().flatten() {
                         peer.changed();
                     }
@@ -348,7 +347,6 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             }
             Ok(())
         })?;
-        #[cfg(limen_cooperative)]
         if self.peers.iter().flatten().any(|peer| !peer.synchronized()) {
             return Ok(false);
         }
@@ -448,7 +446,6 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 }
                 leaf.phase = TranslationPhase::Removing;
                 unsafe { word.write(0) };
-                #[cfg(limen_cooperative)]
                 for peer in self.peers.iter().flatten() {
                     peer.changed();
                 }
@@ -468,7 +465,6 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             }
             Ok(())
         })?;
-        #[cfg(limen_cooperative)]
         if self.peers.iter().flatten().any(|peer| !peer.synchronized()) {
             return Ok(false);
         }

@@ -1,27 +1,27 @@
 //! Coalescing Tick notifications and waits on an admitted local clock.
 
 mod deadlines;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 mod grant;
 mod tick;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 mod unit;
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(crate) use unit::{UnitObservation, UnitWaitId};
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub use unit::{UnitWait, UnitWaitOutcome};
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub use grant::{GrantError, SignPermit, SignRights, TickGrants};
 pub(crate) use tick::TickWaitId;
 pub use tick::{Tick, TickError, TickId, TickOutcome};
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(crate) use tick::{TickArm, TickDeadline};
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(crate) use deadlines::{Deadlines, TockId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,13 +32,13 @@ pub(crate) struct SignId(usize);
 /// The clock stays borrowed for the lifetime of the index. The index stores
 /// integer comparisons in this one domain and retains the original waiting
 /// target until its timeout has been committed.
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub struct Sign<'clock, const CAPACITY: usize, Target> {
     pub(crate) clock: &'clock Clock,
     pub(crate) deadlines: TurnLock<Deadlines<Target, CAPACITY>>,
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 impl<'clock, const CAPACITY: usize, Target: Copy + Eq> Sign<'clock, CAPACITY, Target> {
     pub const fn new(clock: &'clock Clock) -> Self {
         Self {
