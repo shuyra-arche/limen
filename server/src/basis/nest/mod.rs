@@ -208,6 +208,15 @@ impl State {
         binding: ContextRef,
         unit: crate::basis::unit::UnitId,
     ) -> Result<ExecutionRef, Error> {
+        let prepared = self.prepare_execution(binding, unit)?;
+        Ok(self.publish_execution(prepared))
+    }
+
+    pub(crate) fn prepare_execution(
+        &mut self,
+        binding: ContextRef,
+        unit: crate::basis::unit::UnitId,
+    ) -> Result<PreparedExecution, Error> {
         let record = self.record(binding.id())?;
         if record.phase != Phase::Open {
             return Err(Error::Shut);
@@ -222,15 +231,60 @@ impl State {
         let position = self
             .members
             .as_mut()
-            .map(|members| members.insert(binding.context(), unit))
+            .map(context::members::Members::reserve)
             .transpose()?;
         self.record(binding.id())
             .expect("checked Nest")
             .recoverable_refs = count;
-        *self
-            .context_unit_count(binding.context())
-            .expect("original Context") += 1;
-        Ok(ExecutionRef { binding, position })
+        self.context_record(binding.context())
+            .expect("original Context")
+            .preparing_units += 1;
+        Ok(PreparedExecution {
+            binding,
+            unit,
+            position,
+        })
+    }
+
+    /// The caller jointly rechecked native admission, projections and the
+    /// original Unit reservation. Make its exact member visible with the Unit.
+    pub(crate) fn publish_execution(&mut self, prepared: PreparedExecution) -> ExecutionRef {
+        let PreparedExecution {
+            binding,
+            unit,
+            position,
+        } = prepared;
+        let context = self
+            .context_record(binding.context())
+            .expect("prepared Context");
+        assert_eq!(context.view.phase, Phase::Open);
+        context.preparing_units -= 1;
+        context.units += 1;
+        let position = position.map(|reservation| {
+            self.members
+                .as_mut()
+                .expect("prepared member directory")
+                .publish(reservation, binding.context(), unit)
+        });
+        ExecutionRef { binding, position }
+    }
+
+    pub(crate) fn cancel_execution(&mut self, prepared: PreparedExecution) {
+        let PreparedExecution {
+            binding, position, ..
+        } = prepared;
+        if let Some(position) = position {
+            self.members
+                .as_mut()
+                .expect("prepared member directory")
+                .cancel(position);
+        }
+        self.context_record(binding.context())
+            .expect("prepared Context")
+            .preparing_units -= 1;
+        self.record(binding.id())
+            .expect("prepared Nest")
+            .recoverable_refs -= 1;
     }
 
     pub(crate) fn release(
@@ -265,6 +319,15 @@ impl State {
 pub(crate) struct ExecutionRef {
     binding: ContextRef,
     position: Option<Key<usize>>,
+}
+
+/// Owns a private member slot (if supplied) and one Nest/Context retention.
+/// The reservation stays outside the live member index until publication.
+#[must_use]
+pub(crate) struct PreparedExecution {
+    binding: ContextRef,
+    unit: crate::basis::unit::UnitId,
+    position: Option<crate::metal::identity::treaty::Reservation<usize>>,
 }
 
 impl ExecutionRef {

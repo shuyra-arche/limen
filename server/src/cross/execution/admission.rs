@@ -3,7 +3,7 @@
 use crate::cross::mapping::internal::{Binding, ContextSlot, Custody};
 use crate::{
     basis::{
-        cage::CageRef,
+        cage::{CageOwner, CageRef, CageTarget},
         nest::{ContextId, ContextPermit},
         pend::{HOLDING_TURNS, HoldingAccess},
         room::{AdmissionId, Admissions, Occupancy, Participants, Processors, Room},
@@ -185,11 +185,45 @@ pub unsafe fn create_supervised(
         None,
         None,
         origin,
+        None,
         &mut TurnWorkspace::<1>::new(),
     )
+    .map(|(unit, _)| unit)
 }
 
 impl Current {
+    /// Publish a child with an explicitly appointed Cage and memory binding.
+    /// A Fresh target returns its independent close authority. An Existing
+    /// target retains its original owner. Supervision remains optional.
+    ///
+    /// # Safety
+    /// Appoint the target namespace, any native Context and the entry under
+    /// the trusted platform contract of `create_local`. A Context child is
+    /// fixed to its creating processor and the exact admitted native binding.
+    pub unsafe fn create_bound_child(
+        &self,
+        entry: Entry,
+        supervisor: Option<UnitId>,
+        cage: CageTarget,
+        memory: Option<Binding>,
+    ) -> Result<(UnitId, Option<CageOwner>), Error> {
+        let occupancy = self.occupancy()?;
+        let processor = ProcessorId::new(occupancy.processor());
+        publish_with_plan(
+            self.units,
+            ordinary_binding(entry, Some(processor)),
+            Some(cage),
+            memory,
+            None,
+            Origin {
+                creator: Some(self.id()),
+                supervisor,
+            },
+            Some((self.room, occupancy)),
+            &mut TurnWorkspace::<{ 5 + UNIT_PROJECTION_TURNS }>::new(),
+        )
+    }
+
     /// Create a fixed-local direct Unit from this actual execution. The
     /// creator's identity is recorded by value. Supervision is optional and
     /// the child receives neither its creator's Cage nor control of its peers.
@@ -247,6 +281,37 @@ pub unsafe fn create_in_cage(
 ) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     create_unit(units, entry, Some(processor), Some(space), None)
+}
+
+/// Publish a fixed-local trusted Unit with an explicit execution environment
+/// and an independently selected namespace. A Fresh namespace and its sole
+/// initial binding become visible in the same commit as the Unit.
+///
+/// # Safety
+/// Appoint the target Cage, entry, supervisor and any native Context. The
+/// entry and its addressing/processor obligations are those of `create_local`.
+/// Retain or transfer the independent close authority returned for Fresh.
+pub unsafe fn create_bound(
+    units: &UnitPool,
+    entry: Entry,
+    supervisor: Option<UnitId>,
+    cage: CageTarget,
+    memory: Option<Binding>,
+) -> Result<(UnitId, Option<CageOwner>), Error> {
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    publish_with_plan(
+        units,
+        ordinary_binding(entry, Some(processor)),
+        Some(cage),
+        memory,
+        None,
+        Origin {
+            creator: None,
+            supervisor,
+        },
+        None,
+        &mut TurnWorkspace::<{ 4 + UNIT_PROJECTION_TURNS }>::new(),
+    )
 }
 
 /// Publish a fixed-local Unit bound to this original installed Nest.
@@ -317,12 +382,14 @@ pub unsafe fn create_with_context_permit(
     publish_with_plan(
         units,
         binding,
-        cage,
+        cage.map(CageTarget::Existing),
         Some(native),
         Some(permit),
         Origin::default(),
+        None,
         &mut workspace,
     )
+    .map(|(unit, _)| unit)
 }
 
 fn create_unit(
@@ -363,23 +430,26 @@ pub(super) fn publish_unit_with_space(
     publish_with_plan(
         units,
         binding,
-        space,
+        space.map(CageTarget::Existing),
         memory,
         None,
         Origin::default(),
+        None,
         &mut workspace,
     )
+    .map(|(unit, _)| unit)
 }
 
 fn publish_with_plan<'a, const N: usize>(
     units: &'a UnitPool,
     mut binding: KernelBinding,
-    space: Option<CageRef>,
+    space: Option<CageTarget>,
     memory: Option<Binding>,
     grant: Option<HoldingAccess<ContextPermit>>,
     origin: Origin,
+    creator: Option<(&'a Room, Occupancy)>,
     workspace: &mut TurnWorkspace<'a, N>,
-) -> Result<UnitId, Error> {
+) -> Result<(UnitId, Option<CageOwner>), Error> {
     if memory.is_some() != (units.profile == KernelProfile::Context) {
         return Err(Error::Unsupported);
     }
@@ -391,6 +461,9 @@ fn publish_with_plan<'a, const N: usize>(
         views.plan(&mut plan)?;
     }
     plan.insert(&units.state).expect("Unit owner");
+    if let Some((room, _)) = creator {
+        plan.insert(&room.state).expect("creating Room");
+    }
     if let Some(nest) = memory {
         nest.plan(&mut plan)?;
     }
@@ -403,6 +476,11 @@ fn publish_with_plan<'a, const N: usize>(
             .map_err(crate::basis::nest::Error::Pend)?;
     }
     plan.acquire(TurnMode::Slow, |held| {
+        if let Some((room, occupancy)) = creator {
+            held.access(&room.state)
+                .expect("creating Room")
+                .check_occupied(occupancy)?;
+        }
         if let Some(grant) = grant {
             let authority = grant
                 .resolve(held)
@@ -436,8 +514,15 @@ fn publish_with_plan<'a, const N: usize>(
             .reference()
             .and_then(|reference| reference.position());
         let result = (|| {
-            if let Some(space) = space {
-                binding.cage = Some(space.bind(held)?);
+            let prepared = space.map(|target| target.immediate(held)).transpose()?;
+            if let Some(target) = &prepared {
+                match target.bind(held) {
+                    Ok(cage) => binding.cage = Some(cage),
+                    Err(error) => {
+                        prepared.expect("binding candidate").cancel(held);
+                        return Err(error.into());
+                    }
+                }
             }
             if let Err((binding, error)) = held
                 .access(&units.state)
@@ -447,9 +532,12 @@ fn publish_with_plan<'a, const N: usize>(
                 if let Some(space) = binding.cage {
                     space.release(held);
                 }
+                if let Some(prepared) = prepared {
+                    prepared.cancel(held);
+                }
                 return Err(error.into());
             }
-            Ok(unit)
+            Ok((unit, prepared.and_then(|target| target.publish(held))))
         })();
         if result.is_err()
             && let Some(nest) = memory

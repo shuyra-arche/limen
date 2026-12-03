@@ -3,7 +3,7 @@
 use super::{ContextId, Nest};
 use crate::{
     basis::{nest::Error, unit::UnitId},
-    metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError},
+    metal::identity::treaty::{Entry, GenerationTable, Key, Reservation, ReserveError},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,16 +33,32 @@ pub(crate) struct Members {
 }
 
 impl Members {
-    pub(crate) fn insert(&mut self, context: ContextId, unit: UnitId) -> Result<Key<usize>, Error> {
-        let reservation = self.records.reserve().map_err(|error| match error {
+    pub(crate) fn reserve(&mut self) -> Result<Reservation<usize>, Error> {
+        self.records.reserve().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
-        })?;
+        })
+    }
+
+    pub(crate) fn publish(
+        &mut self,
+        reservation: Reservation<usize>,
+        context: ContextId,
+        unit: UnitId,
+    ) -> Key<usize> {
         let key = reservation.key();
         self.records
             .publish(reservation, Member { context, unit })
             .expect("original reserved member");
-        Ok(key)
+        key
+    }
+
+    pub(crate) fn cancel(&mut self, reservation: Reservation<usize>) {
+        let returned = self
+            .records
+            .cancel(reservation)
+            .expect("original private member");
+        self.records.release(returned).expect("cancelled member");
     }
 
     pub(crate) fn remove(
