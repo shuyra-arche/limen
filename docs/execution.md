@@ -104,6 +104,13 @@ creator from the running occupancy and accepts the applicable Cage, Context
 and supervisor permissions. Publication rechecks those permissions and the
 admission gates.
 
+The accepted history owns both its immutable original request and its current
+Prepared, Published or Cancelled stage. An empty slot has no accepted history.
+Stage changes leave the larger request in resident storage. Immediate trusted
+creation shares the Unit, Cage and Context material publication and return
+rules; its uninterrupted joint Turn does not need a request slot or temporary
+Existing Cage borrow.
+
 `publish_unit` makes the child, direct edge, selected bindings, promised
 initial grants and creation receipt visible together. A failed publish returns
 the processing credential. `cancel_unit` returns the unpublished material.
@@ -185,6 +192,14 @@ Sharing or moving an `INSPECT` holding carries the same claim on the terminal
 record. The last release or ancestor revocation permits collection once
 accepted observations and direct edges settle. Control rights alone retain
 no result. Every new result query checks its own authority.
+
+Each record retains up to four independent `INSPECT` branches by default.
+Before establishment, `UnitRecord::supply_inspection` can install resident
+`InspectionStorage<N>` with its own capacity. This quota is independent of
+member slots, accepted observers and the four grants permitted in one initial
+issue bundle. Creation preflights all promised initial `INSPECT` positions
+before reserving material and rechecks them at publication. Grant collection
+visits the supplied positions with constant temporary storage.
 
 `Current::wait_unit` observes one exact Unit with a supplied `sign::UnitWait`.
 An already Ended subject returns an event immediately. A parked observation

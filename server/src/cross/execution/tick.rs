@@ -83,7 +83,7 @@ pub(super) fn wait<const N: usize, const D: usize>(
         finite.map(|(sign, _)| sign),
         |held| {
             let units = held.access(&current.units.state).expect("Unit");
-            units.check_tick_result_slot(unit)?;
+            units.check_wait_result_slot(unit)?;
             let (binding, continuation) = units.live(unit)?;
             if binding.queue != Queue::Ordinary {
                 return Err(Error::Unsupported);
@@ -271,7 +271,7 @@ pub(super) fn deliver_tick_result<const N: usize>(
     let unit = original.unit();
     let live = match units.lifecycle(unit)? {
         Lifecycle::Live => {
-            units.check_tick_result_slot(unit)?;
+            units.check_wait_result_slot(unit)?;
             true
         }
         Lifecycle::Ending => false,

@@ -59,23 +59,16 @@ impl CageTarget {
 
     /// In a single uninterrupted commit the Turn already retains Existing
     /// storage. Existing synchronous callers need no temporary borrow slot.
-    pub(crate) fn bind_now(
-        self,
-        held: &mut TurnAccess<'_>,
-    ) -> Result<(CageBinding, PreparedCage), Error> {
-        let prepared = match self {
-            Self::Fresh(_) => self.prepare(held)?,
-            Self::Existing(reference) => PreparedCage {
-                target: self,
-                reference,
-                retention: None,
-            },
-        };
-        match prepared.bind(held) {
-            Ok(binding) => Ok((binding, prepared)),
-            Err(error) => {
-                prepared.cancel(held);
-                Err(error)
+    pub(crate) fn prepare_now(self, held: &mut TurnAccess<'_>) -> Result<PreparedCage, Error> {
+        match self {
+            Self::Fresh(_) => self.prepare(held),
+            Self::Existing(reference) => {
+                reference.locked(held)?.check_open()?;
+                Ok(PreparedCage {
+                    target: self,
+                    reference,
+                    retention: None,
+                })
             }
         }
     }

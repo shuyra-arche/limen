@@ -38,7 +38,7 @@ pub(super) fn wait<'a>(
     let parked = plan.acquire(TurnMode::Slow, |held| {
         let (subject, inspect) = authorize(&source, held, UnitRights::INSPECT)?;
         let pool = held.access(&units.state).expect("Unit");
-        pool.check_tick_result_slot(current.unit)?;
+        pool.check_wait_result_slot(current.unit)?;
         let (binding, context) = pool.live(current.unit)?;
         if binding.queue != Queue::Ordinary {
             return Err(Error::Unsupported);
@@ -140,7 +140,7 @@ pub fn service_unit_wait(
         let pool = held.access(&units.state).expect("Unit");
         let deliver = match pool.lifecycle(original.unit())? {
             Lifecycle::Live => {
-                pool.check_tick_result_slot(original.unit())?;
+                pool.check_wait_result_slot(original.unit())?;
                 true
             }
             Lifecycle::Ending => false,

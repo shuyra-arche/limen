@@ -133,6 +133,8 @@ struct UnitEntry {
 
 struct Participant {
     round: NonZeroU64,
+    // Closing admission does not settle the original occupancy. All four
+    // combinations with `occupied` are valid through native departure.
     detaching: bool,
     processor: ProcessorId,
     occupied: Option<usize>,

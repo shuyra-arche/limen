@@ -203,15 +203,6 @@ impl State {
             .ok_or(Error::Gone)
     }
 
-    pub(crate) fn retain(
-        &mut self,
-        binding: ContextRef,
-        unit: crate::basis::unit::UnitId,
-    ) -> Result<ExecutionRef, Error> {
-        let prepared = self.prepare_execution(binding, unit)?;
-        Ok(self.publish_execution(prepared))
-    }
-
     pub(crate) fn prepare_execution(
         &mut self,
         binding: ContextRef,

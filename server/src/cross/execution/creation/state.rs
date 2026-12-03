@@ -2,7 +2,7 @@
 
 use core::{num::NonZeroU64, ptr};
 
-use super::{Creation, Error, PreparedCage, PreparedExecution, Request, UnitReservation};
+use super::{Creation, Error, Request, materials::Materials};
 use crate::{
     basis::{cage::CageOwner, unit::UnitId},
     metal::sync::treaty::TurnLock,
@@ -24,14 +24,7 @@ impl CreateReceipt {
     }
 }
 
-pub(super) struct Materials {
-    pub unit: UnitReservation,
-    pub cage: Option<PreparedCage>,
-    pub memory: Option<PreparedExecution>,
-}
-
 pub(super) enum Stage {
-    Vacant,
     Prepared {
         worker: NonZeroU64,
         materials: Materials,
@@ -42,14 +35,27 @@ pub(super) enum Stage {
 
 pub(super) struct Record {
     pub generation: Option<NonZeroU64>,
-    pub request: Option<Request>,
+    pub accepted: Option<Accepted>,
+}
+
+/// An accepted request keeps its original inputs through publication or
+/// cancellation. Only acknowledgment releases that history. Transitions move
+/// the smaller stage, leaving the original request in its resident slot.
+pub(super) struct Accepted {
+    pub request: Request,
     pub stage: Stage,
 }
 
 impl Record {
     #[inline(never)]
     pub(super) fn accept(&mut self, request: &Request) {
-        self.request = Some(*request);
+        assert!(self.accepted.is_none());
+        self.accepted = Some(Accepted {
+            request: *request,
+            // Preparation either installs its material in this same Turn or
+            // returns it before the cancellation tombstone becomes observable.
+            stage: Stage::Cancelled,
+        });
     }
 }
 
@@ -61,8 +67,7 @@ impl CreateSlot {
     pub const fn new() -> Self {
         Self(TurnLock::new(Record {
             generation: Some(NonZeroU64::MIN),
-            request: None,
-            stage: Stage::Vacant,
+            accepted: None,
         }))
     }
 
@@ -115,8 +120,10 @@ impl CreateKey {
     pub fn recall(self) -> Result<CreateStatus, Error> {
         self.slot.0.acquire(|record| {
             self.check(record)?;
-            Ok(match &record.stage {
-                Stage::Vacant => CreateStatus::Vacant,
+            let Some(accepted) = &record.accepted else {
+                return Ok(CreateStatus::Vacant);
+            };
+            Ok(match &accepted.stage {
                 Stage::Prepared { .. } => CreateStatus::InProgress,
                 Stage::Published(receipt) => CreateStatus::Published(receipt.repeat()),
                 Stage::Cancelled => CreateStatus::Cancelled,
@@ -129,7 +136,11 @@ impl CreateKey {
     pub fn take_over(self) -> Result<PreparedUnit, Error> {
         self.slot.0.acquire(|record| {
             self.check(record)?;
-            let Stage::Prepared { worker, .. } = &mut record.stage else {
+            let Some(Accepted {
+                stage: Stage::Prepared { worker, .. },
+                ..
+            }) = &mut record.accepted
+            else {
                 return Err(Error::State);
             };
             *worker = worker.checked_add(1).ok_or(Error::IdentityExhausted)?;
@@ -144,11 +155,13 @@ impl CreateKey {
     pub fn acknowledge(self) -> Result<(), Error> {
         self.slot.0.acquire(|record| {
             self.check(record)?;
-            if !matches!(record.stage, Stage::Published(..) | Stage::Cancelled) {
+            if !matches!(
+                record.accepted.as_ref().map(|accepted| &accepted.stage),
+                Some(Stage::Published(..) | Stage::Cancelled)
+            ) {
                 return Err(Error::State);
             }
-            record.request = None;
-            record.stage = Stage::Vacant;
+            record.accepted = None;
             record.generation = self.generation.checked_add(1);
             Ok(())
         })?
@@ -160,14 +173,13 @@ impl CreateKey {
         request: &Request,
     ) -> Result<Option<Creation>, Error> {
         self.check(record)?;
-        let Some(original) = &record.request else {
+        let Some(accepted) = &record.accepted else {
             return Ok(None);
         };
-        if !original.matches(request) {
+        if !accepted.request.matches(request) {
             return Err(Error::State);
         }
-        let outcome = match &record.stage {
-            Stage::Vacant => unreachable!("accepted request"),
+        let outcome = match &accepted.stage {
             Stage::Prepared { .. } => Ok(Creation::InProgress),
             Stage::Published(receipt) => Ok(Creation::Published(receipt.repeat())),
             Stage::Cancelled => Err(Error::Gone),
@@ -187,10 +199,11 @@ pub struct PreparedUnit {
 impl PreparedUnit {
     pub(super) fn request<'a>(&self, record: &'a Record) -> Result<&'a Request, Error> {
         self.key.check(record)?;
-        match &record.stage {
-            Stage::Prepared { worker, .. } if *worker == self.worker => {
-                Ok(record.request.as_ref().expect("accepted request"))
-            }
+        match &record.accepted {
+            Some(Accepted {
+                request,
+                stage: Stage::Prepared { worker, .. },
+            }) if *worker == self.worker => Ok(request),
             _ => Err(Error::Gone),
         }
     }

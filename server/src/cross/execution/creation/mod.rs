@@ -1,24 +1,21 @@
 //! Trusted staged construction of cooperative Units. The request retains its
 //! unpublished materials and historical receipt separately from Unit lifetime.
 
+pub(super) mod immediate;
+mod materials;
 mod state;
 
 use core::{mem, num::NonZeroU64, ptr};
 
-use super::{
-    Current, Error, UnitPool,
-    admission::{UNIT_PROJECTION_TURNS, ordinary_binding},
-    current::start,
-};
+use super::{Current, Error, UnitPool, current::start};
 use crate::{
     basis::{
-        cage::{self, CageBind, CageTarget, PreparedCage},
-        nest::{self, ContextPermit, PreparedExecution, UNIT_VIEW_LIMIT, mapping::ContextViews},
+        cage::{self, CageBind, CageTarget},
+        nest::{self, ContextPermit, UNIT_VIEW_LIMIT, mapping::ContextViews},
         pend::{HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
         unit::{
-            ExecutionMemory, KernelProfile, Origin, UnitId, UnitPermit, UnitReservation,
-            UnitRights,
+            KernelProfile, Origin, UnitId, UnitPermit, UnitRights,
             first_issue::{ISSUE_TURNS, UnitIssues},
         },
     },
@@ -28,8 +25,13 @@ use crate::{
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
+use immediate::ordinary_binding;
+use materials::Materials;
+use state::Stage;
 pub use state::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUnit};
-use state::{Materials, Stage};
+
+pub(super) const UNIT_PROJECTION_TURNS: usize =
+    1 + UNIT_VIEW_LIMIT * (4 + 2 * crate::basis::pend::MAX_DEPTH);
 
 /// Identity of an appointed kernel entry. Replays refer to the same descriptor
 /// even if the compiler merges machine code for two different functions.
@@ -136,6 +138,7 @@ impl Request {
         self.validate_permits(held)?;
         if let Some(issues) = &self.issues {
             issues.check(held).map_err(Error::Issue)?;
+            issues.check_capacity(held, self.units, id)?;
         }
         Ok(())
     }
@@ -325,45 +328,16 @@ fn reserve_materials(
         .reserve(start)?;
     assert_eq!(reservation.id, unit);
     held.access(&key.slot.0).expect("request").accept(request);
-    let cage = match request.cage.map(|space| space.prepare(held)).transpose() {
-        Ok(prepared) => prepared,
-        Err(error) => {
-            held.access(&request.units.state)
-                .expect("Unit owner")
-                .cancel_reserved(reservation);
-            held.access(&key.slot.0).expect("request").stage = Stage::Cancelled;
-            return Err(error.into());
-        }
-    };
-    let memory = match request
-        .memory
-        .map(|source| {
-            held.access(source.logical.state())
-                .expect("Nest owner")
-                .prepare_execution(source.logical, unit)
-        })
-        .transpose()
-    {
-        Ok(prepared) => prepared,
-        Err(error) => {
-            if let Some(cage) = cage {
-                cage.cancel(held);
-            }
-            held.access(&request.units.state)
-                .expect("Unit owner")
-                .cancel_reserved(reservation);
-            held.access(&key.slot.0).expect("request").stage = Stage::Cancelled;
-            return Err(error.into());
-        }
-    };
-    let worker = NonZeroU64::MIN;
-    held.access(&key.slot.0).expect("request").stage = Stage::Prepared {
-        worker,
-        materials: Materials {
-            unit: reservation,
-            cage,
-            memory,
-        },
+    let cage = request.cage.map(|target| target.prepare(held)).transpose();
+    let materials = Materials::prepare(held, request.units, reservation, cage, request.memory)?;
+    held.access(&key.slot.0)
+        .expect("request")
+        .accepted
+        .as_mut()
+        .expect("accepted request")
+        .stage = Stage::Prepared {
+        worker: NonZeroU64::MIN,
+        materials,
     };
     Ok(())
 }
@@ -382,48 +356,50 @@ pub fn publish_unit(prepared: PreparedUnit) -> Result<CreateReceipt, (Error, Pre
         with_creation(key, request, None, |held, views| {
             let record = held.access(&key.slot.0).expect("request");
             prepared.request(record)?;
-            let Stage::Prepared { materials, .. } = &record.stage else {
+            let Stage::Prepared { materials, .. } =
+                &record.accepted.as_ref().expect("accepted request").stage
+            else {
                 unreachable!()
             };
             let id = materials.unit.id;
             request.validate(held, views, id)?;
-            let slot = held.access(&key.slot.0).expect("request");
+            let accepted = held
+                .access(&key.slot.0)
+                .expect("request")
+                .accepted
+                .as_mut()
+                .expect("accepted request");
             let Stage::Prepared {
                 materials, worker, ..
-            } = mem::replace(&mut slot.stage, Stage::Vacant)
+            } = mem::replace(&mut accepted.stage, Stage::Cancelled)
             else {
                 unreachable!("validated private preparation");
             };
             let mut binding = ordinary_binding(request.entry.entry, Some(request.processor));
             binding.stoppable = request.entry.stoppable;
-            if let Some(cage) = &materials.cage {
-                match cage.bind(held) {
-                    Ok(relation) => binding.cage = Some(relation),
-                    Err(error) => {
-                        held.access(&key.slot.0).expect("request").stage =
-                            Stage::Prepared { worker, materials };
-                        return Err(error.into());
-                    }
+            binding.cage = match materials.bind_cage(held) {
+                Ok(cage) => cage,
+                Err(error) => {
+                    held.access(&key.slot.0)
+                        .expect("request")
+                        .accepted
+                        .as_mut()
+                        .expect("accepted request")
+                        .stage = Stage::Prepared { worker, materials };
+                    return Err(error);
                 }
-            }
-            if let Some(memory) = materials.memory {
-                let native = request.memory.expect("original Context");
-                let reference = held
-                    .access(native.logical.state())
-                    .expect("Nest owner")
-                    .publish_execution(memory);
-                binding.memory = ExecutionMemory::Context { reference, native };
-            }
-            let unit = held
-                .access(&request.units.state)
-                .expect("Unit owner")
-                .commit_reserved(materials.unit, binding, request.origin);
-            let fresh_cage = materials.cage.and_then(|cage| cage.publish(held));
+            };
+            let receipt =
+                materials.publish(held, request.units, binding, request.memory, request.origin);
             if let Some(issues) = &request.issues {
-                issues.publish(held, request.units, unit);
+                issues.publish(held, request.units, receipt.unit);
             }
-            let receipt = CreateReceipt { unit, fresh_cage };
-            held.access(&key.slot.0).expect("request").stage = Stage::Published(receipt.repeat());
+            held.access(&key.slot.0)
+                .expect("request")
+                .accepted
+                .as_mut()
+                .expect("accepted request")
+                .stage = Stage::Published(receipt.repeat());
             Ok(receipt)
         })
     };
@@ -446,9 +422,10 @@ impl CreateKey {
 fn cancel(key: CreateKey, owner: Option<&PreparedUnit>) -> Result<(), Error> {
     let request = key.slot.0.acquire(|record| {
         key.check(record)?;
-        match &record.stage {
+        let accepted = record.accepted.as_ref().ok_or(Error::State)?;
+        match &accepted.stage {
             Stage::Prepared { .. } => {
-                let request = record.request.as_ref().expect("accepted request");
+                let request = &accepted.request;
                 Ok(Some((
                     request.units,
                     request.cage,
@@ -478,26 +455,17 @@ fn cancel(key: CreateKey, owner: Option<&PreparedUnit>) -> Result<(), Error> {
         if let Some(prepared) = owner {
             prepared.request(record)?;
         }
-        match &record.stage {
+        let accepted = record.accepted.as_mut().ok_or(Error::State)?;
+        match &accepted.stage {
             Stage::Cancelled if owner.is_none() => return Ok(()),
             Stage::Prepared { .. } => {}
             _ => return Err(Error::State),
         }
-        let Stage::Prepared { materials, .. } = mem::replace(&mut record.stage, Stage::Cancelled)
+        let Stage::Prepared { materials, .. } = mem::replace(&mut accepted.stage, Stage::Cancelled)
         else {
             unreachable!("original prepared request");
         };
-        if let Some(prepared) = materials.memory {
-            held.access(memory.expect("original Context").state())
-                .expect("Nest owner")
-                .cancel_execution(prepared);
-        }
-        if let Some(cage) = materials.cage {
-            cage.cancel(held);
-        }
-        held.access(&units.state)
-            .expect("Unit owner")
-            .cancel_reserved(materials.unit);
+        materials.cancel(held, units, memory);
         Ok(())
     })?
 }
