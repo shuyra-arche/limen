@@ -69,11 +69,9 @@ unsafe impl<F: Format> TableFormat for F {
     }
 
     fn claims(self, _level: usize) {}
-    #[cfg(limen_cooperative)]
     fn claimed(self, _: &(), _index: usize) -> bool {
         false
     }
-    #[cfg(limen_cooperative)]
     fn borrowed(self, _: (), _index: usize) -> bool {
         false
     }
