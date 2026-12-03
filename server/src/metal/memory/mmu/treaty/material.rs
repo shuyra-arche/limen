@@ -1,7 +1,6 @@
 //! Material retained for an exact owned translation table node.
 
 use core::mem::MaybeUninit;
-#[cfg(limen_cooperative)]
 use core::ptr::NonNull;
 use limen_treaty::model::PhysicalRange;
 
@@ -66,7 +65,6 @@ pub unsafe trait TableMaterial: Sized + 'static {
     /// # Safety
     /// Use only while the exact page remains protected and retained. The
     /// configured backend governs native descriptor width and atomicity.
-    #[cfg(limen_cooperative)]
     unsafe fn live(
         &self,
         held: &mut Self::Turn<'_>,
@@ -85,3 +83,7 @@ pub unsafe trait TableMaterial: Sized + 'static {
         node: TableId,
     ) -> Result<Retired, Self::Error>;
 }
+
+#[cfg(test)]
+#[path = "../../../../../tests/metal/memory/mmu/material.rs"]
+mod tests;
