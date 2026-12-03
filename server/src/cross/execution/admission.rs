@@ -619,19 +619,22 @@ fn commit_binding(
     } else {
         None
     };
-    if let Err((binding, error)) = held
-        .access(&units.state)
-        .expect("Unit owner")
-        .publish(unit, binding, origin, start)
-    {
-        if let Some(space) = binding.cage {
-            space.release(held);
+    let pool = held.access(&units.state).expect("Unit owner");
+    let reservation = pool.check_origin(origin).and_then(|()| pool.reserve(start));
+    let reservation = match reservation {
+        Ok(reservation) => reservation,
+        Err(error) => {
+            if let Some(space) = binding.cage {
+                space.release(held);
+            }
+            if let Some(prepared) = prepared {
+                prepared.cancel(held);
+            }
+            return Err(error.into());
         }
-        if let Some(prepared) = prepared {
-            prepared.cancel(held);
-        }
-        return Err(error.into());
-    }
+    };
+    assert_eq!(reservation.id, unit);
+    pool.commit_reserved(reservation, binding, origin);
     Ok((unit, prepared.and_then(|target| target.publish(held))))
 }
 
