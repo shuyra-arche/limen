@@ -28,7 +28,7 @@ impl PositionAccess for CageStorage {
         index: usize,
     ) -> Result<&'a mut HoldingPosition, pend::Error> {
         let state = held.access(&self.state).ok_or(pend::Error::Protection)?;
-        if state.generation != epoch || matches!(state.phase, Phase::Vacant | Phase::Preparing) {
+        if state.generation != epoch || !matches!(state.phase, Phase::Open | Phase::Shutting) {
             return Err(pend::Error::Receiver);
         }
         state

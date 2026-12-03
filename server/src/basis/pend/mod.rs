@@ -8,8 +8,10 @@ mod leaf;
 mod record;
 mod reference;
 
+#[cfg(limen_target)]
 pub(super) use branch::derive;
 pub use branch::{BranchId, BranchRevoker, Sweep};
+#[cfg(limen_target)]
 pub(crate) use branch::{Discovery, MAX_DEPTH};
 pub(crate) use branch::{Registration, UseTarget};
 pub use holding::HoldingAccess;
@@ -20,6 +22,7 @@ pub(super) use holding::{
 pub(crate) use leaf::LeafAuthorization;
 use leaf::LeafSlot;
 use record::Admission;
+#[cfg(limen_target)]
 pub(super) use record::RecordStorage;
 pub use record::{DirectSlot, Pend, PendId, RecordSlot};
 pub(super) use reference::HoldingIdentity;

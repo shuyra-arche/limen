@@ -615,9 +615,9 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     }
 }
 
+#[cfg(limen_target)]
 impl<Permit: Copy + Send, Issuer: Send> RecordStorage<Permit, Issuer> {
     /// The founding issuer's optional receipt lives under its original record Turn.
-    #[cfg(limen_target)]
     pub(in crate::basis) fn issuer<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
@@ -630,7 +630,6 @@ impl<Permit: Copy + Send, Issuer: Send> RecordStorage<Permit, Issuer> {
 
     /// Preflight the precise next generation of a prepaid resident founding
     /// record. A pooled record would still need a fallible allocation.
-    #[cfg(limen_target)]
     pub(in crate::basis) fn resident_root_generation(
         &self,
         held: &mut TurnAccess<'_>,

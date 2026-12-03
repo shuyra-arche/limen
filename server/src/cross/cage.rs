@@ -2,21 +2,19 @@
 
 use crate::{
     basis::{
-        cage::{
-            self, CageBindingRef, CageOwner, CageRef, LocalHandle,
-        },
+        cage::{self, CageBindingRef, CageOwner, CageRef, LocalHandle},
         pend::{self, HoldingAccess},
     },
     metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
 };
 
 #[cfg(limen_target)]
+use super::execution::{Current, UnitPool};
+#[cfg(limen_target)]
 use crate::basis::{
     cage::{CageBinding, Cancel, LocalReceive},
     unit::{self, UnitId},
 };
-#[cfg(limen_target)]
-use super::execution::{Current, UnitPool};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceError {

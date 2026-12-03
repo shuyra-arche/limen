@@ -82,6 +82,7 @@ const SUPPLIED_BINDINGS: usize = 4;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
     Vacant,
+    #[cfg(limen_target)]
     Preparing,
     Open,
     Shutting,
@@ -137,7 +138,9 @@ impl State {
         match self.phase {
             Phase::Open => Ok(()),
             Phase::Shutting => Err(Error::Shutting),
-            Phase::Vacant | Phase::Preparing => Err(Error::Gone),
+            Phase::Vacant => Err(Error::Gone),
+            #[cfg(limen_target)]
+            Phase::Preparing => Err(Error::Gone),
         }
     }
 }
@@ -217,7 +220,7 @@ impl CageRef {
 
     fn check(self, state: &State) -> Result<(), Error> {
         if state.generation != Some(self.generation)
-            || matches!(state.phase, Phase::Vacant | Phase::Preparing)
+            || !matches!(state.phase, Phase::Open | Phase::Shutting)
         {
             return Err(Error::Gone);
         }

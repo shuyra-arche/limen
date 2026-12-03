@@ -1,12 +1,13 @@
 //! Receipt identities, audiences and protected delivery.
 
-use crate::basis::pend::{
-    self, BranchRevoker, DeliveryMode, HoldingAccess, Installation, RecordSlot, RecordStorage,
-};
+#[cfg(limen_target)]
+use crate::basis::pend::{self, BranchRevoker, RecordSlot, RecordStorage};
+use crate::basis::pend::{DeliveryMode, HoldingAccess, Installation};
 
+#[cfg(limen_target)]
+use super::CageBindingRef;
 use super::{
-    CageBindingRef, CageId, CageOwner, CageRef, Error, Generation, LocalHandle, State, TurnAccess,
-    TurnPlan,
+    CageId, CageOwner, CageRef, Error, Generation, LocalHandle, State, TurnAccess, TurnPlan,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,6 +39,7 @@ impl ReceiveState {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Audience {
     Owner,
+    #[cfg(limen_target)]
     Binding(CageBindingRef),
 }
 
@@ -89,6 +91,7 @@ impl State {
         self.check_open()?;
         // Make one abandoned obligation progress even when no separate
         // worker is running. The original receive table is the work index.
+        #[cfg(limen_target)]
         self.retire_abandoned_receive()?;
         let (slot, generation) = self
             .receive_positions()
@@ -186,6 +189,7 @@ impl State {
     /// The internal Unit audience has one exact binding and no reissue or
     /// delegation path. Its returned binding generation remains retired
     /// after reuse. Owner-held receipts have no automatic expiry proof.
+    #[cfg(limen_target)]
     pub(super) fn retire_abandoned_receive(&mut self) -> Result<bool, Error> {
         let retired = self
             .resident
@@ -220,8 +224,10 @@ impl State {
     fn delivery_destination(&mut self, receive: LocalReceive) -> Result<LocalHandle, Error> {
         self.check_open()?;
         let receipt = self.receipt(receive)?;
-        let (audience, state) = (receipt.audience, receipt.state);
-        let handle = state.destination()?;
+        #[cfg(limen_target)]
+        let audience = receipt.audience;
+        let handle = receipt.state.destination()?;
+        #[cfg(limen_target)]
         if matches!(audience, Audience::Binding(binding) if !self.has_binding(binding)) {
             return Err(Error::StaleBinding);
         }
@@ -233,6 +239,7 @@ impl CageRef {
     /// Advance at most one receive obligation whose exact internal binding
     /// permanently returned, while the Cage is open or shutting.
     /// An already published holding remains installed.
+    #[cfg(limen_target)]
     pub fn advance_receive_retirement(self) -> Result<bool, Error> {
         self.storage.state.acquire(|state| {
             self.check(state)?;
@@ -395,6 +402,7 @@ impl Delivery {
         Ok(self.publish(held))
     }
 
+    #[cfg(limen_target)]
     pub(crate) fn derive<Permit: Copy + Send>(
         self,
         held: &mut TurnAccess<'_>,
@@ -407,12 +415,14 @@ impl Delivery {
         Ok((self.publish(held), revoker))
     }
 
+    #[cfg(limen_target)]
     pub(in crate::basis) fn same_destination(&self, other: &Self) -> bool {
         self.handle == other.handle
     }
 
     /// Install a preflighted resident root in the original receiver and write
     /// that Cage's receipt in the same Turn as the enclosing group.
+    #[cfg(limen_target)]
     pub(in crate::basis) fn issue_root<Permit: Copy + Send, Issuer: Send>(
         &self,
         held: &mut TurnAccess<'_>,

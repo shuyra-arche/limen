@@ -1,11 +1,8 @@
 //! Private Fresh generations and retained Existing targets for Unit construction.
 
-use super::{CageRef, CageStorage};
 #[cfg(limen_target)]
-use super::{
-    CageBinding, CageBorrow, CageOwner, Error, Phase, State, TurnAccess,
-    TurnPlan,
-};
+use super::{CageBinding, CageBorrow, CageOwner, Error, Phase, State, TurnAccess, TurnPlan};
+use super::{CageRef, CageStorage};
 
 /// The trusted constructor supplies either vacant resident storage or the exact
 /// generation of an existing namespace whose binding gate will be rechecked.
