@@ -89,10 +89,6 @@ pub(crate) struct PreparedCage {
 }
 
 impl PreparedCage {
-    pub(crate) fn target(&self) -> CageTarget {
-        self.target
-    }
-
     fn private<'a>(&self, held: &'a mut TurnAccess<'_>) -> &'a mut State {
         let state = held
             .access(&self.reference.storage.state)
