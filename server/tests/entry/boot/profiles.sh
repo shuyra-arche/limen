@@ -37,22 +37,40 @@ expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_target' 'cargo::rustc-cfg=limen
 [[ -z $(build riscv64imac-unknown-none-elf riscv64 none | directives) ]]
 [[ -z $(build x86_64-unknown-uefi x86_64 none | directives) ]]
 [[ -z $(build aarch64-unknown-uefi x86_64 uefi | directives) ]]
-# Exercise the actual final-image build script with its direct dependency's metadata.
+# Exercise each actual consumer with its direct dependency's image metadata.
 CARGO_MANIFEST_DIR="$root/server/verify/build" \
     rustc --edition 2024 -D warnings --crate-name verification_build --crate-type rlib \
         "$root/server/verify/build/link.rs" -o "$scratch/libverification_build.rlib"
 rustc --edition 2024 -D warnings \
     --extern verification_build="$scratch/libverification_build.rlib" \
-    "$root/server/verify/build/image.rs" -o "$scratch/guest"
-guest() {
-    env -u DEP_LIMEN_SERVER_IMAGE_FORMAT -u DEP_LIMEN_SERVER_HANDOFF \
-        -u DEP_LIMEN_SERVER_LINKER_SCRIPT "$@" "$scratch/guest"
+    "$root/server/verify/build/image.rs" -o "$scratch/image"
+rustc --edition 2024 -D warnings \
+    --extern verification_build="$scratch/libverification_build.rlib" \
+    "$root/server/verify/guest/build.rs" -o "$scratch/guest"
+rustc --edition 2024 -D warnings \
+    --extern verification_build="$scratch/libverification_build.rlib" \
+    "$root/server/verify/guest/uefi/build.rs" -o "$scratch/uefi"
+consumer() {
+    local kind=$1
+    shift
+    env -u TARGET -u DEP_LIMEN_SERVER_IMAGE_FORMAT -u DEP_LIMEN_SERVER_HANDOFF \
+        -u DEP_LIMEN_SERVER_LINKER_SCRIPT "$@" "$scratch/$kind"
+}
+compile_cfg() {
+    awk '/^cargo::rustc-cfg=/'
 }
 link_args() {
     awk '/^cargo::rustc-link-arg=/'
 }
-elf_args=$(guest DEP_LIMEN_SERVER_IMAGE_FORMAT=elf DEP_LIMEN_SERVER_HANDOFF=sbi \
-    DEP_LIMEN_SERVER_LINKER_SCRIPT="$root/server/$linker" | link_args)
+elf=(TARGET=riscv64gc-unknown-none-elf DEP_LIMEN_SERVER_IMAGE_FORMAT=elf \
+    DEP_LIMEN_SERVER_HANDOFF=sbi DEP_LIMEN_SERVER_LINKER_SCRIPT="$root/server/$linker")
+image=$(consumer image "${elf[@]}")
+guest=$(consumer guest "${elf[@]}")
+expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_handoff="sbi"' \
+    'cargo::rustc-cfg=limen_guest_environment="riscv64-sbi-virt"')
+[[ $(compile_cfg <<<"$image") == "$expected" ]]
+[[ $(compile_cfg <<<"$guest") == "$expected" ]]
+[[ -z $(link_args <<<"$guest") ]]
 expected=$(printf '%s\n' 'cargo::rustc-link-arg=--undefined=LIMEN_TEST_PLATFORM' \
     'cargo::rustc-link-arg=--defsym=KERNEL_LOAD_ADDRESS=0x80200000' \
     'cargo::rustc-link-arg=--defsym=DTB_WINDOW_START=0x80200000' \
@@ -62,20 +80,51 @@ expected=$(printf '%s\n' 'cargo::rustc-link-arg=--undefined=LIMEN_TEST_PLATFORM'
     'cargo::rustc-link-arg=--entry=limen_test_image_entry' \
     'cargo::rustc-link-arg=--wrap=limen_switch_context' \
     'cargo::rustc-link-arg=--undefined=__real_limen_switch_context')
-[[ $elf_args == "$expected" ]]
+[[ $(link_args <<<"$image") == "$expected" ]]
 [[ -f "$root/server/verify/image/elf/linker.ld" ]]
-[[ $(guest DEP_LIMEN_SERVER_IMAGE_FORMAT=pecoff DEP_LIMEN_SERVER_HANDOFF=uefi | link_args) == \
-    'cargo::rustc-link-arg=/include:LIMEN_TEST_PLATFORM' ]]
+
+for target in aarch64-unknown-uefi x86_64-unknown-uefi; do
+    case "$target" in
+        aarch64-unknown-uefi) environment=aarch64-uefi-virt ;;
+        x86_64-unknown-uefi) environment=x86_64-uefi-q35 ;;
+    esac
+    pe=(TARGET="$target" DEP_LIMEN_SERVER_IMAGE_FORMAT=pecoff DEP_LIMEN_SERVER_HANDOFF=uefi)
+    image=$(consumer image "${pe[@]}")
+    guest=$(consumer guest "${pe[@]}")
+    fixture=$(consumer uefi "${pe[@]}")
+    expected=$(printf '%s\n' 'cargo::rustc-cfg=limen_handoff="uefi"' \
+        "cargo::rustc-cfg=limen_guest_environment=\"$environment\"")
+    [[ $(compile_cfg <<<"$image") == "$expected" ]]
+    [[ $(compile_cfg <<<"$guest") == "$expected" ]]
+    [[ $(link_args <<<"$image") == 'cargo::rustc-link-arg=/include:LIMEN_TEST_PLATFORM' ]]
+    [[ -z $(link_args <<<"$guest") ]]
+    [[ -z $(link_args <<<"$fixture") ]]
+done
+
 reject() {
-    if guest "$@" >"$scratch/rejected" 2>&1; then
-        echo 'unsupported image contract was accepted' >&2
+    if consumer "$@" >"$scratch/rejected" 2>&1; then
+        echo "unsupported image contract was accepted: $*" >&2
         exit 1
     fi
 }
-reject
-reject DEP_LIMEN_SERVER_IMAGE_FORMAT=elf DEP_LIMEN_SERVER_HANDOFF=sbi
-reject DEP_LIMEN_SERVER_IMAGE_FORMAT=elf DEP_LIMEN_SERVER_HANDOFF=uefi
-reject DEP_LIMEN_SERVER_IMAGE_FORMAT=pecoff DEP_LIMEN_SERVER_HANDOFF=sbi
-reject DEP_LIMEN_SERVER_IMAGE_FORMAT=pecoff DEP_LIMEN_SERVER_HANDOFF=uefi \
-    DEP_LIMEN_SERVER_LINKER_SCRIPT="$root/server/$linker"
+for kind in image guest; do
+    reject "$kind"
+    reject "$kind" TARGET=riscv64gc-unknown-none-elf DEP_LIMEN_SERVER_IMAGE_FORMAT=elf \
+        DEP_LIMEN_SERVER_LINKER_SCRIPT="$root/server/$linker"
+    reject "$kind" TARGET=aarch64-unknown-uefi DEP_LIMEN_SERVER_HANDOFF=uefi
+    reject "$kind" TARGET=riscv64gc-unknown-none-elf \
+        DEP_LIMEN_SERVER_IMAGE_FORMAT=elf DEP_LIMEN_SERVER_HANDOFF=sbi
+    reject "$kind" "${elf[@]}" DEP_LIMEN_SERVER_LINKER_SCRIPT=
+    reject "$kind" "${elf[@]}" DEP_LIMEN_SERVER_HANDOFF=uefi
+    reject "$kind" TARGET=aarch64-unknown-uefi \
+        DEP_LIMEN_SERVER_IMAGE_FORMAT=pecoff DEP_LIMEN_SERVER_HANDOFF=sbi
+    reject "$kind" "${pe[@]}" DEP_LIMEN_SERVER_LINKER_SCRIPT="$root/server/$linker"
+    reject "$kind" "${elf[@]}" TARGET=aarch64-unknown-uefi
+    reject "$kind" "${pe[@]}" TARGET=riscv64gc-unknown-none-elf
+    reject "$kind" "${elf[@]}" TARGET=riscv64imac-unknown-none-elf
+    reject "$kind" DEP_LIMEN_SERVER_IMAGE_FORMAT=elf DEP_LIMEN_SERVER_HANDOFF=sbi \
+        DEP_LIMEN_SERVER_LINKER_SCRIPT="$root/server/$linker"
+done
+reject uefi
+reject uefi "${elf[@]}"
 echo 'build profile contracts passed'

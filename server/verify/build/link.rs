@@ -1,8 +1,11 @@
-//! The common test-image linking contract, independent of test ownership.
+//! The common verification image contract, independent of test ownership.
 
 use std::{env, path::Path};
 
+/// Select the guest entry and environment, then link the final image.
 pub fn configure() {
+    let selection = selection();
+    selection.emit();
     let verify = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("verification workspace path");
@@ -10,33 +13,93 @@ pub fn configure() {
         "cargo::rerun-if-changed={}",
         verify.join("build/image.rs").display()
     );
-    println!(
-        "cargo::rerun-if-changed={}",
-        verify.join("build/link.rs").display()
+    match selection.image {
+        Image::Elf { script } => elf(verify, &script),
+        Image::PeCoff => println!("cargo::rustc-link-arg=/include:LIMEN_TEST_PLATFORM"),
+    }
+}
+
+/// Select guest-support's entry and default environment without linking an image.
+pub fn configure_guest() {
+    selection().emit();
+}
+
+/// Admit the UEFI loader fixture only for a selected PE/COFF + UEFI image.
+pub fn configure_uefi() {
+    assert!(
+        matches!(selection().image, Image::PeCoff),
+        "UEFI fixture requires a PE/COFF + UEFI image"
     );
-    // The direct Kernel dependency publishes the selected native image contract.
-    // Each final image package consumes that contract in its own build script.
+}
+
+enum Image {
+    Elf { script: String },
+    PeCoff,
+}
+
+struct Selection {
+    image: Image,
+    handoff: &'static str,
+    environment: &'static str,
+}
+
+impl Selection {
+    fn emit(&self) {
+        println!("cargo::rustc-check-cfg=cfg(limen_handoff, values(\"sbi\", \"uefi\"))");
+        println!(
+            "cargo::rustc-check-cfg=cfg(limen_guest_environment, values(\"riscv64-sbi-virt\", \"aarch64-uefi-virt\", \"x86_64-uefi-q35\"))"
+        );
+        println!("cargo::rustc-cfg=limen_handoff=\"{}\"", self.handoff);
+        println!(
+            "cargo::rustc-cfg=limen_guest_environment=\"{}\"",
+            self.environment
+        );
+    }
+}
+
+fn selection() -> Selection {
+    println!(
+        "cargo::rerun-if-changed={}/link.rs",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    // Every consumer reads its direct Kernel dependency's image contract.
     let image = env::var("DEP_LIMEN_SERVER_IMAGE_FORMAT")
         .expect("Kernel provider must export its image format");
     let handoff =
         env::var("DEP_LIMEN_SERVER_HANDOFF").expect("Kernel provider must export its handoff");
-    match (image.as_str(), handoff.as_str()) {
-        ("elf", "sbi") => elf(verify),
+    let (image, handoff) = match (image.as_str(), handoff.as_str()) {
+        ("elf", "sbi") => {
+            let script = env::var("DEP_LIMEN_SERVER_LINKER_SCRIPT")
+                .expect("Kernel provider must export its linker script");
+            assert!(!script.is_empty(), "Kernel linker script must not be empty");
+            (Image::Elf { script }, "sbi")
+        }
         ("pecoff", "uefi") => {
             assert!(
                 env::var_os("DEP_LIMEN_SERVER_LINKER_SCRIPT").is_none(),
                 "PE/COFF does not use the ELF linker script"
             );
-            println!("cargo::rustc-link-arg=/include:LIMEN_TEST_PLATFORM");
+            (Image::PeCoff, "uefi")
         }
         _ => panic!("unsupported verification image/handoff: {image}/{handoff}"),
+    };
+    let target = env::var("TARGET").expect("Cargo must select a verification target");
+    // These are Verify's supported test environments, not Kernel capabilities.
+    let environment = match (target.as_str(), &image, handoff) {
+        ("riscv64gc-unknown-none-elf", Image::Elf { .. }, "sbi") => "riscv64-sbi-virt",
+        ("aarch64-unknown-uefi", Image::PeCoff, "uefi") => "aarch64-uefi-virt",
+        ("x86_64-unknown-uefi", Image::PeCoff, "uefi") => "x86_64-uefi-q35",
+        _ => panic!("unsupported verification environment: {target}/{handoff}"),
+    };
+    Selection {
+        image,
+        handoff,
+        environment,
     }
 }
 
-fn elf(verify: &Path) {
+fn elf(verify: &Path, script: &str) {
     println!("cargo::rustc-link-arg=--undefined=LIMEN_TEST_PLATFORM");
-    let script = env::var("DEP_LIMEN_SERVER_LINKER_SCRIPT")
-        .expect("Kernel provider must export its linker script");
     println!("cargo::rustc-link-arg=--defsym=KERNEL_LOAD_ADDRESS=0x80200000");
     println!("cargo::rustc-link-arg=--defsym=DTB_WINDOW_START=0x80200000");
     println!("cargo::rustc-link-arg=--defsym=DTB_WINDOW_END=0x88000000");

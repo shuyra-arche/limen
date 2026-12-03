@@ -1,3 +1,3 @@
 fn main() {
-    assert!(std::env::var_os("DEP_LIMEN_SERVER_LINKER_SCRIPT").is_none());
+    verification_build::configure_uefi();
 }

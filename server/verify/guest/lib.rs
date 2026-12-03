@@ -4,15 +4,16 @@
 use core::{fmt::Write, panic::PanicInfo};
 
 pub use limen_server::entry::boot::Boot;
-#[cfg(target_arch = "riscv64")]
+#[cfg(limen_handoff = "sbi")]
 pub use limen_server::limen_riscv_major as major;
-#[cfg(target_os = "uefi")]
+#[cfg(limen_handoff = "uefi")]
 pub use uefi_fixture::load_major;
 
 pub mod bench;
 #[cfg(any(target_os = "uefi", all(target_arch = "riscv64", target_os = "none")))]
 #[path = "../../tests/basis/execution/resident.rs"]
 pub mod execution;
+mod machine;
 mod outcome;
 pub mod platform;
 pub use platform::Purpose;

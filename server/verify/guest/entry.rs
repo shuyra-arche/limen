@@ -80,10 +80,10 @@ macro_rules! entry {
         $($item)*
         $crate::declare!($platform, $purpose);
 
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(limen_handoff = "sbi")]
         $crate::entry!(@major $($stack, $nodes)?);
 
-        #[cfg(target_os = "uefi")]
+        #[cfg(limen_handoff = "uefi")]
         #[uefi::entry]
         fn main() -> uefi::Status {
             $crate::entry!(@load [$($stack, $nodes)?] $($prepare)?)

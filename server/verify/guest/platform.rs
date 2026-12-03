@@ -143,29 +143,6 @@ pub struct Platform {
 }
 
 impl Platform {
-    #[cfg(any(target_os = "none", target_os = "uefi"))]
-    pub const fn native(processors: u8) -> Self {
-        #[cfg(target_arch = "riscv64")]
-        let (board, firmware, interrupt) = (Board::Virt, Firmware::OpenSbi, Interrupt::Plic);
-        #[cfg(target_arch = "aarch64")]
-        let (board, firmware, interrupt) = (Board::Virt, Firmware::Aavmf, Interrupt::GicV3);
-        #[cfg(target_arch = "x86_64")]
-        let (board, firmware, interrupt) = (Board::Q35, Firmware::Ovmf, Interrupt::Apic);
-        Self {
-            board,
-            firmware,
-            interrupt,
-            processors,
-            aclint: false,
-            sstc: Setting::Default,
-            floating: Floating::Default,
-            vector: Vector::Default,
-            iommu: Iommu::None,
-            serial: Serial::Default,
-            devices: [None; DEVICE_LIMIT],
-        }
-    }
-
     pub const fn device(mut self, device: Device) -> Self {
         let mut index = 0;
         while index < DEVICE_LIMIT {
