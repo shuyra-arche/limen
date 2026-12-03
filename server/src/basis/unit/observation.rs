@@ -1,11 +1,13 @@
 //! Source-local registration and retention for completion observations.
 
-use super::{Error, UnitId, UnitRecord, Units};
-use crate::{
-    basis::sign::{UnitObservation, UnitWaitId},
-    metal::identity::treaty::Slot,
-};
+use super::Record;
+#[cfg(limen_target)]
+use super::{Error, Records, UnitId};
+use crate::{basis::sign::UnitObservation, metal::identity::treaty::Slot};
+#[cfg(limen_target)]
+use crate::basis::sign::UnitWaitId;
 
+#[cfg_attr(not(limen_target), expect(dead_code, reason = "native observation settlement is not yet portable"))]
 pub(super) enum Position {
     Vacant(Option<Slot>),
     Accepted(UnitObservation),
@@ -31,6 +33,7 @@ impl<const N: usize> Default for ObserverStorage<N> {
     }
 }
 
+#[cfg_attr(not(limen_target), expect(dead_code, reason = "native observation settlement is not yet portable"))]
 pub(super) enum Observers {
     Inline(Option<UnitObservation>),
     Supplied {
@@ -40,7 +43,7 @@ pub(super) enum Observers {
     },
 }
 
-impl<B> UnitRecord<B> {
+impl<B, M> Record<B, M> {
     /// Replace the single inline position before pool establishment. A used
     /// record or invalid replacement leaves the supply with its caller.
     pub fn supply_observers<const N: usize>(
@@ -77,7 +80,8 @@ impl Observers {
     }
 }
 
-impl<B: 'static> Units<B> {
+#[cfg(limen_target)]
+impl<B: 'static, M: 'static, S> Records<B, M, S> {
     pub(crate) fn prepare_observation(&mut self, unit: UnitId) -> Result<Slot, Error> {
         match &self.record(unit)?.inspection.observers {
             Observers::Inline(None) => Ok(Slot::new(0).expect("inline position")),

@@ -1,6 +1,6 @@
 //! Held Unit authority and external retention of an exact completion record.
 
-use super::{Error, Pool, UnitId, Units};
+use super::{Error, Pool, Records, UnitId};
 use crate::{
     basis::pend::{self, BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess},
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
@@ -71,7 +71,7 @@ impl From<TurnAcquireError> for PermitError {
     }
 }
 
-impl<B: 'static> Units<B> {
+impl<B: 'static, M: 'static, S> Records<B, M, S> {
     fn check_grant_capacity(&mut self, unit: UnitId, rights: UnitRights) -> Result<(), Error> {
         let inspection = &self.record(unit)?.inspection;
         if rights.contains(UnitRights::INSPECT) && inspection.available() == 0 {
@@ -90,7 +90,7 @@ impl<B: 'static> Units<B> {
     }
 }
 
-impl<B: 'static> Pool<B> {
+impl<B: 'static, M: 'static, S> Pool<B, M, S> {
     /// Appoint a fresh root holding from the trusted Unit pool. Each branch
     /// carrying INSPECT reserves its result retention before it becomes usable.
     pub fn issue_permit(
@@ -106,7 +106,7 @@ impl<B: 'static> Pool<B> {
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             let units = held.access(&self.state).expect("Unit owner");
-            units.live(unit)?;
+            units.require_live(unit)?;
             units.check_grant_capacity(unit, rights)?;
             let result = receiver.publish(held, UnitPermit::new(unit, rights))?;
             if rights.contains(UnitRights::INSPECT) {

@@ -238,7 +238,7 @@ impl Tree {
     }
 
     /// In-order successor of an indexed node under its owner's protection.
-    #[cfg(limen_target)]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn successor(&self, mut node: Slot) -> Option<Slot> {
         if let Some(mut next) = self.child(node, Side::Right) {
             while let Some(left) = self.child(next, Side::Left) {

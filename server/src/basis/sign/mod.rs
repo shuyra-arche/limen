@@ -11,13 +11,15 @@ mod grant;
     expect(dead_code, reason = "native wait consumers are not yet portable")
 )]
 mod tick;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 mod unit;
 
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub(crate) use unit::{UnitObservation, UnitWaitId};
 #[cfg(limen_target)]
-pub use unit::{UnitWait, UnitWaitOutcome};
+pub use unit::UnitWait;
+#[cfg(any(limen_target, test))]
+pub use unit::UnitWaitOutcome;
 
 pub use grant::{GrantError, SignPermit, SignRights, TickGrants};
 pub(crate) use tick::TickWaitId;

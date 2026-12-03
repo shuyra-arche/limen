@@ -8,26 +8,28 @@ pub use end::{End, ExecutionCause, ExecutionFault, FaultReason};
 pub use identity::{Origin, UnitId};
 pub use lifecycle::Lifecycle;
 
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub(crate) use identity::Scope;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 use lifecycle::State;
 
 #[cfg(limen_target)]
 mod binding;
+#[cfg(limen_target)]
+mod execution;
 #[cfg(all(limen_target, target_arch = "riscv64"))]
 pub mod fault;
 #[cfg(limen_target)]
 pub mod first_issue;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 mod inspection;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 mod members;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 mod observation;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 mod permit;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 mod record;
 #[cfg(limen_target)]
 mod stack;
@@ -35,21 +37,33 @@ mod stack;
 #[cfg(limen_target)]
 pub(crate) use binding::{ExecutionMemory, Queue};
 #[cfg(limen_target)]
-pub use binding::{KernelBinding, KernelProfile};
+pub use binding::KernelBinding;
 #[cfg(limen_target)]
+pub use execution::{KernelPool, UnitRecord};
+#[cfg(limen_target)]
+pub(crate) use execution::{UnitReservation, Units};
+#[cfg(any(limen_target, test))]
 pub use inspection::InspectionStorage;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub use members::{MemberPage, MemberStorage};
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub use observation::ObserverStorage;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub use permit::{PermitError, UnitPermit, UnitRights};
-#[cfg(limen_target)]
-pub use record::{Pool, UnitRecord};
-#[cfg(limen_target)]
-pub(crate) use record::{UnitReservation, Units};
+#[cfg(any(limen_target, test))]
+pub use record::{Pool, Record};
+#[cfg(any(limen_target, test))]
+pub(crate) use record::Records;
 #[cfg(limen_target)]
 pub use stack::Stacks;
+
+/// The placement policy supplied for this Unit pool.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum KernelProfile {
+    Direct,
+    /// Retain the original Context and its actual source throughout execution.
+    Context,
+}
 
 use crate::metal::sync::treaty::TurnAcquireError;
 

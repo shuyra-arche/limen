@@ -1,6 +1,6 @@
 //! Resident result-retention capacity, independent of founding grants and waits.
 
-use super::{Error, Pool, State, UnitId, UnitRecord, Units, observation::Observers};
+use super::{Error, Pool, Record, Records, State, UnitId, observation::Observers};
 use crate::{
     basis::pend::{HoldingAccess, WeakGrant},
     metal::identity::treaty::Slot,
@@ -130,7 +130,7 @@ impl Inspection {
     }
 }
 
-impl<B> UnitRecord<B> {
+impl<B, M> Record<B, M> {
     /// Replace the four inline positions before establishment. A rejected
     /// supply remains with the caller. Observation and member quotas are
     /// unchanged; founding grants must fit this record's actual capacity.
@@ -160,9 +160,10 @@ impl<B> UnitRecord<B> {
     }
 }
 
-impl<B: 'static> Units<B> {
+impl<B: 'static, M: 'static, S> Records<B, M, S> {
     /// A private candidate is not a live Unit. Match its next generation and
     /// reserved/vacant slot while the constructor holds the original pool.
+    #[cfg(limen_target)]
     pub(crate) fn check_initial_inspect(
         &self,
         candidate: UnitId,
@@ -188,7 +189,7 @@ impl<B: 'static> Units<B> {
     }
 }
 
-impl<B: 'static> Pool<B> {
+impl<B: 'static, M: 'static, S> Pool<B, M, S> {
     /// Sweep this record's supplied capacity for terminal INSPECT branches.
     /// Each position is sampled under the Unit Turn, checked under its Pend
     /// ancestry and removed only after matching the original position again.
