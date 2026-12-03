@@ -4,7 +4,7 @@ use super::{INSPECT_BRANCHES, Pool, UnitId, UnitPermit, UnitRights};
 use crate::{
     basis::{
         cage::{self, CageOwner, Delivery, LocalReceive},
-        pend::{self, BranchRevoker, RecordSlot},
+        pend::{self, BranchRevoker, RecordStorage},
     },
     metal::{
         identity::treaty::Generation,
@@ -14,7 +14,7 @@ use crate::{
 use core::ptr;
 
 /// One prepaid resident founding branch, reusable after Pend permits reuse.
-pub struct UnitGrantRoot(RecordSlot<UnitPermit, Issuer>);
+pub struct UnitGrantRoot(RecordStorage<UnitPermit, Issuer>);
 
 struct Issuer {
     last: Option<Generation>,
@@ -23,7 +23,7 @@ struct Issuer {
 
 impl UnitGrantRoot {
     pub const fn new() -> Self {
-        Self(RecordSlot::resident(Issuer {
+        Self(RecordStorage::resident(Issuer {
             last: None,
             ready: None,
         }))

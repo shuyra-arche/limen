@@ -1,7 +1,7 @@
 //! Receipt identities, audiences and protected delivery.
 
 use crate::basis::pend::{
-    self, BranchRevoker, DeliveryMode, HoldingAccess, Installation, RecordSlot,
+    self, BranchRevoker, DeliveryMode, HoldingAccess, Installation, RecordSlot, RecordStorage,
 };
 
 use super::{
@@ -412,7 +412,7 @@ impl Delivery {
     pub(in crate::basis) fn issue_root<Permit: Copy + Send, Issuer: Send>(
         &self,
         held: &mut TurnAccess<'_>,
-        storage: &'static RecordSlot<Permit, Issuer>,
+        storage: &'static RecordStorage<Permit, Issuer>,
         permit: Permit,
     ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         let receiver = self.check(held)?;

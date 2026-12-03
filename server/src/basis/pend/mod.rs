@@ -26,6 +26,8 @@ pub(super) use holding::{
 pub(crate) use leaf::LeafAuthorization;
 use leaf::LeafSlot;
 use record::Admission;
+#[cfg(limen_cooperative)]
+pub(super) use record::RecordStorage;
 pub use record::{DirectSlot, Pend, PendId, RecordSlot};
 #[cfg(any(limen_cooperative, test))]
 pub(super) use reference::HoldingIdentity;

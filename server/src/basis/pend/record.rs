@@ -380,7 +380,7 @@ pub struct RecordStorage<Permit: 'static, Placement: 'static> {
 }
 
 /// Supply a branch record independently of the receiver that will install it.
-pub type RecordSlot<Permit, Issuer = ()> = RecordStorage<Permit, Issuer>;
+pub type RecordSlot<Permit> = RecordStorage<Permit, ()>;
 
 /// Co-locate a supplied record and a direct receiving position in one Turn.
 /// The record and the receiver have independent generations and lifecycles.
@@ -645,7 +645,7 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
 }
 
 #[cfg(limen_cooperative)]
-impl<Permit: Copy + Send, Issuer: Send> RecordSlot<Permit, Issuer> {
+impl<Permit: Copy + Send, Issuer: Send> RecordStorage<Permit, Issuer> {
     /// The founding issuer's optional receipt lives under its original record Turn.
     pub(in crate::basis) fn issuer<'a>(
         &'static self,
