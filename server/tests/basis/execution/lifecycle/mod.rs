@@ -29,6 +29,8 @@ mod pool;
 #[path = "../../../entry/boot/material/pool.rs"]
 mod pool_material;
 mod retirement;
+#[path = "../../unit/creation.rs"]
+mod creation;
 #[path = "../../unit/supervision.rs"]
 mod supervision;
 #[path = "../tick.rs"]
@@ -556,6 +558,7 @@ fn schedule(initial: &'static Initial) -> ! {
         ),
         Ok(None)
     );
+    creation::check(limen_server::metal::processor::treaty::ProcessorId::new(replaced.processor()));
     permits::check();
     supervision::check();
     bound_cage::check();

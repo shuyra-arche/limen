@@ -1,0 +1,150 @@
+//! Original request history, exclusive takeover, private preparation and first delivery.
+
+use super::{dispatch, execution, finish};
+use limen_server::{
+    basis::{
+        cage::{self, CageOwner, CageStorage, CageTarget, CloseProgress},
+        unit::{End, Origin, UnitRights, first_issue::{UnitGrant, UnitGrantRoot, UnitIssues}},
+    },
+    cross::execution::{
+        self as handoff, Error,
+        creation::{self, CreateInput, CreateSlot, CreateStatus, Creation, KernelStart, PreparedUnit},
+    },
+    metal::{processor::treaty::ProcessorId, sync::treaty::TurnMode::Slow},
+};
+
+static SLOT: CreateSlot = CreateSlot::new();
+static FRESH: CageStorage = CageStorage::new();
+static EXISTING: CageStorage = CageStorage::new();
+static RECEIVER: CageStorage = CageStorage::new();
+static SUBMIT_ROOT: UnitGrantRoot = UnitGrantRoot::new();
+static STOP_ROOT: UnitGrantRoot = UnitGrantRoot::new();
+static ENTRY: KernelStart = KernelStart(|_| 21);
+static OTHER: KernelStart = KernelStart(|_| 22);
+
+fn prepared(request: CreateInput) -> PreparedUnit {
+    let key = SLOT.key().unwrap();
+    let Creation::Prepared(token) = (unsafe { creation::prepare_unit(key, request) }).unwrap() else {
+        panic!("new request must obtain one processing credential");
+    };
+    token
+}
+
+fn close(owner: &CageOwner) {
+    owner.begin_close().unwrap();
+    for _ in 0..32 {
+        if owner.advance_close(Slow).unwrap() == CloseProgress::Retired {
+            return;
+        }
+    }
+    panic!("fixture Cage retained an unexpected obligation");
+}
+
+pub(super) fn check(processor: ProcessorId) {
+    let resident = execution();
+    let units = &resident.units;
+    let input = CreateInput {
+        units,
+        processor,
+        entry: &ENTRY,
+        origin: Origin::default(),
+        cage: Some(CageTarget::Fresh(&FRESH)),
+        memory: None,
+        issues: None,
+        supervisor_permit: None,
+    };
+
+    let key = SLOT.key().unwrap();
+    let original = prepared(input);
+    assert!(FRESH.create().is_err());
+    assert!(matches!(unsafe { creation::prepare_unit(key, input) }, Ok(Creation::InProgress)));
+    assert!(matches!(unsafe { creation::prepare_unit(key, CreateInput { entry: &OTHER, ..input }) },
+        Err(Error::State)));
+    let recovered = key.take_over().unwrap();
+    assert!(matches!(creation::publish_unit(original), Err((Error::Gone, _))));
+    creation::cancel_unit(recovered).map_err(|(e, _)| e).unwrap();
+    assert!(matches!(key.recall(), Ok(CreateStatus::Cancelled)));
+    assert!(matches!(unsafe { creation::prepare_unit(key, input) }, Err(Error::Gone)));
+    key.acknowledge().unwrap();
+    assert!(matches!(key.recall(), Err(Error::Gone)));
+
+    // Repeated full prepare/cancel on the same physical supplies cannot
+    // progressively consume stacks, Unit slots or Fresh generations in use.
+    for _ in 0..5 {
+        let token = prepared(input);
+        let key = SLOT.key().unwrap();
+        key.cancel_pending().unwrap();
+        assert!(matches!(creation::publish_unit(token), Err((Error::Gone, _))));
+        key.acknowledge().unwrap();
+    }
+
+    let key = SLOT.key().unwrap();
+    let receipt = creation::publish_unit(prepared(input)).map_err(|(e, _)| e).unwrap();
+    let child = receipt.unit;
+    let owner = receipt.fresh_cage.unwrap();
+    assert!(units.cage(child).unwrap() == Some(owner.reference()));
+    handoff::submit(units, &resident.room, child).unwrap();
+    finish(child, dispatch(child), 21);
+    assert_eq!(units.reap(child), Ok(End::Returned { value: 21 }));
+    close(&owner);
+    let Creation::Published(original) = (unsafe { creation::prepare_unit(key, input) }).unwrap() else {
+        panic!("the reaped child did not retain its creation receipt");
+    };
+    assert_eq!(original.unit, child);
+    assert!(original.fresh_cage.unwrap().reference() == owner.reference());
+    key.acknowledge().unwrap();
+
+    let owner = EXISTING.create().unwrap();
+    let input = CreateInput { cage: Some(CageTarget::Existing(owner.reference())), ..input };
+    let key = SLOT.key().unwrap();
+    let token = prepared(input);
+    owner.begin_close().unwrap();
+    let Err((Error::Cage(cage::Error::Shutting), token)) = creation::publish_unit(token) else {
+        panic!("an Existing Cage closed before publication");
+    };
+    assert!(matches!(key.recall(), Ok(CreateStatus::InProgress)));
+    creation::cancel_unit(token).map_err(|(e, _)| e).unwrap();
+    key.acknowledge().unwrap();
+    close(&owner);
+
+    first_issue(CreateInput { cage: None, ..input });
+}
+
+fn first_issue(input: CreateInput) {
+    let owner = RECEIVER.create().unwrap();
+    let submit = owner.reserve().unwrap();
+    let stop = owner.reserve().unwrap();
+    let group = UnitIssues::new([
+        UnitGrant::new(&SUBMIT_ROOT, &owner, submit, UnitRights::SUBMIT).unwrap(),
+        UnitGrant::new(&STOP_ROOT, &owner, stop, UnitRights::STOP).unwrap(),
+    ]).unwrap();
+    let key = SLOT.key().unwrap();
+    let token = prepared(CreateInput { issues: Some(group), ..input });
+    owner.cancel(stop).unwrap();
+    let Err((Error::Issue(_), token)) = creation::publish_unit(token) else {
+        panic!("a cancelled last receiver must reject the entire issue");
+    };
+    assert!(owner.result(submit).unwrap().is_none());
+    creation::cancel_unit(token).map_err(|(e, _)| e).unwrap();
+    key.acknowledge().unwrap();
+    owner.forget(stop).unwrap();
+    let stop = owner.reserve().unwrap();
+    let group = UnitIssues::new([
+        UnitGrant::new(&SUBMIT_ROOT, &owner, submit, UnitRights::SUBMIT).unwrap(),
+        UnitGrant::new(&STOP_ROOT, &owner, stop, UnitRights::STOP).unwrap(),
+    ]).unwrap();
+    let input = CreateInput { issues: Some(group), ..input };
+    let key = SLOT.key().unwrap();
+    let receipt = creation::publish_unit(prepared(input)).map_err(|(e, _)| e).unwrap();
+    let handles = (owner.result(submit).unwrap().unwrap(), owner.result(stop).unwrap().unwrap());
+    assert_ne!(handles.0, handles.1);
+    key.acknowledge().unwrap();
+    assert_eq!(owner.result(submit), Ok(Some(handles.0)));
+    assert_eq!(owner.result(stop), Ok(Some(handles.1)));
+    handoff::stop_dormant(input.units, &execution().room, receipt.unit).unwrap();
+    handoff::finish_end(input.units, &execution().room, receipt.unit).unwrap();
+    assert_eq!(input.units.reap(receipt.unit), Ok(End::Cancelled));
+    owner.forget(submit).unwrap();
+    owner.forget(stop).unwrap();
+    close(&owner);
+}
