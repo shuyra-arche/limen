@@ -33,16 +33,16 @@ pub(super) struct Materials {
 pub(super) enum Stage {
     Vacant,
     Prepared {
-        request: Request,
         worker: NonZeroU64,
         materials: Materials,
     },
-    Published(Request, CreateReceipt),
-    Cancelled(Request),
+    Published(CreateReceipt),
+    Cancelled,
 }
 
 pub(super) struct Record {
     pub generation: Option<NonZeroU64>,
+    pub request: Option<Request>,
     pub stage: Stage,
 }
 
@@ -54,6 +54,7 @@ impl CreateSlot {
     pub const fn new() -> Self {
         Self(TurnLock::new(Record {
             generation: Some(NonZeroU64::MIN),
+            request: None,
             stage: Stage::Vacant,
         }))
     }
@@ -110,8 +111,8 @@ impl CreateKey {
             Ok(match &record.stage {
                 Stage::Vacant => CreateStatus::Vacant,
                 Stage::Prepared { .. } => CreateStatus::InProgress,
-                Stage::Published(_, receipt) => CreateStatus::Published(receipt.repeat()),
-                Stage::Cancelled(_) => CreateStatus::Cancelled,
+                Stage::Published(receipt) => CreateStatus::Published(receipt.repeat()),
+                Stage::Cancelled => CreateStatus::Cancelled,
             })
         })?
     }
@@ -136,9 +137,10 @@ impl CreateKey {
     pub fn acknowledge(self) -> Result<(), Error> {
         self.slot.0.acquire(|record| {
             self.check(record)?;
-            if !matches!(record.stage, Stage::Published(..) | Stage::Cancelled(_)) {
+            if !matches!(record.stage, Stage::Published(..) | Stage::Cancelled) {
                 return Err(Error::State);
             }
+            record.request = None;
             record.stage = Stage::Vacant;
             record.generation = self.generation.checked_add(1);
             Ok(())
@@ -151,17 +153,18 @@ impl CreateKey {
         request: &Request,
     ) -> Result<Option<Creation>, Error> {
         self.check(record)?;
-        let (original, outcome) = match &record.stage {
-            Stage::Vacant => return Ok(None),
-            Stage::Prepared { request, .. } => (request, Ok(Creation::InProgress)),
-            Stage::Published(request, receipt) => {
-                (request, Ok(Creation::Published(receipt.repeat())))
-            }
-            Stage::Cancelled(request) => (request, Err(Error::Gone)),
+        let Some(original) = &record.request else {
+            return Ok(None);
         };
         if !original.matches(request) {
             return Err(Error::State);
         }
+        let outcome = match &record.stage {
+            Stage::Vacant => unreachable!("accepted request"),
+            Stage::Prepared { .. } => Ok(Creation::InProgress),
+            Stage::Published(receipt) => Ok(Creation::Published(receipt.repeat())),
+            Stage::Cancelled => Err(Error::Gone),
+        };
         outcome.map(Some)
     }
 }
@@ -175,12 +178,12 @@ pub struct PreparedUnit {
 }
 
 impl PreparedUnit {
-    pub(super) fn request(&self, record: &Record) -> Result<Request, Error> {
+    pub(super) fn request<'a>(&self, record: &'a Record) -> Result<&'a Request, Error> {
         self.key.check(record)?;
         match &record.stage {
-            Stage::Prepared {
-                request, worker, ..
-            } if *worker == self.worker => Ok(*request),
+            Stage::Prepared { worker, .. } if *worker == self.worker => {
+                Ok(record.request.as_ref().expect("accepted request"))
+            }
             _ => Err(Error::Gone),
         }
     }

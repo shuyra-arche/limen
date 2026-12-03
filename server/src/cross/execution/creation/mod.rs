@@ -63,7 +63,7 @@ impl KernelStart {
 /// Exact independently revocable branches for an admission made by a Unit.
 #[derive(Clone, Copy)]
 pub struct CreatePermits {
-    pub supervisor: HoldingAccess<UnitPermit>,
+    pub supervisor: Option<HoldingAccess<UnitPermit>>,
     pub cage: Option<HoldingAccess<CageBind>>,
     pub context: Option<HoldingAccess<ContextPermit>>,
 }
@@ -218,16 +218,16 @@ impl Current {
         mut request: CreateInput,
         permits: CreatePermits,
     ) -> Result<Creation, Error> {
-        if request.origin.supervisor.is_none()
+        if request.origin.supervisor.is_some() != permits.supervisor.is_some()
             || request
                 .supervisor_permit
-                .is_some_and(|grant| grant != permits.supervisor)
+                .is_some_and(|grant| Some(grant) != permits.supervisor)
             || matches!(request.cage, Some(CageTarget::Existing(_))) != permits.cage.is_some()
             || request.memory.is_some() != permits.context.is_some()
         {
             return Err(Error::Protection);
         }
-        request.supervisor_permit = Some(permits.supervisor);
+        request.supervisor_permit = permits.supervisor;
         self.prepare_current(
             key,
             request,
@@ -294,13 +294,14 @@ fn prepare(
             .expect("Unit owner")
             .reserve(start)?;
         assert_eq!(reservation.id, unit);
+        held.access(&key.slot.0).expect("request").request = Some(*request);
         let cage = match request.cage.map(|space| space.prepare(held)).transpose() {
             Ok(prepared) => prepared,
             Err(error) => {
                 held.access(&request.units.state)
                     .expect("Unit owner")
                     .cancel_reserved(reservation);
-                held.access(&key.slot.0).expect("request").stage = Stage::Cancelled(*request);
+                held.access(&key.slot.0).expect("request").stage = Stage::Cancelled;
                 return Err(error.into());
             }
         };
@@ -321,13 +322,12 @@ fn prepare(
                 held.access(&request.units.state)
                     .expect("Unit owner")
                     .cancel_reserved(reservation);
-                held.access(&key.slot.0).expect("request").stage = Stage::Cancelled(*request);
+                held.access(&key.slot.0).expect("request").stage = Stage::Cancelled;
                 return Err(error.into());
             }
         };
         let worker = NonZeroU64::MIN;
         held.access(&key.slot.0).expect("request").stage = Stage::Prepared {
-            request: *request,
             worker,
             materials: Materials {
                 unit: reservation,
@@ -344,8 +344,13 @@ fn prepare(
 pub fn publish_unit(prepared: PreparedUnit) -> Result<CreateReceipt, (Error, PreparedUnit)> {
     let key = prepared.key;
     let publish = || {
-        let request = key.slot.0.acquire(|record| prepared.request(record))??;
-        with_creation(key, &request, None, |held, views| {
+        let mut stored = None;
+        key.slot.0.acquire(|record| {
+            stored = Some(*prepared.request(record)?);
+            Ok::<_, Error>(())
+        })??;
+        let request = stored.as_ref().expect("original preparation");
+        with_creation(key, request, None, |held, views| {
             let record = held.access(&key.slot.0).expect("request");
             prepared.request(record)?;
             let Stage::Prepared { materials, .. } = &record.stage else {
@@ -366,11 +371,8 @@ pub fn publish_unit(prepared: PreparedUnit) -> Result<CreateReceipt, (Error, Pre
                 match cage.bind(held) {
                     Ok(relation) => binding.cage = Some(relation),
                     Err(error) => {
-                        held.access(&key.slot.0).expect("request").stage = Stage::Prepared {
-                            request,
-                            worker,
-                            materials,
-                        };
+                        held.access(&key.slot.0).expect("request").stage =
+                            Stage::Prepared { worker, materials };
                         return Err(error.into());
                     }
                 }
@@ -392,8 +394,7 @@ pub fn publish_unit(prepared: PreparedUnit) -> Result<CreateReceipt, (Error, Pre
                 issues.publish(held, request.units, unit);
             }
             let receipt = CreateReceipt { unit, fresh_cage };
-            held.access(&key.slot.0).expect("request").stage =
-                Stage::Published(request, receipt.repeat());
+            held.access(&key.slot.0).expect("request").stage = Stage::Published(receipt.repeat());
             Ok(receipt)
         })
     };
@@ -417,24 +418,30 @@ fn cancel(key: CreateKey, owner: Option<&PreparedUnit>) -> Result<(), Error> {
     let request = key.slot.0.acquire(|record| {
         key.check(record)?;
         match &record.stage {
-            Stage::Prepared { request, .. } => Ok(Some(*request)),
-            Stage::Cancelled(_) if owner.is_none() => Ok(None),
+            Stage::Prepared { .. } => {
+                let request = record.request.as_ref().expect("accepted request");
+                Ok(Some((
+                    request.units,
+                    request.cage,
+                    request.memory.map(|memory| memory.logical),
+                )))
+            }
+            Stage::Cancelled if owner.is_none() => Ok(None),
             _ => Err(Error::State),
         }
     })??;
-    let Some(request) = request else {
+    let Some((units, cage, memory)) = request else {
         return Ok(());
     };
     let mut workspace = TurnWorkspace::<4>::new();
     let mut plan = workspace.plan();
     plan.insert(&key.slot.0).expect("request");
-    plan.insert(&request.units.state).expect("Unit owner");
-    if let Some(cage) = request.cage {
+    plan.insert(&units.state).expect("Unit owner");
+    if let Some(cage) = cage {
         cage.plan(&mut plan);
     }
-    if let Some(memory) = request.memory {
-        plan.insert(memory.logical.state())
-            .expect("original Nest owner");
+    if let Some(memory) = memory {
+        plan.insert(memory.state()).expect("original Nest owner");
     }
     plan.acquire(TurnMode::Slow, |held| {
         let record = held.access(&key.slot.0).expect("request");
@@ -443,24 +450,23 @@ fn cancel(key: CreateKey, owner: Option<&PreparedUnit>) -> Result<(), Error> {
             prepared.request(record)?;
         }
         match &record.stage {
-            Stage::Cancelled(_) if owner.is_none() => return Ok(()),
+            Stage::Cancelled if owner.is_none() => return Ok(()),
             Stage::Prepared { .. } => {}
             _ => return Err(Error::State),
         }
-        let Stage::Prepared { materials, .. } =
-            mem::replace(&mut record.stage, Stage::Cancelled(request))
+        let Stage::Prepared { materials, .. } = mem::replace(&mut record.stage, Stage::Cancelled)
         else {
             unreachable!("original prepared request");
         };
-        if let Some(memory) = materials.memory {
-            held.access(request.memory.expect("original Context").logical.state())
+        if let Some(prepared) = materials.memory {
+            held.access(memory.expect("original Context").state())
                 .expect("Nest owner")
-                .cancel_execution(memory);
+                .cancel_execution(prepared);
         }
         if let Some(cage) = materials.cage {
             cage.cancel(held);
         }
-        held.access(&request.units.state)
+        held.access(&units.state)
             .expect("Unit owner")
             .cancel_reserved(materials.unit);
         Ok(())
@@ -475,15 +481,36 @@ fn with_creation<R>(
     room: Option<&Room>,
     operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
 ) -> Result<R, Error> {
-    if request.memory.is_some() {
-        with_workspace::<{ 6 + UNIT_PROJECTION_TURNS + ISSUE_TURNS + 3 * HOLDING_TURNS }, _>(
-            key, request, room, operation,
+    if let Some(memory) = request.memory {
+        with_context(key, request, room, memory, operation)
+    } else if request.issues.is_some()
+        || request.supervisor_permit.is_some()
+        || request.delegated.is_some()
+    {
+        with_workspace::<{ 4 + ISSUE_TURNS + 2 * HOLDING_TURNS }, _>(
+            key, request, room, None, operation,
         )
-    } else if request.issues.is_some() || request.supervisor_permit.is_some() {
-        with_workspace::<{ 4 + ISSUE_TURNS + 2 * HOLDING_TURNS }, _>(key, request, room, operation)
     } else {
-        with_workspace::<4, _>(key, request, room, operation)
+        with_workspace::<4, _>(key, request, room, None, operation)
     }
+}
+
+#[inline(never)]
+fn with_context<R>(
+    key: CreateKey,
+    request: &Request,
+    room: Option<&Room>,
+    memory: Binding,
+    operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
+) -> Result<R, Error> {
+    let views = memory.logical.unit_views(memory.qualification())?;
+    with_workspace::<{ 6 + UNIT_PROJECTION_TURNS + ISSUE_TURNS + 3 * HOLDING_TURNS }, _>(
+        key,
+        request,
+        room,
+        Some(&views),
+        operation,
+    )
 }
 
 // Keep the larger Context and projection plan out of direct Kernel entries.
@@ -492,12 +519,9 @@ fn with_workspace<const N: usize, R>(
     key: CreateKey,
     request: &Request,
     room: Option<&Room>,
+    views: Option<&Views>,
     operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
 ) -> Result<R, Error> {
-    let views = request
-        .memory
-        .map(|memory| memory.logical.unit_views(memory.qualification()))
-        .transpose()?;
     let mut workspace = TurnWorkspace::<N>::new();
     let mut plan = workspace.plan();
     plan.insert(&key.slot.0).expect("request");
@@ -507,7 +531,7 @@ fn with_workspace<const N: usize, R>(
     }
     if let Some(memory) = request.memory {
         memory.plan(&mut plan)?;
-        views.as_ref().expect("Context views").plan(&mut plan)?;
+        views.expect("Context views").plan(&mut plan)?;
     }
     if let Some(room) = room {
         plan.insert(&room.state).expect("current Room");
@@ -528,5 +552,5 @@ fn with_workspace<const N: usize, R>(
     if let Some(issues) = &request.issues {
         issues.plan(&mut plan);
     }
-    plan.acquire(TurnMode::Slow, |held| operation(held, views.as_ref()))?
+    plan.acquire(TurnMode::Slow, |held| operation(held, views))?
 }
