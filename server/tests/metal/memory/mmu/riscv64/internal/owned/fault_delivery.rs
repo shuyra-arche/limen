@@ -8,7 +8,7 @@ use limen_server::{
     basis::{
         nest::delivery,
         room::Occupancy,
-        unit::{End, fault::FaultSlot},
+        unit::{End, UnitId, fault::FaultSlot},
     },
     cross::execution::{self as handoff, Current, fault::Stopped},
     metal::sync::treaty::TurnLock,
@@ -16,6 +16,7 @@ use limen_server::{
 
 type Permit = pend::HoldingAccess<nest::ContextPermit>;
 static ORIGINAL: FaultSlot = FaultSlot::new();
+static LAST_DELIVERED: TurnLock<Option<UnitId>> = TurnLock::new(None);
 static EXPECTED_TAIL: TurnLock<Option<u64>> = TurnLock::new(None);
 static WRITE_BEFORE_FAULT: TurnLock<Option<(u64, u64)>> = TurnLock::new(None);
 static INPUT: TurnLock<Option<(Permit, nest::SpanId, u64)>> = TurnLock::new(None);
@@ -93,6 +94,13 @@ fn run(current: &mut Current) -> u64 {
             )
             .unwrap();
         let value = read(address);
+        // The actual instruction returned on this Unit's stack. Its restored
+        // occupancy retains the original request until its native departure.
+        assert_eq!(
+            ORIGINAL.restoring().unwrap(),
+            Some(current.occupancy().unwrap())
+        );
+        assert!(ORIGINAL.request_for(current.id()).unwrap().is_some());
         if let Some(sentinel) = EXPECTED_TAIL.acquire(|s| s.take()).unwrap() {
             assert_eq!(
                 ((address + super::PAGE - 16) as *const u64).read_volatile(),
@@ -168,6 +176,15 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
             let r = Stopped::discover(&exec.units, &exec.room, &exec.dispatchers, leave)
                 .unwrap()
                 .deliver_peer(slot, smp::fault_sign(), Fast);
+            if let Ok(attempt) = r {
+                let previous = LAST_DELIVERED
+                    .acquire(|old| old.replace(leave.unit()))
+                    .unwrap();
+                if let Some(stale) = previous.filter(|old| *old != leave.unit()) {
+                    assert_eq!(ORIGINAL.request_for(stale), Ok(None));
+                }
+                assert_eq!(ORIGINAL.request_for(leave.unit()), Ok(Some(attempt)));
+            }
             RESULT.acquire(|s| assert!(s.replace(r).is_none())).unwrap();
         }
         Step::Park => {
@@ -215,7 +232,9 @@ pub(super) fn on_peer(exec: &'static Resident, slot: &ContextSlot, step: Step) {
             let original = LEAVE.acquire(|s| s.unwrap()).unwrap();
             let parked =
                 handoff::fault::Parked::discover(&exec.units, &exec.room, original.unit()).unwrap();
+            assert_eq!(ORIGINAL.restoring(), Ok(None));
             let next = parked.resume(&exec.dispatchers, smp::fault_sign()).unwrap();
+            assert_eq!(ORIGINAL.restoring(), Ok(None));
             if let Some(value) = expected {
                 let next = next.expect("original frame re-entered");
                 assert_eq!(next.unit(), original.unit());

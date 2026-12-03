@@ -332,7 +332,10 @@ pub fn end_page_fault(
             .expect("original stopped Unit");
         room.vacate(receipt).expect("original fault departure");
         if let Some((slot, binding)) = origin
-            && let Some(notice) = held.access(&slot.0).expect("fault").and_then(|s| s.notice)
+            && let Some(notice) = held
+                .access(&slot.0)
+                .expect("fault")
+                .and_then(|s| s.step.notice())
         {
             binding
                 .owner()

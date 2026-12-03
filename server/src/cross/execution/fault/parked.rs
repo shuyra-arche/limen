@@ -1,7 +1,7 @@
 //! Progress the original fault while its Unit is off the processor.
 use super::{
-    DispatchSet, Error, FaultNotice, FaultSlot, Occupancy, PageFaultReport, RecoveryAttempt, Room,
-    Sign, TurnMode, TurnWorkspace, UnitPool, check_dispatchers, pend,
+    DispatchSet, Error, FaultSlot, FaultStep, FaultWait, Occupancy, RecoveryAttempt, Room, Sign,
+    TurnMode, TurnWorkspace, UnitPool, check_dispatchers, pend,
 };
 
 /// A parked fault remains independently discoverable after the dispatcher
@@ -10,9 +10,7 @@ pub struct Parked<'a> {
     units: &'a UnitPool,
     room: &'a Room,
     slot: &'static FaultSlot,
-    notice: FaultNotice,
-    report: PageFaultReport,
-    tock: crate::basis::sign::TockId,
+    wait: FaultWait,
 }
 impl<'a> Parked<'a> {
     pub fn discover(
@@ -29,41 +27,39 @@ impl<'a> Parked<'a> {
             .0
             .acquire(|s| s.filter(|s| s.unit == unit))?
             .ok_or(Error::Gone)?;
-        let (tock, report) = state.wait.ok_or(Error::Gone)?;
+        let wait = state.step.parked().ok_or(Error::Gone)?;
         Ok(Self {
             units,
             room,
             slot,
-            notice: state.notice.ok_or(Error::State)?,
-            report,
-            tock,
+            wait,
         })
     }
 
     fn binding(&self) -> Result<crate::cross::mapping::internal::Binding, Error> {
-        let original = self.notice.occupancy.unit();
+        let original = self.wait.notice.occupancy.unit();
         self.units.state.acquire(|u| {
             let (b, _) = u.live(original)?;
             b.memory
                 .reference()
-                .filter(|m| m.context() == self.notice.target.context)
+                .filter(|m| m.context() == self.wait.notice.target.context)
                 .and(b.memory.native())
-                .filter(|native| native.context() == self.notice.target.context)
+                .filter(|native| native.context() == self.wait.notice.target.context)
                 .ok_or(Error::Gone)
         })?
     }
 
-    fn check_wait<const N: usize>(
+    fn check_wait<'held, const N: usize>(
         &self,
-        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        held: &'held mut crate::metal::sync::treaty::TurnAccess<'_>,
         sign: &Sign<'_, N, Occupancy>,
-    ) -> Result<(), Error> {
+    ) -> Result<&'held FaultStep, Error> {
         let state = held
             .access(&self.slot.0)
             .expect("fault")
             .as_ref()
             .ok_or(Error::Gone)?;
-        if state.wait != Some((self.tock, self.report)) || state.notice != Some(self.notice) {
+        if state.step.parked() != Some(self.wait) {
             return Err(Error::Gone);
         }
         if state.sign != sign.identity()
@@ -71,7 +67,7 @@ impl<'a> Parked<'a> {
         {
             return Err(Error::Timing);
         }
-        Ok(())
+        Ok(&state.step)
     }
 
     /// The original Unit and source jointly replace one still unaccepted
@@ -82,7 +78,10 @@ impl<'a> Parked<'a> {
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
         let binding = self.binding()?;
-        let retry = binding.logical.owner().prepare_fault_retry(self.notice)?;
+        let retry = binding
+            .logical
+            .owner()
+            .prepare_fault_retry(self.wait.notice)?;
         let mut space = TurnWorkspace::<{ 11 + 3 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         retry.plan(&mut plan)?;
@@ -90,23 +89,28 @@ impl<'a> Parked<'a> {
         plan.insert(&self.slot.0).expect("fault");
         binding.plan(&mut plan)?;
         plan.acquire(mode, |held| {
-            self.check_wait(held, sign)?;
+            if !matches!(self.check_wait(held, sign)?, FaultStep::Armed(_)) {
+                return Err(Error::State);
+            }
             binding.check_continuation(held)?;
             let (b, _) = held
                 .access(&self.units.state)
                 .expect("Unit")
-                .live(self.notice.occupancy.unit())?;
+                .live(self.wait.notice.occupancy.unit())?;
             if !b.fault.is_some_and(|s| core::ptr::eq(s, self.slot))
                 || b.memory.native().map(|origin| origin.original.id) != Some(binding.original.id)
             {
                 return Err(Error::Gone);
             }
-            let next = retry.publish(held, self.notice)?;
+            let next = retry.publish(held, self.wait.notice)?;
             held.access(&self.slot.0)
                 .expect("fault")
                 .as_mut()
                 .expect("live Unit")
-                .notice = Some(next);
+                .step = FaultStep::Armed(FaultWait {
+                notice: next,
+                ..self.wait
+            });
             Ok(next.attempt)
         })?
     }
@@ -114,13 +118,13 @@ impl<'a> Parked<'a> {
     /// Accept a recovery notification into the ordinary Ready queue only while
     /// the original published view can still supply this access.
     pub fn wake<const N: usize>(&self, sign: &Sign<'_, N, Occupancy>) -> Result<bool, Error> {
-        let original = self.notice.occupancy;
+        let original = self.wait.notice.occupancy;
         let binding = self.binding()?;
         let result = binding
             .logical
             .owner()
             .with_recovery_ready::<{ 12 + 3 * pend::MAX_DEPTH }, _>(
-                self.notice.attempt,
+                self.wait.notice.attempt,
                 TurnMode::Slow,
                 |plan| {
                     plan.insert(&self.slot.0).expect("fault");
@@ -146,11 +150,16 @@ impl<'a> Parked<'a> {
                         .access_pair(&self.room.state, &sign.deadlines)
                         .expect("Room and Sign");
                     if !room.ready_after(original) {
-                        room.settle_timeout(original, self.tock)?;
+                        room.settle_timeout(original, self.wait.tock)?;
                         deadlines
-                            .withdraw(self.tock, original)
+                            .withdraw(self.wait.tock, original)
                             .expect("exact waiting registration");
                     }
+                    held.access(&self.slot.0)
+                        .expect("original fault")
+                        .as_mut()
+                        .expect("parked Unit")
+                        .step = FaultStep::Checking(self.wait);
                     Ok::<_, Error>(())
                 },
             )?;
@@ -165,13 +174,13 @@ impl<'a> Parked<'a> {
         plan.insert(&self.slot.0).expect("fault");
         plan.acquire(TurnMode::Slow, |held| {
             self.check_wait(held, sign)?;
-            let original = self.notice.occupancy;
+            let original = self.wait.notice.occupancy;
             let (room, deadlines) = held
                 .access_pair(&self.room.state, &sign.deadlines)
                 .expect("Room and Sign");
             if room.ready_after(original) {
                 let next = deadlines
-                    .arm(original, self.notice.deadline)
+                    .arm(original, self.wait.notice.deadline)
                     .map_err(|_| Error::Capacity)?;
                 if let Err(e) = room.rearm_after(original, next) {
                     deadlines.unarm(next, original).expect("just armed");
@@ -181,7 +190,10 @@ impl<'a> Parked<'a> {
                     .expect("fault")
                     .as_mut()
                     .expect("original Unit")
-                    .wait = Some((next, self.report));
+                    .step = FaultStep::Armed(FaultWait {
+                    tock: next,
+                    ..self.wait
+                });
             }
             Ok(())
         })?
@@ -196,8 +208,8 @@ impl<'a> Parked<'a> {
     ) -> Result<Option<Occupancy>, Error> {
         check_dispatchers(self.room, dispatchers)?;
         let (id, local) = dispatchers.resident_dispatcher()?;
-        let original = self.notice.occupancy;
-        if id != self.report.processor {
+        let original = self.wait.notice.occupancy;
+        if id != self.wait.report.processor {
             return Err(Error::Gone);
         }
         let binding = self.binding()?;
@@ -206,7 +218,7 @@ impl<'a> Parked<'a> {
             .logical
             .owner()
             .with_recovery_ready::<{ 10 + 3 * pend::MAX_DEPTH }, _>(
-                self.notice.attempt,
+                self.wait.notice.attempt,
                 TurnMode::Slow,
                 |plan| {
                     plan.insert(&self.slot.0).expect("fault");
@@ -215,7 +227,9 @@ impl<'a> Parked<'a> {
                     binding.plan(plan).expect("prepaid original source");
                 },
                 |held| {
-                    self.check_wait(held, sign)?;
+                    if !matches!(self.check_wait(held, sign)?, FaultStep::Checking(_)) {
+                        return Err(Error::Busy);
+                    }
                     if binding.check_execution(held)? != native {
                         return Err(Error::Busy);
                     }
@@ -233,7 +247,7 @@ impl<'a> Parked<'a> {
                         || b.memory
                             .reference()
                             .is_none_or(|m| m.context() != binding.context())
-                        || !unsafe { local.permits_fault_resume(frame, self.report, native) }
+                        || !unsafe { local.permits_fault_resume(frame, self.wait.report, native) }
                     {
                         return Err(Error::Protection);
                     }
@@ -242,7 +256,10 @@ impl<'a> Parked<'a> {
                         .expect("fault")
                         .as_mut()
                         .expect("original Unit")
-                        .wait = None;
+                        .step = FaultStep::Restoring {
+                        wait: self.wait,
+                        occupancy,
+                    };
                     Ok::<_, Error>((occupancy, frame))
                 },
             )?;
@@ -250,7 +267,25 @@ impl<'a> Parked<'a> {
             self.wait_again(sign)?;
             return Ok(None);
         };
-        unsafe { local.resume_page_fault(occupancy, frame, self.report, native) };
+        unsafe { local.resume_page_fault(occupancy, frame, self.wait.report, native) };
+        // The native dispatcher has returned on its own stack. This API always
+        // consumes the saved frame; the original Stopped receipt persists until
+        // the caller vacates. Reserving Room's occupancy alone proves neither.
+        let receipt = local
+            .stopped()
+            .expect("restored fault made an actual departure");
+        assert!(receipt.occupancy() == occupancy && !receipt.unused());
+        self.slot
+            .0
+            .acquire(|slot| {
+                let original = slot.as_mut().expect("original fault retained across entry");
+                assert!(
+                    matches!(original.step, FaultStep::Restoring { wait, occupancy: entered }
+                if wait == self.wait && entered == receipt.occupancy())
+                );
+                original.step = FaultStep::Entered(self.wait.notice);
+            })
+            .expect("original resident dispatcher Turn");
         Ok(Some(occupancy))
     }
 
@@ -270,7 +305,7 @@ impl<'a> Parked<'a> {
         sign: &Sign<'_, N, Occupancy>,
         expired: bool,
     ) -> Result<(), Error> {
-        let original = self.notice.occupancy;
+        let original = self.wait.notice.occupancy;
         let binding = self.binding()?;
         let mut space = TurnWorkspace::<5>::new();
         let mut plan = space.plan();
@@ -292,7 +327,7 @@ impl<'a> Parked<'a> {
                 .expect("fault")
                 .as_ref()
                 .ok_or(Error::Gone)?;
-            if state.wait != Some((self.tock, self.report)) || state.notice != Some(self.notice) {
+            if state.step.parked() != Some(self.wait) {
                 return Err(Error::Gone);
             }
             if state.sign != sign.identity()
@@ -306,9 +341,9 @@ impl<'a> Parked<'a> {
             // The ordinary expiry service may already have moved this exact
             // admission to Ready and recycled the index under this same pair.
             if !room.ready_after(original) {
-                room.settle_timeout(original, self.tock)?;
+                room.settle_timeout(original, self.wait.tock)?;
                 deadlines
-                    .withdraw(self.tock, original)
+                    .withdraw(self.wait.tock, original)
                     .expect("exact waiting registration");
             }
             room.cancel_ready(original.unit())
@@ -316,12 +351,12 @@ impl<'a> Parked<'a> {
             binding
                 .logical
                 .owner()
-                .close_fault_attempt(self.notice.attempt.request, held);
+                .close_fault_attempt(self.wait.notice.attempt.request, held);
             held.access(&self.units.state)
                 .expect("Unit")
                 .begin_end(
                     original.unit(),
-                    crate::basis::unit::End::Faulted(self.report),
+                    crate::basis::unit::End::Faulted(self.wait.report),
                 )
                 .expect("original live Unit");
             Ok(())

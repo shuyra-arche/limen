@@ -12,7 +12,7 @@ use crate::{
         pend::{self, HoldingAccess},
         room::{LeaveDestination, Occupancy, Room},
         sign::Sign,
-        unit::fault::{FaultContinuation, FaultSlot},
+        unit::fault::{FaultContinuation, FaultSlot, FaultStep, FaultWait},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -79,8 +79,7 @@ impl Current {
                 permit,
                 deadline,
                 sign: sign.identity(),
-                wait: None,
-                notice: None,
+                step: FaultStep::Bound,
             });
             Ok(())
         })?
@@ -211,8 +210,11 @@ impl<'a> Stopped<'a> {
             {
                 return Err(Error::Timing);
             }
-            if state.wait.is_some() || state.notice.is_none_or(|n| n.occupancy != self.occupancy) {
+            let FaultStep::Submitted(notice) = state.step else {
                 return Err(Error::State);
+            };
+            if notice.occupancy != self.occupancy || state.unit != self.occupancy.unit() {
+                return Err(Error::Gone);
             }
             let (room, deadlines) = held
                 .access_pair(&self.room.state, &sign.deadlines)
@@ -230,7 +232,11 @@ impl<'a> Stopped<'a> {
                 .expect("fault")
                 .as_mut()
                 .expect("original Unit")
-                .wait = Some((tock, self.report));
+                .step = FaultStep::Armed(FaultWait {
+                notice,
+                tock,
+                report: self.report,
+            });
             local.settle(receipt);
             Ok(())
         })?
@@ -243,7 +249,7 @@ impl<'a> Stopped<'a> {
             let state = s
                 .filter(|s| s.unit == self.occupancy.unit())
                 .ok_or(Error::Gone)?;
-            match state.notice {
+            match state.step.notice() {
                 Some(n) if n.occupancy != self.occupancy => Err(Error::Gone),
                 n => Ok(n.map(|n| n.attempt)),
             }
@@ -279,7 +285,7 @@ impl<'a> Stopped<'a> {
                 .expect("original fault")
                 .filter(|s| s.unit == self.occupancy.unit())
                 .ok_or(Error::Gone)?;
-            if let Some(n) = slot.notice {
+            if let Some(n) = slot.step.notice() {
                 return if n.occupancy == self.occupancy {
                     Ok(n.attempt)
                 } else {
@@ -321,7 +327,7 @@ impl<'a> Stopped<'a> {
                 .expect("original fault")
                 .as_mut()
                 .expect("prepaid slot")
-                .notice = Some(notice);
+                .step = FaultStep::Submitted(notice);
             Ok(attempt)
         })?
     }
@@ -349,7 +355,7 @@ pub(super) fn settle_ending(
     if room.state.acquire(|r| r.admitted(unit))? {
         return Err(Error::Busy);
     }
-    if let Some(request) = slot.request()? {
+    if let Some(request) = slot.request_for(unit)? {
         memory.owner().cancel_original_request(request.request)?;
     }
     let mut work = TurnWorkspace::<2>::new();
