@@ -3,7 +3,7 @@
 use super::entry;
 use core::ops::Range;
 
-#[cfg(limen_firmware = "uefi")]
+#[cfg(limen_handoff = "uefi")]
 pub(in crate::metal) use super::super::backend::major::major as enter;
 
 /// Qualify the actual major stack before interpreting the firmware inputs.

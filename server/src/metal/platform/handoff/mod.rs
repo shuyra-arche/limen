@@ -1,16 +1,16 @@
 //! Facts retained from the firmware handoff.
 
 #[cfg_attr(
-    not(any(limen_firmware = "sbi", test)),
+    not(any(limen_handoff = "sbi", test)),
     expect(dead_code, reason = "the SBI handoff supplies the original DTB window")
 )]
 pub(crate) mod sbi;
-#[cfg(any(limen_firmware = "uefi", test))]
+#[cfg(any(limen_handoff = "uefi", test))]
 pub(crate) mod uefi;
 
-#[cfg(limen_firmware = "sbi")]
+#[cfg(limen_handoff = "sbi")]
 pub(super) use self::sbi as selected;
-#[cfg(limen_firmware = "uefi")]
+#[cfg(limen_handoff = "uefi")]
 pub(super) use self::uefi as selected;
 
 // The actual handoff supplies the early diagnostic capability. Terminal
@@ -47,9 +47,9 @@ pub(crate) struct Facts<'a> {
 
 /// Parsed firmware descriptions with the lifetime of their original inputs.
 pub(crate) struct Descriptions<'a> {
-    #[cfg(limen_firmware = "sbi")]
+    #[cfg(limen_handoff = "sbi")]
     pub(crate) cpus: Option<crate::metal::processor::treaty::RiscvCpus<'a>>,
-    #[cfg(limen_firmware = "sbi")]
+    #[cfg(limen_handoff = "sbi")]
     pub(crate) sbi: Option<crate::metal::platform::firmware::treaty::sbi::SbiServices>,
     pub(crate) device_tree: Option<devicetree::DeviceTree<'a>>,
     pub(crate) device_tree_physical: Option<PhysicalRange>,
@@ -69,9 +69,9 @@ impl Descriptions<'_> {
     )]
     pub(crate) const fn new() -> Self {
         Self {
-            #[cfg(limen_firmware = "sbi")]
+            #[cfg(limen_handoff = "sbi")]
             cpus: None,
-            #[cfg(limen_firmware = "sbi")]
+            #[cfg(limen_handoff = "sbi")]
             sbi: None,
             device_tree: None,
             device_tree_physical: None,

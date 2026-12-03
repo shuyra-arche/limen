@@ -1,8 +1,8 @@
 //! Trusted SBI boot input and service installation.
 
-#[cfg(limen_firmware = "sbi")]
+#[cfg(limen_handoff = "sbi")]
 use super::identity_extent;
-#[cfg(limen_firmware = "sbi")]
+#[cfg(limen_handoff = "sbi")]
 use super::{Descriptions, Facts};
 use crate::metal::platform::description::devicetree::{
     ALIGNMENT, HEADER_SIZE, MAX_BLOCK_BYTES, header_layout,
@@ -11,9 +11,9 @@ use crate::metal::platform::description::treaty::devicetree::{
     DeviceTree, Error,
     memory::{self, DtbMemory},
 };
-#[cfg(limen_firmware = "sbi")]
+#[cfg(limen_handoff = "sbi")]
 use crate::metal::processor::treaty::Terminal;
-#[cfg(limen_firmware = "sbi")]
+#[cfg(limen_handoff = "sbi")]
 use crate::metal::{
     platform::{
         firmware::{
@@ -26,12 +26,12 @@ use crate::metal::{
 };
 use core::{ops::Range, slice};
 
-#[cfg(limen_firmware = "sbi")]
+#[cfg(limen_handoff = "sbi")]
 static TERMINAL: Terminal = Terminal::new(Some(write_byte), Some(reset));
 
 // SBI can supply terminal operations even before the image initializes BSS.
 // Probe the real firmware on this path; do not read a published terminal.
-#[cfg(limen_firmware = "sbi")]
+#[cfg(limen_handoff = "sbi")]
 fn probe_terminal() -> (Terminal, bool) {
     let available = extensions();
     (
@@ -43,12 +43,12 @@ fn probe_terminal() -> (Terminal, bool) {
     )
 }
 
-#[cfg(limen_firmware = "sbi")]
+#[cfg(limen_handoff = "sbi")]
 pub(in crate::metal) fn terminal_for_trap() -> Terminal {
     probe_terminal().0
 }
 
-#[cfg(limen_firmware = "sbi")]
+#[cfg(limen_handoff = "sbi")]
 pub(crate) fn terminal_on_entry() -> Terminal {
     let (terminal, complete) = probe_terminal();
     if !complete {
@@ -60,7 +60,7 @@ pub(crate) fn terminal_on_entry() -> Terminal {
     TERMINAL
 }
 
-#[cfg(limen_firmware = "sbi")]
+#[cfg(limen_handoff = "sbi")]
 pub(crate) unsafe fn admit<'a>(
     hart: usize,
     input: *const (),

@@ -1,8 +1,15 @@
 # Platform contracts
 
-Limen builds one kernel library per architecture. The trusted image supplies
-board resources and retains the storage needed for the common handoff.
+Limen builds a kernel library for a supported image profile. The trusted image
+supplies board resources and retains the storage needed for the common handoff.
 [CPU boot](boot.md) · [Boot handoff test image](../server/verify/image/tests/boot-handoff.rs)
+
+The build selects the initial entry protocol separately from native firmware
+call support. `limen_handoff` selects the SBI or UEFI entry and the facts retained
+there. `limen_firmware="sbi"` compiles the native SBI protocol; the running
+firmware's BASE probe still determines which services can be called. A UEFI
+loader handoff does not declare UEFI runtime-service availability. Image format,
+linker metadata and cooperative execution retain their own build selections.
 
 ## RV64 virt with OpenSBI
 
