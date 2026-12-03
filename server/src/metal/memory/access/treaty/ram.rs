@@ -107,6 +107,21 @@ impl RetainedBytes {
     }
 
     /// # Safety
+    /// The initialized original bytes must be retained without a conflicting
+    /// writer through the copy. The output is an independent Rust borrow.
+    #[cfg(limen_target)]
+    pub(crate) unsafe fn read_into(self, output: &mut [u8]) {
+        assert_eq!(self.bytes.len(), output.len());
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                self.bytes.as_ptr().cast::<u8>(),
+                output.as_mut_ptr(),
+                output.len(),
+            );
+        }
+    }
+
+    /// # Safety
     /// The original address relationship is retained and every conflicting access
     /// is excluded.
     pub(crate) unsafe fn clear(self) {

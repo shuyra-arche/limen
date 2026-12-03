@@ -57,6 +57,13 @@ impl<'a> MappedStorage<'a> {
 
     /// Initialize exclusive image storage before publishing any byte access.
     pub(crate) fn initialize_image(&mut self, image: &[u8]) -> Result<(), Error> {
+        self.initialize_data(image)?;
+        #[cfg(all(limen_target, target_arch = "aarch64"))]
+        crate::metal::memory::access::aarch64::publish_image(self.mapping.bytes());
+        Ok(())
+    }
+
+    pub(crate) fn initialize_data(&mut self, image: &[u8]) -> Result<(), Error> {
         let bytes = self.mapping.bytes();
         if image.is_empty() || image.len() > bytes.len() {
             return Err(Error::Range);
@@ -64,8 +71,6 @@ impl<'a> MappedStorage<'a> {
         let (text, padding) = bytes.split_at_mut(image.len());
         text.write_copy_of_slice(image);
         padding.fill(MaybeUninit::new(0));
-        #[cfg(all(limen_target, target_arch = "aarch64"))]
-        crate::metal::memory::access::aarch64::publish_image(bytes);
         Ok(())
     }
 

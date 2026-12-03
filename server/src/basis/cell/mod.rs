@@ -345,7 +345,7 @@ pub(crate) struct Cell(CellRef);
 /// The first Read/Write ceiling covers this exact instance and range.
 /// Its role restricts dedicated table access to the original table node.
 #[derive(Clone, Copy)]
-pub(crate) struct CellPermit {
+pub struct CellPermit {
     cell: CellId,
     role: Role,
     range: ByteRange,
@@ -410,6 +410,8 @@ impl Cell {
 }
 
 pub(super) mod construction;
+#[cfg(limen_target)]
+pub(in crate::basis) use construction::InitializedCell;
 pub(super) mod conversion;
 mod disposition;
 pub(super) mod maintenance;

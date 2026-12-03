@@ -4,7 +4,16 @@
 use super::{CageBindingRef, TurnAccess};
 use super::{CageId, CageOwner, CageRef, Error, Generation, LocalHandle, State};
 
+mod copy;
 mod delivery;
+
+use copy::CopyBytes;
+pub(crate) use copy::CopyDelivery;
+pub use copy::CopyReceive;
+#[cfg(limen_target)]
+pub use copy::PayloadResult;
+#[cfg(limen_target)]
+use copy::{CopyTarget, PayloadPositions};
 
 #[cfg(limen_target)]
 pub(crate) use delivery::{Delivery, InitialDelivery};
@@ -44,16 +53,22 @@ impl InitialHandles {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Handles {
+pub(super) enum Material {
     Grant(LocalHandle),
     Initial(InitialHandles),
+    Bytes(CopyBytes),
+    #[cfg(limen_target)]
+    Payload(PayloadPositions),
 }
 
-impl Handles {
+impl Material {
     fn as_slice(&self) -> &[LocalHandle] {
         match self {
             Self::Grant(handle) => core::slice::from_ref(handle),
             Self::Initial(group) => group.as_slice(),
+            Self::Bytes(_) => &[],
+            #[cfg(limen_target)]
+            Self::Payload(group) => &group.handles,
         }
     }
 }
@@ -62,18 +77,21 @@ impl Handles {
 enum Shape {
     Grant,
     Initial(usize),
+    Bytes(CopyBytes),
+    #[cfg(limen_target)]
+    Payload(CopyTarget),
 }
 
 #[derive(Clone, Copy)]
 pub(super) enum ReceiveState {
     Vacant,
-    Reserved(Handles),
-    Delivered(Handles),
+    Reserved(Material),
+    Delivered(Material),
     Cancelled,
 }
 
 impl ReceiveState {
-    fn destination(self) -> Result<Handles, Error> {
+    fn destination(self) -> Result<Material, Error> {
         match self {
             Self::Reserved(handle) => Ok(handle),
             Self::Cancelled => Err(Error::Cancelled),
@@ -139,6 +157,9 @@ impl State {
         self.check_open()?;
         let count = match shape {
             Shape::Grant => 1,
+            Shape::Bytes(_) => 0,
+            #[cfg(limen_target)]
+            Shape::Payload(_) => 2,
             Shape::Initial(count) if (1..=INITIAL_LIMIT).contains(&count) => count,
             Shape::Initial(_) => return Err(Error::Capacity),
         };
@@ -171,12 +192,24 @@ impl State {
                 *handle = Some(positions.next().ok_or(Error::Capacity)?);
             }
         }
-        let first = handles[0].expect("nonempty receive");
         let reserved = match shape {
-            Shape::Grant => Handles::Grant(first),
-            Shape::Initial(_) => Handles::Initial(InitialHandles {
-                handles: handles.map(|handle| handle.unwrap_or(first)),
-                count,
+            Shape::Grant => Material::Grant(handles[0].expect("one handle")),
+            Shape::Initial(_) => {
+                let first = handles[0].expect("nonempty receive");
+                Material::Initial(InitialHandles {
+                    handles: handles.map(|handle| handle.unwrap_or(first)),
+                    count,
+                })
+            }
+            Shape::Bytes(bytes) => Material::Bytes(bytes),
+            #[cfg(limen_target)]
+            Shape::Payload(target) => Material::Payload(PayloadPositions {
+                target,
+                handles: [
+                    handles[0].expect("first payload handle"),
+                    handles[1].expect("second payload handle"),
+                ],
+                result: None,
             }),
         };
         for handle in reserved.as_slice() {
@@ -206,9 +239,9 @@ impl State {
         audience: Audience,
     ) -> Result<Option<LocalHandle>, Error> {
         match self.result_for(receive, audience, Shape::Grant)? {
-            Some(Handles::Grant(handle)) => Ok(Some(handle)),
+            Some(Material::Grant(handle)) => Ok(Some(handle)),
             None => Ok(None),
-            Some(Handles::Initial(_)) => unreachable!("checked receive shape"),
+            Some(_) => unreachable!("checked receive shape"),
         }
     }
 
@@ -217,7 +250,7 @@ impl State {
         receive: LocalReceive,
         audience: Audience,
         shape: Shape,
-    ) -> Result<Option<Handles>, Error> {
+    ) -> Result<Option<Material>, Error> {
         let receipt = self.receipt(receive)?;
         if receipt.audience != audience {
             return Err(Error::WrongAudience);
@@ -236,7 +269,7 @@ impl State {
         }
     }
 
-    pub(super) fn release_reservations(&mut self, reserved: Handles) {
+    pub(super) fn release_reservations(&mut self, reserved: Material) {
         for handle in reserved.as_slice() {
             self.handle(*handle)
                 .expect("original reserved handle")
@@ -318,7 +351,7 @@ impl State {
         true
     }
 
-    fn delivery_destination(&mut self, receive: LocalReceive) -> Result<Handles, Error> {
+    fn delivery_destination(&mut self, receive: LocalReceive) -> Result<Material, Error> {
         self.check_open()?;
         let receipt = self.receipt(receive)?;
         #[cfg(limen_target)]
@@ -333,10 +366,17 @@ impl State {
 }
 
 impl Shape {
-    fn check(self, handles: Handles) -> Result<(), Error> {
+    fn check(self, handles: Material) -> Result<(), Error> {
         match (self, handles) {
-            (Self::Grant, Handles::Grant(_)) => Ok(()),
-            (Self::Initial(count), Handles::Initial(group)) if count == group.count => Ok(()),
+            (Self::Grant, Material::Grant(_)) => Ok(()),
+            #[cfg(limen_target)]
+            (Self::Payload(expected), Material::Payload(found)) if expected == found.target => {
+                Ok(())
+            }
+            (Self::Bytes(expected), Material::Bytes(found)) if expected.same_receiver(found) => {
+                Ok(())
+            }
+            (Self::Initial(count), Material::Initial(group)) if count == group.count => Ok(()),
             _ => Err(Error::TypeMismatch),
         }
     }
@@ -456,9 +496,9 @@ impl CageReceipts {
                 Audience::Owner,
                 Shape::Initial(receive.count),
             )? {
-                Some(Handles::Initial(result)) => Ok(Some(result)),
+                Some(Material::Initial(result)) => Ok(Some(result)),
                 None => Ok(None),
-                Some(Handles::Grant(_)) => unreachable!("checked receive shape"),
+                Some(_) => unreachable!("checked receive shape"),
             }
         })?
     }

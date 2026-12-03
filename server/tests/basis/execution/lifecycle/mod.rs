@@ -15,6 +15,7 @@ mod buddy;
 mod cage_grant;
 #[path = "../../unit/control.rs"]
 mod control;
+mod copy;
 #[path = "../../unit/creation.rs"]
 mod creation;
 #[cfg(target_arch = "riscv64")]

@@ -7,7 +7,7 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
 
-use super::{CageOwner, CageRef, Error, Handles, LocalHandle, LocalReceive, ReceiveState};
+use super::{CageOwner, CageRef, Error, LocalHandle, LocalReceive, Material, ReceiveState};
 #[cfg(limen_target)]
 use super::{InitialHandles, InitialReceive, State};
 
@@ -19,7 +19,7 @@ impl CageOwner {
         }
         reference.storage.state.acquire(|state| {
             reference.check(state)?;
-            let Handles::Grant(handle) = state.delivery_destination(receive)? else {
+            let Material::Grant(handle) = state.delivery_destination(receive)? else {
                 return Err(Error::TypeMismatch);
             };
             Ok(Delivery {
@@ -70,7 +70,7 @@ impl Delivery {
 
     pub(in crate::basis) fn check(&self, held: &mut TurnAccess<'_>) -> Result<Installation, Error> {
         let state = self.reference.locked(held)?;
-        let Handles::Grant(handle) = state.delivery_destination(self.receive)? else {
+        let Material::Grant(handle) = state.delivery_destination(self.receive)? else {
             return Err(Error::TypeMismatch);
         };
         if handle != self.handle {
@@ -112,7 +112,7 @@ impl Delivery {
     fn publish(&self, held: &mut TurnAccess<'_>) -> LocalHandle {
         let state = self.reference.locked(held).expect("preflighted live cage");
         *state.receive(self.receive).expect("preflighted receive") =
-            ReceiveState::Delivered(Handles::Grant(self.handle));
+            ReceiveState::Delivered(Material::Grant(self.handle));
         self.handle
     }
 }
@@ -147,7 +147,7 @@ impl InitialDelivery {
 
     fn group(&self, state: &mut State) -> Result<InitialHandles, Error> {
         match state.delivery_destination(self.receive.receipt)? {
-            Handles::Initial(group) if group.count == self.receive.count => Ok(group),
+            Material::Initial(group) if group.count == self.receive.count => Ok(group),
             _ => Err(Error::TypeMismatch),
         }
     }
@@ -176,6 +176,6 @@ impl InitialDelivery {
         let group = self.group(state).expect("preflighted receive group");
         *state
             .receive(self.receive.receipt)
-            .expect("preflighted receive") = ReceiveState::Delivered(Handles::Initial(group));
+            .expect("preflighted receive") = ReceiveState::Delivered(Material::Initial(group));
     }
 }

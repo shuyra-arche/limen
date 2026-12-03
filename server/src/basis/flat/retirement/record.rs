@@ -325,15 +325,33 @@ impl FlatDelete {
     pub fn acknowledge(self, receipt: DeleteReceipt, mode: TurnMode) -> Result<(), Error> {
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
-        self.plan(&mut plan);
-        self.owner.returning.plan(&mut plan);
+        self.plan_acknowledgement(&mut plan);
         plan.acquire(mode, |held| {
-            if !matches!(*self.record(held)?, Record::Retired(original) if original == receipt) {
-                return Err(Error::Scope);
-            }
-            self.owner.returning.check_empty(held)?;
-            *self.record(held)? = Record::Vacant;
+            self.check_acknowledgement(held, receipt)?;
+            self.finish_acknowledgement(held);
             Ok(())
         })?
+    }
+
+    pub(in crate::basis) fn plan_acknowledgement(self, plan: &mut TurnPlan<'_, '_>) {
+        self.plan(plan);
+        self.owner.returning.plan(plan);
+    }
+
+    pub(in crate::basis) fn check_acknowledgement(
+        self,
+        held: &mut TurnAccess<'_>,
+        receipt: DeleteReceipt,
+    ) -> Result<(), Error> {
+        if !matches!(*self.record(held)?, Record::Retired(original) if original == receipt) {
+            return Err(Error::Scope);
+        }
+        Ok(self.owner.returning.check_empty(held)?)
+    }
+
+    pub(in crate::basis) fn finish_acknowledgement(self, held: &mut TurnAccess<'_>) {
+        *self
+            .record(held)
+            .expect("preflighted original delete receipt") = Record::Vacant;
     }
 }
