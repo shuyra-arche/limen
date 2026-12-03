@@ -513,6 +513,13 @@ impl<Binding: 'static> Units<Binding> {
             _ => Err(Error::NotLive),
         }
     }
+    pub(crate) fn stack_range(&mut self, id: UnitId) -> Result<core::ops::Range<usize>, Error> {
+        match &self.record(id)?.state {
+            State::Live(bound) | State::Ending { binding: bound, .. } => Ok(bound.stack.range()),
+            _ => Err(Error::NotLive),
+        }
+    }
+
     pub(crate) fn live(&mut self, id: UnitId) -> Result<(&Binding, &'static Continuation), Error> {
         match &mut self.record(id)?.state {
             State::Live(bound) => Ok((&bound.binding, bound.stack.context())),

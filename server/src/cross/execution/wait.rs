@@ -224,6 +224,7 @@ pub(super) fn wait_until<const N: usize>(
     if let Some(context) = context {
         // Resume only after the original receipt and timeout have settled.
         unsafe { local.leave(occupancy, context) };
+        current.admit_resumed()?;
     }
     Ok(())
 }

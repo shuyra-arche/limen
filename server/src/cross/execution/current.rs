@@ -5,7 +5,7 @@ use crate::{
         cage::{CageBinding, CageRef},
         room::{FundId, LeaveDestination, Occupancy, Room},
         sign::{Sign, Tick, TickOutcome},
-        unit::{End, UnitId},
+        unit::{self, End, UnitId, Units},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -14,7 +14,7 @@ use crate::{
 };
 use core::{marker::PhantomData, ops::Range};
 
-use super::{Entry, Error, UnitPool, fund, local, wait::wait_until, with_unit_room};
+use super::{Entry, Error, KernelBinding, UnitPool, fund, local, wait::wait_until, with_unit_room};
 use crate::cross::cage::CageSource;
 
 /// The currently running trusted Unit, scoped to its entry and continuation.
@@ -25,6 +25,7 @@ pub struct Current {
     pub(super) dispatchers: &'static [Dispatcher<Occupancy>],
     pub(super) unit: UnitId,
     local: PhantomData<*mut ()>,
+    stoppable: bool,
     pub(super) funded: Option<FundId>,
     pub(super) segment_terminal: Option<Terminal>,
 }
@@ -211,7 +212,49 @@ impl Current {
         // The returning continuation does not use the previous local
         // execution handle or occupancy after the actual machine transfer.
         unsafe { local.leave(occupancy, context) };
+        self.admit_resumed()
+    }
+
+    pub(super) fn admit_resumed(&self) -> Result<(), Error> {
+        if self.stoppable {
+            self.resume_with(|_| Ok(()))?;
+        }
         Ok(())
+    }
+
+    /// A real transfer has put this continuation back on a processor.
+    /// Consume any saved result under the same decision which admits its
+    /// return to Kernel code. STOP may have won between Occupy and the switch.
+    pub(super) fn resume_with<R>(
+        &self,
+        consume: impl FnOnce(&mut Units<KernelBinding>) -> Result<R, unit::Error>,
+    ) -> Result<R, Error> {
+        if !self.stoppable {
+            return Ok(self.units.state.acquire(consume)??);
+        }
+        let running = self.running()?;
+        let occupancy = running.occupancy;
+        let decision = with_unit_room(self.units, self.room, |units, room| {
+            room.check_occupied(occupancy)?;
+            if !running.local.on_stack(units.stack_range(self.unit)?) {
+                return Err(Error::Protection);
+            }
+            if let Some(stack) = units.stopping_stack(self.unit)? {
+                room.request_leave(occupancy, LeaveDestination::Release)?;
+                return Ok(Err(stack));
+            }
+            units.live(self.unit)?;
+            Ok(Ok(consume(units)?))
+        })?;
+        match decision {
+            Ok(result) => Ok(result),
+            Err(stack) => {
+                // Only this new occupancy can issue its machine leave. The
+                // original dispatcher will settle its receipt and release it.
+                unsafe { running.local.leave(occupancy, stack) };
+                unreachable!("terminal Kernel continuation resumed")
+            }
+        }
     }
 
     /// Observe the Ended condition using a live INSPECT holding. Event leaves
@@ -322,23 +365,16 @@ pub(super) extern "C" fn start(argument: *const ()) -> ! {
         dispatchers: start.dispatchers,
         unit,
         local: PhantomData,
+        stoppable: start.stoppable,
         funded: start.funded,
         segment_terminal: start.segment.then_some(start.terminal),
     };
-    // An external stop may have won after Occupy and before first entry.
-    // The dispatcher still owns a real occupancy, so the trampoline leaves
-    // from the original stack even when it can skip the body entirely.
-    let stopped = start.stoppable
-        && start
-            .units
-            .state
-            .acquire(|units| units.stopping_stack(unit).expect("original Unit").is_some())
-            .expect("original Unit owner");
-    let value = if stopped {
-        0
-    } else {
-        (start.entry)(&mut current)
-    };
+    if let Err(error) = current.admit_resumed() {
+        start.terminal.reject(format_args!(
+            "FAIL Limen execution: initial entry {error:?}\n"
+        ));
+    }
+    let value = (start.entry)(&mut current);
     if start.funded.is_some() {
         fund::end(&current, start.terminal, value);
     }

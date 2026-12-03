@@ -76,11 +76,7 @@ pub(super) fn wait<'a>(
         return Ok(UnitWaitOutcome::Event);
     };
     unsafe { running.local.leave(original, context) };
-    Ok(units
-        .state
-        .acquire(|units| units.take_unit_result(current.unit, id))
-        .expect("resumed ordinary Executor")
-        .expect("result accepted by this continuation"))
+    current.resume_with(|units| units.take_unit_result(current.unit, id))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

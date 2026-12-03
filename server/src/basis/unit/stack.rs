@@ -12,7 +12,7 @@ struct Stack(UnsafeCell<[MaybeUninit<u8>; STACK_BYTES]>);
 pub(super) struct Storage {
     stack: Stack,
     context: Continuation,
-    supplied_top: Option<core::num::NonZeroUsize>,
+    supplied_range: Option<core::ops::Range<usize>>,
 }
 
 // Only the Unit holding the stack lease can use these bytes. Its actual
@@ -24,20 +24,15 @@ impl Storage {
         Self {
             stack: Stack(UnsafeCell::new([MaybeUninit::uninit(); STACK_BYTES])),
             context: Continuation::new(),
-            supplied_top: None,
+            supplied_range: None,
         }
     }
 
-    fn stack_top(&self) -> usize {
-        if let Some(top) = self.supplied_top {
-            return top.get();
-        }
-        self.stack
-            .0
-            .get()
-            .cast::<u8>()
-            .wrapping_add(STACK_BYTES)
-            .addr()
+    fn stack_range(&self) -> core::ops::Range<usize> {
+        self.supplied_range.clone().unwrap_or_else(|| {
+            let start = self.stack.0.get().cast::<u8>().addr();
+            start..start + STACK_BYTES
+        })
     }
 
     pub(in crate::basis) fn context(&self) -> &Continuation {
@@ -64,11 +59,10 @@ impl<const N: usize> Stacks<N> {
         let Some(slot) = self.storage.get_mut(index) else {
             return Err(storage);
         };
-        if BYTES < STACK_BYTES || slot.supplied_top.is_some() {
+        if BYTES < STACK_BYTES || slot.supplied_range.is_some() {
             return Err(storage);
         }
-        slot.supplied_top =
-            Some(core::num::NonZeroUsize::new(storage.range().end).expect("resident stack end"));
+        slot.supplied_range = Some(storage.range());
         Ok(())
     }
 
@@ -99,6 +93,10 @@ pub(super) struct StackLease {
 }
 
 impl StackLease {
+    pub(super) fn range(&self) -> core::ops::Range<usize> {
+        self.storage.stack_range()
+    }
+
     pub(super) fn context(&self) -> &'static Continuation {
         self.storage.context()
     }
@@ -122,7 +120,7 @@ impl StackPool {
         let index = self.free?;
         let storage = &self.supply[index];
         // An available slot has no other continuation owner or machine user.
-        unsafe { storage.context().prepare(storage.stack_top(), start) };
+        unsafe { storage.context().prepare(storage.stack_range().end, start) };
         self.free = self.next[index].take();
         Some(StackLease { index, storage })
     }

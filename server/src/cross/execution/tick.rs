@@ -157,16 +157,7 @@ pub(super) fn wait<const N: usize, const D: usize>(
             // Arm published the precise leave target. Only Settle, after the
             // actual departure, can put the outcome in this Unit's continuation.
             unsafe { running.local.leave(original, continuation) };
-            // Every dispatch starts with idle synchronization on an attached
-            // Executor whose resident supply covers at least three nodes. A
-            // single Turn queues even under contention. Its exact result was
-            // installed before this continuation became dispatchable.
-            Ok(current
-                .units
-                .state
-                .acquire(|units| units.take_tick_result(unit, wait))
-                .expect("ordinary resumed Executor with its resident Turn supply")
-                .expect("settled result of this continuation"))
+            current.resume_with(|units| units.take_tick_result(unit, wait))
         }
     }
 }
