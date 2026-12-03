@@ -8,7 +8,6 @@ pub mod delivery;
 #[cfg(limen_target)]
 pub mod execution;
 mod holding;
-#[cfg(limen_target)]
 pub mod maintenance;
 #[cfg(limen_target)]
 pub mod mapping;

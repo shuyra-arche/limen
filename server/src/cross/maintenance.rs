@@ -124,3 +124,7 @@ pub fn share_maintenance_to_cage<'a>(
         Ok(delivery.deliver(held, source, DeliveryMode::Share)?)
     })?
 }
+
+#[cfg(test)]
+#[path = "../../tests/basis/flat/cage_maintenance.rs"]
+mod tests;

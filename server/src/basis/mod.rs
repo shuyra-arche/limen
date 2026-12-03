@@ -7,5 +7,4 @@ pub mod pend;
 #[cfg(limen_target)]
 pub mod room;
 pub mod sign;
-#[cfg(limen_target)]
 pub mod unit;

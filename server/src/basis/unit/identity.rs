@@ -14,6 +14,7 @@ pub struct UnitId {
     pub(super) generation: NonZeroU64,
 }
 
+#[cfg(limen_target)]
 impl UnitId {
     pub(crate) fn scope(self) -> Scope {
         self.scope
