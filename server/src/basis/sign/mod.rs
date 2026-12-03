@@ -1,7 +1,6 @@
 //! Coalescing Tick notifications and waits on an admitted local clock.
 
 mod deadlines;
-#[cfg(limen_target)]
 mod grant;
 mod tick;
 #[cfg(limen_target)]
@@ -12,7 +11,6 @@ pub(crate) use unit::{UnitObservation, UnitWaitId};
 #[cfg(limen_target)]
 pub use unit::{UnitWait, UnitWaitOutcome};
 
-#[cfg(limen_target)]
 pub use grant::{GrantError, SignPermit, SignRights, TickGrants};
 pub(crate) use tick::TickWaitId;
 pub use tick::{Tick, TickError, TickId, TickOutcome};

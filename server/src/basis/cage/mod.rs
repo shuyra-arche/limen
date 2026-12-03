@@ -13,11 +13,15 @@ use crate::metal::{
 
 use super::pend::{self, HoldingPosition};
 use binding::BindingPosition;
-pub(crate) use binding::{CageBinding, CageBindingRef};
+#[cfg(limen_target)]
+pub(crate) use binding::CageBinding;
+pub(crate) use binding::CageBindingRef;
 pub use construction::CageTarget;
+#[cfg(limen_target)]
 pub(crate) use construction::PreparedCage;
 pub use handle::LocalHandle;
 pub use permit::CageBind;
+#[cfg(limen_target)]
 pub(crate) use receive::Delivery;
 use receive::{Audience, ReceivePosition, ReceiveState};
 pub use receive::{CageReceipts, Cancel, LocalReceive};
@@ -268,6 +272,7 @@ impl Drop for CageBorrow {
 pub struct CageOwner(CageRef);
 
 impl CageOwner {
+    #[cfg(limen_target)]
     pub(crate) fn duplicate(&self) -> Self {
         Self(self.0)
     }

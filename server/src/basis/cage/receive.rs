@@ -240,6 +240,7 @@ impl CageRef {
         })?
     }
 
+    #[cfg(limen_target)]
     pub(crate) fn reserve_bound(
         self,
         held: &mut TurnAccess<'_>,
@@ -249,6 +250,7 @@ impl CageRef {
         state.reserve(self.id(), Audience::Binding(binding))
     }
 
+    #[cfg(limen_target)]
     pub(crate) fn result_bound(
         self,
         held: &mut TurnAccess<'_>,
@@ -262,6 +264,7 @@ impl CageRef {
             .result(receive, Audience::Binding(binding))
     }
 
+    #[cfg(limen_target)]
     pub(crate) fn cancel_bound(
         self,
         held: &mut TurnAccess<'_>,
@@ -275,6 +278,7 @@ impl CageRef {
             .cancel(receive, Audience::Binding(binding))
     }
 
+    #[cfg(limen_target)]
     pub(crate) fn forget_bound(
         self,
         held: &mut TurnAccess<'_>,

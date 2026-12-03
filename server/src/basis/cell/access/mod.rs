@@ -15,7 +15,6 @@ pub(crate) use accepted::{AcceptedAccess, PreparedAccess};
 
 mod record;
 mod store;
-#[cfg(any(limen_target, test))]
 pub use record::AccessConsumer;
 pub use record::AccessId;
 pub(in crate::basis::cell) use record::{AccessPhase, AccessRecord, AccessState};
