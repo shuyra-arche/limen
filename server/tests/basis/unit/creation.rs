@@ -4,11 +4,16 @@ use super::{dispatch, execution, finish};
 use limen_server::{
     basis::{
         cage::{self, CageOwner, CageStorage, CageTarget, CloseProgress},
-        unit::{End, Origin, UnitRights, first_issue::{UnitGrant, UnitGrantRoot, UnitIssues}},
+        unit::{
+            End, Origin, UnitRights,
+            first_issue::{UnitGrant, UnitGrantRoot, UnitIssues},
+        },
     },
     cross::execution::{
         self as handoff, Error,
-        creation::{self, CreateInput, CreateSlot, CreateStatus, Creation, KernelStart, PreparedUnit},
+        creation::{
+            self, CreateInput, CreateSlot, CreateStatus, Creation, KernelStart, PreparedUnit,
+        },
     },
     metal::{processor::treaty::ProcessorId, sync::treaty::TurnMode::Slow},
 };
@@ -24,7 +29,8 @@ static OTHER: KernelStart = KernelStart::new(|_| 22);
 
 fn prepared(request: CreateInput) -> PreparedUnit {
     let key = SLOT.key().unwrap();
-    let Creation::Prepared(token) = (unsafe { creation::prepare_unit(key, request) }).unwrap() else {
+    let Creation::Prepared(token) = (unsafe { creation::prepare_unit(key, request) }).unwrap()
+    else {
         panic!("new request must obtain one processing credential");
     };
     token
@@ -45,7 +51,10 @@ pub(super) fn check(processor: ProcessorId) {
     recover(&input);
     publish_fresh(&input);
     reject_closed(&input);
-    first_issue(CreateInput { cage: None, ..input });
+    first_issue(CreateInput {
+        cage: None,
+        ..input
+    });
     ended_creator();
 }
 
@@ -67,14 +76,35 @@ fn recover(input: &CreateInput) {
     let key = SLOT.key().unwrap();
     let original = prepared(input);
     assert!(FRESH.create().is_err());
-    assert!(matches!(unsafe { creation::prepare_unit(key, input) }, Ok(Creation::InProgress)));
-    assert!(matches!(unsafe { creation::prepare_unit(key, CreateInput { entry: &OTHER, ..input }) },
-        Err(Error::State)));
+    assert!(matches!(
+        unsafe { creation::prepare_unit(key, input) },
+        Ok(Creation::InProgress)
+    ));
+    assert!(matches!(
+        unsafe {
+            creation::prepare_unit(
+                key,
+                CreateInput {
+                    entry: &OTHER,
+                    ..input
+                },
+            )
+        },
+        Err(Error::State)
+    ));
     let recovered = key.take_over().unwrap();
-    assert!(matches!(creation::publish_unit(original), Err((Error::Gone, _))));
-    creation::cancel_unit(recovered).map_err(|(e, _)| e).unwrap();
+    assert!(matches!(
+        creation::publish_unit(original),
+        Err((Error::Gone, _))
+    ));
+    creation::cancel_unit(recovered)
+        .map_err(|(e, _)| e)
+        .unwrap();
     assert!(matches!(key.recall(), Ok(CreateStatus::Cancelled)));
-    assert!(matches!(unsafe { creation::prepare_unit(key, input) }, Err(Error::Gone)));
+    assert!(matches!(
+        unsafe { creation::prepare_unit(key, input) },
+        Err(Error::Gone)
+    ));
     key.acknowledge().unwrap();
     assert!(matches!(key.recall(), Err(Error::Gone)));
 
@@ -84,17 +114,21 @@ fn recover(input: &CreateInput) {
         let token = prepared(input);
         let key = SLOT.key().unwrap();
         key.cancel_pending().unwrap();
-        assert!(matches!(creation::publish_unit(token), Err((Error::Gone, _))));
+        assert!(matches!(
+            creation::publish_unit(token),
+            Err((Error::Gone, _))
+        ));
         key.acknowledge().unwrap();
     }
-
 }
 fn publish_fresh(input: &CreateInput) {
     let input = *input;
     let resident = execution();
     let units = input.units;
     let key = SLOT.key().unwrap();
-    let receipt = creation::publish_unit(prepared(input)).map_err(|(e, _)| e).unwrap();
+    let receipt = creation::publish_unit(prepared(input))
+        .map_err(|(e, _)| e)
+        .unwrap();
     let child = receipt.unit;
     let owner = receipt.fresh_cage.unwrap();
     assert!(units.cage(child).unwrap() == Some(owner.reference()));
@@ -102,18 +136,21 @@ fn publish_fresh(input: &CreateInput) {
     finish(child, dispatch(child), 21);
     assert_eq!(units.reap(child), Ok(End::Returned { value: 21 }));
     close(&owner);
-    let Creation::Published(original) = (unsafe { creation::prepare_unit(key, input) }).unwrap() else {
+    let Creation::Published(original) = (unsafe { creation::prepare_unit(key, input) }).unwrap()
+    else {
         panic!("the reaped child did not retain its creation receipt");
     };
     assert_eq!(original.unit, child);
     assert!(original.fresh_cage.unwrap().reference() == owner.reference());
     key.acknowledge().unwrap();
-
 }
 fn reject_closed(input: &CreateInput) {
     let input = *input;
     let owner = EXISTING.create().unwrap();
-    let input = CreateInput { cage: Some(CageTarget::Existing(owner.reference())), ..input };
+    let input = CreateInput {
+        cage: Some(CageTarget::Existing(owner.reference())),
+        ..input
+    };
     let key = SLOT.key().unwrap();
     let token = prepared(input);
     owner.begin_close().unwrap();
@@ -124,7 +161,6 @@ fn reject_closed(input: &CreateInput) {
     creation::cancel_unit(token).map_err(|(e, _)| e).unwrap();
     key.acknowledge().unwrap();
     close(&owner);
-
 }
 
 fn first_issue(input: CreateInput) {
@@ -134,9 +170,13 @@ fn first_issue(input: CreateInput) {
     let group = UnitIssues::new([
         UnitGrant::new(&SUBMIT_ROOT, &owner, submit, UnitRights::SUBMIT).unwrap(),
         UnitGrant::new(&STOP_ROOT, &owner, stop, UnitRights::STOP).unwrap(),
-    ]).unwrap();
+    ])
+    .unwrap();
     let key = SLOT.key().unwrap();
-    let token = prepared(CreateInput { issues: Some(group), ..input });
+    let token = prepared(CreateInput {
+        issues: Some(group),
+        ..input
+    });
     owner.receipts().cancel(stop).unwrap();
     let Err((Error::Issue(_), token)) = creation::publish_unit(token) else {
         panic!("a cancelled last receiver must reject the entire issue");
@@ -149,11 +189,20 @@ fn first_issue(input: CreateInput) {
     let group = UnitIssues::new([
         UnitGrant::new(&SUBMIT_ROOT, &owner, submit, UnitRights::SUBMIT).unwrap(),
         UnitGrant::new(&STOP_ROOT, &owner, stop, UnitRights::STOP).unwrap(),
-    ]).unwrap();
-    let input = CreateInput { issues: Some(group), ..input };
+    ])
+    .unwrap();
+    let input = CreateInput {
+        issues: Some(group),
+        ..input
+    };
     let key = SLOT.key().unwrap();
-    let receipt = creation::publish_unit(prepared(input)).map_err(|(e, _)| e).unwrap();
-    let handles = (owner.receipts().result(submit).unwrap().unwrap(), owner.receipts().result(stop).unwrap().unwrap());
+    let receipt = creation::publish_unit(prepared(input))
+        .map_err(|(e, _)| e)
+        .unwrap();
+    let handles = (
+        owner.receipts().result(submit).unwrap().unwrap(),
+        owner.receipts().result(stop).unwrap().unwrap(),
+    );
     assert_ne!(handles.0, handles.1);
     key.acknowledge().unwrap();
     assert_eq!(owner.receipts().result(submit), Ok(Some(handles.0)));
@@ -169,9 +218,15 @@ fn first_issue(input: CreateInput) {
 fn prepare_and_return(current: &mut handoff::Current) -> u64 {
     let key = SLOT.key().unwrap();
     let input = direct(ProcessorId::new(current.processor()));
-    let permits = creation::CreatePermits { supervisor: None, cage: None, context: None };
-    assert!(matches!(unsafe { current.prepare_delegated_child(key, input, permits) },
-        Ok(Creation::Prepared(_))));
+    let permits = creation::CreatePermits {
+        supervisor: None,
+        cage: None,
+        context: None,
+    };
+    assert!(matches!(
+        unsafe { current.prepare_delegated_child(key, input, permits) },
+        Ok(Creation::Prepared(_))
+    ));
     38
 }
 
@@ -191,7 +246,10 @@ fn ended_creator() {
     assert_eq!(units.member(creator), Ok(None));
     finish(creator, occupancy, 38);
     assert_eq!(units.reap(creator), Ok(End::Returned { value: 38 }));
-    assert!(matches!(creation::publish_unit(token), Err((Error::Gone, _))));
+    assert!(matches!(
+        creation::publish_unit(token),
+        Err((Error::Gone, _))
+    ));
     key.cancel_pending().unwrap();
     key.acknowledge().unwrap();
     close(&FRESH.create().unwrap());

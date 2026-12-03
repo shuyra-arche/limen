@@ -20,7 +20,10 @@ static INPUT: TurnLock<Option<HoldingAccess<UnitPermit>>> = TurnLock::new(None);
 pub(super) fn supply(records: &mut [UnitRecord<KernelBinding>; 4]) {
     static mut POSITIONS: [ObserverStorage<2>; 4] = [const { ObserverStorage::new() }; 4];
     // Before establishment, each Unit slot gets its own independent quota.
-    for (record, slots) in records.iter_mut().zip(unsafe { &mut *(&raw mut POSITIONS) }) {
+    for (record, slots) in records
+        .iter_mut()
+        .zip(unsafe { &mut *(&raw mut POSITIONS) })
+    {
         assert!(record.supply_observers(slots).is_ok());
     }
 }
@@ -45,15 +48,31 @@ fn close_observer(terminal: bool) {
     let runtime = execution();
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
     let subject = unsafe { handoff::create(units, dormant) }.unwrap();
-    let (inspect, _) = units.issue_permit(subject, UnitRights::INSPECT, &INSPECT[usize::from(terminal)], Fast).unwrap();
+    let (inspect, _) = units
+        .issue_permit(
+            subject,
+            UnitRights::INSPECT,
+            &INSPECT[usize::from(terminal)],
+            Fast,
+        )
+        .unwrap();
     INPUT.acquire(|slot| *slot = Some(inspect)).unwrap();
     // This listener holds only resident locators and no owed stack cleanup.
     let observer = unsafe { handoff::create_stoppable(units, listener) }.unwrap();
-    let (stop, _) = units.issue_permit(observer, UnitRights::STOP, &STOP[usize::from(terminal)], Fast).unwrap();
+    let (stop, _) = units
+        .issue_permit(
+            observer,
+            UnitRights::STOP,
+            &STOP[usize::from(terminal)],
+            Fast,
+        )
+        .unwrap();
     let admission = handoff::submit(units, room, observer).unwrap();
     let parked = dispatch(observer);
     let service = || handoff::service_unit_wait(units, room, dispatchers, subject, &SOURCE);
-    let stop_wait = |source| handoff::stop_unit_wait_with_permit(units, room, subject, &SOURCE, admission, source, Fast);
+    let stop_wait = |source| {
+        handoff::stop_unit_wait_with_permit(units, room, subject, &SOURCE, admission, source, Fast)
+    };
     assert_eq!(stop_wait(inspect), Err(Error::Denied));
     if terminal {
         assert_eq!(stop_wait(stop), Ok(handoff::Stop::Selected));
@@ -65,7 +84,10 @@ fn close_observer(terminal: bool) {
     assert_eq!(service(), Ok(AwaitLeave));
     handoff::vacate(units, room, dispatchers, parked).unwrap();
     assert_eq!(service(), Ok(Settled));
-    assert_eq!(handoff::enter(units, room, dispatchers, runtime.terminal), Ok(None));
+    assert_eq!(
+        handoff::enter(units, room, dispatchers, runtime.terminal),
+        Ok(None)
+    );
     if terminal {
         assert_eq!(stop_wait(stop), Ok(handoff::Stop::Ending));
         handoff::finish_end(units, room, observer).unwrap();
@@ -85,7 +107,10 @@ fn close_observer(terminal: bool) {
 
 fn wait_on_self(current: &mut Current) -> u64 {
     let inspect = INPUT.acquire(|slot| slot.unwrap()).unwrap();
-    assert_eq!(unsafe { current.wait_unit(&WRONG, inspect) }, Ok(UnitWaitOutcome::Cancelled));
+    assert_eq!(
+        unsafe { current.wait_unit(&WRONG, inspect) },
+        Ok(UnitWaitOutcome::Cancelled)
+    );
     20
 }
 
@@ -96,8 +121,12 @@ fn simultaneous_observers() {
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
     let subject = unsafe { handoff::create(units, wait_on_self) }.unwrap();
     let peer = unsafe { handoff::create(units, listener) }.unwrap();
-    let (own, revoke) = units.issue_permit(subject, UnitRights::INSPECT, &OWN, Fast).unwrap();
-    let (other, _) = units.issue_permit(subject, UnitRights::INSPECT, &PEER, Fast).unwrap();
+    let (own, revoke) = units
+        .issue_permit(subject, UnitRights::INSPECT, &OWN, Fast)
+        .unwrap();
+    let (other, _) = units
+        .issue_permit(subject, UnitRights::INSPECT, &PEER, Fast)
+        .unwrap();
     for (unit, inspect) in [(subject, own), (peer, other)] {
         INPUT.acquire(|slot| *slot = Some(inspect)).unwrap();
         handoff::submit(units, room, unit).unwrap();
@@ -133,13 +162,22 @@ pub(super) fn check() {
     let units = &runtime.units;
     let room = &runtime.room;
     let dispatchers = &runtime.dispatchers;
-    for (i, expected) in [UnitWaitOutcome::Event, UnitWaitOutcome::Cancelled].into_iter().enumerate() {
+    for (i, expected) in [UnitWaitOutcome::Event, UnitWaitOutcome::Cancelled]
+        .into_iter()
+        .enumerate()
+    {
         let subject = unsafe { handoff::create(units, dormant) }.unwrap();
-        let (root, revoker) = units.issue_permit(subject, UnitRights::INSPECT, &ROOT[i], Fast).unwrap();
-        let (child, _) = units.derive_permit(root, &CHILD[i], UnitRights::INSPECT, Fast).unwrap();
+        let (root, revoker) = units
+            .issue_permit(subject, UnitRights::INSPECT, &ROOT[i], Fast)
+            .unwrap();
+        let (child, _) = units
+            .derive_permit(root, &CHILD[i], UnitRights::INSPECT, Fast)
+            .unwrap();
 
         if i == 0 {
-            let (no_inspect, _) = units.issue_permit(subject, UnitRights::STOP, &DENIED, Fast).unwrap();
+            let (no_inspect, _) = units
+                .issue_permit(subject, UnitRights::STOP, &DENIED, Fast)
+                .unwrap();
             INPUT.acquire(|slot| *slot = Some(no_inspect)).unwrap();
             let refused = unsafe { handoff::create(units, listener) }.unwrap();
             handoff::submit(units, room, refused).unwrap();
@@ -156,7 +194,10 @@ pub(super) fn check() {
             handoff::service_unit_wait(units, room, dispatchers, subject, wait)
         };
         assert_eq!(service(&WRONG), Ok(Idle));
-        assert_eq!(handoff::service_unit_wait(units, room, dispatchers, observer, &SOURCE), Err(Error::Gone));
+        assert_eq!(
+            handoff::service_unit_wait(units, room, dispatchers, observer, &SOURCE),
+            Err(Error::Gone)
+        );
         assert_eq!(service(&SOURCE), Ok(Armed));
         handoff::stop_dormant(units, room, subject).unwrap();
         assert_eq!(service(&SOURCE), Ok(Armed)); // Ending is not yet observable.
@@ -181,7 +222,11 @@ pub(super) fn check() {
         assert_eq!(units.reap(subject), Ok(End::Cancelled));
 
         // Reclaiming the subject before redispatch cannot retarget the saved result.
-        let value = if expected == UnitWaitOutcome::Event { 1 } else { 2 };
+        let value = if expected == UnitWaitOutcome::Event {
+            1
+        } else {
+            2
+        };
         finish(observer, dispatch(observer), value);
         assert_eq!(units.reap(observer), Ok(End::Returned { value }));
     }

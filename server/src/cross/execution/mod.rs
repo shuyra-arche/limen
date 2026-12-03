@@ -1,8 +1,8 @@
 //! Coordinates the existing cooperative Unit, Room and machine handoff.
 
 mod admission;
-pub mod creation;
 mod control;
+pub mod creation;
 mod current;
 mod dispatch;
 #[cfg(target_arch = "riscv64")]

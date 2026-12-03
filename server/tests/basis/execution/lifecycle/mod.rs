@@ -11,10 +11,12 @@ mod admission;
 mod bound_cage;
 #[cfg(target_arch = "riscv64")]
 mod buddy;
-#[path = "../../unit/control.rs"]
-mod control;
 #[path = "../../unit/cage_grant.rs"]
 mod cage_grant;
+#[path = "../../unit/control.rs"]
+mod control;
+#[path = "../../unit/creation.rs"]
+mod creation;
 #[cfg(target_arch = "riscv64")]
 mod interrupt;
 #[cfg(target_arch = "x86_64")]
@@ -22,9 +24,9 @@ mod interrupt;
 mod interrupt;
 #[path = "../../../entry/boot/material/memory.rs"]
 mod memory;
+mod observation;
 #[path = "../../room/participation.rs"]
 mod participation;
-mod observation;
 #[path = "../../unit/permits.rs"]
 mod permits;
 #[cfg(target_arch = "riscv64")]
@@ -33,8 +35,6 @@ mod pool;
 #[path = "../../../entry/boot/material/pool.rs"]
 mod pool_material;
 mod retirement;
-#[path = "../../unit/creation.rs"]
-mod creation;
 #[path = "../../unit/supervision.rs"]
 mod supervision;
 #[path = "../tick.rs"]
@@ -562,7 +562,9 @@ fn schedule(initial: &'static Initial) -> ! {
         ),
         Ok(None)
     );
-    creation::check(limen_server::metal::processor::treaty::ProcessorId::new(replaced.processor()));
+    creation::check(limen_server::metal::processor::treaty::ProcessorId::new(
+        replaced.processor(),
+    ));
     permits::check();
     control::check();
     supervision::check();

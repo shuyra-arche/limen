@@ -4,7 +4,10 @@ use limen_server::{
     basis::{
         pend::DirectSlot,
         room::{Admissions, Occupancy, Participants},
-        unit::{End, Error, KernelProfile, MemberPage, MemberStorage, Stacks, UnitPermit, UnitRecord, UnitRights},
+        unit::{
+            End, Error, KernelProfile, MemberPage, MemberStorage, Stacks, UnitPermit, UnitRecord,
+            UnitRights,
+        },
     },
     cross::execution::{self, Current, Inspection, KernelBinding, ObservedEnd},
     entry::boot::Boot,
@@ -42,7 +45,9 @@ pub fn check(mut boot: Boot<'_>) {
     .map_err(|failure| failure.reason)
     .unwrap();
     let parent = unsafe { execution::create(&units, never_entered) }.unwrap();
-    let (inspect, _) = units.issue_permit(parent, UnitRights::INSPECT, &INSPECT, Slow).unwrap();
+    let (inspect, _) = units
+        .issue_permit(parent, UnitRights::INSPECT, &INSPECT, Slow)
+        .unwrap();
     let child = || unsafe { execution::create_supervised(&units, never_entered, parent) };
     let first = child().unwrap();
     let second = child().unwrap();
@@ -96,16 +101,20 @@ pub fn check(mut boot: Boot<'_>) {
     // Every other stack still belongs to a live Unit. Only the original
     // supervisor stack can run this successor, despite its retained End.
     let stack_successor = unsafe { execution::create(&units, never_entered) }.unwrap();
-    assert_eq!(execution::inspect_with_permit(&units, inspect, Slow),
-        Ok(Inspection::Ended(ObservedEnd::Stopped)));
+    assert_eq!(
+        execution::inspect_with_permit(&units, inspect, Slow),
+        Ok(Inspection::Ended(ObservedEnd::Stopped))
+    );
     for unit in [first, third, replacement, outsider, stack_successor] {
         finish(unit);
         assert_eq!(units.reap(unit), Ok(End::Cancelled));
     }
     assert_eq!(units.drained(parent), Ok(true));
     assert_eq!(units.reap(parent), Err(Error::Inspected));
-    assert_eq!(execution::inspect_with_permit(&units, inspect, Slow),
-        Ok(Inspection::Ended(ObservedEnd::Stopped)));
+    assert_eq!(
+        execution::inspect_with_permit(&units, inspect, Slow),
+        Ok(Inspection::Ended(ObservedEnd::Stopped))
+    );
     inspect.release().unwrap();
     assert_eq!(units.reap(parent), Ok(End::Cancelled));
     let successor = unsafe { execution::create(&units, never_entered) }.unwrap();
