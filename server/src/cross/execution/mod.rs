@@ -1,6 +1,7 @@
 //! Coordinates the existing cooperative Unit, Room and machine handoff.
 
 mod admission;
+pub mod creation;
 mod current;
 mod dispatch;
 #[cfg(target_arch = "riscv64")]
@@ -64,6 +65,7 @@ pub enum Error {
     State,
     Unsupported,
     Cage(CageError),
+    Issue(unit::first_issue::IssueError),
     Nest(nest::Error),
     Budget,
 }

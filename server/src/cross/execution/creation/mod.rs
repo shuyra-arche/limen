@@ -1,0 +1,336 @@
+//! Trusted staged construction of cooperative Units. The request retains its
+//! unpublished materials and historical receipt separately from Unit lifetime.
+
+mod state;
+
+use core::{mem, num::NonZeroU64, ptr};
+
+use super::{
+    Current, Error, UnitPool,
+    admission::{UNIT_PROJECTION_TURNS, ordinary_binding},
+    current::start,
+};
+use crate::{
+    basis::{
+        cage::{CageTarget, PreparedCage},
+        nest::{PreparedExecution, UNIT_VIEW_LIMIT, mapping::ContextViews},
+        unit::{
+            ExecutionMemory, KernelProfile, Origin, UnitId, UnitReservation,
+            first_issue::{ISSUE_TURNS, UnitIssues},
+        },
+    },
+    cross::mapping::internal::Binding,
+    metal::{
+        processor::treaty::ProcessorId,
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+    },
+};
+pub use state::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUnit};
+use state::{Materials, Stage};
+
+/// Identity of an appointed kernel entry. Replays refer to the same descriptor
+/// even if the compiler merges machine code for two different functions.
+pub struct KernelStart(pub fn(&mut Current) -> u64);
+
+#[derive(Clone, Copy)]
+pub struct CreateInput {
+    pub units: &'static UnitPool,
+    pub entry: &'static KernelStart,
+    pub processor: ProcessorId,
+    pub origin: Origin,
+    pub cage: Option<CageTarget>,
+    pub memory: Option<Binding>,
+    pub issues: Option<&'static UnitIssues>,
+}
+
+impl CreateInput {
+    fn matches(self, other: Self) -> bool {
+        let memory = |binding: Binding| (binding.context(), binding.original.id);
+        ptr::eq(self.units, other.units)
+            && ptr::eq(self.entry, other.entry)
+            && self.processor == other.processor
+            && self.origin == other.origin
+            && self.cage == other.cage
+            && self.memory.map(memory) == other.memory.map(memory)
+            && self.issues.map(ptr::from_ref) == other.issues.map(ptr::from_ref)
+    }
+
+    fn validate(
+        self,
+        held: &mut TurnAccess<'_>,
+        views: Option<&ContextViews<UNIT_VIEW_LIMIT>>,
+        id: UnitId,
+    ) -> Result<(), Error> {
+        held.access(&self.units.state)
+            .expect("Unit owner")
+            .check_origin(self.origin)?;
+        if let Some(memory) = self.memory {
+            let native = memory.check_admission(held)?;
+            if native.processor() != self.processor.get() {
+                return Err(crate::basis::nest::Error::Scope.into());
+            }
+            views
+                .expect("original Context views")
+                .validate(memory.logical, held, id)?;
+        }
+        if let Some(issues) = self.issues {
+            issues.check(held).map_err(Error::Issue)?;
+        }
+        Ok(())
+    }
+}
+
+pub enum Creation {
+    Prepared(PreparedUnit),
+    InProgress,
+    Published(CreateReceipt),
+}
+
+/// Begin or observe the exact named creation. Duplicate accepted inputs look
+/// only at the original history, even after the child or its sources retire.
+///
+/// # Safety
+/// The trusted caller appoints the actual creator, supervisor, entry, memory,
+/// processor and first grants. The entry and its working environment must
+/// satisfy the stack, native access and suspension contracts of `create` or
+/// `create_local` through the resulting Unit's termination.
+pub unsafe fn prepare_unit(key: CreateKey, request: CreateInput) -> Result<Creation, Error> {
+    if let Some(outcome) = key
+        .slot
+        .0
+        .acquire(|record| key.existing(record, request))??
+    {
+        return Ok(outcome);
+    }
+    if request.memory.is_some() != (request.units.profile == KernelProfile::Context) {
+        return Err(Error::Unsupported);
+    }
+    with_creation(key, request, |held, views| {
+        if let Some(outcome) = key.existing(held.access(&key.slot.0).expect("request"), request)? {
+            return Ok(outcome);
+        }
+        let unit = held
+            .access(&request.units.state)
+            .expect("Unit owner")
+            .vacant()?;
+        request.validate(held, views, unit)?;
+        let reservation = held
+            .access(&request.units.state)
+            .expect("Unit owner")
+            .reserve(start)?;
+        assert_eq!(reservation.id, unit);
+        let cage = match request.cage.map(|space| space.prepare(held)).transpose() {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                held.access(&request.units.state)
+                    .expect("Unit owner")
+                    .cancel_reserved(reservation);
+                held.access(&key.slot.0).expect("request").stage = Stage::Cancelled(request);
+                return Err(error.into());
+            }
+        };
+        let memory = match request
+            .memory
+            .map(|source| {
+                held.access(source.logical.state())
+                    .expect("Nest owner")
+                    .prepare_execution(source.logical, unit)
+            })
+            .transpose()
+        {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                if let Some(cage) = cage {
+                    cage.cancel(held);
+                }
+                held.access(&request.units.state)
+                    .expect("Unit owner")
+                    .cancel_reserved(reservation);
+                held.access(&key.slot.0).expect("request").stage = Stage::Cancelled(request);
+                return Err(error.into());
+            }
+        };
+        let worker = NonZeroU64::MIN;
+        held.access(&key.slot.0).expect("request").stage = Stage::Prepared {
+            request,
+            worker,
+            materials: Materials {
+                unit: reservation,
+                cage,
+                memory,
+            },
+        };
+        Ok(Creation::Prepared(PreparedUnit { key, worker }))
+    })
+}
+
+/// All parties validate under the original request and owner Turns. Every
+/// pre-commit rejection returns the processing credential for retry or cancel.
+pub fn publish_unit(prepared: PreparedUnit) -> Result<CreateReceipt, (Error, PreparedUnit)> {
+    let key = prepared.key;
+    let publish = || {
+        let request = key.slot.0.acquire(|record| prepared.request(record))??;
+        with_creation(key, request, |held, views| {
+            let record = held.access(&key.slot.0).expect("request");
+            prepared.request(record)?;
+            let Stage::Prepared { materials, .. } = &record.stage else {
+                unreachable!()
+            };
+            let id = materials.unit.id;
+            request.validate(held, views, id)?;
+            let slot = held.access(&key.slot.0).expect("request");
+            let Stage::Prepared {
+                materials, worker, ..
+            } = mem::replace(&mut slot.stage, Stage::Vacant)
+            else {
+                unreachable!("validated private preparation");
+            };
+            let mut binding = ordinary_binding(request.entry.0, Some(request.processor));
+            if let Some(cage) = &materials.cage {
+                match cage.bind(held) {
+                    Ok(relation) => binding.cage = Some(relation),
+                    Err(error) => {
+                        held.access(&key.slot.0).expect("request").stage = Stage::Prepared {
+                            request,
+                            worker,
+                            materials,
+                        };
+                        return Err(error.into());
+                    }
+                }
+            }
+            if let Some(memory) = materials.memory {
+                let native = request.memory.expect("original Context");
+                let reference = held
+                    .access(native.logical.state())
+                    .expect("Nest owner")
+                    .publish_execution(memory);
+                binding.memory = ExecutionMemory::Context { reference, native };
+            }
+            let unit = held
+                .access(&request.units.state)
+                .expect("Unit owner")
+                .commit_reserved(materials.unit, binding, request.origin);
+            let fresh_cage = materials.cage.and_then(|cage| cage.publish(held));
+            if let Some(issues) = request.issues {
+                issues.publish(held, request.units, unit);
+            }
+            let receipt = CreateReceipt { unit, fresh_cage };
+            held.access(&key.slot.0).expect("request").stage =
+                Stage::Published(request, receipt.repeat());
+            Ok(receipt)
+        })
+    };
+    publish().map_err(|error| (error, prepared))
+}
+
+/// Close an unpublished request and return its actual prepared material.
+pub fn cancel_unit(prepared: PreparedUnit) -> Result<(), (Error, PreparedUnit)> {
+    cancel(prepared.key, Some(&prepared)).map_err(|error| (error, prepared))
+}
+
+impl CreateKey {
+    /// The recovery owner can seal the current preparation directly, even if
+    /// its former worker disappeared or the last processing number was used.
+    pub fn cancel_pending(self) -> Result<(), Error> {
+        cancel(self, None)
+    }
+}
+
+fn cancel(key: CreateKey, owner: Option<&PreparedUnit>) -> Result<(), Error> {
+    let request = key.slot.0.acquire(|record| {
+        key.check(record)?;
+        match &record.stage {
+            Stage::Prepared { request, .. } => Ok(Some(*request)),
+            Stage::Cancelled(_) if owner.is_none() => Ok(None),
+            _ => Err(Error::State),
+        }
+    })??;
+    let Some(request) = request else {
+        return Ok(());
+    };
+    let mut workspace = TurnWorkspace::<4>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&key.slot.0).expect("request");
+    plan.insert(&request.units.state).expect("Unit owner");
+    if let Some(cage) = request.cage {
+        cage.plan(&mut plan);
+    }
+    if let Some(memory) = request.memory {
+        plan.insert(memory.logical.state())
+            .expect("original Nest owner");
+    }
+    plan.acquire(TurnMode::Slow, |held| {
+        let record = held.access(&key.slot.0).expect("request");
+        key.check(record)?;
+        if let Some(prepared) = owner {
+            prepared.request(record)?;
+        }
+        match &record.stage {
+            Stage::Cancelled(_) if owner.is_none() => return Ok(()),
+            Stage::Prepared { .. } => {}
+            _ => return Err(Error::State),
+        }
+        let Stage::Prepared { materials, .. } =
+            mem::replace(&mut record.stage, Stage::Cancelled(request))
+        else {
+            unreachable!("original prepared request");
+        };
+        if let Some(memory) = materials.memory {
+            held.access(request.memory.expect("original Context").logical.state())
+                .expect("Nest owner")
+                .cancel_execution(memory);
+        }
+        if let Some(cage) = materials.cage {
+            cage.cancel(held);
+        }
+        held.access(&request.units.state)
+            .expect("Unit owner")
+            .cancel_reserved(materials.unit);
+        Ok(())
+    })?
+}
+
+type Views = ContextViews<UNIT_VIEW_LIMIT>;
+
+fn with_creation<R>(
+    key: CreateKey,
+    request: CreateInput,
+    operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
+) -> Result<R, Error> {
+    if request.memory.is_some() {
+        with_workspace::<{ 5 + UNIT_PROJECTION_TURNS + ISSUE_TURNS }, _>(key, request, operation)
+    } else if request.issues.is_some() {
+        with_workspace::<{ 3 + ISSUE_TURNS }, _>(key, request, operation)
+    } else {
+        with_workspace::<3, _>(key, request, operation)
+    }
+}
+
+// Keep the larger Context and projection plan out of direct Kernel entries.
+#[inline(never)]
+fn with_workspace<const N: usize, R>(
+    key: CreateKey,
+    request: CreateInput,
+    operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
+) -> Result<R, Error> {
+    let views = request
+        .memory
+        .map(|memory| memory.logical.unit_views(memory.qualification()))
+        .transpose()?;
+    let mut workspace = TurnWorkspace::<N>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&key.slot.0).expect("request");
+    plan.insert(&request.units.state).expect("Unit owner");
+    if let Some(cage) = request.cage {
+        cage.plan(&mut plan);
+    }
+    if let Some(memory) = request.memory {
+        memory.plan(&mut plan)?;
+        views.as_ref().expect("Context views").plan(&mut plan)?;
+    }
+    if let Some(issues) = request.issues {
+        issues.plan(&mut plan).map_err(Error::Issue)?;
+    }
+    plan.acquire(TurnMode::Slow, |held| operation(held, views.as_ref()))?
+}

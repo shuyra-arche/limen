@@ -402,7 +402,7 @@ fn create_unit(
     publish_unit_with_space(units, ordinary_binding(entry, affinity), space, memory)
 }
 
-fn ordinary_binding(entry: Entry, affinity: Option<ProcessorId>) -> KernelBinding {
+pub(super) fn ordinary_binding(entry: Entry, affinity: Option<ProcessorId>) -> KernelBinding {
     KernelBinding {
         #[cfg(target_arch = "riscv64")]
         fault: None,
