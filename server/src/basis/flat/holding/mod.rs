@@ -242,7 +242,8 @@ impl Flat {
         let first = logical_page(range.start().get() / self.granule.get())?;
         let end = logical_page(1 + (range.end().get() - 1) / self.granule.get())?;
         let pages = PageRange::new(first, end).ok_or(Error::Scope)?;
-        let mut workspace = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
+        // Flat, Cell, physical grant, access receiver, and the complete Holding path.
+        let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
         let mut plan = workspace.plan();
         original_plan.plan(&mut plan);
         select.plan(&mut plan)?;

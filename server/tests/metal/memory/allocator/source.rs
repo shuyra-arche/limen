@@ -864,7 +864,7 @@ fn ordinary_cell_publication_owns_cleared_material_and_an_independent_holding() 
 #[test]
 fn flat_transfers_original_disposition_and_preserves_preparations() {
     std::thread::spawn(|| {
-        crate::metal::processor::executor::local::supply::<6>();
+        crate::metal::processor::executor::local::supply::<{ 4 + HOLDING_TURNS }>();
         check_ordinary_cell_publication(true, false);
     })
     .join()
@@ -1648,12 +1648,18 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             revoked_ticket.acknowledge(released).unwrap();
             assert_eq!(final_cursor.advance(Fast), Err(CellError::Scope));
         } else {
-            let (select, _) = flat_grant(
+            let (mut select, _) = flat_grant(
                 &right,
                 &issuer,
                 PageRange::new(PageOffset::new(0), PageOffset::new(1)).unwrap(),
                 FlatRight::Select,
             );
+            // The full ancestry and a separate holding position must fit
+            // alongside the Flat, Cell, physical grant and access receiver.
+            for _ in 0..HOLDING_TURNS - 2 {
+                select = derive_flat_grant(select).0;
+            }
+            let select = move_flat_grant(select);
             right.begin_delete(delete, Fast).unwrap();
             first.cancel(c, Fast).unwrap();
             let selected = right

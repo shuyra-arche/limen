@@ -113,10 +113,10 @@ impl Registration {
     }
 
     pub(crate) fn unregister(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        if !self.registered(held)? {
+        let record = self.branch.get(held)?;
+        if !record.uses.remove_exact(self.ordinal, self.target) {
             return Err(Error::Receiver);
         }
-        assert!(self.branch.get(held)?.uses.remove(self.target));
         Ok(())
     }
 
