@@ -5,10 +5,10 @@ use limen_server::{
     basis::{
         pend::{DirectSlot, HoldingAccess},
         sign::{UnitWait, UnitWaitOutcome},
-        unit::{End, Error as UnitError, UnitPermit, UnitRights},
+        unit::{End, Error as UnitError, ObserverStorage, UnitPermit, UnitRecord, UnitRights},
     },
     cross::execution::{
-        self as handoff, Current, Error, UnitWaitProgress, UnitWaitProgress::*,
+        self as handoff, Current, Error, KernelBinding, UnitWaitProgress, UnitWaitProgress::*,
     },
     metal::sync::treaty::{TurnLock, TurnMode::Fast},
 };
@@ -16,6 +16,14 @@ use limen_server::{
 static SOURCE: UnitWait = UnitWait::new();
 static WRONG: UnitWait = UnitWait::new();
 static INPUT: TurnLock<Option<HoldingAccess<UnitPermit>>> = TurnLock::new(None);
+
+pub(super) fn supply(records: &mut [UnitRecord<KernelBinding>; 4]) {
+    static mut POSITIONS: [ObserverStorage<2>; 4] = [const { ObserverStorage::new() }; 4];
+    // Before establishment, each Unit slot gets its own independent quota.
+    for (record, slots) in records.iter_mut().zip(unsafe { &mut *(&raw mut POSITIONS) }) {
+        assert!(record.supply_observers(slots).is_ok());
+    }
+}
 
 fn dormant(_: &mut Current) -> u64 {
     panic!("dormant subject dispatched")
@@ -73,7 +81,46 @@ fn close_observer(terminal: bool) {
     assert_eq!(units.reap(subject), Ok(End::Cancelled));
 }
 
+fn wait_on_self(current: &mut Current) -> u64 {
+    let inspect = INPUT.acquire(|slot| slot.unwrap()).unwrap();
+    assert_eq!(unsafe { current.wait_unit(&WRONG, inspect) }, Ok(UnitWaitOutcome::Cancelled));
+    20
+}
+
+fn simultaneous_observers() {
+    static OWN: DirectSlot<UnitPermit> = DirectSlot::new();
+    static PEER: DirectSlot<UnitPermit> = DirectSlot::new();
+    let runtime = execution();
+    let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
+    let subject = unsafe { handoff::create(units, wait_on_self) }.unwrap();
+    let peer = unsafe { handoff::create(units, listener) }.unwrap();
+    let (own, revoke) = units.issue_permit(subject, UnitRights::INSPECT, &OWN, Fast).unwrap();
+    let (other, _) = units.issue_permit(subject, UnitRights::INSPECT, &PEER, Fast).unwrap();
+    for (unit, inspect) in [(subject, own), (peer, other)] {
+        INPUT.acquire(|slot| *slot = Some(inspect)).unwrap();
+        handoff::submit(units, room, unit).unwrap();
+        handoff::vacate(units, room, dispatchers, dispatch(unit)).unwrap();
+    }
+    let service = |wait| handoff::service_unit_wait(units, room, dispatchers, subject, wait);
+    assert_eq!(service(&WRONG), Ok(Armed));
+    assert_eq!(service(&SOURCE), Ok(Armed));
+    own.release().unwrap();
+    other.release().unwrap();
+    revoke.revoke().unwrap();
+    assert_eq!(service(&SOURCE), Ok(Armed));
+    assert_eq!(service(&WRONG), Ok(Settled));
+    assert_eq!(service(&WRONG), Ok(Idle));
+    assert_eq!(service(&SOURCE), Ok(Armed));
+    finish(subject, dispatch(subject), 20);
+    assert_eq!(units.reap(subject), Err(UnitError::Inspected));
+    assert_eq!(service(&SOURCE), Ok(Settled));
+    assert_eq!(units.reap(subject), Ok(End::Returned { value: 20 }));
+    finish(peer, dispatch(peer), 1);
+    assert_eq!(units.reap(peer), Ok(End::Returned { value: 1 }));
+}
+
 pub(super) fn check() {
+    simultaneous_observers();
     close_observer(false);
     close_observer(true);
     static ROOT: [DirectSlot<UnitPermit>; 2] = [const { DirectSlot::new() }; 2];
@@ -106,7 +153,8 @@ pub(super) fn check() {
         let service = |wait: &UnitWait| -> Result<UnitWaitProgress, Error> {
             handoff::service_unit_wait(units, room, dispatchers, subject, wait)
         };
-        assert_eq!(service(&WRONG), Err(Error::Gone));
+        assert_eq!(service(&WRONG), Ok(Idle));
+        assert_eq!(handoff::service_unit_wait(units, room, dispatchers, observer, &SOURCE), Err(Error::Gone));
         assert_eq!(service(&SOURCE), Ok(Armed));
         handoff::stop_dormant(units, room, subject).unwrap();
         assert_eq!(service(&SOURCE), Ok(Armed)); // Ending is not yet observable.

@@ -2,11 +2,8 @@
 
 use super::{Error, Pool, UnitId, Units};
 use crate::{
-    basis::{
-        pend::{
-            self, BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess, WeakGrant,
-        },
-        sign::UnitObservation,
+    basis::pend::{
+        self, BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess, WeakGrant,
     },
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
@@ -83,7 +80,7 @@ pub(crate) const INSPECT_BRANCHES: usize = 4;
 /// observation has its own lifetime if every external holding is released.
 pub(super) struct Inspection {
     grants: [Option<WeakGrant<UnitPermit>>; INSPECT_BRANCHES],
-    pub(super) observation: Option<UnitObservation>,
+    pub(super) observers: super::observation::Observers,
 }
 
 impl Inspection {
@@ -93,7 +90,7 @@ impl Inspection {
     };
 
     pub(super) fn retained(&self) -> bool {
-        self.observation.is_some() || self.grants.iter().any(Option::is_some)
+        self.observers.retained() || self.grants.iter().any(Option::is_some)
     }
 }
 

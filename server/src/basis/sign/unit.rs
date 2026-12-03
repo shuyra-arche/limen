@@ -24,15 +24,20 @@ pub enum UnitWaitOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct UnitWaitId {
     owner: usize,
+    position: Slot,
     generation: Generation,
 }
 
 impl UnitWaitId {
+    pub(crate) fn position(self) -> Slot {
+        self.position
+    }
+
     pub(crate) fn use_target(self) -> UseTarget {
         UseTarget::new::<Self>(
             self.owner,
             Generation::FIRST,
-            Slot::new(0).expect("single resident Tock"),
+            self.position,
             self.generation,
         )
     }
@@ -71,30 +76,48 @@ impl Default for UnitWait {
 
 pub(crate) struct UnitTock {
     generation: Option<Generation>,
-    active: Option<(Occupancy, Option<UnitWaitOutcome>)>,
+    active: Option<Accepted>,
+}
+
+struct Accepted {
+    position: Slot,
+    target: Occupancy,
+    winner: Option<UnitWaitOutcome>,
 }
 
 impl UnitTock {
-    pub(crate) fn prepare(&self) -> Option<UnitWaitId> {
+    pub(crate) fn prepare(&self, position: Slot) -> Option<UnitWaitId> {
         if self.active.is_some() {
             return None;
         }
         Some(UnitWaitId {
             owner: ptr::from_ref(self).addr(),
+            position,
             generation: Generation::next(self.generation)?,
         })
     }
 
     pub(crate) fn arm(&mut self, id: UnitWaitId, target: Occupancy) {
-        assert_eq!(self.prepare(), Some(id));
+        assert_eq!(self.prepare(id.position), Some(id));
         self.generation = Some(id.generation);
-        self.active = Some((target, None));
+        self.active = Some(Accepted {
+            position: id.position,
+            target,
+            winner: None,
+        });
+    }
+
+    pub(crate) fn current(&self) -> Option<UnitWaitId> {
+        Some(UnitWaitId {
+            owner: ptr::from_ref(self).addr(),
+            position: self.active.as_ref()?.position,
+            generation: self.generation.expect("armed Tock generation"),
+        })
     }
 
     pub(crate) fn original(&self, id: UnitWaitId) -> Option<(Occupancy, Option<UnitWaitOutcome>)> {
-        (id.owner == ptr::from_ref(self).addr() && self.generation == Some(id.generation))
-            .then_some(self.active)
-            .flatten()
+        let active = self.active.as_ref()?;
+        (self.current() == Some(id)).then_some((active.target, active.winner))
     }
 
     pub(crate) fn resolve(
@@ -107,7 +130,7 @@ impl UnitTock {
             .active
             .as_mut()
             .expect("accepted Unit observation")
-            .1
+            .winner
             .get_or_insert(candidate)
     }
 

@@ -219,6 +219,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     // Each executable owns its resident supplies for exactly one admission.
     let stacks = unsafe { &mut *(&raw mut STACKS) };
     let records = unsafe { &mut *(&raw mut RECORDS) };
+    observation::supply(records);
     let admissions = unsafe { &mut *(&raw mut ADMISSIONS) };
     let participants = unsafe { &mut *(&raw mut PARTICIPANTS) };
     let dispatchers = unsafe { &mut *(&raw mut DISPATCHERS) };

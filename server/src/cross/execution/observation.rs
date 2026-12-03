@@ -50,18 +50,14 @@ pub(super) fn wait<'a>(
         if ended {
             return Ok(None);
         }
-        if held
+        let position = held
             .access(&units.state)
             .expect("Unit")
-            .unit_observation(subject)?
-            .is_some()
-        {
-            return Err(Error::Capacity);
-        }
+            .prepare_observation(subject)?;
         let id = held
             .access(&wait.state)
             .expect("Sign")
-            .prepare()
+            .prepare(position)
             .ok_or(Error::Capacity)?;
         let grant = inspect.prepare_use(held, id.use_target())?;
         // This is the last fallible operation. No registration, generation
@@ -72,8 +68,7 @@ pub(super) fn wait<'a>(
         let grant = grant.publish(held);
         held.access(&units.state)
             .expect("Unit")
-            .set_unit_observation(subject, Some(UnitObservation { wait: id, grant }))
-            .expect("same reserved source position");
+            .install_observation(subject, UnitObservation { wait: id, grant });
         held.access(&wait.state).expect("Sign").arm(id, original);
         Ok(Some((id, context)))
     })??;
@@ -109,12 +104,12 @@ pub fn service_unit_wait(
     check_dispatchers(room, dispatchers)?;
     dispatchers.resident_dispatcher()?;
     room.check_scope(units.scope)?;
-    let Some(observation) = units
-        .state
-        .acquire(|units| units.unit_observation(subject))??
-    else {
+    let Some(id) = wait.state.acquire(|tock| tock.current())? else {
         return Ok(UnitWaitProgress::Idle);
     };
+    let observation = units
+        .state
+        .acquire(|pool| pool.unit_observation(subject, id))??;
     let mut workspace = TurnWorkspace::<{ 3 + MAX_DEPTH }>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit");
@@ -123,7 +118,7 @@ pub fn service_unit_wait(
     observation.grant.plan_admission(&mut plan)?;
     plan.acquire(TurnMode::Slow, |held| {
         let pool = held.access(&units.state).expect("Unit");
-        if pool.unit_observation(subject)? != Some(observation) {
+        if pool.unit_observation(subject, id)? != observation {
             return Err(Error::Gone);
         }
         let ended = matches!(pool.lifecycle(subject)?, Lifecycle::Ended(_));
@@ -169,8 +164,7 @@ pub fn service_unit_wait(
             .unregister(held)
             .expect("retained original INSPECT use");
         let pool = held.access(&units.state).expect("Unit");
-        pool.set_unit_observation(subject, None)
-            .expect("retained original Unit");
+        pool.remove_observation(subject, observation);
         if deliver {
             pool.set_unit_result(original.unit(), observation.wait, result);
         }
@@ -251,11 +245,15 @@ fn close_observation(
     observer: UnitId,
     admission: AdmissionId,
 ) -> Result<(), Error> {
+    let id = held
+        .access(&wait.state)
+        .expect("Sign")
+        .current()
+        .ok_or(Error::Gone)?;
     let observation = held
         .access(&units.state)
         .expect("Unit")
-        .unit_observation(subject)?
-        .ok_or(Error::Gone)?;
+        .unit_observation(subject, id)?;
     let (room, tock) = held
         .access_pair(&room.state, &wait.state)
         .expect("Room and Sign");

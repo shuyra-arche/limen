@@ -5,6 +5,8 @@ use core::num::NonZeroU64;
 #[cfg(target_arch = "riscv64")]
 pub mod fault;
 mod members;
+mod observation;
+pub use observation::ObserverStorage;
 pub mod first_issue;
 mod permit;
 mod stack;
@@ -26,7 +28,7 @@ use crate::{
         cage::{CageBinding, CageRef},
         nest::{ContextId, ExecutionRef, NestId},
         room::FundId,
-        sign::{TickOutcome, TickWaitId, UnitObservation, UnitWaitId, UnitWaitOutcome},
+        sign::{TickOutcome, TickWaitId, UnitWaitId, UnitWaitOutcome},
     },
     metal::processor::treaty::{ProcessorId, extension::Lease},
 };
@@ -597,26 +599,6 @@ impl<Binding: 'static> Units<Binding> {
         }
         *resume = Some(Resume::Stack);
         Ok(outcome)
-    }
-
-    pub(crate) fn unit_observation(
-        &mut self,
-        id: UnitId,
-    ) -> Result<Option<UnitObservation>, Error> {
-        Ok(self.record(id)?.inspection.observation)
-    }
-
-    pub(crate) fn set_unit_observation(
-        &mut self,
-        id: UnitId,
-        observation: Option<UnitObservation>,
-    ) -> Result<(), Error> {
-        let slot = &mut self.record(id)?.inspection.observation;
-        if slot.is_some() == observation.is_some() {
-            return Err(Error::WaitResult);
-        }
-        *slot = observation;
-        Ok(())
     }
 
     pub(crate) fn begin_end(&mut self, id: UnitId, end: End) -> Result<(), Error> {
