@@ -7,7 +7,9 @@ mod dispatch;
 pub mod fault;
 mod fund;
 mod observation;
-pub use observation::{UnitWaitProgress, service_unit_wait};
+pub use observation::{
+    UnitWaitProgress, service_unit_wait, stop_unit_wait_with_permit, withdraw_unit_wait,
+};
 mod segment;
 mod termination;
 mod tick;

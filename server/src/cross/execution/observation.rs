@@ -3,18 +3,18 @@
 use crate::{
     basis::{
         pend::{self, MAX_DEPTH},
-        room::{self, LeaveDestination, Occupancy, Room},
+        room::{self, AdmissionId, LeaveDestination, Occupancy, Room},
         sign::{UnitObservation, UnitWait, UnitWaitOutcome},
-        unit::{Lifecycle, Queue, UnitId, UnitPermit, UnitRights},
+        unit::{End, Lifecycle, Queue, UnitId, UnitPermit, UnitRights},
     },
     cross::{HoldingSource, holding::CAGE_HOLDING_TURNS},
     metal::{
         processor::treaty::DispatchSet,
-        sync::treaty::{TurnMode, TurnWorkspace},
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
 
-use super::{Current, Error, UnitPool, check_dispatchers, control::authorize};
+use super::{Current, Error, Stop, UnitPool, check_dispatchers, control::authorize};
 
 pub(super) fn wait<'a>(
     current: &Current,
@@ -147,7 +147,14 @@ pub fn service_unit_wait(
             }
         };
         let pool = held.access(&units.state).expect("Unit");
-        pool.check_tick_result_slot(original.unit())?;
+        let deliver = match pool.lifecycle(original.unit())? {
+            Lifecycle::Live => {
+                pool.check_tick_result_slot(original.unit())?;
+                true
+            }
+            Lifecycle::Ending => false,
+            Lifecycle::Ended(_) => return Err(Error::Gone),
+        };
         match held
             .access(&room.state)
             .expect("Room")
@@ -164,10 +171,99 @@ pub fn service_unit_wait(
         let pool = held.access(&units.state).expect("Unit");
         pool.set_unit_observation(subject, None)
             .expect("retained original Unit");
-        pool.set_unit_result(original.unit(), observation.wait, result);
+        if deliver {
+            pool.set_unit_result(original.unit(), observation.wait, result);
+        }
         held.access(&wait.state)
             .expect("Sign")
             .retire(observation.wait);
         Ok(UnitWaitProgress::Settled)
     })?
+}
+
+/// Stop a terminal-safe observing Unit through its exact STOP grant. This is
+/// the same wait regardless of whether Room has accepted its native leave.
+/// Service the original observation to discard the winner and release the
+/// admission before finishing End.
+pub fn stop_unit_wait_with_permit<'a>(
+    units: &UnitPool,
+    room: &Room,
+    subject: UnitId,
+    wait: &UnitWait,
+    admission: AdmissionId,
+    source: impl Into<HoldingSource<'a, UnitPermit>>,
+    mode: TurnMode,
+) -> Result<Stop, Error> {
+    room.check_scope(units.scope)?;
+    let source = source.into().discover()?;
+    let mut workspace = TurnWorkspace::<{ 3 + CAGE_HOLDING_TURNS }>::new();
+    let mut plan = workspace.plan();
+    source.plan(&mut plan)?;
+    plan.insert(&units.state).expect("Unit");
+    plan.insert(&room.state).expect("Room");
+    plan.insert(&wait.state).expect("Sign");
+    plan.acquire(mode, |held| {
+        let (observer, _) = authorize(&source, held, UnitRights::STOP)?;
+        let pool = held.access(&units.state).expect("Unit");
+        let selected = match pool.lifecycle(observer)? {
+            Lifecycle::Ended(_) => return Err(Error::Gone),
+            Lifecycle::Ending => Stop::Ending,
+            Lifecycle::Live if pool.live(observer)?.0.stoppable => Stop::Selected,
+            Lifecycle::Live => return Err(Error::Busy),
+        };
+        close_observation(held, units, room, subject, wait, observer, admission)?;
+        held.access(&units.state)
+            .expect("Unit")
+            .begin_end(observer, End::Cancelled)
+            .expect("original parked Unit with terminal cancellation");
+        Ok(selected)
+    })?
+}
+
+/// Withdraw a live observer's admission. Its continuation receives the
+/// original winner when separately submitted again.
+pub fn withdraw_unit_wait(
+    units: &UnitPool,
+    room: &Room,
+    subject: UnitId,
+    wait: &UnitWait,
+    observer: UnitId,
+    admission: AdmissionId,
+) -> Result<(), Error> {
+    room.check_scope(units.scope)?;
+    let mut workspace = TurnWorkspace::<3>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&units.state).expect("Unit");
+    plan.insert(&room.state).expect("Room");
+    plan.insert(&wait.state).expect("Sign");
+    plan.acquire(TurnMode::Slow, |held| {
+        held.access(&units.state).expect("Unit").live(observer)?;
+        close_observation(held, units, room, subject, wait, observer, admission)
+    })?
+}
+
+fn close_observation(
+    held: &mut TurnAccess<'_>,
+    units: &UnitPool,
+    room: &Room,
+    subject: UnitId,
+    wait: &UnitWait,
+    observer: UnitId,
+    admission: AdmissionId,
+) -> Result<(), Error> {
+    let observation = held
+        .access(&units.state)
+        .expect("Unit")
+        .unit_observation(subject)?
+        .ok_or(Error::Gone)?;
+    let (room, tock) = held
+        .access_pair(&room.state, &wait.state)
+        .expect("Room and Sign");
+    let (original, _) = tock.original(observation.wait).ok_or(Error::Gone)?;
+    if original.unit() != observer || original.admission() != admission {
+        return Err(Error::Gone);
+    }
+    room.withdraw_unit_wait(original, observation.wait)?;
+    tock.resolve(observation.wait, UnitWaitOutcome::Cancelled);
+    Ok(())
 }

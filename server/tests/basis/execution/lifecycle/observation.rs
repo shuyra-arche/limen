@@ -31,7 +31,51 @@ fn listener(current: &mut Current) -> u64 {
     }
 }
 
+fn close_observer(terminal: bool) {
+    static INSPECT: [DirectSlot<UnitPermit>; 2] = [const { DirectSlot::new() }; 2];
+    static STOP: [DirectSlot<UnitPermit>; 2] = [const { DirectSlot::new() }; 2];
+    let runtime = execution();
+    let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
+    let subject = unsafe { handoff::create(units, dormant) }.unwrap();
+    let (inspect, _) = units.issue_permit(subject, UnitRights::INSPECT, &INSPECT[usize::from(terminal)], Fast).unwrap();
+    INPUT.acquire(|slot| *slot = Some(inspect)).unwrap();
+    // This listener holds only resident locators and no owed stack cleanup.
+    let observer = unsafe { handoff::create_stoppable(units, listener) }.unwrap();
+    let (stop, _) = units.issue_permit(observer, UnitRights::STOP, &STOP[usize::from(terminal)], Fast).unwrap();
+    let admission = handoff::submit(units, room, observer).unwrap();
+    let parked = dispatch(observer);
+    let service = || handoff::service_unit_wait(units, room, dispatchers, subject, &SOURCE);
+    let stop_wait = |source| handoff::stop_unit_wait_with_permit(units, room, subject, &SOURCE, admission, source, Fast);
+    assert_eq!(stop_wait(inspect), Err(Error::Denied));
+    if terminal {
+        assert_eq!(stop_wait(stop), Ok(handoff::Stop::Selected));
+        assert_eq!(stop_wait(stop), Ok(handoff::Stop::Ending));
+        assert_eq!(handoff::finish_end(units, room, observer), Err(Error::Busy));
+    } else {
+        handoff::withdraw_unit_wait(units, room, subject, &SOURCE, observer, admission).unwrap();
+    }
+    assert_eq!(service(), Ok(AwaitLeave));
+    handoff::vacate(units, room, dispatchers, parked).unwrap();
+    assert_eq!(service(), Ok(Settled));
+    assert_eq!(handoff::enter(units, room, dispatchers, runtime.terminal), Ok(None));
+    if terminal {
+        handoff::finish_end(units, room, observer).unwrap();
+        assert_eq!(units.reap(observer), Ok(End::Cancelled));
+    } else {
+        handoff::submit(units, room, observer).unwrap();
+        finish(observer, dispatch(observer), 2);
+        assert_eq!(units.reap(observer), Ok(End::Returned { value: 2 }));
+    }
+    stop.release().unwrap();
+    inspect.release().unwrap();
+    handoff::stop_dormant(units, room, subject).unwrap();
+    handoff::finish_end(units, room, subject).unwrap();
+    assert_eq!(units.reap(subject), Ok(End::Cancelled));
+}
+
 pub(super) fn check() {
+    close_observer(false);
+    close_observer(true);
     static ROOT: [DirectSlot<UnitPermit>; 2] = [const { DirectSlot::new() }; 2];
     static CHILD: [DirectSlot<UnitPermit>; 2] = [const { DirectSlot::new() }; 2];
     static DENIED: DirectSlot<UnitPermit> = DirectSlot::new();

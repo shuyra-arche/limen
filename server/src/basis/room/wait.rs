@@ -77,6 +77,20 @@ impl RoomState {
         self.settle_wait(occupancy, Park::Tick(wait))
     }
 
+    pub(crate) fn withdraw_unit_wait(
+        &mut self,
+        original: Occupancy,
+        wait: UnitWaitId,
+    ) -> Result<(), Error> {
+        let slot = self.admission_slot(original.unit, original.admission)?;
+        let entry = self.units[slot].as_mut().expect("original admission");
+        if entry.placement.park() != Some((original, Park::Unit(wait))) {
+            return Err(Error::Gone);
+        }
+        entry.withdrawing = true;
+        Ok(())
+    }
+
     pub(crate) fn settle_unit_wait(
         &mut self,
         occupancy: Occupancy,
