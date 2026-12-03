@@ -103,21 +103,20 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
     /// Exhaustion, revocation and reclamation of this exact record are
     /// irreversible. A transfer preserves the ledger's holding count.
     pub(crate) fn retains(self) -> Result<bool, Error> {
-        use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
-        let check = || -> Result<(), Error> {
-            let mut workspace = TurnWorkspace::<{ super::MAX_DEPTH }>::new();
-            let mut plan = workspace.plan();
-            self.0.branch().plan_chain(&mut plan)?;
-            plan.acquire(TurnMode::Slow, |held| {
-                self.0.branch().check_chain(held)?;
-                self.0.ledger::<Permit>(held)?.resolve().map(|_| ())
-            })?
-        };
-        match check() {
-            Ok(()) => Ok(true),
-            Err(Error::Receiver | Error::Exhausted | Error::Revoked) => Ok(false),
-            Err(error) => Err(error),
+        // Reclamation only needs one irreversible reason for withdrawal. A
+        // snapshot that races later closure conservatively leaves the grant for
+        // the next inspection. No operation is authorized by these samples.
+        let mut current = self.0;
+        for level in 0..self.0.depth {
+            match current.storage.grant_parent(current.generation, level == 0) {
+                Ok(Some(parent)) => current = parent.0,
+                Ok(None) if level + 1 == self.0.depth => return Ok(true),
+                Ok(None) => return Err(Error::Protection),
+                Err(Error::Receiver | Error::Exhausted | Error::Revoked) => return Ok(false),
+                Err(error) => return Err(error),
+            }
         }
+        Err(Error::Protection)
     }
 }
 

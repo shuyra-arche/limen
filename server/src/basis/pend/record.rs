@@ -171,6 +171,13 @@ pub(super) trait PendStorage: Any + Sync {
     ) -> Result<&'a mut Branch, Error>;
     fn is_shut(&self, generation: Generation) -> Result<bool, Error>;
     fn parent(&self, generation: Generation) -> Result<Option<BranchLocator>, Error>;
+
+    #[cfg(limen_cooperative)]
+    fn grant_parent(
+        &self,
+        generation: Generation,
+        leaf: bool,
+    ) -> Result<Option<BranchLocator>, Error>;
     fn references(&self) -> &AtomicUsize;
     fn observe(&self, generation: Generation) -> Result<RecordObservation, Error>;
     fn consume(&self, held: &mut TurnAccess<'_>, generation: Generation) -> Result<(), Error>;
@@ -211,6 +218,22 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
     fn parent(&self, generation: Generation) -> Result<Option<BranchLocator>, Error> {
         self.state.acquire(|slot| {
             slot.pend(generation)?;
+            Ok(slot.branch.parent())
+        })?
+    }
+
+    #[cfg(limen_cooperative)]
+    fn grant_parent(
+        &self,
+        generation: Generation,
+        leaf: bool,
+    ) -> Result<Option<BranchLocator>, Error> {
+        self.state.acquire(|slot| {
+            let ledger = slot.pend(generation)?;
+            slot.branch.check_open()?;
+            if leaf && !ledger.is_held() {
+                return Err(Error::Exhausted);
+            }
             Ok(slot.branch.parent())
         })?
     }
