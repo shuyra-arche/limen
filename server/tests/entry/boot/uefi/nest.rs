@@ -948,6 +948,13 @@ fn staged_member(owner: &Custody<'_, '_>, processor: ProcessorId, live: UnitId) 
 }
 
 fn schedule(initial: &'static Initial) -> ! {
+    finish_probe(initial);
+    exercise_members(initial);
+    drain_nest(initial);
+    (initial.complete)()
+}
+
+fn finish_probe(initial: &Initial) {
     let execution = execution();
     handoff::attach(&execution.room, &execution.dispatchers).unwrap();
     let fixture = close_probe();
@@ -981,7 +988,11 @@ fn schedule(initial: &'static Initial) -> ! {
         fixture.space.receipts().result(fixture.pending),
         Err(cage::Error::Cancelled)
     );
+}
 
+fn exercise_members(initial: &Initial) {
+    let execution = execution();
+    let fixture = close_probe();
     let mut owner = initial.owner.borrow_mut();
     let id = initial.id;
     let base = owner
@@ -1173,7 +1184,11 @@ fn schedule(initial: &'static Initial) -> ! {
     limen_server::metal::platform::boot::treaty::write(
         "PASS pendspace-shutting bound-source=1 transfer=1 release=1 last-binding=1 receipts=1\n",
     );
+}
 
+fn drain_nest(initial: &Initial) {
+    let execution = execution();
+    let mut owner = initial.owner.borrow_mut();
     owner.begin_drain().unwrap();
     check_refs(initial.id, Phase::Draining, 0);
     assert_eq!(
@@ -1262,5 +1277,4 @@ fn schedule(initial: &'static Initial) -> ! {
     limen_server::metal::platform::boot::treaty::write(
         "PASS local-nest installed=1 rollback=1 shut=1 dormant=1 yield=1 ending=1 leave=1 refs=0 withdrawn=1 refund=4 prune=3 retired=1 stale=1 span=1\n",
     );
-    (initial.complete)()
 }
