@@ -120,14 +120,14 @@ fn first_issue(input: CreateInput) {
     ]).unwrap();
     let key = SLOT.key().unwrap();
     let token = prepared(CreateInput { issues: Some(group), ..input });
-    owner.cancel(stop).unwrap();
+    owner.receipts().cancel(stop).unwrap();
     let Err((Error::Issue(_), token)) = creation::publish_unit(token) else {
         panic!("a cancelled last receiver must reject the entire issue");
     };
-    assert!(owner.result(submit).unwrap().is_none());
+    assert!(owner.receipts().result(submit).unwrap().is_none());
     creation::cancel_unit(token).map_err(|(e, _)| e).unwrap();
     key.acknowledge().unwrap();
-    owner.forget(stop).unwrap();
+    owner.receipts().forget(stop).unwrap();
     let stop = owner.reserve().unwrap();
     let group = UnitIssues::new([
         UnitGrant::new(&SUBMIT_ROOT, &owner, submit, UnitRights::SUBMIT).unwrap(),
@@ -136,15 +136,15 @@ fn first_issue(input: CreateInput) {
     let input = CreateInput { issues: Some(group), ..input };
     let key = SLOT.key().unwrap();
     let receipt = creation::publish_unit(prepared(input)).map_err(|(e, _)| e).unwrap();
-    let handles = (owner.result(submit).unwrap().unwrap(), owner.result(stop).unwrap().unwrap());
+    let handles = (owner.receipts().result(submit).unwrap().unwrap(), owner.receipts().result(stop).unwrap().unwrap());
     assert_ne!(handles.0, handles.1);
     key.acknowledge().unwrap();
-    assert_eq!(owner.result(submit), Ok(Some(handles.0)));
-    assert_eq!(owner.result(stop), Ok(Some(handles.1)));
+    assert_eq!(owner.receipts().result(submit), Ok(Some(handles.0)));
+    assert_eq!(owner.receipts().result(stop), Ok(Some(handles.1)));
     handoff::stop_dormant(input.units, &execution().room, receipt.unit).unwrap();
     handoff::finish_end(input.units, &execution().room, receipt.unit).unwrap();
     assert_eq!(input.units.reap(receipt.unit), Ok(End::Cancelled));
-    owner.forget(submit).unwrap();
-    owner.forget(stop).unwrap();
+    owner.receipts().forget(submit).unwrap();
+    owner.receipts().forget(stop).unwrap();
     close(&owner);
 }
