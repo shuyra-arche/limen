@@ -345,20 +345,31 @@ pub unsafe fn stop_tick_wait<const N: usize>(
     admission: AdmissionId,
 ) -> Result<(), Error> {
     with_tick(units, room, tick, |held| {
-        let (room_state, observations) = held
-            .access_pair(&room.state, &tick.state)
-            .expect("Room and Tick");
-        let (original, wait) = room_state.tick_wait(unit, admission)?;
-        observations.check_wait(wait, original)?;
-        held.access(&units.state)
-            .expect("Unit")
-            .begin_end(unit, End::Cancelled)?;
-        let (room, observations) = held
-            .access_pair(&room.state, &tick.state)
-            .expect("Room and Tick");
-        observations.cancel(wait, original).expect("original Tock");
-        room.withdraw_tick(unit, admission)
-            .expect("original parked admission");
-        Ok(())
+        stop_wait_held(units, room, tick, unit, admission, held)
     })
+}
+
+pub(super) fn stop_wait_held<const N: usize>(
+    units: &UnitPool,
+    room: &Room,
+    tick: &Tick<N, Occupancy>,
+    unit: UnitId,
+    admission: AdmissionId,
+    held: &mut TurnAccess<'_>,
+) -> Result<(), Error> {
+    let (room_state, observations) = held
+        .access_pair(&room.state, &tick.state)
+        .expect("Room and Tick");
+    let (original, wait) = room_state.tick_wait(unit, admission)?;
+    observations.check_wait(wait, original)?;
+    held.access(&units.state)
+        .expect("Unit")
+        .begin_end(unit, End::Cancelled)?;
+    let (room, observations) = held
+        .access_pair(&room.state, &tick.state)
+        .expect("Room and Tick");
+    observations.cancel(wait, original).expect("original Tock");
+    room.withdraw_tick(unit, admission)
+        .expect("original parked admission");
+    Ok(())
 }

@@ -437,8 +437,44 @@ impl RoomState {
         self.cancel_ready(unit)
     }
 
+    /// Close the execution path for an external Stop. A certified cooperative
+    /// entry with an existing dispatch retains that occupancy through its real
+    /// native return. Registered waits need their specific settlement owner.
+    pub(crate) fn begin_stop(&mut self, unit: UnitId, stoppable: bool) -> Result<(), Error> {
+        let Some(entry) = self
+            .units
+            .iter_mut()
+            .flatten()
+            .find(|entry| entry.unit == unit)
+        else {
+            return Ok(());
+        };
+        match &mut entry.placement {
+            Placement::Ready(next) if stoppable || next.0 == NonZeroU64::MIN => {
+                self.cancel_ready(unit)
+            }
+            Placement::Occupied { leave: None, .. } if stoppable => Ok(()),
+            Placement::Occupied {
+                leave: Some(request @ LeaveRequest::Ready(_)),
+                ..
+            } if stoppable => {
+                *request = LeaveRequest::Release;
+                Ok(())
+            }
+            _ => Err(Error::Busy),
+        }
+    }
+
+    pub(crate) fn admission(&self, unit: UnitId) -> Option<AdmissionId> {
+        self.units
+            .iter()
+            .flatten()
+            .find(|entry| entry.unit == unit)
+            .map(|entry| entry.admission)
+    }
+
     pub(crate) fn admitted(&self, unit: UnitId) -> bool {
-        self.units.iter().flatten().any(|entry| entry.unit == unit)
+        self.admission(unit).is_some()
     }
 
     fn participation(&self, processor: ProcessorId) -> Option<ParticipationId> {

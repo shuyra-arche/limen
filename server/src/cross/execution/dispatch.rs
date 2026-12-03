@@ -84,9 +84,10 @@ pub fn enter(
             context,
             entry,
             binding.extension.is_some(),
+            binding.stoppable,
         ))
     };
-    let (occupancy, context, entry, segment) = match (memory, native) {
+    let (occupancy, context, entry, segment, stoppable) = match (memory, native) {
         (Some(binding), Some(native)) if native.root().is_none() => {
             occupy_fixed(units, room, binding, unit, occupy)?
         }
@@ -109,6 +110,7 @@ pub fn enter(
         terminal,
         entry,
         funded: None,
+        stoppable,
         segment,
     };
     // Room retains this exact occupancy until this processor completes the
@@ -198,7 +200,8 @@ unsafe fn enter_with_stop(
         };
         let (binding, context) = units.live(unit)?;
         let segment = binding.extension.as_ref().map(|lease| lease.supply());
-        if segment.is_some_and(|supply| supply.recovery() != Some((span.start, span.end)))
+        if binding.stoppable
+            || segment.is_some_and(|supply| supply.recovery() != Some((span.start, span.end)))
             || (discard && (segment.is_none() || unsafe { context.suspended() }))
             || binding.affinity != Some(id)
             || !unsafe { local.permits_recovery(context, &span) }
@@ -223,6 +226,7 @@ unsafe fn enter_with_stop(
         terminal,
         entry,
         funded: None,
+        stoppable: false,
         segment,
     };
     unsafe {

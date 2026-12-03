@@ -39,6 +39,7 @@ pub unsafe fn create_segment(
             #[cfg(target_arch = "riscv64")]
             fault: None,
             entry,
+            stoppable: false,
             affinity: supply.affinity(),
             queue: Queue::Ordinary,
             memory: ExecutionMemory::Direct,

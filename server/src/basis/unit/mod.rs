@@ -197,6 +197,7 @@ pub struct KernelBinding<Entry, Native> {
     #[cfg(target_arch = "riscv64")]
     pub(crate) fault: Option<&'static fault::FaultSlot>,
     pub(crate) entry: Entry,
+    pub(crate) stoppable: bool,
     pub(crate) affinity: Option<ProcessorId>,
     pub(crate) queue: Queue,
     pub(crate) memory: ExecutionMemory<Native>,
@@ -295,6 +296,23 @@ impl<Entry: 'static, Native: 'static> Pool<KernelBinding<Entry, Native>> {
 pub(crate) struct UnitReservation {
     pub(crate) id: UnitId,
     stack: StackLease,
+}
+
+impl<Entry: 'static, Native: 'static> Units<KernelBinding<Entry, Native>> {
+    /// A cancellation selected while this trusted cooperative entry still
+    /// owns its stack. Only its contracted cutpoint can make the real leave.
+    pub(crate) fn stopping_stack(
+        &mut self,
+        unit: UnitId,
+    ) -> Result<Option<&'static Continuation>, Error> {
+        match &self.record(unit)?.state {
+            State::Ending {
+                end: End::Cancelled,
+                binding,
+            } if binding.binding.stoppable => Ok(Some(binding.stack.context())),
+            _ => Ok(None),
+        }
+    }
 }
 
 pub(crate) struct Units<Binding: 'static> {

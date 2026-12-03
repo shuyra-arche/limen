@@ -39,6 +39,34 @@ impl RoomState {
         Ok(())
     }
 
+    pub(crate) fn pure_wait(&self, unit: UnitId) -> Result<(Occupancy, TockId), Error> {
+        let entry = self
+            .units
+            .iter()
+            .flatten()
+            .find(|entry| entry.unit == unit)
+            .ok_or(Error::Gone)?;
+        match entry.placement.park() {
+            Some((occupancy, Park::Deadline(tock))) => Ok((occupancy, tock)),
+            _ => Err(Error::State),
+        }
+    }
+
+    /// The stop owner has cancelled the exact deadline in this Turn. A
+    /// pre-Vacate wait still owes its original machine leave.
+    pub(crate) fn release_pure_wait(&mut self, occupancy: Occupancy, tock: TockId) {
+        let slot = self
+            .admission_slot(occupancy.unit(), occupancy.admission())
+            .expect("original parked Unit");
+        let entry = self.units[slot].as_mut().expect("original admission");
+        assert!(entry.placement.park() == Some((occupancy, Park::Deadline(tock))));
+        match &mut entry.placement {
+            Placement::Occupied { leave, .. } => *leave = Some(LeaveRequest::Release),
+            Placement::Waiting { .. } => self.units[slot] = None,
+            _ => unreachable!("original parked Unit"),
+        }
+    }
+
     /// Find the original registration both before and after its native Vacate.
     pub(crate) fn tick_wait(
         &self,

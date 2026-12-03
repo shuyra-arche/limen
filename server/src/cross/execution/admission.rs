@@ -6,7 +6,7 @@ use crate::{
         cage::{CageOwner, CageRef, CageTarget},
         nest::{ContextId, ContextPermit},
         pend::{HOLDING_TURNS, HoldingAccess},
-        room::{AdmissionId, Admissions, Occupancy, Participants, Processors, Room},
+        room::{AdmissionId, Admissions, Occupancy, Participants, Processors, Room, RoomState},
         unit::{
             self, ExecutionMemory, KernelProfile, Origin, Queue, Stacks, UnitId, UnitRecord, Units,
         },
@@ -157,6 +157,22 @@ pub fn attach(room: &Room, dispatchers: &DispatchSet<Occupancy>) -> Result<(), E
 pub unsafe fn create(units: &UnitPool, entry: Entry) -> Result<UnitId, Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
     create_unit(units, entry, Some(processor), None, None)
+}
+
+/// Appoint a Direct Unit whose cooperative suspension points can be terminal.
+///
+/// # Safety
+/// In addition to the requirements of `create`, the entry must be safe to
+/// abandon at each cooperative Yield or Wait, including one already left
+/// and withdrawn. At those points every obligation, reference, guard and
+/// native effect must be settled or held independently of its stack. A
+/// running entry may instead return normally to discharge its stack. Keep
+/// its resident dispatcher and any accepted wait service available.
+pub unsafe fn create_stoppable(units: &UnitPool, entry: Entry) -> Result<UnitId, Error> {
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    let mut binding = ordinary_binding(entry, Some(processor));
+    binding.stoppable = true;
+    publish_unit(units, binding)
 }
 
 /// Publish a fixed-local direct Unit with a trusted appointment of its
@@ -407,6 +423,7 @@ pub(super) fn ordinary_binding(entry: Entry, affinity: Option<ProcessorId>) -> K
         #[cfg(target_arch = "riscv64")]
         fault: None,
         entry,
+        stoppable: false,
         affinity,
         queue: Queue::Ordinary,
         memory: ExecutionMemory::Direct,
@@ -549,19 +566,24 @@ fn publish_with_plan<'a, const N: usize>(
 }
 
 pub fn submit(units: &UnitPool, room: &Room, unit: UnitId) -> Result<AdmissionId, Error> {
-    with_unit_room(units, room, |units, room| {
-        let binding = units.live(unit)?.0;
-        let processors = match (&binding.extension, binding.affinity) {
-            (Some(lease), _) => {
-                let (original, peer) = lease.supply().processors();
-                Processors::Qualified(original, peer)
-            }
-            (None, Some(original)) => Processors::Qualified(original, None),
-            (None, None) => Processors::Any,
-        };
-        room.submit(unit, processors, binding.queue)
-            .map_err(Error::from)
-    })
+    with_unit_room(units, room, |units, room| submit_held(units, room, unit))
+}
+
+pub(super) fn submit_held(
+    units: &mut Units<KernelBinding>,
+    room: &mut RoomState,
+    unit: UnitId,
+) -> Result<AdmissionId, Error> {
+    let binding = units.live(unit)?.0;
+    let processors = match (&binding.extension, binding.affinity) {
+        (Some(lease), _) => {
+            let (original, peer) = lease.supply().processors();
+            Processors::Qualified(original, peer)
+        }
+        (None, Some(original)) => Processors::Qualified(original, None),
+        (None, None) => Processors::Any,
+    };
+    Ok(room.submit(unit, processors, binding.queue)?)
 }
 
 /// Release an exact Ready admission of an ordinary cooperative Direct Unit.

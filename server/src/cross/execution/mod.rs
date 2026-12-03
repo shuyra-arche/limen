@@ -2,6 +2,7 @@
 
 mod admission;
 pub mod creation;
+mod control;
 mod current;
 mod dispatch;
 #[cfg(target_arch = "riscv64")]
@@ -18,8 +19,13 @@ mod timed_tick;
 mod wait;
 pub use admission::{
     EstablishError, EstablishFailure, attach, create, create_bound, create_in_cage,
-    create_in_cpu_context, create_local, create_migratable, create_supervised,
+    create_in_cpu_context, create_local, create_migratable, create_stoppable, create_supervised,
     create_with_context_permit, establish, establish_with_stacks, submit, withdraw_ready,
+};
+pub use control::{
+    Inspection, ObservedEnd, Stop, inspect_members_with_permit, inspect_with_permit,
+    share_permit_to_cage, stop_deadline_with_permit, stop_tick_with_permit, stop_with_permit,
+    submit_with_permit, transfer_permit_to_cage,
 };
 pub use current::Current;
 #[cfg(target_arch = "riscv64")]
@@ -64,6 +70,8 @@ pub enum Error {
     Timing,
     State,
     Unsupported,
+    Denied,
+    Source(crate::cross::cage::SourceError),
     Cage(CageError),
     Issue(unit::first_issue::IssueError),
     Nest(nest::Error),
@@ -92,8 +100,9 @@ impl From<unit::Error> for Error {
             unit::Error::NotLive => Self::UnitNotLive,
             unit::Error::NotEnding => Self::UnitNotEnding,
             unit::Error::NotEnded => Self::UnitNotEnded,
-            unit::Error::MembersRemaining => Self::Busy,
-            unit::Error::WaitResult | unit::Error::PageSize => Self::State,
+            unit::Error::MembersRemaining | unit::Error::Inspected => Self::Busy,
+            unit::Error::Inspection(error) => error.into(),
+            unit::Error::PageSize | unit::Error::WaitResult => Self::State,
         }
     }
 }

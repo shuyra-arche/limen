@@ -122,7 +122,9 @@ impl Current {
         }
         let running = self.running()?;
         with_unit_room(self.units, self.room, |units, room| {
-            units.live(self.unit)?;
+            if units.live(self.unit)?.0.stoppable {
+                return Err(Error::Unsupported);
+            }
             Ok(room.check_occupied(running.occupancy)?)
         })?;
         running
@@ -188,6 +190,10 @@ impl Current {
             local, occupancy, ..
         } = self.running()?;
         let context = with_unit_room(self.units, self.room, |units, room| {
+            if let Some(context) = units.stopping_stack(self.unit)? {
+                room.request_leave(occupancy, LeaveDestination::Release)?;
+                return Ok(context);
+            }
             let (_, context) = units.live(self.unit)?;
             let destination = if end.is_some() {
                 LeaveDestination::Release
@@ -301,6 +307,7 @@ pub(super) struct Start {
     pub(super) entry: Entry,
     pub(super) funded: Option<FundId>,
     pub(super) segment: bool,
+    pub(super) stoppable: bool,
 }
 
 pub(super) extern "C" fn start(argument: *const ()) -> ! {
@@ -318,7 +325,20 @@ pub(super) extern "C" fn start(argument: *const ()) -> ! {
         funded: start.funded,
         segment_terminal: start.segment.then_some(start.terminal),
     };
-    let value = (start.entry)(&mut current);
+    // An external stop may have won after Occupy and before first entry.
+    // The dispatcher still owns a real occupancy, so the trampoline leaves
+    // from the original stack even when it can skip the body entirely.
+    let stopped = start.stoppable
+        && start
+            .units
+            .state
+            .acquire(|units| units.stopping_stack(unit).expect("original Unit").is_some())
+            .expect("original Unit owner");
+    let value = if stopped {
+        0
+    } else {
+        (start.entry)(&mut current)
+    };
     if start.funded.is_some() {
         fund::end(&current, start.terminal, value);
     }

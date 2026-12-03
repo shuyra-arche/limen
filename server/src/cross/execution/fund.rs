@@ -325,6 +325,7 @@ pub unsafe fn create_funded(
             #[cfg(target_arch = "riscv64")]
             fault: None,
             entry,
+            stoppable: false,
             affinity: Some(affinity),
             queue: Queue::Funded(fund),
             memory: ExecutionMemory::Direct,
@@ -362,6 +363,7 @@ pub unsafe fn create_funded_segment(
             #[cfg(target_arch = "riscv64")]
             fault: None,
             entry,
+            stoppable: false,
             affinity: Some(processor),
             queue: Queue::Funded(fund),
             memory: ExecutionMemory::Direct,
@@ -530,6 +532,7 @@ pub fn enter_funded<const N: usize>(
         terminal,
         entry,
         funded: Some(fund),
+        stoppable: false,
         segment,
     };
     // A queued Turn release can wait on a remote successor. Recheck after
