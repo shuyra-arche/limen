@@ -27,9 +27,9 @@ pub use tick::{Tick, TickError, TickId, TickOutcome};
 #[cfg(limen_target)]
 pub(crate) use tick::{TickArm, TickDeadline};
 
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub(crate) use deadlines::{Deadlines, TockId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,13 +40,13 @@ pub(crate) struct SignId(usize);
 /// The clock stays borrowed for the lifetime of the index. The index stores
 /// integer comparisons in this one domain and retains the original waiting
 /// target until its timeout has been committed.
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub struct Sign<'clock, const CAPACITY: usize, Target> {
     pub(crate) clock: &'clock Clock,
     pub(crate) deadlines: TurnLock<Deadlines<Target, CAPACITY>>,
 }
 
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 impl<'clock, const CAPACITY: usize, Target: Copy + Eq> Sign<'clock, CAPACITY, Target> {
     pub const fn new(clock: &'clock Clock) -> Self {
         Self {

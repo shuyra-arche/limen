@@ -14,7 +14,7 @@ use crate::metal::{
         execution::runtime::request_return,
         executor::local::{self, stack::Stack},
         treaty::{
-            Interrupt, ProcessorId, Terminal, can_switch,
+            DispatchError, Interrupt, ProcessorId, Terminal, can_switch,
             execution::{NativeSwitch, current, current_in_interrupt, interrupt_dispatcher},
             try_current_processor,
         },
@@ -70,16 +70,6 @@ impl<Occupancy, const CAPACITY: usize> Default for Dispatchers<Occupancy, CAPACI
     fn default() -> Self {
         Self::new()
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DispatchError {
-    Bound,
-    Busy,
-    Capacity,
-    Context,
-    Gone,
-    Unsupported,
 }
 
 /// The trusted runtime entry and its input in permanent storage.

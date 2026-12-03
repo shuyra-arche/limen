@@ -336,3 +336,6 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
 #[cfg(test)]
 #[path = "../../../tests/basis/unit/record.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use tests::room_units;

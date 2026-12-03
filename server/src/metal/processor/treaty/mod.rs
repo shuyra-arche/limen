@@ -28,7 +28,17 @@ pub(crate) use execution::{
     cooperative_ready_in, current, stop_ready,
 };
 #[cfg(limen_target)]
-pub use execution::{DispatchError, DispatchSet, Dispatchers, RuntimeEntry};
+pub use execution::{DispatchSet, Dispatchers, RuntimeEntry};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DispatchError {
+    Bound,
+    Busy,
+    Capacity,
+    Context,
+    Gone,
+    Unsupported,
+}
 
 /// Hardware identity of a logical processor in its original scope.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

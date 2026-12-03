@@ -84,3 +84,29 @@ fn samples_and_deadlines_keep_their_exact_clock_domain() {
     assert_eq!(deadline.count_for(&clock), Some(12));
     assert_eq!(deadline.count_for(&other), None);
 }
+
+/// Admit an actual controlled counter through the shared Clock and timing contract.
+/// This fixture supplies no native execution or leave evidence.
+pub(crate) fn controlled_timing(processor: ProcessorId) -> super::super::LocalTiming<'static> {
+    use super::super::timing::{LocalTiming, TimingBounds};
+    use std::boxed::Box;
+
+    let hz = NonZeroU64::new(1_000).unwrap();
+    let clock = Box::leak(Box::new(super::Clock {
+        counter: unsafe { Counter::register::<Native<1>>(processor, &Some(hz)) }.unwrap(),
+    }));
+    let sample = Sample::reported(&clock.counter, processor).unwrap();
+    unsafe {
+        LocalTiming::admit_observed(
+            clock,
+            TimingBounds {
+                minimum_hertz: hz,
+                maximum_hertz: hz,
+                count_error: 0,
+                valid: 0..=10_000,
+            },
+            sample,
+        )
+    }
+    .unwrap()
+}

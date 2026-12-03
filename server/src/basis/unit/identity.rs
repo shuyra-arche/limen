@@ -14,12 +14,12 @@ pub struct UnitId {
     pub(super) generation: NonZeroU64,
 }
 
-#[cfg(any(limen_target, test))]
 impl UnitId {
     pub(crate) fn scope(self) -> Scope {
         self.scope
     }
 
+    #[cfg(any(limen_target, test))]
     pub(super) fn slot(self) -> usize {
         self.slot.index()
     }

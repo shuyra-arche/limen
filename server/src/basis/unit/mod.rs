@@ -8,7 +8,6 @@ pub use end::{End, ExecutionCause, ExecutionFault, FaultReason};
 pub use identity::{Origin, UnitId};
 pub use lifecycle::Lifecycle;
 
-#[cfg(any(limen_target, test))]
 pub(crate) use identity::Scope;
 #[cfg(any(limen_target, test))]
 use lifecycle::State;
@@ -37,7 +36,7 @@ mod stack;
 #[cfg(limen_target)]
 pub use binding::KernelBinding;
 #[cfg(limen_target)]
-pub(crate) use binding::{ExecutionMemory, Queue};
+pub(crate) use binding::ExecutionMemory;
 #[cfg(limen_target)]
 pub use execution::{KernelPool, UnitRecord};
 #[cfg(limen_target)]
@@ -56,6 +55,19 @@ pub(crate) use record::Records;
 pub use record::{Pool, Record};
 #[cfg(limen_target)]
 pub use stack::Stacks;
+#[cfg(test)]
+pub(crate) use record::room_units;
+
+#[cfg(any(limen_target, test))]
+use super::room::FundId;
+
+#[cfg(any(limen_target, test))]
+/// The dispatch class appointed when publishing the original Unit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Queue {
+    Ordinary,
+    Funded(FundId),
+}
 
 /// The placement policy supplied for this Unit pool.
 #[derive(Clone, Copy, Eq, PartialEq)]

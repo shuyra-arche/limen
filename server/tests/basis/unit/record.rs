@@ -177,3 +177,14 @@ fn accepted_completion_retains_record_after_last_external_grant() {
     assert_eq!(pool.reap(id), Ok(End::Cancelled));
     root.reclaim(revoker.branch_id(), TurnMode::Slow).unwrap();
 }
+
+/// Actual logical identities for Room tests; no native execution material or receipt.
+pub(crate) fn room_units<const N: usize>() -> (Pool<(), (), ()>, [UnitId; N]) {
+    let storage = Box::leak(Box::new([const { Record::EMPTY }; N]));
+    let mut units = Records::initialize((), storage);
+    let ids = core::array::from_fn(|_| {
+        let preparation = units.reserve_with(|_| Ok(())).unwrap();
+        units.commit_reserved(preparation, (), Origin::default())
+    });
+    (Pool::new(units, KernelProfile::Direct), ids)
+}

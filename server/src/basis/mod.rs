@@ -4,7 +4,6 @@ pub mod flat;
 #[cfg(limen_target)]
 pub mod nest;
 pub mod pend;
-#[cfg(limen_target)]
 pub mod room;
 pub mod sign;
 pub mod unit;

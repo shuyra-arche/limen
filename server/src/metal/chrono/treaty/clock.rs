@@ -75,14 +75,6 @@ impl Clock {
         Sample::reported(&self.counter, try_current_processor()?)
     }
 
-    /// Request an absolute native comparison in this admitted clock domain.
-    /// This raw target is not an observation, an expiry or a stop receipt.
-    /// The original Timer still validates the target and its live obligations.
-    /// Ordinary elapsed-time requests use Sample::after instead.
-    pub fn deadline(&self, count: u64) -> Deadline<'_> {
-        Deadline::issued(&self.counter, count)
-    }
-
     /// Sample the original counter after the native entry has verified its
     /// current processor. This does not grant ordinary protection or a Turn.
     pub(in crate::metal) fn sample_on_interrupt(
@@ -90,6 +82,18 @@ impl Clock {
         interrupt: &Interrupt<'_>,
     ) -> Option<Sample<'_>> {
         Sample::reported(&self.counter, interrupt.processor())
+    }
+
+}
+
+#[cfg(any(limen_target, test))]
+impl Clock {
+    /// Request an absolute native comparison in this admitted clock domain.
+    /// This raw target is not an observation, an expiry or a stop receipt.
+    /// The original Timer still validates the target and its live obligations.
+    /// Ordinary elapsed-time requests use Sample::after instead.
+    pub fn deadline(&self, count: u64) -> Deadline<'_> {
+        Deadline::issued(&self.counter, count)
     }
 
     /// Recover the comparison count for this exact native counter.
@@ -186,6 +190,8 @@ impl<'clock> Deadline<'clock> {
 #[cfg(test)]
 #[path = "../../../../tests/metal/chrono/clock.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::controlled_timing;
 
 #[cfg(test)]
 #[path = "../../../../tests/metal/chrono/meter.rs"]

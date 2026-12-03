@@ -2,22 +2,14 @@
 
 #[cfg(target_arch = "riscv64")]
 use super::fault;
-use super::{End, Error, KernelPool, State, UnitId, Units};
+use super::{End, Error, KernelPool, Queue, State, UnitId, Units};
 use crate::{
     basis::{
         cage::{CageBinding, CageRef},
         nest::{ContextId, ExecutionRef, NestId},
-        room::FundId,
     },
     metal::processor::treaty::{Continuation, ProcessorId, extension::Lease},
 };
-
-/// The dispatch class appointed when publishing the original Unit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Queue {
-    Ordinary,
-    Funded(FundId),
-}
 
 /// One admitted execution environment. Direct execution relies on the trusted
 /// entry's resident code, stack and machine-profile contract. A Context keeps
