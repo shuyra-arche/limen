@@ -25,12 +25,12 @@ mod confirmation;
 mod disposition;
 mod index;
 mod recoverable;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 mod source;
 
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub(crate) use source::BoundSource;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub use source::{RecoveryWindow, ResidentPage};
 
 pub use confirmation::{ContentConfirmation, ContentConfirmationReceipt};

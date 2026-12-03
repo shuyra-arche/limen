@@ -4,18 +4,7 @@ pub(crate) use custody::Custody;
 pub(crate) mod peer;
 pub mod source;
 use crate::metal::sync::treaty::TurnMode;
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Error {
-    State,
-    Scope,
-    Iommu(iommu::Error),
-    #[cfg(target_arch = "aarch64")]
-    Smmu(smmu::Error),
-    #[cfg(target_arch = "x86_64")]
-    Vtd(vtd::Error),
-    #[cfg(target_arch = "x86_64")]
-    Amdvi(amdvi::Error),
-}
+pub use super::Error;
 #[cfg(target_arch = "aarch64")]
 use crate::metal::memory::mmu::external::smmu;
 #[cfg(target_arch = "x86_64")]

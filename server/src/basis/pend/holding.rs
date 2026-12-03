@@ -373,7 +373,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
 }
 
 impl<Permit: Copy> HoldingAccess<Permit> {
-    #[cfg(limen_target)]
+    #[cfg(any(limen_target, test))]
     pub(crate) fn prepare_use(
         self,
         held: &mut TurnAccess<'_>,

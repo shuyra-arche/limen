@@ -1,0 +1,71 @@
+//! Value contracts for logical rejection and the original provider failures.
+
+use crate::{
+    basis::{cell::{self, table::{MaterialError, TableError}}, flat, pend},
+    metal::{
+        memory::mmu::{external::usage::Error as ExternalError, internal::LocalTableError, treaty::SwitchError},
+        sync::treaty::TurnAcquireError,
+    },
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeliveryError {
+    Acquire(TurnAcquireError),
+    Pend(pend::Error),
+    Shut,
+    Scope,
+    Capacity,
+    Busy,
+    Gone,
+    Exhausted,
+}
+impl From<TurnAcquireError> for DeliveryError {
+    fn from(e: TurnAcquireError) -> Self {
+        Self::Acquire(e)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Delivery(DeliveryError),
+    Acquire(TurnAcquireError),
+    Table(TableError),
+    Switch(SwitchError),
+    External(ExternalError),
+    Cell(cell::Error),
+    Flat(flat::Error),
+    Pend(pend::Error),
+    Busy,
+    Capacity,
+    Conflict,
+    Gone,
+    Shut,
+    Scope,
+    State,
+    Exhausted,
+}
+
+impl From<ExternalError> for Error {
+    fn from(error: ExternalError) -> Self {
+        match error {
+            ExternalError::Scope => Self::Scope,
+            ExternalError::State => Self::State,
+            native => Self::External(native),
+        }
+    }
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
+}
+
+impl From<LocalTableError<MaterialError>> for Error {
+    fn from(error: LocalTableError<MaterialError>) -> Self {
+        match error {
+            LocalTableError::Table(error) => Self::Table(error),
+            LocalTableError::Switch(error) => Self::Switch(error),
+        }
+    }
+}

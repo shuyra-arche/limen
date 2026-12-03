@@ -13,7 +13,7 @@ use index::Index;
 mod revocation;
 #[cfg(any(limen_target, test))]
 pub(crate) use revocation::Discovery;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub(crate) use revocation::PreparedUse;
 pub(crate) use revocation::{Registration, UseTarget};
 #[cfg(test)]

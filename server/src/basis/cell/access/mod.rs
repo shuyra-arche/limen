@@ -1,16 +1,16 @@
 //! Ordinary access preparation, audience and retained effect.
 mod audience;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub(crate) use audience::Audience;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub(in crate::basis) use audience::SubjectSelection;
 pub use audience::{AccessRequest, Rights};
 mod preparation;
 pub use preparation::AccessPreparation;
 pub(in crate::basis::cell) use preparation::Preparation;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 mod accepted;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub(crate) use accepted::{AcceptedAccess, PreparedAccess};
 
 mod record;
@@ -23,7 +23,7 @@ pub(in crate::basis::cell) use store::OrdinaryAccesses;
 
 mod discovery;
 pub use discovery::{AccessCursor, AccessDiscovery};
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 mod grant;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub use grant::PhysicalGrant;
