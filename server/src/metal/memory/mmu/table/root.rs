@@ -1,10 +1,8 @@
 //! Ownership and exposure of an original root in its material Turn.
 use super::{
-    Exposure, TableError, TableFormat, TableId, TableMaterial, TablePage, TableStore, TurnMode,
+    Exposure, Node, Retirement, TableError, TableFormat, TableId, TableMaterial, TablePage,
+    TableStore, TurnMode,
 };
-#[cfg(limen_cooperative)]
-use super::{Node, Retirement};
-#[cfg(limen_cooperative)]
 use limen_treaty::model::PhysicalAddress;
 
 /// The unique original root of a frozen tree. The TableStore retains the
@@ -17,13 +15,11 @@ pub struct Root<M: TableMaterial, F: TableFormat> {
 
 /// A protected observation of one exact frozen root. This borrows no native
 /// control. Binding must still own the same original root identity.
-#[cfg(limen_cooperative)]
 pub struct RootAddress {
     id: TableId,
     physical: PhysicalAddress,
 }
 
-#[cfg(limen_cooperative)]
 impl RootAddress {
     pub fn physical(&self) -> PhysicalAddress {
         self.physical
@@ -40,7 +36,6 @@ impl<M: TableMaterial, F: TableFormat> Root<M, F> {
     }
 
     /// Read the physical address under the original table and material Turns.
-    #[cfg(limen_cooperative)]
     pub fn observe_address(&self, mode: TurnMode) -> Result<RootAddress, TableError<M::Error>> {
         self.table.with_node(self.id, mode, |node, _| {
             let Node::Admitted(page) = node else {
@@ -76,7 +71,6 @@ impl<M: TableMaterial, F: TableFormat> Root<M, F> {
     /// # Safety
     /// Exclude every current or future use, edit and walk of this root. The
     /// supplied borrow value must denote absence of a retained branch.
-    #[cfg(limen_cooperative)]
     pub(in crate::metal::memory::mmu) unsafe fn retire_original(
         self,
         no_borrow: F::RootBorrow,

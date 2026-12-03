@@ -23,7 +23,7 @@ enum TargetIdentity {
         slot: IdentitySlot,
         generation: Generation,
     },
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     TickWait {
         slot_address: usize,
         tick_generation: core::num::NonZeroU64,
@@ -47,7 +47,7 @@ impl UseTarget {
         })
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn tick_wait(
         slot_address: usize,
         tick_generation: core::num::NonZeroU64,
@@ -108,7 +108,7 @@ impl PreparedUse {
 }
 
 impl Registration {
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn branch_id(self) -> super::BranchId {
         self.branch.id()
     }
@@ -121,7 +121,7 @@ impl Registration {
         self.branch.plan(plan);
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn plan_admission(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.branch.plan_chain(plan)
     }

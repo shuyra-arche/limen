@@ -4,9 +4,7 @@ use super::{
     BorrowedBranch, Exposure, LocalTableError, Node, Stage, TableError, TableId, TableMaterial,
     TableStore, TurnMode, Usage, descriptor, private_entry,
 };
-use crate::metal::memory::mmu::internal::InternalFormat;
-#[cfg(limen_cooperative)]
-use crate::metal::memory::mmu::internal::format::CLAIM_WORDS;
+use crate::metal::memory::mmu::internal::{InternalFormat, format::CLAIM_WORDS};
 use crate::metal::memory::mmu::{
     table::Root,
     treaty::{LocalContext, SwitchError},
@@ -19,11 +17,9 @@ use limen_treaty::model::PhysicalAddress;
 #[must_use]
 pub struct QualifiedRoot<M: TableMaterial> {
     pub(super) root: Root<M, InternalFormat>,
-    #[cfg(limen_cooperative)]
     pub(super) layout: Layout,
 }
 
-#[cfg(limen_cooperative)]
 pub(super) struct Layout {
     pub(super) available: [u64; CLAIM_WORDS],
 }
@@ -55,7 +51,6 @@ impl<M: TableMaterial> QualifiedRoot<M> {
         borrowed: Option<BorrowedBranch>,
         qualify: impl FnOnce(PhysicalAddress) -> Result<R, SwitchError>,
     ) -> Result<(Self, R), LocalTableError<M::Error>> {
-        #[cfg(limen_cooperative)]
         let mut available = [0u64; CLAIM_WORDS];
         let (root, qualification) = Root::freeze::<_, LocalTableError<M::Error>>(
             table,
@@ -64,7 +59,6 @@ impl<M: TableMaterial> QualifiedRoot<M> {
             mode,
             |page, held| {
                 let qualification = qualify(page.physical().start())?;
-                #[cfg(limen_cooperative)]
                 {
                     let bytes = page.material.bytes(held).map_err(TableError::Material)?;
                     let entries = descriptor::entries(bytes).ok_or(TableError::Layout)?;
@@ -99,7 +93,6 @@ impl<M: TableMaterial> QualifiedRoot<M> {
         Ok((
             Self {
                 root,
-                #[cfg(limen_cooperative)]
                 layout: Layout { available },
             },
             qualification,
@@ -156,7 +149,6 @@ impl<M: TableMaterial> QualifiedRoot<M> {
 
     /// Close this unbound root to further installations and transfer its tree
     /// and prepaid return position to the original whole-tree retirement.
-    #[cfg(limen_cooperative)]
     pub fn begin_retirement(
         self,
         mode: TurnMode,
@@ -167,7 +159,6 @@ impl<M: TableMaterial> QualifiedRoot<M> {
     }
 }
 
-#[cfg(limen_cooperative)]
 pub type RootRetirement<M> = crate::metal::memory::mmu::table::Retirement<M, InternalFormat>;
 
 impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {

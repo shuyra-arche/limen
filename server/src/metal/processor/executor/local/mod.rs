@@ -5,7 +5,7 @@ use crate::metal::processor::treaty::local::LocalAddress;
 #[cfg(limen_target)]
 use crate::metal::processor::treaty::{ProcessorId, entry::EntryControl, local::LocalRegisters};
 use core::cell::OnceCell;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 use core::marker::PhantomData;
 #[cfg(any(limen_target, test))]
 use core::ptr;
@@ -74,7 +74,7 @@ impl Entry {
     }
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 #[derive(Clone, Copy)]
 struct CooperativeBinding {
     scope: usize,
@@ -85,14 +85,14 @@ struct CooperativeBinding {
 ///
 /// Startup can move this hardware relation to the cooperative constructor
 /// once. Its use must still match the actual processor and ordinary entry.
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 #[must_use]
 pub struct Major {
     local: &'static Executor,
     processor_local: PhantomData<*mut ()>,
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 impl Major {
     pub(crate) fn is_current(&self) -> bool {
         ordinary_local().is_some_and(|local| ptr::eq(local, self.local))
@@ -181,7 +181,7 @@ pub(in crate::metal) struct Executor {
     identity: Cell<ProcessorId>,
     #[cfg(limen_target)]
     entry: Cell<Option<Entry>>,
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     cooperative: Cell<Option<CooperativeBinding>>,
     #[cfg(limen_target)]
     runtime: Cell<Option<&'static RuntimeTrap>>,
@@ -201,7 +201,7 @@ impl Executor {
             identity: Cell::new(ProcessorId::new(0)),
             #[cfg(limen_target)]
             entry: Cell::new(None),
-            #[cfg(limen_cooperative)]
+            #[cfg(limen_target)]
             cooperative: Cell::new(None),
             #[cfg(limen_target)]
             runtime: Cell::new(None),
@@ -233,7 +233,7 @@ impl Executor {
     /// # Safety
     /// Only the trusted native major entry may deliver this relation, once,
     /// from its own installed permanent local state and ordinary entry.
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(in crate::metal) unsafe fn major(&'static self) -> Major {
         assert!(ordinary_local().is_some_and(|local| ptr::eq(local, self)));
         Major {
@@ -296,20 +296,20 @@ pub(in crate::metal::processor) fn ordinary_local() -> Option<&'static Executor>
     Some(&installed()?.executor)
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(in crate::metal) fn cooperative_bound() -> bool {
     ordinary_local().is_some_and(|local| local.cooperative.get().is_some())
 }
 
 /// Processor-local discovery of the permanently associated machine record.
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(in crate::metal) fn cooperative_slot(scope: usize) -> Option<(ProcessorId, usize)> {
     let local = ordinary_local()?;
     let binding = local.cooperative.get()?;
     (binding.scope == scope).then_some((local.identity(), binding.slot))
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(in crate::metal::processor) fn interrupt_cooperative_slot(
     scope: usize,
     processor: ProcessorId,
@@ -322,7 +322,7 @@ pub(in crate::metal::processor) fn interrupt_cooperative_slot(
 
 /// The caller has reserved a unique machine record for this Executor. The record
 /// remains stable and no ordinary entry may interleave this publication.
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(in crate::metal) unsafe fn bind_cooperative(scope: usize, slot: usize) {
     let local = ordinary_local().expect("verified ordinary processor");
     assert!(local.cooperative.get().is_none());

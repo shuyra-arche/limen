@@ -37,7 +37,7 @@ fn sme_128_allowed(isa: Aarch64Isa, access: Cpacr, pfr1: u64) -> bool {
 
 /// Qualify the ordinary ABI and the native state it can be interrupted in.
 /// The caller has checked the actual EL1 context and its ordinary mask.
-#[cfg(all(limen_cooperative, target_arch = "aarch64"))]
+#[cfg(all(limen_target, target_arch = "aarch64"))]
 pub(in crate::metal::processor::execution) fn ready() -> bool {
     use core::arch::asm;
 
@@ -72,7 +72,7 @@ pub(in crate::metal::processor::execution) fn ready() -> bool {
     bytes == 16 && (!streaming || sme_ready())
 }
 
-#[cfg(all(limen_cooperative, target_arch = "aarch64"))]
+#[cfg(all(limen_target, target_arch = "aarch64"))]
 fn sme_ready() -> bool {
     use core::arch::asm;
 

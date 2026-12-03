@@ -5,7 +5,7 @@ pub mod riscv64;
 pub mod x86_64;
 
 use super::descriptor;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(crate) use descriptor::PAGE_BYTES;
 pub(super) mod format;
 pub use format::InternalFormat;
@@ -18,9 +18,9 @@ pub use table::{OwnedBranch, OwnedTable, map_leaf, read_private};
 pub mod usage;
 #[cfg(limen_target)]
 pub use usage::{LocalTableError, QualifiedRoot, Usage};
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub use usage::{Peer, SharedInstallation};
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub use usage::{RootRetirement, Translation, TranslationPhase};
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]

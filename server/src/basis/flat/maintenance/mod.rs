@@ -1,10 +1,10 @@
 //! Flat maintenance admission and its concrete protected transitions.
 
 use limen_treaty::model::ByteRange;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 use limen_treaty::model::PageRange;
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 use crate::{
     basis::pend::{BranchRevoker, DirectSlot},
     metal::sync::treaty::TurnPlan,
@@ -23,14 +23,14 @@ use crate::{
     },
 };
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 use super::FlatIssuer;
 use super::{Error, Flat, FlatPermit, FlatRight, HeldAt, holding::reference::HoldingPlan};
 
 pub(super) mod control;
 use control::ControlObservation;
 pub use control::MaintenanceControl;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(crate) use control::maintenance_successor;
 mod copy;
 mod receiver;
@@ -589,7 +589,7 @@ impl Flat {
     }
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 impl FlatIssuer {
     /// Publish a narrower maintenance grant under the original live grant.
     /// The recipient obtains one independent holding. Revoking an ancestor

@@ -21,7 +21,6 @@ pub(crate) struct Admission<'a> {
     pub(crate) facts: Facts<'a>,
     pub(crate) descriptions: &'a Descriptions<'a>,
     physical_stacks: [PhysicalRange; 2],
-    #[cfg(limen_cooperative)]
     pub(crate) major: crate::metal::processor::treaty::Major,
 }
 
@@ -101,7 +100,6 @@ pub(in crate::metal) unsafe extern "C" fn start(
         facts,
         descriptions,
         physical_stacks,
-        #[cfg(limen_cooperative)]
         major: unsafe { local.major() },
     })
 }

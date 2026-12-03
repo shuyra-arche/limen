@@ -1,6 +1,6 @@
 //! Shared CPU translation and I/O binding contracts.
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(crate) use super::external::usage::controller as external;
 pub use super::internal::installation::Installation;
 mod format;

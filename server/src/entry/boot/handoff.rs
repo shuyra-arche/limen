@@ -3,7 +3,7 @@ use super::{DtbMemory, FirmwareMap, FirmwareRegion, devicetree, physical::Exclus
 #[cfg(limen_target)]
 use crate::metal::platform::boot::treaty::Admission;
 use crate::metal::platform::handoff::Descriptions;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 use crate::metal::processor::treaty::Major;
 use crate::metal::processor::treaty::ProcessorId;
 use core::ops::Range;
@@ -22,7 +22,7 @@ pub struct Boot<'a> {
     terminal: crate::metal::processor::treaty::Terminal,
     #[cfg(limen_target)]
     stack: Range<usize>,
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     major: Option<Major>,
 }
 
@@ -53,7 +53,7 @@ impl<'a> Boot<'a> {
     }
 
     /// Transfer the original native construction relation to its consumer.
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub fn take_major(&mut self) -> Option<Major> {
         self.major.take()
     }
@@ -143,7 +143,6 @@ impl<'a> Boot<'a> {
             terminal: admission.terminal,
             stack: admission.stack,
             physical_stacks,
-            #[cfg(limen_cooperative)]
             major: Some(admission.major),
         }
     }

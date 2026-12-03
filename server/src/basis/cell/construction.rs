@@ -10,7 +10,7 @@ use super::{
 };
 use crate::metal::memory::allocator::treaty::{InitialAccess, RamPurpose};
 
-#[cfg(any(limen_cooperative, test))]
+#[cfg(any(limen_target, test))]
 use super::{ControlRef, MaintenanceId, maintenance::Maintenance};
 
 /// The original allocation with all private bytes initialized. The
@@ -161,7 +161,7 @@ impl CellOrigin {
 impl<'held> PreparedInitialCell<'held> {
     /// Exact planned identity, available to the actual receiving owner for
     /// joint request admission without exposing an uncommitted Cell.
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(in crate::basis) fn id(&self) -> CellId {
         self.publication.id
     }
@@ -210,7 +210,7 @@ impl<'held> PreparedInitialCell<'held> {
     /// independent withdrawal, and must take this disposition in this Turn.
     /// The first direct byte holding is recorded but ordinary Cell admission
     /// starts closed at the initial synchronized maintenance boundary.
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(in crate::basis) fn publish_candidate(
         self,
         held: &mut TurnAccess<'held>,

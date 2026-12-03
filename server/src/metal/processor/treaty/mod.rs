@@ -5,29 +5,29 @@ pub use fault::PageFaultCause;
 
 #[cfg(any(limen_target, test))]
 use super::executor::local as executor_local;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub use super::executor::local::Major;
 pub(in crate::metal) use super::executor::local::Protection;
 
 #[cfg(limen_target)]
 pub(in crate::metal::processor) mod entry;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub mod extension;
 #[cfg(any(limen_target, test))]
 pub(in crate::metal::processor) mod local;
 #[cfg(any(limen_target, test))]
 pub(in crate::metal::processor) mod protection;
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(in crate::metal::processor) mod execution;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(crate) use execution::DispatchIdentity;
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub(crate) use execution::{
     Continuation, Dispatcher, LeaveReceipt, LocalExecution, cooperative_ready,
     cooperative_ready_in, current, stop_ready,
 };
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 pub use execution::{DispatchError, DispatchSet, Dispatchers, RuntimeEntry};
 
 /// Hardware identity of a logical processor in its original scope.

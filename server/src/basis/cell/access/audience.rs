@@ -1,8 +1,8 @@
 //! The access ceiling and audience selected by the original physical grant.
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 use super::super::Error;
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 use crate::basis::{
     nest::{AssociationId, ContextId, QualificationId, RequesterSlotId},
     unit::UnitId,
@@ -28,14 +28,14 @@ impl Rights {
     }
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ConsumerKey {
     contract: core::any::TypeId,
     position: usize,
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 impl ConsumerKey {
     pub(in crate::basis::cell) fn of<T: 'static>(position: &'static T) -> Self {
         Self {
@@ -45,14 +45,14 @@ impl ConsumerKey {
     }
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Audience {
     Direct(ConsumerKey),
     Context(ContextAudience),
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ContextAudience {
     pub(in crate::basis::cell) context: ContextId,
@@ -61,7 +61,7 @@ pub(crate) struct ContextAudience {
     subjects: SubjectSelection,
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::basis) enum SourceSelection {
     Open,
@@ -70,7 +70,7 @@ pub(in crate::basis) enum SourceSelection {
     Associations(&'static [AssociationId]),
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 impl SourceSelection {
     fn covers(self, child: Self) -> bool {
         use SourceSelection::*;
@@ -91,7 +91,7 @@ impl SourceSelection {
     }
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::basis) enum SubjectSelection {
     Any,
@@ -99,7 +99,7 @@ pub(in crate::basis) enum SubjectSelection {
     Units(&'static [UnitId]),
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 impl SubjectSelection {
     fn covers(self, child: Self) -> bool {
         use SubjectSelection::*;
@@ -111,7 +111,7 @@ impl SubjectSelection {
     }
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 impl Audience {
     fn selected(
         context: ContextId,
@@ -219,7 +219,7 @@ impl Audience {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AccessRequest {
     pub(in crate::basis::cell) rights: Rights,
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(in crate::basis::cell) audience: Option<Audience>,
 }
 
@@ -228,13 +228,13 @@ impl From<Rights> for AccessRequest {
     fn from(rights: Rights) -> Self {
         Self {
             rights,
-            #[cfg(limen_cooperative)]
+            #[cfg(limen_target)]
             audience: None,
         }
     }
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 impl AccessRequest {
     /// Authorize one separately qualified source in this exact Context.
     /// The resulting access remains restricted to that source position.
@@ -336,7 +336,7 @@ impl AccessRequest {
     }
 }
 
-#[cfg(limen_cooperative)]
+#[cfg(limen_target)]
 impl AccessRequest {
     pub(crate) fn for_direct<T: 'static>(owner: &'static T, rights: Rights) -> Self {
         Self {

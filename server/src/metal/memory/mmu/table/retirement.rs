@@ -403,7 +403,6 @@ impl<M: TableMaterial, F: TableFormat> Clone for Parent<M, F> {
 pub struct Retirement<M: TableMaterial, F: TableFormat>(Option<Traversal<M, F>>);
 
 impl<M: TableMaterial, F: TableFormat> Retirement<M, F> {
-    #[cfg(limen_cooperative)]
     pub(crate) fn root_id(&self) -> Option<TableId> {
         self.0.as_ref().map(|traversal| traversal.root.id)
     }

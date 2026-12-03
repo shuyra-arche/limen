@@ -86,7 +86,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
             .is_none_or(|(original, _)| original == source)
     }
 
-    #[cfg(limen_cooperative)]
+    #[cfg(limen_target)]
     pub(crate) fn mixed(&self) -> bool {
         self.tick_source.is_some()
     }

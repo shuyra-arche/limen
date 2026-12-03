@@ -93,7 +93,7 @@ impl<Permit: Copy> LeafSlot<Permit> {
         self.record = Some(LeafAuthorization::held(permit));
     }
 
-    #[cfg(any(limen_cooperative, test))]
+    #[cfg(any(limen_target, test))]
     pub(super) fn reclaim(&mut self, generation: Generation) -> Result<(), Error> {
         if self.get(generation)?.is_held() {
             return Err(Error::Receiver);

@@ -10,7 +10,7 @@ pub(in crate::metal::processor::execution) const fn integer(status: Status) -> b
 
 /// The cooperative switch additionally requires the current Bare context.
 /// Its actual reception coverage is checked by the cooperative consumer.
-#[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+#[cfg(all(limen_target, target_arch = "riscv64"))]
 pub(in crate::metal::processor::execution) fn ready() -> bool {
     use crate::metal::{
         memory::mmu::internal::riscv64::context::Context,
