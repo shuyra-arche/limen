@@ -24,10 +24,10 @@ enum TargetIdentity {
         generation: Generation,
     },
     #[cfg(limen_target)]
-    TickWait {
+    SourceObservation {
         slot_address: usize,
-        tick_generation: core::num::NonZeroU64,
-        wait_generation: core::num::NonZeroU64,
+        source_generation: core::num::NonZeroU64,
+        observation_generation: core::num::NonZeroU64,
     },
 }
 
@@ -48,15 +48,15 @@ impl UseTarget {
     }
 
     #[cfg(limen_target)]
-    pub(crate) fn tick_wait(
+    pub(crate) fn source_observation(
         slot_address: usize,
-        tick_generation: core::num::NonZeroU64,
-        wait_generation: core::num::NonZeroU64,
+        source_generation: core::num::NonZeroU64,
+        observation_generation: core::num::NonZeroU64,
     ) -> Self {
-        Self(TargetIdentity::TickWait {
+        Self(TargetIdentity::SourceObservation {
             slot_address,
-            tick_generation,
-            wait_generation,
+            source_generation,
+            observation_generation,
         })
     }
 

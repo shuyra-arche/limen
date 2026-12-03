@@ -384,6 +384,9 @@ impl<const N: usize> Queue<N> {
                 return Err(Error::Scope);
             }
             let Some(key) = state.front(id) else {
+                if state.has_observations() {
+                    return Ok(CloseStep::Pending);
+                }
                 state.retire();
                 return Ok(CloseStep::Complete);
             };

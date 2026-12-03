@@ -70,6 +70,8 @@ pub(super) struct State<const N: usize> {
     len: usize,
     bytes: usize,
     scan: usize,
+    #[cfg(limen_target)]
+    pub(super) observers: Option<(usize, usize)>,
 }
 
 pub struct Queue<const N: usize>(pub(super) TurnLock<State<N>>);
@@ -97,6 +99,8 @@ impl<const N: usize> Queue<N> {
             len: 0,
             bytes: 0,
             scan: 0,
+            #[cfg(limen_target)]
+            observers: None,
         }))
     }
 
@@ -382,8 +386,15 @@ impl<const N: usize> State<N> {
         self.closing
     }
 
+    pub(super) fn has_observations(&self) -> bool {
+        #[cfg(limen_target)]
+        return self.observers.is_some();
+        #[cfg(not(limen_target))]
+        false
+    }
+
     pub(super) fn retire(&mut self) {
-        assert!(self.closing && self.len == 0 && self.bytes == 0);
+        assert!(self.closing && self.len == 0 && self.bytes == 0 && !self.has_observations());
         self.limits = None;
     }
 

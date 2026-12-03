@@ -2,14 +2,14 @@
 
 use super::{AdmissionId, Error, LeaveRequest, Occupancy, Placement, RoomState};
 use crate::basis::{
-    sign::{TickWaitId, TockId, UnitWaitId},
+    sign::{ObservationId, TockId, UnitWaitId},
     unit::{Queue, UnitId},
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Park {
     Deadline(TockId),
-    Tick(TickWaitId),
+    Observed(ObservationId),
     Unit(UnitWaitId),
 }
 
@@ -29,7 +29,7 @@ impl Placement {
 }
 
 impl RoomState {
-    pub(crate) fn check_tick_arm(&self, occupancy: Occupancy) -> Result<(), Error> {
+    pub(crate) fn check_observation_arm(&self, occupancy: Occupancy) -> Result<(), Error> {
         let slot = self.active(occupancy)?;
         let entry = self.units[slot].as_ref().expect("occupied Unit");
         if entry.queue != Queue::Ordinary {
@@ -71,41 +71,41 @@ impl RoomState {
     }
 
     /// Find the original registration both before and after its native Vacate.
-    pub(crate) fn tick_wait(
+    pub(crate) fn observation_wait(
         &self,
         unit: UnitId,
         admission: AdmissionId,
-    ) -> Result<(Occupancy, TickWaitId), Error> {
+    ) -> Result<(Occupancy, ObservationId), Error> {
         let slot = self.admission_slot(unit, admission)?;
         let entry = self.units[slot].as_ref().expect("original admission");
         match entry.placement.park() {
-            Some((occupancy, Park::Tick(wait))) => Ok((occupancy, wait)),
+            Some((occupancy, Park::Observed(wait))) => Ok((occupancy, wait)),
             _ => Err(Error::State),
         }
     }
 
     /// The trusted withdrawal path jointly resolves the exact Tock and closes
     /// this admission. Only settlement with the machine leave can remove it.
-    pub(crate) fn withdraw_tick(
+    pub(crate) fn withdraw_observation(
         &mut self,
-        unit: UnitId,
-        admission: AdmissionId,
+        original: Occupancy,
+        wait: ObservationId,
     ) -> Result<(), Error> {
-        let slot = self.admission_slot(unit, admission)?;
+        let slot = self.admission_slot(original.unit, original.admission)?;
         let entry = self.units[slot].as_mut().expect("original admission");
-        if !matches!(entry.placement.park(), Some((_, Park::Tick(_)))) {
-            return Err(Error::State);
+        if entry.placement.park() != Some((original, Park::Observed(wait))) {
+            return Err(Error::Gone);
         }
         entry.withdrawing = true;
         Ok(())
     }
 
-    pub(crate) fn settle_tick(
+    pub(crate) fn settle_observation(
         &mut self,
         occupancy: Occupancy,
-        wait: TickWaitId,
+        wait: ObservationId,
     ) -> Result<(), Error> {
-        self.settle_wait(occupancy, Park::Tick(wait))
+        self.settle_wait(occupancy, Park::Observed(wait))
     }
 
     pub(crate) fn withdraw_unit_wait(

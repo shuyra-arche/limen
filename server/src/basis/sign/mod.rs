@@ -1,4 +1,4 @@
-//! Coalescing Tick notifications and waits on an admitted local clock.
+//! Tick notifications, source observations and waits on an admitted local clock.
 
 #[cfg_attr(
     not(any(limen_target, test)),
@@ -11,6 +11,11 @@ mod grant;
     expect(dead_code, reason = "native wait consumers are not yet portable")
 )]
 mod tick;
+#[cfg_attr(
+    not(any(limen_target, test)),
+    expect(dead_code, reason = "native wait consumers are not yet portable")
+)]
+mod tock;
 #[cfg(any(limen_target, test))]
 mod unit;
 
@@ -24,10 +29,11 @@ pub(crate) use unit::{UnitObservation, UnitWaitId};
 pub use grant::{GrantError, SignPermit, SignRights, TickGrants};
 #[cfg(any(limen_target, test))]
 pub(crate) use tick::TickArm;
-#[cfg(limen_target)]
-pub(crate) use tick::TickDeadline;
-pub(crate) use tick::TickWaitId;
-pub use tick::{Tick, TickError, TickId, TickOutcome};
+pub use tick::{Tick, TickId};
+#[cfg(any(limen_target, test))]
+pub(crate) use tock::ObservationDeadline;
+pub(crate) use tock::{ObservationId, SourceId, Tocks};
+pub use tock::{TickError, TickOutcome, WaitOutcome};
 
 #[cfg(any(limen_target, test))]
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};

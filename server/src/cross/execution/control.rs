@@ -273,7 +273,7 @@ pub fn stop_deadline_with_permit<'a, const N: usize>(
             .access_pair(&room.state, &sign.deadlines)
             .expect("Room and Sign");
         let (occupancy, tock) = room.pure_wait(unit)?;
-        if deadlines.tick(tock, occupancy) != Ok(None) {
+        if deadlines.observation(tock, occupancy) != Ok(None) {
             return Err(Error::Gone);
         }
         deadlines.withdraw(tock, occupancy).expect("exact deadline");

@@ -1,10 +1,14 @@
 //! Bounded message ownership and cooperative delivery between Cages.
 
 #[cfg(limen_target)]
+mod observation;
+#[cfg(limen_target)]
 mod payload;
 mod queue;
 mod receive;
 
+#[cfg(limen_target)]
+pub use observation::CopyWaits;
 #[cfg(limen_target)]
 pub(in crate::basis) use payload::PayloadRef;
 #[cfg(limen_target)]
@@ -21,6 +25,13 @@ use crate::{
 pub struct QueueId {
     position: usize,
     generation: Generation,
+}
+
+#[cfg(limen_target)]
+impl QueueId {
+    pub(crate) fn observation_generation(self) -> core::num::NonZeroU64 {
+        self.generation.widen()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,7 +60,7 @@ pub struct Permit {
 }
 
 impl Permit {
-    fn check(self, queue: QueueId, right: Rights) -> Result<(), Error> {
+    pub(crate) fn check(self, queue: QueueId, right: Rights) -> Result<(), Error> {
         if self.queue != queue || !self.rights.contains(right) {
             return Err(Error::Scope);
         }

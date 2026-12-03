@@ -5,22 +5,25 @@ use core::num::NonZeroUsize;
 use crate::{
     basis::{
         pend::{self, MAX_DEPTH, Registration},
-        room::{self, AdmissionId, LeaveDestination, Occupancy, Room},
+        room::{AdmissionId, LeaveDestination, Occupancy, Room},
         sign::{
-            GrantError, Sign, SignPermit, SignRights, Tick, TickArm, TickDeadline, TickError,
-            TickOutcome, TickWaitId,
+            GrantError, ObservationDeadline, ObservationId, Sign, SignPermit, SignRights, SourceId,
+            Tick, TickArm, TickError, TickOutcome,
         },
-        unit::{End, Lifecycle, Queue, UnitId},
+        unit::{End, UnitId},
     },
     cross::holding::{Admission, CAGE_HOLDING_TURNS},
     metal::{
         chrono::treaty::Deadline,
-        processor::treaty::{DispatchSet, ProcessorId},
+        processor::treaty::DispatchSet,
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
 
-use super::{Current, Error, UnitPool, check_dispatchers};
+use super::{
+    Current, Error, UnitPool, check_dispatchers,
+    observed::{check_arm, deliver_result},
+};
 
 impl From<TickError> for Error {
     fn from(error: TickError) -> Self {
@@ -131,18 +134,7 @@ pub(super) fn wait<const N: usize, const D: usize>(
             held.access(&tick.state).expect("Tick").check_trusted()?;
             None
         };
-        let units = held.access(&current.units.state).expect("Unit");
-        units.check_wait_result_slot(unit)?;
-        let (binding, continuation) = units.live(unit)?;
-        if binding.queue != Queue::Ordinary {
-            return Err(Error::Unsupported);
-        }
-        if finite.is_some() && binding.affinity != Some(ProcessorId::new(original.processor())) {
-            return Err(Error::Unsupported);
-        }
-        held.access(&current.room.state)
-            .expect("Room")
-            .check_tick_arm(original)?;
+        let continuation = check_arm(held, current, original, finite.is_some())?;
         if let Some((sign, count)) = finite {
             let (observations, deadlines) = held
                 .access_pair(&tick.state, &sign.deadlines)
@@ -154,9 +146,10 @@ pub(super) fn wait<const N: usize, const D: usize>(
                 return Ok((TickArm::Immediate(TickOutcome::TimedOut), continuation));
             }
             if observations
+                .tocks
                 .clock()
                 .is_some_and(|clock| clock != sign.identity())
-                || !deadlines.accepts_tick(observations.identity())
+                || !deadlines.accepts_source(SourceId::Tick(observations.identity()))
             {
                 return Err(Error::Busy);
             }
@@ -169,13 +162,17 @@ pub(super) fn wait<const N: usize, const D: usize>(
             let mut prepare = || -> Result<_, Error> {
                 let grant = listener
                     .map(|holding| {
-                        let target = held.access(&tick.state).expect("Tick").use_target(wait);
+                        let target = held
+                            .access(&tick.state)
+                            .expect("Tick")
+                            .tocks
+                            .use_target(wait);
                         holding.prepare_use(held, target)
                     })
                     .transpose()?;
                 held.access(&current.room.state)
                     .expect("Room")
-                    .request_leave(original, LeaveDestination::Tick(wait))?;
+                    .request_leave(original, LeaveDestination::Observe(wait))?;
                 Ok(grant)
             };
             match prepare() {
@@ -183,12 +180,14 @@ pub(super) fn wait<const N: usize, const D: usize>(
                     let grant = prepared.publish(held);
                     held.access(&tick.state)
                         .expect("Tick")
+                        .tocks
                         .bind_grant(wait, original, grant);
                 }
                 Ok(None) => {}
                 Err(error) => {
                     held.access(&tick.state)
                         .expect("Tick")
+                        .tocks
                         .unarm(wait, original)
                         .expect("unpublished Tick wait");
                     return Err(error);
@@ -200,13 +199,14 @@ pub(super) fn wait<const N: usize, const D: usize>(
                 .access_pair(&tick.state, &sign.deadlines)
                 .expect("Tick and clock");
             let registration = deadlines
-                .arm_tick(original, count, wait)
+                .arm_observation(original, count, wait)
                 .expect("prepaid original deadline");
             observations
+                .tocks
                 .bind_deadline(
                     wait,
                     original,
-                    TickDeadline {
+                    ObservationDeadline {
                         sign: sign.identity(),
                         registration,
                         count,
@@ -229,7 +229,7 @@ pub(super) fn wait<const N: usize, const D: usize>(
             // Arm published the precise leave target. Only Settle, after the
             // actual departure, can put the outcome in this Unit's continuation.
             unsafe { running.local.leave(original, continuation) };
-            current.resume_with(|units| units.take_tick_result(unit, wait))
+            current.resume_with(|units| units.take_observed_result(unit, wait))
         }
     }
 }
@@ -278,7 +278,7 @@ pub(super) fn settle_observations<const N: usize, const D: usize>(
     let mut settled = 0;
     for _ in 0..budget.min(N) {
         let candidate = tick.state.acquire(|observations| {
-            if let Some(clock) = observations.clock()
+            if let Some(clock) = observations.tocks.clock()
                 && sign.is_none_or(|sign| sign.identity() != clock)
             {
                 // Only the mixed dispatcher drives this cursor until its last
@@ -292,29 +292,31 @@ pub(super) fn settle_observations<const N: usize, const D: usize>(
         };
         let deliver = |held: &mut TurnAccess<'_>| {
             let current = held.access(&tick.state).expect("Tick");
-            if current.grant(wait, original) != Ok(grant) {
+            if current.tocks.grant(wait, original) != Ok(grant) {
                 // Another service settled this exact wait during planning.
                 return Ok(false);
             }
-            if let Some(clock) = current.clock()
+            if let Some(clock) = current.tocks.clock()
                 && sign.is_none_or(|sign| sign.identity() != clock)
             {
                 return Ok(false);
             }
             let clock = current
+                .tocks
                 .service_clock(wait, original)?
                 .map(|owner| {
                     sign.filter(|sign| sign.identity() == owner)
                         .ok_or(Error::Gone)
                 })
                 .transpose()?;
-            let deadline = current.deadline(wait, original)?;
+            let deadline = current.tocks.deadline(wait, original)?;
             if let Some(grant) = grant {
                 match grant.check_admission(held) {
                     Ok(()) => {}
                     Err(pend::Error::Revoked) => {
                         held.access(&tick.state)
                             .expect("Tick")
+                            .tocks
                             .cancel(wait, original)?;
                     }
                     Err(error) => return Err(error.into()),
@@ -332,13 +334,14 @@ pub(super) fn settle_observations<const N: usize, const D: usize>(
                 let (current, deadlines) = held
                     .access_pair(&tick.state, &sign.deadlines)
                     .expect("Tick and clock");
-                if deadlines.tick(deadline.registration, original) != Ok(Some(wait)) {
+                if deadlines.observation(deadline.registration, original) != Ok(Some(wait)) {
                     return Err(Error::Gone);
                 }
                 deadlines
                     .withdraw(deadline.registration, original)
                     .expect("original finite registration");
                 current
+                    .tocks
                     .clear_deadline(wait, original, deadline)
                     .expect("original resolved Tock");
             }
@@ -348,7 +351,7 @@ pub(super) fn settle_observations<const N: usize, const D: usize>(
             if let Some(sign) = clock {
                 held.access(&sign.deadlines)
                     .expect("original clock")
-                    .finish_tick(wait);
+                    .finish_observation(wait);
             }
             Ok(true)
         };
@@ -359,7 +362,7 @@ pub(super) fn settle_observations<const N: usize, const D: usize>(
                 Err(_)
                     if tick
                         .state
-                        .acquire(|current| current.grant(wait, original))?
+                        .acquire(|current| current.tocks.grant(wait, original))?
                         == Err(TickError::Gone) =>
                 {
                     false
@@ -400,50 +403,24 @@ fn deliver_tick_result<const N: usize>(
     units: &UnitPool,
     room: &Room,
     tick: &Tick<N, Occupancy>,
-    wait: TickWaitId,
+    wait: ObservationId,
     original: Occupancy,
     outcome: TickOutcome,
 ) -> Result<bool, Error> {
     let grant = held
         .access(&tick.state)
         .expect("Tick")
+        .tocks
         .grant(wait, original)?;
-    let pool = held.access(&units.state).expect("Unit");
-    let unit = original.unit();
-    let live = match pool.lifecycle(unit)? {
-        Lifecycle::Live => {
-            pool.check_wait_result_slot(unit)?;
-            true
-        }
-        Lifecycle::Ending => false,
-        Lifecycle::Ended(_) => return Err(Error::Gone),
-    };
-    match held
-        .access(&room.state)
-        .expect("Room")
-        .settle_tick(original, wait)
-    {
-        Ok(()) => {
-            if let Some(grant) = grant {
-                grant
-                    .unregister(held)
-                    .expect("original retained LISTEN use");
-            }
-            if live {
-                held.access(&units.state)
-                    .expect("Unit")
-                    .set_tick_result(unit, wait, outcome);
-            }
-            held.access(&tick.state)
-                .expect("Tick")
-                .retire(wait, original)
-                .expect("original resolved Tick wait");
-            Ok(true)
-        }
-        // The original occupancy stays in Room until its actual Vacate.
-        Err(room::Error::Busy) => Ok(false),
-        Err(error) => Err(error.into()),
+    if !deliver_result(held, units, room, wait, original, outcome, grant)? {
+        return Ok(false);
     }
+    held.access(&tick.state)
+        .expect("Tick")
+        .tocks
+        .retire(wait, original)
+        .expect("original resolved Tick wait");
+    Ok(true)
 }
 
 /// Withdraw an ordinary admission parked on this exact Tick. A prior winner
@@ -461,9 +438,9 @@ pub fn withdraw_tick<const N: usize>(
         let (room, observations) = held
             .access_pair(&room.state, &tick.state)
             .expect("Room and Tick");
-        let (original, wait) = room.tick_wait(unit, admission)?;
-        observations.cancel(wait, original)?;
-        room.withdraw_tick(unit, admission)
+        let (original, wait) = room.observation_wait(unit, admission)?;
+        observations.tocks.cancel(wait, original)?;
+        room.withdraw_observation(original, wait)
             .expect("validated exact Tick admission");
         Ok(())
     })
@@ -503,16 +480,19 @@ pub(super) fn stop_wait_held<const N: usize>(
     let (room_state, observations) = held
         .access_pair(&room.state, &tick.state)
         .expect("Room and Tick");
-    let (original, wait) = room_state.tick_wait(unit, admission)?;
-    observations.check_wait(wait, original)?;
+    let (original, wait) = room_state.observation_wait(unit, admission)?;
+    observations.tocks.check_wait(wait, original)?;
     held.access(&units.state)
         .expect("Unit")
         .begin_end(unit, End::Cancelled)?;
     let (room, observations) = held
         .access_pair(&room.state, &tick.state)
         .expect("Room and Tick");
-    observations.cancel(wait, original).expect("original Tock");
-    room.withdraw_tick(unit, admission)
+    observations
+        .tocks
+        .cancel(wait, original)
+        .expect("original Tock");
+    room.withdraw_observation(original, wait)
         .expect("original parked admission");
     Ok(())
 }

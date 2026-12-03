@@ -220,6 +220,14 @@ fn schedule(
             result => result.unwrap(),
         },
         |timer| reception::receive(timer, timer.counter().unwrap() + 4 * hertz),
+        |timer, id| match tick_deadline::copy::service(execution, id, sign, timer) {
+            Err(DeadlineError::Timer(Failure::Busy))
+                if timer.pending_effect() == Ok(Some(TimerEffect::Clearing)) =>
+            {
+                DeadlineProgress::Recheck
+            }
+            result => result.unwrap(),
+        },
     );
     if direct {
         native_stop::check(execution, &mut timer);

@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU64;
 
-use super::{TickId, TickWaitId};
+use super::{ObservationId, SourceId};
 
 /// One timed wait in the Sign that issued it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,7 +32,7 @@ struct Tock<Target> {
     target: Target,
     deadline: u64,
     position: Position,
-    tick: Option<TickWaitId>,
+    observation: Option<ObservationId>,
 }
 
 enum Slot<Target> {
@@ -57,9 +57,10 @@ pub(crate) struct Deadlines<Target, const CAPACITY: usize> {
     scheduled: usize,
     first_due: Option<usize>,
     last_due: Option<usize>,
-    // One mixed comparator service covers one resident Tick plus ordinary
-    // deadline-only registrations. Binding ends when the last finite Tock's target has accepted settlement.
-    tick_source: Option<(TickId, usize)>,
+    // One mixed comparator service covers one resident source plus ordinary
+    // deadline-only registrations. Keep the binding until the last finite
+    // Tock's target accepts settlement.
+    source: Option<(SourceId, usize)>,
 }
 
 impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
@@ -77,18 +78,17 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
             scheduled: 0,
             first_due: None,
             last_due: None,
-            tick_source: None,
+            source: None,
         }
     }
 
-    pub(crate) fn accepts_tick(&self, source: TickId) -> bool {
-        self.tick_source
-            .is_none_or(|(original, _)| original == source)
+    pub(crate) fn accepts_source(&self, source: SourceId) -> bool {
+        self.source.is_none_or(|(original, _)| original == source)
     }
 
     #[cfg(limen_target)]
     pub(crate) fn mixed(&self) -> bool {
-        self.tick_source.is_some()
+        self.source.is_some()
     }
 
     pub(crate) fn has_capacity(&self) -> bool {
@@ -99,30 +99,30 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         self.insert(target, deadline, None)
     }
 
-    pub(crate) fn arm_tick(
+    pub(crate) fn arm_observation(
         &mut self,
         target: Target,
         deadline: u64,
-        wait: TickWaitId,
+        wait: ObservationId,
     ) -> Result<TockId, Failure> {
-        if !self.accepts_tick(wait.source()) {
+        if !self.accepts_source(wait.source()) {
             return Err(Failure::Gone);
         }
         let registration = self.insert(target, deadline, Some(wait))?;
-        let (_, count) = self.tick_source.get_or_insert((wait.source(), 0));
+        let (_, count) = self.source.get_or_insert((wait.source(), 0));
         *count += 1;
         Ok(registration)
     }
 
-    /// The original Tick just retired this exact finite Tock under the same
+    /// The original source just retired this exact finite Tock under the same
     /// joint protection. Its deadline may have been unregistered before
     /// Vacate, but the original comparator service still owed delivery.
-    pub(crate) fn finish_tick(&mut self, wait: TickWaitId) {
-        let (source, count) = self.tick_source.as_mut().expect("original finite Tick");
+    pub(crate) fn finish_observation(&mut self, wait: ObservationId) {
+        let (source, count) = self.source.as_mut().expect("original finite source");
         assert_eq!(*source, wait.source());
         *count -= 1;
         if *count == 0 {
-            self.tick_source = None;
+            self.source = None;
         }
     }
 
@@ -130,7 +130,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         &mut self,
         target: Target,
         deadline: u64,
-        tick: Option<TickWaitId>,
+        observation: Option<ObservationId>,
     ) -> Result<TockId, Failure> {
         let slot = match self.free {
             Some(slot) => slot,
@@ -152,7 +152,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
                 target,
                 deadline,
                 position: Position::Scheduled(position),
-                tick,
+                observation,
             },
         };
         self.heap[position] = slot;
@@ -161,9 +161,13 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         Ok(TockId { slot, generation })
     }
 
-    pub(crate) fn tick(&self, id: TockId, target: Target) -> Result<Option<TickWaitId>, Failure> {
+    pub(crate) fn observation(
+        &self,
+        id: TockId,
+        target: Target,
+    ) -> Result<Option<ObservationId>, Failure> {
         self.original(id, target)?;
-        Ok(self.tock(id.slot).tick)
+        Ok(self.tock(id.slot).observation)
     }
 
     pub(crate) fn earliest(&self) -> Option<u64> {

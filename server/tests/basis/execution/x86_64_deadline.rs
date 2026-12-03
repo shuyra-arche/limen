@@ -303,6 +303,11 @@ fn schedule(initial: &'static Initial) -> ! {
                         })
                     },
                     |receiver| receive_next(receiver.captured.load(Ordering::Acquire)),
+                    |receiver, id| {
+                        receiver.with_timer(|timer| {
+                            tick_deadline::copy::service(execution, id, sign(), timer).unwrap()
+                        })
+                    },
                 );
                 native_stop::check(execution);
                 write(

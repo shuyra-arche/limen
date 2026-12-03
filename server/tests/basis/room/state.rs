@@ -129,16 +129,16 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
     let TickArm::Armed(wait) = tick.state.acquire(|s| s.arm(second)).unwrap().unwrap() else {
         panic!("quiet Tick should accept the original waiter");
     };
-    state.check_tick_arm(second).unwrap();
+    state.check_observation_arm(second).unwrap();
     state
-        .request_leave(second, LeaveDestination::Tick(wait))
+        .request_leave(second, LeaveDestination::Observe(wait))
         .unwrap();
-    assert_eq!(state.check_tick_arm(second), Err(Error::Busy));
-    assert_eq!(state.tick_wait(unit, admission), Ok((second, wait)));
-    state.withdraw_tick(unit, admission).unwrap();
-    assert_eq!(state.settle_tick(second, wait), Err(Error::Busy));
+    assert_eq!(state.check_observation_arm(second), Err(Error::Busy));
+    assert_eq!(state.observation_wait(unit, admission), Ok((second, wait)));
+    state.withdraw_observation(second, wait).unwrap();
+    assert_eq!(state.settle_observation(second, wait), Err(Error::Busy));
     state.commit_leave(second).unwrap();
-    state.settle_tick(second, wait).unwrap();
+    state.settle_observation(second, wait).unwrap();
     assert!(!state.admitted(unit));
 
     let admission = state

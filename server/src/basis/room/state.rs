@@ -11,7 +11,7 @@ use core::{
 
 use crate::{
     basis::{
-        sign::{TickWaitId, TockId, UnitWaitId},
+        sign::{ObservationId, TockId, UnitWaitId},
         unit::{Queue, UnitId},
     },
     metal::processor::treaty::ProcessorId,
@@ -38,7 +38,7 @@ impl Processors {
 pub(crate) enum LeaveDestination {
     Ready,
     Wait(TockId),
-    Tick(TickWaitId),
+    Observe(ObservationId),
     Unit(UnitWaitId),
     Release,
 }
@@ -534,12 +534,12 @@ impl RoomState {
                 park: Park::Deadline(tock),
                 next: OccupancyId(occupancy.id.0.checked_add(1).ok_or(Error::Capacity)?),
             },
-            LeaveDestination::Tick(wait) => {
+            LeaveDestination::Observe(wait) => {
                 if entry.queue != Queue::Ordinary {
                     return Err(Error::Unsupported);
                 }
                 LeaveRequest::Wait {
-                    park: Park::Tick(wait),
+                    park: Park::Observed(wait),
                     next: OccupancyId(occupancy.id.0.checked_add(1).ok_or(Error::Capacity)?),
                 }
             }

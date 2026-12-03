@@ -46,7 +46,7 @@ pub(super) fn wait<'a>(
         let ended = matches!(pool.lifecycle(subject)?, Lifecycle::Ended(_));
         held.access(&room.state)
             .expect("Room")
-            .check_tick_arm(original)?;
+            .check_observation_arm(original)?;
         if ended {
             return Ok(None);
         }

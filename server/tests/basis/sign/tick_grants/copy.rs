@@ -1,0 +1,220 @@
+//! Real FIFO observations, revocation and the original native departure.
+
+use core::num::NonZeroUsize;
+use guest::execution::Resident;
+use limen_server::{
+    basis::{
+        cage::CageStorage,
+        copy::{
+            CloseProgress, CopyWaits, Limits, Permit, PullOutcome, PullSlot, Queue, QueueId, Rights,
+        },
+        pend::{DirectSlot, HoldingAccess},
+        room::Occupancy,
+        sign::WaitOutcome,
+        unit::End,
+    },
+    cross::execution::{self, Current, Error},
+    metal::{
+        platform::boot::treaty::write,
+        sync::treaty::{TurnLock, TurnMode::Slow},
+    },
+};
+
+use super::{dispatch, empty, finish, park, vacate};
+
+static QUEUE: Queue<2> = Queue::new();
+static WAITS: CopyWaits<2, Occupancy> = CopyWaits::new();
+static GRANTS: [DirectSlot<Permit>; 3] = [const { DirectSlot::new() }; 3];
+static CAGE: CageStorage = CageStorage::new();
+static PULL: PullSlot = PullSlot::new();
+static INPUT: TurnLock<Option<(QueueId, [HoldingAccess<Permit>; 2])>> = TurnLock::new(None);
+
+fn observe(current: &mut Current, index: usize, expected: WaitOutcome) -> u64 {
+    let (queue, authority) = INPUT.acquire(|input| input.unwrap()).unwrap();
+    let original = current.occupancy().unwrap();
+    assert_eq!(
+        current.wait_copy(&QUEUE, queue, &WAITS, authority[index]),
+        Ok(expected)
+    );
+    let resumed = current.occupancy().unwrap();
+    assert_ne!(resumed, original);
+    assert_eq!(resumed.admission(), original.admission());
+    index as u64
+}
+
+fn revoked(current: &mut Current) -> u64 {
+    observe(current, 0, WaitOutcome::Cancelled)
+}
+fn available(current: &mut Current) -> u64 {
+    observe(current, 1, WaitOutcome::Event)
+}
+fn closed(current: &mut Current) -> u64 {
+    observe(current, 1, WaitOutcome::SourceShut)
+}
+
+fn withdrawn(current: &mut Current) -> u64 {
+    let (queue, authority) = INPUT.acquire(|input| input.unwrap()).unwrap();
+    let original = current.occupancy().unwrap();
+    assert_eq!(
+        current.wait_copy(&QUEUE, queue, &WAITS, authority[1]),
+        Ok(WaitOutcome::Cancelled)
+    );
+    assert_ne!(
+        current.occupancy().unwrap().admission(),
+        original.admission()
+    );
+    7
+}
+
+pub(super) fn check(runtime: &'static Resident) {
+    let owner = QUEUE
+        .create(Limits {
+            message_bytes: 1,
+            queued_bytes: 2,
+        })
+        .unwrap();
+    let id = owner.id();
+    let (first_grant, revoke) = owner.issue(Rights::PULL, &GRANTS[0], Slow).unwrap();
+    let (second_grant, _) = owner.issue(Rights::PULL, &GRANTS[1], Slow).unwrap();
+    let (sender, _) = owner
+        .issue(Rights::PUSH.union(Rights::DELETE), &GRANTS[2], Slow)
+        .unwrap();
+    INPUT
+        .acquire(|input| *input = Some((id, [first_grant, second_grant])))
+        .unwrap();
+    let service = || {
+        execution::service_copy(
+            &runtime.units,
+            &runtime.room,
+            &runtime.dispatchers,
+            &QUEUE,
+            id,
+            &WAITS,
+            NonZeroUsize::new(2).unwrap(),
+        )
+        .unwrap()
+    };
+
+    let first = unsafe { execution::create(&runtime.units, revoked) }.unwrap();
+    let second = unsafe { execution::create(&runtime.units, available) }.unwrap();
+    let head = QUEUE.reserve(id, sender, 1, Slow).unwrap();
+    let later = QUEUE.reserve(id, sender, 1, Slow).unwrap();
+    QUEUE.publish(later, sender, b"b", Slow).unwrap();
+    park(runtime, second);
+    assert_eq!(service().settled, 0);
+    empty(runtime);
+
+    execution::submit(&runtime.units, &runtime.room, first).unwrap();
+    let original = dispatch(runtime, first);
+    let message = QUEUE.publish(head, sender, b"a", Slow).unwrap();
+    revoke.revoke().unwrap();
+    let progress = service();
+    assert_eq!(
+        progress.settled, 1,
+        "only the already departed Unit can settle"
+    );
+    assert!(progress.recheck);
+    assert_eq!(
+        execution::enter(
+            &runtime.units,
+            &runtime.room,
+            &runtime.dispatchers,
+            runtime.terminal,
+        ),
+        Err(Error::Busy)
+    );
+    vacate(runtime, original);
+    assert_eq!(service().settled, 1);
+    finish(runtime, second, 1);
+    finish(runtime, first, 0);
+
+    // Neither observation consumed the notification or acquired a Claim.
+    let receiver = CAGE.create().unwrap();
+    for (expected, value) in [(Some(message), b"a"), (None, b"b")] {
+        let target = receiver.reserve_bytes(id, 1).unwrap();
+        let key = QUEUE
+            .claim(id, second_grant, &receiver, target, &PULL, Slow)
+            .unwrap();
+        let PullOutcome::Delivered(result) = QUEUE.receive(key, Slow).unwrap() else {
+            panic!("missing original FIFO result")
+        };
+        if let Some(expected) = expected {
+            assert_eq!(result.message, expected);
+        }
+        assert_eq!(
+            receiver
+                .receipts()
+                .bytes_result(target)
+                .unwrap()
+                .unwrap()
+                .as_slice(),
+            value
+        );
+        receiver.receipts().forget(target).unwrap();
+        key.forget().unwrap();
+    }
+
+    let unit = unsafe { execution::create(&runtime.units, withdrawn) }.unwrap();
+    let admission = execution::submit(&runtime.units, &runtime.room, unit).unwrap();
+    let original = dispatch(runtime, unit);
+    execution::withdraw_copy_wait(
+        &runtime.units,
+        &runtime.room,
+        &QUEUE,
+        id,
+        &WAITS,
+        unit,
+        admission,
+    )
+    .unwrap();
+    assert_eq!(service().settled, 0);
+    vacate(runtime, original);
+    assert_eq!(service().settled, 1);
+    empty(runtime);
+    let replacement = execution::submit(&runtime.units, &runtime.room, unit).unwrap();
+    assert_ne!(replacement, admission);
+    finish(runtime, unit, 7);
+
+    let stopped = unsafe { execution::create(&runtime.units, available) }.unwrap();
+    let admission = execution::submit(&runtime.units, &runtime.room, stopped).unwrap();
+    let original = dispatch(runtime, stopped);
+    unsafe {
+        execution::stop_copy_wait(
+            &runtime.units,
+            &runtime.room,
+            &QUEUE,
+            id,
+            &WAITS,
+            stopped,
+            admission,
+        )
+    }
+    .unwrap();
+    assert_eq!(service().settled, 0);
+    vacate(runtime, original);
+    assert_eq!(service().settled, 1);
+    empty(runtime);
+    execution::finish_end(&runtime.units, &runtime.room, stopped).unwrap();
+    assert_eq!(runtime.units.reap(stopped), Ok(End::Cancelled));
+
+    let ending = unsafe { execution::create(&runtime.units, closed) }.unwrap();
+    execution::submit(&runtime.units, &runtime.room, ending).unwrap();
+    let original = dispatch(runtime, ending);
+    QUEUE.delete(id, sender, Slow).unwrap();
+    assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Pending));
+    assert_eq!(service().settled, 0);
+    assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Pending));
+    vacate(runtime, original);
+    assert_eq!(service().settled, 1);
+    assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Retired));
+    let reused = QUEUE
+        .create(Limits {
+            message_bytes: 1,
+            queued_bytes: 1,
+        })
+        .unwrap();
+    assert_ne!(reused.id(), id);
+    finish(runtime, ending, 1);
+    empty(runtime);
+    write("PASS copy-observation fifo=1 revocation=1 leave=1 close=1 reuse=1 withdraw=1 stop=1\n");
+}

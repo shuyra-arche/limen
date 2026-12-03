@@ -2,6 +2,7 @@
 
 mod admission;
 mod control;
+mod copy_wait;
 pub mod creation;
 mod current;
 mod dispatch;
@@ -10,6 +11,7 @@ mod establishment;
 pub mod fault;
 mod fund;
 mod observation;
+mod observed;
 pub use observation::{
     UnitWaitProgress, service_unit_wait, stop_unit_wait_with_permit, withdraw_unit_wait,
 };
@@ -23,6 +25,9 @@ pub use control::{
     Inspection, ObservedEnd, Stop, inspect_members_with_permit, inspect_with_permit,
     share_permit_to_cage, stop_deadline_with_permit, stop_tick_with_permit, stop_with_permit,
     submit_with_permit, transfer_permit_to_cage,
+};
+pub use copy_wait::{
+    CopyWaitProgress, service_copy, service_copy_deadlines, stop_copy_wait, withdraw_copy_wait,
 };
 pub use creation::immediate::{
     create, create_bound, create_in_cage, create_in_cpu_context, create_local, create_migratable,
@@ -77,9 +82,22 @@ pub enum Error {
     Denied,
     Source(crate::cross::cage::SourceError),
     Cage(CageError),
+    Copy(crate::basis::copy::Error),
     Issue(unit::first_issue::IssueError),
     Nest(nest::Error),
     Budget,
+}
+
+impl From<crate::basis::copy::Error> for Error {
+    fn from(error: crate::basis::copy::Error) -> Self {
+        match error {
+            crate::basis::copy::Error::Acquisition(error) => error.into(),
+            crate::basis::copy::Error::Scope => Self::Denied,
+            crate::basis::copy::Error::Gone => Self::Gone,
+            crate::basis::copy::Error::Busy => Self::Busy,
+            other => Self::Copy(other),
+        }
+    }
 }
 
 impl From<CageError> for Error {

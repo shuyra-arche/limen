@@ -3,14 +3,14 @@
 use crate::{
     basis::{
         room::{self, LeaveDestination, Occupancy, Room, RoomState},
-        sign::{Deadlines, Sign, TockId},
+        sign::{Deadlines, ObservationDeadline, ObservationId, Sign, TockId},
         unit::Queue,
     },
     metal::{
         chrono::treaty::Deadline,
         interrupt::treaty::{Reminder, ReminderError, ReminderProgress},
         processor::treaty::{self, DispatchSet, ProcessorId},
-        sync::treaty::{TurnMode, TurnWorkspace},
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
     },
 };
 use core::num::NonZeroUsize;
@@ -98,7 +98,7 @@ pub(super) fn settle_deadlines<const N: usize>(
 ) -> Result<(Option<u64>, bool), Error> {
     with_room_sign(room, sign, |room, deadlines| {
         // The mixed service can visit every member of this same heap. Let
-        // it own the Due cursor while any finite Tick registration is live;
+        // it own the Due cursor while any finite source observation is live;
         // alternating budget-one passes must never keep skipping each other.
         if deadlines.mixed() {
             return Ok((deadlines.earliest(), deadlines.due().is_some()));
@@ -113,6 +113,64 @@ pub(super) fn settle_deadlines<const N: usize>(
         }
         Ok((deadlines.earliest(), deadlines.due().is_some()))
     })
+}
+
+/// Visit both ordinary deadlines and registrations of the one source
+/// currently bound to this local comparator. The caller protects that
+/// source's own Tocks for the whole pass.
+pub(super) fn settle_observed_deadlines<const N: usize>(
+    held: &mut TurnAccess<'_>,
+    room: &Room,
+    sign: &Sign<'_, N, Occupancy>,
+    budget: usize,
+    mut expire: impl FnMut(
+        &mut TurnAccess<'_>,
+        ObservationId,
+        Occupancy,
+        ObservationDeadline,
+        u64,
+    ) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let Some(sample) = sign.clock.sample() else {
+        return Ok(());
+    };
+    let lower = sample.count();
+    let quota = budget.min(N);
+    held.access(&sign.deadlines)
+        .expect("deadline owner")
+        .discover_due(lower, quota);
+    for _ in 0..quota {
+        let (room, deadlines) = held
+            .access_pair(&room.state, &sign.deadlines)
+            .expect("Room and deadline owner");
+        let Some((registration, original, count)) = deadlines.due() else {
+            break;
+        };
+        if lower < count {
+            deadlines
+                .rotate_due(registration, original)
+                .expect("original Due slot");
+            continue;
+        }
+        if let Some(wait) = deadlines
+            .observation(registration, original)
+            .expect("original Due slot")
+        {
+            let deadline = ObservationDeadline {
+                sign: sign.identity(),
+                registration,
+                count,
+            };
+            expire(held, wait, original, deadline, lower)?;
+            held.access(&sign.deadlines)
+                .expect("deadline owner")
+                .retire_due(registration, original)
+                .expect("expired original reservation");
+        } else {
+            settle_pure(room, deadlines, original, registration)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn settle_pure<const N: usize>(

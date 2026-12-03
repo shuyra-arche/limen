@@ -13,6 +13,7 @@ use limen_server::{
     metal::{chrono::treaty::Clock, interrupt::treaty::Reminder, sync::treaty::TurnMode::Slow},
 };
 
+pub(super) mod copy;
 mod grants;
 
 pub(super) type LocalSign = Sign<'static, 2, Occupancy>;
@@ -109,6 +110,7 @@ pub(super) fn check<T>(
     timer: &mut T,
     mut service: impl FnMut(&mut T, &Tick<1, Occupancy>) -> DeadlineProgress,
     mut receive: impl FnMut(&mut T),
+    service_copy: impl FnMut(&mut T, limen_server::basis::copy::QueueId) -> DeadlineProgress,
 ) {
     let units = &runtime.units;
     let room = &runtime.room;
@@ -202,7 +204,8 @@ pub(super) fn check<T>(
     }
     assert_eq!(enter(), None);
     stop_pure(runtime);
-    grants::check(runtime, timer, service, receive);
+    grants::check(runtime, timer, service, &mut receive);
+    copy::check(runtime, clock, pure, timer, service_copy, receive);
 }
 
 static STOP: DirectSlot<UnitPermit> = DirectSlot::new();

@@ -5,7 +5,7 @@ use core::num::NonZeroUsize;
 use crate::{
     basis::{
         room::{Occupancy, Room},
-        sign::{Sign, Tick, TickDeadline},
+        sign::{Sign, SourceId, Tick},
     },
     metal::{interrupt::treaty::Reminder, processor::treaty::DispatchSet},
 };
@@ -13,7 +13,7 @@ use crate::{
 use super::{
     DeadlineError, DeadlineProgress, Error, UnitPool, check_dispatchers,
     tick::{settle_observations, with_tick_index},
-    wait::{program_deadlines, settle_pure},
+    wait::{program_deadlines, settle_observed_deadlines},
 };
 
 /// Progress pure deadline waits and finite or untimed observations of this Tick.
@@ -50,60 +50,28 @@ pub unsafe fn service_tick_deadlines<T: Reminder, const N: usize, const D: usize
             .access_pair(&tick.state, &sign.deadlines)
             .expect("Tick and clock");
         if observations
+            .tocks
             .clock()
             .is_some_and(|clock| clock != sign.identity())
-            || !deadlines.accepts_tick(observations.identity())
+            || !deadlines.accepts_source(SourceId::Tick(observations.identity()))
         {
             return Err(Error::Gone);
         }
-        let sample = sign.clock.sample();
-        if let Some(sample) = sample {
-            let lower = sample.count();
-            let quota = budget.get().min(D);
-            deadlines.discover_due(lower, quota);
-            for _ in 0..quota {
-                let (room, deadlines) = held
-                    .access_pair(&room.state, &sign.deadlines)
-                    .expect("Room and clock");
-                let Some((registration, original, count)) = deadlines.due() else {
-                    break;
-                };
-                if lower < count {
-                    // Keep the original Due discoverable if this sample cannot
-                    // confirm the deadline at the final Resolve.
-                    deadlines
-                        .rotate_due(registration, original)
-                        .expect("observed Due");
-                    continue;
-                }
-                if let Some(wait) = deadlines
-                    .tick(registration, original)
-                    .expect("observed Due")
-                {
-                    let (observations, deadlines) = held
-                        .access_pair(&tick.state, &sign.deadlines)
-                        .expect("Tick and clock");
-                    // An accepted Tock's exact clock can prove timeout even
-                    // if its LISTEN holding has since moved or been revoked.
-                    // A previously selected source or cancellation still wins.
-                    let deadline = TickDeadline {
-                        sign: sign.identity(),
-                        registration,
-                        count,
-                    };
-                    observations.expire(wait, original, deadline, lower)?;
-                    deadlines
-                        .retire_due(registration, original)
-                        .expect("original Due");
-                    observations
-                        .clear_deadline(wait, original, deadline)
-                        .expect("original resolved Tock");
-                } else {
-                    settle_pure(room, deadlines, original, registration)?;
-                }
-            }
-        }
-        Ok(())
+        settle_observed_deadlines(
+            held,
+            room,
+            sign,
+            budget.get(),
+            |held, wait, original, deadline, lower| {
+                let observations = held.access(&tick.state).expect("Tick");
+                observations.tocks.expire(wait, original, deadline, lower)?;
+                observations
+                    .tocks
+                    .clear_deadline(wait, original, deadline)
+                    .expect("original resolved Tock");
+                Ok(())
+            },
+        )
     })
     .map_err(DeadlineError::Execution)?;
 
@@ -116,9 +84,10 @@ pub unsafe fn service_tick_deadlines<T: Reminder, const N: usize, const D: usize
             .access_pair(&tick.state, &sign.deadlines)
             .expect("Tick and clock");
         if current
+            .tocks
             .clock()
             .is_some_and(|clock| clock != sign.identity())
-            || !deadlines.accepts_tick(current.identity())
+            || !deadlines.accepts_source(SourceId::Tick(current.identity()))
         {
             return Err(Error::Gone);
         }
