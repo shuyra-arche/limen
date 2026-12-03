@@ -156,7 +156,7 @@ impl Current {
         let continuation = with_unit_room(self.units, self.room, |units, room| {
             room.check_occupied(running.occupancy)?;
             let (binding, continuation) = units.live(self.unit)?;
-            if binding.memory.is_none() || binding.extension.is_some() {
+            if binding.memory.reference().is_none() || binding.extension.is_some() {
                 return Err(Error::Unsupported);
             }
             Ok(continuation)

@@ -170,7 +170,10 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         Ok(())
     }
 
-    #[cfg(all(limen_cooperative, target_arch = "riscv64"))]
+    /// Remove the exact original registration from either discovery position.
+    /// The caller commits the original target's cancellation or other winning
+    /// result under the same protection; this index does not decide an outcome.
+    #[cfg(any(test, all(limen_cooperative, target_arch = "riscv64")))]
     pub(crate) fn withdraw(&mut self, id: TockId, target: Target) -> Result<(), Failure> {
         match self.original(id, target)? {
             Position::Scheduled(_) => self.unarm(id, target),

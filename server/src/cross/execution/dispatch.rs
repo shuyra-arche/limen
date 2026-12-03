@@ -3,7 +3,6 @@
 use crate::cross::mapping::internal::Binding;
 use crate::{
     basis::{
-        nest::ExecutionRef,
         room::{LeaveDestination, Occupancy, Room},
         unit::{End, KernelProfile, UnitId},
     },
@@ -43,12 +42,7 @@ pub fn enter(
             return Ok(None);
         };
         let (binding, _) = units.live(unit)?;
-        if binding.memory.as_ref().map(ExecutionRef::context)
-            != binding.native.map(Binding::context)
-        {
-            return Err(Error::State);
-        }
-        Ok(Some((unit, binding.native)))
+        Ok(Some((unit, binding.memory.native())))
     })?;
     let Some((unit, memory)) = candidate else {
         return Ok(None);
@@ -70,8 +64,8 @@ pub fn enter(
             return Err(Error::Busy);
         }
         let (binding, context) = units.live(unit)?;
-        if binding.memory.as_ref().map(ExecutionRef::context) != memory.map(Binding::context)
-            || binding.native.map(|origin| origin.original.id)
+        if binding.memory.context() != memory.map(Binding::context)
+            || binding.memory.native().map(|origin| origin.original.id)
                 != memory.map(|origin| origin.original.id)
         {
             return Err(Error::State);
@@ -307,9 +301,12 @@ pub fn end_page_fault(
     let origin = units.state.acquire(|u| {
         let (binding, _) = u.live(occupancy.unit())?;
         Ok::<_, Error>(
-            binding
-                .fault
-                .zip(binding.memory.as_ref().map(ExecutionRef::binding)),
+            binding.fault.zip(
+                binding
+                    .memory
+                    .reference()
+                    .map(|reference| reference.binding()),
+            ),
         )
     })??;
     let mut space = TurnWorkspace::<4>::new();

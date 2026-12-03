@@ -2,7 +2,7 @@
 
 use crate::cross::mapping::internal::Custody;
 use crate::{
-    basis::unit::{Queue, UnitId},
+    basis::unit::{ExecutionMemory, Queue, UnitId},
     metal::processor::treaty::{self, extension::Supply},
 };
 
@@ -41,8 +41,7 @@ pub unsafe fn create_segment(
             entry,
             affinity: supply.affinity(),
             queue: Queue::Ordinary,
-            memory: None,
-            native: None,
+            memory: ExecutionMemory::Direct,
             cage: None,
             span: None,
             extension: Some(lease),

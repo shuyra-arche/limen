@@ -76,3 +76,113 @@ fn an_exhausted_generation_cannot_be_reissued() {
     assert_eq!(deadlines.arm(2, 40), Err(Failure::Capacity));
     assert_eq!(deadlines.check_due(original, 1), Err(Failure::Gone));
 }
+
+#[test]
+fn due_work_keeps_capacity_until_the_exact_registration_is_withdrawn() {
+    let mut deadlines = Deadlines::<_, 1>::new();
+    let original = deadlines.arm(7, 11).unwrap();
+    assert_eq!(deadlines.withdraw(original, 8), Err(Failure::Gone));
+    assert_eq!(deadlines.earliest(), Some(11));
+    assert_eq!(deadlines.arm(8, 12), Err(Failure::Capacity));
+
+    assert_eq!(deadlines.discover_due(11, 1), 1);
+    assert_eq!(deadlines.earliest(), None);
+    assert_eq!(deadlines.due(), Some((original, 7, 11)));
+    assert_eq!(deadlines.arm(8, 12), Err(Failure::Capacity));
+    for _ in 0..3 {
+        deadlines.rotate_due(original, 7).unwrap();
+        assert_eq!(deadlines.due(), Some((original, 7, 11)));
+        assert_eq!(deadlines.withdraw(original, 8), Err(Failure::Gone));
+        assert_eq!(deadlines.arm(8, 12), Err(Failure::Capacity));
+    }
+
+    deadlines.withdraw(original, 7).unwrap();
+    assert_eq!(deadlines.due(), None);
+    let replacement = deadlines.arm(7, 19).unwrap();
+    assert_ne!(original, replacement);
+    assert_eq!(deadlines.withdraw(original, 7), Err(Failure::Gone));
+    assert_eq!(deadlines.earliest(), Some(19));
+    assert_eq!(deadlines.discover_due(18, 1), 0);
+    assert_eq!(deadlines.discover_due(19, 1), 1);
+    assert_eq!(deadlines.retire_due(original, 7), Err(Failure::Gone));
+    assert_eq!(deadlines.due(), Some((replacement, 7, 19)));
+    deadlines.withdraw(replacement, 7).unwrap();
+    assert_eq!(deadlines.withdraw(replacement, 7), Err(Failure::Gone));
+    assert_eq!(deadlines.due(), None);
+}
+
+#[test]
+fn withdrawal_before_or_after_discovery_preserves_other_deadlines() {
+    // Exercise every cancellation set on several insertion orders. Expected
+    // expiry is derived from the original deadlines, independently of storage
+    // slots, heap positions and Due links.
+    for order in [
+        [0, 1, 2, 3, 4],
+        [4, 3, 2, 1, 0],
+        [0, 4, 2, 1, 3],
+        [3, 1, 4, 0, 2],
+    ] {
+        for cancelled in 0..32 {
+            for discovered in [false, true] {
+                let mut deadlines = Deadlines::<_, 5>::new();
+                let originals = order.map(|target| {
+                    let deadline = 10 + target * 7;
+                    (deadlines.arm(target, deadline).unwrap(), target, deadline)
+                });
+                if discovered {
+                    assert_eq!(deadlines.discover_due(100, 5), 5);
+                }
+                for &(id, target, _) in &originals {
+                    if cancelled & (1 << target) != 0 {
+                        deadlines.withdraw(id, target).unwrap();
+                        assert_eq!(deadlines.withdraw(id, target), Err(Failure::Gone));
+                    }
+                }
+                for target in 0..5 {
+                    if cancelled & (1 << target) != 0 {
+                        continue;
+                    }
+                    let &(id, _, deadline) = originals
+                        .iter()
+                        .find(|(_, original, _)| *original == target)
+                        .unwrap();
+                    if !discovered {
+                        assert_eq!(deadlines.earliest(), Some(deadline));
+                        assert_eq!(deadlines.discover_due(deadline - 1, 1), 0);
+                        assert_eq!(deadlines.discover_due(deadline, 1), 1);
+                    }
+                    assert_eq!(deadlines.due(), Some((id, target, deadline)));
+                    deadlines.retire_due(id, target).unwrap();
+                }
+                assert_eq!(deadlines.earliest(), None);
+                assert_eq!(deadlines.due(), None);
+                // All actual registrations are now gone, including cancelled
+                // ones. Exactly the full original capacity is available.
+                for target in 0..5 {
+                    deadlines.arm(target, 200).unwrap();
+                }
+                assert_eq!(deadlines.arm(5, 200), Err(Failure::Capacity));
+            }
+        }
+    }
+}
+
+#[test]
+fn cancellation_does_not_reuse_an_exhausted_scheduled_or_due_identity() {
+    for discovered in [false, true] {
+        let mut deadlines = Deadlines::<_, 1>::new();
+        deadlines.slots[0] = Slot::Vacant {
+            generation: NonZeroU64::MAX,
+            next: None,
+        };
+        let original = deadlines.arm(7, 11).unwrap();
+        if discovered {
+            assert_eq!(deadlines.discover_due(11, 1), 1);
+        }
+        deadlines.withdraw(original, 7).unwrap();
+        assert_eq!(deadlines.withdraw(original, 7), Err(Failure::Gone));
+        assert_eq!(deadlines.earliest(), None);
+        assert_eq!(deadlines.due(), None);
+        assert_eq!(deadlines.arm(7, 11), Err(Failure::Capacity));
+    }
+}

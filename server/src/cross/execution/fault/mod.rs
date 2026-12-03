@@ -43,7 +43,7 @@ impl Current {
         let native = self
             .units
             .state
-            .acquire(|units| units.live(self.unit)?.0.native.ok_or(Error::State))??;
+            .acquire(|units| units.live(self.unit)?.0.memory.native().ok_or(Error::State))??;
         let mut space = TurnWorkspace::<6>::new();
         let mut plan = space.plan();
         plan.insert(&self.units.state).expect("Unit");
@@ -59,8 +59,9 @@ impl Current {
                 .access(&self.units.state)
                 .expect("Unit")
                 .live_binding_mut(self.unit)?;
-            if binding.memory.as_ref().map(|memory| memory.context()) != Some(native.context())
-                || binding.native.map(|origin| origin.original.id) != Some(native.original.id)
+            if binding.memory.context() != Some(native.context())
+                || binding.memory.native().map(|origin| origin.original.id)
+                    != Some(native.original.id)
                 || binding.fault.is_some()
             {
                 return Err(Error::State);
@@ -113,8 +114,8 @@ impl<'a> Stopped<'a> {
         let (context, native, slot) = units.state.acquire(|u| {
             let (binding, _) = u.live(occupancy.unit())?;
             Ok::<_, Error>((
-                binding.memory.as_ref().ok_or(Error::State)?.context(),
-                binding.native.ok_or(Error::State)?,
+                binding.memory.reference().ok_or(Error::State)?.context(),
+                binding.memory.native().ok_or(Error::State)?,
                 binding.fault.ok_or(Error::State)?,
             ))
         })??;
@@ -194,7 +195,8 @@ impl<'a> Stopped<'a> {
                 .expect("Unit")
                 .live(self.occupancy.unit())?;
             if !binding.fault.is_some_and(|f| core::ptr::eq(f, self.slot))
-                || binding.native.map(|native| native.original.id) != Some(self.native.original.id)
+                || binding.memory.native().map(|native| native.original.id)
+                    != Some(self.native.original.id)
             {
                 return Err(Error::Gone);
             }
@@ -288,8 +290,9 @@ impl<'a> Stopped<'a> {
                 .access(&self.units.state)
                 .expect("Unit")
                 .live(self.occupancy.unit())?;
-            if binding.memory.as_ref().map(|m| m.context()) != Some(self.context)
-                || binding.native.map(|native| native.original.id) != Some(self.native.original.id)
+            if binding.memory.context() != Some(self.context)
+                || binding.memory.native().map(|native| native.original.id)
+                    != Some(self.native.original.id)
                 || !binding.fault.is_some_and(|p| core::ptr::eq(p, self.slot))
             {
                 return Err(Error::Gone);
@@ -336,7 +339,7 @@ pub(super) fn settle_ending(
         let Some(slot) = b.fault else {
             return Ok(None);
         };
-        let memory = b.memory.as_ref().ok_or(Error::State)?.binding();
+        let memory = b.memory.reference().ok_or(Error::State)?.binding();
         u.ending_binding_mut(unit)?;
         Ok(Some((slot, memory)))
     })??;
