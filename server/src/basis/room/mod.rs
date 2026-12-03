@@ -10,7 +10,7 @@ use core::{
 };
 
 use super::{
-    sign::{TickWaitId, TockId},
+    sign::{TickWaitId, TockId, UnitWaitId},
     unit::{Queue, Scope as UnitScope, UnitId},
 };
 use crate::metal::{
@@ -97,6 +97,7 @@ pub(crate) enum LeaveDestination {
     Ready,
     Wait(TockId),
     Tick(TickWaitId),
+    Unit(UnitWaitId),
     Release,
 }
 
@@ -606,6 +607,15 @@ impl RoomState {
                 }
                 LeaveRequest::Wait {
                     park: Park::Tick(wait),
+                    next: OccupancyId(occupancy.id.0.checked_add(1).ok_or(Error::Capacity)?),
+                }
+            }
+            LeaveDestination::Unit(wait) => {
+                if entry.queue != Queue::Ordinary {
+                    return Err(Error::Unsupported);
+                }
+                LeaveRequest::Wait {
+                    park: Park::Unit(wait),
                     next: OccupancyId(occupancy.id.0.checked_add(1).ok_or(Error::Capacity)?),
                 }
             }

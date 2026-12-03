@@ -18,6 +18,7 @@ mod interrupt;
 mod memory;
 #[path = "../../room/participation.rs"]
 mod participation;
+mod observation;
 #[cfg(target_arch = "riscv64")]
 mod pool;
 #[cfg(target_arch = "riscv64")]
@@ -553,6 +554,7 @@ fn schedule(initial: &'static Initial) -> ! {
     supervision::check();
     assert_eq!(SEQUENCE.load(Relaxed), 4);
     tick::check();
+    observation::check();
 
     #[cfg(target_arch = "riscv64")]
     write(concat!(

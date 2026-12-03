@@ -2,6 +2,13 @@
 
 mod deadlines;
 mod tick;
+#[cfg(limen_cooperative)]
+mod unit;
+
+#[cfg(limen_cooperative)]
+pub(crate) use unit::{UnitObservation, UnitWaitId};
+#[cfg(limen_cooperative)]
+pub use unit::{UnitWait, UnitWaitOutcome};
 
 pub use tick::{Tick, TickError, TickOutcome};
 #[cfg(limen_cooperative)]

@@ -6,6 +6,8 @@ mod dispatch;
 #[cfg(target_arch = "riscv64")]
 pub mod fault;
 mod fund;
+mod observation;
+pub use observation::{UnitWaitProgress, service_unit_wait};
 mod segment;
 mod termination;
 mod tick;

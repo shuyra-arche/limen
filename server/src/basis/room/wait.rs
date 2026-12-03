@@ -1,12 +1,13 @@
 //! An original Park stays on its occupancy until the actual machine leave.
 
 use super::{AdmissionId, Error, LeaveRequest, Occupancy, Placement, Queue, RoomState, UnitId};
-use crate::basis::sign::{TickWaitId, TockId};
+use crate::basis::sign::{TickWaitId, TockId, UnitWaitId};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Park {
     Deadline(TockId),
     Tick(TickWaitId),
+    Unit(UnitWaitId),
 }
 
 impl Placement {
@@ -74,6 +75,14 @@ impl RoomState {
         wait: TickWaitId,
     ) -> Result<(), Error> {
         self.settle_wait(occupancy, Park::Tick(wait))
+    }
+
+    pub(crate) fn settle_unit_wait(
+        &mut self,
+        occupancy: Occupancy,
+        wait: UnitWaitId,
+    ) -> Result<(), Error> {
+        self.settle_wait(occupancy, Park::Unit(wait))
     }
 
     pub(crate) fn settle_timeout(

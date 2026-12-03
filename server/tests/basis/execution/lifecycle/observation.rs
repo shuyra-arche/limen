@@ -1,0 +1,94 @@
+//! An accepted observation outlives its holding while observing exact Ended.
+
+use super::{dispatch, execution, finish};
+use limen_server::{
+    basis::{
+        pend::{DirectSlot, HoldingAccess},
+        sign::{UnitWait, UnitWaitOutcome},
+        unit::{End, Error as UnitError, UnitPermit, UnitRights},
+    },
+    cross::execution::{
+        self as handoff, Current, Error, UnitWaitProgress, UnitWaitProgress::*,
+    },
+    metal::sync::treaty::{TurnLock, TurnMode::Fast},
+};
+
+static SOURCE: UnitWait = UnitWait::new();
+static WRONG: UnitWait = UnitWait::new();
+static INPUT: TurnLock<Option<HoldingAccess<UnitPermit>>> = TurnLock::new(None);
+
+fn dormant(_: &mut Current) -> u64 {
+    panic!("dormant subject dispatched")
+}
+
+fn listener(current: &mut Current) -> u64 {
+    let permit = INPUT.acquire(|slot| slot.unwrap()).unwrap();
+    match unsafe { current.wait_unit(&SOURCE, permit) } {
+        Ok(UnitWaitOutcome::Event) => 1,
+        Ok(UnitWaitOutcome::Cancelled) => 2,
+        Err(Error::Denied) => 3,
+        other => panic!("unexpected wait result {other:?}"),
+    }
+}
+
+pub(super) fn check() {
+    static ROOT: [DirectSlot<UnitPermit>; 2] = [const { DirectSlot::new() }; 2];
+    static CHILD: [DirectSlot<UnitPermit>; 2] = [const { DirectSlot::new() }; 2];
+    static DENIED: DirectSlot<UnitPermit> = DirectSlot::new();
+
+    let runtime = execution();
+    let units = &runtime.units;
+    let room = &runtime.room;
+    let dispatchers = &runtime.dispatchers;
+    for (i, expected) in [UnitWaitOutcome::Event, UnitWaitOutcome::Cancelled].into_iter().enumerate() {
+        let subject = unsafe { handoff::create(units, dormant) }.unwrap();
+        let (root, revoker) = units.issue_permit(subject, UnitRights::INSPECT, &ROOT[i], Fast).unwrap();
+        let (child, _) = units.derive_permit(root, &CHILD[i], UnitRights::INSPECT, Fast).unwrap();
+
+        if i == 0 {
+            let (no_inspect, _) = units.issue_permit(subject, UnitRights::STOP, &DENIED, Fast).unwrap();
+            INPUT.acquire(|slot| *slot = Some(no_inspect)).unwrap();
+            let refused = unsafe { handoff::create(units, listener) }.unwrap();
+            handoff::submit(units, room, refused).unwrap();
+            finish(refused, dispatch(refused), 3);
+            units.reap(refused).unwrap();
+            no_inspect.release().unwrap();
+        }
+
+        INPUT.acquire(|slot| *slot = Some(child)).unwrap();
+        let observer = unsafe { handoff::create(units, listener) }.unwrap();
+        handoff::submit(units, room, observer).unwrap();
+        let parked = dispatch(observer);
+        let service = |wait: &UnitWait| -> Result<UnitWaitProgress, Error> {
+            handoff::service_unit_wait(units, room, dispatchers, subject, wait)
+        };
+        assert_eq!(service(&WRONG), Err(Error::Gone));
+        assert_eq!(service(&SOURCE), Ok(Armed));
+        handoff::stop_dormant(units, room, subject).unwrap();
+        assert_eq!(service(&SOURCE), Ok(Armed)); // Ending is not yet observable.
+
+        root.release().unwrap();
+        child.release().unwrap();
+        if expected == UnitWaitOutcome::Cancelled {
+            // The registered child must recheck the revoked ancestor.
+            revoker.revoke().unwrap();
+        }
+        handoff::finish_end(units, room, subject).unwrap();
+        assert_eq!(units.reap(subject), Err(UnitError::Inspected));
+        assert_eq!(service(&SOURCE), Ok(AwaitLeave));
+        if expected == UnitWaitOutcome::Event {
+            // Revocation after Resolve cannot replace the original Event.
+            revoker.revoke().unwrap();
+        }
+        assert_eq!(units.reap(subject), Err(UnitError::Inspected));
+        handoff::vacate(units, room, dispatchers, parked).unwrap();
+        assert_eq!(service(&SOURCE), Ok(Settled));
+        assert_eq!(service(&SOURCE), Ok(Idle));
+        assert_eq!(units.reap(subject), Ok(End::Cancelled));
+
+        // Reclaiming the subject before redispatch cannot retarget the saved result.
+        let value = if expected == UnitWaitOutcome::Event { 1 } else { 2 };
+        finish(observer, dispatch(observer), value);
+        assert_eq!(units.reap(observer), Ok(End::Returned { value }));
+    }
+}
