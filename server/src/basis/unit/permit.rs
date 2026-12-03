@@ -86,7 +86,7 @@ pub(super) struct Inspection {
 impl Inspection {
     pub(super) const EMPTY: Self = Self {
         grants: [None; INSPECT_BRANCHES],
-        observation: None,
+        observers: super::observation::Observers::Inline(None),
     };
 
     pub(super) fn retained(&self) -> bool {
