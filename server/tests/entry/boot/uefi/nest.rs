@@ -889,7 +889,7 @@ fn staged_member(owner: &Custody<'_, '_>, processor: ProcessorId, live: UnitId) 
     use handoff::creation::{self, CreateInput, CreateSlot, Creation, KernelStart};
 
     static REQUEST: CreateSlot = CreateSlot::new();
-    static ENTRY: KernelStart = KernelStart(never);
+    static ENTRY: KernelStart = KernelStart::new(never);
     let members = || {
         core::array::from_fn::<_, 3, _>(|slot| {
             owner

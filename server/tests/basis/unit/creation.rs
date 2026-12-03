@@ -19,8 +19,8 @@ static EXISTING: CageStorage = CageStorage::new();
 static RECEIVER: CageStorage = CageStorage::new();
 static SUBMIT_ROOT: UnitGrantRoot = UnitGrantRoot::new();
 static STOP_ROOT: UnitGrantRoot = UnitGrantRoot::new();
-static ENTRY: KernelStart = KernelStart(|_| 21);
-static OTHER: KernelStart = KernelStart(|_| 22);
+static ENTRY: KernelStart = KernelStart::new(|_| 21);
+static OTHER: KernelStart = KernelStart::new(|_| 22);
 
 fn prepared(request: CreateInput) -> PreparedUnit {
     let key = SLOT.key().unwrap();
