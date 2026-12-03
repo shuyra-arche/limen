@@ -86,8 +86,11 @@ const BACKING: usize = 16;
 // Two more primary path slots keep the independently retained PCI BAR
 // separate from the four dynamic leaves and reserved retirement positions.
 const CAPACITY: usize = 23;
-// Each independently constructed root has its own stable receiving slots.
-const TABLE_SLOTS: usize = 3 * CAPACITY;
+// Each independently constructed root has its own one-shot receiving slots.
+// The fourth block covers the installation-order regression; it does not
+// enlarge the physical supply, concurrent allocator capacity or allowance.
+const TABLE_SLOTS: usize = 4 * CAPACITY;
+const ALLOCATION_CAPACITY: usize = 3 * CAPACITY + 6;
 const FORMAT: Format = Format::Sv39;
 const ALIAS: u64 = 0xffff_ffc0_0000_0000;
 
@@ -1071,6 +1074,65 @@ fn retain_other_context(
 }
 
 #[inline(never)]
+fn check_installation_close(
+    nest: &'static Nest,
+    owner: &mut Custody<'_, '_>,
+    primary: &Tree<'_>,
+    boot: &Boot<'_>,
+    range: PhysicalRange,
+) {
+    static ADMIN: [DirectSlot<nest::ContextPermit>; 2] = [const { DirectSlot::new() }; 2];
+    static CLOSE: [ContextClose; 2] = [const { ContextClose::new() }; 2];
+    let before = primary.allowance.balance().unwrap();
+    for (index, claim_first) in [false, true].into_iter().enumerate() {
+        let mut peer = Tree {
+            first_slot: 3 * CAPACITY,
+            allowance: primary.allowance,
+            handle: primary.handle,
+            nodes: [None; CAPACITY],
+            count: 0,
+        };
+        let (node, root) = if claim_first {
+            let node = prepare_working_tree(&mut peer, boot, range, None);
+            assert!(peer.count < CAPACITY - 1);
+            let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
+            (node, root)
+        } else {
+            // Close wins before installation. This cold root needs no working
+            // mappings, and its one-shot slot is outside the later live tree.
+            retained_node(&peer, CAPACITY - 1)
+        };
+        let (mut custody, admin, _) = owner
+            .create_context(
+                root,
+                ContextPublication::new(&ADMIN[index], &CLOSE[index]),
+                Fast,
+            )
+            .ok()
+            .unwrap();
+        let id = custody.context();
+        custody.offer(smp::peer(), &PEER_SOURCE).unwrap();
+        smp::close_installation(nest, id, admin, claim_first);
+        assert_eq!(custody.observe_use(), Ok(Some(Use::Returned)));
+        assert_eq!(custody.observe_context(id).unwrap().root, Some(node.id));
+        assert!(
+            (0..(CAPACITY * 8 + 4))
+                .any(|_| { custody.advance_retirement().unwrap() == Progress::Retired })
+        );
+        assert_eq!(nest.observe_context(id), Err(nest::Error::Gone));
+        assert_eq!(node.store.locate(node.allocation), Ok(None));
+        for node in peer.nodes.iter().flatten() {
+            assert_eq!(node.store.locate(node.allocation), Ok(None));
+        }
+        admin.release().unwrap();
+        assert_eq!(primary.allowance.balance(), Ok(before));
+    }
+    limen_server::metal::platform::boot::treaty::write(
+        "PASS nest-install-claim close-first-no-install=1 claim-first-native-complete=1 closed-ready-denied=1 original-root-returned=2 original-refund=2\n",
+    );
+}
+
+#[inline(never)]
 fn drain_last_context(
     nest: &'static Nest,
     owner: &mut Custody<'_, '_>,
@@ -1086,6 +1148,7 @@ fn drain_last_context(
         Ok(Some(Use::Starting(smp::peer())))
     );
     distinct::protect_during_close(owner, tree);
+    smp::check_closed_qualification(nest, last_context);
     owner.begin_delete().unwrap();
     owner.begin_drain().unwrap();
     smp::withdraw_context(last_context);
@@ -1158,12 +1221,12 @@ pub fn check(boot: &mut Boot<'_>) {
                 regions: 1,
                 grains: PAGES,
                 roots: 8,
-                allocations: TABLE_SLOTS + 6,
-                returns: TABLE_SLOTS + 6,
+                allocations: ALLOCATION_CAPACITY,
+                returns: ALLOCATION_CAPACITY,
                 allowances: 1,
                 edits: 128,
             },
-            (TABLE_SLOTS as u64 + 6) * PAGE,
+            ALLOCATION_CAPACITY as u64 * PAGE,
             &mut allowance,
             &mut [],
         )
@@ -1301,6 +1364,7 @@ pub fn check(boot: &mut Boot<'_>) {
         });
     });
     let pager = check_processor_context(nest, &mut owner, &tree, boot, range, bootstrap);
+    check_installation_close(nest, &mut owner, &tree, boot, range);
     let other = retain_other_context(&mut owner, &tree);
     let charged = allowance.balance().unwrap();
     let data_start = BASE + (PAGES as u64 - 2) * PAGE;

@@ -67,6 +67,8 @@ impl<Material> From<SwitchError> for LocalTableError<Material> {
 enum Stage {
     #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
     AwaitingPredecessor,
+    #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+    BorrowingPredecessor,
     Prepared,
     Installing,
     Installed,

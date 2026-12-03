@@ -12,7 +12,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         index: usize,
         mode: TurnMode,
     ) -> Result<(), LocalTableError<M::Error>> {
-        if self.stage != Stage::AwaitingPredecessor || !self.previous.is_current() {
+        if self.stage != Stage::BorrowingPredecessor || !self.previous.is_current() {
             return Err(SwitchError::Current.into());
         }
         let branch = BorrowedBranch {

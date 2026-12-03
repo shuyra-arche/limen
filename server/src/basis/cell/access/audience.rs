@@ -236,8 +236,8 @@ impl From<Rights> for AccessRequest {
 
 #[cfg(limen_cooperative)]
 impl AccessRequest {
-    /// Authorize the one separately qualified isolation group in this exact
-    /// device Context. The resulting access cannot be consumed by a CPU.
+    /// Authorize one separately qualified source in this exact Context.
+    /// The resulting access remains restricted to that source position.
     pub fn for_requester(context: ContextId, source: RequesterSlotId, rights: Rights) -> Self {
         Self {
             rights,
@@ -245,8 +245,8 @@ impl AccessRequest {
         }
     }
 
-    /// Permit future sources only after the device owner qualifies their entire
-    /// isolation group for the original Context's supported singleton profile.
+    /// Permit present and future sources within the original Context and
+    /// qualification scope. Each source must still pass its actual admission.
     pub fn for_qualified_requesters(
         context: ContextId,
         qualification: QualificationId,

@@ -1,4 +1,4 @@
-//! Prepaid discovery of the exact Unit generations using a local CPU Context.
+//! Prepaid discovery of the exact Unit generations admitted to one Context.
 
 use super::{ContextId, Nest};
 use crate::{

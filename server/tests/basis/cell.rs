@@ -62,6 +62,14 @@ fn prepared_access_is_not_an_accepted_access() {
         Ok(())
     );
     assert_eq!(record.check_consumer(&access, consumer), Ok(()));
+    let other = AccessConsumer(pend::UseTarget::new::<CellId>(
+        2,
+        Generation::FIRST,
+        Slot::new(0).unwrap(),
+        Generation::FIRST,
+    ));
+    assert_eq!(record.check_consumer(&access, other), Err(Error::Scope));
+    assert_eq!(record.check_consumer(&access, consumer), Ok(()));
     assert_eq!(
         record.accept_ordinary(&access, &FIRST, &SOURCE, range, rights, consumer),
         Err(Error::Access)
@@ -140,6 +148,8 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
     let next = store
         .prepare(cell, range, rights, &SECOND, &SOURCE)
         .unwrap();
+    assert_ne!(first.id, next.id);
+    assert!(matches!(store.original(first.id), Err(Error::Scope)));
     store
         .accept(&next, &SECOND, &SOURCE, range, rights, consumer(), false)
         .unwrap();
@@ -147,4 +157,56 @@ fn exclusive_acceptance_owns_the_gate_until_the_original_access_settles() {
     store.cancel(&another, &FIRST).unwrap();
     store.settle(next.id);
     assert!(store.is_empty());
+}
+
+#[test]
+fn wrong_slot_kind_rejects_publication_without_consuming_identity() {
+    let ordinary = Box::leak(Box::new(
+        CellSlot::for_ordinary(Box::leak(Box::new(AccessStorage::<1>::new()))).unwrap(),
+    ));
+    let table = Box::leak(Box::new(CellSlot::for_table()));
+    let owner = TableOwner {
+        scope: 1,
+        generation: Generation::FIRST,
+    };
+    let mut workspace = TurnWorkspace::<2>::new();
+    let mut plan = workspace.plan();
+    ordinary.plan(&mut plan);
+    table.plan(&mut plan);
+    plan.acquire(TurnMode::Fast, |held| {
+        assert!(matches!(
+            ordinary.preflight_publication(held, Role::Table(owner)),
+            Err(Error::Scope)
+        ));
+        assert!(matches!(
+            table.preflight_publication(held, Role::Ordinary),
+            Err(Error::Scope)
+        ));
+        let ordinary_id = ordinary
+            .preflight_publication(held, Role::Ordinary)
+            .unwrap()
+            .id;
+        let table_id = table
+            .preflight_publication(held, Role::Table(owner))
+            .unwrap()
+            .id;
+        assert_ne!(ordinary_id, table_id);
+        assert_eq!(ordinary_id.generation, Generation::FIRST);
+        assert_eq!(table_id.generation, Generation::FIRST);
+        assert_eq!(
+            ordinary
+                .preflight_publication(held, Role::Ordinary)
+                .unwrap()
+                .id,
+            ordinary_id
+        );
+        assert_eq!(
+            table
+                .preflight_publication(held, Role::Table(owner))
+                .unwrap()
+                .id,
+            table_id
+        );
+    })
+    .unwrap();
 }

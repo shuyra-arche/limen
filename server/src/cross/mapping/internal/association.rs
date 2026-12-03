@@ -376,9 +376,17 @@ impl Association {
     }
     pub(crate) fn gate(
         &self,
-        installed: Option<Context>,
+        control: &mut NativeControl<CellPage>,
         editing: Option<crate::basis::nest::ProjectionId>,
     ) -> Result<Gate, Error> {
+        let installed = control
+            .installed()
+            .map(|root| {
+                root.installed()
+                    .map(|(_, current)| current)
+                    .ok_or(Error::Scope)
+            })
+            .transpose()?;
         let logical = self.binding.logical;
         let original = self.binding.original;
         let mut space = TurnWorkspace::<3>::new();
@@ -394,6 +402,7 @@ impl Association {
                     Some(native) => Residence::Installed(native),
                     None => Residence::Starting(self.processor),
                 });
+                control.claim_step(true);
                 return Ok(Gate::Open);
             }
             if installed.is_some() && state.context_has_units(self.context())? {
@@ -406,6 +415,7 @@ impl Association {
             let position = state.association_position(original.id)?;
             state.close_association(position);
             original.state(held)?.residence = Some(Residence::Withdrawing(self.processor));
+            control.claim_step(false);
             Ok(Gate::Closed)
         })?
     }
@@ -795,8 +805,8 @@ impl ContextSlot {
             .as_ref()
             .filter(|original| original.context() == id)
             .ok_or(Error::Gone)?;
-        let open = if let Some(root) = control.installed_mut() {
-            let (_, current) = root.installed().ok_or(Error::Scope)?;
+        if let Some(root) = control.installed_mut() {
+            root.installed().ok_or(Error::Scope)?;
             let mut editor = Editor::processor(
                 original.binding(),
                 original.execution_binding().qualification(),
@@ -807,19 +817,27 @@ impl ContextSlot {
                 editor.cancel_preparation(mode)?;
                 return Ok(Progress::Pending);
             }
-            match original.gate(Some(current), editor.editing_projection())? {
+            let editing = editor.editing_projection();
+            match original.gate(control, editing)? {
                 Gate::DrainProjection(projection) => {
+                    let root = control.installed_mut().expect("original installed control");
+                    let mut editor = Editor::processor(
+                        original.binding(),
+                        original.execution_binding().qualification(),
+                        root,
+                        work,
+                    );
                     unsafe { editor.advance_projection(projection, mode) }?;
                     return Ok(Progress::Pending);
                 }
                 Gate::Open => return Ok(Progress::Installed),
                 Gate::Retained => return Ok(Progress::Pending),
-                Gate::Closed => false,
+                Gate::Closed => (),
             }
         } else {
-            matches!(original.gate(None, None)?, Gate::Open)
-        };
-        if unsafe { control.advance(open, mode) }? {
+            original.gate(control, None)?;
+        }
+        if unsafe { control.advance(mode) }? {
             original.return_tree(|| control.take_tree())?;
             *owner = None;
             return Ok(Progress::Returned);
@@ -827,6 +845,10 @@ impl ContextSlot {
         Ok(Progress::Pending)
     }
 }
+
+#[cfg(feature = "verification")]
+#[path = "../../../../tests/basis/nest/installation.rs"]
+pub(crate) mod verification;
 
 #[cfg(target_arch = "riscv64")]
 impl ContextSlot {

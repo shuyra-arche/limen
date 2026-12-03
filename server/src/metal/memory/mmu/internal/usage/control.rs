@@ -6,6 +6,7 @@ use crate::metal::memory::mmu::treaty::Context;
 
 enum Position<M: TableMaterial> {
     Unbound(&'static mut LocalContext<'static>, Option<QualifiedRoot<M>>),
+    Binding(&'static mut LocalContext<'static>, QualifiedRoot<M>),
     Bound(Usage<'static, 'static, M>),
 }
 
@@ -70,7 +71,36 @@ impl<M: TableMaterial> Control<M> {
     pub(crate) fn root_id(&self) -> Option<crate::metal::memory::mmu::table::TableId> {
         match self.position.as_ref()? {
             Position::Unbound(_, root) => root.as_ref().map(QualifiedRoot::id),
+            Position::Binding(_, root) => Some(root.id()),
             Position::Bound(usage) => usage.root_id(),
+        }
+    }
+
+    /// Claim the next original step while the owner's admission gates are
+    /// protected. No table lock or native operation is entered here. A claimed
+    /// step remains in this resident control if its execution must be retried.
+    pub(crate) fn claim_step(&mut self, open: bool) {
+        match self.position.as_mut().expect("resident processor control") {
+            Position::Unbound(_, Some(_)) if open => {
+                let Some(Position::Unbound(control, Some(tree))) = self.position.take() else {
+                    unreachable!("claimed processor tree")
+                };
+                self.position = Some(Position::Binding(control, tree));
+            }
+            Position::Bound(root) => match root.stage {
+                #[cfg(target_arch = "x86_64")]
+                Stage::AwaitingPredecessor => {
+                    root.stage = if open {
+                        Stage::BorrowingPredecessor
+                    } else {
+                        Stage::Prepared
+                    };
+                }
+                Stage::Prepared if open => root.stage = Stage::Installing,
+                Stage::Installed if !open => root.stage = Stage::Restoring,
+                _ => (),
+            },
+            _ => (),
         }
     }
 
@@ -82,8 +112,8 @@ impl<M: TableMaterial> Control<M> {
         tree.take().expect("original withdrawn tree")
     }
 
-    /// Drive one local operation. A closed gate cancels preparation, but a
-    /// possibly visible install must finish on its original control first.
+    /// Drive one previously claimed local operation. Unclaimed preparation
+    /// can be returned; an accepted install must finish on its original control.
     /// True means the tree is safe to hand back; it stays here until taken.
     ///
     /// # Safety
@@ -92,13 +122,12 @@ impl<M: TableMaterial> Control<M> {
     #[inline(never)]
     pub(crate) unsafe fn advance(
         &mut self,
-        open: bool,
         mode: TurnMode,
     ) -> Result<bool, LocalTableError<M::Error>> {
         match self.position.as_mut().expect("resident processor control") {
-            Position::Unbound(_, _) if !open => return Ok(true),
-            Position::Unbound(_, _) => {
-                let Some(Position::Unbound(control, Some(tree))) = self.position.take() else {
+            Position::Unbound(_, _) => return Ok(true),
+            Position::Binding(_, _) => {
+                let Some(Position::Binding(control, tree)) = self.position.take() else {
                     unreachable!("claimed processor tree")
                 };
                 self.position = Some(match unsafe { tree.bind_control(control, mode) } {
@@ -116,18 +145,15 @@ impl<M: TableMaterial> Control<M> {
             }
             Position::Bound(root) => match root.stage {
                 #[cfg(target_arch = "x86_64")]
-                Stage::AwaitingPredecessor => {
-                    if open {
-                        let (page, index) = self.firmware.expect("original firmware branch");
-                        unsafe { root.borrow_predecessor(page, index, mode) }?;
-                    }
-                    // Recheck the logical gate before the first possible root write.
+                Stage::BorrowingPredecessor => {
+                    let (page, index) = self.firmware.expect("original firmware branch");
+                    unsafe { root.borrow_predecessor(page, index, mode) }?;
+                    // Installing this privately prepared tree needs a new claim.
                     root.stage = Stage::Prepared;
                 }
-                Stage::Prepared if open => unsafe { root.install() }?,
                 Stage::Installing => unsafe { root.install() }?,
-                Stage::Installed if open => (),
-                Stage::Installed | Stage::Restoring => unsafe { root.restore() }?,
+                Stage::Installed => (),
+                Stage::Restoring => unsafe { root.restore() }?,
                 Stage::Prepared | Stage::Restored => {
                     #[cfg(target_arch = "x86_64")]
                     if self.firmware.is_some() {

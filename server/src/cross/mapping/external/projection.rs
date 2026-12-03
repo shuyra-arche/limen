@@ -159,60 +159,64 @@ impl Custody {
             return Err(Error::Capacity);
         }
         let mut effect = Some(work.borrow().prepare(access.consumer::<Work>().0)?);
-        let result = crate::metal::memory::mmu::treaty::external::with_root!(tree, |tree| {
-            // Exclusive idle custody excludes old uses, installations and table edits.
-            let mut edit = unsafe { tree.edit_idle() };
-            let prepared = edit
-                .prepare_page(
-                    ExternalAddress::new(relation.range.start().get()),
-                    physical,
-                    native,
-                    mode,
-                )
-                .map_err(Error::Table)?;
-            let native_range = prepared.range();
-            let mut workspace = TurnWorkspace::<{ 7 + HOLDING_TURNS + MAX_DEPTH }>::new();
-            let mut plan = workspace.plan();
-            plan.insert(binding.state()).expect("original Nest");
-            qualification.plan(&mut plan)?;
-            permit.plan(&mut plan).map_err(Error::Pend)?;
-            input.plan(&mut plan);
-            prepared.plan(&mut plan);
-            if let Some(span) = span {
-                span.plan_admission(&mut plan).map_err(Error::Pend)?;
-            }
-            plan.acquire(mode, |held| {
-                crate::cross::mapping::projection::publish_project(
-                    ContextRef::candidate(binding.slot, context),
-                    request,
-                    relation,
-                    &input,
-                    qualification,
-                    Some(audience),
-                    span,
-                    custody_position,
-                    effect_slot(),
-                    held,
-                    |held| prepared.check(held).map_err(Error::Table),
-                    |checked, id, projection, held| {
-                        // The original idle tree excludes every native walker.
-                        let leaf = unsafe { checked.publish(held) };
-                        work.borrow().publish(
-                            effect.take().expect("original leaf preparation"),
-                            id,
-                            Work {
-                                qualification,
-                                range: native_range,
-                                physical,
-                                rights: input.rights(),
-                                leaf: Some(leaf),
-                            },
-                        );
-                        projection.activate();
-                    },
-                )
-            })?
-        });
+        // The macro's match arms share this scope; retain every early error for
+        // cancellation of the original prepared effect below.
+        let result = (|| {
+            crate::metal::memory::mmu::treaty::external::with_root!(tree, |tree| {
+                // Exclusive idle custody excludes old uses, installations and table edits.
+                let mut edit = unsafe { tree.edit_idle() };
+                let prepared = edit
+                    .prepare_page(
+                        ExternalAddress::new(relation.range.start().get()),
+                        physical,
+                        native,
+                        mode,
+                    )
+                    .map_err(Error::Table)?;
+                let native_range = prepared.range();
+                let mut workspace = TurnWorkspace::<{ 7 + HOLDING_TURNS + MAX_DEPTH }>::new();
+                let mut plan = workspace.plan();
+                plan.insert(binding.state()).expect("original Nest");
+                qualification.plan(&mut plan)?;
+                permit.plan(&mut plan).map_err(Error::Pend)?;
+                input.plan(&mut plan);
+                prepared.plan(&mut plan);
+                if let Some(span) = span {
+                    span.plan_admission(&mut plan).map_err(Error::Pend)?;
+                }
+                plan.acquire(mode, |held| {
+                    crate::cross::mapping::projection::publish_project(
+                        ContextRef::candidate(binding.slot, context),
+                        request,
+                        relation,
+                        &input,
+                        qualification,
+                        Some(audience),
+                        span,
+                        custody_position,
+                        effect_slot(),
+                        held,
+                        |held| prepared.check(held).map_err(Error::Table),
+                        |checked, id, projection, held| {
+                            // The original idle tree excludes every native walker.
+                            let leaf = unsafe { checked.publish(held) };
+                            work.borrow().publish(
+                                effect.take().expect("original leaf preparation"),
+                                id,
+                                Work {
+                                    qualification,
+                                    range: native_range,
+                                    physical,
+                                    rights: input.rights(),
+                                    leaf: Some(leaf),
+                                },
+                            );
+                            projection.activate();
+                        },
+                    )
+                })?
+            })
+        })();
         if result.is_err() {
             work.borrow()
                 .cancel(effect.expect("rejected leaf preparation"));

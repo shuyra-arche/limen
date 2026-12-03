@@ -202,6 +202,66 @@ pub(super) fn check(
         Err(nest::Error::Cell(cell::Error::Scope))
     );
     DEVICE.cancel(wrong_cpu, Fast).unwrap();
+    {
+        // This native provider accepts one base page per leaf effect. Rejecting
+        // a wider logical Mapping must return its prepaid effect position while
+        // preserving the caller's original Cell preparation for cancellation.
+        let full = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
+        let primary = SOURCE
+            .prepare(
+                cell,
+                full,
+                AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ_WRITE,
+                ),
+                &PRIMARY,
+                Fast,
+            )
+            .unwrap();
+        let wide = unsafe {
+            owner.map(
+                Placement::Standalone,
+                InternalAddress::new(ADDRESS - PAGE),
+                &PRIMARY,
+                primary,
+                Fast,
+            )
+        }
+        .unwrap();
+        let access = prepare(full, device_access(source.id()));
+        for _ in 0..2 {
+            assert_eq!(
+                native.project(
+                    wide.mapping(),
+                    context,
+                    grant,
+                    source,
+                    &DEVICE,
+                    access,
+                    Fast,
+                ),
+                Err(nest::Error::Table(TableError::Layout)),
+                "rejected native preparation must return its effect position"
+            );
+            assert_eq!(DEVICE.observe(), Ok(Some(access)));
+            assert_eq!(unsafe { pte.sub(1).read_volatile() }, 0);
+            assert_eq!(unsafe { pte.read_volatile() }, 0);
+        }
+        DEVICE.cancel(access, Fast).unwrap();
+        nest.begin_unmap(wide.mapping()).unwrap();
+        let mut removed = false;
+        for _ in 0..16 {
+            if unsafe { owner.advance_projection(wide, Fast) }.unwrap()
+                == ProjectionProgress::Removed
+            {
+                removed = true;
+                break;
+            }
+        }
+        assert!(removed, "uninstalled original wide Mapping must settle");
+    }
     let primary = SOURCE
         .prepare(
             cell,

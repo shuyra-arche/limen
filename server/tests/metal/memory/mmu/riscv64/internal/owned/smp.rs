@@ -228,6 +228,21 @@ pub(super) fn claim_context(nest: &'static Nest, id: ContextId) {
     await_flag(&DONE, "peer claimed original Context");
 }
 
+pub(super) fn close_installation(
+    nest: &'static Nest,
+    id: ContextId,
+    close: ContextGrant,
+    claim_first: bool,
+) {
+    issue(Work::CloseInstallation(nest, id, close, claim_first));
+    await_flag(&DONE, "original installation claim settled after close");
+}
+
+pub(super) fn check_closed_qualification(nest: &'static Nest, id: ContextId) {
+    issue(Work::ClosedQualification(nest, id));
+    await_flag(&DONE, "qualification alone denied original installation");
+}
+
 pub(super) fn withdraw_context(id: ContextId) {
     issue(Work::WithdrawContext(id));
     await_flag(&DONE, "peer returned independent Context");
@@ -447,6 +462,8 @@ enum Work {
     ),
     WithdrawContext(ContextId),
     ClaimContext(&'static Nest, ContextId),
+    CloseInstallation(&'static Nest, ContextId, ContextGrant, bool),
+    ClosedQualification(&'static Nest, ContextId),
     UseRoot(FrozenRoot, core::ops::Range<usize>),
     HoldPool(&'static CagePool),
     HoldPendPool(&'static PendPool),
@@ -593,6 +610,32 @@ fn dispatch(_: &'static ()) -> ! {
                 slot.claim(nest, id, &super::PEER_SOURCE).unwrap();
                 // Bind the original control, then let the parent close before install.
                 assert_eq!(unsafe { slot.advance(id, Fast) }, Ok(CpuProgress::Pending));
+            }
+            Work::CloseInstallation(nest, id, close, claim_first) => {
+                use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+                let previous = Context::current();
+                let slot = resident_context();
+                slot.claim(nest, id, &super::PEER_SOURCE).unwrap();
+                unsafe {
+                    limen_server::verification::close_installation(
+                        nest,
+                        slot,
+                        id,
+                        close,
+                        claim_first,
+                    )
+                };
+                assert_eq!(Context::current(), previous);
+            }
+            Work::ClosedQualification(nest, id) => {
+                use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+                let previous = Context::current();
+                limen_server::verification::check_closed_qualification(
+                    nest,
+                    resident_context(),
+                    id,
+                );
+                assert_eq!(Context::current(), previous);
             }
             Work::WithdrawContext(id) => return_context(id),
             Work::EndContextUnit(id) => end_context_unit(id),

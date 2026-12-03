@@ -24,8 +24,8 @@ pub(crate) use admission::{ContextViews, UNIT_VIEW_LIMIT};
 use core::ptr;
 use limen_treaty::model::NestRange;
 
-/// Selection by the original address owner of one additional CPU projection
-/// and one revision. The receiving processor validates the operation holding
+/// Selection by the original address owner of one projection and one revision.
+/// The receiving provider validates the operation holding
 /// together with the live projection dependencies when admitting the change.
 #[derive(Clone, Copy)]
 pub struct ProtectRequest {
