@@ -209,7 +209,7 @@ pub fn stop_unit_wait_with_permit<'a>(
             Lifecycle::Ended(_) => return Err(Error::Gone),
             Lifecycle::Ending => Stop::Ending,
             Lifecycle::Live if pool.live(observer)?.0.stoppable => Stop::Selected,
-            Lifecycle::Live => return Err(Error::Busy),
+            Lifecycle::Live => return Err(Error::Unsupported),
         };
         close_observation(held, units, room, subject, wait, observer, admission)?;
         held.access(&units.state)
