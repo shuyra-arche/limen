@@ -1,6 +1,6 @@
 //! Source-local registration and retention for completion observations.
 
-use super::{Error, UnitId, UnitRecord, Units};
+use super::{Error, Record, Records, UnitId};
 use crate::{
     basis::sign::{UnitObservation, UnitWaitId},
     metal::identity::treaty::Slot,
@@ -40,7 +40,7 @@ pub(super) enum Observers {
     },
 }
 
-impl<B> UnitRecord<B> {
+impl<B, M> Record<B, M> {
     /// Replace the single inline position before pool establishment. A used
     /// record or invalid replacement leaves the supply with its caller.
     pub fn supply_observers<const N: usize>(
@@ -77,7 +77,7 @@ impl Observers {
     }
 }
 
-impl<B: 'static> Units<B> {
+impl<B: 'static, M: 'static, S> Records<B, M, S> {
     pub(crate) fn prepare_observation(&mut self, unit: UnitId) -> Result<Slot, Error> {
         match &self.record(unit)?.inspection.observers {
             Observers::Inline(None) => Ok(Slot::new(0).expect("inline position")),

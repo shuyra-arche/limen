@@ -1,7 +1,7 @@
 //! Direct supervision edges, prepaid independently at each supervisor record.
 use core::cmp::Ordering;
 
-use super::{Error, UnitId, UnitRecord};
+use super::{Error, Record, UnitId};
 use crate::metal::{
     identity::treaty::Slot,
     index::{Link, Tree},
@@ -41,7 +41,7 @@ impl<const N: usize> Default for MemberStorage<N> {
     }
 }
 
-impl<Binding> UnitRecord<Binding> {
+impl<Binding, Material> Record<Binding, Material> {
     /// Set the direct member quota before establishment. A rejected supply
     /// stays with its owner. Each child occupies one slot through FinishEnd.
     pub fn supply_members<const N: usize>(

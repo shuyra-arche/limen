@@ -1,9 +1,10 @@
 //! Observation rechecks the surviving native view. The incoming Cell
 //! preparation stays with its original owner when no new view is installed.
 use super::super::{
-    Error, Nest, NestLocator, RecoveryAttempt, RecoveryDecision, recovery::RecoveryExtent,
+    Error, Nest, NestLocator, ProjectionPhase, RecoveryAttempt, RecoveryDecision,
+    recovery::RecoveryExtent,
 };
-use super::{MappingId, Placement, ProjectionPhase};
+use super::{MappingId, Placement};
 use crate::basis::pend::MAX_DEPTH;
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 

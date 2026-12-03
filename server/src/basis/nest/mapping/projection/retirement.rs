@@ -75,7 +75,7 @@ impl NestLocator {
             if mapping.retirement.map(ptr::from_ref) != retirement.map(ptr::from_ref) {
                 return Err(Error::Busy);
             }
-            let last = mapping.retained == 1;
+            let last = mapping.views.counts().1 == 1;
             let custody = state.custody_position(id.context())?;
             let view = state.refresh_view(id)?;
             if custody != Some(view.projection.effect_position().custody)

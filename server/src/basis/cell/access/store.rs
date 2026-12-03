@@ -25,13 +25,10 @@ pub(in crate::basis::cell) struct OrdinaryAccesses {
     scope: usize,
     entries: GenerationTable<'static, usize, AccessRecord>,
     retained: usize,
-    #[cfg(any(limen_target, test))]
     exclusive: bool,
     // The exclusive maintenance exception is prepaid independently of
     // ordinary access capacity, including a completely full ordinary store.
-    #[cfg(any(limen_target, test))]
     pub(in crate::basis::cell) exception: Option<maintenance::access::Exception>,
-    #[cfg(any(limen_target, test))]
     pub(in crate::basis::cell) exception_generation: Option<Generation>,
 }
 
@@ -42,7 +39,6 @@ impl OrdinaryAccesses {
         if CAPACITY == 0 {
             return Err(Error::Capacity);
         }
-        #[cfg(any(limen_target, test))]
         if Slot::new(CAPACITY).is_none() {
             return Err(Error::Capacity);
         }
@@ -53,11 +49,8 @@ impl OrdinaryAccesses {
             scope,
             entries,
             retained: 0,
-            #[cfg(any(limen_target, test))]
             exclusive: false,
-            #[cfg(any(limen_target, test))]
             exception: None,
-            #[cfg(any(limen_target, test))]
             exception_generation: None,
         })
     }
@@ -70,7 +63,6 @@ impl OrdinaryAccesses {
         receiver: &'static AccessPreparation,
         source: &'static CellOrigin,
     ) -> Result<CellAccess, Error> {
-        #[cfg(any(limen_target, test))]
         if self.exclusive {
             return Err(Error::Occupied);
         }
@@ -102,14 +94,12 @@ impl OrdinaryAccesses {
         let record = self.entries.get(key).ok_or(Error::Scope)?;
         let original = match record.state {
             AccessState::Prepared { receiver, .. } => receiver,
-            #[cfg(any(limen_target, test))]
             AccessState::Accepted(_) => return Err(Error::Scope),
         };
         if !ptr::eq(original, receiver) {
             return Err(Error::Scope);
         }
         record.check(access)?;
-        #[cfg(any(limen_target, test))]
         debug_assert!(!self.exclusive);
         self.remove(key);
         Ok(())
@@ -190,7 +180,6 @@ impl OrdinaryAccesses {
     }
 
     pub(in crate::basis::cell) fn is_empty(&self) -> bool {
-        #[cfg(any(limen_target, test))]
         if self.exception.is_some() {
             return false;
         }

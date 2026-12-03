@@ -1,27 +1,37 @@
 //! Coalescing Tick notifications and waits on an admitted local clock.
 
+#[cfg_attr(
+    not(any(limen_target, test)),
+    expect(dead_code, reason = "native wait consumers are not yet portable")
+)]
 mod deadlines;
-#[cfg(limen_target)]
 mod grant;
+#[cfg_attr(
+    not(any(limen_target, test)),
+    expect(dead_code, reason = "native wait consumers are not yet portable")
+)]
 mod tick;
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 mod unit;
 
 #[cfg(limen_target)]
+pub use unit::UnitWait;
+#[cfg(any(limen_target, test))]
+pub use unit::{CompletionWait, UnitWaitOutcome};
+#[cfg(any(limen_target, test))]
 pub(crate) use unit::{UnitObservation, UnitWaitId};
-#[cfg(limen_target)]
-pub use unit::{UnitWait, UnitWaitOutcome};
 
-#[cfg(limen_target)]
 pub use grant::{GrantError, SignPermit, SignRights, TickGrants};
+#[cfg(any(limen_target, test))]
+pub(crate) use tick::TickArm;
+#[cfg(limen_target)]
+pub(crate) use tick::TickDeadline;
 pub(crate) use tick::TickWaitId;
 pub use tick::{Tick, TickError, TickId, TickOutcome};
-#[cfg(limen_target)]
-pub(crate) use tick::{TickArm, TickDeadline};
 
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub(crate) use deadlines::{Deadlines, TockId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -32,13 +42,13 @@ pub(crate) struct SignId(usize);
 /// The clock stays borrowed for the lifetime of the index. The index stores
 /// integer comparisons in this one domain and retains the original waiting
 /// target until its timeout has been committed.
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 pub struct Sign<'clock, const CAPACITY: usize, Target> {
     pub(crate) clock: &'clock Clock,
     pub(crate) deadlines: TurnLock<Deadlines<Target, CAPACITY>>,
 }
 
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 impl<'clock, const CAPACITY: usize, Target: Copy + Eq> Sign<'clock, CAPACITY, Target> {
     pub const fn new(clock: &'clock Clock) -> Self {
         Self {
@@ -51,3 +61,7 @@ impl<'clock, const CAPACITY: usize, Target: Copy + Eq> Sign<'clock, CAPACITY, Ta
         SignId(core::ptr::from_ref(self).addr())
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/sign/portable.rs"]
+mod tests;

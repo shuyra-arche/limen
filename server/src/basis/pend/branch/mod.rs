@@ -1,13 +1,21 @@
 //! Branch admission, immutable ancestry, and indexed revocation work.
 
+#[cfg_attr(
+    not(any(limen_target, test)),
+    expect(dead_code, reason = "native sweep consumers are not yet portable")
+)]
 mod index;
 use index::Index;
-#[cfg(any(limen_target, test))]
+#[cfg_attr(
+    not(any(limen_target, test)),
+    expect(dead_code, reason = "native effect consumers are not yet portable")
+)]
 mod revocation;
+#[cfg(any(limen_target, test))]
+pub(crate) use revocation::Discovery;
 #[cfg(limen_target)]
 pub(crate) use revocation::PreparedUse;
-#[cfg(any(limen_target, test))]
-pub(crate) use revocation::{Discovery, Registration, UseTarget};
+pub(crate) use revocation::{Registration, UseTarget};
 #[cfg(test)]
 #[path = "../../../../tests/basis/pend/branch.rs"]
 mod tests;
@@ -20,7 +28,6 @@ use super::{
 };
 #[cfg(test)]
 use super::{holding::DeliveryMode, record::DirectSlot};
-#[cfg(any(limen_target, test))]
 use super::{
     holding::{HeldPend, HoldingAccess, Installation},
     record::RecordStorage,
@@ -59,18 +66,18 @@ impl Parent {
     }
 }
 
+#[cfg_attr(
+    not(any(limen_target, test)),
+    expect(dead_code, reason = "native sweep needs native consumers")
+)]
 pub(super) struct Branch {
     admission: Admission,
     parent: Option<Parent>,
     retained_children: usize,
     children: Index<BranchLocator, CHILDREN>,
-    #[cfg(any(limen_target, test))]
     child_after: u64,
-    #[cfg(any(limen_target, test))]
     uses: Index<UseTarget, 4>,
-    #[cfg(any(limen_target, test))]
     use_after: u64,
-    #[cfg(any(limen_target, test))]
     schedule: revocation::Schedule,
 }
 
@@ -80,13 +87,9 @@ impl Branch {
         parent: None,
         retained_children: 0,
         children: Index::new(),
-        #[cfg(any(limen_target, test))]
         child_after: 0,
-        #[cfg(any(limen_target, test))]
         uses: Index::new(),
-        #[cfg(any(limen_target, test))]
         use_after: 0,
-        #[cfg(any(limen_target, test))]
         schedule: revocation::Schedule::NEW,
     };
 
@@ -94,7 +97,6 @@ impl Branch {
         self.admission.check_open()
     }
 
-    #[cfg(any(limen_target, test))]
     pub(super) fn with_parent(parent: Option<BranchLocator>) -> Self {
         Self {
             parent: parent.map(|branch| Parent {
@@ -121,7 +123,6 @@ impl Branch {
         self.parent
     }
 
-    #[cfg(any(limen_target, test))]
     pub(super) fn detached_parent(&self) -> Option<BranchLocator> {
         let parent = self.parent?;
         (!parent.indexed).then_some(parent.branch)
@@ -131,7 +132,6 @@ impl Branch {
         if !self.children.is_empty() {
             return false;
         }
-        #[cfg(any(limen_target, test))]
         if !self.uses.is_empty() {
             return false;
         }
@@ -192,7 +192,6 @@ impl BranchLocator {
     }
 }
 
-#[cfg(any(limen_target, test))]
 pub(in crate::basis) fn derive<Permit: Copy + Send, Placement: Send + 'static>(
     source: HoldingAccess<Permit>,
     held: &mut TurnAccess<'_>,
@@ -236,7 +235,6 @@ impl Sweep {
 }
 
 impl BranchRevoker {
-    #[cfg(any(limen_target, test))]
     pub(super) fn issued(target: BranchLocator) -> Self {
         Self {
             target,

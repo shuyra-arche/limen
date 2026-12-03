@@ -6,7 +6,7 @@ use super::super::counter::rate::{
     Rounding::{Ceil, Floor},
     duration, ticks,
 };
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 use super::Deadline;
 #[cfg(any(limen_target, test))]
 use super::{Clock, Sample};
@@ -178,24 +178,10 @@ impl<'clock> LocalTiming<'clock> {
         unsafe { Self::admit_observed(clock, bounds, clock.sample()?) }
     }
 
-    pub fn clock(&self) -> &'clock Clock {
-        self.clock
-    }
-
     /// Observe the original local counter while the timing profile is valid.
     pub fn sample(&self) -> Option<Sample<'clock>> {
         let sample = self.clock.sample()?;
         self.accepts(sample).then_some(sample)
-    }
-
-    pub fn window_valid(&self, opens: Deadline<'_>, shuts: Deadline<'_>) -> bool {
-        let Some(opens) = self.clock.count_for(opens) else {
-            return false;
-        };
-        let Some(shuts) = self.clock.count_for(shuts) else {
-            return false;
-        };
-        self.bounds.window_valid(opens, shuts)
     }
 
     pub fn in_window(
@@ -274,6 +260,20 @@ impl<'clock> LocalTiming<'clock> {
 
 #[cfg(any(limen_target, test))]
 impl<'clock> LocalTiming<'clock> {
+    pub fn clock(&self) -> &'clock Clock {
+        self.clock
+    }
+
+    pub fn window_valid(&self, opens: Deadline<'_>, shuts: Deadline<'_>) -> bool {
+        let Some(opens) = self.clock.count_for(opens) else {
+            return false;
+        };
+        let Some(shuts) = self.clock.count_for(shuts) else {
+            return false;
+        };
+        self.bounds.window_valid(opens, shuts)
+    }
+
     /// Check the exact original Clock and the complete observation interval.
     /// Native admission supplies its actual first observation; controlled
     /// Host tests exercise this same checked construction.

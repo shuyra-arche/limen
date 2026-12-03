@@ -6,7 +6,6 @@
 )]
 
 pub mod basis;
-#[cfg(limen_target)]
 pub mod cross;
 pub mod entry;
 pub mod metal;

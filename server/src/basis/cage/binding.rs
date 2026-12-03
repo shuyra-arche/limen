@@ -8,6 +8,7 @@ pub(super) struct BindingPosition {
 }
 
 impl State {
+    #[cfg(limen_target)]
     pub(super) fn binding_positions(&mut self) -> impl Iterator<Item = &mut BindingPosition> {
         self.resident.binding_slots.iter_mut().chain(
             self.supplied
@@ -26,12 +27,14 @@ impl State {
 }
 
 impl CageRef {
+    #[cfg(limen_target)]
     pub(crate) fn bind(self, held: &mut TurnAccess<'_>) -> Result<CageBinding, Error> {
         let state = self.locked(held)?;
         state.check_open()?;
         self.allocate_binding(state)
     }
 
+    #[cfg(limen_target)]
     pub(super) fn allocate_binding(self, state: &mut State) -> Result<CageBinding, Error> {
         let (slot, position, generation) = state
             .binding_positions()
@@ -72,6 +75,7 @@ impl CageRef {
     }
 }
 
+#[cfg(limen_target)]
 pub(crate) struct CageBinding(CageBindingRef);
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -81,6 +85,7 @@ pub(crate) struct CageBindingRef {
     generation: Generation,
 }
 
+#[cfg(limen_target)]
 impl CageBinding {
     pub(crate) fn reference(&self) -> CageRef {
         self.0.reference

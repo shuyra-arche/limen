@@ -1,27 +1,26 @@
-//! Joint Room admission and departure for the original funded participant.
+//! Original funded participant and its logical Charge / Period transitions.
 
-use core::{num::NonZeroUsize, time::Duration};
+use core::time::Duration;
 
 use super::{
-    Error, LeaveDestination, LeaveRequest, Occupancy, Participant, ParticipationId, Placement,
-    Queue, Room, RoomState, UnitId, UnitScope,
+    Error, FundId, LeaveDestination, LeaveRequest, Occupancy, ParticipationId, Placement,
+    RoomState, state::Participant,
 };
-use crate::basis::sign::SignId;
-use crate::metal::{
-    chrono::treaty::{Clock, Deadline, LocalTiming, MeterReceipt},
-    processor::treaty::{DispatchSet, LeaveReceipt, ProcessorId},
+use crate::{
+    basis::{
+        sign::SignId,
+        unit::{Queue, UnitId},
+    },
+    metal::{chrono::treaty::DurationBounds, processor::treaty::ProcessorId},
 };
 
+#[cfg(limen_target)]
+mod execution;
 mod period;
+mod schedule;
 use period::Periods;
 pub use period::{ChargeSettlement, PeriodKey, PeriodRecord, PeriodSettlement};
-
-/// The actual Room and its non-reused funded participation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FundId {
-    room: UnitScope,
-    participant: ParticipationId,
-}
+pub(crate) use schedule::Schedule;
 
 pub(crate) struct Fund {
     pub(crate) schedule: Schedule<'static>,
@@ -29,106 +28,10 @@ pub(crate) struct Fund {
     periods: Periods,
 }
 
-impl Room {
-    pub(crate) fn fund_identity(&self, participant: ParticipationId) -> FundId {
-        FundId {
-            room: self.unit_scope,
-            participant,
-        }
-    }
-
-    /// Observe the current window of the original idle funded participant.
-    pub fn funded_period(
-        &self,
-        dispatchers: &DispatchSet<Occupancy>,
-        fund: FundId,
-    ) -> Result<PeriodKey, Error> {
-        let processor = self.local_dispatcher(dispatchers)?;
-        self.state
-            .acquire(|state| state.funded_period(processor, fund))
-            .map_err(Error::Acquire)?
-    }
-
-    /// Read the immutable settlement of a closed original window.
-    pub fn closed_funded_period(
-        &self,
-        dispatchers: &DispatchSet<Occupancy>,
-        fund: FundId,
-        key: PeriodKey,
-    ) -> Result<PeriodSettlement, Error> {
-        let processor = self.local_dispatcher(dispatchers)?;
-        self.state
-            .acquire(|state| state.closed_period(processor, fund, key))
-            .map_err(Error::Acquire)?
-    }
-}
-
-/// The exact finite window supply admitted for one Room Fund.
-pub(crate) struct Schedule<'clock> {
-    clock: &'clock Clock,
-    first: u64,
-    width: u64,
-    last: u64,
-    windows: NonZeroUsize,
-    pub(crate) quota: Duration,
-    pub(crate) ceiling: Duration,
-}
-
-impl<'clock> Schedule<'clock> {
-    pub(crate) fn new(
-        timing: &LocalTiming<'clock>,
-        opens: Deadline<'clock>,
-        shuts: Deadline<'clock>,
-        quota: Duration,
-        ceiling: Duration,
-        records: &[PeriodRecord],
-    ) -> Option<Self> {
-        if quota < ceiling
-            || ceiling.is_zero()
-            || !PeriodRecord::accepts(records)
-            || !timing.window_valid(opens, shuts)
-        {
-            return None;
-        }
-        let clock = timing.clock();
-        let windows = NonZeroUsize::new(records.len())?;
-        let first = clock.count_for(opens)?;
-        let width = clock.count_for(shuts)?.checked_sub(first)?;
-        let last = first.checked_add(width.checked_mul(u64::try_from(windows.get()).ok()?)?)?;
-        if last == u64::MAX || !timing.window_valid(opens, clock.deadline(last)) {
-            return None;
-        }
-        Some(Self {
-            clock,
-            first,
-            width,
-            last,
-            windows,
-            quota,
-            ceiling,
-        })
-    }
-
-    pub(crate) fn closes(&self) -> u64 {
-        self.last
-    }
-
-    pub(crate) fn window(
-        &self,
-        fund: FundId,
-        key: PeriodKey,
-    ) -> Option<(Deadline<'clock>, Deadline<'clock>)> {
-        let window = key.window();
-        if !key.belongs_to(fund) || window > self.windows {
-            return None;
-        }
-        // Construction checked multiplication and addition for the last window.
-        let shuts = self.first + self.width * u64::try_from(window.get()).ok()?;
-        Some((
-            self.clock.deadline(shuts - self.width),
-            self.clock.deadline(shuts),
-        ))
-    }
+#[derive(Clone, Copy)]
+enum Departure {
+    Resumable,
+    Returned,
 }
 
 impl RoomState {
@@ -236,16 +139,8 @@ impl RoomState {
         Ok(occupancy)
     }
 
-    /// A new destination is supplied for a stop or terminal return.
-    /// None consumes only an already published Wait and a cooperative Leave.
-    pub(crate) fn settle_funded(
-        &mut self,
-        fund: FundId,
-        leave: LeaveReceipt<Occupancy>,
-        meter: &MeterReceipt<Occupancy>,
-        destination: Option<LeaveDestination>,
-    ) -> Result<ChargeSettlement, Error> {
-        let occupancy = leave.occupancy();
+    // Validate the original Fund before looking at either machine receipt.
+    fn funded_departure(&self, fund: FundId, occupancy: Occupancy) -> Result<usize, Error> {
         let index = occupancy.participation;
         let slot = self.active(occupancy)?;
         if self.participants[index.slot]
@@ -256,22 +151,29 @@ impl RoomState {
         {
             return Err(Error::Gone);
         }
-        if meter.occupancy() != occupancy {
-            return Err(Error::Gone);
-        }
-        if leave.unused() != meter.is_unused() || leave.discarded() {
-            return Err(Error::State);
-        }
-        let evidence = meter.evidence().ok_or(Error::Timing)?;
+        Ok(slot)
+    }
+
+    /// Commit the original logical departure and its exact Charge together.
+    /// Native callers validate the real Leave and Meter before entering here.
+    fn commit_funded(
+        &mut self,
+        occupancy: Occupancy,
+        slot: usize,
+        evidence: DurationBounds,
+        departure: Departure,
+        destination: Option<LeaveDestination>,
+    ) -> Result<ChargeSettlement, Error> {
+        let index = occupancy.participation;
         let settlement = self.periods(index).settlement(occupancy, evidence)?;
-        match (leave.suspended() || leave.unused(), destination) {
-            (true, Some(LeaveDestination::Ready)) => {
+        match (departure, destination) {
+            (Departure::Resumable, Some(LeaveDestination::Ready)) => {
                 self.request_leave(occupancy, LeaveDestination::Ready)?;
             }
-            (false, Some(LeaveDestination::Release)) => {
+            (Departure::Returned, Some(LeaveDestination::Release)) => {
                 self.request_leave(occupancy, LeaveDestination::Release)?;
             }
-            (false, None) => {
+            (Departure::Returned, None) => {
                 let entry = self.units[slot].as_ref().expect("occupied Unit");
                 if !matches!(
                     entry.placement,
@@ -285,22 +187,27 @@ impl RoomState {
             }
             _ => return Err(Error::State),
         }
-        self.commit_leave(leave).expect("exact funded departure");
+        self.commit_leave(occupancy)
+            .expect("exact funded departure");
         self.periods_mut(index).settle(settlement);
         Ok(settlement)
     }
 
-    fn periods(&self, id: super::ParticipationId) -> &Periods {
+    fn periods(&self, id: ParticipationId) -> &Periods {
         self.participants[id.slot]
             .as_ref()
             .and_then(|p| p.fund.as_ref().map(|fund| &fund.periods))
             .expect("funded participant")
     }
 
-    fn periods_mut(&mut self, id: super::ParticipationId) -> &mut Periods {
+    fn periods_mut(&mut self, id: ParticipationId) -> &mut Periods {
         self.participants[id.slot]
             .as_mut()
             .and_then(|p| p.fund.as_mut().map(|fund| &mut fund.periods))
             .expect("funded participant")
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/basis/room/fund.rs"]
+mod tests;

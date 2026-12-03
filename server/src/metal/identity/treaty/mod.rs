@@ -146,7 +146,6 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
 
     /// Reuse the same prepaid storage after the original owner has settled
     /// all entries. A fresh, never-used scope makes every prior key stale.
-    #[cfg(any(limen_target, test))]
     pub(crate) fn recycle_empty(&mut self, scope: Scope) -> Result<(), InitializeError> {
         if scope == self.scope
             || self
@@ -169,7 +168,6 @@ impl<'storage, Scope: Copy + Eq, T> GenerationTable<'storage, Scope, T> {
 
     /// Observe the exact next identity while the original protection stays
     /// held. No reservation is consumed until the caller commits.
-    #[cfg(any(limen_target, test))]
     pub(crate) fn next_key(&self) -> Result<Key<Scope>, ReserveError> {
         let slot = self.free.ok_or_else(|| self.unavailable())?;
         let (_, generation) = self.free_entry(slot);

@@ -1,12 +1,9 @@
 //! Bounded discovery of original uses under a closed ordinary admission gate.
 
-#[cfg(limen_target)]
-use super::super::AccessConsumer;
-#[cfg(any(limen_target, test))]
 use super::super::maintenance::{MaintenanceId, RoundProgress};
 use super::super::{
-    AccessId, AccessPreparation, AccessState, Admission, CellId, CellOrigin, CellSlot, Error,
-    State, TurnMode,
+    AccessConsumer, AccessId, AccessPreparation, AccessState, Admission, CellId, CellOrigin,
+    CellSlot, Error, State, TurnMode,
 };
 
 /// A single original position is examined per discovery step. End means
@@ -15,7 +12,6 @@ use super::super::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccessDiscovery {
     More,
-    #[cfg(limen_target)]
     Accepted {
         consumer: AccessConsumer,
         access: AccessId,
@@ -26,7 +22,6 @@ pub enum AccessDiscovery {
 enum Position {
     Empty,
     Prepared(&'static AccessPreparation, AccessId),
-    #[cfg(limen_target)]
     Accepted {
         consumer: AccessConsumer,
         access: AccessId,
@@ -36,10 +31,7 @@ enum Position {
 
 #[derive(Clone, Copy)]
 enum Gate {
-    Shut {
-        next: usize,
-    },
-    #[cfg(any(limen_target, test))]
+    Shut { next: usize },
     Maintenance(MaintenanceId),
 }
 
@@ -78,7 +70,6 @@ impl AccessCursor {
         Ok(cursor)
     }
 
-    #[cfg(any(limen_target, test))]
     pub(in crate::basis) fn maintaining(
         id: MaintenanceId,
         slot: &'static CellSlot,
@@ -102,7 +93,6 @@ impl AccessCursor {
         let record = state.ordinary()?.record()?;
         match (self.gate, record.admission) {
             (Gate::Shut { next }, Admission::Shut) => Ok(next),
-            #[cfg(any(limen_target, test))]
             (Gate::Maintenance(id), Admission::Maintaining(maintenance))
                 if maintenance.id == id =>
             {
@@ -111,7 +101,6 @@ impl AccessCursor {
                     _ => Err(Error::Access),
                 }
             }
-            #[cfg(any(limen_target, test))]
             (Gate::Maintenance(_), _) => Err(Error::Scope),
             _ => Err(Error::Access),
         }
@@ -131,7 +120,6 @@ impl AccessCursor {
         let next = next.checked_add(1).expect("bounded AccessStore cursor");
         match &mut self.gate {
             Gate::Shut { next: current } => *current = next,
-            #[cfg(any(limen_target, test))]
             Gate::Maintenance(_) => {
                 let Admission::Maintaining(maintenance) =
                     &mut state.ordinary_mut()?.record_mut()?.admission
@@ -161,13 +149,10 @@ impl AccessCursor {
         }
         match record.state {
             AccessState::Prepared { receiver, .. } => Ok(Position::Prepared(receiver, record.id)),
-            #[cfg(limen_target)]
             AccessState::Accepted(consumer) => Ok(Position::Accepted {
                 consumer,
                 access: record.id,
             }),
-            #[cfg(all(test, not(limen_target)))]
-            AccessState::Accepted(_) => Err(Error::Access),
         }
     }
 
@@ -196,7 +181,6 @@ impl AccessCursor {
                 slot.0.acquire(|state| self.step(state, index))??;
                 Ok(AccessDiscovery::More)
             }
-            #[cfg(limen_target)]
             Position::Accepted { consumer, access } => {
                 Ok(AccessDiscovery::Accepted { consumer, access })
             }

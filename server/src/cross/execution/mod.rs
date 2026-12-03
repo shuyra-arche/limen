@@ -153,7 +153,7 @@ impl From<treaty::DispatchError> for Error {
 pub type KernelBinding = unit::KernelBinding<Entry, crate::cross::mapping::internal::Binding>;
 
 /// The Unit owner for trusted cooperative entries.
-pub type UnitPool = unit::Pool<KernelBinding>;
+pub type UnitPool = unit::KernelPool<KernelBinding>;
 
 fn check_dispatchers(room: &Room, dispatchers: &DispatchSet<Occupancy>) -> Result<(), Error> {
     if room.dispatchers != dispatchers.identity() {

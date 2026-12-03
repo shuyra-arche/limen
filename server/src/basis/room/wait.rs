@@ -1,7 +1,10 @@
 //! An original Park stays on its occupancy until the actual machine leave.
 
-use super::{AdmissionId, Error, LeaveRequest, Occupancy, Placement, Queue, RoomState, UnitId};
-use crate::basis::sign::{TickWaitId, TockId, UnitWaitId};
+use super::{AdmissionId, Error, LeaveRequest, Occupancy, Placement, RoomState};
+use crate::basis::{
+    sign::{TickWaitId, TockId, UnitWaitId},
+    unit::{Queue, UnitId},
+};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Park {
@@ -154,7 +157,7 @@ impl RoomState {
         Ok(())
     }
 
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(all(limen_target, target_arch = "riscv64"))]
     pub(crate) fn ready_after(&self, original: Occupancy) -> bool {
         self.units.iter().flatten().any(|entry| {
             entry.unit == original.unit
@@ -165,7 +168,7 @@ impl RoomState {
 
     /// A previously woken fault lost its eligibility before the next entry.
     /// Its same prepaid admission can return to Waiting with a fresh Tock.
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(all(limen_target, target_arch = "riscv64"))]
     pub(crate) fn rearm_after(&mut self, original: Occupancy, tock: TockId) -> Result<(), Error> {
         let index = self.ready[..self.ready_len].iter().position(|&slot| {
             self.units[slot].as_ref().is_some_and(|entry| entry.unit == original.unit

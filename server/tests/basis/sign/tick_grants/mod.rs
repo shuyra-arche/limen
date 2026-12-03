@@ -3,6 +3,7 @@
 use core::{mem::MaybeUninit, num::NonZeroUsize};
 use guest::execution::Resident;
 use limen_server::{
+    self,
     basis::{
         cage::{CageOwner, CageStorage, CloseProgress, LocalHandle},
         pend::{self, DirectSlot, HoldingAccess},

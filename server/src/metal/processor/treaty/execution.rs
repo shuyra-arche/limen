@@ -12,9 +12,7 @@ pub(crate) use crate::metal::processor::execution::{
     },
 };
 
-pub use crate::metal::processor::execution::dispatcher::{
-    DispatchError, DispatchSet, Dispatchers, RuntimeEntry,
-};
+pub use crate::metal::processor::execution::dispatcher::{DispatchSet, Dispatchers, RuntimeEntry};
 
 use super::{Interrupt, ProcessorId};
 

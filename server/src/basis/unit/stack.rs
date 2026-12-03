@@ -81,7 +81,7 @@ impl<const N: usize> Default for Stacks<N> {
 }
 
 /// The Unit owner keeps its leased continuations independent of End records.
-pub(super) struct StackPool {
+pub struct StackPool {
     supply: &'static [Storage],
     next: &'static mut [Option<usize>],
     free: Option<usize>,

@@ -1,7 +1,6 @@
 //! Held authorization, supplied branch records and compact founding issues.
 
 mod branch;
-#[cfg(any(limen_target, test))]
 pub mod first_issue;
 mod holding;
 pub mod initial;
@@ -14,12 +13,9 @@ pub(super) use branch::derive;
 pub use branch::{BranchId, BranchRevoker, Sweep};
 #[cfg(limen_target)]
 pub(crate) use branch::{Discovery, MAX_DEPTH};
-#[cfg(any(limen_target, test))]
 pub(crate) use branch::{Registration, UseTarget};
 pub use holding::HoldingAccess;
-#[cfg(any(limen_target, test))]
 pub(crate) use holding::{DeliveryMode, HOLDING_TURNS};
-#[cfg(limen_target)]
 pub(super) use holding::{
     ErasedHoldingRef, HoldingPosition, Installation, PositionAccess, PositionRef,
 };
@@ -29,9 +25,7 @@ use record::Admission;
 #[cfg(limen_target)]
 pub(super) use record::RecordStorage;
 pub use record::{DirectSlot, Pend, PendId, RecordSlot};
-#[cfg(any(limen_target, test))]
 pub(super) use reference::HoldingIdentity;
-#[cfg(limen_target)]
 pub(crate) use reference::WeakGrant;
 pub use reference::{HoldingLocator, RecordObservation, StorageBorrow};
 
@@ -48,7 +42,6 @@ pub enum Error {
     Protection,
     Source(allocator::Error),
     Acquire(TurnAcquireError),
-    #[cfg(limen_target)]
     Pool(allocator::pool::Error),
 }
 

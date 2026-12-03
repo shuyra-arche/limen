@@ -1,7 +1,6 @@
 //! Failed first and derived issues preserve their receivers and Tick storage.
 
-use core::mem::MaybeUninit;
-use limen_server::{
+use super::limen_server::{
     basis::{
         pend::DirectSlot,
         sign::{GrantError, SignPermit, SignRights, Tick, TickError, TickGrants},
@@ -9,6 +8,7 @@ use limen_server::{
     cross::sign::Error,
     metal::sync::treaty::TurnMode::Slow,
 };
+use core::mem::MaybeUninit;
 
 static ROOT: DirectSlot<SignPermit> = DirectSlot::new();
 static RECYCLED: DirectSlot<SignPermit> = DirectSlot::new();
@@ -21,7 +21,8 @@ static mut PREVIOUS: MaybeUninit<Tick<0, ()>> = MaybeUninit::uninit();
 static mut UNFUNDED: MaybeUninit<Tick<0, ()>> = MaybeUninit::uninit();
 
 pub(super) fn check() {
-    // These inventories are installed once by the boot dispatcher.
+    // Each test binary calls this scenario once on its established executor:
+    // the native dispatcher or the controlled Host synchronization fixture.
     let tick = unsafe { (&mut *(&raw mut TICK)).write(Tick::with_grants(&mut *(&raw mut INDEX))) };
     let previous = unsafe {
         (&mut *(&raw mut PREVIOUS)).write(Tick::with_grants(&mut *(&raw mut PREVIOUS_INDEX)))

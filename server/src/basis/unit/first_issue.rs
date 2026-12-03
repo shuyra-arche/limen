@@ -1,6 +1,6 @@
 //! Initial Unit rights delivered together to their exact, reserved Cage slots.
 
-use super::{Pool, UnitId, UnitPermit, UnitRights};
+use super::{KernelPool, UnitId, UnitPermit, UnitRights};
 use crate::{
     basis::{
         cage::{self, CageOwner, Delivery, LocalReceive},
@@ -239,7 +239,7 @@ impl UnitIssues {
     pub(crate) fn check_capacity<B: 'static>(
         &self,
         held: &mut TurnAccess<'_>,
-        pool: &Pool<B>,
+        pool: &KernelPool<B>,
         candidate: UnitId,
     ) -> Result<(), super::Error> {
         let required = self
@@ -256,7 +256,7 @@ impl UnitIssues {
     pub(crate) fn publish<B: 'static>(
         &self,
         held: &mut TurnAccess<'_>,
-        pool: &Pool<B>,
+        pool: &KernelPool<B>,
         unit: UnitId,
     ) {
         for grant in self.grants.iter().flatten() {

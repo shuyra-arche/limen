@@ -2,30 +2,14 @@
 
 #[cfg(target_arch = "riscv64")]
 use super::fault;
-use super::{End, Error, Pool, State, UnitId, Units};
+use super::{End, Error, KernelPool, Queue, State, UnitId, Units};
 use crate::{
     basis::{
         cage::{CageBinding, CageRef},
         nest::{ContextId, ExecutionRef, NestId},
-        room::FundId,
     },
     metal::processor::treaty::{Continuation, ProcessorId, extension::Lease},
 };
-
-/// The placement policy supplied for this Unit pool.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub enum KernelProfile {
-    Direct,
-    /// Retain the original Context and its actual source throughout execution.
-    Context,
-}
-
-/// The dispatch class appointed when publishing the original Unit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Queue {
-    Ordinary,
-    Funded(FundId),
-}
 
 /// One admitted execution environment. Direct execution relies on the trusted
 /// entry's resident code, stack and machine-profile contract. A Context keeps
@@ -75,7 +59,7 @@ pub struct KernelBinding<Entry, Native> {
     pub(crate) extension: Option<Lease>,
 }
 
-impl<Entry: 'static, Native: 'static> Pool<KernelBinding<Entry, Native>> {
+impl<Entry: 'static, Native: 'static> KernelPool<KernelBinding<Entry, Native>> {
     /// Observe the original Nest while the exact Unit retains its binding.
     pub fn nest(&self, unit: UnitId) -> Result<Option<NestId>, Error> {
         Ok(self.context(unit)?.map(ContextId::nest))
@@ -111,7 +95,7 @@ impl<Entry: 'static, Native: 'static> Units<KernelBinding<Entry, Native>> {
             State::Ending {
                 end: End::Cancelled,
                 binding,
-            } if binding.binding.stoppable => Ok(Some(binding.stack.context())),
+            } if binding.binding.stoppable => Ok(Some(binding.material.stack.context())),
             _ => Ok(None),
         }
     }

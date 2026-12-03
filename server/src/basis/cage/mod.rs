@@ -13,11 +13,15 @@ use crate::metal::{
 
 use super::pend::{self, HoldingPosition};
 use binding::BindingPosition;
-pub(crate) use binding::{CageBinding, CageBindingRef};
+#[cfg(limen_target)]
+pub(crate) use binding::CageBinding;
+pub(crate) use binding::CageBindingRef;
 pub use construction::CageTarget;
+#[cfg(limen_target)]
 pub(crate) use construction::PreparedCage;
 pub use handle::LocalHandle;
 pub use permit::CageBind;
+#[cfg(limen_target)]
 pub(crate) use receive::Delivery;
 use receive::{Audience, ReceivePosition, ReceiveState};
 pub use receive::{CageReceipts, Cancel, LocalReceive};
@@ -78,6 +82,7 @@ const SUPPLIED_BINDINGS: usize = 4;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
     Vacant,
+    #[cfg(limen_target)]
     Preparing,
     Open,
     Shutting,
@@ -133,7 +138,9 @@ impl State {
         match self.phase {
             Phase::Open => Ok(()),
             Phase::Shutting => Err(Error::Shutting),
-            Phase::Vacant | Phase::Preparing => Err(Error::Gone),
+            Phase::Vacant => Err(Error::Gone),
+            #[cfg(limen_target)]
+            Phase::Preparing => Err(Error::Gone),
         }
     }
 }
@@ -213,7 +220,7 @@ impl CageRef {
 
     fn check(self, state: &State) -> Result<(), Error> {
         if state.generation != Some(self.generation)
-            || matches!(state.phase, Phase::Vacant | Phase::Preparing)
+            || !matches!(state.phase, Phase::Open | Phase::Shutting)
         {
             return Err(Error::Gone);
         }
@@ -268,6 +275,7 @@ impl Drop for CageBorrow {
 pub struct CageOwner(CageRef);
 
 impl CageOwner {
+    #[cfg(limen_target)]
     pub(crate) fn duplicate(&self) -> Self {
         Self(self.0)
     }

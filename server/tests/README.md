@@ -17,6 +17,19 @@ RUSTFLAGS=-Dwarnings cargo test --locked --workspace
 cargo test --locked --manifest-path server/verify/Cargo.toml --target x86_64-unknown-linux-gnu
 ```
 
+Private owner unit tests use the controlled Host processor and Sync fixture
+selected by `cfg(test)`. This lets them exercise the real protected state and
+joint operations without claiming native execution. In contrast, public Host
+integration tests link the ordinary library, which has no installed local
+processor protection: `LeafLock` and `TurnLock` must reject acquisition with
+`Context`. Compiling Basis and Cross APIs for Host does not grant that authority.
+
+The Sign grant capacity and stale-generation contract uses the same scenario
+body in the Host owner tests and the native `sign-tick-grants` guest. The Host
+run checks publication, rollback and exact grant reclamation with its controlled
+Sync fixture; the guest runs those assertions with actual dispatcher protection
+and retains the native wait and Leave checks in the same image.
+
 Use Cargo's module-path filters for Host contracts:
 
 ```sh

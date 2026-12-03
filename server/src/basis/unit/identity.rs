@@ -19,6 +19,7 @@ impl UnitId {
         self.scope
     }
 
+    #[cfg(any(limen_target, test))]
     pub(super) fn slot(self) -> usize {
         self.slot.index()
     }

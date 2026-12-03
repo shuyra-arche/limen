@@ -1,63 +1,20 @@
-//! One resident Sign Tock for a direct observation of Unit completion.
+//! Original completion wait and its exact receiving target.
 
 use core::ptr;
 
-use crate::{
-    basis::{
-        pend::{Registration, UseTarget},
-        room::Occupancy,
-    },
-    metal::{
-        identity::treaty::{Generation, Slot},
-        sync::treaty::TurnLock,
-    },
+use super::{UnitWaitId, UnitWaitOutcome};
+use crate::metal::{
+    identity::treaty::{Generation, Slot},
+    sync::treaty::TurnLock,
 };
-
-/// Event permits a fresh INSPECT query. The terminal result remains owned by
-/// the observed Unit and requires independent live authority on every query.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum UnitWaitOutcome {
-    Event,
-    Cancelled,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct UnitWaitId {
-    owner: usize,
-    position: Slot,
-    generation: Generation,
-}
-
-impl UnitWaitId {
-    pub(crate) fn position(self) -> Slot {
-        self.position
-    }
-
-    pub(crate) fn use_target(self) -> UseTarget {
-        UseTarget::new::<Self>(
-            self.owner,
-            Generation::FIRST,
-            self.position,
-            self.generation,
-        )
-    }
-}
-
-/// The observed Unit owns this registration and retains its exact metadata
-/// until the accepting observation and its Pend use are settled together.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct UnitObservation {
-    pub(crate) wait: UnitWaitId,
-    pub(crate) grant: Registration,
-}
 
 /// Independently supplied Sign storage. Its single accepted wait keeps a
 /// stable identity across executor departure, revocation, and settlement.
-pub struct UnitWait {
-    pub(crate) state: TurnLock<UnitTock>,
+pub struct CompletionWait<Target> {
+    pub(crate) state: TurnLock<UnitTock<Target>>,
 }
 
-impl UnitWait {
+impl<Target> CompletionWait<Target> {
     pub const fn new() -> Self {
         Self {
             state: TurnLock::new(UnitTock {
@@ -68,24 +25,24 @@ impl UnitWait {
     }
 }
 
-impl Default for UnitWait {
+impl<Target> Default for CompletionWait<Target> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-pub(crate) struct UnitTock {
+pub(crate) struct UnitTock<Target> {
     generation: Option<Generation>,
-    active: Option<Accepted>,
+    active: Option<Accepted<Target>>,
 }
 
-struct Accepted {
+struct Accepted<Target> {
     position: Slot,
-    target: Occupancy,
+    target: Target,
     winner: Option<UnitWaitOutcome>,
 }
 
-impl UnitTock {
+impl<Target: Copy> UnitTock<Target> {
     pub(crate) fn prepare(&self, position: Slot) -> Option<UnitWaitId> {
         if self.active.is_some() {
             return None;
@@ -97,7 +54,7 @@ impl UnitTock {
         })
     }
 
-    pub(crate) fn arm(&mut self, id: UnitWaitId, target: Occupancy) {
+    pub(crate) fn arm(&mut self, id: UnitWaitId, target: Target) {
         assert_eq!(self.prepare(id.position), Some(id));
         self.generation = Some(id.generation);
         self.active = Some(Accepted {
@@ -115,7 +72,7 @@ impl UnitTock {
         })
     }
 
-    pub(crate) fn original(&self, id: UnitWaitId) -> Option<(Occupancy, Option<UnitWaitOutcome>)> {
+    pub(crate) fn original(&self, id: UnitWaitId) -> Option<(Target, Option<UnitWaitOutcome>)> {
         let active = self.active.as_ref()?;
         (self.current() == Some(id)).then_some((active.target, active.winner))
     }

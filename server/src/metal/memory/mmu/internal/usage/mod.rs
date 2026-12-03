@@ -1,7 +1,7 @@
 //! Retain an owned tree through its original local native root installation.
 
 use super::{
-    InternalFormat, OwnedTable as TableStore, descriptor,
+    InternalFormat, LocalTableError, OwnedTable as TableStore, descriptor,
     format::BorrowedBranch,
     table::{TablePage, private_entry},
 };
@@ -33,25 +33,6 @@ pub use peer::{Peer, SharedInstallation};
 pub use retained::{QualifiedRoot, RootRetirement};
 
 type Exposure = table::Exposure<Option<BorrowedBranch>>;
-
-/// Failures from the original local root or its retained table.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LocalTableError<Material> {
-    Table(TableError<Material>),
-    Switch(SwitchError),
-}
-
-impl<Material> From<TableError<Material>> for LocalTableError<Material> {
-    fn from(error: TableError<Material>) -> Self {
-        Self::Table(error)
-    }
-}
-
-impl<Material> From<SwitchError> for LocalTableError<Material> {
-    fn from(error: SwitchError) -> Self {
-        Self::Switch(error)
-    }
-}
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Stage {

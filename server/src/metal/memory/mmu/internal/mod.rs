@@ -17,9 +17,9 @@ pub use table::{OwnedBranch, OwnedTable, map_leaf, read_private};
 #[cfg(limen_target)]
 pub mod usage;
 #[cfg(limen_target)]
-pub use usage::{LocalTableError, QualifiedRoot, Usage};
-#[cfg(limen_target)]
 pub use usage::{Peer, SharedInstallation};
+#[cfg(limen_target)]
+pub use usage::{QualifiedRoot, Usage};
 #[cfg(limen_target)]
 pub use usage::{RootRetirement, Translation, TranslationPhase};
 
@@ -29,3 +29,24 @@ type Native<'scope> = aarch64::installation::NativeRoot;
 type Native<'scope> = riscv64::installation::NativeRoot<'scope>;
 #[cfg(all(limen_target, target_arch = "x86_64"))]
 type Native<'scope> = x86_64::installation::NativeRoot;
+
+use super::{table::TableError, treaty::SwitchError};
+
+/// Failures from the original local root or its retained table.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LocalTableError<Material> {
+    Table(TableError<Material>),
+    Switch(SwitchError),
+}
+
+impl<Material> From<TableError<Material>> for LocalTableError<Material> {
+    fn from(error: TableError<Material>) -> Self {
+        Self::Table(error)
+    }
+}
+
+impl<Material> From<SwitchError> for LocalTableError<Material> {
+    fn from(error: SwitchError) -> Self {
+        Self::Switch(error)
+    }
+}

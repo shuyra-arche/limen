@@ -32,7 +32,7 @@ const TURNS: usize = 10 + 3 * pend::MAX_DEPTH;
 const DEADLINE: u64 = 0x1122_3344_5566_7788;
 
 struct DescriptionSample {
-    units: unit::Pool<()>,
+    units: unit::KernelPool<()>,
     room: Room,
     _dispatchers: DispatchSet<Occupancy>,
 }

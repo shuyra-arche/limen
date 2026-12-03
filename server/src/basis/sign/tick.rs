@@ -14,7 +14,6 @@ pub struct TickId {
 }
 
 impl TickId {
-    #[cfg(limen_target)]
     pub(crate) fn generation(self) -> NonZeroU64 {
         self.generation
     }
@@ -67,10 +66,7 @@ pub(crate) enum TickArm {
 }
 
 /// A coalescing notification. `new` supplies a trusted Kernel source.
-#[cfg_attr(
-    limen_target,
-    doc = " `with_grants` supplies reusable storage for Pend-authorized Ticks."
-)]
+/// `with_grants` supplies reusable storage for Pend-authorized Ticks.
 /// A direct wait borrows a resident Tick. Its Tocks, observation capacity and
 /// settlement candidates stay available after the waiting Unit leaves the CPU.
 pub struct Tick<const CAPACITY: usize, Target> {
@@ -137,7 +133,6 @@ impl Level {
 /// only while its exact generation is published; vacant storage is not shut.
 pub(super) enum Source {
     Trusted(Level),
-    #[cfg(limen_target)]
     Managed(super::grant::Grants),
 }
 
@@ -145,7 +140,6 @@ impl Source {
     fn level(&self) -> Result<Level, TickError> {
         match self {
             Self::Trusted(level) => Ok(*level),
-            #[cfg(limen_target)]
             Self::Managed(grants) => grants.level(),
         }
     }
@@ -153,7 +147,6 @@ impl Source {
     fn level_mut(&mut self) -> Result<&mut Level, TickError> {
         match self {
             Self::Trusted(level) => Ok(level),
-            #[cfg(limen_target)]
             Self::Managed(grants) => grants.level_mut(),
         }
     }
@@ -161,7 +154,6 @@ impl Source {
     fn generation(&self) -> NonZeroU64 {
         match self {
             Self::Trusted(_) => NonZeroU64::MIN,
-            #[cfg(limen_target)]
             Self::Managed(grants) => grants.generation(),
         }
     }
@@ -242,7 +234,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
     }
 
     pub(crate) fn check_trusted(&self) -> Result<(), TickError> {
-        #[cfg(limen_target)]
         if matches!(self.source, Source::Managed(_)) {
             return Err(TickError::Denied);
         }
@@ -285,7 +276,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
         }
     }
 
-    #[cfg(limen_target)]
     pub(super) fn has_waits(&self) -> bool {
         self.armed != 0 || self.resolved != 0
     }

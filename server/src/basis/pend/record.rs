@@ -1,6 +1,5 @@
 //! Typed ledgers, permanent record anchors, and their supply and return.
 
-#[cfg(any(limen_target, test))]
 use core::any::TypeId;
 use core::{
     any::Any,
@@ -9,7 +8,6 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
-#[cfg(limen_target)]
 use crate::metal::memory::allocator::treaty::pool::{Occupied, Pool, Reservation};
 use crate::metal::{
     identity::treaty::Generation,
@@ -22,7 +20,6 @@ use super::{
     holding::{HoldingPosition, PositionAccess},
     reference::RecordObservation,
 };
-#[cfg(any(limen_target, test))]
 use super::{
     branch::{self, BranchRevoker, Sweep},
     holding::{HeldPend, HoldingAccess, PositionRef},
@@ -80,7 +77,6 @@ impl<Permit: Copy> Pend<Permit> {
         Ok(self.permit)
     }
 
-    #[cfg(any(limen_target, test))]
     pub(super) fn share(&mut self) -> Result<(), Error> {
         let HoldingState::Held(count) = self.holding else {
             return Err(Error::Exhausted);
@@ -144,12 +140,10 @@ impl PendLocator {
         self.storage.consume(held, self.generation)
     }
 
-    #[cfg(any(limen_target, test))]
     pub(super) fn has_permit<Permit: 'static>(self) -> bool {
         self.storage.permit_type() == TypeId::of::<Permit>()
     }
 
-    #[cfg(any(limen_target, test))]
     pub(super) fn ledger<'a, Permit: Copy + 'static>(
         self,
         held: &'a mut TurnAccess<'_>,
@@ -172,7 +166,6 @@ pub(super) trait PendStorage: Any + Sync {
     fn is_shut(&self, generation: Generation) -> Result<bool, Error>;
     fn parent(&self, generation: Generation) -> Result<Option<BranchLocator>, Error>;
 
-    #[cfg(limen_target)]
     fn grant_parent(
         &self,
         generation: Generation,
@@ -181,9 +174,7 @@ pub(super) trait PendStorage: Any + Sync {
     fn references(&self) -> &AtomicUsize;
     fn observe(&self, generation: Generation) -> Result<RecordObservation, Error>;
     fn consume(&self, held: &mut TurnAccess<'_>, generation: Generation) -> Result<(), Error>;
-    #[cfg(any(limen_target, test))]
     fn permit_type(&self) -> TypeId;
-    #[cfg(any(limen_target, test))]
     fn ledger<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
@@ -222,7 +213,6 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
         })?
     }
 
-    #[cfg(limen_target)]
     fn grant_parent(
         &self,
         generation: Generation,
@@ -259,12 +249,10 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
         Ok(())
     }
 
-    #[cfg(any(limen_target, test))]
     fn permit_type(&self) -> TypeId {
         TypeId::of::<Permit>()
     }
 
-    #[cfg(any(limen_target, test))]
     fn ledger<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
@@ -295,7 +283,6 @@ impl<Permit: Copy + Send> PositionAccess for DirectSlot<Permit> {
 
 enum Ledger<Permit: 'static> {
     Resident(Option<Pend<Permit>>),
-    #[cfg(limen_target)]
     Pooled {
         record: Option<Occupied<'static, 'static, Pend<Permit>>>,
         preparing: Option<Reservation<'static, 'static, Pend<Permit>>>,
@@ -306,7 +293,6 @@ impl<Permit> Ledger<Permit> {
     fn get(&self) -> Option<&Pend<Permit>> {
         match self {
             Self::Resident(record) => record.as_ref(),
-            #[cfg(limen_target)]
             Self::Pooled { record, .. } => record.as_ref().map(Occupied::get),
         }
     }
@@ -314,7 +300,6 @@ impl<Permit> Ledger<Permit> {
     fn get_mut(&mut self) -> Option<&mut Pend<Permit>> {
         match self {
             Self::Resident(record) => record.as_mut(),
-            #[cfg(limen_target)]
             Self::Pooled { record, .. } => record.as_mut().map(Occupied::get_mut),
         }
     }
@@ -352,12 +337,10 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
         Ok(())
     }
 
-    #[cfg(any(limen_target, test))]
     fn next_record(&self, references: usize) -> Result<Generation, Error> {
         if let Some(generation) = self.generation {
             if self.ledger.get().is_some() {
                 self.ready_to_reclaim(generation, references)?;
-                #[cfg(limen_target)]
                 if matches!(self.ledger, Ledger::Pooled { .. }) {
                     return Err(Error::Installed);
                 }
@@ -375,7 +358,6 @@ impl<Permit: Copy, Placement> Slot<Permit, Placement> {
 pub struct RecordStorage<Permit: 'static, Placement: 'static> {
     state: TurnLock<Slot<Permit, Placement>>,
     borrows: AtomicUsize,
-    #[cfg(limen_target)]
     pool: Option<&'static Pool<'static, Pend<Permit>>>,
 }
 
@@ -391,7 +373,6 @@ impl<Permit: Copy> DirectSlot<Permit> {
         Self::resident(HoldingPosition::EMPTY)
     }
 
-    #[cfg(limen_target)]
     pub const fn with_pool(pool: &'static Pool<'static, Pend<Permit>>) -> Self
     where
         Permit: Send + Sync,
@@ -405,7 +386,6 @@ impl<Permit: Copy> RecordSlot<Permit> {
         Self::resident(())
     }
 
-    #[cfg(limen_target)]
     pub const fn with_pool(pool: &'static Pool<'static, Pend<Permit>>) -> Self
     where
         Permit: Send + Sync,
@@ -424,12 +404,10 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
                 branch: Branch::OPEN,
             }),
             borrows: AtomicUsize::new(0),
-            #[cfg(limen_target)]
             pool: None,
         }
     }
 
-    #[cfg(limen_target)]
     const fn pooled(placement: Placement, pool: &'static Pool<'static, Pend<Permit>>) -> Self
     where
         Permit: Send + Sync,
@@ -449,7 +427,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         }
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn plan_publication(&'static self, plan: &mut TurnPlan<'_, '_>) {
         self.plan(plan);
         if let Some(pool) = self.pool {
@@ -467,7 +444,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let _ = plan.insert(&self.state);
     }
 
-    #[cfg(any(limen_target, test))]
     pub(super) fn publish_record(
         &'static self,
         held: &mut TurnAccess<'_>,
@@ -479,7 +455,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     {
         let slot = held.access(&self.state).ok_or(Error::Protection)?;
         let generation = slot.next_record(self.borrows.load(Ordering::Acquire))?;
-        #[cfg(limen_target)]
         if let Some(pool) = self.pool {
             pool.reserve_held(held, &self.state, |slot| {
                 let Ledger::Pooled { preparing, .. } = &mut slot.ledger else {
@@ -512,7 +487,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let slot = held.access(&self.state).expect("protected record");
         match &mut slot.ledger {
             Ledger::Resident(record) => *record = Some(Pend::held(permit)),
-            #[cfg(limen_target)]
             Ledger::Pooled { .. } => {}
         }
         slot.generation = Some(generation);
@@ -552,7 +526,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     /// there. Live holdings, borrows, descendants, or a busy Turn leave
     /// the obligation in place. A concurrent return of that generation
     /// after selection yields Error::Receiver.
-    #[cfg(any(limen_target, test))]
     pub fn advance_child_reclamation(&'static self, mode: TurnMode) -> Result<bool, Error>
     where
         Permit: Send,
@@ -584,7 +557,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
         self.plan(&mut plan);
-        #[cfg(limen_target)]
         if let Some(pool) = self.pool {
             let _ = pool.plan(&mut plan);
         }
@@ -622,7 +594,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let slot = held.access(&self.state).expect("original protected record");
         match &mut slot.ledger {
             Ledger::Resident(record) => *record = None,
-            #[cfg(limen_target)]
             Ledger::Pooled { record, .. } => {
                 let original = record.take().expect("checked pooled ledger");
                 if let Err((original, error)) = original.release_trivial_held(held) {
@@ -684,7 +655,6 @@ impl<Permit: Copy + Send, Issuer: Send> RecordStorage<Permit, Issuer> {
 }
 
 impl<Permit: Copy> DirectSlot<Permit> {
-    #[cfg(any(limen_target, test))]
     pub(crate) fn check_publication(&'static self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let slot = held.access(&self.state).ok_or(Error::Protection)?;
         slot.placement.next_generation()?;
@@ -692,7 +662,6 @@ impl<Permit: Copy> DirectSlot<Permit> {
         Ok(())
     }
 
-    #[cfg(any(limen_target, test))]
     pub(crate) fn publish(
         &'static self,
         held: &mut TurnAccess<'_>,
@@ -707,7 +676,6 @@ impl<Permit: Copy> DirectSlot<Permit> {
         Ok((holding, BranchRevoker::issued(target.branch())))
     }
 
-    #[cfg(any(limen_target, test))]
     pub(crate) fn derive(
         &'static self,
         held: &mut TurnAccess<'_>,
@@ -734,7 +702,6 @@ impl<Permit: Copy> Default for DirectSlot<Permit> {
     }
 }
 
-#[cfg(any(limen_target, test))]
 impl<Permit: Copy + Send, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     /// Recover only an already closed branch.
     pub fn resume_revocation(&'static self) -> Result<Option<Sweep>, Error> {

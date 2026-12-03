@@ -3,10 +3,12 @@
 mod admission;
 mod protection;
 mod retirement;
+use super::super::lifecycle::ProjectionStage;
 use super::super::{
     ContextId, ContextRef, CustodyPosition, Error, Nest, NestId, NestLocator, Phase, Qualification,
 };
 use super::super::{ContextPermit, ProtectCompletion, ProtectId, ProtectOutcome, State};
+use super::super::{ProjectionPhase, ProjectionProgress};
 use super::{MappingId, Placement};
 use crate::{
     basis::{
@@ -81,23 +83,6 @@ impl ProjectionId {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProjectionPhase {
-    Installing,
-    Active,
-    Protecting,
-    Removing,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ProjectionProgress {
-    /// This revision had a synchronized native effect and open continuous
-    /// gates at the joint check. Subsequent use has its own admission contract.
-    Active,
-    Pending,
-    Removed,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectionObservation {
     pub placement: Placement,
     pub range: NestRange,
@@ -165,16 +150,9 @@ impl RequesterAudience {
     }
 }
 
-enum Stage {
-    Installing,
-    Active,
-    Protecting(Protection),
-    Removing(Option<Protection>),
-}
-
 pub(crate) struct Projection {
     current: RevisionAccess,
-    stage: Stage,
+    stage: ProjectionStage<Protection>,
     pub(crate) retirement: Option<&'static super::ProjectionRetirement>,
     pub(crate) authorization: Option<Registration>,
     pub(crate) qualification: &'static Qualification,
@@ -199,7 +177,7 @@ impl Projection {
             authorization,
             effect,
             qualification,
-            stage: Stage::Installing,
+            stage: ProjectionStage::Installing,
             retirement: None,
         }
     }
@@ -260,36 +238,23 @@ impl Projection {
     }
 
     pub(crate) fn phase(&self) -> ProjectionPhase {
-        match self.stage {
-            Stage::Installing => ProjectionPhase::Installing,
-            Stage::Active => ProjectionPhase::Active,
-            Stage::Protecting(_) => ProjectionPhase::Protecting,
-            Stage::Removing(_) => ProjectionPhase::Removing,
-        }
+        self.stage.phase()
     }
 
     pub(crate) fn activate(&mut self) {
-        assert!(matches!(self.stage, Stage::Installing));
-        self.stage = Stage::Active;
+        self.stage.activate();
     }
 
     pub(crate) fn target(&self) -> Option<&Protection> {
-        match &self.stage {
-            Stage::Protecting(target) | Stage::Removing(Some(target)) => Some(target),
-            _ => None,
-        }
+        self.stage.target()
     }
 
     pub(crate) fn begin_protection(&mut self, target: Protection) {
-        assert!(matches!(self.stage, Stage::Active));
-        self.stage = Stage::Protecting(target);
+        self.stage.begin_protection(target);
     }
 
     pub(crate) fn complete_protection(&mut self) -> Protection {
-        let Stage::Protecting(target) = core::mem::replace(&mut self.stage, Stage::Active) else {
-            unreachable!("preflighted protection")
-        };
-        target
+        self.stage.complete_protection()
     }
 
     pub(crate) fn revision(&self) -> u64 {
@@ -332,12 +297,8 @@ pub(crate) struct View<'a> {
 
 impl View<'_> {
     pub(crate) fn remove(&mut self) {
-        if self.projection.phase() != ProjectionPhase::Removing {
-            let stage = core::mem::replace(&mut self.projection.stage, Stage::Removing(None));
-            if let Stage::Protecting(target) = stage {
-                self.projection.stage = Stage::Removing(Some(target));
-            }
-            self.mapping.begin_projection_removal();
+        if self.projection.stage.remove() {
+            self.mapping.views.begin_removal();
         }
     }
 }
@@ -417,7 +378,7 @@ impl State {
             range,
             projection,
         };
-        if view.mapping.explicitly_closed {
+        if view.mapping.views.closed() {
             view.remove();
         }
         Ok(view)
@@ -456,7 +417,7 @@ impl Nest {
         self.state.acquire(|state| {
             state.record(id.nest())?;
             let mapping = state.mappings.original(id)?;
-            Ok((mapping.not_removing, mapping.retained))
+            Ok(mapping.views.counts())
         })?
     }
 

@@ -288,21 +288,18 @@ impl<'pool, 'storage, T> Occupied<'pool, 'storage, T> {
         unsafe { &*self.0.value() }
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn get_mut(&mut self) -> &mut T {
         // The unique occupied owner holds the initialized value. Issuing
         // shared stable references requires consuming this owner.
         unsafe { &mut *self.0.value() }
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn pool(&self) -> &'pool Pool<'storage, T> {
         self.0.pool
     }
 
     /// Return a value that has no Rust destructor in the original Pool Turn.
     /// The consumer must already have discharged every domain obligation.
-    #[cfg(limen_target)]
     pub(crate) fn release_trivial_held(
         self,
         held: &mut TurnAccess<'_>,

@@ -18,7 +18,6 @@ mod content;
 mod conversion;
 mod holding;
 mod maintenance;
-#[cfg(limen_target)]
 pub(crate) use maintenance::PAIR_MAINTENANCE_TURNS;
 mod retirement;
 
@@ -48,7 +47,6 @@ pub use holding::request::{
     HoldingOperation, HoldingReceipt, HoldingRequest, HoldingRequestId, HoldingResult,
 };
 pub use holding::{HeldAt, HoldingId, HoldingObservation};
-#[cfg(limen_target)]
 pub(crate) use maintenance::maintenance_successor;
 #[cfg(test)]
 pub(crate) use maintenance::while_copy_executing;
