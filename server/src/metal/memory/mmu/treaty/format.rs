@@ -27,9 +27,7 @@ pub unsafe trait TableFormat: Copy + Eq + 'static {
     fn layout(self, level: usize) -> Option<TableLayout>;
     fn addresses_table(self, level: usize, address: PhysicalAddress) -> bool;
     fn claims(self, level: usize) -> Self::Claims;
-    #[cfg(limen_cooperative)]
     fn claimed(self, claims: &Self::Claims, index: usize) -> bool;
-    #[cfg(limen_cooperative)]
     fn borrowed(self, root: Self::RootBorrow, index: usize) -> bool;
     fn initialize(self, level: usize, bytes: &mut [MaybeUninit<u8>]) -> bool;
     fn private_entry(

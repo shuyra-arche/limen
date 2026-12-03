@@ -148,12 +148,10 @@ unsafe impl TableFormat for InternalFormat {
         [0; CLAIM_WORDS]
     }
 
-    #[cfg(limen_cooperative)]
     fn claimed(self, claims: &Self::Claims, index: usize) -> bool {
         claims[index / 64] & (1 << (index % 64)) != 0
     }
 
-    #[cfg(limen_cooperative)]
     fn borrowed(self, root: Self::RootBorrow, index: usize) -> bool {
         root.is_some_and(|branch| branch.index == index)
     }
