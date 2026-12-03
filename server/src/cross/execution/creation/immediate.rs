@@ -482,12 +482,21 @@ fn commit_binding(
     memory: Option<Binding>,
     origin: Origin,
 ) -> Result<(UnitId, Option<CageOwner>), Error> {
+    // Check the Cage gate before claiming a continuation stack. A closed
+    // target still rejects construction when that independent supply is full.
+    let cage = space.map(|target| target.prepare_now(held)).transpose()?;
     let pool = held.access(&units.state).expect("Unit owner");
-    pool.check_origin(origin)?;
-    let reservation = pool.reserve(start)?;
+    let reservation = match pool.check_origin(origin).and_then(|()| pool.reserve(start)) {
+        Ok(reservation) => reservation,
+        Err(error) => {
+            if let Some(cage) = cage {
+                cage.cancel(held);
+            }
+            return Err(error.into());
+        }
+    };
     assert_eq!(reservation.id, unit);
-    let cage = space.map(|target| target.prepare_now(held)).transpose();
-    let materials = Materials::prepare(held, units, reservation, cage, memory)?;
+    let materials = Materials::prepare(held, units, reservation, Ok(cage), memory)?;
     binding.cage = match materials.bind_cage(held) {
         Ok(cage) => cage,
         Err(error) => {

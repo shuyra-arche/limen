@@ -52,6 +52,23 @@ fn parent(current: &mut Current) -> u64 {
         unsafe { current.create_bound_child(child, None, CageTarget::Fresh(&EXTRA), None) },
         Err(Error::Capacity)
     ));
+    let restored = EXTRA
+        .create()
+        .expect("failed private generation released before Unit End");
+    restored.begin_close().unwrap();
+    // A closed target remains the rejection even while both stacks are leased.
+    assert!(matches!(
+        unsafe {
+            current.create_bound_child(
+                child,
+                None,
+                CageTarget::Existing(restored.reference()),
+                None,
+            )
+        },
+        Err(Error::Cage(cage::Error::Shutting))
+    ));
+    finish_close(&restored);
     assert_eq!(execution().units.member(current.id()), Ok(Some(member)));
     81
 }
