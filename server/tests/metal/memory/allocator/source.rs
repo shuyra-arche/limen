@@ -3386,6 +3386,18 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         let next = source_flat
             .prepare_copy(read, &target_flat, write, copy, Fast)
             .unwrap();
+        // Reusing the receiver cannot make the previous pair authoritative
+        // over the new preparation, even under the same maintenance rounds.
+        assert_ne!(next, ids);
+        assert_eq!(unsafe { copy.copy(ids) }, Err(flat::Error::Scope));
+        assert_eq!(
+            source_flat.finish_copy(&target_flat, ids, copy, Fast),
+            Err(flat::Error::Scope)
+        );
+        assert_eq!(
+            source_flat.cancel_copy(&target_flat, ids, copy, Fast),
+            Err(flat::Error::Scope)
+        );
         target_authority.revoke(target_cell).unwrap();
         assert_eq!(
             source_flat.accept_copy(
@@ -3399,6 +3411,15 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         );
         assert_eq!(copy.observe(), Ok(Some(next)));
         assert_eq!(unsafe { copy.copy(next) }, Err(flat::Error::Conflict));
+        for (flat, slice, access) in [
+            (&source_flat, read, next[0]),
+            (&target_flat, write, next[1]),
+        ] {
+            assert_eq!(
+                flat.maintenance_phase(slice.held, slice.round, Fast),
+                Ok(MaintenancePhase::Accessing { access })
+            );
+        }
         source_flat
             .cancel_copy(&target_flat, next, copy, Fast)
             .unwrap();
@@ -3412,6 +3433,27 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
         history = Some(next);
         read.after = Some(next[0]);
         write.after = Some(next[1]);
+        assert_eq!(
+            unsafe { target_flat.advance_maintenance(to, write_round, Fast) },
+            Ok(MaintenancePhase::Quiescent { after: write.after })
+        );
+        // The new quiet boundary supersedes the prior completed operation.
+        // Rejecting its stale exit must preserve the active request and gate.
+        assert_eq!(
+            target_flat.open_maintained(
+                to,
+                write_round,
+                Some(ids[1]),
+                target_ticket,
+                target_control,
+                Fast,
+            ),
+            Err(flat::Error::Cell(CellError::Access))
+        );
+        assert_eq!(
+            target_flat.maintenance_phase(to, write_round, Fast),
+            Ok(MaintenancePhase::Quiescent { after: write.after })
+        );
     }
 
     let returning: &'static CellReturn = Box::leak(Box::new(CellReturn::new()));

@@ -91,9 +91,9 @@ impl Nest {
                 .map_err(Error::Flat)?;
             binding.require_context(held, id.context())?;
             let ready = admission.with_view(binding, held, qualification, |view, _| {
-                Ok(view.projection.current.revision == revision
+                Ok(view.projection.revision() == revision
                     && view.projection.phase() == ProjectionPhase::Active
-                    && view.projection.current.rights.covers(r.terms.access))
+                    && view.projection.rights().covers(r.terms.access))
             })?;
             Ok(ready.then(|| commit(held)))
         })?;
@@ -147,7 +147,7 @@ impl super::super::State {
         &mut self,
         id: super::ProjectionId,
     ) -> Result<crate::basis::flat::BoundSource, Error> {
-        let placement = self.view(id)?.placement;
+        let placement = self.refresh_view(id)?.placement;
         Ok(self
             .placement_source(placement)?
             .ok_or(Error::State)?

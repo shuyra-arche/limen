@@ -23,9 +23,9 @@ impl NestLocator {
         operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<ProjectionProgress, Error>,
     ) -> Result<ProjectionProgress, Error> {
         let admission = self.projection_admission(id)?;
-        let completion = self
-            .state()
-            .acquire(|state| Ok::<_, Error>(state.view(id)?.projection.protect_completion(id)))??;
+        let completion = self.state().acquire(|state| {
+            Ok::<_, Error>(state.refresh_view(id)?.projection.protect_completion(id))
+        })??;
         let mut workspace = TurnWorkspace::<{ 7 + 2 * MAX_DEPTH }>::new();
         let mut plan = workspace.plan();
         plan.insert(self.state()).expect("original Nest");
@@ -36,7 +36,7 @@ impl NestLocator {
         }
         plan.acquire(mode, |held| {
             let state = held.access(self.state()).expect("original Nest");
-            let current = state.view(id)?.projection.protect_completion(id);
+            let current = state.refresh_view(id)?.projection.protect_completion(id);
             let key = |(ticket, receiver)| (ticket, ptr::from_ref(receiver));
             if current.map(key) != completion.map(key) {
                 return Err(Error::Busy);
@@ -76,7 +76,7 @@ impl NestLocator {
     ) -> Result<ProjectionAdmission, Error> {
         let (slot, grants, recovery, revision, access, phase, qualification, target) =
             self.state().acquire(|state| {
-                let projection = state.view(id)?.projection;
+                let projection = state.refresh_view(id)?.projection;
                 let qualification = projection.qualification;
                 let slot = projection.current.access.slot();
                 let revision = projection.current.revision;
@@ -94,7 +94,7 @@ impl NestLocator {
                 } else {
                     state.projection_grants(id)?
                 };
-                let placement = state.view(id)?.placement;
+                let placement = state.refresh_view(id)?.placement;
                 let recovery = match placement {
                     super::Placement::Reserved(span) if state.spans.is_recoverable(span)? => {
                         Some(self.slot)
@@ -228,7 +228,7 @@ impl ProjectionAdmission {
         let context_open = state.context_phase(id.context())? == Phase::Open;
         let current_grants = state.projection_grants(id)?;
         let current_custody = state.custody_position(id.context())?;
-        let mut mapping = state.view(id)?;
+        let mut mapping = state.refresh_view(id)?;
         if current_custody != Some(mapping.projection.effect_position().custody)
             || mapping.projection.effect_position().projection != id
             || !ptr::eq(mapping.projection.qualification, self.qualification)
