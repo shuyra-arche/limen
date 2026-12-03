@@ -18,8 +18,9 @@ Each target uses the same Rust boot handoff and terminal exception reporter.
 The build selects a concrete boot protocol and the available machine mechanisms.
 Retained firmware descriptions are independent of the selected instruction set;
 ACPI and Device Tree absence is represented by the actual handoff, not by ISA.
-The RV64 execution interface lets a trusted Unit yield, resume and return an
-end value. User-mode calls and the new Treaty ABI are under development.
+On all three targets a trusted cooperative Kernel Unit can yield, resume and
+return an end value. Pend-authorized observers can keep reading that value
+after the original execution stack returns to the pool. User-mode calls and the new Treaty ABI are under development.
 Consumers of ABI 14, including existing Vanllia images, should pin their
 release tag or full revision. [Releases](https://github.com/shuyra-arche/limen/releases)
 
