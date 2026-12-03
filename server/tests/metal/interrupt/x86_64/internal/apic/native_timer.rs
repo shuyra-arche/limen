@@ -15,7 +15,8 @@ use limen_server::{
         interrupt::{
             treaty::{HardwareClaim, StopFailure, StopSource, StopTimer},
             x86_64::internal::apic::{
-                Countdown, DeadlineTimer, Divider, Failure, LocalApic, Reception, TimerState,
+                Countdown, DeadlineTimer, Divider, Failure, LocalApic, Probe, Reception,
+                TimerState, launch,
             },
         },
         processor::treaty::{Interrupt, RuntimeTrap},
@@ -89,7 +90,17 @@ pub(super) fn check(boot: &boot::Boot<'_>) {
     accepts_stop_source::<StopSource<DeadlineTimer<'static, 'static>>>();
     let mut window = q35::local_window(boot);
     unsafe { hardware::prepare(&mut window) };
-    let mut local = q35::local_controller(boot, window);
+    let madt = boot.acpi().unwrap().madt().unwrap();
+    let probe = Probe::native();
+    // The masked boot processor retains its original UC window through both admissions.
+    let (window, reason) = unsafe { LocalApic::admit(usize::MAX, madt, window, probe) }
+        .err()
+        .expect("wrong processor must retain the window");
+    assert_eq!(reason, Failure::Scope);
+    let mut local = unsafe { LocalApic::admit(boot.processor(), madt, window, probe) }
+        .ok()
+        .expect("actual local APIC");
+    assert_eq!(local.launch_state(), launch::State::Idle);
     // The original q35 profile does not expose TSC-deadline. This check
     // must neither touch the deadline MSR nor consume the timer slot.
     assert_eq!(local.deadline_supported(), Ok(false));
@@ -151,7 +162,7 @@ pub(super) fn check(boot: &boot::Boot<'_>) {
     }
     assert_eq!(RECEPTION.owner().captured.load(Ordering::Acquire), 2);
     boot_diagnostic::write(
-        "PASS local-apic-timer inherited=1 captured=2 eoi=2 drained=2 rearmed=1 released=1\n",
+        "PASS local-apic-timer scope-rejected=1 inherited=1 captured=2 eoi=2 drained=2 rearmed=1 released=1\n",
     );
 }
 
