@@ -83,13 +83,21 @@ const BASE: u64 = 0x8460_0000;
 const PEND_BASE: u64 = 0x8430_0000;
 const PAGES: usize = 128;
 const BACKING: usize = 16;
-// Two more primary path slots keep the independently retained PCI BAR
-// separate from the four dynamic leaves and reserved retirement positions.
+// Each working tree owns its image, I/O and dynamic mapping paths. Their
+// actual sizes depend on the linked guest's Sv39 leaf-table boundaries.
 const CAPACITY: usize = 23;
-// Each independently constructed root has its own one-shot receiving slots.
-// The fourth block covers the installation-order regression; it does not
-// enlarge the physical supply, concurrent allocator capacity or allowance.
-const TABLE_SLOTS: usize = 4 * CAPACITY;
+const WORKING_SLOTS: usize = 4 * CAPACITY;
+
+// These roots have independent lifetimes, including one retained while the
+// primary tree expands. Give each a distinct one-shot slot after all paths.
+enum StandaloneRoot {
+    Unused,
+    FirstContext,
+    SecondContext,
+    RetainedContext,
+    CloseBeforeInstall,
+}
+const TABLE_SLOTS: usize = WORKING_SLOTS + StandaloneRoot::CloseBeforeInstall as usize + 1;
 const ALLOCATION_CAPACITY: usize = 3 * CAPACITY + 6;
 const FORMAT: Format = Format::Sv39;
 const ALIAS: u64 = 0xffff_ffc0_0000_0000;
@@ -182,7 +190,8 @@ impl Tree<'_> {
         if let Some(node) = self.find(level, address) {
             return node;
         }
-        let node = self.allocate_node(self.count, level, address);
+        assert!(self.count < self.nodes.len(), "prepaid tree path slots");
+        let node = self.allocate_node(self.first_slot + self.count, level, address);
         self.nodes[self.count] = Some(node);
         self.count += 1;
         node
@@ -229,8 +238,6 @@ impl Tree<'_> {
     }
 
     fn allocate_node(&self, slot: usize, level: usize, address: u64) -> Node {
-        assert!(slot < CAPACITY && self.nodes[slot].is_none());
-        let slot = self.first_slot + slot;
         let material = self.table_page(slot, &CONSTRUCTION[slot]);
         let allocation = material.id();
         // Each slot is constructed once. Never borrow the enclosing arrays
@@ -471,8 +478,7 @@ fn check_retained_root<'control, 'scope>(
     // Two independently frozen roots. Retire the unused tree through its
     // own return pipeline while the complete successor stays retained.
     let retained_root = unsafe { QualifiedRoot::prepare(root.store, root.id, Fast) }.unwrap();
-    let unused = tree.allocate_node(CAPACITY - 1, FORMAT.levels() - 1, 0);
-    let unused_root = unsafe { QualifiedRoot::prepare(unused.store, unused.id, Fast) }.unwrap();
+    let (unused, unused_root) = retained_node(tree, StandaloneRoot::Unused);
     assert!(unsafe { QualifiedRoot::prepare(root.store, root.id, Fast) }.is_err());
     let mut unused_retirement = unused_root.begin_retirement(Fast).ok().unwrap();
     use limen_server::metal::memory::mmu::table::TableProgress;
@@ -510,8 +516,8 @@ fn check_retained_root<'control, 'scope>(
 }
 
 #[inline(never)]
-fn retained_node(tree: &Tree<'_>, slot: usize) -> (Node, QualifiedRoot<CellPage>) {
-    let node = tree.allocate_node(slot, FORMAT.levels() - 1, 0);
+fn retained_node(tree: &Tree<'_>, slot: StandaloneRoot) -> (Node, QualifiedRoot<CellPage>) {
+    let node = tree.allocate_node(WORKING_SLOTS + slot as usize, FORMAT.levels() - 1, 0);
     let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
     (node, root)
 }
@@ -521,7 +527,7 @@ fn check_contexts(nest: &Nest, owner: &mut Custody<'_, '_>, tree: &Tree<'_>, for
     let balance = tree.allowance.balance().unwrap();
     let primary = owner.context();
     let primary_view = nest.observe_context(primary).unwrap();
-    let (first, root) = retained_node(tree, CAPACITY - 2);
+    let (first, root) = retained_node(tree, StandaloneRoot::FirstContext);
     let (mut first_custody, admin, revoker) = owner
         .create_context(
             root,
@@ -564,7 +570,7 @@ fn check_contexts(nest: &Nest, owner: &mut Custody<'_, '_>, tree: &Tree<'_>, for
     let other = other_custody.context();
     let device = device::Fixture::prepare(tree, format);
     let device = device.reject_full(owner);
-    let (second, root) = retained_node(tree, CAPACITY - 3);
+    let (second, root) = retained_node(tree, StandaloneRoot::SecondContext);
     let (root, error) = owner
         .create_context(
             root,
@@ -1058,7 +1064,7 @@ fn retain_other_context(
     owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
 ) -> (Node, RootCustody, pend::HoldingAccess<nest::ContextPermit>) {
-    let (last, root) = retained_node(tree, CAPACITY - 4);
+    let (last, root) = retained_node(tree, StandaloneRoot::RetainedContext);
     let (last_context, last_admin, _) = owner
         .create_context(
             root,
@@ -1094,13 +1100,12 @@ fn check_installation_close(
         };
         let (node, root) = if claim_first {
             let node = prepare_working_tree(&mut peer, boot, range, None);
-            assert!(peer.count < CAPACITY - 1);
             let root = unsafe { QualifiedRoot::prepare(node.store, node.id, Fast) }.unwrap();
             (node, root)
         } else {
             // Close wins before installation. This cold root needs no working
             // mappings, and its one-shot slot is outside the later live tree.
-            retained_node(&peer, CAPACITY - 1)
+            retained_node(&peer, StandaloneRoot::CloseBeforeInstall)
         };
         let (mut custody, admin, _) = owner
             .create_context(
