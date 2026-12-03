@@ -46,6 +46,13 @@ pub(super) struct Record {
     pub stage: Stage,
 }
 
+impl Record {
+    #[inline(never)]
+    pub(super) fn accept(&mut self, request: &Request) {
+        self.request = Some(*request);
+    }
+}
+
 /// Supply one resident slot per simultaneous creation or unacknowledged
 /// result. The constructor holds the slot and appoints its recovery owner.
 pub struct CreateSlot(pub(super) TurnLock<Record>);

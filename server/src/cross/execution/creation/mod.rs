@@ -25,7 +25,7 @@ use crate::{
     cross::mapping::internal::Binding,
     metal::{
         processor::treaty::ProcessorId,
-        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace},
+        sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
 pub use state::{CreateKey, CreateReceipt, CreateSlot, CreateStatus, PreparedUnit};
@@ -133,6 +133,14 @@ impl Request {
                 .expect("original Context views")
                 .validate(memory.logical, held, id)?;
         }
+        self.validate_permits(held)?;
+        if let Some(issues) = &self.issues {
+            issues.check(held).map_err(Error::Issue)?;
+        }
+        Ok(())
+    }
+    #[inline(never)]
+    fn validate_permits(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         if let Some(grant) = self.supervisor_permit {
             let permit = grant.resolve(held).map_err(|error| {
                 Error::Issue(crate::basis::unit::first_issue::IssueError::Pend(error))
@@ -156,9 +164,6 @@ impl Request {
                     return Err(Error::Protection);
                 }
             }
-        }
-        if let Some(issues) = &self.issues {
-            issues.check(held).map_err(Error::Issue)?;
         }
         Ok(())
     }
@@ -202,7 +207,13 @@ impl Current {
         key: CreateKey,
         request: CreateInput,
     ) -> Result<Creation, Error> {
-        self.prepare_current(key, request, None)
+        self.prepare_current(
+            key,
+            &mut Request {
+                input: request,
+                delegated: None,
+            },
+        )
     }
 
     /// Prepare a child using independently held admission permissions. Existing
@@ -219,9 +230,8 @@ impl Current {
         permits: CreatePermits,
     ) -> Result<Creation, Error> {
         if request.origin.supervisor.is_some() != permits.supervisor.is_some()
-            || request
-                .supervisor_permit
-                .is_some_and(|grant| Some(grant) != permits.supervisor)
+            || (request.supervisor_permit.is_some()
+                && request.supervisor_permit != permits.supervisor)
             || matches!(request.cage, Some(CageTarget::Existing(_))) != permits.cage.is_some()
             || request.memory.is_some() != permits.context.is_some()
         {
@@ -230,33 +240,23 @@ impl Current {
         request.supervisor_permit = permits.supervisor;
         self.prepare_current(
             key,
-            request,
-            Some(BindingPermits {
-                cage: permits.cage,
-                context: permits.context,
-            }),
+            &mut Request {
+                input: request,
+                delegated: Some(BindingPermits {
+                    cage: permits.cage,
+                    context: permits.context,
+                }),
+            },
         )
     }
 
-    fn prepare_current(
-        &self,
-        key: CreateKey,
-        mut request: CreateInput,
-        delegated: Option<BindingPermits>,
-    ) -> Result<Creation, Error> {
+    fn prepare_current(&self, key: CreateKey, request: &mut Request) -> Result<Creation, Error> {
         if !ptr::eq(request.units, self.units) {
             return Err(Error::Protection);
         }
         let occupancy = self.occupancy()?;
-        request.origin.creator = Some(self.id());
-        prepare(
-            key,
-            &Request {
-                input: request,
-                delegated,
-            },
-            Some((self.room, occupancy)),
-        )
+        request.input.origin.creator = Some(self.id());
+        prepare(key, request, Some((self.room, occupancy)))
     }
 }
 
@@ -275,7 +275,9 @@ fn prepare(
     if request.memory.is_some() != (request.units.profile == KernelProfile::Context) {
         return Err(Error::Unsupported);
     }
-    with_creation(key, request, caller.map(|(room, _)| room), |held, views| {
+    let mut joint = false;
+    let result = with_creation(key, request, caller.map(|(room, _)| room), |held, views| {
+        joint = true;
         if let Some(outcome) = key.existing(held.access(&key.slot.0).expect("request"), request)? {
             return Ok(outcome);
         }
@@ -289,54 +291,81 @@ fn prepare(
             .expect("Unit owner")
             .vacant()?;
         request.validate(held, views, unit)?;
-        let reservation = held
-            .access(&request.units.state)
-            .expect("Unit owner")
-            .reserve(start)?;
-        assert_eq!(reservation.id, unit);
-        held.access(&key.slot.0).expect("request").request = Some(*request);
-        let cage = match request.cage.map(|space| space.prepare(held)).transpose() {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                held.access(&request.units.state)
-                    .expect("Unit owner")
-                    .cancel_reserved(reservation);
-                held.access(&key.slot.0).expect("request").stage = Stage::Cancelled;
-                return Err(error.into());
+        reserve_materials(key, request, held, unit)?;
+        Ok(Creation::Prepared(PreparedUnit {
+            key,
+            worker: NonZeroU64::MIN,
+        }))
+    });
+    if joint {
+        return result;
+    }
+    // A concurrent publisher can finish after the initial history lookup and
+    // before discovery observes a closed source. Recheck the original key.
+    match result {
+        Err(error) => key
+            .slot
+            .0
+            .acquire(|record| key.existing(record, request))??
+            .ok_or(error),
+        success => success,
+    }
+}
+
+#[inline(never)]
+fn reserve_materials(
+    key: CreateKey,
+    request: &Request,
+    held: &mut TurnAccess<'_>,
+    unit: UnitId,
+) -> Result<(), Error> {
+    let reservation = held
+        .access(&request.units.state)
+        .expect("Unit owner")
+        .reserve(start)?;
+    assert_eq!(reservation.id, unit);
+    held.access(&key.slot.0).expect("request").accept(request);
+    let cage = match request.cage.map(|space| space.prepare(held)).transpose() {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            held.access(&request.units.state)
+                .expect("Unit owner")
+                .cancel_reserved(reservation);
+            held.access(&key.slot.0).expect("request").stage = Stage::Cancelled;
+            return Err(error.into());
+        }
+    };
+    let memory = match request
+        .memory
+        .map(|source| {
+            held.access(source.logical.state())
+                .expect("Nest owner")
+                .prepare_execution(source.logical, unit)
+        })
+        .transpose()
+    {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            if let Some(cage) = cage {
+                cage.cancel(held);
             }
-        };
-        let memory = match request
-            .memory
-            .map(|source| {
-                held.access(source.logical.state())
-                    .expect("Nest owner")
-                    .prepare_execution(source.logical, unit)
-            })
-            .transpose()
-        {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                if let Some(cage) = cage {
-                    cage.cancel(held);
-                }
-                held.access(&request.units.state)
-                    .expect("Unit owner")
-                    .cancel_reserved(reservation);
-                held.access(&key.slot.0).expect("request").stage = Stage::Cancelled;
-                return Err(error.into());
-            }
-        };
-        let worker = NonZeroU64::MIN;
-        held.access(&key.slot.0).expect("request").stage = Stage::Prepared {
-            worker,
-            materials: Materials {
-                unit: reservation,
-                cage,
-                memory,
-            },
-        };
-        Ok(Creation::Prepared(PreparedUnit { key, worker }))
-    })
+            held.access(&request.units.state)
+                .expect("Unit owner")
+                .cancel_reserved(reservation);
+            held.access(&key.slot.0).expect("request").stage = Stage::Cancelled;
+            return Err(error.into());
+        }
+    };
+    let worker = NonZeroU64::MIN;
+    held.access(&key.slot.0).expect("request").stage = Stage::Prepared {
+        worker,
+        materials: Materials {
+            unit: reservation,
+            cage,
+            memory,
+        },
+    };
+    Ok(())
 }
 
 /// All parties validate under the original request and owner Turns. Every
@@ -390,7 +419,7 @@ pub fn publish_unit(prepared: PreparedUnit) -> Result<CreateReceipt, (Error, Pre
                 .expect("Unit owner")
                 .commit_reserved(materials.unit, binding, request.origin);
             let fresh_cage = materials.cage.and_then(|cage| cage.publish(held));
-            if let Some(issues) = request.issues {
+            if let Some(issues) = &request.issues {
                 issues.publish(held, request.units, unit);
             }
             let receipt = CreateReceipt { unit, fresh_cage };
@@ -536,21 +565,27 @@ fn with_workspace<const N: usize, R>(
     if let Some(room) = room {
         plan.insert(&room.state).expect("current Room");
     }
+    plan_permits(request, &mut plan)?;
+    plan.acquire(TurnMode::Slow, |held| operation(held, views))?
+}
+
+#[inline(never)]
+fn plan_permits(request: &Request, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
     if let Some(grant) = request.supervisor_permit {
-        grant.plan(&mut plan).map_err(|error| {
+        grant.plan(plan).map_err(|error| {
             Error::Issue(crate::basis::unit::first_issue::IssueError::Pend(error))
         })?;
     }
     if let Some(delegated) = request.delegated {
         if let Some(grant) = delegated.cage {
-            grant.plan(&mut plan).map_err(cage::Error::Pend)?;
+            grant.plan(plan).map_err(cage::Error::Pend)?;
         }
         if let Some(grant) = delegated.context {
-            grant.plan(&mut plan).map_err(nest::Error::Pend)?;
+            grant.plan(plan).map_err(nest::Error::Pend)?;
         }
     }
     if let Some(issues) = &request.issues {
-        issues.plan(&mut plan);
+        issues.plan(plan);
     }
-    plan.acquire(TurnMode::Slow, |held| operation(held, views))?
+    Ok(())
 }
