@@ -1,0 +1,112 @@
+//! Charge and placement settlement uses a single shared logical state.
+
+use super::*;
+use crate::{
+    basis::{
+        room::{Admissions, Participants, Processors, Schedule},
+        sign::Sign,
+        unit::room_units,
+    },
+    metal::chrono::treaty::controlled_timing,
+};
+use std::boxed::Box;
+
+fn millis(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+#[test]
+fn funded_departure_preserves_charge_until_the_exact_occupancy_can_settle() {
+    let (_units, [unit]) = room_units::<1>();
+    let processor = ProcessorId::new(1);
+    let timing = controlled_timing(processor);
+    let clock = timing.clock();
+    let sign = Sign::<2, Occupancy>::new(clock);
+    assert_eq!(sign.clock.processor(), processor.get());
+    let mut state = RoomState::new(
+        Box::leak(Box::new(Admissions::<2>::new())),
+        Box::leak(Box::new(Participants::<2>::new())),
+    );
+    let position = state.attachment_position(processor).unwrap();
+    let fund = FundId { room: unit.scope(), participant: position };
+    let records = Box::leak(Box::new([PeriodRecord::EMPTY, PeriodRecord::EMPTY]));
+    assert!(Schedule::new(&timing, clock.deadline(100), clock.deadline(200), millis(20), millis(30), records).is_none());
+    let schedule = Schedule::new(
+        &timing,
+        clock.deadline(100),
+        clock.deadline(200),
+        millis(100),
+        millis(30),
+        records,
+    ).unwrap();
+    assert_eq!(schedule.closes(), 300);
+    state.attach_fund(processor, fund, schedule, sign.identity(), records);
+    assert_eq!(state.fund(processor, fund).unwrap().sign, sign.identity());
+    let key = state.funded_period(processor, fund).unwrap();
+    let config = state.fund(processor, fund).unwrap();
+    let (opens, shuts) = config.schedule.window(fund, key).unwrap();
+    let ceiling = config.schedule.ceiling;
+    assert_eq!(clock.count_for(opens), Some(100));
+    assert_eq!(clock.count_for(shuts), Some(200));
+    assert_eq!(state.funded_candidate(processor, fund, ceiling), Ok(None));
+    assert_eq!(state.closed_period(processor, fund, key), Err(Error::Gone));
+    state.submit(unit, Processors::Any, Queue::Funded(fund)).unwrap();
+    assert_eq!(state.funded_candidate(processor, fund, ceiling), Ok(Some((unit, key))));
+    let first = state.occupy_funded(processor, fund, unit, key, ceiling).unwrap();
+    assert_eq!(state.check_funded(fund, first), Ok(()));
+    assert_eq!(state.check_unfunded(first), Err(Error::Unsupported));
+    assert_eq!(state.advance_period(processor, fund, key), Err(Error::Busy));
+
+    // A rejected logical settlement must not acknowledge either placement or
+    // charge. Only native code qualifies actual Leave and Meter evidence.
+    let slot = state.funded_departure(fund, first).unwrap();
+    assert_eq!(state.commit_funded(
+        first, slot,
+        DurationBounds { minimum: millis(4), maximum: millis(3) },
+        Departure::Resumable,
+        Some(LeaveDestination::Ready),
+    ), Err(Error::Timing));
+    let unused = DurationBounds { minimum: Duration::ZERO, maximum: Duration::ZERO };
+    assert_eq!(state.commit_funded(
+        first, slot, unused, Departure::Resumable, Some(LeaveDestination::Release)
+    ), Err(Error::State));
+    assert_eq!(state.check_occupied(first), Ok(()));
+    let settled = state.commit_funded(
+        first, slot, unused, Departure::Resumable, Some(LeaveDestination::Ready)
+    ).unwrap();
+    assert_eq!(settled.free, millis(100));
+    assert_eq!(settled.spent, Duration::ZERO);
+    assert_eq!(state.funded_departure(fund, first), Err(Error::Gone));
+
+    let next = state.occupy_funded(processor, fund, unit, key, ceiling).unwrap();
+    assert_ne!(next, first);
+    let slot = state.funded_departure(fund, next).unwrap();
+    let tock = sign.deadlines.acquire(|deadlines| deadlines.arm(next, 180)).unwrap().unwrap();
+    state.request_leave(next, LeaveDestination::Wait(tock)).unwrap();
+    let evidence = DurationBounds { minimum: millis(10), maximum: millis(12) };
+    let settled = state.commit_funded(next, slot, evidence, Departure::Returned, None).unwrap();
+    assert_eq!(settled.free, millis(88));
+    assert_eq!(settled.spent, millis(12));
+    assert_eq!(state.funded_candidate(processor, fund, ceiling), Ok(None));
+    state.settle_timeout(next, tock).unwrap();
+    let closed = state.advance_period(processor, fund, key).unwrap();
+    assert_eq!(closed.spent, millis(12));
+    assert_eq!(state.closed_period(processor, fund, key), Ok(closed));
+    let last = state.funded_period(processor, fund).unwrap();
+    assert_ne!(key, last);
+    assert_eq!(state.occupy_funded(processor, fund, unit, key, ceiling), Err(Error::Gone));
+
+    let final_occupancy = state.occupy_funded(processor, fund, unit, last, ceiling).unwrap();
+    let slot = state.funded_departure(fund, final_occupancy).unwrap();
+    let evidence = DurationBounds { minimum: millis(25), maximum: millis(35) };
+    let settled = state.commit_funded(
+        final_occupancy, slot, evidence, Departure::Returned, Some(LeaveDestination::Release)
+    ).unwrap();
+    assert_eq!(settled.spent, millis(35));
+    assert_eq!(settled.excess, millis(5));
+    assert!(!state.admitted(unit));
+    let final_period = state.advance_period(processor, fund, last).unwrap();
+    assert_eq!(final_period.excess, millis(5));
+    assert_eq!(state.closed_period(processor, fund, last), Ok(final_period));
+    assert_eq!(state.funded_period(processor, fund), Err(Error::Gone));
+}

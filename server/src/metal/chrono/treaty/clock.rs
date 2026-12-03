@@ -83,7 +83,6 @@ impl Clock {
     ) -> Option<Sample<'_>> {
         Sample::reported(&self.counter, interrupt.processor())
     }
-
 }
 
 #[cfg(any(limen_target, test))]

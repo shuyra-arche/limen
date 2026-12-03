@@ -50,4 +50,11 @@ impl RoomState {
         }
         Ok(())
     }
+
+    /// Native callers checked the local dispatcher has no outstanding use.
+    /// The Room's own check_detach must still hold in this same Turn.
+    pub(super) fn commit_detach(&mut self, id: ParticipationId) {
+        debug_assert!(self.original_participant(id).is_ok_and(|p| p.detaching && p.occupied.is_none()));
+        self.participants[id.slot] = None;
+    }
 }

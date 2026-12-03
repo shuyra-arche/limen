@@ -128,7 +128,7 @@ impl Room {
                 {
                     return Err(Error::Busy);
                 }
-                state.participants[participation.id.slot] = None;
+                state.commit_detach(participation.id);
                 Ok(())
             })
             .map_err(Error::Acquire)?
