@@ -23,6 +23,14 @@ a guest verdict. UEFI variable files are copied before use. CI records the
 checked-out source revision and compiler. No test changes the checked-out source.
 Use a fresh evidence root for a repeated run.
 
+Machine preparation resolves `QEMU_RISCV64`, `QEMU_AARCH64` or `QEMU_X86_64`
+to one absolute executable path, using PATH for a bare name. An unset override
+uses the ordinary `qemu-system-<architecture>` name; an invalid override fails.
+Version checks and execution use that same resolved path. `tools.json` records
+the path, version and binary SHA-256. Tool inputs must remain unchanged during
+the run. The path is retained for diagnosis; comparison uses the binary
+identity rather than its installation location.
+
 ## Responsibilities
 
 - `cargo` decodes Cargo's successful JSON build stream into native harness
@@ -97,3 +105,9 @@ and aggregate throughput. No measurements or outliers are discarded.
 Bench artifact roots. Shared execution context must match; workload identity
 is local to the actual image's source dependencies in `workload.json`.
 Incompatible individual series are explicitly reported without ratios.
+
+Benchmark context schema 3 leaves QEMU identity to each execution's `tools.json`.
+Comparison requires that per-run executable digest and refuses conflicting
+context-level QEMU identities. Schema 2 artifacts retain their original raw
+evidence, but must be collected again for comparison: their earlier shared
+context digest does not establish which executable a QEMU override ran.
