@@ -10,7 +10,7 @@ use crate::{
     metal::sync::treaty::{TurnMode, TurnWorkspace},
 };
 
-use super::{Error, UnitPool, admission::settlement_nodes, with_unit_room};
+use super::{Error, UnitPool, establishment::settlement_nodes, with_unit_room};
 
 /// Select cancellation for a dormant Unit with an abandonable continuation.
 /// An active admission or a retained continuation prevents a dormant stop.

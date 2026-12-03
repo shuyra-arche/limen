@@ -129,7 +129,7 @@ fn occupy_fixed<R>(
     occupy: impl FnOnce(&mut TurnAccess<'_>) -> Result<R, Error>,
 ) -> Result<R, Error> {
     let views = binding.logical.unit_views(binding.qualification())?;
-    let mut workspace = TurnWorkspace::<{ 4 + super::admission::UNIT_PROJECTION_TURNS }>::new();
+    let mut workspace = TurnWorkspace::<{ 4 + super::creation::UNIT_PROJECTION_TURNS }>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
     plan.insert(&room.state).expect("Room owner");

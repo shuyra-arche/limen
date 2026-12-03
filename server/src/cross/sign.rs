@@ -1,14 +1,66 @@
 //! Use a Tick grant from its installed position, including the current Unit's Cage.
 
-use super::{HoldingSource, execution::Error, holding::CAGE_HOLDING_TURNS};
+use super::{HoldingSource, cage::SourceError, holding::CAGE_HOLDING_TURNS};
 use crate::{
     basis::{
-        cage::{CageOwner, LocalHandle, LocalReceive},
-        pend::{BranchRevoker, DeliveryMode, DirectSlot, HoldingAccess},
-        sign::{SignPermit, SignRights, Tick},
+        cage::{self, CageOwner, LocalHandle, LocalReceive},
+        pend::{self, BranchRevoker, DeliveryMode, DirectSlot, HoldingAccess},
+        sign::{GrantError, SignPermit, SignRights, Tick, TickError},
     },
-    metal::sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
+    metal::sync::treaty::{TurnAccess, TurnAcquireError, TurnMode, TurnPlan, TurnWorkspace},
 };
+
+/// Failure of a joint Tick, holding and optional Cage operation. These
+/// operations do not require a Unit, Room or execution lifecycle.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    Acquire(TurnAcquireError),
+    Source(SourceError),
+    Tick(TickError),
+    Pend(pend::Error),
+    Cage(cage::Error),
+    Rights,
+}
+
+impl From<TurnAcquireError> for Error {
+    fn from(error: TurnAcquireError) -> Self {
+        Self::Acquire(error)
+    }
+}
+
+impl From<SourceError> for Error {
+    fn from(error: SourceError) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl From<TickError> for Error {
+    fn from(error: TickError) -> Self {
+        Self::Tick(error)
+    }
+}
+
+impl From<pend::Error> for Error {
+    fn from(error: pend::Error) -> Self {
+        Self::Pend(error)
+    }
+}
+
+impl From<cage::Error> for Error {
+    fn from(error: cage::Error) -> Self {
+        Self::Cage(error)
+    }
+}
+
+impl From<GrantError> for Error {
+    fn from(error: GrantError) -> Self {
+        match error {
+            GrantError::Tick(error) => error.into(),
+            GrantError::Pend(error) => error.into(),
+            GrantError::Rights => Self::Rights,
+        }
+    }
+}
 
 impl<const N: usize, Target: Copy + Eq> Tick<N, Target> {
     /// Publish a notification on the exact Tick named by a held RAISE grant.

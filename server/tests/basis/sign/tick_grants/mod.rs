@@ -12,8 +12,9 @@ use limen_server::{
     },
     cross::{
         HoldingSource,
-        cage::{CageSource, SourceError},
+        cage::CageSource,
         execution::{self, Current, Error, KernelBinding},
+        sign::Error as SignError,
     },
     entry::boot::Boot,
     metal::{
@@ -173,7 +174,10 @@ fn notified(current: &mut Current) -> u64 {
 
 fn producer(current: &mut Current) -> u64 {
     let source = (current.cage_source().unwrap().unwrap(), grants().producer);
-    assert_eq!(tick().lower_with_permit(source, Slow), Err(Error::Denied));
+    assert_eq!(
+        tick().lower_with_permit(source, Slow),
+        Err(SignError::Rights)
+    );
     let before = current.occupancy().unwrap();
     assert_eq!(
         unsafe { current.wait_tick_with_permit(tick(), source) },
@@ -226,13 +230,13 @@ fn independent_listeners(runtime: &'static Resident) {
     // after the intermediates return their own external holdings.
     assert!(matches!(
         tick.derive_permit(first, &LISTEN[1], SignRights::LISTEN, Slow),
-        Err(Error::Source(SourceError::Pend(pend::Error::Capacity)))
+        Err(SignError::Pend(pend::Error::Capacity))
     ));
     ancestor.release().unwrap();
     parent.release().unwrap();
     assert!(matches!(
         tick.derive_permit(first, &LISTEN[1], SignRights::RAISE, Slow),
-        Err(Error::Denied)
+        Err(SignError::Rights)
     ));
     let (second, _) = tick
         .derive_permit(root, &LISTEN[1], SignRights::LISTEN, Slow)
@@ -240,7 +244,7 @@ fn independent_listeners(runtime: &'static Resident) {
     let (sender, _) = tick
         .derive_permit(root, &RAISE, SignRights::RAISE, Slow)
         .unwrap();
-    assert_eq!(tick.raise_with_permit(second, Slow), Err(Error::Denied));
+    assert_eq!(tick.raise_with_permit(second, Slow), Err(SignError::Rights));
     assert_eq!(tick.raise(), Err(TickError::Denied));
     assert_eq!(tick.lower(), Err(TickError::Denied));
     assert_eq!(tick.shut(), Err(TickError::Denied));

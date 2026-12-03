@@ -7,7 +7,7 @@ use limen_server::{
         pend::DirectSlot,
         sign::{SignPermit, SignRights, Tick, TickGrants},
     },
-    cross::{cage::CageSource, execution::Error},
+    cross::{cage::CageSource, sign::Error},
     metal::sync::treaty::TurnMode::Slow,
 };
 
@@ -61,7 +61,7 @@ pub(super) fn check() {
     assert_eq!(receipts.result(second), Ok(Some(moved)));
     assert!(tick.raise_with_permit((cage, handle), Slow).is_err());
     tick.raise_with_permit(child, Slow).unwrap();
-    assert_eq!(tick.lower_with_permit(child, Slow), Err(Error::Denied));
+    assert_eq!(tick.lower_with_permit(child, Slow), Err(Error::Rights));
     assert!(tick.lower_with_permit((cage, moved), Slow).unwrap());
     assert!(!tick.lower_with_permit((cage, moved), Slow).unwrap());
     receipts.forget(second).unwrap();

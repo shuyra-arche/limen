@@ -104,6 +104,13 @@ creator from the running occupancy and accepts the applicable Cage, Context
 and supervisor permissions. Publication rechecks those permissions and the
 admission gates.
 
+The accepted history owns both its immutable original request and its current
+Prepared, Published or Cancelled stage. An empty slot has no accepted history.
+Stage changes leave the larger request in resident storage. Immediate trusted
+creation shares the Unit, Cage and Context material publication and return
+rules; its uninterrupted joint Turn does not need a request slot or temporary
+Existing Cage borrow.
+
 `publish_unit` makes the child, direct edge, selected bindings, promised
 initial grants and creation receipt visible together. A failed publish returns
 the processing credential. `cancel_unit` returns the unpublished material.
@@ -185,6 +192,14 @@ Sharing or moving an `INSPECT` holding carries the same claim on the terminal
 record. The last release or ancestor revocation permits collection once
 accepted observations and direct edges settle. Control rights alone retain
 no result. Every new result query checks its own authority.
+
+Each record retains up to four independent `INSPECT` branches by default.
+Before establishment, `UnitRecord::supply_inspection` can install resident
+`InspectionStorage<N>` with its own capacity. This quota is independent of
+member slots, accepted observers and the four grants permitted in one initial
+issue bundle. Creation preflights all promised initial `INSPECT` positions
+before reserving material and rechecks them at publication. Grant collection
+visits the supplied positions with constant temporary storage.
 
 `Current::wait_unit` observes one exact Unit with a supplied `sign::UnitWait`.
 An already Ended subject returns an event immediately. A parked observation
@@ -301,12 +316,24 @@ delivery. `Recheck` requests another pass.
 ## Pend-authorized Tick operations
 
 Supply `TickGrants<G>` to `Tick::with_grants`, then call `create_tick` to
-publish a fresh `TickId` and its first installed grant together. Each new
-branch created by `derive_permit` can keep or narrow the original
+publish a fresh `TickId` and its first installed grant together. This
+constructor supplies vacant storage.
+Publication installs a quiet level with the new generation. The published
+source then transitions through `Quiet`, `Raised` and `Shutting`, while
+retirement returns it to vacant storage only after its grants and waits
+have settled. The trusted or managed source policy remains fixed.
+
+Each new branch created by `derive_permit` can keep or narrow the original
 `LISTEN`, `RAISE` and `LOWER` rights. Each branch costs one of the G
 grant positions. Sharing or transferring a holding to a direct receiver
 or a Cage uses the same branch. The Tick checks its exact generation and
 the full authorization chain at every new operation.
+
+The joint notification and grant operations return `cross::sign::Error`,
+which preserves source-discovery, Tick, Pend and destination Cage failures.
+Insufficient Sign rights return `Rights`. Cooperative waits keep their
+`cross::execution::Error` boundary because they also admit Unit and Room
+state; a denied LISTEN right is reported there as `Denied`.
 
 A listener calls `wait_tick_with_permit` or `wait_tick_until_with_permit`
 with a direct holding or its current Cage source and handle. Once the wait

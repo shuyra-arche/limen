@@ -1,6 +1,6 @@
 //! Initial Unit rights delivered together to their exact, reserved Cage slots.
 
-use super::{INSPECT_BRANCHES, Pool, UnitId, UnitPermit, UnitRights};
+use super::{Pool, UnitId, UnitPermit, UnitRights};
 use crate::{
     basis::{
         cage::{self, CageOwner, Delivery, LocalReceive},
@@ -170,17 +170,21 @@ impl UnitRevocationReceipt {
     }
 }
 
+/// Maximum number of founding grants carried by one creation request. This
+/// bounds the request and its Turn workspace independently of result retention.
+const INITIAL_GRANTS: usize = 4;
+
 /// At most one distinct Cage and resident Pend Turn per promised receiver.
-pub(crate) const ISSUE_TURNS: usize = 2 * INSPECT_BRANCHES;
+pub(crate) const ISSUE_TURNS: usize = 2 * INITIAL_GRANTS;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct UnitIssues {
-    grants: [Option<UnitGrant>; INSPECT_BRANCHES],
+    grants: [Option<UnitGrant>; INITIAL_GRANTS],
 }
 
 impl UnitIssues {
     pub fn new<const N: usize>(grants: [UnitGrant; N]) -> Result<Self, IssueError> {
-        if N == 0 || N > INSPECT_BRANCHES {
+        if N == 0 || N > INITIAL_GRANTS {
             return Err(IssueError::Capacity);
         }
         if grants
@@ -200,7 +204,7 @@ impl UnitIssues {
                 return Err(IssueError::Conflict);
             }
         }
-        let mut positions = [const { None }; INSPECT_BRANCHES];
+        let mut positions = [const { None }; INITIAL_GRANTS];
         for (slot, grant) in positions.iter_mut().zip(grants) {
             *slot = Some(grant);
         }
@@ -215,8 +219,8 @@ impl UnitIssues {
     }
 
     /// Check the entire immutable bundle before committing the Unit or any
-    /// one receipt. Its freshly published Unit provides one inspect position
-    /// for each possible distinct grant in this group.
+    /// one receipt. The constructor separately checks the exact candidate's
+    /// inspection supply with `check_capacity` under this same Turn.
     pub(crate) fn check(&self, held: &mut TurnAccess<'_>) -> Result<(), IssueError> {
         for grant in self.grants.iter().flatten() {
             if grant.root.0.issuer(held).ready.is_some() {
@@ -228,6 +232,25 @@ impl UnitIssues {
             grant.destination.check(held)?;
         }
         Ok(())
+    }
+
+    /// Reserve no resource: validate the exact vacant or prepared candidate's
+    /// independent inspection quota before any founding receipt is published.
+    pub(crate) fn check_capacity<B: 'static>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        pool: &Pool<B>,
+        candidate: UnitId,
+    ) -> Result<(), super::Error> {
+        let required = self
+            .grants
+            .iter()
+            .flatten()
+            .filter(|grant| grant.rights.contains(UnitRights::INSPECT))
+            .count();
+        held.access(&pool.state)
+            .expect("candidate Unit owner")
+            .check_initial_inspect(candidate, required)
     }
 
     pub(crate) fn publish<B: 'static>(

@@ -48,6 +48,7 @@ fn close(owner: &CageOwner) {
 
 pub(super) fn check(processor: ProcessorId) {
     let input = direct(processor);
+    reject_preparation(&input);
     recover(&input);
     publish_fresh(&input);
     reject_closed(&input);
@@ -56,6 +57,49 @@ pub(super) fn check(processor: ProcessorId) {
         ..input
     });
     ended_creator();
+}
+
+fn reject_preparation(input: &CreateInput) {
+    let owner = FRESH.create().unwrap();
+    // Both construction protocols must return the reserved Unit and stack
+    // when the same Fresh source rejects preparation.
+    for _ in 0..5 {
+        assert!(matches!(
+            unsafe {
+                handoff::create_bound(input.units, |_| 21, None, CageTarget::Fresh(&FRESH), None)
+            },
+            Err(Error::Cage(cage::Error::Installed))
+        ));
+        let key = SLOT.key().unwrap();
+        assert!(matches!(key.recall(), Ok(CreateStatus::Vacant)));
+        assert!(matches!(key.take_over(), Err(Error::State)));
+        assert_eq!(key.acknowledge(), Err(Error::State));
+        assert!(matches!(
+            unsafe { creation::prepare_unit(key, *input) },
+            Err(Error::Cage(cage::Error::Installed))
+        ));
+        assert!(matches!(key.recall(), Ok(CreateStatus::Cancelled)));
+        assert!(matches!(
+            unsafe { creation::prepare_unit(key, *input) },
+            Err(Error::Gone)
+        ));
+        assert!(matches!(
+            unsafe {
+                creation::prepare_unit(
+                    key,
+                    CreateInput {
+                        entry: &OTHER,
+                        ..*input
+                    },
+                )
+            },
+            Err(Error::State)
+        ));
+        key.cancel_pending().unwrap();
+        key.acknowledge().unwrap();
+        assert!(matches!(key.recall(), Err(Error::Gone)));
+    }
+    close(&owner);
 }
 
 fn direct(processor: ProcessorId) -> CreateInput {
@@ -75,6 +119,7 @@ fn recover(input: &CreateInput) {
     let input = *input;
     let key = SLOT.key().unwrap();
     let original = prepared(input);
+    assert_eq!(key.acknowledge(), Err(Error::State));
     assert!(FRESH.create().is_err());
     assert!(matches!(
         unsafe { creation::prepare_unit(key, input) },

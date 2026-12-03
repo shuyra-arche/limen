@@ -6,7 +6,7 @@ use limen_server::{
         pend::DirectSlot,
         sign::{GrantError, SignPermit, SignRights, Tick, TickError, TickGrants},
     },
-    cross::execution::Error,
+    cross::sign::Error,
     metal::sync::treaty::TurnMode::Slow,
 };
 
@@ -37,7 +37,23 @@ pub(super) fn check() {
         .create_tick(SignRights::ALL, &RECYCLED, Slow)
         .unwrap();
     assert!(tick.create_tick(SignRights::ALL, &RECYCLED, Slow).is_err());
+    assert_eq!(
+        tick.raise_with_permit(old, Slow),
+        Err(Error::Tick(TickError::Gone))
+    );
     let (id, root, _) = tick.create_tick(SignRights::ALL, &ROOT, Slow).unwrap();
+    assert_eq!(tick.lower_with_permit(root, Slow), Ok(false));
+    assert_eq!(
+        tick.retire_tick(id),
+        Err(GrantError::Tick(TickError::State))
+    );
+    // A failed second publication neither consumes a receiver nor resets the level.
+    tick.raise_with_permit(root, Slow).unwrap();
+    assert!(matches!(
+        tick.create_tick(SignRights::ALL, &NEXT, Slow),
+        Err(GrantError::Tick(TickError::State))
+    ));
+    assert_eq!(tick.lower_with_permit(root, Slow), Ok(true));
     assert!(
         tick.derive_permit(root, &RECYCLED, SignRights::RAISE, Slow)
             .is_err()
@@ -62,7 +78,7 @@ pub(super) fn check() {
     assert_eq!(tick.collect_grants(id, 0), Ok(0));
     assert!(matches!(
         tick.derive_permit(root, &NEXT, SignRights::LISTEN, Slow),
-        Err(Error::Capacity)
+        Err(Error::Tick(TickError::Capacity))
     ));
     let first = tick.collect_grants(id, 1).unwrap();
     let second = tick.collect_grants(id, 1).unwrap();

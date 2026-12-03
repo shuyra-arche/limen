@@ -133,6 +133,40 @@ impl Level {
     }
 }
 
+/// The source policy is fixed at construction. A managed source has a level
+/// only while its exact generation is published; vacant storage is not shut.
+pub(super) enum Source {
+    Trusted(Level),
+    #[cfg(limen_cooperative)]
+    Managed(super::grant::Grants),
+}
+
+impl Source {
+    fn level(&self) -> Result<Level, TickError> {
+        match self {
+            Self::Trusted(level) => Ok(*level),
+            #[cfg(limen_cooperative)]
+            Self::Managed(grants) => grants.level(),
+        }
+    }
+
+    fn level_mut(&mut self) -> Result<&mut Level, TickError> {
+        match self {
+            Self::Trusted(level) => Ok(level),
+            #[cfg(limen_cooperative)]
+            Self::Managed(grants) => grants.level_mut(),
+        }
+    }
+
+    fn generation(&self) -> NonZeroU64 {
+        match self {
+            Self::Trusted(_) => NonZeroU64::MIN,
+            #[cfg(limen_cooperative)]
+            Self::Managed(grants) => grants.generation(),
+        }
+    }
+}
+
 /// The original finite comparison in its clock owner's shared deadline index.
 /// A Tock keeps this registration until the index has released the exact entry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -175,9 +209,7 @@ struct Record<Target> {
 /// therefore also finishes its sole observation. Keep its slot and outcome
 /// until the original target accepts settlement, including across a busy Room.
 pub(crate) struct Observations<Target, const CAPACITY: usize> {
-    pub(super) level: Level,
-    #[cfg(limen_cooperative)]
-    pub(super) grants: Option<super::grant::Grants>,
+    pub(super) source: Source,
     records: [Record<Target>; CAPACITY],
     unused: usize,
     free: Option<usize>,
@@ -192,9 +224,7 @@ pub(crate) struct Observations<Target, const CAPACITY: usize> {
 impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
     pub(super) const fn new() -> Self {
         Self {
-            level: Level::Quiet,
-            #[cfg(limen_cooperative)]
-            grants: None,
+            source: Source::Trusted(Level::Quiet),
             records: [const {
                 Record {
                     generation: NonZeroU64::MIN,
@@ -213,25 +243,27 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
 
     pub(crate) fn check_trusted(&self) -> Result<(), TickError> {
         #[cfg(limen_cooperative)]
-        if self.grants.is_some() {
+        if matches!(self.source, Source::Managed(_)) {
             return Err(TickError::Denied);
         }
         Ok(())
     }
 
     pub(crate) fn raise(&mut self) -> Result<(), TickError> {
-        if self.level == Level::Shutting {
+        let level = self.source.level_mut()?;
+        if *level == Level::Shutting {
             return Err(TickError::Shutting);
         }
-        self.level = Level::Raised;
+        *level = Level::Raised;
         Ok(())
     }
 
     pub(crate) fn lower(&mut self) -> Result<bool, TickError> {
-        match self.level {
+        let level = self.source.level_mut()?;
+        match *level {
             Level::Shutting => Err(TickError::Shutting),
             Level::Raised => {
-                self.level = Level::Quiet;
+                *level = Level::Quiet;
                 Ok(true)
             }
             Level::Quiet => Ok(false),
@@ -239,18 +271,11 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
     }
 
     pub(super) fn shut(&mut self) {
-        self.level = Level::Shutting;
+        *self.source.level_mut().expect("published source") = Level::Shutting;
     }
 
     pub(crate) fn identity(&self) -> TickId {
-        #[cfg(limen_cooperative)]
-        let generation = self
-            .grants
-            .as_ref()
-            .map_or(NonZeroU64::MIN, |grants| grants.generation());
-        #[cfg(not(limen_cooperative))]
-        let generation = NonZeroU64::MIN;
-        self.identity_for(generation)
+        self.identity_for(self.source.generation())
     }
 
     pub(super) fn identity_for(&self, generation: NonZeroU64) -> TickId {
@@ -273,13 +298,13 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
         }
     }
 
-    pub(crate) fn immediate(&self) -> Option<TickOutcome> {
-        self.level.outcome()
+    pub(crate) fn immediate(&self) -> Result<Option<TickOutcome>, TickError> {
+        Ok(self.source.level()?.outcome())
     }
 
     /// Only the caller's joint Room and Unit transition can publish this Tock.
     pub(crate) fn arm(&mut self, target: Target) -> Result<TickArm, TickError> {
-        if let Some(outcome) = self.immediate() {
+        if let Some(outcome) = self.immediate()? {
             return Ok(TickArm::Immediate(outcome));
         }
         let slot = match self.free {
@@ -499,7 +524,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
     }
 
     pub(crate) fn needs_service(&self) -> bool {
-        self.resolved != 0 || (self.armed != 0 && self.level != Level::Quiet)
+        self.resolved != 0 || (self.armed != 0 && matches!(self.immediate(), Ok(Some(_))))
     }
 
     /// Move the cursor without selecting a winner. For a retained LISTEN use
@@ -525,7 +550,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
     ) -> Result<Option<TickOutcome>, TickError> {
         match self.original(id, target)? {
             Slot::Armed(observation) => {
-                if let Some(outcome) = self.level.outcome() {
+                if let Some(outcome) = self.immediate()? {
                     self.resolve(id.slot, observation, outcome);
                     Ok(Some(outcome))
                 } else {

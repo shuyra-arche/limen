@@ -2,9 +2,7 @@
 
 use super::{Error, Pool, UnitId, Units};
 use crate::{
-    basis::pend::{
-        self, BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess, WeakGrant,
-    },
+    basis::pend::{self, BranchRevoker, DeliveryMode, DirectSlot, HOLDING_TURNS, HoldingAccess},
     metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
@@ -73,31 +71,10 @@ impl From<TurnAcquireError> for PermitError {
     }
 }
 
-pub(crate) const INSPECT_BRANCHES: usize = 4;
-
-/// Each distinct INSPECT branch consumes one position. Sharing or transferring
-/// a holding on that branch carries the same retained Unit result. An accepted
-/// observation has its own lifetime if every external holding is released.
-pub(super) struct Inspection {
-    grants: [Option<WeakGrant<UnitPermit>>; INSPECT_BRANCHES],
-    pub(super) observers: super::observation::Observers,
-}
-
-impl Inspection {
-    pub(super) const EMPTY: Self = Self {
-        grants: [None; INSPECT_BRANCHES],
-        observers: super::observation::Observers::Inline(None),
-    };
-
-    pub(super) fn retained(&self) -> bool {
-        self.observers.retained() || self.grants.iter().any(Option::is_some)
-    }
-}
-
 impl<B: 'static> Units<B> {
     fn check_grant_capacity(&mut self, unit: UnitId, rights: UnitRights) -> Result<(), Error> {
         let inspection = &self.record(unit)?.inspection;
-        if rights.contains(UnitRights::INSPECT) && inspection.grants.iter().all(Option::is_some) {
+        if rights.contains(UnitRights::INSPECT) && inspection.available() == 0 {
             return Err(Error::Capacity);
         }
         Ok(())
@@ -106,39 +83,14 @@ impl<B: 'static> Units<B> {
     /// The constructor preflighted an inspection position for each distinct
     /// INSPECT branch and published the corresponding Pend under this Turn.
     pub(crate) fn track_inspect(&mut self, unit: UnitId, holding: HoldingAccess<UnitPermit>) {
-        let grants = &mut self.record(unit).expect("published Unit").inspection.grants;
-        let position = grants
-            .iter_mut()
-            .find(|grant| grant.is_none())
-            .expect("prepaid INSPECT branch");
-        *position = Some(WeakGrant::new(holding));
+        self.record(unit)
+            .expect("published Unit")
+            .inspection
+            .track(holding);
     }
 }
 
 impl<B: 'static> Pool<B> {
-    /// Remove terminal INSPECT grants, including released or revoked parents
-    /// whose local positions have since moved. A derived branch with any
-    /// valid holding continues to retain its own result.
-    pub fn collect_inspect(&self, unit: UnitId) -> Result<(), Error> {
-        let grants = self
-            .state
-            .acquire(|units| Ok::<_, Error>(units.record(unit)?.inspection.grants))??;
-        for (index, grant) in grants.into_iter().enumerate() {
-            let Some(grant) = grant else { continue };
-            if grant.retains().map_err(Error::Inspection)? {
-                continue;
-            }
-            self.state.acquire(|units| {
-                let original = &mut units.record(unit)?.inspection.grants[index];
-                if *original == Some(grant) {
-                    *original = None;
-                }
-                Ok::<_, Error>(())
-            })??;
-        }
-        Ok(())
-    }
-
     /// Appoint a fresh root holding from the trusted Unit pool. Each branch
     /// carrying INSPECT reserves its result retention before it becomes usable.
     pub fn issue_permit(

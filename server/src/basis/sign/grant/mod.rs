@@ -4,7 +4,7 @@ use core::num::NonZeroU64;
 
 use super::{
     Tick, TickError, TickId,
-    tick::{Level, Observations},
+    tick::{Level, Observations, Source},
 };
 use crate::{
     basis::pend::{self, BranchRevoker, DirectSlot, HoldingAccess},
@@ -79,8 +79,13 @@ impl From<TurnAcquireError> for GrantError {
 
 #[derive(Clone, Copy)]
 enum Instance {
-    Vacant { previous: Option<NonZeroU64> },
-    Published(NonZeroU64),
+    Vacant {
+        previous: Option<NonZeroU64>,
+    },
+    Published {
+        generation: NonZeroU64,
+        level: Level,
+    },
 }
 
 pub(super) struct Grants {
@@ -92,13 +97,27 @@ impl Grants {
     pub(super) fn generation(&self) -> NonZeroU64 {
         match self.instance {
             Instance::Vacant { previous } => previous.unwrap_or(NonZeroU64::MIN),
-            Instance::Published(generation) => generation,
+            Instance::Published { generation, .. } => generation,
+        }
+    }
+
+    pub(super) fn level(&self) -> Result<Level, TickError> {
+        match self.instance {
+            Instance::Published { level, .. } => Ok(level),
+            Instance::Vacant { .. } => Err(TickError::Gone),
+        }
+    }
+
+    pub(super) fn level_mut(&mut self) -> Result<&mut Level, TickError> {
+        match &mut self.instance {
+            Instance::Published { level, .. } => Ok(level),
+            Instance::Vacant { .. } => Err(TickError::Gone),
         }
     }
 
     fn next(&self) -> Result<NonZeroU64, TickError> {
         match self.instance {
-            Instance::Published(_) => Err(TickError::State),
+            Instance::Published { .. } => Err(TickError::State),
             Instance::Vacant { previous: None } => Ok(NonZeroU64::MIN),
             Instance::Vacant {
                 previous: Some(last),
@@ -108,9 +127,23 @@ impl Grants {
 }
 
 impl<Target: Copy + Eq, const N: usize> Observations<Target, N> {
+    fn grants(&self) -> Result<&Grants, TickError> {
+        match &self.source {
+            Source::Managed(grants) => Ok(grants),
+            Source::Trusted(_) => Err(TickError::Denied),
+        }
+    }
+
+    fn grants_mut(&mut self) -> Result<&mut Grants, TickError> {
+        match &mut self.source {
+            Source::Managed(grants) => Ok(grants),
+            Source::Trusted(_) => Err(TickError::Denied),
+        }
+    }
+
     fn check_instance(&self, id: TickId) -> Result<&Grants, TickError> {
-        let grants = self.grants.as_ref().ok_or(TickError::Denied)?;
-        if !matches!(grants.instance, Instance::Published(_)) || self.identity() != id {
+        let grants = self.grants()?;
+        if !matches!(grants.instance, Instance::Published { .. }) || self.identity() != id {
             return Err(TickError::Gone);
         }
         Ok(grants)
@@ -118,7 +151,7 @@ impl<Target: Copy + Eq, const N: usize> Observations<Target, N> {
 
     fn index_for(&mut self, id: TickId) -> Result<&mut GrantIndex, TickError> {
         self.check_instance(id)?;
-        Ok(&mut self.grants.as_mut().expect("published grant storage").index)
+        Ok(&mut self.grants_mut()?.index)
     }
 
     /// The caller resolved this permit from its precise holding and chain
@@ -128,8 +161,8 @@ impl<Target: Copy + Eq, const N: usize> Observations<Target, N> {
         permit: SignPermit,
         required: SignRights,
     ) -> Result<(), GrantError> {
-        self.check_instance(permit.tick)?;
-        if self.level == Level::Shutting {
+        let grants = self.check_instance(permit.tick)?;
+        if grants.level()? == Level::Shutting {
             return Err(TickError::Shutting.into());
         }
         if !permit.rights.contains(required) {
@@ -144,8 +177,7 @@ impl<const N: usize, Target: Copy + Eq> Tick<N, Target> {
     /// entries. The first external holding is published by `create_tick`.
     pub fn with_grants<const G: usize>(storage: &'static mut TickGrants<G>) -> Self {
         let mut state = Observations::new();
-        state.level = Level::Shutting;
-        state.grants = Some(Grants {
+        state.source = Source::Managed(Grants {
             instance: Instance::Vacant { previous: None },
             index: storage.index(),
         });
@@ -168,7 +200,7 @@ impl<const N: usize, Target: Copy + Eq> Tick<N, Target> {
         receiver.plan_publication(&mut plan);
         plan.acquire(mode, |held| {
             let state = held.access(&self.state).expect("Tick owner");
-            let grants = state.grants.as_ref().ok_or(TickError::Denied)?;
+            let grants = state.grants()?;
             let generation = grants.next()?;
             if !grants.index.has_capacity() {
                 return Err(TickError::Capacity.into());
@@ -176,10 +208,12 @@ impl<const N: usize, Target: Copy + Eq> Tick<N, Target> {
             let tick = state.identity_for(generation);
             let (holding, revoker) = receiver.publish(held, SignPermit { tick, rights })?;
             let state = held.access(&self.state).expect("Tick owner");
-            let grants = state.grants.as_mut().expect("grant storage");
+            let grants = state.grants_mut().expect("managed source");
             grants.index.track(holding);
-            grants.instance = Instance::Published(generation);
-            state.level = Level::Quiet;
+            grants.instance = Instance::Published {
+                generation,
+                level: Level::Quiet,
+            };
             Ok((tick, holding, revoker))
         })?
     }
@@ -197,13 +231,7 @@ impl<const N: usize, Target: Copy + Eq> Tick<N, Target> {
         rights: SignRights,
     ) -> Result<(HoldingAccess<SignPermit>, BranchRevoker), GrantError> {
         let state = held.access(&self.state).expect("Tick owner");
-        if !state
-            .grants
-            .as_ref()
-            .expect("grant storage")
-            .index
-            .has_capacity()
-        {
+        if !state.grants()?.index.has_capacity() {
             return Err(TickError::Capacity.into());
         }
         let (holding, revoker) = receiver.derive(
@@ -216,9 +244,8 @@ impl<const N: usize, Target: Copy + Eq> Tick<N, Target> {
         )?;
         held.access(&self.state)
             .expect("Tick owner")
-            .grants
-            .as_mut()
-            .expect("grant storage")
+            .grants_mut()
+            .expect("managed source")
             .index
             .track(holding);
         Ok((holding, revoker))
@@ -239,9 +266,11 @@ impl<const N: usize, Target: Copy + Eq> Tick<N, Target> {
     /// on a retired generation has no work on its replacement.
     pub(crate) fn service_grants(&self, budget: usize) -> Result<(), GrantError> {
         let published = self.state.acquire(|state| {
-            let grants = state.grants.as_ref()?;
+            let grants = state.grants().ok()?;
             match grants.instance {
-                Instance::Published(_) => Some((state.identity(), budget.min(grants.index.len()))),
+                Instance::Published { .. } => {
+                    Some((state.identity(), budget.min(grants.index.len())))
+                }
                 Instance::Vacant { .. } => None,
             }
         })?;
@@ -282,11 +311,11 @@ impl<const N: usize, Target: Copy + Eq> Tick<N, Target> {
     /// accepted wait, including a resolved wait awaiting machine leave, settle.
     pub fn retire_tick(&self, id: TickId) -> Result<(), GrantError> {
         self.state.acquire(|state| {
-            state.check_instance(id)?;
-            if state.level != Level::Shutting || state.has_waits() {
+            let grants = state.check_instance(id)?;
+            if grants.level()? != Level::Shutting || state.has_waits() {
                 return Err(TickError::State.into());
             }
-            let grants = state.grants.as_mut().expect("grant storage");
+            let grants = state.grants_mut()?;
             debug_assert!(grants.index.is_empty());
             grants.instance = Instance::Vacant {
                 previous: Some(id.generation()),

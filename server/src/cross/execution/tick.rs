@@ -132,7 +132,7 @@ pub(super) fn wait<const N: usize, const D: usize>(
             None
         };
         let units = held.access(&current.units.state).expect("Unit");
-        units.check_tick_result_slot(unit)?;
+        units.check_wait_result_slot(unit)?;
         let (binding, continuation) = units.live(unit)?;
         if binding.queue != Queue::Ordinary {
             return Err(Error::Unsupported);
@@ -147,7 +147,7 @@ pub(super) fn wait<const N: usize, const D: usize>(
             let (observations, deadlines) = held
                 .access_pair(&tick.state, &sign.deadlines)
                 .expect("Tick and clock");
-            if let Some(outcome) = observations.immediate() {
+            if let Some(outcome) = observations.immediate()? {
                 return Ok((TickArm::Immediate(outcome), continuation));
             }
             if sign.clock.sample().ok_or(Error::Timing)?.count() >= count {
@@ -412,7 +412,7 @@ fn deliver_tick_result<const N: usize>(
     let unit = original.unit();
     let live = match pool.lifecycle(unit)? {
         Lifecycle::Live => {
-            pool.check_tick_result_slot(unit)?;
+            pool.check_wait_result_slot(unit)?;
             true
         }
         Lifecycle::Ending => false,

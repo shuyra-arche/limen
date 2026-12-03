@@ -14,4 +14,4 @@ pub mod mapping;
 pub use mapping::{ReserveIssuer, RootObservation};
 
 #[cfg(limen_cooperative)]
-mod sign;
+pub mod sign;
