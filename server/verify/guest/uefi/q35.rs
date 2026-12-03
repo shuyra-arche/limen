@@ -104,17 +104,9 @@ pub fn local_controller(
 ) -> LocalApic<'static> {
     let madt = boot.acpi().unwrap().madt().unwrap();
     let probe = Probe::native();
-    let (window, reason) = unsafe { LocalApic::admit(usize::MAX, madt, window, probe) }
-        .err()
-        .expect("wrong processor must retain the window");
-    assert_eq!(reason, apic::Failure::Scope);
-    let controller = unsafe { LocalApic::admit(boot.processor(), madt, window, probe) }
+    unsafe { LocalApic::admit(boot.processor(), madt, window, probe) }
         .ok()
-        .expect("actual local APIC");
-    assert_eq!(controller.launch_state(), apic::launch::State::Idle);
-    assert!(!controller.can_start(boot.processor()));
-    assert!(!controller.can_start(255));
-    controller
+        .expect("actual local APIC")
 }
 
 pub(super) fn startup(boot: &boot::Boot<'_>) -> Startup {
@@ -261,5 +253,5 @@ pub fn inspect_started(Startup::Xapic { controller, .. }: &Startup, _: usize) {
     // ICR completion alone would not prove the AP entered. The shared
     // fixture has already observed the actual minor Ready.
     assert_eq!(controller.launch_state(), apic::launch::State::Idle);
-    boot_diagnostic::write("PASS local-apic startup=1 scope-rejected=1 target-rejected=1\n");
+    boot_diagnostic::write("PASS local-apic startup=1\n");
 }

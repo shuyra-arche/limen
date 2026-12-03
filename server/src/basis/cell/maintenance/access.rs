@@ -1,4 +1,4 @@
-//! Single-sided, linear byte access to an original maintained Cell.
+//! Linear byte access to maintained Cells, transferred as a checked batch.
 
 use core::{marker::PhantomData, mem, ptr};
 
@@ -49,7 +49,7 @@ pub(in crate::basis) struct AccessSpec {
 
 /// A non-authorizing observation of the exact registered use.
 #[derive(Clone, Copy)]
-pub(in crate::basis) struct Check {
+struct Check {
     spec: AccessSpec,
     rights: Rights,
     id: AccessId,
@@ -81,7 +81,7 @@ impl PreparedAccess {
         self.access.id
     }
 
-    pub(in crate::basis) fn check(&self) -> Check {
+    fn check(&self) -> Check {
         Check {
             spec: self.spec,
             rights: self.rights,
@@ -100,7 +100,7 @@ impl AcceptedAccess {
         self.prepared.id()
     }
 
-    pub(in crate::basis) fn check(&self) -> Check {
+    fn check(&self) -> Check {
         self.prepared.check()
     }
 
@@ -238,11 +238,7 @@ impl CellRef {
         }
     }
 
-    pub(in crate::basis) fn check_acceptance(
-        self,
-        held: &mut TurnAccess<'_>,
-        access: Check,
-    ) -> Result<(), Error> {
+    fn check_acceptance(self, held: &mut TurnAccess<'_>, access: Check) -> Result<(), Error> {
         let spec = access.spec;
         self.check_maintenance_control(held, spec.round, spec.control)?;
         check_authority(held, self, spec, access.rights)?;
@@ -255,11 +251,7 @@ impl CellRef {
     }
 
     /// Move the original material after all sides are checked in this Turn.
-    pub(in crate::basis) fn accept_work(
-        self,
-        held: &mut TurnAccess<'_>,
-        prepared: PreparedAccess,
-    ) -> AcceptedAccess {
+    fn accept_work(self, held: &mut TurnAccess<'_>, prepared: PreparedAccess) -> AcceptedAccess {
         let state = self
             .maintained(held, prepared.spec().round)
             .expect("preflighted round");
@@ -291,34 +283,22 @@ impl CellRef {
         check_record(state, access)
     }
 
-    pub(in crate::basis) fn check_cancellation(
-        self,
-        held: &mut TurnAccess<'_>,
-        access: Check,
-    ) -> Result<(), Error> {
+    fn check_cancellation(self, held: &mut TurnAccess<'_>, access: Check) -> Result<(), Error> {
         self.check_settlement(held, access, AccessPhase::Prepared)
     }
 
-    pub(in crate::basis) fn check_finish(
-        self,
-        held: &mut TurnAccess<'_>,
-        access: Check,
-    ) -> Result<(), Error> {
+    fn check_finish(self, held: &mut TurnAccess<'_>, access: Check) -> Result<(), Error> {
         self.check_settlement(held, access, AccessPhase::Accepted)
     }
 
-    pub(in crate::basis) fn cancel_access(self, held: &mut TurnAccess<'_>, access: PreparedAccess) {
+    fn cancel_access(self, held: &mut TurnAccess<'_>, access: PreparedAccess) {
         self.settle(held, access, None);
     }
 
     /// # Safety
     /// The receiver observed actual completion and all relevant Cells
     /// were preflighted in this same Turn. No effect still uses the mapping.
-    pub(in crate::basis) unsafe fn finish_access(
-        self,
-        held: &mut TurnAccess<'_>,
-        access: AcceptedAccess,
-    ) {
+    unsafe fn finish_access(self, held: &mut TurnAccess<'_>, access: AcceptedAccess) {
         self.settle(held, access.prepared, Some(access.storage));
     }
 
@@ -360,4 +340,94 @@ impl CellRef {
         }
         Ok(())
     }
+}
+
+/// Every side owns a distinct physical instance. Reject aliasing before a
+/// batch can consume the first preparation or return the first mapping.
+fn check_distinct<const N: usize>(cells: &[CellRef; N]) -> Result<(), Error> {
+    for (index, cell) in cells.iter().enumerate() {
+        if cells[..index].iter().any(|prior| {
+            ptr::eq(prior.slot(), cell.slot()) || prior.physical().overlaps(cell.physical())
+        }) {
+            return Err(Error::Scope);
+        }
+    }
+    Ok(())
+}
+
+/// Check every exact side before transferring any physical mapping. Rejection
+/// returns every original preparation to the caller, still unconsumed.
+pub(in crate::basis) fn accept_all<const N: usize>(
+    held: &mut TurnAccess<'_>,
+    cells: [CellRef; N],
+    accesses: [PreparedAccess; N],
+) -> Result<[AcceptedAccess; N], (Error, [PreparedAccess; N])> {
+    let checked = (|| {
+        check_distinct(&cells)?;
+        for (cell, access) in cells.into_iter().zip(&accesses) {
+            cell.check_acceptance(held, access.check())?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = checked {
+        return Err((error, accesses));
+    }
+    // No callback, release of the Turn, or rejectable step separates the last
+    // check from these moves. Distinct sides cannot invalidate each other.
+    let mut accesses = accesses.into_iter();
+    Ok(core::array::from_fn(|index| {
+        cells[index].accept_work(held, accesses.next().expect("checked original side"))
+    }))
+}
+
+/// Cancel all original preparations together. A rejected side leaves every
+/// registration and physical mapping in its original owner.
+pub(in crate::basis) fn cancel_all<const N: usize>(
+    held: &mut TurnAccess<'_>,
+    cells: [CellRef; N],
+    accesses: [PreparedAccess; N],
+) -> Result<(), (Error, [PreparedAccess; N])> {
+    let checked = (|| {
+        check_distinct(&cells)?;
+        for (cell, access) in cells.into_iter().zip(&accesses) {
+            cell.check_cancellation(held, access.check())?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = checked {
+        return Err((error, accesses));
+    }
+    for (cell, access) in cells.into_iter().zip(accesses) {
+        cell.cancel_access(held, access);
+    }
+    Ok(())
+}
+
+/// Return every original mapping only after all sides pass settlement checks.
+/// Rejection returns the full accepted custody, without settling either side.
+///
+/// # Safety
+/// The exact original receiver has observed completion of the byte effect.
+/// Nothing can access any of these mappings after that completion publication.
+pub(in crate::basis) unsafe fn finish_all<const N: usize>(
+    held: &mut TurnAccess<'_>,
+    cells: [CellRef; N],
+    accesses: [AcceptedAccess; N],
+) -> Result<(), (Error, [AcceptedAccess; N])> {
+    let checked = (|| {
+        check_distinct(&cells)?;
+        for (cell, access) in cells.into_iter().zip(&accesses) {
+            cell.check_finish(held, access.check())?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = checked {
+        return Err((error, accesses));
+    }
+    for (cell, access) in cells.into_iter().zip(accesses) {
+        // Completion covers the entire batch, whose exact registrations were
+        // checked above under this uninterrupted Turn.
+        unsafe { cell.finish_access(held, access) };
+    }
+    Ok(())
 }

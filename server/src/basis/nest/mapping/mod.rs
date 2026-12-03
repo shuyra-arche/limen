@@ -210,6 +210,26 @@ pub(crate) struct Mapping {
 }
 
 impl Mapping {
+    /// K counts views outside Removing; R counts every unsettled view.
+    /// Explicit closure is independent: a closed Mapping may still have K > 0.
+    fn retain_projection(&mut self) {
+        self.not_removing += 1;
+        self.retained += 1;
+    }
+
+    fn begin_projection_removal(&mut self) {
+        assert!(self.not_removing > 0 && self.not_removing <= self.retained);
+        self.not_removing -= 1;
+    }
+
+    fn settle_projection(&mut self) {
+        assert!(
+            self.retained > self.not_removing,
+            "an original Removing view"
+        );
+        self.retained -= 1;
+    }
+
     pub(crate) fn admits_project(&self) -> bool {
         !self.explicitly_closed && self.not_removing != 0
     }
@@ -400,6 +420,9 @@ impl MappingIndex {
     }
 
     fn settle(&mut self, id: MappingId) {
+        let original = self.original(id).expect("retained Mapping");
+        assert_eq!(original.retained, 0, "every original Projection settled");
+        assert_eq!(original.not_removing, 0);
         let key = self.key(id);
         self.tree.remove(key.slot());
         self.entries.detach(key).expect("original indexed Mapping");
@@ -482,8 +505,8 @@ impl Nest {
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
             state.record(binding.id())?;
-            let projection = state.view(id)?.projection;
-            if projection.current.revision != revision {
+            let projection = state.refresh_view(id)?.projection;
+            if projection.revision() != revision {
                 return Err(Error::Scope);
             }
             if projection
@@ -495,7 +518,7 @@ impl Nest {
             receiver.attach(held, id, revision)?;
             held.access(binding.state())
                 .expect("original Nest")
-                .view(id)
+                .refresh_view(id)
                 .expect("validated original Projection")
                 .projection
                 .retirement = Some(receiver);

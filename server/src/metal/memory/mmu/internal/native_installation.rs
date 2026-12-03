@@ -44,19 +44,15 @@ pub(super) unsafe trait NativeInstallation {
 
     /// # Safety
     /// The original local owner has initialized the private table.
-    #[cfg(limen_cooperative)]
     unsafe fn order_table();
     /// # Safety
     /// The caller retains the actual edited tree under its admitted context.
-    #[cfg(limen_cooperative)]
     unsafe fn synchronize_tree();
     /// # Safety
     /// The caller retains the actual edited leaf and its admitted context.
-    #[cfg(limen_cooperative)]
     unsafe fn synchronize_leaf(address: InternalAddress);
     /// # Safety
     /// The requester holds the local instruction scope and the image producer
     /// has published the underlying Normal RAM to the point of unification.
-    #[cfg(limen_cooperative)]
     unsafe fn synchronize_instructions();
 }

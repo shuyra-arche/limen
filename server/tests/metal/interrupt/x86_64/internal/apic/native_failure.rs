@@ -89,12 +89,17 @@ fn check_failure(startup: &mut Startup, target: usize) {
     assert_eq!(controller.launch_state(), expected);
     assert_eq!(FAILURE_DELAY_CALLS.load(Ordering::Relaxed), 2);
     assert!(!OTHER_MINOR.ready());
-    boot_diagnostic::write("PASS local-apic-failure before=1 after-init=1 retained=1 blocked=2\n");
+    boot_diagnostic::write(
+        "PASS local-apic-failure target-rejected=1 before=1 after-init=1 retained=1 blocked=2\n",
+    );
 }
 
 pub fn check(boot: Boot<'_>) {
     let view = fixture::check_handoff(&boot, Some(&MINOR));
     let mut startup = fixture::inspect(&boot, &view);
+    let Startup::Xapic { controller, .. } = &startup;
+    assert!(!controller.can_start(boot.processor()));
+    assert!(!controller.can_start(255));
     check_failure(&mut startup, fixture::target());
     // Keep the original uncertain launch resident through shutdown.
     assert!(!MINOR.ready());

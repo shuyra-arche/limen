@@ -78,7 +78,7 @@ fn platform_record_is_bounded_and_rejects_unsupported_combinations() {
 
     let machine = Machine::admit(Architecture::Riscv64, BinaryFormat::Elf, original).unwrap();
     assert_eq!(machine.board, "virt,aia=aplic,aclint=on");
-    assert_eq!(machine.cpu, Some("rv64,sstc=false"));
+    assert_eq!(machine.cpu.as_deref(), Some("rv64,sstc=false"));
     assert_eq!(machine.platform.processors, 1);
     for (vector, expected) in [
         (platform::Vector::V128, "rv64,sstc=false,v=true,vlen=128"),
@@ -92,7 +92,8 @@ fn platform_record_is_bounded_and_rejects_unsupported_combinations() {
         assert_eq!(
             Machine::admit(Architecture::Riscv64, BinaryFormat::Elf, vector_platform)
                 .unwrap()
-                .cpu,
+                .cpu
+                .as_deref(),
             Some(expected)
         );
     }
@@ -107,7 +108,8 @@ fn platform_record_is_bounded_and_rejects_unsupported_combinations() {
     assert_eq!(
         Machine::admit(Architecture::Riscv64, BinaryFormat::Elf, single)
             .unwrap()
-            .cpu,
+            .cpu
+            .as_deref(),
         Some("rv64,sstc=false,d=false")
     );
     for invalid in [
@@ -140,6 +142,171 @@ fn platform_record_is_bounded_and_rejects_unsupported_combinations() {
     }
     assert!(Machine::admit(Architecture::Riscv64, BinaryFormat::Pe, original).is_err());
     assert!(Machine::admit(Architecture::X86_64, BinaryFormat::Elf, original).is_err());
+}
+
+#[test]
+fn riscv64_cpu_options_preserve_parameters_and_rejections() {
+    use object::{Architecture, BinaryFormat};
+    use platform::{Board, Firmware, Floating, Interrupt, Iommu, Machine, Serial, Setting, Vector};
+
+    let original = Platform {
+        board: Board::Virt,
+        firmware: Firmware::OpenSbi,
+        interrupt: Interrupt::Plic,
+        processors: 4,
+        aclint: false,
+        sstc: Setting::Default,
+        floating: Floating::Default,
+        vector: Vector::Default,
+        iommu: Iommu::None,
+        serial: Serial::Default,
+        devices: [None; 4],
+    };
+    let settings = [Setting::Default, Setting::On, Setting::Off];
+    for (floating, vector, expected) in [
+        (
+            Floating::Default,
+            Vector::Default,
+            ["rv64", "rv64,sstc=true", "rv64,sstc=false"],
+        ),
+        (
+            Floating::Default,
+            Vector::V128,
+            [
+                "rv64,v=true,vlen=128",
+                "rv64,sstc=true,v=true,vlen=128",
+                "rv64,sstc=false,v=true,vlen=128",
+            ],
+        ),
+        (
+            Floating::Default,
+            Vector::V256,
+            [
+                "rv64,v=true,vlen=256",
+                "rv64,sstc=true,v=true,vlen=256",
+                "rv64,sstc=false,v=true,vlen=256",
+            ],
+        ),
+        (
+            Floating::Single,
+            Vector::Default,
+            [
+                "rv64,d=false",
+                "rv64,sstc=true,d=false",
+                "rv64,sstc=false,d=false",
+            ],
+        ),
+    ] {
+        for (sstc, expected) in settings.into_iter().zip(expected) {
+            let selected = Platform {
+                sstc,
+                floating,
+                vector,
+                ..original
+            };
+            let machine =
+                Machine::admit(Architecture::Riscv64, BinaryFormat::Elf, selected).unwrap();
+            assert_eq!(
+                machine.cpu.as_deref(),
+                Some(expected),
+                "{sstc:?}, {floating:?}, {vector:?}",
+            );
+        }
+    }
+    for (floating, vector, expected) in [
+        (Floating::Single, Vector::V128, "full V requires D"),
+        (Floating::Single, Vector::V256, "full V requires D"),
+        (Floating::Single, Vector::Avx, "full V requires D"),
+        (Floating::Single, Vector::Sve128, "full V requires D"),
+        (Floating::Single, Vector::Sme128, "full V requires D"),
+        (
+            Floating::Default,
+            Vector::Avx,
+            "unsupported vector profile for RV64",
+        ),
+        (
+            Floating::Default,
+            Vector::Sve128,
+            "unsupported vector profile for RV64",
+        ),
+        (
+            Floating::Default,
+            Vector::Sme128,
+            "unsupported vector profile for RV64",
+        ),
+    ] {
+        for sstc in settings {
+            let selected = Platform {
+                sstc,
+                floating,
+                vector,
+                ..original
+            };
+            let error =
+                Machine::admit(Architecture::Riscv64, BinaryFormat::Elf, selected).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                expected,
+                "{sstc:?}, {floating:?}, {vector:?}",
+            );
+        }
+    }
+}
+
+#[test]
+fn uefi_cpu_options_preserve_defaults_and_extensions() {
+    use object::{Architecture, BinaryFormat};
+    use platform::{Board, Firmware, Floating, Interrupt, Iommu, Machine, Serial, Setting, Vector};
+
+    let arm = Platform {
+        board: Board::Virt,
+        firmware: Firmware::Aavmf,
+        interrupt: Interrupt::GicV3,
+        processors: 4,
+        aclint: false,
+        sstc: Setting::Default,
+        floating: Floating::Default,
+        vector: Vector::Default,
+        iommu: Iommu::None,
+        serial: Serial::Default,
+        devices: [None; 4],
+    };
+    let x86 = Platform {
+        board: Board::Q35,
+        firmware: Firmware::Ovmf,
+        interrupt: Interrupt::Apic,
+        ..arm
+    };
+    for (architecture, original, vector, expected) in [
+        (
+            Architecture::Aarch64,
+            arm,
+            Vector::Default,
+            Some("cortex-a57"),
+        ),
+        (
+            Architecture::Aarch64,
+            arm,
+            Vector::Sve128,
+            Some("max,sme=off,sve-max-vq=2"),
+        ),
+        (
+            Architecture::Aarch64,
+            arm,
+            Vector::Sme128,
+            Some("max,sme=on,sme_fa64=on,sme128=on,sve-max-vq=2"),
+        ),
+        (Architecture::X86_64, x86, Vector::Default, None),
+        (Architecture::X86_64, x86, Vector::Avx, Some("max")),
+    ] {
+        let selected = Platform { vector, ..original };
+        let machine = Machine::admit(architecture, BinaryFormat::Pe, selected).unwrap();
+        assert_eq!(
+            machine.cpu.as_deref(),
+            expected,
+            "{architecture:?}, {vector:?}"
+        );
+    }
 }
 
 #[test]

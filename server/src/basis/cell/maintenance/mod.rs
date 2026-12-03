@@ -26,10 +26,20 @@ pub enum MaintenanceMode {
 /// After identifies the exact last canceled or completed exception.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MaintenancePhase {
-    Draining { next: usize },
-    Synchronizing { after: Option<AccessId> },
-    Quiescent { after: Option<AccessId> },
-    Accessing { access: AccessId },
+    Draining {
+        next: usize,
+    },
+    Synchronizing {
+        after: Option<AccessId>,
+    },
+    Quiescent {
+        after: Option<AccessId>,
+    },
+    /// An exception remains registered, including preparation and completed
+    /// byte work awaiting settlement. This is not an execution observation.
+    Accessing {
+        access: AccessId,
+    },
 }
 
 /// Progress between exception uses. An outstanding use is discovered from its
@@ -289,13 +299,16 @@ impl CellRef {
         Ok(())
     }
 
-    /// Consume an exit already preflighted in this same uninterrupted Turn.
-    pub(in crate::basis) fn commit_maintenance_exit(
+    /// Check the exact live boundary immediately before changing the gate.
+    /// Earlier preflight in the same Turn does not replace this check.
+    pub(in crate::basis) fn finish_maintenance_exit(
         self,
         held: &mut TurnAccess<'_>,
         id: MaintenanceId,
+        after: Option<AccessId>,
         exit: MaintenanceExit,
-    ) {
+    ) -> Result<(), Error> {
+        self.check_maintenance_exit(held, id, after)?;
         let state = self
             .maintained(held, id)
             .expect("preflighted physical exit");
@@ -303,6 +316,7 @@ impl CellRef {
             MaintenanceExit::Open => Admission::Open,
             MaintenanceExit::Shut => Admission::Shut,
         };
+        Ok(())
     }
 
     pub(super) fn check_conversion(
@@ -315,6 +329,7 @@ impl CellRef {
     }
 
     pub(super) fn finish_conversion(self, held: &mut TurnAccess<'_>, source: ConversionSource) {
-        self.commit_maintenance_exit(held, source.round, MaintenanceExit::Shut);
+        self.finish_maintenance_exit(held, source.round, source.after, MaintenanceExit::Shut)
+            .expect("preflighted conversion boundary remains protected");
     }
 }

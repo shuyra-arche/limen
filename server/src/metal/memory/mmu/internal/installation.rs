@@ -29,7 +29,6 @@ mod bound {
     }
 
     impl Context {
-        #[cfg(limen_cooperative)]
         pub(in crate::metal::memory::mmu::internal) fn on_processor(
             self,
             processor: usize,
@@ -40,12 +39,12 @@ mod bound {
         // AP startup can preserve different debug-extension and machine-check
         // settings. Neither bit changes page-table interpretation. Compare
         // every other control and retain these two exact target-local bits.
-        #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+        #[cfg(target_arch = "x86_64")]
         pub(in crate::metal::memory::mmu::internal) fn local_cr4_flags(self) -> u8 {
             (self.controls.cr4 & ((1 << 3) | (1 << 6))) as u8
         }
 
-        #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+        #[cfg(target_arch = "x86_64")]
         pub(in crate::metal::memory::mmu::internal) fn with_local_cr4_flags(
             mut self,
             flags: u8,
@@ -59,12 +58,10 @@ mod bound {
         }
 
         /// Verify the actual local controls, not merely the last recorded write.
-        #[cfg(limen_cooperative)]
         pub(crate) fn is_current(self) -> bool {
             Native::check(self.processor).is_ok() && unsafe { Native::observe() } == self.controls
         }
 
-        #[cfg(limen_cooperative)]
         pub(crate) fn processor(self) -> usize {
             self.processor
         }
@@ -202,7 +199,6 @@ mod bound {
 
         /// Synchronize one actual leaf under the same confirmed local scope.
         /// A context change is not a substitute for this completion.
-        #[cfg(limen_cooperative)]
         pub(crate) unsafe fn synchronize_leaf(
             &self,
             expected: Context,
@@ -227,13 +223,11 @@ mod bound {
         }
 
         /// Order the initialized private child before its non-leaf Make.
-        #[cfg(limen_cooperative)]
         pub(crate) unsafe fn order_table(&self) {
             unsafe { Native::order_table() };
         }
 
         /// Complete non-leaf publication over the original local tree.
-        #[cfg(limen_cooperative)]
         pub(crate) unsafe fn synchronize_tree(&self, expected: Context) -> Result<(), SwitchError> {
             let (_, observed) = self.confirmed_native().map_err(|error| match error {
                 SwitchError::Unconfirmed => SwitchError::Current,

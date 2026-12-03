@@ -34,9 +34,9 @@ for retry. The image retains its Terminal for dispatch and uses
 processors. Processor retains a launch with uncertain delivery.
 
 Establishment requires an ordinary major Executor with a fixed Turn node
-supply. The Direct profile allows Cage and needs three nodes. LocalNest
-also retains Nest and needs four. The terminal commit uses one node each for
-Unit, Room and each retained binding owner. The original major can settle
+supply. The Direct profile allows Cage and needs three nodes. The Context
+profile also retains Nest and needs four. The terminal commit uses one node
+each for Unit, Room and each retained binding owner. The original major can settle
 dormant and Ending Units before any Room participation. This profile keeps
 the major Executor and its supply resident for the lifetime of the Room.
 Ordinary and funded attachment require the same minimum from each worker.
@@ -48,17 +48,21 @@ stack and any bindings in one operation. No new stack or record is needed for
 recovery. This profile keeps the original Executor available and has no
 processor detach or CPU removal operation.
 
-The RV64 compiler layout includes a 176-byte Unit record, a 104-byte Room,
-a 152-byte participant slot, a 160-byte prepaid Period record and a
-33,536-byte dispatcher with its 32 KiB stack. The dispatcher's 248-byte
-accounting record is included in that size. A 216-byte `PreparedFund` owns
-the original supplies until attachment commits. The former 224-byte resident
-Fund is gone. Each Unit pool retains its original two 16 KiB stacks.
+With `nightly-2026-11-25`, the RV64 compiler layout includes a 320-byte Unit
+record, a 104-byte Room, a 152-byte participant slot, a 160-byte prepaid Period
+record and a 66,352-byte dispatcher including its 64 KiB stack and 248-byte
+accounting record. A 216-byte `PreparedFund` owns the original supplies until
+attachment commits. The Unit pool's `Stacks` supply occupies 33,632 bytes,
+including its two default 16 KiB stacks and continuations. These are compiler
+layout observations from `cargo rustc --locked -p limen-server --target
+riscv64gc-unknown-none-elf -- -Zprint-type-sizes`, not ABI guarantees or peak
+stack-use measurements.
 
 After trusted entry the image calls `DispatchSet::run` with its resident
 `RuntimeEntry`. Processor binds one machine record to the current Executor
-and transfers to that record's 32 KiB dispatcher stack. The entry's input
-stays in its own permanent storage. The image settles or transfers
+and transfers to that record's resident dispatcher stack (64 KiB on RV64,
+32 KiB on the UEFI targets). The entry's input stays in its own permanent
+storage. The image settles or transfers
 obligations of the abandoned frames before switching. Any firmware borrows
 or outstanding machine effects retain their own retirement conditions.
 The callback calls `cross::execution::attach` with the matching Room and
@@ -75,6 +79,16 @@ compatible processor and yields without retaining processor-local resources.
 The fixed-local profile uses `create_local` to bind each Unit to an exact
 installed Nest and optional Cage. Dispatch rechecks that Unit’s original
 Nest before admitting an occupancy. The matching End returns its reference.
+
+The Unit stores one `ExecutionMemory`: the trusted `Direct` profile or a
+`Context` with its original `ExecutionRef` and exact native association.
+The logical reference and native association cannot be independently absent
+or replaced during the published Unit's lifetime. The Context owner still
+owns logical state and Metal owns the actual installed machine state;
+dispatch revalidates both under the joint protection after any snapshot.
+`Direct` retains the trusted entry's actual resident code, stack and machine
+profile obligations. It does not admit arbitrary direct execution. Cage
+custody and optional native segment supply remain independent relationships.
 
 ## Dispatch and settlement
 
@@ -93,6 +107,14 @@ on its own stack. The dispatcher observes its stopped occupancy with
 `DispatchSet::pending_leave` and accepts native stop through
 `DispatchSet::request_stop`. Room matches the private Metal receipt to the exact current
 occupancy before making the Unit ready again or releasing the admission.
+
+The private receipt is replayable evidence: Metal retains the original
+`Stopped` record until settlement succeeds. A failed acquire or stale
+occupancy does not consume that record. The same protected commit updates
+Room's placement and clears the original machine receipt. Admission and
+occupancy sequences never wrap; participants retain their original slots
+because this profile has no detach or slot reuse.
+
 Unit and Room each own a Turn. Admission and settlement acquire both
 in canonical order. Unit-only and Room-only operations acquire their own Turn. Metal rejects a switch while the processor has
 active synchronization participation. The acquisition ends its
@@ -142,6 +164,17 @@ its native receiver can acquire and complete the interrupt. Sign retains
 any Due work that still owes the exact machine leave. This local
 configuration takes deadline publications from Units fixed to the same
 processor.
+
+This is the original Room established by consuming the one-shot Major;
+the current construction interface does not admit a second Room on that
+Executor. Sign itself stores the clock and exact waiting targets, not a
+multi-Room routing table. Any future independent Room admission must also
+establish how every accepted wait reaches its original settlement owner.
+
+Scheduled and Due describe the expiry index, not a general WaitOutcome or
+completed cleanup. Exact withdrawal preserves the outcome decision at its
+real owner. Full Tick resources, multi-source Tock resolution, request waits
+and Copy delivery still require their own implementation and verification.
 
 ## RV64 terminal stop
 

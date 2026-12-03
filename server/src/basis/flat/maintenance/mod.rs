@@ -324,7 +324,7 @@ impl Flat {
             MaintenanceResult::Opened => MaintenanceExit::Open,
             MaintenanceResult::Released | MaintenanceResult::Converted => MaintenanceExit::Shut,
         };
-        cell.commit_maintenance_exit(held, round, exit);
+        cell.finish_maintenance_exit(held, round, after, exit)?;
         self.finish_request(held, at, ticket, active, after, result);
         Ok(())
     }

@@ -38,11 +38,11 @@ fn artifact(root: &Path, source: char, sample: u64) {
     evidence::json(
         &root.join("benchmark-context.json"),
         &json!({
-            "schema": 2, "target": "riscv64gc-unknown-none-elf", "profile": "bench",
+            "schema": 3, "target": "riscv64gc-unknown-none-elf", "profile": "bench",
             "rustc": "rustc fixture", "cargo": "cargo fixture",
             "host_kernel": "fixture", "host_os": "fixture", "host_cpu": "fixture",
             "host_cpus": "4", "host_cpu_quota": "max 100000",
-            "execution_sha256": digest, "qemu_sha256": digest,
+            "execution_sha256": digest,
         }),
     )
     .unwrap();
@@ -77,7 +77,8 @@ fn artifact(root: &Path, source: char, sample: u64) {
     .unwrap();
     evidence::json(
         &image.join("tools.json"),
-        &json!({"qemu": "fixture", "runner_sha256": digest}),
+        &json!({"qemu": "fixture", "qemu_path": "/tools/qemu", "qemu_sha256": digest,
+            "runner_sha256": digest}),
     )
     .unwrap();
     let log = format!(
@@ -129,6 +130,78 @@ fn comparison_rejects_changed_context_and_incomplete_evidence() {
 
     fs::remove_file(after.join("bench/image/measurement.json")).unwrap();
     assert!(Artifact::read(&after).is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn comparison_uses_the_executed_qemu_digest_not_its_version_or_path() {
+    let root = std::env::temp_dir().join(format!("kernel-compare-qemu-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let before = root.join("before");
+    let after = root.join("after");
+    artifact(&before, 'a', 100);
+    artifact(&after, 'b', 150);
+    let baseline = Artifact::read(&before).unwrap();
+    let path = after.join("bench/image/tools.json");
+    let mut tools: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+
+    tools["qemu_path"] = json!("/another/installation/qemu");
+    evidence::json(&path, &tools).unwrap();
+    let candidate = Artifact::read(&after).unwrap();
+    let unchanged = report(&baseline, &candidate).unwrap();
+    assert_eq!(unchanged["series"].as_array().unwrap().len(), 1);
+
+    // A different executable can print the exact same QEMU version.
+    tools["qemu_sha256"] = json!("b".repeat(64));
+    evidence::json(&path, &tools).unwrap();
+    let changed = Artifact::read(&after).unwrap();
+    let refused = report(&baseline, &changed).unwrap();
+    assert_eq!(refused["series"], json!([]));
+    assert_eq!(
+        refused["uncompared"][0]["reason"],
+        "different machine or series definition"
+    );
+    assert!(super::compare(&before, &after).is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn artifact_requires_per_run_qemu_identity_without_context_fallback() {
+    let root = std::env::temp_dir().join(format!("kernel-qemu-evidence-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    artifact(&root, 'a', 100);
+    let path = root.join("bench/image/tools.json");
+    let original: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for invalid in [json!(null), json!("a".repeat(63)), json!("g".repeat(64))] {
+        let mut tools = original.clone();
+        tools["qemu_sha256"] = invalid;
+        evidence::json(&path, &tools).unwrap();
+        assert!(Artifact::read(&root).is_err());
+    }
+    let mut tools = original.clone();
+    tools.as_object_mut().unwrap().remove("qemu_sha256");
+    evidence::json(&path, &tools).unwrap();
+    assert!(Artifact::read(&root).is_err());
+    for invalid in [json!(null), json!(""), json!("relative/qemu")] {
+        let mut tools = original.clone();
+        tools["qemu_path"] = invalid;
+        evidence::json(&path, &tools).unwrap();
+        assert!(Artifact::read(&root).is_err());
+    }
+    evidence::json(&path, &original).unwrap();
+    assert!(Artifact::read(&root).is_ok());
+
+    let context_path = root.join("benchmark-context.json");
+    let mut context: serde_json::Value =
+        serde_json::from_slice(&fs::read(&context_path).unwrap()).unwrap();
+    context["qemu_sha256"] = json!("b".repeat(64));
+    evidence::json(&context_path, &context).unwrap();
+    assert!(Artifact::read(&root).is_err());
+    for schema in [2, 99] {
+        context["schema"] = json!(schema);
+        evidence::json(&context_path, &context).unwrap();
+        assert!(Artifact::read(&root).is_err());
+    }
     fs::remove_dir_all(root).unwrap();
 }
 

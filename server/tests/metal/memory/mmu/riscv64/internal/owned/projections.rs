@@ -448,6 +448,16 @@ pub(super) fn check(
                 owner.nest().mapping_projection_counts(mapping.mapping()),
                 Ok((0, 1))
             );
+            // Re-observing an explicitly closed view cannot decrement K
+            // again or discard the retained native retirement obligation.
+            assert_eq!(
+                owner.nest().observe_projection(inline).unwrap().phase,
+                nest::ProjectionPhase::Removing
+            );
+            assert_eq!(
+                owner.nest().mapping_projection_counts(mapping.mapping()),
+                Ok((0, 1))
+            );
             assert_eq!(
                 unsafe { owner.advance_projection(inline, Fast) },
                 Ok(ProjectionProgress::Removed)

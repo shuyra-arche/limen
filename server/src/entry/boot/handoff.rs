@@ -90,7 +90,7 @@ impl<'a> Boot<'a> {
     }
 
     /// CPU scope already checked at the SBI handoff.
-    #[cfg(limen_firmware = "sbi")]
+    #[cfg(limen_handoff = "sbi")]
     pub fn riscv_cpus(&self) -> &'a crate::metal::processor::treaty::RiscvCpus<'a> {
         self.descriptions
             .cpus
@@ -98,7 +98,8 @@ impl<'a> Boot<'a> {
             .expect("admitted SBI CPU scope")
     }
 
-    #[cfg(limen_firmware = "sbi")]
+    /// Services probed and retained at this image's SBI handoff.
+    #[cfg(limen_handoff = "sbi")]
     pub fn sbi_services(&self) -> crate::metal::platform::firmware::treaty::sbi::SbiServices {
         self.descriptions.sbi.expect("admitted SBI services")
     }

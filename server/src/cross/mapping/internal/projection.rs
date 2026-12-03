@@ -584,7 +584,7 @@ impl Editor<'_, '_, '_> {
                 let effect = self.work.effect(effect_ticket(original.projection, id)?)?;
                 if effect.phase() != TranslationPhase::Active
                     || NestRange::from(effect.range()) != original.range
-                    || rights(effect.access()) != original.projection.current.rights
+                    || rights(effect.access()) != original.projection.rights()
                 {
                     return Err(Error::State);
                 }
@@ -657,7 +657,7 @@ impl Editor<'_, '_, '_> {
                 let translation = self.work.editing(ticket);
                 if effect_ticket(original.projection, id)? != ticket
                     || original.range != translation.range().into()
-                    || original.projection.current.revision.checked_add(1) != Some(target.revision)
+                    || original.projection.revision().checked_add(1) != Some(target.revision)
                 {
                     return Err(Error::State);
                 }
@@ -953,20 +953,20 @@ impl Editor<'_, '_, '_> {
             .transpose()
             .map_err(Error::Cell)?;
         let (effect, range, original_rights) = binding.state().acquire(|state| {
-            let original = state.view(id)?;
+            let original = state.refresh_view(id)?;
             if original.projection.phase() != ProjectionPhase::Active {
                 return Err(Error::Busy);
             }
             if !ptr::eq(original.projection.qualification, qualification) {
                 return Err(Error::Scope);
             }
-            if original.projection.current.revision != revision {
+            if original.projection.revision() != revision {
                 return Err(Error::State);
             }
             Ok((
                 original.projection.effect_position(),
                 original.range,
-                original.projection.current.rights,
+                original.projection.rights(),
             ))
         })??;
         let leaf = match (original_rights, rights, input.is_some()) {
@@ -1048,11 +1048,11 @@ impl Editor<'_, '_, '_> {
             self.root.installed().ok_or(Error::Scope)?;
             let revision = admission.with_view(binding, held, qualification, |view, _| {
                 if view.projection.phase() != ProjectionPhase::Active
-                    || !view.projection.current.rights.covers(publish.rights)
+                    || !view.projection.rights().covers(publish.rights)
                 {
                     return Err(Error::Shut);
                 }
-                Ok(view.projection.current.revision)
+                Ok(view.projection.revision())
             })?;
             publish.record(held, id, revision);
             Ok(id)

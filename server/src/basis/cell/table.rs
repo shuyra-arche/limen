@@ -159,7 +159,6 @@ unsafe impl MmuTableMaterial for CellPage {
         Ok(unsafe { self.cell.thaw(&mut held.0, &self.access) }?)
     }
 
-    #[cfg(limen_cooperative)]
     unsafe fn live(
         &self,
         held: &mut PageTurn<'_>,
@@ -335,7 +334,6 @@ impl Cell {
 
     /// Locate the bytes of this exact accepted, retained table use. The
     /// caller keeps both owners protected during any native access.
-    #[cfg(limen_cooperative)]
     pub(crate) fn retained_table(
         &self,
         held: &mut CellTurn<'_>,

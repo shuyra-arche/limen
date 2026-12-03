@@ -1,12 +1,15 @@
 //! Resolve and attach the boot material selected by the admitted platform.
-use super::variable;
 use crate::platform::Firmware;
 use crate::{Result, evidence, require};
 use std::{
-    fs,
+    env, fs,
     path::{Path, PathBuf},
     process::Command,
 };
+
+fn variable(name: &str, default: &str) -> String {
+    env::var(name).unwrap_or_else(|_| default.into())
+}
 
 #[derive(Clone, Copy)]
 enum Uefi {

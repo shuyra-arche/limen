@@ -170,9 +170,25 @@ fn finish(unit: UnitId, occupancy: Occupancy, value: u64) {
     .expect("matching actual leave");
     assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ending));
+    let cage = execution.units.cage(unit).unwrap();
+    let retained = cage.map(|space| space.counts().unwrap());
+    // Released admission is not permission to select a different End or
+    // release the original binding before the terminal settlement commits.
+    assert_eq!(
+        handoff::stop_dormant(&execution.units, &execution.room, unit),
+        Err(Error::UnitNotLive)
+    );
+    assert!(execution.units.cage(unit).unwrap() == cage);
+    assert_eq!(cage.map(|space| space.counts().unwrap()), retained);
     handoff::finish_end(&execution.units, &execution.room, unit).expect("released admission");
     let end = End::Returned { value };
     assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ended(end)));
+    assert_eq!(
+        handoff::stop_dormant(&execution.units, &execution.room, unit),
+        Err(Error::UnitNotLive)
+    );
+    assert_eq!(execution.units.lifecycle(unit), Ok(Lifecycle::Ended(end)));
+    assert!(execution.units.cage(unit).unwrap().is_none());
     assert_eq!(
         handoff::finish_end(&execution.units, &execution.room, unit),
         Ok(())
@@ -264,9 +280,16 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
         unsafe { handoff::create_in_cage(&execution.units, first, space_ref) }.expect("first unit");
     let dormant = unsafe { handoff::create(&execution.units, abandoned) }.expect("dormant unit");
     assert_eq!(
-        unsafe { handoff::create(&execution.units, second) },
+        unsafe { handoff::create_in_cage(&execution.units, second, space_ref) },
         Err(Error::Capacity)
     );
+    assert_eq!(space_ref.counts(), Ok((1, 0)));
+    assert_eq!(
+        handoff::finish_end(&execution.units, &execution.room, a),
+        Err(Error::UnitNotEnding)
+    );
+    assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Live));
+    assert_eq!(space_ref.counts(), Ok((1, 0)));
     assert_eq!(
         handoff::enter(
             &execution.units,
