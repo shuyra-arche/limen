@@ -18,8 +18,6 @@ execution=$(git -c safe.directory="$PWD" ls-files --stage -- \
     ':(exclude,glob)**/*.md' | sha256sum | cut -d ' ' -f1)
 cpu=$(awk -F: '/^(vendor_id|cpu family|model[[:space:]]|model name|stepping|microcode|flags)[[:space:]]*:/ {print}' /proc/cpuinfo | sort -u)
 [[ -n "$cpu" ]]
-qemu=$(command -v "qemu-system-${LIMEN_TEST_ARCH:?guest architecture required}")
-qemu_hash=$(sha256sum "$qemu" | cut -d ' ' -f1)
 quota=unavailable
 if [[ -r /sys/fs/cgroup/cpu.max ]]; then quota=$(cat /sys/fs/cgroup/cpu.max); fi
 
@@ -27,7 +25,6 @@ jq -n \
     --arg target "$LIMEN_TEST_TARGET" \
     --arg profile bench \
     --arg execution_sha256 "$execution" \
-    --arg qemu_sha256 "$qemu_hash" \
     --arg rustc "$(cat .integration/rustc.txt)" \
     --arg cargo "$(cat .integration/cargo.txt)" \
     --arg host_kernel "$(uname -srm)" \
@@ -35,6 +32,6 @@ jq -n \
     --arg host_cpu "$cpu" \
     --arg host_cpus "$(nproc)" \
     --arg host_cpu_quota "$quota" \
-    '{schema: 2, $target, $profile, $execution_sha256, $qemu_sha256, $rustc, $cargo,
+    '{schema: 3, $target, $profile, $execution_sha256, $rustc, $cargo,
       $host_kernel, $host_os, $host_cpu, $host_cpus, $host_cpu_quota}' \
     > .integration/benchmark-context.json

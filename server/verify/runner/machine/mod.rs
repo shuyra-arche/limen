@@ -1,22 +1,20 @@
 //! Prepare an admitted QEMU machine and its run-specific boot material.
 use crate::platform::{self, Machine, Purpose};
-use crate::{Result, evidence, require};
-use std::{env, path::Path, process::Command};
+use crate::{Result, evidence};
+use std::{path::Path, process::Command};
 
 mod boot;
+mod qemu;
 
-fn variable(name: &str, default: &str) -> String {
-    env::var(name).unwrap_or_else(|_| default.into())
-}
-
-fn command(machine: &Machine, image: &Path, directory: &Path, observe: bool) -> Result<Command> {
+fn command(
+    qemu: &qemu::Qemu,
+    machine: &Machine,
+    image: &Path,
+    directory: &Path,
+    observe: bool,
+) -> Result<Command> {
     let architecture = machine.architecture;
-    let mut command = Command::new(match architecture {
-        "riscv64" => variable("QEMU_RISCV64", "qemu-system-riscv64"),
-        "aarch64" => variable("QEMU_AARCH64", "qemu-system-aarch64"),
-        "x86_64" => variable("QEMU_X86_64", "qemu-system-x86_64"),
-        _ => return Err("unsupported architecture".into()),
-    });
+    let mut command = qemu.command();
     let count = machine.platform.processors.to_string();
     let accel = if architecture == "riscv64" {
         "tcg,thread=multi"
@@ -100,31 +98,8 @@ pub fn prepare(image: &Path, purpose: Purpose, directory: &Path, observe: bool) 
             "image_sha256": evidence::digest(image)?,
         }),
     )?;
-    let command = command(&machine, image, directory, observe)?;
-    let version = output(Command::new(command.get_program()).arg("--version"))?;
-    require(
-        version
-            .lines()
-            .next()
-            .and_then(|line| line.split_whitespace().nth(3))
-            == Some(include_str!("../../qemu.version").trim()),
-        "unexpected QEMU version",
-    )?;
-    evidence::json(
-        &directory.join("tools.json"),
-        &serde_json::json!({
-            "qemu": version,
-            "runner_sha256": evidence::digest(&env::current_exe()?)?,
-        }),
-    )?;
+    let qemu = qemu::Qemu::select(machine.architecture)?;
+    let command = command(&qemu, &machine, image, directory, observe)?;
+    qemu.record(directory)?;
     Ok(command)
-}
-
-fn output(command: &mut Command) -> Result<String> {
-    let result = command.output()?;
-    require(
-        result.status.success(),
-        format!("{command:?}: {}", String::from_utf8_lossy(&result.stderr)),
-    )?;
-    Ok(String::from_utf8(result.stdout)?.trim().into())
 }

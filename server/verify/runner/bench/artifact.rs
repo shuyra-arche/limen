@@ -62,7 +62,14 @@ impl Artifact {
             .to_owned();
         hash(&source, 40)?;
         let context = read(&root.join("benchmark-context.json"))?;
-        require(context["schema"] == 2, "unsupported benchmark context")?;
+        require(
+            context["schema"] == 3,
+            "benchmark comparison requires context schema 3 and per-run QEMU identity; collect new evidence",
+        )?;
+        require(
+            context.get("qemu_sha256").is_none(),
+            "QEMU identity belongs to each execution receipt, not the benchmark context",
+        )?;
         for name in [
             "target",
             "profile",
@@ -78,7 +85,6 @@ impl Artifact {
         }
         require(context["profile"] == "bench", "not an optimized benchmark")?;
         hash(field(&context, "execution_sha256")?, 64)?;
-        hash(field(&context, "qemu_sha256")?, 64)?;
         for tool in ["rustc", "cargo"] {
             let recorded = fs::read_to_string(root.join(format!("{tool}.txt")))?;
             require(
@@ -153,10 +159,17 @@ impl Artifact {
             firmware.as_object_mut().unwrap().remove("code");
             let tools = read(&directory.join("tools.json"))?;
             hash(field(&tools, "runner_sha256")?, 64)?;
+            let qemu_sha256 = field(&tools, "qemu_sha256")?;
+            hash(qemu_sha256, 64)?;
+            require(
+                Path::new(field(&tools, "qemu_path")?).is_absolute(),
+                "QEMU executable identity requires an absolute path",
+            )?;
             let machine = json!({
                 "platform": platform,
                 "firmware": firmware,
                 "qemu": field(&tools, "qemu")?,
+                "qemu_sha256": qemu_sha256,
                 "environment": measurement.environment,
                 "hart": measurement.processor,
                 "frequency_hz": measurement.frequency_hz,
