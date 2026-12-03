@@ -18,8 +18,6 @@ mod interrupt;
 mod memory;
 #[path = "../../room/participation.rs"]
 mod participation;
-#[path = "../../room/withdrawal.rs"]
-mod withdrawal;
 #[cfg(target_arch = "riscv64")]
 mod pool;
 #[cfg(target_arch = "riscv64")]
@@ -33,6 +31,8 @@ mod tick;
 #[cfg(target_os = "uefi")]
 #[path = "../../../entry/boot/material/window.rs"]
 mod window;
+#[path = "../../room/withdrawal.rs"]
+mod withdrawal;
 
 use core::{
     hint::black_box,
