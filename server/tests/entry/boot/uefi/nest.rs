@@ -19,7 +19,7 @@ use limen_server::cross::delivery::{
 use limen_server::cross::execution::{self as handoff, Current, Error, KernelBinding};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf, read_private};
-use limen_server::metal::processor::treaty::RuntimeEntry;
+use limen_server::metal::processor::treaty::{ProcessorId, RuntimeEntry};
 use limen_server::{
     basis::{
         cage::{self, CageOwner, CageStorage, Cancel, CloseProgress, LocalHandle, LocalReceive},
@@ -101,6 +101,7 @@ struct Prepared {
 }
 
 struct Initial {
+    processor: ProcessorId,
     owner: &'static RefCell<Custody<'static, 'static>>,
     tree: RefCell<Option<Tree>>,
     original: Controls,
@@ -867,6 +868,7 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     handoff::submit(&execution.units, &execution.room, probe).unwrap();
     let execution = unsafe { (&mut *(&raw mut EXECUTION)).write(execution) };
     let initial = Initial {
+        processor: ProcessorId::new(boot.processor()),
         owner,
         tree: RefCell::new(Some(tree)),
         original,
@@ -881,7 +883,78 @@ fn execute(mut boot: Boot<'_>, prepared: Prepared, complete: fn() -> !) -> ! {
     unsafe { execution.dispatchers.run(entry) }.expect("resident dispatcher")
 }
 
+/// A reservation retains the original native Context without publishing the
+/// candidate Unit into the member directory used by projection and recovery.
+fn staged_member(owner: &Custody<'_, '_>, processor: ProcessorId, live: UnitId) -> UnitId {
+    use handoff::creation::{self, CreateInput, CreateSlot, Creation, KernelStart};
+
+    static REQUEST: CreateSlot = CreateSlot::new();
+    static ENTRY: KernelStart = KernelStart::new(never);
+    let members = || {
+        core::array::from_fn::<_, 3, _>(|slot| {
+            owner
+                .nest()
+                .context_member_at(owner.context(), slot)
+                .unwrap()
+        })
+    };
+    let original = members();
+    assert_eq!(original.iter().flatten().count(), 1);
+    assert!(original.contains(&Some(live)));
+    check_refs(owner.id(), Phase::Open, 1);
+    let input = CreateInput {
+        units: &execution().units,
+        entry: &ENTRY,
+        processor,
+        origin: Default::default(),
+        cage: None,
+        memory: Some(owner.execution_binding()),
+        supervisor_permit: None,
+        issues: None,
+    };
+
+    let reserve = || {
+        let key = REQUEST.key().unwrap();
+        let Creation::Prepared(token) = (unsafe { creation::prepare_unit(key, input) }).unwrap()
+        else {
+            panic!("expected original private Context reservation");
+        };
+        assert_eq!(members(), original);
+        check_refs(owner.id(), Phase::Open, 2);
+        (key, token)
+    };
+    let (key, cancelled) = reserve();
+    creation::cancel_unit(cancelled)
+        .map_err(|(error, _)| error)
+        .unwrap();
+    assert_eq!(members(), original);
+    check_refs(owner.id(), Phase::Open, 1);
+    key.acknowledge().unwrap();
+
+    let (key, prepared) = reserve();
+    let published = creation::publish_unit(prepared)
+        .map_err(|(error, _)| error)
+        .unwrap();
+    let observed = members();
+    assert_eq!(observed.iter().flatten().count(), 2);
+    assert!(observed.contains(&Some(live)) && observed.contains(&Some(published.unit)));
+    assert_eq!(
+        execution().units.context(published.unit),
+        Ok(Some(owner.context()))
+    );
+    check_refs(owner.id(), Phase::Open, 2);
+    key.acknowledge().unwrap();
+    published.unit
+}
+
 fn schedule(initial: &'static Initial) -> ! {
+    finish_probe(initial);
+    exercise_members(initial);
+    drain_nest(initial);
+    (initial.complete)()
+}
+
+fn finish_probe(initial: &Initial) {
     let execution = execution();
     handoff::attach(&execution.room, &execution.dispatchers).unwrap();
     let fixture = close_probe();
@@ -915,7 +988,11 @@ fn schedule(initial: &'static Initial) -> ! {
         fixture.space.receipts().result(fixture.pending),
         Err(cage::Error::Cancelled)
     );
+}
 
+fn exercise_members(initial: &Initial) {
+    let execution = execution();
+    let fixture = close_probe();
     let mut owner = initial.owner.borrow_mut();
     let id = initial.id;
     let base = owner
@@ -927,8 +1004,8 @@ fn schedule(initial: &'static Initial) -> ! {
         .get();
     check_receipt_retirement(execution, &owner, base);
     check_open_receipt_retirement(execution, &owner, base);
-    let dormant = unsafe { handoff::create_local(&execution.units, never, &owner, None) }.unwrap();
     let unit = initial.unit;
+    let dormant = staged_member(&owner, initial.processor, unit);
     let members = core::array::from_fn::<_, 3, _>(|i| {
         owner.nest().context_member_at(owner.context(), i).unwrap()
     });
@@ -1107,7 +1184,11 @@ fn schedule(initial: &'static Initial) -> ! {
     limen_server::metal::platform::boot::treaty::write(
         "PASS pendspace-shutting bound-source=1 transfer=1 release=1 last-binding=1 receipts=1\n",
     );
+}
 
+fn drain_nest(initial: &Initial) {
+    let execution = execution();
+    let mut owner = initial.owner.borrow_mut();
     owner.begin_drain().unwrap();
     check_refs(initial.id, Phase::Draining, 0);
     assert_eq!(
@@ -1196,5 +1277,4 @@ fn schedule(initial: &'static Initial) -> ! {
     limen_server::metal::platform::boot::treaty::write(
         "PASS local-nest installed=1 rollback=1 shut=1 dormant=1 yield=1 ending=1 leave=1 refs=0 withdrawn=1 refund=4 prune=3 retired=1 stale=1 span=1\n",
     );
-    (initial.complete)()
 }

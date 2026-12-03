@@ -28,6 +28,8 @@ mod native_stop;
 mod reception;
 #[path = "aarch64_timer.rs"]
 mod setup;
+#[path = "tick_deadline.rs"]
+mod tick_deadline;
 
 static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
 
@@ -44,6 +46,18 @@ struct Parked {
 
 pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
     setup::run(boot, schedule, complete)
+}
+
+fn tick_sources() -> (
+    &'static limen_server::metal::chrono::treaty::Clock,
+    &'static tick_deadline::LocalSign,
+) {
+    unsafe {
+        (
+            setup::counter().clock(),
+            (&*(&raw const SIGN)).assume_init_ref(),
+        )
+    }
 }
 
 fn schedule(
@@ -176,7 +190,19 @@ fn schedule(
         Ok(None)
     );
 
-    native_stop::check(execution, counter.clock(), &mut timer);
+    let clock = counter.clock();
+    tick_deadline::check(
+        execution,
+        clock,
+        (wait_late, LATE_END),
+        &mut timer,
+        |timer, tick| tick_deadline::service(execution, tick, sign, timer).unwrap(),
+        |timer| {
+            let until = clock.sample().unwrap().count() + 4 * clock.frequency().get();
+            reception::receive(timer, until)
+        },
+    );
+    native_stop::check(execution, clock, &mut timer);
     assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
     drop(timer);
     assert_eq!(receiver.state(), Reception::Empty);

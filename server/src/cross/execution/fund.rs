@@ -4,9 +4,10 @@ use core::{num::NonZeroUsize, ops::Range, ptr, time::Duration};
 
 use super::{
     Current, DeadlineError, DeadlineProgress, Entry, Error, KernelBinding, UnitPool,
-    admission::{publish_unit, qualify_attachment},
+    creation::immediate::publish_unit,
     current::Start,
     dispatch::dispatcher,
+    establishment::qualify_attachment,
     wait::{program_deadlines, settle_deadlines},
     with_unit_room,
 };
@@ -325,6 +326,7 @@ pub unsafe fn create_funded(
             #[cfg(target_arch = "riscv64")]
             fault: None,
             entry,
+            stoppable: false,
             affinity: Some(affinity),
             queue: Queue::Funded(fund),
             memory: ExecutionMemory::Direct,
@@ -362,6 +364,7 @@ pub unsafe fn create_funded_segment(
             #[cfg(target_arch = "riscv64")]
             fault: None,
             entry,
+            stoppable: false,
             affinity: Some(processor),
             queue: Queue::Funded(fund),
             memory: ExecutionMemory::Direct,
@@ -530,6 +533,7 @@ pub fn enter_funded<const N: usize>(
         terminal,
         entry,
         funded: Some(fund),
+        stoppable: false,
         segment,
     };
     // A queued Turn release can wait on a remote successor. Recheck after

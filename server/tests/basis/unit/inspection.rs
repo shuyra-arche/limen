@@ -1,0 +1,224 @@
+//! Independent result quotas survive branch collection and Unit reuse.
+
+use core::mem::MaybeUninit;
+
+use limen_server::{
+    basis::{
+        cage::{CageStorage, CloseProgress},
+        pend::DirectSlot,
+        room::{Admissions, Occupancy, Participants, Room},
+        unit::{
+            End, Error, InspectionStorage, KernelProfile, Origin, PermitError, Stacks, UnitId,
+            UnitPermit, UnitRecord, UnitRights,
+            first_issue::{UnitGrant, UnitGrantRoot, UnitIssues},
+        },
+    },
+    cross::execution::{
+        self, Current, KernelBinding, UnitPool,
+        creation::{self, CreateInput, CreateSlot, CreateStatus, Creation, KernelStart},
+    },
+    entry::boot::Boot,
+    metal::{
+        processor::treaty::{Dispatchers, ProcessorId},
+        sync::treaty::TurnMode::Slow,
+    },
+};
+
+static mut STACKS: Stacks<2> = Stacks::new();
+static mut RECORDS: [UnitRecord<KernelBinding>; 2] = [const { UnitRecord::EMPTY }; 2];
+static mut LARGE: InspectionStorage<6> = InspectionStorage::new();
+static mut SMALL: InspectionStorage<1> = InspectionStorage::new();
+static mut EMPTY: InspectionStorage<0> = InspectionStorage::new();
+static mut ADMISSIONS: Admissions<1> = Admissions::new();
+static mut PARTICIPANTS: Participants<1> = Participants::new();
+static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
+static mut UNITS: MaybeUninit<UnitPool> = MaybeUninit::uninit();
+static DIRECT: [DirectSlot<UnitPermit>; 8] = [const { DirectSlot::new() }; 8];
+static RECEIVER: CageStorage = CageStorage::new();
+static ROOTS: [UnitGrantRoot; 2] = [const { UnitGrantRoot::new() }; 2];
+static SLOT: CreateSlot = CreateSlot::new();
+static ENTRY: KernelStart = KernelStart::new(never_entered);
+
+fn never_entered(_: &mut Current) -> u64 {
+    panic!("dormant inspection Unit entered");
+}
+
+fn finish(units: &UnitPool, room: &Room, unit: UnitId) {
+    execution::stop_dormant(units, room, unit).unwrap();
+    execution::finish_end(units, room, unit).unwrap();
+}
+
+pub fn check(mut boot: Boot<'_>) {
+    let processor = ProcessorId::new(boot.processor());
+    let records = unsafe { &mut *(&raw mut RECORDS) };
+    assert!(
+        records[0]
+            .supply_inspection(unsafe { &mut *(&raw mut EMPTY) })
+            .is_err()
+    );
+    assert!(
+        records[0]
+            .supply_inspection(unsafe { &mut *(&raw mut LARGE) })
+            .is_ok()
+    );
+    let small = unsafe { &mut *(&raw mut SMALL) };
+    // A record cannot silently replace capacity it already owns.
+    let small = records[0].supply_inspection(small).unwrap_err();
+    assert!(records[1].supply_inspection(small).is_ok());
+    let (units, room, _) = execution::establish_with_stacks(
+        boot.take_major().unwrap(),
+        KernelProfile::Direct,
+        unsafe { &mut *(&raw mut STACKS) },
+        records,
+        unsafe { &mut *(&raw mut ADMISSIONS) },
+        unsafe { &mut *(&raw mut PARTICIPANTS) },
+        unsafe { &mut *(&raw mut DISPATCHERS) },
+    )
+    .map_err(|failure| failure.reason)
+    .unwrap();
+    let units = unsafe { (&mut *(&raw mut UNITS)).write(units) };
+    let first = unsafe { execution::create(units, never_entered) }.unwrap();
+    branches(units, &room, first);
+    let replacement = unsafe { execution::create(units, never_entered) }.unwrap();
+    assert_ne!(replacement, first);
+    // Keep the first record occupied without retaining the branch exercise's
+    // stack frame across an independent creation transaction.
+    initial_quota(units, &room, processor);
+    // Reusing the result record keeps its supplied quota and its free list.
+    let mut grants = [const { None }; 6];
+    for (index, slot) in grants.iter_mut().enumerate() {
+        *slot = Some(
+            units
+                .issue_permit(replacement, UnitRights::INSPECT, &DIRECT[index], Slow)
+                .unwrap(),
+        );
+    }
+    finish(units, &room, replacement);
+    for (index, grant) in grants.into_iter().enumerate() {
+        let (holding, revoker) = grant.unwrap();
+        holding.release().unwrap();
+        DIRECT[index].reclaim(revoker.branch_id(), Slow).unwrap();
+    }
+    assert_eq!(units.reap(replacement), Ok(End::Cancelled));
+}
+
+fn branches(units: &'static UnitPool, room: &Room, unit: UnitId) {
+    let (root, revoker) = units
+        .issue_permit(unit, UnitRights::INSPECT, &DIRECT[0], Slow)
+        .unwrap();
+    let mut children = [const { None }; 5];
+    for (index, child) in children.iter_mut().take(4).enumerate() {
+        *child = Some(
+            units
+                .derive_permit(root, &DIRECT[index + 1], UnitRights::INSPECT, Slow)
+                .unwrap(),
+        );
+    }
+    // A Pend branch independently limits its direct children to four. A
+    // grandchild still consumes a sixth position in the Unit's own quota.
+    children[4] = Some(
+        units
+            .derive_permit(
+                children[0].as_ref().unwrap().0,
+                &DIRECT[5],
+                UnitRights::INSPECT,
+                Slow,
+            )
+            .unwrap(),
+    );
+    assert!(matches!(
+        units.derive_permit(root, &DIRECT[6], UnitRights::INSPECT, Slow),
+        Err(PermitError::Unit(Error::Capacity))
+    ));
+    let (released, branch) = children[1].take().unwrap();
+    released.release().unwrap();
+    DIRECT[2].reclaim(branch.branch_id(), Slow).unwrap();
+    units.collect_inspect(unit).unwrap();
+    children[1] = Some(
+        units
+            .derive_permit(root, &DIRECT[2], UnitRights::INSPECT, Slow)
+            .unwrap(),
+    );
+    // Non-retaining rights consume no INSPECT position, even at full quota.
+    let (control, control_branch) = units
+        .issue_permit(unit, UnitRights::STOP, &DIRECT[7], Slow)
+        .unwrap();
+    finish(units, room, unit);
+    assert_eq!(units.reap(unit), Err(Error::Inspected));
+
+    // Ancestor revocation releases result retention before holders release.
+    revoker.revoke().unwrap();
+    assert_eq!(units.reap(unit), Ok(End::Cancelled));
+    for (index, child) in children.into_iter().enumerate().rev() {
+        let (holding, branch) = child.unwrap();
+        holding.release().unwrap();
+        DIRECT[index + 1].reclaim(branch.branch_id(), Slow).unwrap();
+    }
+    root.release().unwrap();
+    DIRECT[0].reclaim(revoker.branch_id(), Slow).unwrap();
+    control.release().unwrap();
+    DIRECT[7].reclaim(control_branch.branch_id(), Slow).unwrap();
+}
+
+fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) {
+    let owner = RECEIVER.create().unwrap();
+    let receivers = [owner.reserve().unwrap(), owner.reserve().unwrap()];
+    let grants = [
+        UnitGrant::new(&ROOTS[0], &owner, receivers[0], UnitRights::INSPECT).unwrap(),
+        UnitGrant::new(&ROOTS[1], &owner, receivers[1], UnitRights::INSPECT).unwrap(),
+    ];
+    let key = SLOT.key().unwrap();
+    let request = CreateInput {
+        units,
+        entry: &ENTRY,
+        processor,
+        origin: Origin::default(),
+        cage: None,
+        memory: None,
+        issues: Some(UnitIssues::new(grants).unwrap()),
+        supervisor_permit: None,
+    };
+    assert!(matches!(
+        unsafe { creation::prepare_unit(key, request) },
+        Err(execution::Error::Capacity)
+    ));
+    assert!(matches!(key.recall(), Ok(CreateStatus::Vacant)));
+    for receiver in receivers {
+        assert!(owner.receipts().result(receiver).unwrap().is_none());
+    }
+    // The rejected bundle retained no record, stack, grant or receiver. The
+    // same request key and exact candidate can publish one fitting grant.
+    let Creation::Prepared(prepared) = (unsafe {
+        creation::prepare_unit(
+            key,
+            CreateInput {
+                issues: Some(UnitIssues::new([grants[0]]).unwrap()),
+                ..request
+            },
+        )
+    })
+    .unwrap() else {
+        panic!("unaccepted candidate was consumed");
+    };
+    let receipt = creation::publish_unit(prepared)
+        .map_err(|(error, _)| error)
+        .unwrap();
+    assert!(owner.receipts().result(receivers[0]).unwrap().is_some());
+    assert!(owner.receipts().result(receivers[1]).unwrap().is_none());
+    // Owner-audience receipts need explicit settlement; closing the Cage
+    // cannot infer that their caller has observed or abandoned the result.
+    owner.receipts().forget(receivers[0]).unwrap();
+    owner.receipts().cancel(receivers[1]).unwrap();
+    owner.receipts().forget(receivers[1]).unwrap();
+    key.acknowledge().unwrap();
+    finish(units, room, receipt.unit);
+    assert_eq!(units.reap(receipt.unit), Err(Error::Inspected));
+    owner.begin_close().unwrap();
+    for _ in 0..32 {
+        if owner.advance_close(Slow).unwrap() == CloseProgress::Retired {
+            assert_eq!(units.reap(receipt.unit), Ok(End::Cancelled));
+            return;
+        }
+    }
+    panic!("receiver retained an unexpected creation obligation");
+}

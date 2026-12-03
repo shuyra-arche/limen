@@ -171,6 +171,13 @@ pub(super) trait PendStorage: Any + Sync {
     ) -> Result<&'a mut Branch, Error>;
     fn is_shut(&self, generation: Generation) -> Result<bool, Error>;
     fn parent(&self, generation: Generation) -> Result<Option<BranchLocator>, Error>;
+
+    #[cfg(limen_cooperative)]
+    fn grant_parent(
+        &self,
+        generation: Generation,
+        leaf: bool,
+    ) -> Result<Option<BranchLocator>, Error>;
     fn references(&self) -> &AtomicUsize;
     fn observe(&self, generation: Generation) -> Result<RecordObservation, Error>;
     fn consume(&self, held: &mut TurnAccess<'_>, generation: Generation) -> Result<(), Error>;
@@ -211,6 +218,22 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
     fn parent(&self, generation: Generation) -> Result<Option<BranchLocator>, Error> {
         self.state.acquire(|slot| {
             slot.pend(generation)?;
+            Ok(slot.branch.parent())
+        })?
+    }
+
+    #[cfg(limen_cooperative)]
+    fn grant_parent(
+        &self,
+        generation: Generation,
+        leaf: bool,
+    ) -> Result<Option<BranchLocator>, Error> {
+        self.state.acquire(|slot| {
+            let ledger = slot.pend(generation)?;
+            slot.branch.check_open()?;
+            if leaf && !ledger.is_held() {
+                return Err(Error::Exhausted);
+            }
             Ok(slot.branch.parent())
         })?
     }
@@ -392,7 +415,7 @@ impl<Permit: Copy> RecordSlot<Permit> {
 }
 
 impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
-    const fn resident(placement: Placement) -> Self {
+    pub(in crate::basis) const fn resident(placement: Placement) -> Self {
         Self {
             state: TurnLock::new(Slot {
                 placement,
@@ -618,6 +641,45 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         let state = held.access(&self.state).expect("original protected record");
         state.branch = Branch::OPEN;
         Ok(())
+    }
+}
+
+#[cfg(limen_cooperative)]
+impl<Permit: Copy + Send, Issuer: Send> RecordStorage<Permit, Issuer> {
+    /// The founding issuer's optional receipt lives under its original record Turn.
+    pub(in crate::basis) fn issuer<'a>(
+        &'static self,
+        held: &'a mut TurnAccess<'_>,
+    ) -> &'a mut Issuer {
+        &mut held
+            .access(&self.state)
+            .expect("original founding record")
+            .placement
+    }
+
+    /// Preflight the precise next generation of a prepaid resident founding
+    /// record. A pooled record would still need a fallible allocation.
+    pub(in crate::basis) fn resident_root_generation(
+        &self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<Generation, Error> {
+        if self.pool.is_some() {
+            return Err(Error::Protection);
+        }
+        held.access(&self.state)
+            .ok_or(Error::Protection)?
+            .next_record(self.borrows.load(Ordering::Acquire))
+    }
+
+    pub(in crate::basis) fn issue_root(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        receiver: super::holding::Installation,
+        permit: Permit,
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+        let root = self.publish_record(held, permit, None)?;
+        let holding = receiver.install(held, super::holding::HeldPend(root));
+        Ok((holding, BranchRevoker::issued(root.branch())))
     }
 }
 

@@ -1,7 +1,9 @@
 //! Publish a trusted page-fault description after the exact native departure.
+mod end;
 mod parked;
 mod qualification;
 use crate::cross::mapping::internal::{Binding, ContextSlot, Custody};
+pub use end::end_page_fault;
 pub use parked::Parked;
 
 use super::{Current, Error, UnitPool, check_dispatchers};
@@ -12,7 +14,7 @@ use crate::{
         pend::{self, HoldingAccess},
         room::{LeaveDestination, Occupancy, Room},
         sign::Sign,
-        unit::fault::{FaultContinuation, FaultSlot},
+        unit::fault::{FaultContinuation, FaultSlot, FaultStep, FaultWait},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -79,8 +81,7 @@ impl Current {
                 permit,
                 deadline,
                 sign: sign.identity(),
-                wait: None,
-                notice: None,
+                step: FaultStep::Bound,
             });
             Ok(())
         })?
@@ -175,6 +176,53 @@ impl<'a> Stopped<'a> {
         })?;
         self.deliver(target, sign, mode)
     }
+    /// Make the last local delivery attempt. A full or closed receiver and a
+    /// revoked delivery grant can end an unpublished fault in this profile.
+    /// A successful delivery retains its ordinary request and recovery path.
+    pub fn deliver_local_or_end<const N: usize>(
+        &self,
+        owner: &mut Custody<'_, '_>,
+        sign: &Sign<'_, N, Occupancy>,
+        mode: TurnMode,
+    ) -> Result<Option<RecoveryAttempt>, Error> {
+        self.finish_delivery(self.deliver_local(owner, sign, mode), sign)
+    }
+
+    /// Make the last delivery attempt on the original peer CPU Context.
+    pub fn deliver_peer_or_end<const N: usize>(
+        &self,
+        owner: &ContextSlot,
+        sign: &Sign<'_, N, Occupancy>,
+        mode: TurnMode,
+    ) -> Result<Option<RecoveryAttempt>, Error> {
+        self.finish_delivery(self.deliver_peer(owner, sign, mode), sign)
+    }
+
+    fn finish_delivery<const N: usize>(
+        &self,
+        result: Result<RecoveryAttempt, Error>,
+        sign: &Sign<'_, N, Occupancy>,
+    ) -> Result<Option<RecoveryAttempt>, Error> {
+        use crate::basis::nest::{Error as NestError, delivery::Error as DeliveryError};
+
+        match result {
+            Ok(attempt) => Ok(Some(attempt)),
+            Err(
+                error @ (Error::Timing
+                | Error::Nest(
+                    NestError::Delivery(
+                        DeliveryError::Capacity | DeliveryError::Shut | DeliveryError::Exhausted,
+                    )
+                    | NestError::Pend(pend::Error::Revoked),
+                )),
+            ) => {
+                end::end_rejected(self, sign, error)?;
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Transfer the captured departure into the ordinary Room wait. The
     /// continuation remains with the Unit and the dispatcher becomes available.
     pub fn arm<const N: usize>(&self, sign: &Sign<'_, N, Occupancy>) -> Result<(), Error> {
@@ -211,8 +259,11 @@ impl<'a> Stopped<'a> {
             {
                 return Err(Error::Timing);
             }
-            if state.wait.is_some() || state.notice.is_none_or(|n| n.occupancy != self.occupancy) {
+            let FaultStep::Submitted(notice) = state.step else {
                 return Err(Error::State);
+            };
+            if notice.occupancy != self.occupancy || state.unit != self.occupancy.unit() {
+                return Err(Error::Gone);
             }
             let (room, deadlines) = held
                 .access_pair(&self.room.state, &sign.deadlines)
@@ -230,7 +281,11 @@ impl<'a> Stopped<'a> {
                 .expect("fault")
                 .as_mut()
                 .expect("original Unit")
-                .wait = Some((tock, self.report));
+                .step = FaultStep::Armed(FaultWait {
+                notice,
+                tock,
+                report: self.report,
+            });
             local.settle(receipt);
             Ok(())
         })?
@@ -243,7 +298,7 @@ impl<'a> Stopped<'a> {
             let state = s
                 .filter(|s| s.unit == self.occupancy.unit())
                 .ok_or(Error::Gone)?;
-            match state.notice {
+            match state.step.notice() {
                 Some(n) if n.occupancy != self.occupancy => Err(Error::Gone),
                 n => Ok(n.map(|n| n.attempt)),
             }
@@ -279,7 +334,7 @@ impl<'a> Stopped<'a> {
                 .expect("original fault")
                 .filter(|s| s.unit == self.occupancy.unit())
                 .ok_or(Error::Gone)?;
-            if let Some(n) = slot.notice {
+            if let Some(n) = slot.step.notice() {
                 return if n.occupancy == self.occupancy {
                     Ok(n.attempt)
                 } else {
@@ -321,7 +376,7 @@ impl<'a> Stopped<'a> {
                 .expect("original fault")
                 .as_mut()
                 .expect("prepaid slot")
-                .notice = Some(notice);
+                .step = FaultStep::Submitted(notice);
             Ok(attempt)
         })?
     }
@@ -349,7 +404,7 @@ pub(super) fn settle_ending(
     if room.state.acquire(|r| r.admitted(unit))? {
         return Err(Error::Busy);
     }
-    if let Some(request) = slot.request()? {
+    if let Some(request) = slot.request_for(unit)? {
         memory.owner().cancel_original_request(request.request)?;
     }
     let mut work = TurnWorkspace::<2>::new();

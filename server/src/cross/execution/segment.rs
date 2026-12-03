@@ -7,7 +7,7 @@ use crate::{
 };
 
 use super::{
-    Current, Entry, Error, KernelBinding, UnitPool, admission::publish_unit_with_space,
+    Current, Entry, Error, KernelBinding, UnitPool, creation::immediate::publish_unit_with_space,
     with_unit_room,
 };
 
@@ -39,6 +39,7 @@ pub unsafe fn create_segment(
             #[cfg(target_arch = "riscv64")]
             fault: None,
             entry,
+            stoppable: false,
             affinity: supply.affinity(),
             queue: Queue::Ordinary,
             memory: ExecutionMemory::Direct,

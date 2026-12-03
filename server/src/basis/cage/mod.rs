@@ -14,7 +14,10 @@ use crate::metal::{
 use super::pend::{self, HoldingPosition};
 use binding::BindingPosition;
 pub(crate) use binding::{CageBinding, CageBindingRef};
+pub use construction::CageTarget;
+pub(crate) use construction::PreparedCage;
 pub use handle::LocalHandle;
+pub use permit::CageBind;
 pub(crate) use receive::Delivery;
 use receive::{Audience, ReceivePosition, ReceiveState};
 pub use receive::{CageReceipts, Cancel, LocalReceive};
@@ -22,7 +25,9 @@ pub use retirement::{CageClose, CloseProgress};
 pub use supply::Segment;
 
 mod binding;
+mod construction;
 mod handle;
+mod permit;
 mod receive;
 mod retirement;
 mod supply;
@@ -73,6 +78,7 @@ const SUPPLIED_BINDINGS: usize = 4;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
     Vacant,
+    Preparing,
     Open,
     Shutting,
 }
@@ -127,7 +133,7 @@ impl State {
         match self.phase {
             Phase::Open => Ok(()),
             Phase::Shutting => Err(Error::Shutting),
-            Phase::Vacant => Err(Error::Gone),
+            Phase::Vacant | Phase::Preparing => Err(Error::Gone),
         }
     }
 }
@@ -148,19 +154,22 @@ impl CageStorage {
     }
 
     pub fn create(&'static self) -> Result<CageOwner, Error> {
-        self.state.acquire(|state| {
-            if state.phase != Phase::Vacant {
-                return Err(Error::Installed);
-            }
-            let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
-            *state = State::EMPTY;
-            state.generation = Some(generation);
-            state.phase = Phase::Open;
-            Ok(CageOwner(CageRef {
-                storage: self,
-                generation,
-            }))
-        })?
+        self.state
+            .acquire(|state| self.initialize(state, Phase::Open).map(CageOwner))?
+    }
+
+    fn initialize(&'static self, state: &mut State, phase: Phase) -> Result<CageRef, Error> {
+        if state.phase != Phase::Vacant {
+            return Err(Error::Installed);
+        }
+        let generation = Generation::next(state.generation).ok_or(Error::Exhausted)?;
+        *state = State::EMPTY;
+        state.generation = Some(generation);
+        state.phase = phase;
+        Ok(CageRef {
+            storage: self,
+            generation,
+        })
     }
 }
 
@@ -203,7 +212,9 @@ impl CageRef {
     }
 
     fn check(self, state: &State) -> Result<(), Error> {
-        if state.generation != Some(self.generation) || state.phase == Phase::Vacant {
+        if state.generation != Some(self.generation)
+            || matches!(state.phase, Phase::Vacant | Phase::Preparing)
+        {
             return Err(Error::Gone);
         }
         Ok(())
@@ -222,11 +233,7 @@ impl CageRef {
         let _borrow = self.storage.state.acquire(|state| {
             self.check(state)?;
             state.check_open()?;
-            if count.load(Ordering::Relaxed) == BORROWS {
-                return Err(Error::References);
-            }
-            count.fetch_add(1, Ordering::Relaxed);
-            Ok(CageBorrow(count))
+            CageBorrow::acquire(count)
         })??;
         Ok(access())
     }
@@ -241,6 +248,17 @@ impl CageRef {
 
 struct CageBorrow(&'static AtomicUsize);
 
+impl CageBorrow {
+    /// The Cage Turn serializes new borrows and closure. Returns can race.
+    fn acquire(count: &'static AtomicUsize) -> Result<Self, Error> {
+        if count.load(Ordering::Relaxed) == BORROWS {
+            return Err(Error::References);
+        }
+        count.fetch_add(1, Ordering::Relaxed);
+        Ok(Self(count))
+    }
+}
+
 impl Drop for CageBorrow {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::Release);
@@ -250,6 +268,10 @@ impl Drop for CageBorrow {
 pub struct CageOwner(CageRef);
 
 impl CageOwner {
+    pub(crate) fn duplicate(&self) -> Self {
+        Self(self.0)
+    }
+
     pub fn reference(&self) -> CageRef {
         self.0
     }

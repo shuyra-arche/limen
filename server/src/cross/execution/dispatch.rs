@@ -84,9 +84,10 @@ pub fn enter(
             context,
             entry,
             binding.extension.is_some(),
+            binding.stoppable,
         ))
     };
-    let (occupancy, context, entry, segment) = match (memory, native) {
+    let (occupancy, context, entry, segment, stoppable) = match (memory, native) {
         (Some(binding), Some(native)) if native.root().is_none() => {
             occupy_fixed(units, room, binding, unit, occupy)?
         }
@@ -109,6 +110,7 @@ pub fn enter(
         terminal,
         entry,
         funded: None,
+        stoppable,
         segment,
     };
     // Room retains this exact occupancy until this processor completes the
@@ -127,7 +129,7 @@ fn occupy_fixed<R>(
     occupy: impl FnOnce(&mut TurnAccess<'_>) -> Result<R, Error>,
 ) -> Result<R, Error> {
     let views = binding.logical.unit_views(binding.qualification())?;
-    let mut workspace = TurnWorkspace::<{ 4 + super::admission::UNIT_PROJECTION_TURNS }>::new();
+    let mut workspace = TurnWorkspace::<{ 4 + super::creation::UNIT_PROJECTION_TURNS }>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
     plan.insert(&room.state).expect("Room owner");
@@ -198,7 +200,8 @@ unsafe fn enter_with_stop(
         };
         let (binding, context) = units.live(unit)?;
         let segment = binding.extension.as_ref().map(|lease| lease.supply());
-        if segment.is_some_and(|supply| supply.recovery() != Some((span.start, span.end)))
+        if binding.stoppable
+            || segment.is_some_and(|supply| supply.recovery() != Some((span.start, span.end)))
             || (discard && (segment.is_none() || unsafe { context.suspended() }))
             || binding.affinity != Some(id)
             || !unsafe { local.permits_recovery(context, &span) }
@@ -223,6 +226,7 @@ unsafe fn enter_with_stop(
         terminal,
         entry,
         funded: None,
+        stoppable: false,
         segment,
     };
     unsafe {
@@ -282,63 +286,5 @@ pub fn vacate(
     })?
 }
 
-/// Close the original stopped Unit after a terminal page-fault decision.
 #[cfg(target_arch = "riscv64")]
-pub fn end_page_fault(
-    units: &UnitPool,
-    room: &Room,
-    dispatchers: &DispatchSet<Occupancy>,
-    occupancy: Occupancy,
-) -> Result<(), Error> {
-    check_dispatchers(room, dispatchers)?;
-    room.check_scope(occupancy.unit().scope())?;
-    let (_, local) = dispatchers.resident_dispatcher()?;
-    let receipt = local
-        .stopped()
-        .filter(|r| r.occupancy() == occupancy)
-        .ok_or(Error::Gone)?;
-    let report = receipt.page_fault().ok_or(Error::State)?;
-    let origin = units.state.acquire(|u| {
-        let (binding, _) = u.live(occupancy.unit())?;
-        Ok::<_, Error>(
-            binding.fault.zip(
-                binding
-                    .memory
-                    .reference()
-                    .map(|reference| reference.binding()),
-            ),
-        )
-    })??;
-    let mut space = TurnWorkspace::<4>::new();
-    let mut plan = space.plan();
-    plan.insert(&room.state).expect("Room");
-    plan.insert(&units.state).expect("Unit");
-    if let Some((slot, binding)) = origin {
-        plan.insert(&slot.0).expect("original fault");
-        plan.insert(binding.state()).expect("original Nest");
-    }
-    plan.acquire(TurnMode::Slow, |held| {
-        let (units, room) = held
-            .access_pair(&units.state, &room.state)
-            .expect("Room and Unit");
-        room.check_unfunded(occupancy)?;
-        let (b, _) = units.live(occupancy.unit())?;
-        if b.fault.map(core::ptr::from_ref) != origin.map(|(slot, _)| core::ptr::from_ref(slot)) {
-            return Err(Error::Gone);
-        }
-        room.request_leave(occupancy, LeaveDestination::Release)?;
-        units
-            .begin_end(occupancy.unit(), End::Faulted(report))
-            .expect("original stopped Unit");
-        room.vacate(receipt).expect("original fault departure");
-        if let Some((slot, binding)) = origin
-            && let Some(notice) = held.access(&slot.0).expect("fault").and_then(|s| s.notice)
-        {
-            binding
-                .owner()
-                .close_fault_attempt(notice.attempt.request, held);
-        }
-        local.settle(receipt);
-        Ok(())
-    })?
-}
+pub use super::fault::end_page_fault;

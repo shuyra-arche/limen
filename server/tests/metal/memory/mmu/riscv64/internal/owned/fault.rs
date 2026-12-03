@@ -3,7 +3,7 @@ use super::*;
 use core::arch::naked_asm;
 use guest::execution::Resident;
 use limen_server::{
-    basis::unit::End,
+    basis::unit::{End, ExecutionCause, ExecutionFault, FaultReason},
     cross::execution::{self as handoff, Current},
     metal::processor::treaty::PageFaultCause,
 };
@@ -97,7 +97,14 @@ pub(super) fn check(
         assert!(handoff::vacate(&exec.units, &exec.room, &exec.dispatchers, leave).is_err());
         handoff::end_page_fault(&exec.units, &exec.room, &exec.dispatchers, leave).unwrap();
         handoff::finish_end(&exec.units, &exec.room, unit).unwrap();
-        assert_eq!(exec.units.reap(unit), Ok(End::Faulted(failure)));
+        assert_eq!(
+            exec.units.reap(unit),
+            Ok(End::Faulted(ExecutionFault {
+                instruction: None,
+                cause: ExecutionCause::Page,
+                reason: FaultReason::NoRecoveryPath
+            }))
+        );
         assert_eq!(exec.dispatchers.pending_page_fault(leave).unwrap(), None);
     }
     limen_server::metal::platform::boot::treaty::write(

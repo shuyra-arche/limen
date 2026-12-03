@@ -39,6 +39,8 @@ use uefi_fixture::q35;
 mod hardware;
 #[path = "x86_64_stop.rs"]
 mod native_stop;
+#[path = "tick_deadline.rs"]
+mod tick_deadline;
 
 const VECTOR: u8 = 0xf2;
 const EARLY: Duration = Duration::from_millis(200);
@@ -154,6 +156,13 @@ fn hpet() -> &'static Hpet {
 
 fn sign() -> &'static Sign<'static, 2, Occupancy> {
     unsafe { (&*(&raw const SIGN)).assume_init_ref() }
+}
+
+fn tick_sources() -> (
+    &'static limen_server::metal::chrono::treaty::Clock,
+    &'static tick_deadline::LocalSign,
+) {
+    (hpet().clock(), sign())
 }
 
 fn schedule(initial: &'static Initial) -> ! {
@@ -283,6 +292,18 @@ fn schedule(initial: &'static Initial) -> ! {
                     Ok(None)
                 );
                 assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+                tick_deadline::check(
+                    execution,
+                    hpet().clock(),
+                    (wait_late, LATE_END),
+                    &mut RECEPTION.owner(),
+                    |receiver, tick| {
+                        receiver.with_timer(|timer| {
+                            tick_deadline::service(execution, tick, sign(), timer).unwrap()
+                        })
+                    },
+                    |receiver| receive_next(receiver.captured.load(Ordering::Acquire)),
+                );
                 native_stop::check(execution);
                 write(
                     "PASS x86-sign-deadline hpet=1 calibrated=1 advanced=1 native-irq=1 resumed=2 leaves=4\n",

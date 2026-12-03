@@ -505,9 +505,13 @@ impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
         self.settle(receipt);
     }
 
+    pub(crate) fn on_stack(&self, range: core::ops::Range<usize>) -> bool {
+        range.contains(&local::stack_pointer())
+    }
+
     pub(crate) fn on_dispatcher_stack(&self) -> bool {
         let top = self.record.stack.top();
-        (top - DISPATCH_BYTES..top).contains(&local::stack_pointer())
+        self.on_stack(top - DISPATCH_BYTES..top)
     }
 
     pub(crate) fn running(&self) -> Option<Occupancy> {

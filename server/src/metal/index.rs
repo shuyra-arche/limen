@@ -237,6 +237,24 @@ impl Tree {
         Some(node)
     }
 
+    /// In-order successor of an indexed node under its owner's protection.
+    #[cfg(limen_cooperative)]
+    pub(crate) fn successor(&self, mut node: Slot) -> Option<Slot> {
+        if let Some(mut next) = self.child(node, Side::Right) {
+            while let Some(left) = self.child(next, Side::Left) {
+                next = left;
+            }
+            return Some(next);
+        }
+        while let Some(parent) = self.parent(node) {
+            if self.child(parent, Side::Left) == Some(node) {
+                return Some(parent);
+            }
+            node = parent;
+        }
+        None
+    }
+
     #[cfg(any(limen_cooperative, test))]
     fn location(&self, node: Slot) -> Option<(Slot, Side)> {
         self.parent(node)

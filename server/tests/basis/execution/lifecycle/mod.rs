@@ -7,8 +7,16 @@ use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 #[cfg(target_arch = "riscv64")]
 mod admission;
+#[path = "../../unit/cage.rs"]
+mod bound_cage;
 #[cfg(target_arch = "riscv64")]
 mod buddy;
+#[path = "../../unit/cage_grant.rs"]
+mod cage_grant;
+#[path = "../../unit/control.rs"]
+mod control;
+#[path = "../../unit/creation.rs"]
+mod creation;
 #[cfg(target_arch = "riscv64")]
 mod interrupt;
 #[cfg(target_arch = "x86_64")]
@@ -16,15 +24,26 @@ mod interrupt;
 mod interrupt;
 #[path = "../../../entry/boot/material/memory.rs"]
 mod memory;
+mod observation;
+#[path = "../../room/participation.rs"]
+mod participation;
+#[path = "../../unit/permits.rs"]
+mod permits;
 #[cfg(target_arch = "riscv64")]
 mod pool;
 #[cfg(target_arch = "riscv64")]
 #[path = "../../../entry/boot/material/pool.rs"]
 mod pool_material;
 mod retirement;
+#[path = "../../unit/supervision.rs"]
+mod supervision;
+#[path = "../tick.rs"]
+mod tick;
 #[cfg(target_os = "uefi")]
 #[path = "../../../entry/boot/material/window.rs"]
 mod window;
+#[path = "../../room/withdrawal.rs"]
+mod withdrawal;
 
 use core::{
     hint::black_box,
@@ -206,6 +225,7 @@ pub fn check(mut boot: Boot<'_>, complete: fn() -> !) -> ! {
     // Each executable owns its resident supplies for exactly one admission.
     let stacks = unsafe { &mut *(&raw mut STACKS) };
     let records = unsafe { &mut *(&raw mut RECORDS) };
+    observation::supply(records);
     let admissions = unsafe { &mut *(&raw mut ADMISSIONS) };
     let participants = unsafe { &mut *(&raw mut PARTICIPANTS) };
     let dispatchers = unsafe { &mut *(&raw mut DISPATCHERS) };
@@ -435,13 +455,12 @@ fn schedule(initial: &'static Initial) -> ! {
     let initial = dispatch(a);
     assert_eq!(initial.admission(), a_admission);
     assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Live));
-    handoff::vacate(
-        &execution.units,
-        &execution.room,
-        &execution.dispatchers,
-        initial,
-    )
-    .expect("return to ready");
+    assert_eq!(
+        handoff::withdraw_ready(&execution.units, &execution.room, a, a_admission),
+        Err(Error::Busy)
+    );
+    participation::detach_after_leave(execution, initial);
+    let a_admission = withdrawal::readmit_yielded(execution, initial);
 
     let leaving = dispatch(b);
     assert_eq!(leaving.admission(), b_admission);
@@ -543,7 +562,17 @@ fn schedule(initial: &'static Initial) -> ! {
         ),
         Ok(None)
     );
+    creation::check(limen_server::metal::processor::treaty::ProcessorId::new(
+        replaced.processor(),
+    ));
+    permits::check();
+    control::check();
+    supervision::check();
+    bound_cage::check();
+    cage_grant::check();
     assert_eq!(SEQUENCE.load(Relaxed), 4);
+    tick::check();
+    observation::check();
 
     #[cfg(target_arch = "riscv64")]
     write(concat!(

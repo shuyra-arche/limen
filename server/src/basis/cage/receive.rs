@@ -1,7 +1,7 @@
 //! Receipt identities, audiences and protected delivery.
 
 use crate::basis::pend::{
-    self, BranchRevoker, DeliveryMode, HoldingAccess, Installation, RecordSlot,
+    self, BranchRevoker, DeliveryMode, HoldingAccess, Installation, RecordSlot, RecordStorage,
 };
 
 use super::{
@@ -354,6 +354,7 @@ impl CageReceipts {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct Delivery {
     reference: CageRef,
     receive: LocalReceive,
@@ -365,7 +366,7 @@ impl Delivery {
         self.reference.plan(plan);
     }
 
-    fn check(&self, held: &mut TurnAccess<'_>) -> Result<Installation, Error> {
+    pub(in crate::basis) fn check(&self, held: &mut TurnAccess<'_>) -> Result<Installation, Error> {
         let state = self.reference.locked(held)?;
         if state.delivery_destination(self.receive)? != self.handle {
             return Err(Error::StaleReceive);
@@ -402,7 +403,25 @@ impl Delivery {
         Ok((self.publish(held), revoker))
     }
 
-    fn publish(self, held: &mut TurnAccess<'_>) -> LocalHandle {
+    pub(in crate::basis) fn same_destination(&self, other: &Self) -> bool {
+        self.handle == other.handle
+    }
+
+    /// Install a preflighted resident root in the original receiver and write
+    /// that Cage's receipt in the same Turn as the enclosing group.
+    pub(in crate::basis) fn issue_root<Permit: Copy + Send, Issuer: Send>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        storage: &'static RecordStorage<Permit, Issuer>,
+        permit: Permit,
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+        let receiver = self.check(held)?;
+        let issued = storage.issue_root(held, receiver, permit)?;
+        self.publish(held);
+        Ok(issued)
+    }
+
+    fn publish(&self, held: &mut TurnAccess<'_>) -> LocalHandle {
         let state = self.reference.locked(held).expect("preflighted live cage");
         *state.receive(self.receive).expect("preflighted receive") =
             ReceiveState::Delivered(self.handle);

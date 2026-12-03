@@ -4,8 +4,8 @@ use crate::{
     basis::{
         cage::{CageBinding, CageRef},
         room::{FundId, LeaveDestination, Occupancy, Room},
-        sign::Sign,
-        unit::{End, UnitId},
+        sign::{Sign, Tick, TickOutcome},
+        unit::{self, End, UnitId, Units},
     },
     metal::{
         chrono::treaty::Deadline,
@@ -14,7 +14,7 @@ use crate::{
 };
 use core::{marker::PhantomData, ops::Range};
 
-use super::{Entry, Error, UnitPool, fund, local, wait::wait_until, with_unit_room};
+use super::{Entry, Error, KernelBinding, UnitPool, fund, local, wait::wait_until, with_unit_room};
 use crate::cross::cage::CageSource;
 
 /// The currently running trusted Unit, scoped to its entry and continuation.
@@ -25,6 +25,7 @@ pub struct Current {
     pub(super) dispatchers: &'static [Dispatcher<Occupancy>],
     pub(super) unit: UnitId,
     local: PhantomData<*mut ()>,
+    stoppable: bool,
     pub(super) funded: Option<FundId>,
     pub(super) segment_terminal: Option<Terminal>,
 }
@@ -122,7 +123,9 @@ impl Current {
         }
         let running = self.running()?;
         with_unit_room(self.units, self.room, |units, room| {
-            units.live(self.unit)?;
+            if units.live(self.unit)?.0.stoppable {
+                return Err(Error::Unsupported);
+            }
             Ok(room.check_occupied(running.occupancy)?)
         })?;
         running
@@ -188,6 +191,10 @@ impl Current {
             local, occupancy, ..
         } = self.running()?;
         let context = with_unit_room(self.units, self.room, |units, room| {
+            if let Some(context) = units.stopping_stack(self.unit)? {
+                room.request_leave(occupancy, LeaveDestination::Release)?;
+                return Ok(context);
+            }
             let (_, context) = units.live(self.unit)?;
             let destination = if end.is_some() {
                 LeaveDestination::Release
@@ -205,7 +212,110 @@ impl Current {
         // The returning continuation does not use the previous local
         // execution handle or occupancy after the actual machine transfer.
         unsafe { local.leave(occupancy, context) };
+        self.admit_resumed()
+    }
+
+    pub(super) fn admit_resumed(&self) -> Result<(), Error> {
+        if self.stoppable {
+            self.resume_with(|_| Ok(()))?;
+        }
         Ok(())
+    }
+
+    /// A real transfer has put this continuation back on a processor.
+    /// Consume any saved result under the same decision which admits its
+    /// return to Kernel code. STOP may have won between Occupy and the switch.
+    pub(super) fn resume_with<R>(
+        &self,
+        consume: impl FnOnce(&mut Units<KernelBinding>) -> Result<R, unit::Error>,
+    ) -> Result<R, Error> {
+        if !self.stoppable {
+            return Ok(self.units.state.acquire(consume)??);
+        }
+        let running = self.running()?;
+        let occupancy = running.occupancy;
+        let decision = with_unit_room(self.units, self.room, |units, room| {
+            room.check_occupied(occupancy)?;
+            if !running.local.on_stack(units.stack_range(self.unit)?) {
+                return Err(Error::Protection);
+            }
+            if let Some(stack) = units.stopping_stack(self.unit)? {
+                room.request_leave(occupancy, LeaveDestination::Release)?;
+                return Ok(Err(stack));
+            }
+            units.live(self.unit)?;
+            Ok(Ok(consume(units)?))
+        })?;
+        match decision {
+            Ok(result) => Ok(result),
+            Err(stack) => {
+                // Only this new occupancy can issue its machine leave. The
+                // original dispatcher will settle its receipt and release it.
+                unsafe { running.local.leave(occupancy, stack) };
+                unreachable!("terminal Kernel continuation resumed")
+            }
+        }
+    }
+
+    /// Observe the Ended condition using a live INSPECT holding. Event leaves
+    /// the End in the source Unit; reading it requires a fresh INSPECT query.
+    ///
+    /// # Safety
+    /// The original Room must retain this Sign slot and a dispatcher with
+    /// enough Turn nodes to service the accepted branch and Unit, Room and Sign
+    /// owners. Arrange periodic service independent of both Units. All active
+    /// native stop windows must exclude the Arm-to-departure sequence.
+    pub unsafe fn wait_unit<'a>(
+        &self,
+        wait: &'static crate::basis::sign::UnitWait,
+        inspect: impl Into<crate::cross::HoldingSource<'a, crate::basis::unit::UnitPermit>>,
+    ) -> Result<crate::basis::sign::UnitWaitOutcome, Error> {
+        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
+            return Err(Error::Protection);
+        }
+        super::observation::wait(self, wait, inspect.into())
+    }
+
+    /// Observe one trusted kernel Tick. An Event leaves its notification raised
+    /// until a caller consumes it with Lower. A pending wait yields this Unit's
+    /// processor and returns the exact outcome on its next eligible dispatch.
+    ///
+    /// # Safety
+    /// The resident execution service must retain and service this Tick for
+    /// the original Room, including while this caller is parked or its admission
+    /// is being withdrawn. Arrange a wake or periodic service independently of
+    /// this Unit. Any native stop or fault window must exclude the code from
+    /// Arm through the cooperative switch. For a migratable Unit, the caller's
+    /// live values must permit resumption on another compatible Executor.
+    pub unsafe fn wait_tick<const N: usize>(
+        &mut self,
+        tick: &'static Tick<N, Occupancy>,
+    ) -> Result<TickOutcome, Error> {
+        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
+            return Err(Error::Protection);
+        }
+        super::tick::wait::<N, 0>(self, tick, None)
+    }
+
+    /// Wait on a Tick until a deadline from the fixed Unit's exact local clock.
+    /// A closed or raised Tick wins an immediate check before a reached deadline.
+    ///
+    /// # Safety
+    /// Uphold the cooperative-switch and wake contract of `wait_tick`. The
+    /// resident dispatcher must provide four Turn nodes and drive this original
+    /// Sign, Tick and dedicated comparator with `service_tick_deadlines`
+    /// until every finite registration settles, including after withdrawal or
+    /// termination. Use ordinary fixed-processor execution for this profile.
+    pub unsafe fn wait_tick_until<const N: usize, const D: usize>(
+        &mut self,
+        tick: &'static Tick<N, Occupancy>,
+        sign: &'static Sign<'static, D, Occupancy>,
+        deadline: Deadline<'_>,
+    ) -> Result<TickOutcome, Error> {
+        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
+            return Err(Error::Protection);
+        }
+        super::tick::wait(self, tick, Some((sign, deadline)))
     }
 
     /// Wait for a deadline in this fixed processor's Sign clock domain.
@@ -240,6 +350,7 @@ pub(super) struct Start {
     pub(super) entry: Entry,
     pub(super) funded: Option<FundId>,
     pub(super) segment: bool,
+    pub(super) stoppable: bool,
 }
 
 pub(super) extern "C" fn start(argument: *const ()) -> ! {
@@ -254,9 +365,15 @@ pub(super) extern "C" fn start(argument: *const ()) -> ! {
         dispatchers: start.dispatchers,
         unit,
         local: PhantomData,
+        stoppable: start.stoppable,
         funded: start.funded,
         segment_terminal: start.segment.then_some(start.terminal),
     };
+    if let Err(error) = current.admit_resumed() {
+        start.terminal.reject(format_args!(
+            "FAIL Limen execution: initial entry {error:?}\n"
+        ));
+    }
     let value = (start.entry)(&mut current);
     if start.funded.is_some() {
         fund::end(&current, start.terminal, value);

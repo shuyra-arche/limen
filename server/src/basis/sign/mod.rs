@@ -1,14 +1,26 @@
-//! Sign's timed waits on one admitted clock.
+//! Coalescing Tick notifications and waits on an admitted local clock.
 
 mod deadlines;
+mod tick;
+#[cfg(limen_cooperative)]
+mod unit;
+
+#[cfg(limen_cooperative)]
+pub(crate) use unit::{UnitObservation, UnitWaitId};
+#[cfg(limen_cooperative)]
+pub use unit::{UnitWait, UnitWaitOutcome};
+
+pub use tick::{Tick, TickError, TickOutcome};
+#[cfg(limen_cooperative)]
+pub(crate) use tick::{TickArm, TickDeadline};
+pub(crate) use tick::{TickId, TickWaitId};
 
 #[cfg(limen_cooperative)]
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};
 #[cfg(limen_cooperative)]
 pub(crate) use deadlines::{Deadlines, TockId};
 
-#[cfg(limen_cooperative)]
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SignId(usize);
 
 /// The preallocated Tocks and expiry order for one exact local clock.

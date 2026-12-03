@@ -38,7 +38,8 @@ pub(crate) struct ContextRecord {
     pub(crate) view: ContextObservation,
     associations: usize,
     association_head: Option<Slot>,
-    units: usize,
+    pub(super) units: usize,
+    pub(super) preparing_units: usize,
     projections: usize,
     projection: Option<super::ProjectionId>,
 }
@@ -104,6 +105,7 @@ impl ContextIndex {
                         associations: 0,
                         association_head: None,
                         units: 0,
+                        preparing_units: 0,
                         projections: 0,
                         projection: None,
                     }
@@ -171,7 +173,7 @@ impl super::State {
         if record.view.phase == Phase::Open {
             return Err(Error::State);
         }
-        if record.units != 0 {
+        if record.units != 0 || record.preparing_units != 0 {
             return Ok(Phase::Shutting);
         }
         record.view.phase = Phase::Draining;
@@ -190,6 +192,7 @@ impl super::State {
             return Err(Error::State);
         }
         if record.units != 0
+            || record.preparing_units != 0
             || record.projections != 0
             || record.projection.is_some()
             || record.associations != 0
@@ -239,6 +242,7 @@ impl super::State {
         }
         if record.view.custody.is_some()
             || record.units != 0
+            || record.preparing_units != 0
             || record.projections != 0
             || record.projection.is_some()
             || record.associations != 0

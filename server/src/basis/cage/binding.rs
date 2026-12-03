@@ -29,6 +29,10 @@ impl CageRef {
     pub(crate) fn bind(self, held: &mut TurnAccess<'_>) -> Result<CageBinding, Error> {
         let state = self.locked(held)?;
         state.check_open()?;
+        self.allocate_binding(state)
+    }
+
+    pub(super) fn allocate_binding(self, state: &mut State) -> Result<CageBinding, Error> {
         let (slot, position, generation) = state
             .binding_positions()
             .enumerate()
@@ -88,7 +92,10 @@ impl CageBinding {
 
     pub(crate) fn release(self, held: &mut TurnAccess<'_>) {
         let binding = self.0;
-        let state = binding.reference.locked(held).expect("original bound cage");
+        let state = held
+            .access(&binding.reference.storage.state)
+            .expect("original bound Cage");
+        assert_eq!(state.generation, Some(binding.reference.generation));
         assert!(state.has_binding(binding));
         // Receipts retain this exact proof. Returning it makes their work
         // discoverable without a second queue or scanning the Unit table.

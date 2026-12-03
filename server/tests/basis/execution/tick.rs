@@ -1,0 +1,236 @@
+//! A trusted Tick wait across actual Unit departures and Room admissions.
+
+use super::{dispatch, execution, finish};
+use core::num::NonZeroUsize;
+use limen_server::{
+    basis::{
+        room::{self, AdmissionId, Occupancy},
+        sign::{Tick, TickError, TickOutcome},
+        unit::{End, Lifecycle},
+    },
+    cross::execution::{self as handoff, Current, Error},
+};
+
+static TICK: Tick<1, Occupancy> = Tick::new();
+static OTHER: Tick<1, Occupancy> = Tick::new();
+
+fn wait(current: &mut Current) -> Result<TickOutcome, Error> {
+    // The resident dispatcher services this Tick until every wait settles.
+    unsafe { current.wait_tick(&TICK) }
+}
+
+fn listener(current: &mut Current) -> u64 {
+    let first = current.occupancy().unwrap();
+    assert_eq!(wait(current), Ok(TickOutcome::Event));
+    assert_eq!(current.occupancy(), Ok(first));
+    assert_eq!(TICK.lower(), Ok(true));
+    assert_eq!(TICK.lower(), Ok(false));
+
+    // This wait resolves after Vacate and runs on a fresh occupancy.
+    assert_eq!(wait(current), Ok(TickOutcome::Event));
+    let resumed = current.occupancy().unwrap();
+    assert_ne!(resumed, first);
+    assert_eq!(resumed.admission(), first.admission());
+    assert_eq!(TICK.lower(), Ok(true));
+    assert_eq!(TICK.lower(), Ok(false));
+
+    // Event won before both Withdraw and Vacate. Lower already consumed it.
+    assert_eq!(wait(current), Ok(TickOutcome::Event));
+    assert_eq!(TICK.lower(), Ok(false));
+    let readmitted = current.occupancy().unwrap().admission();
+    assert_ne!(readmitted, first.admission());
+
+    // This admission was withdrawn. Only a new submission resumes the Unit.
+    assert_eq!(wait(current), Ok(TickOutcome::Cancelled));
+    assert_ne!(current.occupancy().unwrap().admission(), readmitted);
+
+    assert_eq!(wait(current), Ok(TickOutcome::SourceShut));
+    let last = current.occupancy().unwrap();
+    assert_eq!(wait(current), Ok(TickOutcome::SourceShut));
+    assert_eq!(current.occupancy(), Ok(last));
+    1
+}
+
+fn excess_waiter(current: &mut Current) -> u64 {
+    let original = current.occupancy().unwrap();
+    assert_eq!(wait(current), Err(Error::Capacity));
+    assert_eq!(current.occupancy(), Ok(original));
+    2
+}
+
+fn service() -> usize {
+    let runtime = execution();
+    handoff::service_tick(
+        &runtime.units,
+        &runtime.room,
+        &runtime.dispatchers,
+        &TICK,
+        NonZeroUsize::MIN,
+    )
+    .unwrap()
+    .settled
+}
+
+fn vacate(occupancy: Occupancy) {
+    let runtime = execution();
+    assert_eq!(runtime.dispatchers.pending_leave(), Ok(Some(occupancy)));
+    handoff::vacate(
+        &runtime.units,
+        &runtime.room,
+        &runtime.dispatchers,
+        occupancy,
+    )
+    .unwrap();
+}
+
+fn enter() -> Result<Option<Occupancy>, Error> {
+    let runtime = execution();
+    handoff::enter(
+        &runtime.units,
+        &runtime.room,
+        &runtime.dispatchers,
+        runtime.terminal,
+    )
+}
+
+fn withdraw(
+    tick: &Tick<1, Occupancy>,
+    original: Occupancy,
+    admission: AdmissionId,
+) -> Result<(), Error> {
+    let runtime = execution();
+    handoff::withdraw_tick(
+        &runtime.units,
+        &runtime.room,
+        tick,
+        original.unit(),
+        admission,
+    )
+}
+
+fn abandonable_listener(current: &mut Current) -> u64 {
+    wait(current).unwrap();
+    panic!("a terminally stopped Tick wait resumed");
+}
+
+fn check_terminal_stop(event_first: bool) {
+    let runtime = execution();
+    let units = &runtime.units;
+    let room = &runtime.room;
+    // The suspended call has no cleanup or resources owned by its stack.
+    let unit = unsafe { handoff::create(units, abandonable_listener) }.unwrap();
+    let admission = handoff::submit(units, room, unit).unwrap();
+    let original = dispatch(unit);
+    assert_eq!(
+        unsafe { handoff::stop_tick_wait(units, room, &OTHER, unit, admission) },
+        Err(Error::Gone)
+    );
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Live));
+    if event_first {
+        TICK.raise().unwrap();
+        assert_eq!(service(), 0);
+        assert_eq!(TICK.lower(), Ok(true));
+    } else {
+        // The real leave was accepted while the original Tock was still Armed.
+        vacate(original);
+    }
+
+    unsafe { handoff::stop_tick_wait(units, room, &TICK, unit, admission) }.unwrap();
+    unsafe { handoff::stop_tick_wait(units, room, &TICK, unit, admission) }.unwrap();
+    assert_eq!(units.lifecycle(unit), Ok(Lifecycle::Ending));
+    assert_eq!(handoff::submit(units, room, unit), Err(Error::UnitNotLive));
+    assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
+    if event_first {
+        // The original Event won, but the still Occupied Room cannot settle.
+        assert_eq!(service(), 0);
+        assert_eq!(enter(), Err(Error::Busy));
+        vacate(original);
+    }
+    assert_eq!(enter(), Ok(None));
+    assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
+    assert_eq!(service(), 1);
+    assert_eq!(service(), 0);
+    assert_eq!(enter(), Ok(None));
+    handoff::finish_end(units, room, unit).unwrap();
+    assert_eq!(units.reap(unit), Ok(End::Cancelled));
+}
+
+pub(super) fn check() {
+    check_terminal_stop(true);
+    check_terminal_stop(false);
+    let runtime = execution();
+    let units = &runtime.units;
+    let room = &runtime.room;
+    let unit = unsafe { handoff::create(units, listener) }.unwrap();
+    let initial = handoff::submit(units, room, unit).unwrap();
+    room.withdraw_unstarted(unit, initial).unwrap();
+    let admitted = handoff::submit(units, room, unit).unwrap();
+    assert_ne!(admitted, initial);
+    assert_eq!(
+        room.withdraw_unstarted(unit, initial),
+        Err(room::Error::Gone)
+    );
+    TICK.raise().unwrap();
+    TICK.raise().unwrap();
+    let parked = dispatch(unit);
+    assert_eq!(parked.admission(), admitted);
+
+    TICK.raise().unwrap();
+    assert_eq!(TICK.lower(), Ok(true));
+    assert_eq!(service(), 0);
+    vacate(parked);
+    assert_eq!(service(), 0);
+    assert_eq!(enter(), Ok(None));
+
+    let excess = unsafe { handoff::create(units, excess_waiter) }.unwrap();
+    handoff::submit(units, room, excess).unwrap();
+    finish(excess, dispatch(excess), 2);
+    assert_eq!(units.reap(excess), Ok(End::Returned { value: 2 }));
+
+    TICK.raise().unwrap();
+    assert_eq!(service(), 1);
+    assert_eq!(
+        room.withdraw_unstarted(unit, admitted),
+        Err(room::Error::Busy)
+    );
+    let leaving = dispatch(unit);
+    assert_ne!(leaving, parked);
+    TICK.raise().unwrap();
+    assert_eq!(service(), 0);
+    withdraw(&TICK, leaving, admitted).unwrap();
+    assert_eq!(TICK.lower(), Ok(true));
+    assert_eq!(enter(), Err(Error::Busy));
+    vacate(leaving);
+    assert_eq!(service(), 1);
+    assert_eq!(enter(), Ok(None));
+    assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
+
+    let readmitted = handoff::submit(units, room, unit).unwrap();
+    assert_ne!(readmitted, admitted);
+    let cancelled = dispatch(unit);
+    assert_eq!(cancelled.admission(), readmitted);
+    assert_eq!(withdraw(&OTHER, cancelled, readmitted), Err(Error::Gone));
+    assert_eq!(withdraw(&TICK, cancelled, admitted), Err(Error::Gone));
+    withdraw(&TICK, cancelled, readmitted).unwrap();
+    withdraw(&TICK, cancelled, readmitted).unwrap();
+    assert_eq!(handoff::submit(units, room, unit), Err(Error::Busy));
+    vacate(cancelled);
+    assert_eq!(service(), 1);
+    assert_eq!(enter(), Ok(None));
+    assert_eq!(handoff::stop_dormant(units, room, unit), Err(Error::Busy));
+
+    let replacement = handoff::submit(units, room, unit).unwrap();
+    assert_ne!(replacement, readmitted);
+    let last = dispatch(unit);
+    assert_eq!(last.admission(), replacement);
+    assert_eq!(withdraw(&TICK, last, readmitted), Err(Error::Gone));
+    vacate(last);
+    TICK.shut().unwrap();
+    assert_eq!(TICK.raise(), Err(TickError::Shutting));
+    assert_eq!(TICK.lower(), Err(TickError::Shutting));
+    assert_eq!(service(), 1);
+    finish(unit, dispatch(unit), 1);
+    assert_eq!(units.reap(unit), Ok(End::Returned { value: 1 }));
+    assert_eq!(service(), 0);
+    assert_eq!(enter(), Ok(None));
+}

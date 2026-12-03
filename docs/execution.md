@@ -20,7 +20,10 @@ record instead of the replacement runtime tables.
 The trusted image transfers the admitted Major from Boot to
 `cross::execution::establish` and receives the original Unit pool, Room and
 dispatcher set as independent values. It supplies resident Unit records
-and two 16 KiB Unit stacks. Room takes independent admission slots in
+and two 16 KiB Unit stacks by default. `establish_with_stacks` accepts a
+nonempty `Stacks<N>` supply independently of record or Room capacity. Each
+claim removes one stack from the free list, and FinishEnd returns it after
+the original continuation retires. Room takes independent admission slots in
 `room::Admissions<N>` and participation in `room::Participants<N>`.
 Processor holds machine continuations and dispatcher stacks in the
 separately supplied `processor::treaty::Dispatchers`.
@@ -45,15 +48,15 @@ Ordinary and funded attachment require the same minimum from each worker.
 either Nest or Cage, and four with both. Its initial Unit lookup finishes
 before the joint commit. That commit returns the original native continuation,
 stack and any bindings in one operation. No new stack or record is needed for
-recovery. This profile keeps the original Executor available and has no
-processor detach or CPU removal operation.
+recovery. Closing a Room participation leaves the Executor and its settlement
+supply resident.
 
-With `nightly-2026-11-25`, the RV64 compiler layout includes a 320-byte Unit
-record, a 104-byte Room, a 152-byte participant slot, a 160-byte prepaid Period
-record and a 66,352-byte dispatcher including its 64 KiB stack and 248-byte
+With `nightly-2026-11-25`, the RV64 compiler layout includes a 640-byte Unit
+record, a 112-byte Room, a 168-byte participant slot, a 176-byte prepaid Period
+record and a 66,368-byte dispatcher including its 64 KiB stack and 256-byte
 accounting record. A 216-byte `PreparedFund` owns the original supplies until
-attachment commits. The Unit pool's `Stacks` supply occupies 33,632 bytes,
-including its two default 16 KiB stacks and continuations. These are compiler
+attachment commits. Each stack position pays separately for the 16 KiB
+stack, its machine continuation and the free-list entry. These are compiler
 layout observations from `cargo rustc --locked -p limen-server --target
 riscv64gc-unknown-none-elf -- -Zprint-type-sizes`, not ABI guarantees or peak
 stack-use measurements.
@@ -90,6 +93,35 @@ dispatch revalidates both under the joint protection after any snapshot.
 profile obligations. It does not admit arbitrary direct execution. Cage
 custody and optional native segment supply remain independent relationships.
 
+### Staged Kernel creation
+
+A platform supplies a resident `creation::CreateSlot` for each simultaneous
+request or unacknowledged receipt. `prepare_unit` reserves an actual record,
+continuation stack, optional Cage and original Context membership. A Fresh Cage
+remains private through preparation. Existing Cage and Context bindings retain
+their original generations. `Current::prepare_delegated_child` captures the
+creator from the running occupancy and accepts the applicable Cage, Context
+and supervisor permissions. Publication rechecks those permissions and the
+admission gates.
+
+The accepted history owns both its immutable original request and its current
+Prepared, Published or Cancelled stage. An empty slot has no accepted history.
+Stage changes leave the larger request in resident storage. Immediate trusted
+creation shares the Unit, Cage and Context material publication and return
+rules; its uninterrupted joint Turn does not need a request slot or temporary
+Existing Cage borrow.
+
+`publish_unit` makes the child, direct edge, selected bindings, promised
+initial grants and creation receipt visible together. A failed publish returns
+the processing credential. `cancel_unit` returns the unpublished material.
+The owner of the original key can take over a pending request. Recall of a
+published key returns its original result even after the child has been reaped.
+Acknowledging the creation receipt retires that request round. Each receiving
+Cage keeps its own delivery receipt. An issuer that appoints a branch with
+`UnitGrant::revocable` keeps a private receipt for its revoker. Publication
+deposits that endpoint in the original founding record. The issuer can collect
+it once, including after acknowledgment of the creation request.
+
 ## Dispatch and settlement
 
 Room's `submit` establishes one admission and returns its `AdmissionId`.
@@ -111,9 +143,9 @@ occupancy before making the Unit ready again or releasing the admission.
 The private receipt is replayable evidence: Metal retains the original
 `Stopped` record until settlement succeeds. A failed acquire or stale
 occupancy does not consume that record. The same protected commit updates
-Room's placement and clears the original machine receipt. Admission and
-occupancy sequences never wrap; participants retain their original slots
-because this profile has no detach or slot reuse.
+Room's placement and clears the original machine receipt. Admission, occupancy and
+participation sequences never wrap. A subsequent attachment can reuse a
+participant slot with a fresh round.
 
 Unit and Room each own a Turn. Admission and settlement acquire both
 in canonical order. Unit-only and Room-only operations acquire their own Turn. Metal rejects a switch while the processor has
@@ -129,6 +161,73 @@ Ended result becomes visible. Its Unit identity and result persist until
 lifecycle and original Nest and Cage observations while the binding remains.
 A replacement can reuse an available
 stack while a prior result remains observable.
+
+### Direct supervision
+
+A trusted platform can appoint a supervisor with `create_supervised`. From
+a running Direct Unit, `Current::create_child` records the actual creator and
+an optional supervisor. The pool checks that both are Live and installs the
+child and its direct edge together. Each record includes one member slot.
+Before establishment the image can give a supervisor record a larger quota
+with `supply_members` and resident `MemberStorage<N>`. The storage stays with
+the record slot across generations. The supplied red-black index charges one
+position per direct edge and releases it when that child reaches Ended.
+
+A supervisor can reach Ended and return its stack while its children run.
+`member` returns its first outstanding child. `members` copies up to 32
+ordered identities after an exclusive cursor and reports whether another
+member exists. Each call samples the current edges. A removed child's cursor
+remains usable, and a new generation is a different key. `reap` returns
+`MembersRemaining` until the final direct edge clears. `drained` also
+requires the supervisor's member admission to be closed. Creator provenance
+remains readable by value after the creator is reaped.
+
+### Control and observation
+
+The trusted pool can issue independent `SUBMIT`, `STOP`, `INSPECT`, member
+query and member admission rights. The checked operations accept a direct
+holding or a local handle in the caller's Cage. At commit they validate the
+holding, its ancestor chain, the requested right and its original target.
+Sharing or moving an `INSPECT` holding carries the same claim on the terminal
+record. The last release or ancestor revocation permits collection once
+accepted observations and direct edges settle. Control rights alone retain
+no result. Every new result query checks its own authority.
+
+Each record retains up to four independent `INSPECT` branches by default.
+Before establishment, `UnitRecord::supply_inspection` can install resident
+`InspectionStorage<N>` with its own capacity. This quota is independent of
+member slots, accepted observers and the four grants permitted in one initial
+issue bundle. Creation preflights all promised initial `INSPECT` positions
+before reserving material and rechecks them at publication. Grant collection
+visits the supplied positions with constant temporary storage.
+
+`Current::wait_unit` observes one exact Unit with a supplied `sign::UnitWait`.
+An already Ended subject returns an event immediately. A parked observation
+retains the subject and its Pend registration through the original dispatcher's
+physical leave. The dispatcher services the wait with `service_unit_wait`.
+The default slot accepts one observer per subject. Before establishment
+`UnitRecord::supply_observers` installs a larger prepaid quota. Concurrent
+observers have separate registrations, outcomes and settlement positions.
+
+An ordinary Kernel entry can be stopped before first entry. A trusted creator
+can opt into stop at cooperative suspension with `create_stoppable` or
+`KernelStart::stoppable` when the entry's stack can safely be abandoned at
+those points. Selecting Stop closes execution admission. The occupied Unit
+still owes its actual machine leave, and each parked wait uses its original
+source and Room to settle. Inspection reports the selected result only after
+FinishEnd. On the RV64 recoverable page-fault path the retained result contains
+the normalized cause and recovery reason. The privileged trap address and
+page-table state stay with the native dispatcher.
+
+### Closing an ordinary participation
+
+`Room::begin_detach` takes the exact round from `local_participation` or
+`Occupancy::participation`, closes new dispatches and returns the remaining
+occupancy, if any. The existing Unit keeps its leave destination.
+`Room::detach` runs on the original dispatcher after the native receipt and
+Room occupancy have settled. Reattachment rechecks the Executor and issues
+a new round. A late detach for the former round returns `Gone`.
+The funded profile retains its participant, meter and comparator.
 
 ## Idle dispatch
 
@@ -171,10 +270,48 @@ Executor. Sign itself stores the clock and exact waiting targets, not a
 multi-Room routing table. Any future independent Room admission must also
 establish how every accepted wait reaches its original settlement owner.
 
-Scheduled and Due describe the expiry index, not a general WaitOutcome or
-completed cleanup. Exact withdrawal preserves the outcome decision at its
-real owner. Full Tick resources, multi-source Tock resolution, request waits
-and Copy delivery still require their own implementation and verification.
+## Direct Tick waits
+
+A trusted platform supplies a resident `Tick<N, Occupancy>`. Repeated
+`raise` calls coalesce. `Current::wait_tick` observes a raised level immediately
+and only `lower` consumes it. A quiet Tick accepts a wait if it has a free
+registration. A closed Tick yields `SourceShut`. These APIs operate on
+trusted kernel references.
+
+`service_tick` spends its supplied budget visiting registrations in rotation.
+An Event must still be observable when the service selects it. If Lower
+won the race, the Unit keeps waiting. A selected outcome persists through
+later changes to the Tick. Service moves it to the exact Unit continuation
+once Room has accepted the matching native leave. A dispatcher can recheck
+the Tick after a notification or through periodic service.
+
+`Room::withdraw_unstarted` releases a Ready admission before its first
+occupancy. For an ordinary Direct Unit, `withdraw_ready` also accepts an
+already yielded cooperative stack once the dispatcher has settled its leave.
+The Unit retains that stack across resubmission. Dormant stop rejects it
+even if the fresh admission is withdrawn before running.
+`withdraw_tick` closes an admission parked on the supplied Tick
+and selects Cancelled if the wait is still armed. After settlement the
+continuation holds the original outcome. Submitting the Unit again issues a
+new admission, and the resumed wait returns that outcome once. A platform that can safely
+abandon every live value on the parked stack may use `stop_tick_wait` to
+select terminal cancellation. The Unit stays Ending until the actual leave
+and wait settlement release its admission.
+
+A fixed-local ordinary Unit may pass an absolute deadline from its own clock
+to `Current::wait_tick_until`. Arm checks for SourceShut, Event, then TimedOut
+under the same protection. Otherwise it registers the original wait in
+the Tick and in the existing Sign deadline heap. Either source can win the
+race after Arm. Cleanup removes the original heap or Due entry before
+the Unit can resume.
+
+Use `service_tick_deadlines` on the clock's resident dispatcher and supply
+four Turn nodes for Unit, Room, Tick and Sign. The same comparator services
+pure deadlines and the finite waits of one paired Tick. Each Tick and Sign
+retain this pairing until the last finite wait delivers its result or its
+Ending Unit discards it. Keep servicing the pair through any outstanding
+interrupt, even after an event or cancellation wins. Each pass separately bounds expiry discovery, Due attempts and
+delivery. `Recheck` requests another pass.
 
 ## RV64 terminal stop
 
@@ -408,11 +545,10 @@ Room admission and the cancellation decision share one protected scope.
 cancellation outcome and releases the slot.
 
 This execution path covers cooperative supervisor Units on an independently
-provisioned, finite set of Executors. Participants do not detach or reuse
-slots in this prefix. The [verification guide](../server/tests/README.md) describes
-the target scenarios. Detachment, preemption, hardware translation,
-user traps and calls require separate implementation and verification.
+provisioned, finite set of resident Executors. The native lifecycle guest
+exercises direct supervision, participation rounds, Tick delivery and
+withdrawal on each supported architecture. [Verification guide](../server/tests/README.md)
 
-See [Room](https://github.com/shuyra-arche/document-limen/blob/d1d729b65f438e95dba525f0dfc59e8a816dcefc/server/basis/room/README.md)
+See [Room](https://github.com/shuyra-arche/document-limen/blob/69129bd17f899b7ab7b70eae6cacfad612d86754/server/basis/room/README.md)
 and [cooperative switching](https://github.com/shuyra-arche/document-limen/blob/d1d729b65f438e95dba525f0dfc59e8a816dcefc/server/metal/execution/cooperative.md)
 for the participation and broader execution contracts.

@@ -1,0 +1,132 @@
+//! Resident capacity, cursor ordering and teardown while direct members outlive a supervisor.
+
+use limen_server::{
+    basis::{
+        pend::DirectSlot,
+        room::{Admissions, Occupancy, Participants},
+        unit::{
+            End, Error, KernelProfile, MemberPage, MemberStorage, Stacks, UnitPermit, UnitRecord,
+            UnitRights,
+        },
+    },
+    cross::execution::{self, Current, Inspection, KernelBinding, ObservedEnd},
+    entry::boot::Boot,
+    metal::{processor::treaty::Dispatchers, sync::treaty::TurnMode::Slow},
+};
+
+static INSPECT: DirectSlot<UnitPermit> = DirectSlot::new();
+static mut STACKS: Stacks<5> = Stacks::new();
+static mut RECORDS: [UnitRecord<KernelBinding>; 6] = [const { UnitRecord::EMPTY }; 6];
+static mut MEMBERS: MemberStorage<3> = MemberStorage::new();
+static mut ADMISSIONS: Admissions<1> = Admissions::new();
+static mut PARTICIPANTS: Participants<1> = Participants::new();
+static mut DISPATCHERS: Dispatchers<Occupancy, 1> = Dispatchers::new();
+
+fn never_entered(_: &mut Current) -> u64 {
+    panic!("dormant test Unit entered");
+}
+
+pub fn check(mut boot: Boot<'_>) {
+    let records = unsafe { &mut *(&raw mut RECORDS) };
+    assert!(
+        records[0]
+            .supply_members(unsafe { &mut *(&raw mut MEMBERS) })
+            .is_ok()
+    );
+    let (units, room, _) = execution::establish_with_stacks(
+        boot.take_major().unwrap(),
+        KernelProfile::Direct,
+        unsafe { &mut *(&raw mut STACKS) },
+        records,
+        unsafe { &mut *(&raw mut ADMISSIONS) },
+        unsafe { &mut *(&raw mut PARTICIPANTS) },
+        unsafe { &mut *(&raw mut DISPATCHERS) },
+    )
+    .map_err(|failure| failure.reason)
+    .unwrap();
+    let parent = unsafe { execution::create(&units, never_entered) }.unwrap();
+    let (inspect, _) = units
+        .issue_permit(parent, UnitRights::INSPECT, &INSPECT, Slow)
+        .unwrap();
+    let child = || unsafe { execution::create_supervised(&units, never_entered, parent) };
+    let first = child().unwrap();
+    let second = child().unwrap();
+    let third = child().unwrap();
+    assert_eq!(child(), Err(execution::Error::Capacity));
+    let outsider = unsafe { execution::create(&units, never_entered) }.unwrap();
+    assert_eq!(units.members(parent, None, &mut []), Err(Error::PageSize));
+    assert_eq!(
+        units.members(parent, None, &mut [None; 33]),
+        Err(Error::PageSize)
+    );
+
+    let mut page = [None; 2];
+    assert_eq!(
+        units.members(parent, None, &mut page),
+        Ok(MemberPage {
+            count: 2,
+            has_more: true
+        })
+    );
+    assert_eq!(page, [Some(first), Some(second)]);
+    let finish = |id| {
+        execution::stop_dormant(&units, &room, id).unwrap();
+        execution::finish_end(&units, &room, id).unwrap();
+    };
+    finish(second);
+    assert_eq!(units.reap(second), Ok(End::Cancelled));
+    // The removed cursor is a value. Its successor can include a new
+    // generation in the original slot, and never includes the outsider.
+    let replacement = child().unwrap();
+    assert_ne!(replacement, second);
+    assert_eq!(
+        units.members(parent, Some(second), &mut page),
+        Ok(MemberPage {
+            count: 2,
+            has_more: false
+        })
+    );
+    assert_eq!(page, [Some(replacement), Some(third)]);
+    assert_eq!(
+        units.members(parent, Some(outsider), &mut page),
+        Ok(MemberPage {
+            count: 0,
+            has_more: false
+        })
+    );
+    assert_eq!(page, [None; 2]);
+    finish(parent);
+    assert_eq!(units.reap(parent), Err(Error::MembersRemaining));
+    assert_eq!(child(), Err(execution::Error::UnitNotLive));
+    // Every other stack still belongs to a live Unit. Only the original
+    // supervisor stack can run this successor, despite its retained End.
+    let stack_successor = unsafe { execution::create(&units, never_entered) }.unwrap();
+    assert_eq!(
+        execution::inspect_with_permit(&units, inspect, Slow),
+        Ok(Inspection::Ended(ObservedEnd::Stopped))
+    );
+    for unit in [first, third, replacement, outsider, stack_successor] {
+        finish(unit);
+        assert_eq!(units.reap(unit), Ok(End::Cancelled));
+    }
+    assert_eq!(units.drained(parent), Ok(true));
+    assert_eq!(units.reap(parent), Err(Error::Inspected));
+    assert_eq!(
+        execution::inspect_with_permit(&units, inspect, Slow),
+        Ok(Inspection::Ended(ObservedEnd::Stopped))
+    );
+    inspect.release().unwrap();
+    assert_eq!(units.reap(parent), Ok(End::Cancelled));
+    let successor = unsafe { execution::create(&units, never_entered) }.unwrap();
+    assert_ne!(successor, parent);
+    assert_eq!(units.members(parent, None, &mut page), Err(Error::Gone));
+    assert_eq!(
+        units.members(successor, None, &mut page),
+        Ok(MemberPage {
+            count: 0,
+            has_more: false
+        })
+    );
+    finish(successor);
+    assert_eq!(units.reap(successor), Ok(End::Cancelled));
+}
