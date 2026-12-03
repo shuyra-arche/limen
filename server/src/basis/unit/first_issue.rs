@@ -4,7 +4,7 @@ use super::{INSPECT_BRANCHES, Pool, UnitId, UnitPermit, UnitRights};
 use crate::{
     basis::{
         cage::{self, CageOwner, Delivery, LocalReceive},
-        pend::{self, RecordSlot},
+        pend::{self, BranchRevoker, RecordSlot},
     },
     metal::{
         identity::treaty::Generation,
@@ -14,11 +14,19 @@ use crate::{
 use core::ptr;
 
 /// One prepaid resident founding branch, reusable after Pend permits reuse.
-pub struct UnitGrantRoot(RecordSlot<UnitPermit>);
+pub struct UnitGrantRoot(RecordSlot<UnitPermit, Issuer>);
+
+struct Issuer {
+    last: Option<Generation>,
+    ready: Option<(Generation, BranchRevoker)>,
+}
 
 impl UnitGrantRoot {
     pub const fn new() -> Self {
-        Self(RecordSlot::new())
+        Self(RecordSlot::resident(Issuer {
+            last: None,
+            ready: None,
+        }))
     }
 }
 
@@ -33,6 +41,7 @@ pub enum IssueError {
     Capacity,
     Conflict,
     MissingStop,
+    ReceiptUnavailable,
     Pend(pend::Error),
     Cage(cage::Error),
 }
@@ -57,6 +66,7 @@ pub struct UnitGrant {
     generation: Generation,
     destination: Delivery,
     rights: UnitRights,
+    issuer: Option<Generation>,
 }
 
 impl PartialEq for UnitGrant {
@@ -65,6 +75,7 @@ impl PartialEq for UnitGrant {
             && self.generation == other.generation
             && self.destination == other.destination
             && self.rights == other.rights
+            && self.issuer == other.issuer
     }
 }
 
@@ -77,19 +88,85 @@ impl UnitGrant {
         receive: LocalReceive,
         rights: UnitRights,
     ) -> Result<Self, IssueError> {
+        Self::prepare(root, owner, receive, rights, false)
+    }
+
+    /// Keep the private receipt at the issuer when delegating the grant terms
+    /// to the constructor. Only a successful publication makes it collectible.
+    pub fn revocable(
+        root: &'static UnitGrantRoot,
+        owner: &CageOwner,
+        receive: LocalReceive,
+        rights: UnitRights,
+    ) -> Result<(Self, UnitRevocationReceipt), IssueError> {
+        let grant = Self::prepare(root, owner, receive, rights, true)?;
+        let receipt = UnitRevocationReceipt {
+            root,
+            offer: grant.issuer.expect("revocable grant"),
+        };
+        Ok((grant, receipt))
+    }
+
+    fn prepare(
+        root: &'static UnitGrantRoot,
+        owner: &CageOwner,
+        receive: LocalReceive,
+        rights: UnitRights,
+        revocable: bool,
+    ) -> Result<Self, IssueError> {
         let destination = owner.delivery(receive)?;
         let mut workspace = TurnWorkspace::<1>::new();
         let mut plan = workspace.plan();
         root.0.plan(&mut plan);
-        let generation = plan
-            .acquire(TurnMode::Fast, |held| root.0.resident_root_generation(held))
-            .map_err(pend::Error::from)??;
-        Ok(Self {
-            root,
-            generation,
-            destination,
-            rights,
+        plan.acquire(TurnMode::Fast, |held| {
+            let generation = root.0.resident_root_generation(held)?;
+            let issuer = root.0.issuer(held);
+            if issuer.ready.is_some() {
+                return Err(IssueError::ReceiptUnavailable);
+            }
+            let offer = if revocable {
+                // Two appointments to the same unchanged receiver/record still
+                // have independent issuer receipts if one publication fails.
+                let next = Generation::next(issuer.last).ok_or(pend::Error::Exhausted)?;
+                issuer.last = Some(next);
+                Some(next)
+            } else {
+                None
+            };
+            Ok(Self {
+                root,
+                generation,
+                destination,
+                rights,
+                issuer: offer,
+            })
         })
+        .map_err(pend::Error::from)?
+    }
+}
+
+/// Private, non-retaining claim for one issuer's revoker. The Cage holding
+/// and creation receipt confer no access to this endpoint.
+pub struct UnitRevocationReceipt {
+    root: &'static UnitGrantRoot,
+    offer: Generation,
+}
+
+impl UnitRevocationReceipt {
+    /// Collect the exact revoker once, independently of the receiver's
+    /// custody, the creation request and any other grant in the group.
+    pub fn take(&self) -> Result<BranchRevoker, IssueError> {
+        let mut workspace = TurnWorkspace::<1>::new();
+        let mut plan = workspace.plan();
+        self.root.0.plan(&mut plan);
+        plan.acquire(TurnMode::Slow, |held| {
+            let ready = &mut self.root.0.issuer(held).ready;
+            if ready.as_ref().is_none_or(|(offer, _)| *offer != self.offer) {
+                return Err(IssueError::ReceiptUnavailable);
+            }
+            Ok(ready.take().expect("matched original receipt").1)
+        })
+        .map_err(pend::Error::from)?
     }
 }
 
@@ -142,6 +219,9 @@ impl UnitIssues {
     /// for each possible distinct grant in this group.
     pub(crate) fn check(&self, held: &mut TurnAccess<'_>) -> Result<(), IssueError> {
         for grant in self.grants.iter().flatten() {
+            if grant.root.0.issuer(held).ready.is_some() {
+                return Err(IssueError::ReceiptUnavailable);
+            }
             if grant.root.0.resident_root_generation(held)? != grant.generation {
                 return Err(IssueError::Pend(pend::Error::Receiver));
             }
@@ -157,10 +237,13 @@ impl UnitIssues {
         unit: UnitId,
     ) {
         for grant in self.grants.iter().flatten() {
-            let holding = grant
+            let (holding, revoker) = grant
                 .destination
                 .issue_root(held, &grant.root.0, UnitPermit::new(unit, grant.rights))
                 .expect("preflighted resident Unit grant and receiver");
+            if let Some(offer) = grant.issuer {
+                grant.root.0.issuer(held).ready = Some((offer, revoker));
+            }
             if grant.rights.contains(UnitRights::INSPECT) {
                 held.access(&pool.state)
                     .expect("published Unit")

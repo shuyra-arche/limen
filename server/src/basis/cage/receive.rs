@@ -409,16 +409,16 @@ impl Delivery {
 
     /// Install a preflighted resident root in the original receiver and write
     /// that Cage's receipt in the same Turn as the enclosing group.
-    pub(in crate::basis) fn issue_root<Permit: Copy + Send>(
+    pub(in crate::basis) fn issue_root<Permit: Copy + Send, Issuer: Send>(
         &self,
         held: &mut TurnAccess<'_>,
-        storage: &'static RecordSlot<Permit>,
+        storage: &'static RecordSlot<Permit, Issuer>,
         permit: Permit,
-    ) -> Result<HoldingAccess<Permit>, Error> {
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         let receiver = self.check(held)?;
-        let holding = storage.issue_root(held, receiver, permit)?;
+        let issued = storage.issue_root(held, receiver, permit)?;
         self.publish(held);
-        Ok(holding)
+        Ok(issued)
     }
 
     fn publish(&self, held: &mut TurnAccess<'_>) -> LocalHandle {

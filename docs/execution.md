@@ -110,7 +110,10 @@ the processing credential. `cancel_unit` returns the unpublished material.
 The owner of the original key can take over a pending request. Recall of a
 published key returns its original result even after the child has been reaped.
 Acknowledging the creation receipt retires that request round. Each receiving
-Cage keeps its own delivery receipt.
+Cage keeps its own delivery receipt. An issuer that appoints a branch with
+`UnitGrant::revocable` keeps a private receipt for its revoker. Publication
+deposits that endpoint in the original founding record. The issuer can collect
+it once, including after acknowledgment of the creation request.
 
 ## Dispatch and settlement
 

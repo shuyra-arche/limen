@@ -380,7 +380,7 @@ pub struct RecordStorage<Permit: 'static, Placement: 'static> {
 }
 
 /// Supply a branch record independently of the receiver that will install it.
-pub type RecordSlot<Permit> = RecordStorage<Permit, ()>;
+pub type RecordSlot<Permit, Issuer = ()> = RecordStorage<Permit, Issuer>;
 
 /// Co-locate a supplied record and a direct receiving position in one Turn.
 /// The record and the receiver have independent generations and lifecycles.
@@ -415,7 +415,7 @@ impl<Permit: Copy> RecordSlot<Permit> {
 }
 
 impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
-    const fn resident(placement: Placement) -> Self {
+    pub(in crate::basis) const fn resident(placement: Placement) -> Self {
         Self {
             state: TurnLock::new(Slot {
                 placement,
@@ -645,7 +645,18 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
 }
 
 #[cfg(limen_cooperative)]
-impl<Permit: Copy + Send> RecordSlot<Permit> {
+impl<Permit: Copy + Send, Issuer: Send> RecordSlot<Permit, Issuer> {
+    /// The founding issuer's optional receipt lives under its original record Turn.
+    pub(in crate::basis) fn issuer<'a>(
+        &'static self,
+        held: &'a mut TurnAccess<'_>,
+    ) -> &'a mut Issuer {
+        &mut held
+            .access(&self.state)
+            .expect("original founding record")
+            .placement
+    }
+
     /// Preflight the precise next generation of a prepaid resident founding
     /// record. A pooled record would still need a fallible allocation.
     pub(in crate::basis) fn resident_root_generation(
@@ -665,9 +676,10 @@ impl<Permit: Copy + Send> RecordSlot<Permit> {
         held: &mut TurnAccess<'_>,
         receiver: super::holding::Installation,
         permit: Permit,
-    ) -> Result<HoldingAccess<Permit>, Error> {
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
         let root = self.publish_record(held, permit, None)?;
-        Ok(receiver.install(held, super::holding::HeldPend(root)))
+        let holding = receiver.install(held, super::holding::HeldPend(root));
+        Ok((holding, BranchRevoker::issued(root.branch())))
     }
 }
 

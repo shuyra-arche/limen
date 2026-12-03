@@ -6,7 +6,7 @@ use limen_server::{
         cage::{self, CageOwner, CageStorage, CageTarget, CloseProgress},
         unit::{
             End, Origin, UnitRights,
-            first_issue::{UnitGrant, UnitGrantRoot, UnitIssues},
+            first_issue::{IssueError, UnitGrant, UnitGrantRoot, UnitIssues},
         },
     },
     cross::execution::{
@@ -167,8 +167,14 @@ fn first_issue(input: CreateInput) {
     let owner = RECEIVER.create().unwrap();
     let submit = owner.reserve().unwrap();
     let stop = owner.reserve().unwrap();
+    let (grant, failed_offer) =
+        UnitGrant::revocable(&SUBMIT_ROOT, &owner, submit, UnitRights::SUBMIT).unwrap();
+    assert!(matches!(
+        failed_offer.take(),
+        Err(IssueError::ReceiptUnavailable)
+    ));
     let group = UnitIssues::new([
-        UnitGrant::new(&SUBMIT_ROOT, &owner, submit, UnitRights::SUBMIT).unwrap(),
+        grant,
         UnitGrant::new(&STOP_ROOT, &owner, stop, UnitRights::STOP).unwrap(),
     ])
     .unwrap();
@@ -186,8 +192,10 @@ fn first_issue(input: CreateInput) {
     key.acknowledge().unwrap();
     owner.receipts().forget(stop).unwrap();
     let stop = owner.reserve().unwrap();
+    let (grant, published_offer) =
+        UnitGrant::revocable(&SUBMIT_ROOT, &owner, submit, UnitRights::SUBMIT).unwrap();
     let group = UnitIssues::new([
-        UnitGrant::new(&SUBMIT_ROOT, &owner, submit, UnitRights::SUBMIT).unwrap(),
+        grant,
         UnitGrant::new(&STOP_ROOT, &owner, stop, UnitRights::STOP).unwrap(),
     ])
     .unwrap();
@@ -207,7 +215,28 @@ fn first_issue(input: CreateInput) {
     key.acknowledge().unwrap();
     assert_eq!(owner.receipts().result(submit), Ok(Some(handles.0)));
     assert_eq!(owner.receipts().result(stop), Ok(Some(handles.1)));
-    handoff::stop_dormant(input.units, &execution().room, receipt.unit).unwrap();
+    // Same original root, receiver and rights. Only the offer whose creation
+    // published owns this endpoint, and its revocation leaves STOP usable.
+    assert!(matches!(
+        failed_offer.take(),
+        Err(IssueError::ReceiptUnavailable)
+    ));
+    published_offer.take().unwrap().revoke().unwrap();
+    assert!(matches!(
+        published_offer.take(),
+        Err(IssueError::ReceiptUnavailable)
+    ));
+    let source = limen_server::cross::cage::CageSource::from_owner(&owner);
+    assert_eq!(
+        handoff::submit_with_permit(input.units, &execution().room, (source, handles.0), Slow),
+        Err(Error::Source(limen_server::cross::cage::SourceError::Pend(
+            limen_server::basis::pend::Error::Revoked
+        )))
+    );
+    assert_eq!(
+        handoff::stop_with_permit(input.units, &execution().room, (source, handles.1), Slow),
+        Ok(handoff::Stop::Selected)
+    );
     handoff::finish_end(input.units, &execution().room, receipt.unit).unwrap();
     assert_eq!(input.units.reap(receipt.unit), Ok(End::Cancelled));
     owner.receipts().forget(submit).unwrap();
