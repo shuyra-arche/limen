@@ -191,6 +191,7 @@ version = "0.0.0"
 dependencies = [
  "limen-server",
  "uefi-fixture",
+ "verification-build",
 ]
 
 [[package]]
@@ -489,6 +490,7 @@ dependencies = [
  "limen-server",
  "limen-treaty",
  "uefi",
+ "verification-build",
 ]
 
 [[package]]

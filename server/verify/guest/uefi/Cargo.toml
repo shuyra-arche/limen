@@ -14,3 +14,6 @@ doctest = false
 limen-server.workspace = true
 limen-treaty.workspace = true
 uefi.workspace = true
+
+[build-dependencies]
+verification-build.workspace = true
