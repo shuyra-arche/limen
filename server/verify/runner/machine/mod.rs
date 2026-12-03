@@ -37,7 +37,7 @@ fn command(machine: &Machine, image: &Path, directory: &Path, observe: bool) -> 
         "-no-reboot",
     ]);
     command.args(["-machine", &machine.board]);
-    if let Some(cpu) = machine.cpu {
+    if let Some(cpu) = machine.cpu.as_deref() {
         command.args(["-cpu", cpu]);
     }
     boot::attach(&mut command, machine.platform.firmware, image, directory)?;
