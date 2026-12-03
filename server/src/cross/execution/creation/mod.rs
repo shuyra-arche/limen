@@ -14,8 +14,11 @@ use crate::{
     basis::{
         cage::{CageTarget, PreparedCage},
         nest::{PreparedExecution, UNIT_VIEW_LIMIT, mapping::ContextViews},
+        pend::{HOLDING_TURNS, HoldingAccess},
+        room::{Occupancy, Room},
         unit::{
-            ExecutionMemory, KernelProfile, Origin, UnitId, UnitReservation,
+            ExecutionMemory, KernelProfile, Origin, UnitId, UnitPermit, UnitReservation,
+            UnitRights,
             first_issue::{ISSUE_TURNS, UnitIssues},
         },
     },
@@ -40,7 +43,9 @@ pub struct CreateInput {
     pub origin: Origin,
     pub cage: Option<CageTarget>,
     pub memory: Option<Binding>,
-    pub issues: Option<&'static UnitIssues>,
+    pub issues: Option<UnitIssues>,
+    /// Optional externally held permission to add a member to this exact supervisor.
+    pub supervisor_permit: Option<HoldingAccess<UnitPermit>>,
 }
 
 impl CreateInput {
@@ -52,7 +57,8 @@ impl CreateInput {
             && self.origin == other.origin
             && self.cage == other.cage
             && self.memory.map(memory) == other.memory.map(memory)
-            && self.issues.map(ptr::from_ref) == other.issues.map(ptr::from_ref)
+            && self.issues == other.issues
+            && self.supervisor_permit == other.supervisor_permit
     }
 
     fn validate(
@@ -73,7 +79,17 @@ impl CreateInput {
                 .expect("original Context views")
                 .validate(memory.logical, held, id)?;
         }
-        if let Some(issues) = self.issues {
+        if let Some(grant) = self.supervisor_permit {
+            let permit = grant.resolve(held).map_err(|error| {
+                Error::Issue(crate::basis::unit::first_issue::IssueError::Pend(error))
+            })?;
+            if self.origin.supervisor != Some(permit.unit())
+                || !permit.rights().contains(UnitRights::ADMIT_MEMBER)
+            {
+                return Err(Error::Protection);
+            }
+        }
+        if let Some(issues) = &self.issues {
             issues.check(held).map_err(Error::Issue)?;
         }
         Ok(())
@@ -95,6 +111,36 @@ pub enum Creation {
 /// satisfy the stack, native access and suspension contracts of `create` or
 /// `create_local` through the resulting Unit's termination.
 pub unsafe fn prepare_unit(key: CreateKey, request: CreateInput) -> Result<Creation, Error> {
+    prepare(key, request, None)
+}
+
+impl Current {
+    /// Capture the creator from this real execution. The Room and exact
+    /// occupancy are rechecked jointly on a fresh preparation. Publication
+    /// later rechecks the original creator's live Unit, even following migration.
+    ///
+    /// # Safety
+    /// The selected entry, bindings, appointment and startup roles must meet
+    /// the same trusted constructor obligations as `prepare_unit`.
+    pub unsafe fn prepare_child(
+        &self,
+        key: CreateKey,
+        mut request: CreateInput,
+    ) -> Result<Creation, Error> {
+        if !ptr::eq(request.units, self.units) {
+            return Err(Error::Protection);
+        }
+        let occupancy = self.occupancy()?;
+        request.origin.creator = Some(self.id());
+        prepare(key, request, Some((self.room, occupancy)))
+    }
+}
+
+fn prepare(
+    key: CreateKey,
+    request: CreateInput,
+    caller: Option<(&'static Room, Occupancy)>,
+) -> Result<Creation, Error> {
     if let Some(outcome) = key
         .slot
         .0
@@ -105,9 +151,14 @@ pub unsafe fn prepare_unit(key: CreateKey, request: CreateInput) -> Result<Creat
     if request.memory.is_some() != (request.units.profile == KernelProfile::Context) {
         return Err(Error::Unsupported);
     }
-    with_creation(key, request, |held, views| {
+    with_creation(key, request, caller.map(|(room, _)| room), |held, views| {
         if let Some(outcome) = key.existing(held.access(&key.slot.0).expect("request"), request)? {
             return Ok(outcome);
+        }
+        if let Some((room, occupancy)) = caller {
+            held.access(&room.state)
+                .expect("current Room")
+                .check_occupied(occupancy)?;
         }
         let unit = held
             .access(&request.units.state)
@@ -170,7 +221,7 @@ pub fn publish_unit(prepared: PreparedUnit) -> Result<CreateReceipt, (Error, Pre
     let key = prepared.key;
     let publish = || {
         let request = key.slot.0.acquire(|record| prepared.request(record))??;
-        with_creation(key, request, |held, views| {
+        with_creation(key, request, None, |held, views| {
             let record = held.access(&key.slot.0).expect("request");
             prepared.request(record)?;
             let Stage::Prepared { materials, .. } = &record.stage else {
@@ -296,14 +347,17 @@ type Views = ContextViews<UNIT_VIEW_LIMIT>;
 fn with_creation<R>(
     key: CreateKey,
     request: CreateInput,
+    room: Option<&Room>,
     operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
 ) -> Result<R, Error> {
     if request.memory.is_some() {
-        with_workspace::<{ 5 + UNIT_PROJECTION_TURNS + ISSUE_TURNS }, _>(key, request, operation)
-    } else if request.issues.is_some() {
-        with_workspace::<{ 3 + ISSUE_TURNS }, _>(key, request, operation)
+        with_workspace::<{ 6 + UNIT_PROJECTION_TURNS + ISSUE_TURNS + HOLDING_TURNS }, _>(
+            key, request, room, operation,
+        )
+    } else if request.issues.is_some() || request.supervisor_permit.is_some() {
+        with_workspace::<{ 4 + ISSUE_TURNS + HOLDING_TURNS }, _>(key, request, room, operation)
     } else {
-        with_workspace::<3, _>(key, request, operation)
+        with_workspace::<4, _>(key, request, room, operation)
     }
 }
 
@@ -312,6 +366,7 @@ fn with_creation<R>(
 fn with_workspace<const N: usize, R>(
     key: CreateKey,
     request: CreateInput,
+    room: Option<&Room>,
     operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
 ) -> Result<R, Error> {
     let views = request
@@ -329,8 +384,16 @@ fn with_workspace<const N: usize, R>(
         memory.plan(&mut plan)?;
         views.as_ref().expect("Context views").plan(&mut plan)?;
     }
-    if let Some(issues) = request.issues {
-        issues.plan(&mut plan).map_err(Error::Issue)?;
+    if let Some(room) = room {
+        plan.insert(&room.state).expect("current Room");
+    }
+    if let Some(grant) = request.supervisor_permit {
+        grant.plan(&mut plan).map_err(|error| {
+            Error::Issue(crate::basis::unit::first_issue::IssueError::Pend(error))
+        })?;
+    }
+    if let Some(issues) = &request.issues {
+        issues.plan(&mut plan);
     }
     plan.acquire(TurnMode::Slow, |held| operation(held, views.as_ref()))?
 }
