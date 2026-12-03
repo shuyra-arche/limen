@@ -1,9 +1,17 @@
 //! Value contracts for logical rejection and the original provider failures.
 
 use crate::{
-    basis::{cell::{self, table::{MaterialError, TableError}}, flat, pend},
+    basis::{
+        cell::{
+            self,
+            table::{MaterialError, TableError},
+        },
+        flat, pend,
+    },
     metal::{
-        memory::mmu::{external::usage::Error as ExternalError, internal::LocalTableError, treaty::SwitchError},
+        memory::mmu::{
+            external::usage::Error as ExternalError, internal::LocalTableError, treaty::SwitchError,
+        },
         sync::treaty::TurnAcquireError,
     },
 };

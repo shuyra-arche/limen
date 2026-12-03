@@ -1,10 +1,8 @@
 //! Prepaid delivery and exact route ownership for synchronous fault notices.
 
 use super::{RecoveryAddress, RecoveryAttempt};
-use crate::basis::pend::{self, BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
-use crate::metal::sync::treaty::{
-    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
-};
+use crate::basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess};
+use crate::metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace};
 use crate::{basis::room::Occupancy, metal::processor::treaty::PageFaultCause};
 use limen_treaty::model::InternalAddress;
 

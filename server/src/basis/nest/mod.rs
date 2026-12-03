@@ -30,7 +30,7 @@ pub use context::{
 };
 #[cfg(any(limen_target, test))]
 pub(crate) mod mapping;
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
 #[cfg(any(limen_target, test))]
 pub(crate) mod recovery;
@@ -69,10 +69,12 @@ mod state;
 #[cfg(any(limen_target, test))]
 pub use state::Nest;
 #[cfg(any(limen_target, test))]
-pub(crate) use state::{ContextRef, ExecutionRef, NestLocator, PreparedExecution, Record, State};
+pub(crate) use state::{ContextRef, NestLocator, Record, State};
+#[cfg(limen_target)]
+pub(crate) use state::{ExecutionRef, PreparedExecution};
 
 #[cfg(any(limen_target, test))]
-use crate::basis::{cell, pend::{self, UseTarget}};
+use crate::basis::pend::UseTarget;
 #[cfg(any(limen_target, test))]
 use crate::metal::{
     identity::treaty::{Generation, Key},

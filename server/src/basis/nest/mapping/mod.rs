@@ -6,12 +6,17 @@ pub(crate) mod projection;
 mod recovery;
 pub(super) use directory::ProjectionIndex;
 pub use directory::ProjectionStorage;
+#[cfg(limen_target)]
 pub(crate) use project::ProjectPosition;
 pub use project::ProjectRequest;
 
+#[cfg(limen_target)]
 pub(crate) use projection::ContextViews;
+#[cfg(limen_target)]
 pub(crate) use projection::UNIT_VIEW_LIMIT;
-pub(crate) use projection::{Projection, RequesterAudience};
+pub(crate) use projection::Projection;
+#[cfg(limen_target)]
+pub(crate) use projection::RequesterAudience;
 pub use projection::{
     ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress, ProtectRequest,
 };

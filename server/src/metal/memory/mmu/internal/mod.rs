@@ -17,9 +17,9 @@ pub use table::{OwnedBranch, OwnedTable, map_leaf, read_private};
 #[cfg(limen_target)]
 pub mod usage;
 #[cfg(limen_target)]
-pub use usage::{QualifiedRoot, Usage};
-#[cfg(limen_target)]
 pub use usage::{Peer, SharedInstallation};
+#[cfg(limen_target)]
+pub use usage::{QualifiedRoot, Usage};
 #[cfg(limen_target)]
 pub use usage::{RootRetirement, Translation, TranslationPhase};
 

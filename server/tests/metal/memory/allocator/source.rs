@@ -3524,15 +3524,10 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
 
 /// Provide a real, retained ordinary Cell for logical Nest/Cell integration.
 /// The fixture returns its original allocation and does not install any MMU.
-pub(crate) fn with_projection_cell(
-    test: impl FnOnce(&'static CellOrigin, CellId, PhysicalRange),
-) {
+pub(crate) fn with_projection_cell(test: impl FnOnce(&'static CellOrigin, CellId, PhysicalRange)) {
     use crate::{
         basis::cell::{AccessStorage, CellSlot},
-        metal::{
-            memory::allocator::treaty::MappedStorage,
-            processor::executor::local,
-        },
+        metal::{memory::allocator::treaty::MappedStorage, processor::executor::local},
     };
 
     local::supply::<24>();
@@ -3543,7 +3538,9 @@ pub(crate) fn with_projection_cell(
     let physical = allocation.physical();
     let mapped = Box::leak(Box::new(Mapped([MaybeUninit::uninit(); 2 * PAGE as usize])));
     let mapping = unsafe { MappedRange::new(physical, &mut mapped.0[..PAGE as usize]) }.unwrap();
-    let material = unsafe { MappedStorage::prepare(allocation, mapping) }.ok().unwrap();
+    let material = unsafe { MappedStorage::prepare(allocation, mapping) }
+        .ok()
+        .unwrap();
     let storage = Box::leak(Box::new(AccessStorage::<3>::new()));
     let slot = Box::leak(Box::new(CellSlot::for_ordinary(storage).unwrap()));
     let origin = Box::leak(Box::new(CellOrigin::new()));

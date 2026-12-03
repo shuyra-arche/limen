@@ -20,6 +20,7 @@ use crate::{
         sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
+#[cfg(limen_target)]
 pub(crate) use admission::{ContextViews, UNIT_VIEW_LIMIT};
 use core::ptr;
 use limen_treaty::model::NestRange;
