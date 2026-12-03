@@ -14,7 +14,7 @@ mod wait;
 pub use admission::{
     EstablishError, EstablishFailure, attach, create, create_in_cage, create_in_cpu_context,
     create_local, create_migratable, create_supervised, create_with_context_permit, establish,
-    submit, withdraw_ready,
+    establish_with_stacks, submit, withdraw_ready,
 };
 pub use current::Current;
 #[cfg(target_arch = "riscv64")]
@@ -87,7 +87,7 @@ impl From<unit::Error> for Error {
             unit::Error::NotEnding => Self::UnitNotEnding,
             unit::Error::NotEnded => Self::UnitNotEnded,
             unit::Error::MembersRemaining => Self::Busy,
-            unit::Error::WaitResult => Self::State,
+            unit::Error::WaitResult | unit::Error::PageSize => Self::State,
         }
     }
 }

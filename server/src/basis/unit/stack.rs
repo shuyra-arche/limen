@@ -5,7 +5,6 @@ use core::{cell::UnsafeCell, mem::MaybeUninit, ptr};
 use crate::metal::processor::treaty::Continuation;
 
 const STACK_BYTES: usize = 16 * 1024;
-const STACK_CAPACITY: usize = 2;
 
 #[repr(align(16))]
 struct Stack(UnsafeCell<[MaybeUninit<u8>; STACK_BYTES]>);
@@ -46,11 +45,14 @@ impl Storage {
     }
 }
 
-/// Storage for two trusted Kernel Units, each with a private 16 KiB default stack.
+/// Resident Kernel continuations, each with a private 16 KiB default stack.
 /// The platform places this storage in the resident Kernel image.
-pub struct Stacks([Storage; STACK_CAPACITY]);
+pub struct Stacks<const N: usize = 2> {
+    storage: [Storage; N],
+    next: [Option<usize>; N],
+}
 
-impl Stacks {
+impl<const N: usize> Stacks<N> {
     /// Pay for a larger resident stack at a specific Unit pool position before
     /// establishment. Its exclusive storage then follows the ordinary stack
     /// lease through departure, retirement and reuse.
@@ -59,7 +61,7 @@ impl Stacks {
         index: usize,
         storage: &'static mut crate::metal::processor::treaty::Stack<BYTES>,
     ) -> Result<(), &'static mut crate::metal::processor::treaty::Stack<BYTES>> {
-        let Some(slot) = self.0.get_mut(index) else {
+        let Some(slot) = self.storage.get_mut(index) else {
             return Err(storage);
         };
         if BYTES < STACK_BYTES || slot.supplied_top.is_some() {
@@ -71,11 +73,14 @@ impl Stacks {
     }
 
     pub const fn new() -> Self {
-        Self([const { Storage::new() }; STACK_CAPACITY])
+        Self {
+            storage: [const { Storage::new() }; N],
+            next: [None; N],
+        }
     }
 }
 
-impl Default for Stacks {
+impl<const N: usize> Default for Stacks<N> {
     fn default() -> Self {
         Self::new()
     }
@@ -83,8 +88,9 @@ impl Default for Stacks {
 
 /// The Unit owner keeps its leased continuations independent of End records.
 pub(super) struct StackPool {
-    supply: &'static Stacks,
-    available: [bool; STACK_CAPACITY],
+    supply: &'static [Storage],
+    next: &'static mut [Option<usize>],
+    free: Option<usize>,
 }
 
 pub(super) struct StackLease {
@@ -99,27 +105,33 @@ impl StackLease {
 }
 
 impl StackPool {
-    pub(super) fn new(supply: &'static mut Stacks) -> Self {
+    pub(super) fn new<const N: usize>(stacks: &'static mut Stacks<N>) -> Self {
+        let mut free = None;
+        for (index, next) in stacks.next.iter_mut().enumerate().rev() {
+            *next = free;
+            free = Some(index);
+        }
         Self {
-            supply,
-            available: [true; STACK_CAPACITY],
+            supply: &stacks.storage,
+            next: &mut stacks.next,
+            free,
         }
     }
 
     pub(super) fn claim(&mut self, start: extern "C" fn(*const ()) -> !) -> Option<StackLease> {
-        let index = self.available.iter().position(|free| *free)?;
-        let storage = &self.supply.0[index];
+        let index = self.free?;
+        let storage = &self.supply[index];
         // An available slot has no other continuation owner or machine user.
         unsafe { storage.context().prepare(storage.stack_top(), start) };
-        self.available[index] = false;
+        self.free = self.next[index].take();
         Some(StackLease { index, storage })
     }
 
     /// The former Unit must have settled every use and forbidden future entry.
     pub(super) unsafe fn release(&mut self, lease: StackLease) {
-        assert!(ptr::eq(&self.supply.0[lease.index], lease.storage));
-        assert!(!self.available[lease.index]);
+        assert!(ptr::eq(&self.supply[lease.index], lease.storage));
         unsafe { lease.context().retire() };
-        self.available[lease.index] = true;
+        self.next[lease.index] = self.free;
+        self.free = Some(lease.index);
     }
 }

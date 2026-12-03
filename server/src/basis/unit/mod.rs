@@ -4,11 +4,14 @@ use core::num::NonZeroU64;
 
 #[cfg(target_arch = "riscv64")]
 pub mod fault;
+mod members;
 mod stack;
 use crate::metal::{
     processor::treaty::Continuation,
     sync::treaty::{TurnAcquireError, TurnLock},
 };
+use members::Members;
+pub use members::{MemberPage, MemberStorage};
 pub use stack::Stacks;
 use stack::{StackLease, StackPool};
 
@@ -70,6 +73,7 @@ pub enum Error {
     NotEnding,
     NotEnded,
     MembersRemaining,
+    PageSize,
     WaitResult,
 }
 
@@ -101,9 +105,7 @@ pub struct UnitRecord<Binding> {
     generation: Option<NonZeroU64>,
     state: State<Bound<Binding>>,
     origin: Origin,
-    // The two-stack kernel profile can admit one other live Unit at a time.
-    // This prepaid edge survives the supervisor's own Ended commit.
-    member: Option<UnitId>,
+    members: Members,
 }
 
 impl<Binding> UnitRecord<Binding> {
@@ -114,7 +116,7 @@ impl<Binding> UnitRecord<Binding> {
             creator: None,
             supervisor: None,
         },
-        member: None,
+        members: Members::Inline(None),
     };
 }
 
@@ -218,10 +220,21 @@ impl<Binding: 'static> Pool<Binding> {
         self.state.acquire(|units| Ok(units.record(unit)?.origin))?
     }
 
-    /// Sample the exact outstanding direct member in this fixed stack profile.
+    /// Sample the first outstanding direct member.
     pub fn member(&self, supervisor: UnitId) -> Result<Option<UnitId>, Error> {
         self.state
-            .acquire(|units| Ok(units.record(supervisor)?.member))?
+            .acquire(|units| Ok(units.record(supervisor)?.members.first()))?
+    }
+
+    /// Copy a page of direct members strictly after the supplied identity.
+    pub fn members(
+        &self,
+        supervisor: UnitId,
+        after: Option<UnitId>,
+        output: &mut [Option<UnitId>],
+    ) -> Result<MemberPage, Error> {
+        self.state
+            .acquire(|units| units.members(supervisor, after, output))?
     }
 
     /// Closing admission at BeginEnd and settling the last direct edge are
@@ -229,7 +242,7 @@ impl<Binding: 'static> Pool<Binding> {
     pub fn drained(&self, supervisor: UnitId) -> Result<bool, Error> {
         self.state.acquire(|units| {
             let record = units.record(supervisor)?;
-            Ok(!matches!(record.state, State::Live(_)) && record.member.is_none())
+            Ok(!matches!(record.state, State::Live(_)) && record.members.first().is_none())
         })?
     }
 
@@ -285,8 +298,8 @@ impl<Binding: 'static> Units<Binding> {
             })
     }
 
-    pub(crate) fn new(
-        stacks: &'static mut Stacks,
+    pub(crate) fn new<const N: usize>(
+        stacks: &'static mut Stacks<N>,
         records: &'static mut [UnitRecord<Binding>],
     ) -> Self {
         assert!(Self::accepts(records));
@@ -368,18 +381,16 @@ impl<Binding: 'static> Units<Binding> {
         assert_eq!(id.scope, self.scope);
         assert!(matches!(self.records[id.slot()].state, State::Reserved));
         if let Some(supervisor) = origin.supervisor {
-            self.records[supervisor.slot()].member = Some(id);
+            self.records[supervisor.slot()].members.insert(id);
         }
-        self.records[id.slot()] = UnitRecord {
-            generation: Some(id.generation),
-            state: State::Live(Bound {
-                binding,
-                stack,
-                resume: None,
-            }),
-            origin,
-            member: None,
-        };
+        let record = &mut self.records[id.slot()];
+        record.generation = Some(id.generation);
+        record.state = State::Live(Bound {
+            binding,
+            stack,
+            resume: None,
+        });
+        record.origin = origin;
         id
     }
 
@@ -411,11 +422,20 @@ impl<Binding: 'static> Units<Binding> {
             if !matches!(parent.state, State::Live(_)) {
                 return Err(Error::NotLive);
             }
-            if parent.member.is_some() {
+            if !parent.members.has_capacity() {
                 return Err(Error::Capacity);
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn members(
+        &mut self,
+        supervisor: UnitId,
+        after: Option<UnitId>,
+        output: &mut [Option<UnitId>],
+    ) -> Result<MemberPage, Error> {
+        self.record(supervisor)?.members.page(after, output)
     }
 
     fn record(&mut self, id: UnitId) -> Result<&mut UnitRecord<Binding>, Error> {
@@ -424,7 +444,10 @@ impl<Binding: 'static> Units<Binding> {
         }
         let slot = self.records.get_mut(id.slot()).ok_or(Error::Gone)?;
         if slot.generation != Some(id.generation)
-            || matches!(slot.state, State::Vacant(_) | State::Reserved | State::Retired)
+            || matches!(
+                slot.state,
+                State::Vacant(_) | State::Reserved | State::Retired
+            )
         {
             return Err(Error::Gone);
         }
@@ -553,7 +576,7 @@ impl<Binding: 'static> Units<Binding> {
             let parent = self
                 .record(supervisor)
                 .expect("original supervisor retained by edge");
-            assert_eq!(parent.member.take(), Some(id));
+            parent.members.remove(id);
         }
         Ok(Some(binding.binding))
     }
@@ -564,7 +587,7 @@ impl<Binding: 'static> Units<Binding> {
         let State::Ended(end) = record.state else {
             return Err(Error::NotEnded);
         };
-        if record.member.is_some() {
+        if record.members.first().is_some() {
             return Err(Error::MembersRemaining);
         }
         if id.generation.get() == u64::MAX {

@@ -31,9 +31,13 @@ pub enum EstablishError {
 }
 
 /// The original handoff and independent supplies, returned before ownership.
-pub struct EstablishFailure<const ADMISSIONS: usize, const PARTICIPANTS: usize> {
+pub struct EstablishFailure<
+    const ADMISSIONS: usize,
+    const PARTICIPANTS: usize,
+    const STACKS: usize = 2,
+> {
     pub major: Major,
-    pub stacks: &'static mut Stacks,
+    pub stacks: &'static mut Stacks<STACKS>,
     pub records: &'static mut [UnitRecord<KernelBinding>],
     pub admissions: &'static mut Admissions<ADMISSIONS>,
     pub participants: &'static mut Participants<PARTICIPANTS>,
@@ -64,6 +68,34 @@ pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
     participants: &'static mut Participants<PARTICIPANTS>,
     dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
 ) -> Result<(UnitPool, Room, DispatchSet<Occupancy>), EstablishFailure<ADMISSIONS, PARTICIPANTS>> {
+    establish_with_stacks(
+        major,
+        profile,
+        stacks,
+        records,
+        admissions,
+        participants,
+        dispatchers,
+    )
+}
+
+/// Establish a Unit pool using the platform's actual prepaid stack count.
+pub fn establish_with_stacks<
+    const ADMISSIONS: usize,
+    const PARTICIPANTS: usize,
+    const STACKS: usize,
+>(
+    major: Major,
+    profile: KernelProfile,
+    stacks: &'static mut Stacks<STACKS>,
+    records: &'static mut [UnitRecord<KernelBinding>],
+    admissions: &'static mut Admissions<ADMISSIONS>,
+    participants: &'static mut Participants<PARTICIPANTS>,
+    dispatchers: &'static mut Dispatchers<Occupancy, PARTICIPANTS>,
+) -> Result<
+    (UnitPool, Room, DispatchSet<Occupancy>),
+    EstablishFailure<ADMISSIONS, PARTICIPANTS, STACKS>,
+> {
     // Both profiles allow an original Cage. Reserve the largest possible
     // joint terminal plan independently of the smaller publication plan.
     let settlement_nodes = settlement_nodes(profile == KernelProfile::Context, true);
@@ -73,7 +105,11 @@ pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
         Some(EstablishError::Unsupported)
     } else if !treaty::can_switch() || !turn_capacity().is_some_and(|n| n >= settlement_nodes) {
         Some(EstablishError::SettlementSupply)
-    } else if !Units::accepts(records) || !admissions.accepts() || !participants.accepts() {
+    } else if STACKS == 0
+        || !Units::accepts(records)
+        || !admissions.accepts()
+        || !participants.accepts()
+    {
         Some(EstablishError::Storage)
     } else {
         None
