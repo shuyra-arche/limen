@@ -28,7 +28,7 @@ pub(crate) type ProjectPosition = (
 
 impl State {
     pub(crate) fn remove_projection(&mut self, id: ProjectionId) -> Result<(), Error> {
-        self.view(id)?.remove();
+        self.refresh_view(id)?.remove();
         Ok(())
     }
 

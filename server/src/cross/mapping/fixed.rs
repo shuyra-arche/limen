@@ -435,7 +435,7 @@ impl Custody<'_, '_> {
             .ok_or(Error::Scope)?;
         let rights = binding
             .state()
-            .acquire(|state| Ok::<_, Error>(state.view(id)?.projection.rights()))??;
+            .acquire(|state| Ok::<_, Error>(state.refresh_view(id)?.projection.rights()))??;
         binding.settle_projection(id, range, None, physical, rights, mode)
     }
 }

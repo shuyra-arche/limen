@@ -46,7 +46,7 @@ impl NestLocator {
     ) -> Result<u64, Error> {
         let (slot, grants, recovery) = self.state().acquire(|state| {
             state.record(self.id())?;
-            let original = state.view(id)?;
+            let original = state.refresh_view(id)?;
             let slot = original.projection.current.access.slot();
             let placement = original.placement;
             Ok::<_, Error>((
@@ -116,7 +116,7 @@ impl NestLocator {
                 {
                     return Err(Error::Busy);
                 }
-                let original = state.view(id)?;
+                let original = state.refresh_view(id)?;
                 if !original
                     .projection
                     .current
@@ -134,7 +134,7 @@ impl NestLocator {
                     state.allows_new_effect(range)?;
                 }
                 placement.check(state, self.id(), range)?;
-                let original = state.view(id)?;
+                let original = state.refresh_view(id)?;
                 if original.projection.phase() != ProjectionPhase::Active {
                     return Err(Error::Busy);
                 }
@@ -203,7 +203,7 @@ impl NestLocator {
             commit();
             held.access(self.state())
                 .expect("original Nest")
-                .view(id)
+                .refresh_view(id)
                 .expect("validated Projection")
                 .projection
                 .begin_protection(Protection {

@@ -109,10 +109,10 @@ pub struct ProjectionObservation {
     pub phase: ProjectionPhase,
 }
 
-pub(crate) struct RevisionAccess {
-    pub(crate) revision: u64,
-    pub(crate) rights: Rights,
-    pub(crate) access: AcceptedAccess,
+struct RevisionAccess {
+    revision: u64,
+    rights: Rights,
+    access: AcceptedAccess,
 }
 
 pub(crate) enum TargetAccess {
@@ -173,7 +173,7 @@ enum Stage {
 }
 
 pub(crate) struct Projection {
-    pub(crate) current: RevisionAccess,
+    current: RevisionAccess,
     stage: Stage,
     pub(crate) retirement: Option<&'static super::ProjectionRetirement>,
     pub(crate) authorization: Option<Registration>,
@@ -324,7 +324,7 @@ impl Projection {
 }
 
 pub(crate) struct View<'a> {
-    not_removing: &'a mut usize,
+    mapping: &'a mut super::Mapping,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,
     pub(crate) projection: &'a mut Projection,
@@ -337,7 +337,7 @@ impl View<'_> {
             if let Stage::Protecting(target) = stage {
                 self.projection.stage = Stage::Removing(Some(target));
             }
-            *self.not_removing -= 1;
+            self.mapping.begin_projection_removal();
         }
     }
 }
@@ -385,7 +385,7 @@ impl State {
         Ok(())
     }
     pub(crate) fn close_revision(&mut self, id: ProjectionId, revision: u64) -> Result<(), Error> {
-        let mut view = self.view(id)?;
+        let mut view = self.refresh_view(id)?;
         if view.projection.current.revision != revision {
             return Err(Error::State);
         }
@@ -397,7 +397,7 @@ impl State {
         &mut self,
         id: ProjectionId,
     ) -> Result<super::super::RequesterSlotId, Error> {
-        self.view(id)?
+        self.refresh_view(id)?
             .projection
             .current
             .access
@@ -405,17 +405,19 @@ impl State {
             .ok_or(Error::Gone)
     }
 
-    pub(crate) fn view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
+    /// Borrow the original view and propagate its Mapping's explicit closure.
+    /// This can enter Removing and update K; it is not a read-only lookup.
+    pub(crate) fn refresh_view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
         let mapping = self.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
         let projection = &mut self.projection_index.original_mut(id)?.projection;
         let mut view = View {
-            not_removing: &mut mapping.not_removing,
+            mapping,
             placement,
             range,
             projection,
         };
-        if mapping.explicitly_closed {
+        if view.mapping.explicitly_closed {
             view.remove();
         }
         Ok(view)
@@ -429,7 +431,7 @@ impl State {
         if !self.projection_grants(id)?.contains(&Some(authorization)) {
             return Err(Error::Scope);
         }
-        self.view(id)?.remove();
+        self.refresh_view(id)?.remove();
         Ok(())
     }
 }
@@ -439,10 +441,11 @@ impl Nest {
     /// An ancestor can already be closed while discovery is pending. Even
     /// Active is only diagnostic: a native step checks the live gates with
     /// the Cell and the original Nest, and a Unit enters via its ExecutionRef.
+    /// Observation also propagates an explicitly closed Mapping to this view.
     pub fn observe_projection(&self, id: ProjectionId) -> Result<ProjectionObservation, Error> {
         self.state.acquire(|state| {
             state.record(id.mapping().nest())?;
-            let view = state.view(id)?;
+            let view = state.refresh_view(id)?;
             Ok(view.projection.observation(view.placement, view.range))
         })?
     }
@@ -550,7 +553,7 @@ impl Nest {
                 let projection = state
                     .projection_target(binding.id(), consumer.0)
                     .ok_or(Error::Scope)?;
-                let mut original = state.view(projection).map_err(|_| Error::State)?;
+                let mut original = state.refresh_view(projection).map_err(|_| Error::State)?;
                 let owns = |original: &AcceptedAccess| {
                     original.id() == access && ptr::eq(original.slot(), slot)
                 };
@@ -574,7 +577,7 @@ impl Nest {
 }
 impl State {
     pub(crate) fn projection_retained(&mut self, id: ProjectionId) -> Result<bool, Error> {
-        match self.view(id) {
+        match self.refresh_view(id) {
             Ok(_) => Ok(true),
             Err(Error::Gone) => Ok(false),
             Err(error) => Err(error),
@@ -589,7 +592,7 @@ impl State {
         source: super::super::RequesterSlotId,
         reservation: Option<super::super::AssociationId>,
     ) -> Result<NestRange, Error> {
-        let original = self.view(id)?;
+        let original = self.refresh_view(id)?;
         let range = original.range;
         if !original
             .projection

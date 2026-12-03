@@ -13,7 +13,7 @@ use super::{MaintenanceCopy, MaintenanceZero, ObservedSlice};
 use crate::{
     basis::cell::{
         self, AccessId, CellRef, MaintenanceId, Rights,
-        maintenance::access::{AcceptedAccess, AccessSpec, PreparedAccess, ReceiverId},
+        maintenance::access::{self, AcceptedAccess, AccessSpec, PreparedAccess, ReceiverId},
     },
     metal::{
         memory::access::treaty::ram::RetainedBytes,
@@ -352,23 +352,29 @@ impl<const N: usize> Operation<N> {
         if ids != accesses {
             return Err(Error::Scope);
         }
-        let Position::Prepared(work) = position else {
+        if !matches!(position, Position::Prepared(_)) {
             return Err(Error::Conflict);
-        };
-        let checks = work.accesses.each_ref().map(PreparedAccess::check);
-        for ((side, cell), check) in sides.into_iter().zip(cells).zip(checks) {
+        }
+        for (side, cell) in sides.into_iter().zip(cells) {
             side.holding.check_receiver(held, cell, Some(receiver))?;
-            cell.check_acceptance(held, check)?;
         }
         let Position::Prepared(work) = mem::replace(self.position(held), Position::Empty) else {
             unreachable!("preflighted receiver");
         };
-        let mut prepared = work.accesses.into_iter();
-        let accesses = array::from_fn(|index| {
-            cells[index].accept_work(held, prepared.next().expect("original preparation"))
-        });
+        let accesses = match access::accept_all(held, cells, work.accesses) {
+            Ok(accesses) => accesses,
+            Err((error, accesses)) => {
+                // Custody only moved into this protected local operation.
+                // Restore the original receiver before releasing its Turn.
+                *self.position(held) = Position::Prepared(Work {
+                    holdings: work.holdings,
+                    accesses,
+                });
+                return Err(error.into());
+            }
+        };
         *self.position(held) = Position::Accepted(Work {
-            holdings: sides.map(|side| side.holding),
+            holdings: work.holdings,
             accesses,
         });
         Ok(())
@@ -434,35 +440,37 @@ impl<const N: usize> Operation<N> {
         if ids != accesses {
             return Err(Error::Scope);
         }
-        let checks = match position {
-            Position::Prepared(work) if cancel => {
-                work.accesses.each_ref().map(PreparedAccess::check)
-            }
-            Position::Accepted(work) if !cancel && self.effect.load(Acquire) == COMPLETED => {
-                work.accesses.each_ref().map(AcceptedAccess::check)
-            }
+        match position {
+            Position::Prepared(_) if cancel => {}
+            Position::Accepted(_) if !cancel && self.effect.load(Acquire) == COMPLETED => {}
             _ => return Err(Error::Conflict),
-        };
-        for ((side, cell), check) in sides.into_iter().zip(cells).zip(checks) {
+        }
+        for (side, cell) in sides.into_iter().zip(cells) {
             side.holding.check_receiver(held, cell, Some(receiver))?;
-            if cancel {
-                cell.check_cancellation(held, check)?;
-            } else {
-                cell.check_finish(held, check)?;
-            }
         }
         let history = array::from_fn(|index| sides[index].history(accesses[index]));
         let work = mem::replace(self.position(held), Position::Empty);
         match work {
             Position::Prepared(work) => {
-                for (cell, access) in cells.into_iter().zip(work.accesses) {
-                    cell.cancel_access(held, access);
+                if let Err((error, accesses)) = access::cancel_all(held, cells, work.accesses) {
+                    *self.position(held) = Position::Prepared(Work {
+                        holdings: work.holdings,
+                        accesses,
+                    });
+                    return Err(error.into());
                 }
             }
             Position::Accepted(work) => {
-                for (cell, access) in cells.into_iter().zip(work.accesses) {
-                    // The matching resident effect has published real completion.
-                    unsafe { cell.finish_access(held, access) };
+                // The matching resident effect published actual completion;
+                // Cell checks every side before returning any physical mapping.
+                if let Err((error, accesses)) =
+                    unsafe { access::finish_all(held, cells, work.accesses) }
+                {
+                    *self.position(held) = Position::Accepted(Work {
+                        holdings: work.holdings,
+                        accesses,
+                    });
+                    return Err(error.into());
                 }
             }
             _ => unreachable!("preflighted active receiver"),

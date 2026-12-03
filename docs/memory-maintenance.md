@@ -3,10 +3,21 @@
 Flat gives a Cell disposition a sparse logical position. Its Holding identifies
 that position and retains any active maintenance request and operation receiver.
 Cell owns the original physical instance, admission gate, drain and access
-register. In a Usage Nest, each Mapping owns its range and one inline
-projection for the original logical Context. That projection owns the accepted
-access, any replacement, the continuous reservation registration and the native
-translation until its effects settle. Metal Allocator owns physical allocation, conversion and refund.
+register. Nest owns the Mapping's address range and a directory of independently
+identified Projections into Contexts. Each Projection owns its committed
+revision and accepted access, any pending replacement and continuous grant
+registration. The Context's typed custody owns the native translation effects;
+logical removal completes only after those effects and the original accesses
+settle. Metal Allocator owns physical allocation, conversion and refund.
+
+These are cooperating owners with different lifetimes. Flat can finish logical
+retirement while the original Cell return owner continues physical refund. An
+operation's terminal receipt can survive both its Holdings and Cells. Neither
+condition implies that physical custody or retained history has disappeared.
+
+The logical contract is defined in Document Limen's
+[Context and Projection model](https://github.com/shuyra-arche/document-limen/blob/9e0e662c0d3905a30d929b884de3ee4914a87d26/server/basis/nest/context-projection.md).
+This guide describes the implementation's ownership and transition boundaries.
 
 ## Flat modules
 
@@ -54,6 +65,11 @@ Candidate publication starts at Quiescent without an intervening Open gate.
 Restore, Resume, Preserve and Discard still require their original content
 decisions. The return owner continues the physical refund separately.
 
+The physical exit rechecks the exact round and `after` boundary immediately
+before changing the gate. An earlier preflight, even under the same Turn,
+does not itself prove that this boundary remains current. Logical request
+completion follows the checked physical exit under their joint protection.
+
 ## Zero, Copy and recovery
 
 Flat and Cell recheck their independent grants at Prepare and Accept.
@@ -61,7 +77,11 @@ The Flat receiver holds a linear prepared Cell access per side. The original
 mapping remains in Cell until Accept transfers it to the receiver. Copy
 preflights both sides before either registration, transfer, cancellation or
 settlement. Each side covers at most 4096 bytes. The ranges have equal lengths
-and belong to disjoint physical Cells.
+and belong to disjoint physical Cells. Cell's batch entry points check every
+side before moving any mapping or settling any registration. A rejected batch
+returns all original linear inputs; Flat restores them to the original receiver
+before releasing the joint Turn. The single-side transfer methods stay private
+to that Cell owner.
 
 The receiver claims Ready once, executes outside all ordinary Turns, and
 publishes Completed only after its last byte access. Accepted and Executing
@@ -80,6 +100,21 @@ or settle a completed operation even after revocation. A qualified worker
 can also run a Ready effect using its original mapping and bounds.
 An Executing effect retains custody until completion. The receiver's terminal
 receipt remains readable after the Holdings and Cells retire, until acknowledged.
+
+`Accessing` records an outstanding exception, not whether an executor is
+currently touching bytes. Its relation to the receiver and physical custody is:
+
+| Cell phase | Receiver state | Original physical mapping |
+| --- | --- | --- |
+| Accessing | Prepared | Retained by Cell |
+| Accessing | Accepted, effect Ready or Executing | Retained by receiver |
+| Accessing | Accepted, effect Completed | Retained by receiver until settlement |
+| Synchronizing at this access ID | Just settled, Completed or Cancelled receipt | Returned to Cell |
+
+Completion is published with Release ordering after the last byte access;
+settlement observes it with Acquire ordering and matches every original access
+ID. A retained Settled receipt imposes no permanent Cell phase: synchronization,
+another exception, gate exit and retirement can all follow independently.
 
 DELETE discovery also yields the original maintenance request ID from the
 protected Holding. The eventual exit rechecks the exact request, maintenance
@@ -111,6 +146,25 @@ authority. Restart a scan after concurrent publication or reuse to observe
 new generations. Flat retirement uses the original retained count. If all
 history authority disappears while a record remains, DELETE stays Shutting.
 
+## Mapping and Projection transitions
+
+A Mapping separately records explicit closure, `K` (Projections not yet in
+Removing) and `R` (all retained Projections). The invariant is `0 <= K <= R`.
+Project admission requires both an open Mapping and `K > 0`. Explicit closure
+can coexist with `K > 0` while removal propagates to individual Projections.
+
+`refresh_view` makes that propagation explicit in the internal API. It can
+enter Removing, so it is not a read-only lookup. Public Projection observation
+retains this existing behavior and remains diagnostic, not authority to access
+the Cell or perform a native step. Entering Removing decrements `K` exactly
+once; settlement decrements `R`. Address retirement requires `R == 0`.
+
+The Projection's committed revision, rights and accepted access are private
+to its transition owner. A Protecting target retains its own pending revision
+and replacement access. Removing preserves any unsettled target as well as
+the committed access until their original effects can be returned. Native
+custody remains with the Context's effect storage throughout that process.
+
 ## Bounded storage and Turns
 
 Zero uses at most nine locks. Copy uses at most seventeen with two disjoint
@@ -128,10 +182,11 @@ nodes respectively, including disjoint depth-four authorization paths.
 DELETE maintenance discovery uses three nodes. Its Resident exit uses up to
 six, and the independent Cell return uses three.
 
-The RV64 layout comparison uses the compiler's type-size output. Sizes are
-bytes under the repository's pinned target configuration.
+The following historical RV64 layout comparison was recorded from the
+compiler's type-size output. Sizes are bytes under that measurement's target
+configuration.
 
-| Type | `44d0f217` | Current RV64 |
+| Type | `44d0f217` | Recorded RV64 result |
 | --- | ---: | ---: |
 | Holding | 200 | 232 |
 | MaintenanceRequest | 264 | 248 |
@@ -163,18 +218,21 @@ error. A root retains the original borrowed firmware
 branch alongside its exposure, under the same node protection. An empty
 descriptor is eligible for admission only after checking existing claims,
 borrowed entries and retained child custody. Nest owns authorized spans and
-Mappings. The local Context shares the exact Nest generation. Each projection
-shares its Mapping generation because closing that sole projection retires the
-Mapping. The Unit retains this Context through Ended. Independent Cage custody
-and Metal root installation continue to follow their original owners.
+Mappings. The original local Context is tied to the Nest generation; additional
+Contexts have independently retained identities and custody. A Projection has
+its own generation and directory position for its Mapping and Context. Removing
+one Projection need not retire its Mapping or other Contexts' Projections.
+The Unit retains its Context through Ended. Independent Cage custody and Metal
+root installation continue to follow their original owners.
 
 A native step claim and a positive Active result check the Cell gate, Span
 and continuous grant ancestry under joint protection. Work claimed before
 closure remains covered by the original access. A late completion advances
 retirement if closure won. `unproject` checks the exact projection and current
-committed revision under the Nest Turn. This Usage has one Context per
-Nest, no independently selectable second execution or device environment,
-and no storage for an exclusion that outlives address retirement.
+committed revision under the Nest Turn. Additional execution and device
+Contexts use their actual typed custody and admission qualifications. Their
+effect storage and directory generations retain each original view through
+removal; one Context's progress does not stand in for another's settlement.
 
 The dedicated Cell adapter checks the original issuer, allocation layout,
 Cell slot and TableStore generation under one Turn. It publishes the
@@ -203,7 +261,7 @@ Retirement retains one pending original page and allocator receipt at a time.
 Supply retains at most two root publications and needs no new allocation to
 finish an accepted publication.
 
-The RV64 compiler layout is 264 bytes per `TableStore`, 200 per node,
+The recorded RV64 compiler layout is 264 bytes per `TableStore`, 200 per node,
 40 per branch slot and 280 per retirement cursor, including its 256-byte
 pending refund position. `Usage` is 792 bytes, including the 192-byte
 two-root supply slot and 128-byte prune slot. The Cell adapter's 160-byte

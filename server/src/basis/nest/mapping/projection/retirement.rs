@@ -44,7 +44,7 @@ impl NestLocator {
         let (slot, retirement, projection_retirement, protect_result, grants) =
             binding.state().acquire(|state| {
                 let retirement = state.mappings.original(mapping_id)?.retirement;
-                let view = state.view(id)?.projection;
+                let view = state.refresh_view(id)?.projection;
                 Ok::<_, Error>((
                     view.current.access.slot(),
                     retirement,
@@ -77,7 +77,7 @@ impl NestLocator {
             }
             let last = mapping.retained == 1;
             let custody = state.custody_position(id.context())?;
-            let view = state.view(id)?;
+            let view = state.refresh_view(id)?;
             if custody != Some(view.projection.effect_position().custody)
                 || view.projection.effect_position().projection != id
             {
@@ -117,7 +117,7 @@ impl NestLocator {
                 })
                 .transpose()?;
             let (state, mut cell) = slot.together(held, binding.state());
-            let view = state.view(id)?;
+            let view = state.refresh_view(id)?;
             finish(view.projection, &mut cell)?;
             state.unlink_projection(id);
             if last {
@@ -179,7 +179,7 @@ impl Nest {
                 return Err(Error::Scope);
             }
             let state = held.access(&self.state).expect("Nest");
-            let view = state.view(id)?.projection;
+            let view = state.refresh_view(id)?.projection;
             if view.current.revision != revision {
                 return Err(Error::State);
             }
@@ -190,7 +190,7 @@ impl Nest {
                 return Err(Error::Busy);
             }
             receipt.attach(held, id, revision)?;
-            let mut view = held.access(&self.state).expect("Nest").view(id)?;
+            let mut view = held.access(&self.state).expect("Nest").refresh_view(id)?;
             view.projection.retirement = Some(receipt);
             view.remove();
             Ok(())
