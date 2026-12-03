@@ -13,7 +13,7 @@ use crate::{
     },
     metal::{
         processor::treaty::{self, DispatchSet, Dispatchers, LocalExecution, Major, ProcessorId},
-        sync::treaty::{TurnMode, TurnWorkspace, turn_capacity},
+        sync::treaty::{TurnAccess, TurnMode, TurnWorkspace, turn_capacity},
     },
 };
 
@@ -225,18 +225,17 @@ impl Current {
     ) -> Result<(UnitId, Option<CageOwner>), Error> {
         let occupancy = self.occupancy()?;
         let processor = ProcessorId::new(occupancy.processor());
-        publish_with_plan(
+        publish_bound(
             self.units,
-            ordinary_binding(entry, Some(processor)),
-            Some(cage),
+            entry,
+            processor,
+            cage,
             memory,
-            None,
             Origin {
                 creator: Some(self.id()),
                 supervisor,
             },
             Some((self.room, occupancy)),
-            &mut TurnWorkspace::<{ 5 + UNIT_PROJECTION_TURNS }>::new(),
         )
     }
 
@@ -315,18 +314,80 @@ pub unsafe fn create_bound(
     memory: Option<Binding>,
 ) -> Result<(UnitId, Option<CageOwner>), Error> {
     let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
-    publish_with_plan(
+    publish_bound(
         units,
-        ordinary_binding(entry, Some(processor)),
-        Some(cage),
+        entry,
+        processor,
+        cage,
         memory,
-        None,
         Origin {
             creator: None,
             supervisor,
         },
         None,
-        &mut TurnWorkspace::<{ 4 + UNIT_PROJECTION_TURNS }>::new(),
+    )
+}
+
+fn publish_bound(
+    units: &UnitPool,
+    entry: Entry,
+    processor: ProcessorId,
+    cage: CageTarget,
+    memory: Option<Binding>,
+    origin: Origin,
+    creator: Option<(&Room, Occupancy)>,
+) -> Result<(UnitId, Option<CageOwner>), Error> {
+    if let Some(memory) = memory {
+        return publish_bound_context(units, entry, processor, cage, memory, origin, creator);
+    }
+    if units.profile != KernelProfile::Direct {
+        return Err(Error::Unsupported);
+    }
+    let mut workspace = TurnWorkspace::<3>::new();
+    let mut plan = workspace.plan();
+    plan.insert(&units.state).expect("original Unit owner");
+    cage.plan(&mut plan);
+    if let Some((room, _)) = creator {
+        plan.insert(&room.state).expect("original creator Room");
+    }
+    plan.acquire(TurnMode::Slow, |held| {
+        if let Some((room, occupancy)) = creator {
+            held.access(&room.state)
+                .expect("original creator Room")
+                .check_occupied(occupancy)?;
+        }
+        let unit = held.access(&units.state).expect("Unit owner").vacant()?;
+        commit_binding(
+            held,
+            units,
+            unit,
+            ordinary_binding(entry, Some(processor)),
+            Some(cage),
+            origin,
+        )
+    })?
+}
+
+// Keep the Context projection working set off the Direct continuation's stack.
+#[inline(never)]
+fn publish_bound_context(
+    units: &UnitPool,
+    entry: Entry,
+    processor: ProcessorId,
+    cage: CageTarget,
+    memory: Binding,
+    origin: Origin,
+    creator: Option<(&Room, Occupancy)>,
+) -> Result<(UnitId, Option<CageOwner>), Error> {
+    publish_with_plan(
+        units,
+        ordinary_binding(entry, Some(processor)),
+        Some(cage),
+        Some(memory),
+        None,
+        origin,
+        creator,
+        &mut TurnWorkspace::<{ 5 + UNIT_PROJECTION_TURNS }>::new(),
     )
 }
 
@@ -530,29 +591,7 @@ fn publish_with_plan<'a, const N: usize>(
             .memory
             .reference()
             .and_then(|reference| reference.position());
-        let result = (|| {
-            let prepared = if let Some(target) = space {
-                let (cage, prepared) = target.bind_now(held)?;
-                binding.cage = Some(cage);
-                Some(prepared)
-            } else {
-                None
-            };
-            if let Err((binding, error)) = held
-                .access(&units.state)
-                .expect("Unit owner")
-                .publish(unit, binding, origin, start)
-            {
-                if let Some(space) = binding.cage {
-                    space.release(held);
-                }
-                if let Some(prepared) = prepared {
-                    prepared.cancel(held);
-                }
-                return Err(error.into());
-            }
-            Ok((unit, prepared.and_then(|target| target.publish(held))))
-        })();
+        let result = commit_binding(held, units, unit, binding, space, origin);
         if result.is_err()
             && let Some(nest) = memory
         {
@@ -563,6 +602,37 @@ fn publish_with_plan<'a, const N: usize>(
         }
         result
     })?
+}
+
+fn commit_binding(
+    held: &mut TurnAccess<'_>,
+    units: &UnitPool,
+    unit: UnitId,
+    mut binding: KernelBinding,
+    space: Option<CageTarget>,
+    origin: Origin,
+) -> Result<(UnitId, Option<CageOwner>), Error> {
+    let prepared = if let Some(target) = space {
+        let (cage, prepared) = target.bind_now(held)?;
+        binding.cage = Some(cage);
+        Some(prepared)
+    } else {
+        None
+    };
+    if let Err((binding, error)) = held
+        .access(&units.state)
+        .expect("Unit owner")
+        .publish(unit, binding, origin, start)
+    {
+        if let Some(space) = binding.cage {
+            space.release(held);
+        }
+        if let Some(prepared) = prepared {
+            prepared.cancel(held);
+        }
+        return Err(error.into());
+    }
+    Ok((unit, prepared.and_then(|target| target.publish(held))))
 }
 
 pub fn submit(units: &UnitPool, room: &Room, unit: UnitId) -> Result<AdmissionId, Error> {
