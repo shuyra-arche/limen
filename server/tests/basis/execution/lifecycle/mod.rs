@@ -11,6 +11,8 @@ mod admission;
 mod bound_cage;
 #[cfg(target_arch = "riscv64")]
 mod buddy;
+#[path = "../../unit/control.rs"]
+mod control;
 #[cfg(target_arch = "riscv64")]
 mod interrupt;
 #[cfg(target_arch = "x86_64")]
@@ -560,6 +562,7 @@ fn schedule(initial: &'static Initial) -> ! {
     );
     creation::check(limen_server::metal::processor::treaty::ProcessorId::new(replaced.processor()));
     permits::check();
+    control::check();
     supervision::check();
     bound_cage::check();
     assert_eq!(SEQUENCE.load(Relaxed), 4);
