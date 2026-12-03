@@ -39,14 +39,23 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         if self.installed().is_none() || self.has_pending_edit() {
             return Err(TableError::State);
         }
-        let top = self.table.level;
+        let top = self.tree.root.table.level;
         let indices = self
+            .tree
+            .root
             .table
             .format
             .indices(address, top)
             .ok_or(TableError::Layout)?;
         // Usage retains the exact installed root and exclusive edits.
-        unsafe { path::walk(self.table, self.id, &indices[..=top], mode) }
+        unsafe {
+            path::walk(
+                self.tree.root.table,
+                self.tree.root.id(),
+                &indices[..=top],
+                mode,
+            )
+        }
     }
 
     /// Accept a range contained in one exact empty non-leaf entry, or a

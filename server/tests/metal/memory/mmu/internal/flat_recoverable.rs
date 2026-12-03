@@ -1,4 +1,5 @@
 //! Recoverable contents restored, accessed, preserved and returned by the native owner.
+use limen_server::cross::mapping::internal::Custody;
 
 use core::{mem::MaybeUninit, num::NonZeroU64};
 use limen_server::{
@@ -20,7 +21,7 @@ use limen_server::{
             MaintenanceCopy, MaintenanceOutcome, MaintenanceReceipt, MaintenanceRequest,
             MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
         },
-        nest::{NestWorker, ProjectionId, ProjectionProgress, SpanId},
+        nest::{ProjectionId, ProjectionProgress, SpanId},
         pend::{
             self, DirectSlot,
             first_issue::{ReceiveId, Receiver},
@@ -148,7 +149,7 @@ struct NativeView {
     access: AccessId,
 }
 
-unsafe fn map(owner: &mut NestWorker<'_, '_>, address: u64, access: AccessId) -> NativeView {
+unsafe fn map(owner: &mut Custody<'_, '_>, address: u64, access: AccessId) -> NativeView {
     let span = owner
         .reserve_span(range(address, address + PAGE).into())
         .unwrap();
@@ -173,17 +174,17 @@ unsafe fn map(owner: &mut NestWorker<'_, '_>, address: u64, access: AccessId) ->
     }
 }
 
-unsafe fn finish_unmap(owner: &mut NestWorker<'_, '_>, view: NativeView) {
+unsafe fn finish_unmap(owner: &mut Custody<'_, '_>, view: NativeView) {
     assert_eq!(
         unsafe { owner.advance_projection(view.mapping, Fast) },
         Ok(ProjectionProgress::Removed)
     );
-    owner.begin_release_span(view.span).unwrap();
+    owner.nest().begin_release_span(view.span).unwrap();
     owner.finish_release_span(view.span).unwrap();
 }
 
 unsafe fn drain(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut Custody<'_, '_>,
     flat: &Flat,
     held: HeldAt,
     round: MaintenanceId,
@@ -207,7 +208,14 @@ unsafe fn drain(
         })
     );
     owner
-        .accept_closed_access(&mut cursor, view.mapping.consumer(), view.access, Fast)
+        .nest()
+        .accept_closed_access(
+            owner.id(),
+            &mut cursor,
+            view.mapping.consumer(),
+            view.access,
+            Fast,
+        )
         .unwrap();
     assert_eq!(next(&mut cursor), Ok(AccessDiscovery::End));
     #[cfg(target_arch = "riscv64")]
@@ -394,14 +402,13 @@ unsafe fn refund(
 /// This fixture runs once after both original pages have been refunded.
 #[inline(never)]
 pub(crate) unsafe fn check(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut Custody<'_, '_>,
     nest: &'static limen_server::basis::nest::Nest,
     pager: pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
     #[cfg(target_arch = "riscv64")] peer: (
         limen_server::basis::nest::ContextId,
         pend::HoldingAccess<limen_server::basis::nest::ContextPermit>,
     ),
-    issuer: &limen_server::basis::nest::NestIssuer,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -410,12 +417,15 @@ pub(crate) unsafe fn check(
     store: &impl Fn(u64, u64),
 ) {
     write("BEGIN recoverable flat\n");
-    recovery_source::closures(owner, issuer, address);
+    recovery_source::closures(owner, address);
     let before = allowance.balance().unwrap();
     use limen_server::basis::nest::{Error as NestError, NestReserve};
     static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
     let domain = range(address, address + 2 * PAGE);
-    let (reserve, _) = issuer.issue_reserve(&RESERVE, domain.into(), Fast).unwrap();
+    let (reserve, _) = owner
+        .reserve_issuer()
+        .issue_reserve(&RESERVE, domain.into(), Fast)
+        .unwrap();
     let mut old_source = None;
     let boundary = physical.start().advance(ByteLength::new(PAGE)).unwrap();
     let (stage_ram, candidate_ram) = physical.split(boundary).unwrap();
@@ -483,7 +493,11 @@ pub(crate) unsafe fn check(
         .prepare(
             stage_cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &NATIVE_ACCESS,
             Fast,
         )
@@ -599,6 +613,7 @@ pub(crate) unsafe fn check(
             bytes,
             page,
             context: owner.context(),
+            qualification: owner.qualification().id(),
         };
         let recovery_fill::Restored {
             allocation,
@@ -649,7 +664,11 @@ pub(crate) unsafe fn check(
                 &select,
                 &RECOVERED_CELL,
                 bytes,
-                cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                cell::AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ_WRITE,
+                ),
                 &NATIVE_ACCESS,
                 Fast,
             )
@@ -722,7 +741,7 @@ pub(crate) unsafe fn check(
             owner.settle_recovery_source(bound, Fast),
             Err(NestError::Busy)
         );
-        owner.begin_release_span(bound).unwrap();
+        owner.nest().begin_release_span(bound).unwrap();
         owner.finish_release_span(bound).unwrap();
         assert_eq!(flat.recovery_span(), Ok(None));
         old_source = Some(bound);
@@ -745,7 +764,9 @@ pub(crate) unsafe fn check(
             );
             assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
             assert_eq!(
-                owner.mapping_at(InternalAddress::new(destination).into()),
+                owner
+                    .nest()
+                    .mapping_at(owner.id(), InternalAddress::new(destination).into()),
                 Ok(None)
             );
         }
@@ -772,7 +793,9 @@ pub(crate) unsafe fn check(
                     .is_err()
                 );
                 assert_eq!(
-                    owner.mapping_at(InternalAddress::new(resident_address).into()),
+                    owner
+                        .nest()
+                        .mapping_at(owner.id(), InternalAddress::new(resident_address).into()),
                     Ok(None)
                 );
                 assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(resident_access)));
@@ -815,7 +838,10 @@ pub(crate) unsafe fn check(
         let resident_view = if cycle == 0 {
             #[cfg(target_arch = "riscv64")]
             {
-                owner.begin_unmap(first_view.mapping.mapping()).unwrap();
+                owner
+                    .nest()
+                    .begin_unmap(first_view.mapping.mapping())
+                    .unwrap();
                 unsafe { finish_unmap(owner, first_view) };
                 let (active, view) = ram_pager::start(
                     nest,
@@ -836,7 +862,7 @@ pub(crate) unsafe fn check(
             #[cfg(not(target_arch = "riscv64"))]
             first_view
         } else {
-            owner.begin_unmap(mapping.mapping()).unwrap();
+            owner.nest().begin_unmap(mapping.mapping()).unwrap();
             unsafe { finish_unmap(owner, first_view) };
             let next = flat
                 .select_recoverable(
@@ -845,7 +871,11 @@ pub(crate) unsafe fn check(
                     &select,
                     &RECOVERED_CELL,
                     bytes,
-                    cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                    cell::AccessRequest::for_admitted(
+                        owner.context(),
+                        owner.qualification().id(),
+                        Rights::READ_WRITE,
+                    ),
                     &NATIVE_ACCESS,
                     Fast,
                 )
@@ -858,7 +888,7 @@ pub(crate) unsafe fn check(
             let terms = RecoveryAddress {
                 context: owner.context(),
                 span: bound,
-                address: InternalAddress::new(resident_address),
+                address: InternalAddress::new(resident_address).into(),
                 access: Rights::READ,
             };
             let accepted = nest.request_recovery(terms, pager, Fast).unwrap();
@@ -870,7 +900,11 @@ pub(crate) unsafe fn check(
                     &select,
                     &RECOVERED_CELL,
                     bytes,
-                    cell::AccessRequest::for_context(terms.context, Rights::READ),
+                    cell::AccessRequest::for_admitted(
+                        terms.context,
+                        owner.qualification().id(),
+                        Rights::READ,
+                    ),
                     &ACTIVE,
                     Fast,
                 )
@@ -951,7 +985,7 @@ pub(crate) unsafe fn check(
             owner.settle_recovery_source(bound, Fast).unwrap();
             assert_eq!(flat.recovery_span(), Ok(None));
             assert_eq!(
-                owner.observe_span(bound).unwrap().phase,
+                owner.nest().observe_span(bound).unwrap().phase,
                 limen_server::basis::nest::SpanPhase::Open
             );
             assert_eq!(
@@ -966,7 +1000,7 @@ pub(crate) unsafe fn check(
                 },
                 Err(NestError::Scope)
             );
-            owner.begin_release_span(bound).unwrap();
+            owner.nest().begin_release_span(bound).unwrap();
             owner.finish_release_span(bound).unwrap();
             let span = owner.reserve_span(domain.into()).unwrap();
             assert_ne!(bound, span);
@@ -984,11 +1018,13 @@ pub(crate) unsafe fn check(
                 Err(limen_server::basis::nest::Error::Flat(flat::Error::Pend(_)))
             ));
             assert_eq!(
-                owner.mapping_at(InternalAddress::new(resident_address).into()),
+                owner
+                    .nest()
+                    .mapping_at(owner.id(), InternalAddress::new(resident_address).into()),
                 Ok(None)
             );
             assert_eq!(NATIVE_ACCESS.observe(), Ok(Some(next)));
-            owner.begin_release_span(span).unwrap();
+            owner.nest().begin_release_span(span).unwrap();
             owner.finish_release_span(span).unwrap();
             // The preparation still belongs to its caller. Exercise the preexisting
             // ordinary mapping and maintenance path with that independent Cell grant.
@@ -1107,7 +1143,11 @@ pub(crate) unsafe fn check(
         .prepare(
             stage_cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             &NATIVE_ACCESS,
             Fast,
         )
@@ -1128,7 +1168,10 @@ pub(crate) unsafe fn check(
             .unwrap();
     }
 
-    owner.begin_unmap(stage_view.mapping.mapping()).unwrap();
+    owner
+        .nest()
+        .begin_unmap(stage_view.mapping.mapping())
+        .unwrap();
     unsafe { finish_unmap(owner, stage_view) };
     stage.begin_delete(stage_delete, Fast).unwrap();
     assert_eq!(

@@ -1,11 +1,11 @@
 //! Validate the virt PCI aperture and configure an EDU memory BAR.
-use limen_server::metal::memory::access::treaty::device::DeviceWindow;
+use limen_server::metal::memory::access::treaty::register::RegisterWindow;
 use limen_server::metal::platform::description::treaty::devicetree::Node;
 use limen_server::metal::platform::pci::{EcamBusMaster, Error, memory_decode::MemoryDecode};
 use limen_treaty::model::{ByteLength, ExternalAddress, InternalAddress, PhysicalRange};
 
 pub fn prepare(
-    cfg: &mut DeviceWindow<'_>,
+    cfg: &mut RegisterWindow<'_>,
     host: Node<'_, '_>,
     requester: u16,
     aperture_slot: Option<u8>,
@@ -54,7 +54,7 @@ pub fn prepare(
 }
 
 fn verify_withdrawal(
-    cfg: &mut DeviceWindow<'_>,
+    cfg: &mut RegisterWindow<'_>,
     host: Node<'_, '_>,
     requester: u16,
     physical: PhysicalRange,
@@ -64,7 +64,7 @@ fn verify_withdrawal(
         .map_err(|(_, e)| e)
         .unwrap();
     let registers =
-        unsafe { DeviceWindow::admit(physical, InternalAddress::new(physical.start().get())) }
+        unsafe { RegisterWindow::admit(physical, InternalAddress::new(physical.start().get())) }
             .unwrap();
     let decode = unsafe { MemoryDecode::admit(source, registers, host, requester) }
         .map_err(|(_, _, e)| e)

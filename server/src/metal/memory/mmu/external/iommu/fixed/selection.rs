@@ -1,12 +1,12 @@
 //! Native rootless DDTP authority for one closed, trusted PCI group.
-use super::{
+use super::super::{
     DeviceOrder, Directory, Error,
     registers::{DirectoryWord, Registers},
 };
-use crate::metal::memory::access::treaty::device::DeviceWindow;
+use crate::metal::memory::access::treaty::register::RegisterWindow;
 use limen_treaty::model::PhysicalRange;
 
-pub(crate) struct Selection<'a> {
+pub(super) struct Selection<'a> {
     registers: Registers<'a>,
     original: DirectoryWord,
     pending: Option<DirectoryWord>,
@@ -17,10 +17,10 @@ impl<'a> Selection<'a> {
     /// # Safety
     /// Own the original controller, all source gates, DMA effects and fabric.
     /// An inherited translated or active queue configuration cannot be taken over.
-    pub(crate) unsafe fn admit(
-        window: DeviceWindow<'a>,
+    pub(super) unsafe fn admit(
+        window: RegisterWindow<'a>,
         order: DeviceOrder,
-    ) -> Result<Self, (DeviceWindow<'a>, Error)> {
+    ) -> Result<Self, (RegisterWindow<'a>, Error)> {
         let (mut registers, original) = unsafe { Registers::from_owned(window, order) }?;
         if original.mode() != Directory::Off {
             return Err((registers.release(), Error::Mode));
@@ -48,7 +48,7 @@ impl<'a> Selection<'a> {
         })
     }
 
-    pub(crate) fn confirm_closed(&mut self) -> Result<(), Error> {
+    pub(super) fn confirm_closed(&mut self) -> Result<(), Error> {
         if self.failed || self.pending.is_some() {
             return Err(Error::Unconfirmed);
         }
@@ -59,20 +59,20 @@ impl<'a> Selection<'a> {
         Ok(())
     }
 
-    pub(crate) fn release(self) -> DeviceWindow<'a> {
+    pub(super) fn release(self) -> RegisterWindow<'a> {
         self.registers.release()
     }
 
-    pub(crate) fn pending(&self) -> bool {
+    pub(super) fn pending(&self) -> bool {
         self.pending.is_some()
     }
 
-    pub(crate) fn scope(&self) -> PhysicalRange {
+    pub(super) fn scope(&self) -> PhysicalRange {
         self.registers.scope()
     }
 
     /// The caller excludes all traffic and has retained the affected group.
-    pub(crate) fn issue(&mut self, open: bool) -> Result<(), Error> {
+    pub(super) fn issue(&mut self, open: bool) -> Result<(), Error> {
         if self.failed {
             return Err(Error::Unconfirmed);
         }
@@ -96,7 +96,7 @@ impl<'a> Selection<'a> {
         self.registers.write_directory(next)
     }
 
-    pub(crate) fn observe(&mut self) -> Result<Directory, Error> {
+    pub(super) fn observe(&mut self) -> Result<Directory, Error> {
         if self.failed {
             return Err(Error::Unconfirmed);
         }

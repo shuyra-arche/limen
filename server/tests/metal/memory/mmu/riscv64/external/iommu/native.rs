@@ -13,7 +13,7 @@ use limen_server::metal::memory::mmu::treaty::{BindingControl, BindingEffect, Bi
 use limen_server::{
     entry::boot::Boot,
     metal::memory::{
-        access::treaty::device::DeviceWindow,
+        access::treaty::register::RegisterWindow,
         mmu::external::iommu::{
             self, Context, Controller, DeviceOrder, Directory, Effect, Refresh, Sequence, Storage,
         },
@@ -44,7 +44,7 @@ fn physical<T>(value: *const T) -> PhysicalAddress {
 
 // Hardware debug translation for DID 0, no process ID. Keeping this in the
 // guest avoids turning a debug interface into ordinary mapping authority.
-fn translate(window: &mut DeviceWindow<'_>, iova: u64, read_only: bool) -> Option<u64> {
+fn translate(window: &mut RegisterWindow<'_>, iova: u64, read_only: bool) -> Option<u64> {
     const IOVA: usize = 0;
     const CONTROL: usize = 8;
     const RESULT: usize = 16;
@@ -124,13 +124,13 @@ pub fn check(boot: Boot<'_>) {
         ),
     ];
     let window =
-        unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() };
+        unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() };
     let (window, endpoints) = fixed::check(&tree, window, endpoints);
     translated(&boot, window, endpoints);
 }
 
 #[inline(never)]
-fn translated(boot: &Boot<'_>, mut window: DeviceWindow<'static>, mut endpoints: [pci::Edu; 2]) {
+fn translated(boot: &Boot<'_>, mut window: RegisterWindow<'static>, mut endpoints: [pci::Edu; 2]) {
     for endpoint in &mut endpoints {
         // The fixed group returned each original PCI control in Off. The
         // original translated fixture now owns both stopped, idle devices.

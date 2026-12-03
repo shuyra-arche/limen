@@ -10,7 +10,7 @@ pub mod translation;
 mod tree;
 
 use crate::metal::{
-    memory::access::treaty::device::DeviceWindow, platform::description::acpi::RemappingUnit,
+    memory::access::treaty::register::RegisterWindow, platform::description::acpi::RemappingUnit,
 };
 use command::{CommandId, Operation};
 pub use description::Description;
@@ -70,7 +70,7 @@ impl<'a> Controller<'a> {
     /// fresh. Old effects must already be settled before re-admission.
     pub unsafe fn admit(
         unit: RemappingUnit<'a>,
-        window: &'a mut DeviceWindow<'_>,
+        window: &'a mut RegisterWindow<'_>,
         storage: Storage<'a>,
         visibility: Visibility,
     ) -> Result<Self, Error> {

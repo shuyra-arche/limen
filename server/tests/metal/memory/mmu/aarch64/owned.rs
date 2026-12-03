@@ -1,7 +1,8 @@
 //! Own, activate, and retire the first complete EL1 upper table tree.
 
 use core::{arch::asm, mem::MaybeUninit, ptr};
-use limen_server::basis::nest::{ContextStorage, NativeStorage, ProjectionStorage};
+use limen_server::basis::nest::{self, ContextStorage, ProjectionStorage};
+use limen_server::basis::nest::{ContextClose, ContextPublication, Qualification};
 use limen_server::metal::memory::mmu::internal::InternalFormat;
 use limen_server::metal::memory::mmu::internal::{Usage, map_leaf};
 
@@ -41,7 +42,6 @@ static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static mut NATIVE: NativeStorage<0> = NativeStorage::new();
 static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 
 fn translation(address: u64) -> u64 {
@@ -228,6 +228,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     assert!(active.finish(Fast).is_err());
     assert_eq!(tree.allowance.balance(), Ok(charged));
 
+    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
+        limen_server::basis::nest::AssociationStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
             Nest::new(
@@ -235,7 +237,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut NATIVE),
+                &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
         )
@@ -248,7 +250,27 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
         limen_server::basis::nest::RecoveryStorage::new();
     nest.track_recovery_sources(unsafe { &mut *(&raw mut RECOVERY_SOURCES) })
         .unwrap();
-    let (mut owner, issuer) = nest.publish_with_issuer(active).ok().unwrap();
+    static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
+        limen_server::basis::pend::DirectSlot::new();
+    static QUALIFICATION: Qualification = Qualification::new();
+    static PROCESSOR_SOURCE: limen_server::cross::mapping::internal::Source =
+        limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
+    static mut EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
+        limen_server::cross::mapping::internal::Effects::new();
+    let effects = unsafe { &mut *(&raw mut EFFECTS) };
+    let (mut owner, pager, _) = nest
+        .publish(
+            active,
+            effects,
+            &PROCESSOR_SOURCE,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&PAGER, &CLOSE)
+            },
+            limen_server::metal::sync::treaty::TurnMode::Fast,
+        )
+        .ok()
+        .unwrap();
     let spare_start = range.start().get() + 6 * PAGE;
     let data_start = (spare_start + 3 * PAGE).next_multiple_of(2 * PAGE);
     let data = extent(data_start, data_start + 2 * PAGE);
@@ -271,23 +293,12 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     );
     let dynamic_address = UPPER + (1 << 30) + (1 << 21) - PAGE;
     let head = (middle.store, middle.id);
-    static PAGER: limen_server::basis::pend::DirectSlot<limen_server::basis::nest::ContextPermit> =
-        limen_server::basis::pend::DirectSlot::new();
-    let pager = owner
-        .initial_context_grant(
-            owner.context(),
-            &PAGER,
-            limen_server::metal::sync::treaty::TurnMode::Fast,
-        )
-        .unwrap()
-        .0;
     unsafe {
         mapping::check(
             &mut owner,
             nest,
             pager,
             None,
-            &issuer,
             tree.allowance,
             data,
             staging,

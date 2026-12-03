@@ -1,8 +1,8 @@
 //! The second original PCI source, its native command and independent DMA drain.
-use super::{Bound, Controller as NativeController, DeviceRoot, Error};
+use super::{Bound, Controller as NativeController, Error, Tree};
 use crate::metal::{
     memory::{
-        access::treaty::dma::{DmaDirection, RequesterDma},
+        access::treaty::command::{CommandControl, Direction},
         mmu::{
             external::iommu::{self, Binding, Command, Controller, Effect},
             treaty::TableMaterial,
@@ -16,7 +16,7 @@ use limen_treaty::model::{ByteLength, ExternalAddress};
 #[must_use]
 pub struct RequesterPeer {
     pub function: EcamBusMaster<'static>,
-    pub driver: &'static mut dyn RequesterDma,
+    pub driver: &'static mut dyn CommandControl,
 }
 
 pub(crate) struct Peer {
@@ -55,12 +55,16 @@ impl Peer {
         &self,
         controller: &NativeController,
         primary: u32,
-        root: &DeviceRoot<M>,
+        root: &Tree<M>,
+        address: &crate::metal::memory::mmu::table::RootAddress,
         tag: u32,
     ) -> Result<(), Error> {
+        if !address.matches(root.id()) {
+            return Err(Error::Scope);
+        }
         match (controller, root) {
-            (NativeController::Riscv(controller), DeviceRoot::Riscv(tree)) => controller
-                .check_pair(primary, self.input, tree.physical(), tag)
+            (NativeController::Riscv(controller), Tree::Riscv(_)) => controller
+                .check_pair(primary, self.input, address.physical(), tag)
                 .map_err(Error::Iommu),
             #[cfg(not(target_arch = "riscv64"))]
             _ => Err(Error::Scope),
@@ -101,7 +105,7 @@ impl Peer {
         &self,
         start: ExternalAddress,
         bytes: ByteLength,
-        direction: DmaDirection,
+        direction: Direction,
     ) -> bool {
         self.control.driver.supports(start, bytes, direction)
     }
@@ -110,7 +114,7 @@ impl Peer {
         &mut self,
         start: ExternalAddress,
         bytes: ByteLength,
-        direction: DmaDirection,
+        direction: Direction,
     ) -> Result<(), Error> {
         debug_assert!(self.pending);
         unsafe { self.control.function.enable() }.map_err(|_| Error::State)?;

@@ -1,7 +1,7 @@
-//! Admit a new access revision and retain both old and replacement access until native settlement.
+//! Sole admission and completion of an original logical protection revision.
 use super::*;
-
-impl NestWorker<'_, '_> {
+use limen_treaty::model::PhysicalRange;
+impl Nest {
     /// Select the exact additional projection and current revision to change.
     pub fn prepare_protect(
         &self,
@@ -10,9 +10,6 @@ impl NestWorker<'_, '_> {
         rights: Rights,
         permit: HoldingAccess<ContextPermit>,
     ) -> Result<ProtectRequest, Error> {
-        if id.mapping().nest() != self.id() {
-            return Err(Error::Scope);
-        }
         let observed = self.observe_projection(id)?;
         if observed.revision != revision {
             return Err(Error::State);
@@ -25,143 +22,64 @@ impl NestWorker<'_, '_> {
             permit,
         })
     }
-
-    /// Admit one complete change of the exact Active revision. Pure
-    /// narrowing reuses its accepted access; widening must provide a new
-    /// live preparation for all target rights on the same Cell and range.
-    /// Failure preserves both the Active revision and original preparation.
-    pub fn begin_protect(
-        &mut self,
-        id: ProjectionId,
-        revision: u64,
-        rights: Rights,
-        replacement: Option<(&'static AccessPreparation, AccessId)>,
-        mode: TurnMode,
-    ) -> Result<u64, Error> {
-        self.projection_editor()
-            .begin_protect::<{ 7 + 2 * MAX_DEPTH }>(
-                id,
-                revision,
-                rights,
-                replacement,
-                None,
-                None,
-                mode,
-            )
-    }
-
-    /// Reserve a durable one-shot result in the same commit as both revisions.
-    pub fn begin_protect_observed(
-        &mut self,
-        id: ProjectionId,
-        revision: u64,
-        rights: Rights,
-        replacement: Option<(&'static AccessPreparation, AccessId)>,
-        receiver: &'static ProtectCompletion,
-        mode: TurnMode,
-    ) -> Result<ProtectId, Error> {
-        let revision = self
-            .projection_editor()
-            .begin_protect::<{ 8 + 2 * MAX_DEPTH }>(
-                id,
-                revision,
-                rights,
-                replacement,
-                None,
-                Some(receiver),
-                mode,
-            )?;
-        Ok(ProtectId {
-            projection: id,
-            revision,
-        })
-    }
 }
 
-impl Editor<'_, '_, '_> {
-    pub(in crate::basis::nest) fn protect_selected(
-        &mut self,
-        request: ProtectRequest,
-        replacement: Option<(&'static AccessPreparation, AccessId)>,
-        mode: TurnMode,
-    ) -> Result<u64, Error> {
-        self.begin_protect::<{ 8 + 2 * MAX_DEPTH + HOLDING_TURNS }>(
-            request.id,
-            request.revision,
-            request.rights,
-            replacement,
-            Some(request.permit),
-            request.completion,
-            mode,
-        )
-    }
-
-    fn begin_protect<const TURNS: usize>(
-        &mut self,
+impl NestLocator {
+    /// Accept the complete target after the actual provider has prepared its
+    /// unchanged native effect. `commit` transfers that exact preparation;
+    /// it cannot fail and performs no hardware step.
+    pub(crate) fn protect<const TURNS: usize>(
+        self,
         id: ProjectionId,
         revision: u64,
         rights: Rights,
-        replacement: Option<(&'static AccessPreparation, AccessId)>,
+        input: Option<&PreparedAccess>,
         operation: Option<HoldingAccess<ContextPermit>>,
         completion: Option<&'static ProtectCompletion>,
+        qualification: &'static Qualification,
+        effect: EffectPosition,
+        range: NestRange,
+        physical: PhysicalRange,
+        native_rights: Rights,
         mode: TurnMode,
+        commit: impl FnOnce(),
     ) -> Result<u64, Error> {
-        if id.context() != self.binding.context() {
-            return Err(Error::Scope);
-        }
-
-        if self.work.prepared.is_some()
-            || self.work.active.is_some()
-            || self.root.has_pending_edit()
-        {
-            return Err(Error::Busy);
-        }
-        if self.root.installed().is_none() {
-            return Err(Error::Scope);
-        }
-        let binding = self.binding;
-        let (slot, grants, recovery) = binding.state().acquire(|state| {
-            state.record(binding.id())?;
-            let slot = state.view(id)?.projection.access.slot();
-            let placement = state.view(id)?.placement;
+        let (slot, grants, recovery) = self.state().acquire(|state| {
+            state.record(self.id())?;
+            let original = state.view(id)?;
+            let slot = original.projection.current.access.slot();
+            let placement = original.placement;
             Ok::<_, Error>((
                 slot,
                 state.projection_grants(id)?,
                 state.placement_source(placement)?,
             ))
         })??;
-        let input = replacement
-            .map(|(receiver, id)| cpu_projection_input(receiver, id).map(|(input, _)| input))
-            .transpose()
-            .map_err(Error::Cell)?;
-        if input
-            .as_ref()
-            .is_some_and(|input| !ptr::eq(input.slot(), slot) || input.rights() != rights)
-        {
+        if input.is_some_and(|input| !ptr::eq(input.slot(), slot) || input.rights() != rights) {
             return Err(Error::Scope);
         }
         let mut workspace = TurnWorkspace::<TURNS>::new();
         let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
+        plan.insert(self.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
         slot.plan(&mut plan);
-        if let Some(r) = recovery {
-            r.source.plan(&mut plan).map_err(Error::Flat)?;
+        if let Some(recovery) = recovery {
+            recovery.source.plan(&mut plan).map_err(Error::Flat)?;
         }
         if let Some(receiver) = completion {
             receiver.plan(&mut plan);
         }
-        if let Some(input) = input.as_ref() {
+        if let Some(input) = input {
             input.plan(&mut plan);
         }
-        for authorization in grants.into_iter().flatten() {
-            authorization
-                .plan_admission(&mut plan)
-                .map_err(Error::Pend)?;
+        for grant in grants.into_iter().flatten() {
+            grant.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
         if let Some(permit) = operation {
             permit.plan(&mut plan).map_err(Error::Pend)?;
         }
         plan.acquire(mode, |held| {
+            qualification.check_open(held)?;
             if let Some(permit) = operation
                 && !permit
                     .resolve(held)
@@ -170,107 +88,106 @@ impl Editor<'_, '_, '_> {
             {
                 return Err(Error::Scope);
             }
-            if let Some(r) = recovery {
-                if !binding.recovery_content(id.mapping(), r.source, held)? {
+            if let Some(recovery) = recovery {
+                if !self.recovery_content(id.mapping(), recovery.source, held)? {
                     return Err(Error::Shut);
                 }
-                if !r.ceiling.covers(rights) {
+                if !recovery.ceiling.covers(rights) {
                     return Err(Error::Scope);
                 }
             }
-            for authorization in grants.into_iter().flatten() {
-                authorization.check_admission(held).map_err(Error::Pend)?;
+            for grant in grants.into_iter().flatten() {
+                grant.check_admission(held).map_err(Error::Pend)?;
             }
             if let Some(receiver) = completion {
                 receiver.require_empty(held)?;
             }
-            let (next, protection) = {
-                let (state, mut cell) = slot.together(held, binding.state());
-                let parent = state.record(binding.id())?.phase;
-                if operation.is_some() {
-                    let (phase, native) = state.active_context(id.context())?;
-                    if parent != Phase::Open || phase != Phase::Open {
-                        return Err(Error::Shut);
-                    }
-                    if !native.is_current() {
-                        return Err(Error::Scope);
-                    }
-                } else if parent == Phase::Draining
+            let next = {
+                let (state, mut cell) = slot.together(held, self.state());
+                let parent = state.record(self.id())?.phase;
+                if parent == Phase::Draining
+                    || (operation.is_some() && parent != Phase::Open)
                     || state.context_phase(id.context())? != Phase::Open
                 {
                     return Err(Error::Shut);
                 }
+                if state.projection_grants(id)? != grants
+                    || state.custody_position(id.context())? != Some(effect.custody)
+                {
+                    return Err(Error::Busy);
+                }
                 let original = state.view(id)?;
                 if !original
                     .projection
+                    .current
                     .access
                     .admission_open(&cell)
                     .map_err(Error::Cell)?
                 {
                     return Err(Error::Cell(cell::Error::Shut));
                 }
-                let (placement, range) = (original.placement, original.range);
+                let placement = original.placement;
+                if original.range != range {
+                    return Err(Error::Scope);
+                }
                 if input.is_some() {
                     state.allows_new_effect(range)?;
                 }
-                placement.check(state, binding.id(), range)?;
+                placement.check(state, self.id(), range)?;
                 let original = state.view(id)?;
-                if original.projection.phase != ProjectionPhase::Active {
+                if original.projection.phase() != ProjectionPhase::Active {
                     return Err(Error::Busy);
                 }
-                if original.projection.revision != revision || original.projection.target.is_some()
+                if !ptr::eq(original.projection.qualification, qualification)
+                    || original.projection.effect_position() != effect
+                    || effect.projection != id
+                    || !original
+                        .projection
+                        .current
+                        .access
+                        .matches_scope(id.context(), qualification.id())
                 {
-                    return Err(Error::State);
-                }
-                let leaf = match (original.projection.rights, rights, input.is_some()) {
-                    (Rights::READ_WRITE | Rights::READ_EXECUTE, Rights::READ, false) => {
-                        LeafAccess::ReadOnly
-                    }
-                    (Rights::READ, Rights::READ_WRITE, true) => LeafAccess::ReadWrite,
-                    (Rights::READ, Rights::READ_EXECUTE, true) => LeafAccess::ReadExecute,
-                    _ => return Err(Error::Scope),
-                };
-                let next = revision.checked_add(1).ok_or(Error::Exhausted)?;
-                let translation = original
-                    .projection
-                    .translation
-                    .as_ref()
-                    .ok_or(Error::State)?;
-                if NestRange::from(translation.range()) != range {
                     return Err(Error::Scope);
                 }
-                if self::rights(translation.access()) != original.projection.rights {
+                if original.projection.current.revision != revision {
+                    return Err(Error::State);
+                }
+                if original.projection.current.rights != native_rights {
                     return Err(Error::Cell(cell::Error::Access));
                 }
+                match (original.projection.current.rights, rights, input.is_some()) {
+                    (Rights::READ_WRITE | Rights::READ_EXECUTE, Rights::READ, false)
+                    | (Rights::READ, Rights::READ_WRITE | Rights::READ_EXECUTE, true) => (),
+                    _ => return Err(Error::Scope),
+                }
+                let next = revision.checked_add(1).ok_or(Error::Exhausted)?;
                 original
                     .projection
+                    .current
                     .access
-                    .check_protection(
-                        &mut cell,
-                        id.consumer(),
-                        translation.physical(),
-                        original.projection.rights,
-                        input.as_ref(),
-                    )
+                    .check_protection(&mut cell, id.consumer(), physical, native_rights, input)
                     .map_err(Error::Cell)?;
-                let protection = translation.prepare_protection(leaf).map_err(Error::Table)?;
-                (next, protection)
+                next
             };
-            // Every logical and native capacity check has succeeded. The
-            // new access's final joint admission is the first possible
-            // commit write; nothing fallible follows.
             let replacement = input
-                .as_ref()
                 .map(|input| {
                     let audience = held
-                        .access(binding.state())
+                        .access(self.state())
                         .expect("original Nest")
-                        .cpu_audience(id.context(), input.audience)?;
+                        .source_audience(id.context(), qualification, input.audience)?;
+                    let allowed = input.check_prepared(held, audience).map_err(Error::Cell)?;
+                    if !allowed.matches_scope(id.context(), qualification.id())
+                        || !audience.matches_scope(id.context(), qualification.id())
+                    {
+                        return Err(Error::Scope);
+                    }
                     input
                         .accept(held, id.consumer(), audience)
                         .map_err(Error::Cell)
                 })
                 .transpose()?;
+            // The first ownership transfer follows all rejectable checks.
+            // Only infallible native custody and logical publication remain.
             if let Some(receiver) = completion {
                 receiver
                     .attach(
@@ -283,22 +200,62 @@ impl Editor<'_, '_, '_> {
                     )
                     .expect("preflighted operation result");
             }
-            let state = held.access(binding.state()).expect("original Nest");
-            let original = state.view(id).expect("validated Mapping");
-            original
+            commit();
+            held.access(self.state())
+                .expect("original Nest")
+                .view(id)
+                .expect("validated Projection")
                 .projection
-                .translation
-                .as_mut()
-                .expect("original Translation")
-                .begin_protection(protection);
-            original.projection.target = Some(Protection {
-                completion,
-                revision: next,
-                rights,
-                replacement,
-            });
-            original.projection.phase = ProjectionPhase::Protecting;
+                .begin_protection(Protection {
+                    completion,
+                    revision: next,
+                    rights,
+                    access: replacement.map_or(TargetAccess::RetainCurrent, TargetAccess::Replace),
+                });
             Ok(next)
         })?
+    }
+}
+
+impl Projection {
+    /// Commit the fully effective target only after the original provider has
+    /// established matching physical rights and completed the old revision.
+    pub(crate) fn apply_protection(
+        &mut self,
+        cell: &mut cell::CellTurn<'_>,
+        id: ProjectionId,
+        physical: PhysicalRange,
+        rights: Rights,
+    ) -> Result<(), Error> {
+        if self.phase() != ProjectionPhase::Protecting {
+            return Err(Error::State);
+        }
+        let target = self.target().ok_or(Error::State)?;
+        if self.current.revision.checked_add(1) != Some(target.revision) {
+            return Err(Error::State);
+        }
+        if rights != target.rights {
+            return Err(Error::Cell(cell::Error::Access));
+        }
+        match (target.rights, target.replacement()) {
+            (Rights::READ, None) => self
+                .current
+                .access
+                .narrow(cell, id.consumer(), physical)
+                .map_err(Error::Cell)?,
+            (Rights::READ_WRITE | Rights::READ_EXECUTE, Some(replacement)) => self
+                .current
+                .access
+                .settle_replaced(cell, id.consumer(), replacement, physical)
+                .map_err(Error::Cell)?,
+            _ => return Err(Error::State),
+        }
+        let target = self.complete_protection();
+        if let TargetAccess::Replace(replacement) = target.access {
+            self.current.access = replacement;
+        }
+        self.current.revision = target.revision;
+        self.current.rights = target.rights;
+        Ok(())
     }
 }

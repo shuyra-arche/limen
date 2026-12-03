@@ -1,145 +1,108 @@
-//! Qualify an actual fault against this processor's native tree and the live
-//! address owner. A present leaf, a closing view or insufficient rights denies recovery.
+//! Discover and recheck the original logical fault and its selected route.
+// These logical contracts stay compiled with their full representation even
+// where the selected execution provider has no native fault capture. Keep the
+// internal boundary private instead of manufacturing a public producer.
+#![allow(
+    dead_code,
+    reason = "shared logical fault contract; native capture is provider-specific"
+)]
 use super::*;
 use crate::{
-    basis::{
-        nest::{ContextId, ContextRef, CpuContextSlot, mapping::Editor},
-        room::Occupancy,
-    },
-    metal::{
-        processor::treaty::{PageFaultCause, PageFaultReport},
-        sync::treaty::{TurnAccess, TurnPlan},
-    },
+    basis::nest::{ContextRef, Qualification},
+    metal::sync::treaty::{TurnAccess, TurnPlan},
 };
-use limen_treaty::model::{ByteLength, InternalAddress};
-
-/// A descriptor names an original request. The Pager uses its own Nest and
-/// Flat holdings to act on it. No page-table or kernel object pointer is encoded.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FaultNotice {
-    pub attempt: RecoveryAttempt,
-    pub target: RecoveryAddress,
-    pub occupancy: Occupancy,
-    pub pc: InternalAddress,
-    pub cause: PageFaultCause,
-    pub deadline: u64,
-}
-
-impl FaultNotice {
-    /// Fixed little-endian CPU fault description. The sequence resolves to the
-    /// retained typed identities at the receiving queue. Reserved bytes are zero.
-    pub(crate) fn descriptor(&self, serial: u64) -> [u8; 40] {
-        let mut bytes = [0; 40];
-        bytes[0] = 1;
-        bytes[1] = self.cause as u8;
-        bytes[8..16].copy_from_slice(&serial.to_le_bytes());
-        bytes[16..24].copy_from_slice(&self.pc.get().to_le_bytes());
-        bytes[24..32].copy_from_slice(&self.target.address.get().to_le_bytes());
-        bytes[32..].copy_from_slice(&self.deadline.to_le_bytes());
-        bytes
-    }
-}
 
 pub(crate) struct FaultTarget {
     pub terms: RecoveryAddress,
     binding: ContextRef,
-    route: route::FaultRoute,
+    route: delivery::route::FaultRoute,
+    qualification: &'static crate::basis::nest::Qualification,
 }
-impl NestWorker<'_, '_> {
-    pub(crate) fn fault_target(
-        &mut self,
-        report: PageFaultReport,
-        mode: TurnMode,
-    ) -> Result<FaultTarget, Error> {
-        self.projection_editor().fault_target(report, mode)
-    }
+pub(crate) struct FaultCandidate {
+    binding: ContextRef,
+    terms: RecoveryAddress,
+    extent: RecoveryExtent,
 }
-impl CpuContextSlot {
-    pub(crate) fn fault_target(
-        &self,
-        context: ContextId,
-        report: PageFaultReport,
-        mode: TurnMode,
-    ) -> Result<FaultTarget, Error> {
-        self.with_editor(context, |editor| editor.fault_target(report, mode))
-    }
-}
-impl Editor<'_, '_, '_> {
-    fn fault_target(&self, report: PageFaultReport, mode: TurnMode) -> Result<FaultTarget, Error> {
-        use crate::metal::memory::mmu::internal::riscv64::context::Context;
-        let (_, native) = self.root.installed().ok_or(Error::Shut)?;
-        if !native.is_current()
-            || native.processor() != report.processor.get()
-            || native.root().is_none()
-            || Context::current()
-                .is_none_or(|r| r.bits() != report.satp || r.root() != native.root())
-        {
-            return Err(Error::Scope);
-        }
-        let page = InternalAddress::new(report.address.get() & !(super::super::PAGE_BYTES - 1))
-            .range(ByteLength::new(super::super::PAGE_BYTES))
-            .ok_or(Error::Scope)?;
-        if !self.root.admits_span(page, mode).map_err(Error::Table)? {
-            return Err(Error::Scope);
-        }
-        let binding = self.binding;
-        binding.state().acquire(|state| {
-            let span = state
+
+impl ContextRef {
+    pub(crate) fn locate_fault(
+        self,
+        address: NestAddress,
+        access: Rights,
+    ) -> Result<FaultCandidate, Error> {
+        self.state().acquire(|state| {
+            let (source, span) = state
                 .recovery
                 .iter()
                 .flatten()
-                .map(|r| r.id)
-                .find(|id| {
+                .find_map(|source| {
                     state
                         .spans
-                        .observe(*id)
-                        .is_ok_and(|s| s.range.covers(page.into()))
+                        .observe(source.id)
+                        .ok()
+                        .filter(|span| span.range.contains(address))
+                        .map(|span| (source, span))
                 })
                 .ok_or(Error::Scope)?;
-            let access = match report.cause {
-                PageFaultCause::Load => Rights::READ,
-                PageFaultCause::Store => Rights::WRITE,
-                PageFaultCause::Instruction => Rights::EXECUTE,
-            };
-            let terms = RecoveryAddress {
-                context: binding.context(),
-                span,
-                address: report.address,
-                access,
-            };
-            let route = state
-                .check_recovery_address(terms)?
-                .route
-                .ok_or(Error::Shut)?;
-            state.check_fault_position(terms)?;
-            Ok(FaultTarget {
-                binding,
-                terms,
-                route,
+            Ok(FaultCandidate {
+                binding: self,
+                terms: RecoveryAddress {
+                    context: self.context(),
+                    span: source.id,
+                    address,
+                    access,
+                },
+                extent: RecoveryExtent::resolve(span.range, address, source.source)?,
             })
         })?
     }
 }
+
+impl FaultCandidate {
+    pub(crate) fn range(&self) -> NestRange {
+        self.extent.range
+    }
+
+    pub(crate) fn resolve_route(
+        self,
+        qualification: &'static Qualification,
+    ) -> Result<FaultTarget, Error> {
+        self.binding.state().acquire(|state| {
+            let (source, current) = state.checked_recovery_extent(self.terms)?;
+            if current != self.extent {
+                return Err(Error::Busy);
+            }
+            let route = source.route.ok_or(Error::Shut)?;
+            state.check_fault_position(self.terms, current.range)?;
+            Ok(FaultTarget {
+                binding: self.binding,
+                terms: self.terms,
+                route,
+                qualification,
+            })
+        })?
+    }
+}
+
 impl FaultTarget {
     pub(crate) fn nest(&self) -> &'static Nest {
-        self.binding.nest
+        self.binding.nest.slot
     }
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
-        plan.insert(&self.route.queue.0)
-            .map_err(|_| Error::Capacity)?;
+        self.qualification.plan(plan)?;
+        self.route.queue.plan(plan)?;
         self.route.grant.plan_admission(plan).map_err(Error::Pend)
     }
     pub(crate) fn validate(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
-        self.binding.check_current(held)?;
+        self.qualification.check_open(held)?;
+        self.binding.check_continuation(held)?;
         let state = held.access(self.binding.state()).expect("original Nest");
-        let current = state
-            .check_recovery_address(self.terms)?
-            .route
-            .ok_or(Error::Shut)?;
+        let (source, extent) = state.checked_recovery_extent(self.terms)?;
+        let current = source.route.ok_or(Error::Shut)?;
         if self.route.grant != current.grant {
             return Err(Error::Shut);
         }
-        state.check_fault_position(self.terms)?;
+        state.check_fault_position(self.terms, extent.range)?;
         current.check(held)
     }
     pub(crate) fn publish(&self, held: &mut TurnAccess<'_>, notice: FaultNotice) {
@@ -154,7 +117,7 @@ impl FaultTarget {
 
 pub(crate) struct FaultRetry<'a> {
     retry: request::Retry<'a>,
-    route: route::FaultRoute,
+    route: delivery::route::FaultRoute,
     nest: &'a Nest,
 }
 impl Nest {
@@ -178,8 +141,7 @@ impl Nest {
 impl<'a> FaultRetry<'a> {
     pub(crate) fn plan(&self, plan: &mut TurnPlan<'a, '_>) -> Result<(), Error> {
         self.retry.plan(plan)?;
-        plan.insert(&self.route.queue.0)
-            .map_err(|_| Error::Capacity)?;
+        self.route.queue.plan(plan)?;
         self.route.grant.plan_admission(plan).map_err(Error::Pend)
     }
     pub(crate) fn publish(
@@ -197,7 +159,7 @@ impl<'a> FaultRetry<'a> {
             return Err(Error::Shut);
         }
         route.check(held)?;
-        let attempt = self.retry.commit(held)?;
+        let attempt = self.retry.commit(held, true)?;
         let next = FaultNotice {
             attempt,
             ..previous

@@ -23,14 +23,14 @@ mod path;
 mod peer;
 #[cfg(limen_cooperative)]
 pub use peer::{Peer, SharedInstallation};
+#[cfg(limen_cooperative)]
+mod control;
 #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
 mod firmware_branch;
 #[cfg(limen_cooperative)]
-mod processor;
-#[cfg(limen_cooperative)]
-pub(crate) use processor::ProcessorControl;
+pub(crate) use control::Control;
 mod retained;
-pub use retained::RetainedRoot;
+pub use retained::QualifiedRoot;
 #[cfg(limen_cooperative)]
 pub use retained::RootRetirement;
 #[cfg(limen_cooperative)]
@@ -67,6 +67,8 @@ impl<Material> From<SwitchError> for LocalTableError<Material> {
 enum Stage {
     #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
     AwaitingPredecessor,
+    #[cfg(all(limen_cooperative, target_arch = "x86_64"))]
+    BorrowingPredecessor,
     Prepared,
     Installing,
     Installed,
@@ -83,16 +85,13 @@ enum Stage {
 /// Dropping the handle leaves the table retained.
 #[must_use]
 pub struct Usage<'control, 'scope, M: TableMaterial> {
-    table: &'static TableStore<M>,
-    id: TableId,
+    tree: QualifiedRoot<M>,
     control: &'control mut LocalContext<'scope>,
     previous: Context,
     next: Context,
     stage: Stage,
     #[cfg(limen_cooperative)]
     peers: [Option<&'static Peer>; 2],
-    #[cfg(limen_cooperative)]
-    available: [u64; super::format::CLAIM_WORDS],
     #[cfg(limen_cooperative)]
     translations: usize,
     #[cfg(limen_cooperative)]
@@ -164,27 +163,22 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
         if borrowed.is_some_and(|branch| previous.root() != Some(branch.original)) {
             return Err(TableError::Scope.into());
         }
-        let (tree, next) = RetainedRoot::freeze(table, id, mode, borrowed, |physical| unsafe {
+        let (tree, next) = QualifiedRoot::freeze(table, id, mode, borrowed, |physical| unsafe {
             control.prepare_table(table.format, physical)
         })?;
         Ok(Self::from_tree(tree, control, previous, next))
     }
 
     fn from_tree(
-        tree: RetainedRoot<M>,
+        tree: QualifiedRoot<M>,
         control: &'control mut LocalContext<'scope>,
         previous: Context,
         next: Context,
     ) -> Self {
-        let RetainedRoot {
-            table,
-            id,
-            #[cfg(limen_cooperative)]
-            available,
-        } = tree;
+        #[cfg(limen_cooperative)]
+        let retirement = retirement::Traversal::new(tree.root.table, tree.root.id());
         Usage {
-            table,
-            id,
+            tree,
             control,
             previous,
             next,
@@ -192,20 +186,23 @@ impl<'control, 'scope, M: TableMaterial> Usage<'control, 'scope, M> {
             #[cfg(limen_cooperative)]
             peers: [None; 2],
             #[cfg(limen_cooperative)]
-            available,
-            #[cfg(limen_cooperative)]
             translations: 0,
             #[cfg(limen_cooperative)]
             supply: None,
             #[cfg(limen_cooperative)]
             pruning: None,
             #[cfg(limen_cooperative)]
-            retirement: retirement::Traversal::new(table, id),
+            retirement,
         }
     }
 }
 
 impl<M: TableMaterial> Usage<'_, '_, M> {
+    #[cfg(limen_cooperative)]
+    pub(crate) fn root_id(&self) -> Option<TableId> {
+        (self.stage != Stage::Retired).then_some(self.tree.root.id())
+    }
+
     #[cfg(limen_cooperative)]
     pub(crate) fn has_live_peer(&self) -> bool {
         self.peers.iter().flatten().any(|peer| !peer.returned())
@@ -217,7 +214,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         (self.stage == Stage::Installed
             && self.control.current() == Some(self.next)
             && self.next.is_current())
-        .then_some((self.id, self.next))
+        .then_some((self.tree.root.id(), self.next))
     }
 
     #[cfg(limen_cooperative)]
@@ -227,7 +224,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
 
     #[cfg(limen_cooperative)]
     pub(crate) fn supports_window(&self, range: InternalRange) -> bool {
-        self.table.format.is_canonical_range(range)
+        self.tree.root.table.format.is_canonical_range(range)
     }
 
     /// Admit an original vacant layout range or an exactly checked vacant
@@ -245,8 +242,8 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         }
         let first = range.start();
         let last = InternalAddress::new(range.end().get() - 1);
-        let level = self.table.level;
-        let format = self.table.format;
+        let level = self.tree.root.table.level;
+        let format = self.tree.root.table.format;
         if !format.is_canonical_range(range) {
             return Ok(false);
         }
@@ -256,7 +253,8 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         };
         if start <= end
             && end < descriptor::TABLE_ENTRIES
-            && (start..=end).all(|index| self.available[index / 64] & (1 << (index % 64)) != 0)
+            && (start..=end)
+                .all(|index| self.tree.layout.available[index / 64] & (1 << (index % 64)) != 0)
         {
             return Ok(true);
         }
@@ -295,7 +293,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
                 unsafe { self.restore() }?;
             }
             Stage::Restored => {
-                self.release_exposure(mode, Exposure::Retiring(self.id))?;
+                self.release_exposure(mode, Exposure::Retiring(self.tree.root.id()))?;
                 self.stage = Stage::Retiring;
             }
             Stage::Retiring => {
@@ -375,27 +373,30 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         mode: TurnMode,
         next: Exposure,
     ) -> Result<(), TableError<M::Error>> {
-        self.table.with_node(self.id, mode, |node, held| {
-            let Node::Admitted(page) = node else {
-                return Err(TableError::State);
-            };
-            let Exposure::Root(borrowed) = page.exposure else {
-                return Err(TableError::State);
-            };
-            if borrowed.is_some_and(|branch| self.previous.root() != Some(branch.original)) {
-                return Err(TableError::Scope);
-            }
-            // Either the native write never started, or the original control
-            // has completed maintenance and confirmed withdrawal. Detach the
-            // inherited descriptor before reopening ordinary root operations.
-            unsafe { page.thaw_root(held, borrowed, next) }?;
-            if let Some(branch) = borrowed {
-                descriptor::encode(
-                    private_entry(page, held, branch.index).expect("original retained branch"),
-                    0,
-                );
-            }
-            Ok(())
-        })
+        self.tree
+            .root
+            .table
+            .with_node(self.tree.root.id(), mode, |node, held| {
+                let Node::Admitted(page) = node else {
+                    return Err(TableError::State);
+                };
+                let Exposure::Root(borrowed) = page.exposure else {
+                    return Err(TableError::State);
+                };
+                if borrowed.is_some_and(|branch| self.previous.root() != Some(branch.original)) {
+                    return Err(TableError::Scope);
+                }
+                // Either the native write never started, or the original control
+                // has completed maintenance and confirmed withdrawal. Detach the
+                // inherited descriptor before reopening ordinary root operations.
+                unsafe { page.thaw_root(held, borrowed, next) }?;
+                if let Some(branch) = borrowed {
+                    descriptor::encode(
+                        private_entry(page, held, branch.index).expect("original retained branch"),
+                        0,
+                    );
+                }
+                Ok(())
+            })
     }
 }

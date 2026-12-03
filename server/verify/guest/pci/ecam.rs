@@ -1,6 +1,6 @@
 //! An EDU function on the virt PCI host with a firmware-routed controller input.
 use limen_server::metal::{
-    memory::access::treaty::device::DeviceWindow,
+    memory::access::treaty::register::RegisterWindow,
     platform::{description::treaty::devicetree::DeviceTree, pci::EcamBusMaster},
 };
 use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress, PhysicalRange};
@@ -39,7 +39,7 @@ impl Edu {
         assert_eq!(controller.register(0).unwrap(), expected);
         let function = host.pci_ecam_function(requester).unwrap();
         let mut cfg = unsafe {
-            DeviceWindow::admit(function, InternalAddress::new(function.start().get())).unwrap()
+            RegisterWindow::admit(function, InternalAddress::new(function.start().get())).unwrap()
         };
         let bar = aperture::prepare(&mut cfg, host, requester, aperture_slot, order);
         let original = cfg.physical();
@@ -51,7 +51,7 @@ impl Edu {
         let extent = PhysicalAddress::new(bar)
             .range(ByteLength::new(1 << 20))
             .unwrap();
-        let bar = unsafe { DeviceWindow::admit(extent, InternalAddress::new(bar)).unwrap() };
+        let bar = unsafe { RegisterWindow::admit(extent, InternalAddress::new(bar)).unwrap() };
         Self {
             device: edu::Edu::admit(bar, order, now, hertz, u32::MAX),
             input: route.input,

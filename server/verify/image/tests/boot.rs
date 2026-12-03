@@ -8,6 +8,11 @@ use guest::platform;
 
 use limen_server::metal::sync::treaty::turn_capacity;
 
+#[path = "../../../benches/cross/mapping/layout.rs"]
+mod layout;
+#[path = "../../../tests/basis/nest/zero_native.rs"]
+mod zero_native;
+
 guest::entry! {
     // The basic major contract does not require a synthetic minor.
     platform: platform::Platform::native(1),
@@ -19,5 +24,9 @@ guest::entry! {
         let _major = boot.take_major().expect("original major ownership");
         assert!(boot.take_major().is_none());
         assert_eq!(turn_capacity(), Some(5));
+        if option_env!("LIMEN_MEMORY_MEASUREMENT").is_some() {
+            zero_native::check();
+            layout::report();
+        }
     },
 }

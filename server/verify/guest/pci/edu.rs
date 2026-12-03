@@ -1,6 +1,6 @@
 //! EDU register and completion protocol shared by the PCI board fixtures.
 
-use limen_server::metal::memory::access::treaty::device::DeviceWindow;
+use limen_server::metal::memory::access::treaty::register::RegisterWindow;
 
 #[path = "edu_request.rs"]
 mod request;
@@ -8,7 +8,7 @@ use request::BYTES;
 pub(super) use request::Direction;
 
 pub(crate) struct Edu {
-    registers: DeviceWindow<'static>,
+    registers: RegisterWindow<'static>,
     order: fn(),
     now: fn() -> u64,
     timeout: u64,
@@ -17,7 +17,7 @@ pub(crate) struct Edu {
 
 impl Edu {
     pub(super) fn admit(
-        mut registers: DeviceWindow<'static>,
+        mut registers: RegisterWindow<'static>,
         order: fn(),
         now: fn() -> u64,
         hertz: u64,
@@ -53,14 +53,14 @@ impl Edu {
 }
 
 mod dma {
-    use super::{BYTES, Direction, Edu, request};
-    use limen_server::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
+    use super::{BYTES, Direction as EduDirection, Edu, request};
+    use limen_server::metal::memory::access::treaty::command::{CommandControl, Direction};
     use limen_treaty::model::{ByteLength, ExternalAddress};
 
     // A single bounded EDU command. The QEMU timer completes its PCI memory
     // operation before clearing START. The fixture excludes other issuers.
-    unsafe impl RequesterDma for Edu {
-        fn supports(&self, start: ExternalAddress, bytes: ByteLength, _: DmaDirection) -> bool {
+    unsafe impl CommandControl for Edu {
+        fn supports(&self, start: ExternalAddress, bytes: ByteLength, _: Direction) -> bool {
             bytes.get() == u64::from(BYTES) && start.get() <= u64::from(self.mask - (BYTES - 1))
         }
 
@@ -68,14 +68,14 @@ mod dma {
             &mut self,
             start: ExternalAddress,
             bytes: ByteLength,
-            direction: DmaDirection,
+            direction: Direction,
         ) -> bool {
             if !self.supports(start, bytes, direction) {
                 return false;
             }
             let direction = match direction {
-                DmaDirection::WriteMemory => Direction::ToRam,
-                DmaDirection::ReadMemory => Direction::FromRam,
+                Direction::WriteMemory => EduDirection::ToRam,
+                Direction::ReadMemory => EduDirection::FromRam,
             };
             unsafe {
                 request::start(

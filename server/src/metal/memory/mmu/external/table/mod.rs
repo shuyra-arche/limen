@@ -4,7 +4,7 @@ use crate::metal::{
     memory::mmu::{
         descriptor,
         table::{TableError, TableId, TableStore},
-        treaty::{BindingControl, TableFormat, TableLayout, TableMaterial},
+        treaty::{TableFormat, TableLayout, TableMaterial},
     },
     sync::treaty::TurnMode,
 };
@@ -22,7 +22,7 @@ use limen_treaty::model::{ByteLength, ExternalAddress, PhysicalAddress};
 /// at most 512 reachable little-endian 64-bit words. Zero is invalid. Admitted descriptors stay
 /// unchanged during hardware use. Publish the initial zeros and every edited
 /// word to the native walker before returning.
-pub unsafe trait DeviceFormat: Copy + Eq + 'static {
+pub unsafe trait Format: Copy + Eq + 'static {
     fn levels(self) -> usize;
     /// A shallow top-level input range can reach only a prefix of its page.
     fn entries(self, _level: usize) -> usize {
@@ -31,7 +31,7 @@ pub unsafe trait DeviceFormat: Copy + Eq + 'static {
     fn accepts_iova(self, address: ExternalAddress) -> bool;
     fn table_page(self, address: PhysicalAddress) -> bool;
     fn branch_word(self, level: usize, child: PhysicalAddress) -> Option<u64>;
-    fn leaf_word(self, frame: PhysicalAddress, access: DeviceAccess) -> Option<u64>;
+    fn leaf_word(self, frame: PhysicalAddress, access: LeafAccess) -> Option<u64>;
     /// # Safety
     /// The entire byte extent is mapped, initialized, and pinned. The caller
     /// holds its original table authority and excludes conflicting writers.
@@ -39,28 +39,14 @@ pub unsafe trait DeviceFormat: Copy + Eq + 'static {
     unsafe fn publish(self, bytes: *const u8, length: usize);
 }
 
-/// Match the admitted table hardware and build its real directory context.
-pub trait DeviceBinding: BindingControl {
-    type Format: DeviceFormat;
-    fn tree_context(
-        &self,
-        format: Self::Format,
-        root: PhysicalAddress,
-        requester: u32,
-        tag: u32,
-    ) -> Result<Self::Context, Self::Error>;
-    fn busy() -> Self::Error;
-    fn stale() -> Self::Error;
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum DeviceAccess {
+pub enum LeafAccess {
     Read,
     Write,
     ReadWrite,
 }
 
-unsafe impl<F: DeviceFormat> TableFormat for F {
+unsafe impl<F: Format> TableFormat for F {
     type Entry = u64;
     type PrivateEntry = descriptor::Descriptor;
     type RootBorrow = ();
@@ -161,12 +147,12 @@ unsafe impl<F: DeviceFormat> TableFormat for F {
 /// # Safety
 /// Retain the original frame, its access and its DMA visibility for every
 /// device use until the original requests and native translations retire.
-pub unsafe fn map_leaf<M: TableMaterial, F: DeviceFormat>(
+pub unsafe fn map_leaf<M: TableMaterial, F: Format>(
     table: &TableStore<M, F>,
     id: TableId,
     index: usize,
     physical: PhysicalAddress,
-    access: impl Into<DeviceAccess>,
+    access: impl Into<LeafAccess>,
     mode: TurnMode,
 ) -> Result<(), TableError<M::Error>> {
     if table.level != 0 {
@@ -191,4 +177,4 @@ pub unsafe fn map_leaf<M: TableMaterial, F: DeviceFormat>(
 #[cfg(limen_cooperative)]
 mod root;
 #[cfg(limen_cooperative)]
-pub use root::{FrozenTree, Retirement};
+pub use crate::metal::memory::mmu::table::{Retirement, Root};

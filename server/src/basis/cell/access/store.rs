@@ -21,17 +21,12 @@ impl<const CAPACITY: usize> Default for AccessStorage<CAPACITY> {
     }
 }
 
-pub(in crate::basis::cell) enum AccessStore {
-    Table(Option<AccessRecord<AccessPhase>>),
-    Ordinary(OrdinaryAccesses),
-}
-
 pub(in crate::basis::cell) struct OrdinaryAccesses {
-    pub(in crate::basis::cell) scope: usize,
-    pub(in crate::basis::cell) entries: GenerationTable<'static, usize, AccessRecord>,
-    pub(in crate::basis::cell) active: usize,
-    #[cfg(limen_cooperative)]
-    pub(in crate::basis::cell) direct: bool,
+    scope: usize,
+    entries: GenerationTable<'static, usize, AccessRecord>,
+    retained: usize,
+    #[cfg(any(limen_cooperative, test))]
+    exclusive: bool,
     // The exclusive maintenance exception is prepaid independently of
     // ordinary access capacity, including a completely full ordinary store.
     #[cfg(any(limen_cooperative, test))]
@@ -57,9 +52,9 @@ impl OrdinaryAccesses {
         Ok(Self {
             scope,
             entries,
-            active: 0,
-            #[cfg(limen_cooperative)]
-            direct: false,
+            retained: 0,
+            #[cfg(any(limen_cooperative, test))]
+            exclusive: false,
             #[cfg(any(limen_cooperative, test))]
             exception: None,
             #[cfg(any(limen_cooperative, test))]
@@ -75,8 +70,8 @@ impl OrdinaryAccesses {
         receiver: &'static AccessPreparation,
         source: &'static CellOrigin,
     ) -> Result<CellAccess, Error> {
-        #[cfg(limen_cooperative)]
-        if self.direct {
+        #[cfg(any(limen_cooperative, test))]
+        if self.exclusive {
             return Err(Error::Occupied);
         }
         let reservation = self.entries.reserve().map_err(|error| match error {
@@ -94,7 +89,7 @@ impl OrdinaryAccesses {
         self.entries
             .publish(reservation, record)
             .expect("original reserved access position");
-        self.active += 1;
+        self.retained += 1;
         Ok(access)
     }
 
@@ -103,8 +98,7 @@ impl OrdinaryAccesses {
         access: &CellAccess,
         receiver: &AccessPreparation,
     ) -> Result<(), Error> {
-        let id = access.id.0;
-        let key = Key::new(self.scope, id.slot(), id.generation());
+        let key = self.key(access.id);
         let record = self.entries.get(key).ok_or(Error::Scope)?;
         let original = match record.state {
             AccessState::Prepared { receiver, .. } => receiver,
@@ -115,85 +109,91 @@ impl OrdinaryAccesses {
             return Err(Error::Scope);
         }
         record.check(access)?;
+        #[cfg(any(limen_cooperative, test))]
+        debug_assert!(!self.exclusive);
         self.remove(key);
         Ok(())
     }
 
-    #[cfg(limen_cooperative)]
+    fn key(&self, access: AccessId) -> Key<usize> {
+        let id = access.0;
+        Key::new(self.scope, id.slot(), id.generation())
+    }
+
+    #[cfg(any(limen_cooperative, test))]
     pub(in crate::basis::cell) fn original(
         &mut self,
         id: AccessId,
     ) -> Result<&mut AccessRecord, Error> {
-        let key = Key::new(self.scope, id.0.slot(), id.0.generation());
+        let key = self.key(id);
         self.entries
             .get_mut(key)
             .filter(|record| record.id == id)
             .ok_or(Error::Scope)
     }
 
-    pub(in crate::basis::cell) fn remove(&mut self, key: Key<usize>) {
+    #[cfg(any(limen_cooperative, test))]
+    pub(in crate::basis::cell) fn accept(
+        &mut self,
+        access: &CellAccess,
+        receiver: &AccessPreparation,
+        source: &CellOrigin,
+        range: ByteRange,
+        rights: Rights,
+        consumer: AccessConsumer,
+        exclusive: bool,
+    ) -> Result<(), Error> {
+        if self.exclusive || (exclusive && self.retained != 1) {
+            return Err(Error::Occupied);
+        }
+        self.original(access.id)?
+            .accept_ordinary(access, receiver, source, range, rights, consumer)?;
+        self.exclusive = exclusive;
+        Ok(())
+    }
+
+    #[cfg(any(limen_cooperative, test))]
+    pub(in crate::basis::cell) fn settle(&mut self, access: AccessId) {
+        let key = self.key(access);
+        let record = self.entries.get(key).expect("validated accepted access");
+        assert_eq!(record.id, access);
+        assert!(matches!(record.state, AccessState::Accepted(_)));
+        self.remove(key);
+        if self.exclusive {
+            assert_eq!(self.retained, 0);
+            self.exclusive = false;
+        }
+    }
+
+    fn remove(&mut self, key: Key<usize>) {
         self.entries.detach(key).expect("validated access");
         let (reclamation, _) = self.entries.reclaim(key).expect("detached access");
         self.entries
             .release(reclamation)
             .expect("settled access position");
-        self.active -= 1;
-        #[cfg(limen_cooperative)]
-        if self.direct {
-            assert_eq!(self.active, 0);
-            self.direct = false;
-        }
+        self.retained -= 1;
     }
-}
 
-impl AccessStore {
+    pub(in crate::basis::cell) fn capacity(&self) -> usize {
+        self.entries.capacity()
+    }
+
+    pub(in crate::basis::cell) fn published_at(
+        &self,
+        index: usize,
+    ) -> Option<(Key<usize>, &AccessRecord)> {
+        self.entries.published_at(index)
+    }
+
+    pub(in crate::basis::cell) fn ordinary_empty(&self) -> bool {
+        self.retained == 0
+    }
+
     pub(in crate::basis::cell) fn is_empty(&self) -> bool {
-        match self {
-            Self::Table(record) => record.is_none(),
-            Self::Ordinary(store) => {
-                #[cfg(any(limen_cooperative, test))]
-                if store.exception.is_some() {
-                    return false;
-                }
-                store.active == 0
-            }
+        #[cfg(any(limen_cooperative, test))]
+        if self.exception.is_some() {
+            return false;
         }
-    }
-
-    pub(in crate::basis::cell) fn table(
-        &self,
-    ) -> Result<&Option<AccessRecord<AccessPhase>>, Error> {
-        match self {
-            Self::Table(record) => Ok(record),
-            Self::Ordinary(_) => Err(Error::Scope),
-        }
-    }
-
-    pub(in crate::basis::cell) fn table_mut(
-        &mut self,
-    ) -> Result<&mut Option<AccessRecord<AccessPhase>>, Error> {
-        match self {
-            Self::Table(record) => Ok(record),
-            Self::Ordinary(_) => Err(Error::Scope),
-        }
-    }
-
-    pub(in crate::basis::cell) fn ordinary(&mut self) -> Result<&mut OrdinaryAccesses, Error> {
-        match self {
-            Self::Ordinary(store) => Ok(store),
-            Self::Table(_) => Err(Error::Scope),
-        }
-    }
-
-    pub(in crate::basis::cell) fn table_accepted(
-        &self,
-        access: &CellAccess,
-    ) -> Result<&AccessRecord<AccessPhase>, Error> {
-        let record = self.table()?.as_ref().ok_or(Error::Access)?;
-        record.check(access)?;
-        if record.state != AccessPhase::Accepted {
-            return Err(Error::Access);
-        }
-        Ok(record)
+        self.ordinary_empty()
     }
 }

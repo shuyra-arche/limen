@@ -1,64 +1,14 @@
 //! Observation rechecks the surviving native view. The incoming Cell
 //! preparation stays with its original owner when no new view is installed.
 use super::super::{
-    ContextRef, Error, Nest, RecoveryAttempt, RecoveryDecision, recovery::publication::Publish,
+    Error, Nest, NestLocator, RecoveryAttempt, RecoveryDecision, recovery::RecoveryExtent,
 };
-use super::{Backend, Editor, MappingId, MappingSource, Placement, ProjectionPhase};
-use crate::basis::{
-    cell::PreparedAccess,
-    pend::{HOLDING_TURNS, MAX_DEPTH},
-};
+use super::{MappingId, Placement, ProjectionPhase};
+use crate::basis::pend::MAX_DEPTH;
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 
-impl Editor<'_, '_, '_> {
-    pub(in crate::basis::nest) fn observe_recovery_mapping(
-        &self,
-        id: super::ProjectionId,
-        publish: &Publish,
-        input: &PreparedAccess,
-        mode: TurnMode,
-    ) -> Result<super::ProjectionId, Error> {
-        let binding = self.binding;
-        let mapping = id.mapping();
-        let admission = binding.projection_admission(id)?;
-        let mut workspace = TurnWorkspace::<{ 12 + HOLDING_TURNS + 3 * MAX_DEPTH }>::new();
-        let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
-        input.plan(&mut plan);
-        admission.plan(&mut plan)?;
-        publish.plan(&mut plan)?;
-        plan.acquire(mode, |held| {
-            let state = held.access(binding.state()).expect("original Nest");
-            let m = state.mappings.original(mapping)?;
-            let (target, range) = (m.target, m.range);
-            if !m.admits_project()
-                || m.placement != Placement::Reserved(publish.original.terms.span)
-                || target != input.region()
-            {
-                return Err(Error::Conflict);
-            }
-            state.allows_new_effect(range)?;
-            let span = state.spans.observe(publish.original.terms.span)?.range;
-            let audience = state.cpu_audience(binding.context(), input.audience)?;
-            input.check_prepared(held, audience).map_err(Error::Cell)?;
-            publish.validate(held, span, range, target)?;
-            let revision =
-                admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
-                    if view.projection.phase != ProjectionPhase::Active
-                        || !view.projection.rights.covers(publish.rights)
-                    {
-                        return Err(Error::Shut);
-                    }
-                    Ok(view.projection.revision)
-                })?;
-            publish.record(held, id, revision);
-            Ok(id)
-        })?
-    }
-}
-
 impl Nest {
-    pub(super) fn plan_recovery_view(
+    pub(crate) fn plan_recovery_view(
         &self,
         id: super::ProjectionId,
         plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
@@ -74,7 +24,7 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<bool, Error> {
         Ok(self
-            .with_recovery_ready::<{ 5 + 3 * MAX_DEPTH }, _>(attempt, mode, |_| (), |_| ())?
+            .with_recovery_ready::<{ 6 + 3 * MAX_DEPTH }, _>(attempt, mode, |_| (), |_| ())?
             .is_some())
     }
 
@@ -99,20 +49,23 @@ impl Nest {
         let Some(grant) = r.grant else {
             return Ok(None);
         };
-        let binding = ContextRef::candidate(self, r.terms.context);
+        let binding = NestLocator::new(self, r.terms.context.nest());
         let mapping = id.mapping();
         let admission = match binding.projection_admission(id) {
             Ok(a) => a,
             Err(Error::Gone) => return Ok(None),
             Err(e) => return Err(e),
         };
+        let qualification = admission.qualification();
         let mut space = TurnWorkspace::<{ N }>::new();
         let mut plan = space.plan();
         plan.insert(binding.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
         join(&mut plan);
         admission.plan(&mut plan)?;
         grant.plan_admission(&mut plan).map_err(Error::Pend)?;
         let result = plan.acquire(mode, |held| {
+            qualification.check_open(held)?;
             match grant.check_admission(held) {
                 Ok(()) => {}
                 Err(crate::basis::pend::Error::Revoked) => return Ok(None),
@@ -123,30 +76,24 @@ impl Nest {
             if current.decision != r.decision || current.grant != Some(grant) {
                 return Ok(None);
             }
-            let source = state.check_recovery_address(r.terms)?;
+            let (source, extent) = state.checked_recovery_extent(r.terms)?;
             let m = state.mappings.original(mapping)?;
-            if !m.admits_project() || m.placement != Placement::Reserved(r.terms.span) {
+            if !m.admits_project()
+                || m.placement != Placement::Reserved(r.terms.span)
+                || m.range != extent.range
+            {
                 return Ok(None);
             }
-            let (range, target) = (m.range, m.target);
-            let span = state.spans.observe(r.terms.span)?.range;
-            let selected =
-                crate::basis::nest::relative_source_range(span, range, source.source.granule())?;
+            let target = m.target;
             source
                 .source
-                .check_resident(
-                    held,
-                    span.length(),
-                    selected,
-                    target,
-                    input.held,
-                    input.publication,
-                )
+                .check_resident(held, extent.offset, target, input.held, input.publication)
                 .map_err(Error::Flat)?;
-            let ready = admission.with_view(binding, Backend::InstalledCpu, held, |view, _| {
-                Ok(view.projection.revision == revision
-                    && view.projection.phase == ProjectionPhase::Active
-                    && view.projection.rights.covers(r.terms.access))
+            binding.require_context(held, id.context())?;
+            let ready = admission.with_view(binding, held, qualification, |view, _| {
+                Ok(view.projection.current.revision == revision
+                    && view.projection.phase() == ProjectionPhase::Active
+                    && view.projection.current.rights.covers(r.terms.access))
             })?;
             Ok(ready.then(|| commit(held)))
         })?;
@@ -169,6 +116,33 @@ impl Nest {
 }
 
 impl super::super::State {
+    /// Validate the retained address relation before publishing an exact
+    /// recovery result against its still-live projection.
+    pub(crate) fn recovery_mapping_target(
+        &mut self,
+        mapping: MappingId,
+        span: super::super::SpanId,
+        target: crate::basis::cell::CellRegion,
+    ) -> Result<
+        (
+            limen_treaty::model::NestRange,
+            limen_treaty::model::NestRange,
+        ),
+        Error,
+    > {
+        let original = self.mappings.original(mapping)?;
+        if !original.admits_project()
+            || original.placement != Placement::Reserved(span)
+            || original.target != target
+        {
+            return Err(Error::Conflict);
+        }
+        let range = original.range;
+        self.allows_new_effect(range)?;
+        let interval = self.spans.observe(span)?.range;
+        Ok((range, interval))
+    }
+
     fn view_source(
         &mut self,
         id: super::ProjectionId,
@@ -179,7 +153,7 @@ impl super::super::State {
             .ok_or(Error::State)?
             .source)
     }
-    pub(in crate::basis::nest) fn content_origin(
+    pub(crate) fn content_origin(
         &self,
         mapping: MappingId,
     ) -> Option<(
@@ -193,8 +167,8 @@ impl super::super::State {
         })
     }
 }
-impl ContextRef {
-    pub(super) fn check_recovery_view(
+impl NestLocator {
+    pub(crate) fn check_recovery_view(
         self,
         id: super::ProjectionId,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
@@ -206,7 +180,7 @@ impl ContextRef {
         self.recovery_content(id.mapping(), source, held)
     }
 
-    pub(super) fn recovery_content(
+    pub(crate) fn recovery_content(
         self,
         id: MappingId,
         source: crate::basis::flat::BoundSource,
@@ -221,9 +195,11 @@ impl ContextRef {
         let (range, target) = (map.range, map.target);
         let interval = state.spans.observe(span)?.range;
         use crate::basis::{flat, pend};
-        let selected =
-            crate::basis::nest::relative_source_range(interval, range, source.granule())?;
-        match source.check_resident(held, interval.length(), selected, target, at, publication) {
+        let extent = RecoveryExtent::resolve(interval, range.start(), source)?;
+        if range != extent.range {
+            return Ok(false);
+        }
+        match source.check_resident(held, extent.offset, target, at, publication) {
             Ok(()) => Ok(true),
             Err(
                 flat::Error::Scope
@@ -236,19 +212,16 @@ impl ContextRef {
     }
 }
 
-#[cfg(target_arch = "riscv64")]
 impl super::super::State {
-    pub(in crate::basis::nest) fn check_fault_position(
+    pub(crate) fn check_fault_position(
         &mut self,
         terms: super::super::RecoveryAddress,
+        range: limen_treaty::model::NestRange,
     ) -> Result<(), Error> {
-        use limen_treaty::model::{ByteLength, InternalAddress};
-        let page = InternalAddress::new(terms.address.get() & !(super::super::PAGE_BYTES - 1))
-            .range(ByteLength::new(super::super::PAGE_BYTES))
-            .ok_or(Error::Scope)?;
-        self.allows_new_effect(page.into())?;
-        if let Some(mapping) = self.mappings.at(terms.address.into()) {
+        self.allows_new_effect(range)?;
+        if let Some(mapping) = self.mappings.at(terms.address) {
             if mapping.placement != super::super::Placement::Reserved(terms.span)
+                || mapping.range != range
                 || !self.mappings.original(mapping.id)?.admits_project()
                 || self.at_endpoints(mapping.id, terms.context)?.is_some()
             {

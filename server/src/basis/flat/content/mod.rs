@@ -29,7 +29,7 @@ mod recoverable;
 mod source;
 
 #[cfg(limen_cooperative)]
-pub(in crate::basis) use source::BoundSource;
+pub(crate) use source::BoundSource;
 #[cfg(limen_cooperative)]
 pub use source::{RecoveryWindow, ResidentPage};
 

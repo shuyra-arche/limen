@@ -7,19 +7,18 @@ use core::{
         Ordering::{Acquire, Release},
     },
 };
-use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
+use limen_server::basis::nest::ProjectionStorage;
+use limen_server::basis::nest::{ContextClose, ContextPublication};
+use limen_server::cross::mapping::internal::{ContextSlot, Progress as CpuProgress};
 use limen_server::{
     basis::{
-        nest::{
-            self, ContextStorage, CpuContextSlot, CpuProgress, MappingStorage, Nest, Progress,
-            SpanStorage,
-        },
+        nest::{self, ContextStorage, MappingStorage, Nest, Progress, SpanStorage},
         pend::DirectSlot,
     },
     entry::boot::{Boot, Retirement},
     metal::{
         memory::mmu::{
-            internal::{InternalFormat, RetainedRoot, Usage, map_leaf},
+            internal::{InternalFormat, QualifiedRoot, Usage, map_leaf},
             treaty::{LeafAccess, LocalContext, Memory},
         },
         sync::treaty::TurnMode::Fast,
@@ -38,17 +37,17 @@ static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static mut NATIVE: NativeStorage<2> = NativeStorage::new();
 static mut CONTEXTS: ContextStorage<3> = ContextStorage::new();
 static GRANT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static mut CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
-static mut SLOT: MaybeUninit<CpuContextSlot> = MaybeUninit::uninit();
+static mut SLOT: MaybeUninit<ContextSlot> = MaybeUninit::uninit();
 
 struct Input {
     nest: &'static Nest,
     id: nest::ContextId,
     address: u64,
     root: PhysicalAddress,
+    source: &'static limen_server::cross::mapping::internal::Source,
 }
 static INPUT: AtomicPtr<Input> = AtomicPtr::new(core::ptr::null_mut());
 static COMMAND: AtomicUsize = AtomicUsize::new(0);
@@ -177,7 +176,7 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     }
     let charged = tree.allowance.balance().unwrap();
     let remote_root = remote.store.material(remote.id).unwrap().1.start();
-    let remote_tree = unsafe { RetainedRoot::prepare(remote.store, remote.id, Fast) }.unwrap();
+    let remote_tree = unsafe { QualifiedRoot::prepare(remote.store, remote.id, Fast) }.unwrap();
     #[cfg(target_arch = "x86_64")]
     let mut active = {
         let old = firmware(&control);
@@ -189,6 +188,8 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
     unsafe { active.install() }.unwrap();
     let major_root = actual_root();
     assert_ne!(major_root, remote_root.get());
+    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<2> =
+        limen_server::basis::nest::AssociationStorage::new();
     let nest: &'static Nest = unsafe {
         (&mut *(&raw mut NEST)).write(
             Nest::new(
@@ -196,46 +197,82 @@ pub(super) unsafe fn check(boot: &Boot<'_>, range: PhysicalRange, evidence: &Ret
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut NATIVE),
+                &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
         )
     };
-    let mut owner = nest.publish(active).ok().unwrap();
-    let (id, grant, _) = owner
-        .create_context(remote_tree, &GRANT, Fast)
+    static INITIAL: DirectSlot<nest::ContextPermit> = DirectSlot::new();
+    static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+    static PROCESSOR_SOURCE: limen_server::cross::mapping::internal::Source =
+        limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
+    static mut EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
+        limen_server::cross::mapping::internal::Effects::new();
+    let effects = unsafe { &mut *(&raw mut EFFECTS) };
+    let (mut owner, initial, _) = nest
+        .publish(
+            active,
+            effects,
+            &PROCESSOR_SOURCE,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&INITIAL, &CLOSE)
+            },
+            Fast,
+        )
         .ok()
         .unwrap();
+    assert_eq!(
+        nest.inspect_context(initial, Fast),
+        nest.observe_context(owner.context())
+    );
+    let (mut peer_custody, grant, _) = owner
+        .create_context(
+            remote_tree,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&GRANT, &CLOSE)
+            },
+            Fast,
+        )
+        .ok()
+        .unwrap();
+    let id = peer_custody.context();
     assert_ne!(id, owner.context());
     assert_eq!(id.nest(), owner.context().nest());
     let cpu = uefi_fixture::target();
-    owner.offer_cpu_context(id, cpu).unwrap();
+    static PEER_SOURCE: limen_server::cross::mapping::internal::Source =
+        limen_server::cross::mapping::internal::Source::new(&QUALIFICATION);
+    peer_custody.offer(cpu, &PEER_SOURCE).unwrap();
     let input = Input {
         nest,
         id,
         address,
         root: remote_root,
+        source: &PEER_SOURCE,
     };
     INPUT.store(core::ptr::from_ref(&input).cast_mut(), Release);
     command(1);
     assert_eq!(
-        nest.context_cpu_use(id),
-        Ok(Some(nest::CpuUse::Installed(cpu)))
+        peer_custody.observe_use(),
+        Ok(Some(
+            limen_server::cross::mapping::internal::Use::Installed(cpu)
+        ))
     );
     assert_eq!(unsafe { (address as *const u64).read_volatile() }, 101);
     unsafe { (address as *mut u64).write_volatile(303) };
     command(2);
-    owner.shut_context(id).unwrap();
-    assert_eq!(
-        owner.advance_context_retirement(id, Fast),
-        Ok(Progress::Pending)
-    );
+    owner.nest().shut_context(id).unwrap();
+    assert_eq!(peer_custody.advance_retirement(), Ok(Progress::Pending));
     assert_eq!(tree.allowance.balance(), Ok(charged));
     assert_eq!(remote.store.locate(remote.allocation), Ok(Some(remote.id)));
     command(3);
-    assert_eq!(nest.context_cpu_use(id), Ok(None));
+    assert_eq!(
+        peer_custody.observe_use(),
+        Ok(Some(limen_server::cross::mapping::internal::Use::Returned))
+    );
     for _ in 0..64 {
-        if owner.advance_context_retirement(id, Fast).unwrap() == Progress::Retired {
+        if peer_custody.advance_retirement().unwrap() == Progress::Retired {
             break;
         }
     }
@@ -267,15 +304,18 @@ pub(super) fn run(cpu: usize) {
     let original = actual_root();
     let (control, _) = unsafe { admit(cpu) };
     let control = unsafe { (&mut *(&raw mut CONTROL)).write(control) };
+    static mut PEER_EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
+        limen_server::cross::mapping::internal::Effects::new();
+    let effects = unsafe { &mut *(&raw mut PEER_EFFECTS) };
     #[cfg(target_arch = "x86_64")]
     let slot = {
         let old = firmware(control);
-        unsafe { CpuContextSlot::with_firmware_branch(control, old, 0) }
+        unsafe { ContextSlot::with_firmware_branch(control, old, 0, effects) }
     };
     #[cfg(target_arch = "aarch64")]
-    let slot = CpuContextSlot::new(control);
+    let slot = ContextSlot::new(control, effects);
     let slot = unsafe { (&mut *(&raw mut SLOT)).write(slot) };
-    slot.claim(nest, id).unwrap();
+    slot.claim(nest, id, input.source).unwrap();
     for _ in 0..12 {
         if unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Installed {
             break;

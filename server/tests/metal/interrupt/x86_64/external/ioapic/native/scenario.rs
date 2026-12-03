@@ -13,7 +13,7 @@ use limen_server::metal::{
         external::ioapic::{Controller, route::State},
         internal::apic::{Failure, LocalApic, Reception},
     },
-    memory::access::treaty::device::DeviceWindow,
+    memory::access::treaty::register::RegisterWindow,
     platform::description::treaty::acpi::Madt,
 };
 use limen_treaty::model::{ByteLength, InternalAddress};
@@ -33,7 +33,7 @@ pub(super) fn check(madt: Madt<'_>, processor: usize, local: &mut LocalApic<'_>)
     let io = madt.io_apics().next().unwrap();
     let range = io.address.range(ByteLength::new(4096)).unwrap();
     let mut window =
-        unsafe { DeviceWindow::admit(range, InternalAddress::new(io.address.get())) }.unwrap();
+        unsafe { RegisterWindow::admit(range, InternalAddress::new(io.address.get())) }.unwrap();
     let mut controller = unsafe { Controller::admit(madt, &mut window) }.unwrap();
     let route = controller
         .isa_route(4, u8::try_from(processor).unwrap(), VECTOR)

@@ -1,41 +1,32 @@
-//! Address ownership and retirement of ordinary Usage Mappings.
+//! Address ownership and retirement of ordinary Mapping relations.
 
-mod device;
 mod directory;
-mod fixed;
 mod project;
-mod projection;
+pub(crate) mod projection;
 mod recovery;
-pub(super) use device::DeviceWork;
 pub(super) use directory::ProjectionIndex;
 pub use directory::ProjectionStorage;
+pub(crate) use project::ProjectPosition;
 pub use project::ProjectRequest;
 
-pub(super) use projection::Editor;
+pub(crate) use projection::ContextViews;
 pub(crate) use projection::UNIT_VIEW_LIMIT;
-use projection::{Projection, cpu_projection_input};
+pub(crate) use projection::{Projection, RequesterAudience};
 pub use projection::{
     ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress, ProtectRequest,
 };
 
-use super::{
-    Error, MappingRetired, MappingRetirement, NestId, NestWorker, Phase, Progress,
-    ProjectionRetired, ProjectionRetirement, SpanId, SpanPhase,
-};
+use super::{Error, MappingRetirement, Nest, NestId, Phase, ProjectionRetirement, SpanId};
 use crate::{
-    basis::{
-        cell::{self, AccessId, AccessPreparation, table::CellPage},
-        pend::MAX_DEPTH,
-    },
+    basis::cell,
     metal::{
         identity::treaty::{Entry, GenerationTable, Key, ReserveError},
         index::{Insertion, Link, Tree},
-        memory::mmu::internal::{Translation, TranslationPhase},
         sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
     },
 };
 use core::{cmp::Ordering, ptr};
-use limen_treaty::model::{InternalAddress, NestAddress, NestRange};
+use limen_treaty::model::{NestAddress, NestRange};
 
 /// Additional source obligations held through the same Mapping publication.
 pub(crate) trait MappingSource {
@@ -58,25 +49,6 @@ impl MappingId {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Backend {
-    InstalledCpu,
-    Device,
-}
-
-impl Backend {
-    fn context_phase(
-        self,
-        state: &mut super::State,
-        context: super::ContextId,
-    ) -> Result<Phase, Error> {
-        match self {
-            Self::InstalledCpu => state.active_context(context).map(|(phase, _)| phase),
-            Self::Device => state.context_phase(context),
-        }
-    }
-}
-
 /// Address ownership selected by the caller for this Mapping.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Placement {
@@ -91,13 +63,48 @@ impl From<SpanId> for Placement {
 }
 
 impl super::State {
-    fn prepare_mapping(
+    /// Advance the bounded logical retirement cursor without exposing its storage.
+    pub(crate) fn revoked_span_mapping(
+        &mut self,
+        nest: NestId,
+        id: SpanId,
+    ) -> Result<(bool, Option<MappingId>), Error> {
+        self.record(nest)?;
+        let span = self.spans.observe(id)?;
+        if span.phase != super::SpanPhase::Shutting {
+            return Err(Error::State);
+        }
+        if self.mappings.first_in(id, span.range).is_none() {
+            return Ok((false, None));
+        }
+        let slot = self
+            .spans
+            .next_mapping_slot(id, self.mappings.entries.capacity())?;
+        let next = self
+            .mappings
+            .entries
+            .published_at(slot)
+            .and_then(|(_, mapping)| {
+                (mapping.placement == Placement::Reserved(id)).then_some(mapping.id)
+            });
+        Ok((true, next))
+    }
+
+    pub(crate) fn mapping_at(&self, address: NestAddress) -> Option<MappingId> {
+        self.mappings.at(address).map(|mapping| mapping.id)
+    }
+
+    pub(crate) fn mapping_range(&mut self, id: MappingId) -> Result<NestRange, Error> {
+        Ok(self.mappings.original(id)?.range)
+    }
+
+    pub(crate) fn mapping_position(
         &mut self,
         context: super::ContextId,
         placement: Placement,
         range: NestRange,
         recoverable: bool,
-    ) -> Result<(Insertion, ProjectionId), Error> {
+    ) -> Result<Insertion, Error> {
         if self.record(context.nest())?.phase == Phase::Draining
             || self.context_phase(context)? != Phase::Open
         {
@@ -110,12 +117,15 @@ impl super::State {
         {
             return Err(Error::Scope);
         }
-        self.mappings
-            .prepare(context, range, &self.projection_index)
+        self.mappings.position(range)
+    }
+
+    pub(crate) fn prepare_mapping(&self, context: super::ContextId) -> Result<ProjectionId, Error> {
+        self.mappings.prepare(context, &self.projection_index)
     }
 
     /// Publish the address and the first independently issued Projection under the same Nest Turn.
-    fn publish_mapping(
+    pub(crate) fn publish_mapping(
         &mut self,
         position: Insertion,
         id: ProjectionId,
@@ -144,12 +154,20 @@ impl super::State {
 }
 
 impl Placement {
-    pub(super) fn check(
+    pub(crate) fn check(
         self,
         state: &mut super::State,
         nest: NestId,
         range: NestRange,
     ) -> Result<(), Error> {
+        let parent = state.record(nest)?;
+        if parent.phase != Phase::Open
+            && !(parent.phase == Phase::Shutting
+                && parent.domain.is_none()
+                && matches!(self, Self::Reserved(_)))
+        {
+            return Err(Error::Shut);
+        }
         match self {
             Self::Reserved(span) => state.spans.check_map(span, range),
             Self::Standalone => {
@@ -178,25 +196,25 @@ pub struct MappingObservation {
     pub target: cell::CellRegion,
 }
 
-struct Mapping {
-    target: cell::CellRegion,
+pub(crate) struct Mapping {
+    pub(crate) target: cell::CellRegion,
     projection_head: Option<ProjectionId>,
     /// K counts original views that have not entered Removing. R includes all.
     explicitly_closed: bool,
     not_removing: usize,
     retained: usize,
     id: MappingId,
-    placement: Placement,
-    range: NestRange,
-    retirement: Option<&'static MappingRetirement>,
+    pub(crate) placement: Placement,
+    pub(crate) range: NestRange,
+    pub(crate) retirement: Option<&'static MappingRetirement>,
 }
 
 impl Mapping {
-    fn admits_project(&self) -> bool {
+    pub(crate) fn admits_project(&self) -> bool {
         !self.explicitly_closed && self.not_removing != 0
     }
 
-    fn relation(&self) -> MappingObservation {
+    pub(crate) fn relation(&self) -> MappingObservation {
         MappingObservation {
             id: self.id,
             placement: self.placement,
@@ -262,12 +280,12 @@ impl MappingIndex {
         self.tree.is_empty()
     }
 
-    pub(super) fn close(&mut self, id: MappingId) -> Result<(), Error> {
+    pub(crate) fn close(&mut self, id: MappingId) -> Result<(), Error> {
         self.original(id)?.explicitly_closed = true;
         Ok(())
     }
 
-    pub(super) fn next_retirement(&mut self) -> Option<MappingId> {
+    pub(crate) fn next_retirement(&mut self) -> Option<MappingId> {
         let slot = self
             .tree
             .lower_bound(|slot| {
@@ -286,7 +304,7 @@ impl MappingIndex {
         Some(mapping.id)
     }
 
-    pub(super) fn at(&self, address: NestAddress) -> Option<MappingObservation> {
+    pub(crate) fn at(&self, address: NestAddress) -> Option<MappingObservation> {
         let slot = self.tree.find(|slot| {
             let (_, mapping) = self
                 .entries
@@ -309,7 +327,7 @@ impl MappingIndex {
         )
     }
 
-    fn first_in(&self, span: SpanId, range: NestRange) -> Option<MappingId> {
+    pub(crate) fn first_in(&self, span: SpanId, range: NestRange) -> Option<MappingId> {
         let slot = self.tree.lower_bound(|slot| {
             let mapping = self
                 .entries
@@ -339,29 +357,24 @@ impl MappingIndex {
             .map_err(|_| Error::Conflict)
     }
 
-    pub(super) fn overlaps(&self, range: NestRange) -> bool {
+    pub(crate) fn overlaps(&self, range: NestRange) -> bool {
         self.position(range).is_err()
     }
 
     fn prepare(
         &self,
         context: super::ContextId,
-        range: NestRange,
         views: &ProjectionIndex,
-    ) -> Result<(Insertion, ProjectionId), Error> {
-        let position = self.position(range)?;
+    ) -> Result<ProjectionId, Error> {
         let key = self.entries.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
         })?;
-        Ok((
-            position,
-            ProjectionId {
-                mapping: MappingId(Key::new(context.nest(), key.slot(), key.generation())),
-                context,
-                position: views.prepare()?,
-            },
-        ))
+        Ok(ProjectionId {
+            mapping: MappingId(Key::new(context.nest(), key.slot(), key.generation())),
+            context,
+            position: views.prepare()?,
+        })
     }
 
     fn publish(&mut self, position: Insertion, mapping: Mapping) {
@@ -378,7 +391,7 @@ impl MappingIndex {
         Key::new(self.scope, id.0.slot(), id.0.generation())
     }
 
-    fn original(&mut self, id: MappingId) -> Result<&mut Mapping, Error> {
+    pub(crate) fn original(&mut self, id: MappingId) -> Result<&mut Mapping, Error> {
         let key = self.key(id);
         self.entries
             .get_mut(key)
@@ -395,294 +408,39 @@ impl MappingIndex {
     }
 }
 
-pub(super) struct ActiveWork {
-    pub(super) id: ProjectionId,
-    translation: Translation<CellPage>,
-    failed_install: bool,
-}
-
-/// The exact NestWorker owner is the bounded native step receiver. It does
-/// not expose another mapping index or forget a failed preparation.
-pub(super) struct Work {
-    pub(super) prepared: Option<Translation<CellPage>>,
-    pub(super) active: Option<ActiveWork>,
-}
-
-impl Work {
-    pub(super) const fn new() -> Self {
-        Self {
-            prepared: None,
-            active: None,
-        }
-    }
-}
-
-impl<W> NestWorker<'_, '_, W> {
+impl Nest {
     /// Inspect the exact retained address relation, including a partially
     /// installed or withdrawing Mapping. Observation grants no access.
     pub fn observe_mapping(&self, id: MappingId) -> Result<MappingObservation, Error> {
-        self.binding.state().acquire(|state| {
-            state.record(self.id())?;
+        self.state.acquire(|state| {
+            state.record(id.nest())?;
             Ok(state.mappings.original(id)?.relation())
         })?
     }
 
     /// Look up one byte in the original half-open address index. A Span
     /// reservation or a vacant slot has no Mapping target.
-    pub fn mapping_at(&self, address: NestAddress) -> Result<Option<MappingObservation>, Error> {
-        self.binding.state().acquire(|state| {
-            state.record(self.id())?;
+    pub fn mapping_at(
+        &self,
+        nest: NestId,
+        address: NestAddress,
+    ) -> Result<Option<MappingObservation>, Error> {
+        self.state.acquire(|state| {
+            state.record(nest)?;
             Ok(state.mappings.at(address))
         })?
     }
 }
 
-impl NestWorker<'_, '_> {
-    /// Consume a Prepared access only if the selected placement, Cell authority,
-    /// Mapping slot and retained native leaf can jointly admit it.
-    /// Failure leaves the original preparation in its original receiver.
-    ///
-    /// # Safety
-    /// The original source's mapped RAM has compatible Normal attributes.
-    /// The target interval is not required for the root's execution/stack
-    /// or table access continuity; this is the admitted exclusive local
-    /// Processor scope, not a remote or device translation.
-    pub unsafe fn map(
-        &mut self,
-        placement: impl Into<Placement>,
-        address: InternalAddress,
-        receiver: &'static AccessPreparation,
-        access: AccessId,
-        mode: TurnMode,
-    ) -> Result<ProjectionId, Error> {
-        unsafe {
-            self.map_checked::<{ 4 + MAX_DEPTH }>(
-                placement.into(),
-                address,
-                receiver,
-                access,
-                None,
-                mode,
-            )
-        }
-    }
-
-    pub(crate) unsafe fn map_checked<const TURNS: usize>(
-        &mut self,
-        placement: Placement,
-        address: InternalAddress,
-        receiver: &'static AccessPreparation,
-        access: AccessId,
-        source: Option<&dyn MappingSource>,
-        mode: TurnMode,
-    ) -> Result<ProjectionId, Error> {
-        unsafe {
-            self.projection_editor()
-                .map_checked::<TURNS>(placement, address, receiver, access, source, mode)
-        }
-    }
-}
-
-/// The Cell preparation, selected logical range and original Span grant discovered
-/// before taking the joint Turn. Publication revalidates all three under protection.
-pub(in crate::basis::nest) struct MapInput {
-    placement: Placement,
-    range: NestRange,
-    access: cell::PreparedAccess,
-    leaf: crate::metal::memory::mmu::treaty::LeafAccess,
-    authorization: Option<crate::basis::pend::Registration>,
-}
-
-impl Editor<'_, '_, '_> {
-    pub(in crate::basis::nest) fn map_input(
-        &self,
-        placement: Placement,
-        address: InternalAddress,
-        receiver: &'static AccessPreparation,
-        access: AccessId,
-        recoverable: bool,
-        mode: TurnMode,
-    ) -> Result<MapInput, Error> {
-        if self.work.prepared.is_some() {
-            return Err(Error::Busy);
-        }
-        let (input, leaf) = cpu_projection_input(receiver, access).map_err(Error::Cell)?;
-        let physical = input.physical();
-        let range: limen_treaty::model::NestRange =
-            address.range(physical.length()).ok_or(Error::Scope)?.into();
-        let binding = self.binding;
-        let authorization = binding.state().acquire(|state| {
-            state.prepare_mapping(binding.context(), placement, range, recoverable)?;
-            match placement {
-                Placement::Reserved(span) => state.spans.authorization(span),
-                Placement::Standalone => Ok(None),
-            }
-        })??;
-        if self.root.has_pending_edit() {
-            return Err(Error::Table(super::TableError::State));
-        }
-        if !self
-            .root
-            .admits_span(super::cpu_range(range), mode)
-            .map_err(Error::Table)?
-        {
-            return Err(Error::Scope);
-        }
-        Ok(MapInput {
-            placement,
-            range,
-            access: input,
-            leaf,
-            authorization,
-        })
-    }
-
-    pub(in crate::basis::nest) fn stage_map<'a>(
-        &mut self,
-        input: &'a MapInput,
-        source: Option<&dyn MappingSource>,
-        plan: &mut TurnPlan<'a, '_>,
-        mode: TurnMode,
-    ) -> Result<(), Error> {
-        plan.insert(self.binding.state()).expect("original Nest");
-        input.access.plan(plan);
-        if let Some(source) = source {
-            source.plan(plan)?;
-        }
-        if let Some(grant) = input.authorization {
-            grant.plan_admission(plan).map_err(Error::Pend)?;
-        }
-        let physical = input.access.physical();
-        let address = super::cpu_range(input.range).start();
-        let translation = self
-            .root
-            .prepare_translation(
-                address,
-                physical.start(),
-                physical.length(),
-                input.leaf,
-                mode,
-            )
-            .map_err(Error::Table)?;
-        self.work.prepared = Some(translation);
-        Ok(())
-    }
-
-    pub(in crate::basis::nest) fn publish_map(
-        &mut self,
-        held: &mut TurnAccess<'_>,
-        candidate: &MapInput,
-        source: Option<&dyn MappingSource>,
-        context_permit: Option<crate::basis::pend::HoldingAccess<super::ContextPermit>>,
-    ) -> Result<ProjectionId, Error> {
-        let binding = self.binding;
-        let input = &candidate.access;
-        let (placement, range, leaf, authorization) = (
-            candidate.placement,
-            candidate.range,
-            candidate.leaf,
-            candidate.authorization,
-        );
-        let physical = input.physical();
-        let state = held.access(binding.state()).expect("original Nest");
-        let (position, projection) = state.prepare_mapping(
-            binding.context(),
-            placement,
-            range,
-            context_permit.is_some(),
-        )?;
-        let audience = state.cpu_audience(projection.context(), input.audience)?;
-        if let Some(source) = source {
-            let Placement::Reserved(span) = placement else {
-                return Err(Error::Scope);
-            };
-            let interval = state.spans.observe(span)?.range;
-            source.validate(held, interval, range, input.region())?;
-        }
-
-        let prepared_authorization = authorization
-            .map(|source| source.prepare_use(held, projection.target()))
-            .transpose()
-            .map_err(Error::Pend)?;
-        let translation = self
-            .work
-            .prepared
-            .as_ref()
-            .expect("original leaf preparation");
-        if translation.phase() != TranslationPhase::Prepared
-            || translation.physical() != physical
-            || NestRange::from(translation.range()) != range
-            || translation.access() != leaf
-        {
-            return Err(Error::Cell(cell::Error::Scope));
-        }
-        let context_grant = context_permit
-            .map(|p| p.prepare_use(held, projection.target()))
-            .transpose()
-            .map_err(Error::Pend)?;
-        let accepted = input
-            .accept(held, projection.consumer(), audience)
-            .map_err(Error::Cell)?;
-        let span_grant = prepared_authorization.map(|p| p.publish(held));
-        let context_grant = context_grant.map(|p| p.publish(held));
-        let (authorization, span_registration) = if context_permit.is_some() {
-            (context_grant, span_grant)
-        } else {
-            (span_grant, None)
-        };
-        let state = held.access(binding.state()).expect("original Nest");
-        let native = self
-            .work
-            .prepared
-            .take()
-            .expect("original leaf preparation");
-        state.publish_mapping(
-            position,
-            projection,
-            placement,
-            range,
-            input.region(),
-            Projection::installing(input.rights(), accepted, authorization, native),
-            span_registration,
-        );
-        Ok(projection)
-    }
-
-    pub(crate) unsafe fn map_checked<const TURNS: usize>(
-        &mut self,
-        placement: Placement,
-        address: InternalAddress,
-        receiver: &'static AccessPreparation,
-        access: AccessId,
-        source: Option<&dyn MappingSource>,
-        mode: TurnMode,
-    ) -> Result<ProjectionId, Error> {
-        let candidate = self.map_input(placement, address, receiver, access, false, mode)?;
-        let mut workspace = TurnWorkspace::<TURNS>::new();
-        let mut plan = workspace.plan();
-        self.stage_map(&candidate, source, &mut plan, mode)?;
-        let result = plan
-            .acquire(mode, |held| {
-                self.publish_map(held, &candidate, source, None)
-            })
-            .map_err(Error::from)
-            .and_then(core::convert::identity);
-        if result.is_err() {
-            self.cancel_preparation(mode)?;
-        }
-        result
-    }
-}
-
-impl<W> NestWorker<'_, '_, W> {
+impl Nest {
     /// Observe the final release of the exact address relation.
     pub fn observe_retirement(
-        &self,
+        &'static self,
         id: MappingId,
         receiver: &'static MappingRetirement,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let binding = self.binding;
+        let binding = super::NestLocator::new(self, id.nest());
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
@@ -710,13 +468,13 @@ impl<W> NestWorker<'_, '_, W> {
 
     /// Observe one original projection independently of its siblings and Mapping.
     pub fn observe_projection_retirement(
-        &self,
+        &'static self,
         id: ProjectionId,
         revision: u64,
         receiver: &'static ProjectionRetirement,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let binding = self.binding;
+        let binding = super::NestLocator::new(self, id.mapping().nest());
         let mut workspace = TurnWorkspace::<2>::new();
         let mut plan = workspace.plan();
         plan.insert(binding.state()).expect("original Nest");
@@ -725,7 +483,7 @@ impl<W> NestWorker<'_, '_, W> {
             let state = held.access(binding.state()).expect("original Nest");
             state.record(binding.id())?;
             let projection = state.view(id)?.projection;
-            if projection.revision != revision {
+            if projection.current.revision != revision {
                 return Err(Error::Scope);
             }
             if projection
@@ -747,198 +505,10 @@ impl<W> NestWorker<'_, '_, W> {
 
     /// Retirement is a one-way decision. The original address index and
     /// access are retained even if installation never finished.
-    pub fn begin_unmap(&mut self, id: MappingId) -> Result<(), Error> {
-        self.binding.state().acquire(|state| {
-            state.record(self.id())?;
+    pub fn begin_unmap(&self, id: MappingId) -> Result<(), Error> {
+        self.state.acquire(|state| {
+            state.record(id.nest())?;
             state.mappings.close(id)
-        })?
-    }
-}
-
-impl NestWorker<'_, '_> {
-    /// Resume the original shutdown after a revoke handoff or a lost hint.
-    ///
-    /// # Safety
-    /// All independent users of this Span have stopped and cannot reenter
-    /// the original revision. Retain the exclusive local translation scope.
-    pub unsafe fn advance_revoked_span(
-        &mut self,
-        id: SpanId,
-        mode: TurnMode,
-    ) -> Result<Progress, Error> {
-        let mapping = self.binding.state().acquire(|state| {
-            state.record(self.id())?;
-            let span = state.spans.observe(id)?;
-            if span.phase != SpanPhase::Shutting {
-                return Err(Error::State);
-            }
-            if state.mappings.first_in(id, span.range).is_none() {
-                return Ok((false, None));
-            }
-            let slot = state
-                .spans
-                .next_mapping_slot(id, state.mappings.entries.capacity())?;
-            let next = state
-                .mappings
-                .entries
-                .published_at(slot)
-                .and_then(|(_, mapping)| {
-                    (mapping.placement == Placement::Reserved(id)).then_some(mapping.id)
-                });
-            Ok((true, next))
-        })??;
-        if let Some(mapping) = mapping.1 {
-            self.begin_unmap(mapping)?;
-            if let Some(id) = self
-                .binding
-                .state()
-                .acquire(|state| state.at_endpoints(mapping, self.context()))??
-            {
-                unsafe { self.advance_projection(id, mode) }?;
-            }
-            return Ok(Progress::Pending);
-        }
-        if mapping.0 {
-            return Ok(Progress::Pending);
-        }
-        self.finish_release_span(id)?;
-        Ok(Progress::Retired)
-    }
-}
-
-impl Editor<'_, '_, '_> {
-    // Release only the original projection. The last native withdrawal owns
-    // the address index and any observation of the original Mapping.
-    fn settle_projection(
-        &mut self,
-        id: ProjectionId,
-        mode: TurnMode,
-    ) -> Result<ProjectionProgress, Error> {
-        let work = self
-            .work
-            .active
-            .as_ref()
-            .filter(|work| work.id == id)
-            .ok_or(Error::State)?;
-        let result = self.binding.complete_projection_removal(
-            id,
-            work.translation.range().into(),
-            mode,
-            |view, cell| view.finish_access(cell, id, &work.translation),
-        )?;
-        self.work.active = None;
-        Ok(result)
-    }
-}
-
-impl super::ContextRef {
-    fn complete_projection_removal(
-        self,
-        id: ProjectionId,
-        range: NestRange,
-        mode: TurnMode,
-        finish: impl FnOnce(&Projection, &mut cell::CellTurn<'_>) -> Result<(), Error>,
-    ) -> Result<ProjectionProgress, Error> {
-        let binding = self;
-        let mapping_id = id.mapping();
-        let (slot, retirement, projection_retirement, protect_result, grants) =
-            binding.state().acquire(|state| {
-                let retirement = state.mappings.original(mapping_id)?.retirement;
-                let view = state.view(id)?.projection;
-                Ok::<_, Error>((
-                    view.access.slot(),
-                    retirement,
-                    view.retirement,
-                    view.protect_completion(id),
-                    state.projection_grants(id)?,
-                ))
-            })??;
-        let mut workspace = TurnWorkspace::<7>::new();
-        let mut plan = workspace.plan();
-        plan.insert(binding.state()).expect("original Nest");
-        slot.plan(&mut plan);
-        if let Some(receiver) = retirement {
-            receiver.plan(&mut plan);
-        }
-        if let Some(receiver) = projection_retirement {
-            receiver.plan(&mut plan);
-        }
-        if let Some((_, receiver)) = protect_result {
-            receiver.plan(&mut plan);
-        }
-        for grant in grants.into_iter().flatten() {
-            grant.plan_branch(&mut plan);
-        }
-        plan.acquire(mode, |held| {
-            let state = held.access(binding.state()).expect("original Nest");
-            let mapping = state.mappings.original(mapping_id)?;
-            if mapping.retirement.map(ptr::from_ref) != retirement.map(ptr::from_ref) {
-                return Err(Error::Busy);
-            }
-            let last = mapping.retained == 1;
-            let view = state.view(id)?;
-            if view.projection.phase != ProjectionPhase::Removing || view.range != range {
-                return Err(Error::State);
-            }
-            if view.projection.retirement.map(ptr::from_ref)
-                != projection_retirement.map(ptr::from_ref)
-            {
-                return Err(Error::Busy);
-            }
-            let key = |(ticket, receiver)| (ticket, ptr::from_ref(receiver));
-            if view.projection.protect_completion(id).map(key) != protect_result.map(key) {
-                return Err(Error::Busy);
-            }
-            let mapping_receipt = MappingRetired {
-                mapping: mapping_id,
-                placement: view.placement,
-                range,
-            };
-            let snapshot = view.projection.observation(view.placement, range);
-            if last && let Some(receiver) = retirement {
-                receiver.pending(held, mapping_id)?;
-            }
-            let projection_receipt = projection_retirement
-                .map(|receiver| {
-                    Ok::<_, Error>(ProjectionRetired {
-                        projection: id,
-                        observed_revision: receiver.pending(held, id)?,
-                        revision: snapshot.revision,
-                        target_revision: snapshot.target.map(|(revision, _)| revision),
-                        access: snapshot.access,
-                        target_access: snapshot.target_access,
-                    })
-                })
-                .transpose()?;
-            let (state, mut cell) = slot.together(held, binding.state());
-            let view = state.view(id)?;
-            finish(view.projection, &mut cell)?;
-            state.unlink_projection(id);
-            if last {
-                if let Some(record) = state
-                    .requests
-                    .iter_mut()
-                    .find(|e| e.origin.is_some_and(|v| v.0 == mapping_id))
-                {
-                    record.origin = None;
-                }
-                state.mappings.settle(mapping_id);
-            }
-            for grant in grants.into_iter().flatten() {
-                grant
-                    .unregister(held)
-                    .expect("original Projection registration");
-            }
-            if let Some((ticket, receiver)) = protect_result {
-                receiver.complete(held, ticket, super::ProtectOutcome::Withdrawn(ticket));
-            }
-            if let Some((receiver, receipt)) = projection_retirement.zip(projection_receipt) {
-                receiver.complete(held, id, receipt);
-            }
-            if last && let Some(receiver) = retirement {
-                receiver.complete(held, mapping_id, mapping_receipt);
-            }
-            Ok(ProjectionProgress::Removed)
         })?
     }
 }

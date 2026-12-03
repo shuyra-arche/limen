@@ -1,6 +1,6 @@
 //! Restricted source interval and exact Resident page admitted by a mapping.
 
-use limen_treaty::model::{ByteLength, ByteRange, PageCount, PageRange, PageSize};
+use limen_treaty::model::{ByteLength, ByteRange, PageCount, PageOffset, PageRange, PageSize};
 
 use super::{ContentDisposition, ContentPublication, RecoveryHolding, RecoveryRole};
 use crate::basis::{
@@ -103,8 +103,6 @@ impl ResidentPage<'_> {
             || window.pages.length().get().checked_mul(size) != Some(extent.get())
             || !offset.is_multiple_of(size)
             || target.length().get() != size
-            || region.bytes.start().get() != 0
-            || region.bytes.length().get() != size
         {
             return Err(Error::Scope);
         }
@@ -113,14 +111,30 @@ impl ResidentPage<'_> {
             .start()
             .advance(PageCount::new(offset / size))
             .ok_or(Error::Scope)?;
-        if self.at.start != page {
+        self.validate_page(held, page, region)
+    }
+
+    fn validate_page(
+        &self,
+        held: &mut TurnAccess<'_>,
+        page: PageOffset,
+        region: CellRegion,
+    ) -> Result<(), Error> {
+        let window = self.window;
+        let size = window.flat.granule.get();
+        let page_range = page.range(PageCount::new(1)).ok_or(Error::Scope)?;
+        if !window.pages.covers(page_range)
+            || self.at.start != page
+            || region.bytes.start().get() != 0
+            || region.bytes.length().get() != size
+        {
             return Err(Error::Scope);
         }
         window.validate(held)?;
         let state = window.flat.locked(held)?;
         let holding = state.original(self.at)?;
         if holding.cell.id() != region.cell
-            || holding.range != page.range(PageCount::new(1)).ok_or(Error::Scope)?
+            || holding.range != page_range
             || holding
                 .content
                 .as_ref()
@@ -136,7 +150,7 @@ impl ResidentPage<'_> {
 /// Immutable participants retained by one Recoverable Span. Copying this
 /// record conveys no new role or ability to publish a replacement source.
 #[derive(Clone, Copy)]
-pub(in crate::basis) struct BoundSource {
+pub(crate) struct BoundSource {
     flat: crate::basis::flat::FlatId,
     slot: &'static crate::basis::flat::FlatSlot,
     extent: PageCount,
@@ -147,11 +161,11 @@ pub(in crate::basis) struct BoundSource {
 }
 
 impl RecoveryWindow<'_> {
-    pub(in crate::basis) fn granule(&self) -> PageSize {
+    pub(crate) fn granule(&self) -> PageSize {
         self.flat.granule
     }
 
-    pub(in crate::basis) fn for_extent(&self, length: ByteLength) -> Result<BoundSource, Error> {
+    pub(crate) fn for_extent(&self, length: ByteLength) -> Result<BoundSource, Error> {
         let granule = self.flat.granule;
         if self.pages.length().get().checked_mul(granule.get()) != Some(length.get()) {
             return Err(Error::Scope);
@@ -191,7 +205,7 @@ impl BoundSource {
             slot: self.slot,
         }
     }
-    pub(in crate::basis) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         plan.insert(&self.slot.state).map_err(|_| Error::Capacity)?;
         self.source.plan(plan)?;
         Ok(self.select.plan(plan)?)
@@ -270,15 +284,14 @@ impl BoundSource {
 }
 
 impl BoundSource {
-    pub(in crate::basis) fn granule(&self) -> PageSize {
+    pub(crate) fn granule(&self) -> PageSize {
         self.granule
     }
 
-    pub(in crate::basis) fn check_resident(
+    pub(crate) fn check_resident(
         &self,
         held: &mut TurnAccess<'_>,
-        extent: ByteLength,
-        target: ByteRange,
+        page: PageOffset,
         region: CellRegion,
         at: HeldAt,
         publication: ContentPublication,
@@ -291,7 +304,7 @@ impl BoundSource {
             select: self.select,
         }
         .page(at, publication)
-        .validate(held, extent, target, region)
+        .validate_page(held, page, region)
     }
     pub(in crate::basis) fn open(&self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         match self.validate(held) {

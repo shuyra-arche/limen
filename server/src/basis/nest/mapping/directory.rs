@@ -8,17 +8,17 @@ use crate::{
     metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError},
 };
 
-pub(super) struct ProjectionRecord {
-    pub(super) id: ProjectionId,
-    pub(super) projection: Projection,
+pub(crate) struct ProjectionRecord {
+    pub(crate) id: ProjectionId,
+    pub(crate) projection: Projection,
     span: Option<Registration>,
     previous: Option<ProjectionId>,
-    pub(super) next: Option<ProjectionId>,
+    pub(crate) next: Option<ProjectionId>,
     context_previous: Option<ProjectionId>,
     context_next: Option<ProjectionId>,
 }
 
-pub struct ProjectionStorage<const N: usize>(pub(super) [Entry<ProjectionRecord>; N]);
+pub struct ProjectionStorage<const N: usize>(pub(crate) [Entry<ProjectionRecord>; N]);
 impl<const N: usize> ProjectionStorage<N> {
     pub const fn new() -> Self {
         Self([const { Entry::EMPTY }; N])
@@ -32,12 +32,12 @@ impl<const N: usize> Default for ProjectionStorage<N> {
 
 type Bank = GenerationTable<'static, (), ProjectionRecord>;
 
-pub(in crate::basis::nest) struct ProjectionIndex {
+pub(crate) struct ProjectionIndex {
     records: Bank,
 }
 
 impl ProjectionIndex {
-    pub(in crate::basis::nest) fn new<const N: usize>(
+    pub(crate) fn new<const N: usize>(
         storage: &'static mut ProjectionStorage<N>,
     ) -> Result<Self, Error> {
         Ok(Self {
@@ -45,7 +45,7 @@ impl ProjectionIndex {
         })
     }
 
-    pub(super) fn prepare(&self) -> Result<Key<()>, Error> {
+    pub(crate) fn prepare(&self) -> Result<Key<()>, Error> {
         self.records.next_key().map_err(|error| match error {
             ReserveError::IdentityExhausted => Error::Exhausted,
             _ => Error::Capacity,
@@ -55,12 +55,12 @@ impl ProjectionIndex {
     fn by_key(&self, key: Key<()>) -> Option<&ProjectionRecord> {
         self.records.get(key)
     }
-    pub(super) fn original(&self, id: ProjectionId) -> Result<&ProjectionRecord, Error> {
+    pub(crate) fn original(&self, id: ProjectionId) -> Result<&ProjectionRecord, Error> {
         self.by_key(id.position)
             .filter(|r| r.id == id)
             .ok_or(Error::Gone)
     }
-    pub(super) fn original_mut(
+    pub(crate) fn original_mut(
         &mut self,
         id: ProjectionId,
     ) -> Result<&mut ProjectionRecord, Error> {
@@ -86,14 +86,14 @@ impl ProjectionIndex {
 }
 
 impl State {
-    pub(super) fn projection_grants(
+    pub(crate) fn projection_grants(
         &mut self,
         id: ProjectionId,
     ) -> Result<[Option<Registration>; 2], Error> {
         let record = self.projection_index.original(id)?;
         Ok([record.projection.authorization, record.span])
     }
-    pub(in crate::basis::nest) fn projection_target(
+    pub(crate) fn projection_target(
         &self,
         nest: NestId,
         target: UseTarget,
@@ -105,7 +105,7 @@ impl State {
             .id;
         (id.mapping().nest() == nest).then_some(id)
     }
-    pub(in crate::basis::nest) fn at_endpoints(
+    pub(crate) fn at_endpoints(
         &mut self,
         mapping: MappingId,
         context: ContextId,
@@ -119,7 +119,7 @@ impl State {
         }
         Ok(None)
     }
-    pub(super) fn link_projection(
+    pub(crate) fn link_projection(
         &mut self,
         id: ProjectionId,
         projection: Projection,
@@ -175,7 +175,7 @@ impl State {
                 .context_previous = Some(id);
         }
     }
-    pub(super) fn unlink_projection(&mut self, id: ProjectionId) {
+    pub(crate) fn unlink_projection(&mut self, id: ProjectionId) {
         let record = self.projection_index.original(id).expect("settled view");
         let (previous, next, context_previous, context_next) = (
             record.previous,
@@ -224,7 +224,7 @@ impl State {
             .expect("original Context") -= 1;
         self.projection_index.reclaim(id);
     }
-    pub(in crate::basis::nest) fn next_context_projection_link(
+    pub(crate) fn next_context_projection_link(
         &self,
         id: ProjectionId,
     ) -> Result<Option<ProjectionId>, Error> {

@@ -1,6 +1,7 @@
 //! Read-only census of the two EDU requesters controlled by virt's system IOMMU.
 use limen_server::metal::{
-    memory::access::treaty::device::DeviceWindow, platform::description::treaty::devicetree::Node,
+    memory::access::treaty::register::RegisterWindow,
+    platform::description::treaty::devicetree::Node,
 };
 use limen_treaty::model::InternalAddress;
 
@@ -20,7 +21,8 @@ pub(super) fn check(host: Node<'_, '_>) {
     for rid in 0..=u16::from(u8::MAX) {
         let ecam = host.pci_ecam_function(rid).unwrap();
         let mut cfg =
-            unsafe { DeviceWindow::admit(ecam, InternalAddress::new(ecam.start().get())) }.unwrap();
+            unsafe { RegisterWindow::admit(ecam, InternalAddress::new(ecam.start().get())) }
+                .unwrap();
         // Standard PCI identity, class and command reads have no side effects.
         let id = u32::from_le(unsafe { cfg.read_u32(0) }.unwrap());
         if id as u16 == u16::MAX {

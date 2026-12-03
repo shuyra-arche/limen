@@ -9,9 +9,10 @@ use core::{
     sync::atomic::{AtomicPtr, Ordering},
 };
 use guest::execution::Resident;
+use limen_server::cross::mapping::internal::Custody;
 use limen_server::{
     basis::{
-        copy,
+        nest::delivery,
         nest::{
             self, ContextId, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryAttempt,
             RecoveryDecision, RecoveryInput,
@@ -26,24 +27,25 @@ type Permit = pend::HoldingAccess<ContextPermit>;
 static PRIMARY: AccessPreparation = AccessPreparation::new();
 static PEER: AccessPreparation = AccessPreparation::new();
 static RESTORED: AccessPreparation = AccessPreparation::new();
-static PUSH: DirectSlot<copy::Push> = DirectSlot::new();
-static PULL: DirectSlot<copy::Pull> = DirectSlot::new();
+static PUSH: DirectSlot<delivery::Push> = DirectSlot::new();
+static PULL: DirectSlot<delivery::Pull> = DirectSlot::new();
 pub(super) const CLIENT_TAIL: u64 = 0x4a82_5916_e078_d3bc;
 
 #[derive(Clone, Copy)]
 struct Route {
     nest: &'static Nest,
-    queue: &'static copy::FaultCopy,
-    pull: pend::HoldingAccess<copy::Pull>,
+    queue: &'static delivery::Queue,
+    pull: pend::HoldingAccess<delivery::Pull>,
     context: ContextId,
+    qualification: nest::QualificationId,
     permit: Permit,
     span: SpanId,
     address: u64,
 }
 pub(super) struct Eviction {
     route: Route,
-    owner: copy::Owner,
-    push: pend::HoldingAccess<copy::Push>,
+    owner: delivery::Owner,
+    push: pend::HoldingAccess<delivery::Push>,
     second: nest::ProjectionId,
     original: RecoveryAttempt,
 }
@@ -51,7 +53,7 @@ pub(super) struct Eviction {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start(
     nest: &'static Nest,
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut Custody<'_, '_>,
     pager: Permit,
     peer: (ContextId, Permit),
     reserve: pend::HoldingAccess<NestReserve>,
@@ -62,11 +64,11 @@ pub(super) fn start(
     domain: InternalRange,
     address: u64,
 ) -> (Eviction, NativeView) {
-    static mut STORAGE: copy::Storage<1, 1> = copy::Storage::new();
-    static mut QUEUE: MaybeUninit<copy::FaultCopy> = MaybeUninit::uninit();
+    static mut STORAGE: delivery::Storage<1, 1> = delivery::Storage::new();
+    static mut QUEUE: MaybeUninit<delivery::Queue> = MaybeUninit::uninit();
     let (queue, queue_owner) = unsafe {
         (&mut *(&raw mut QUEUE))
-            .write(copy::FaultCopy::new(&mut *(&raw mut STORAGE)).unwrap())
+            .write(delivery::Queue::new(&mut *(&raw mut STORAGE)).unwrap())
             .split()
     };
     let (push, _) = queue_owner.issue_push(&PUSH, Fast).unwrap();
@@ -77,7 +79,7 @@ pub(super) fn start(
     nest.configure_fault_route(previous, reserve, push, Fast)
         .unwrap();
     smp::fault_work(Step::Start(nest, peer.0, peer.1, previous, address + 8));
-    owner.begin_release_span(previous).unwrap();
+    owner.nest().begin_release_span(previous).unwrap();
     // The first pass detaches the Copy PUSH. The second returns the source.
     assert_eq!(owner.finish_release_span(previous), Err(nest::Error::Busy));
     owner.finish_release_span(previous).unwrap();
@@ -90,6 +92,7 @@ pub(super) fn start(
     assert_eq!(fault_delivery::deliver(), Err(execution::Error::Gone));
     assert!(queue.claim(pull, Fast).unwrap().is_none());
     smp::fault_work(Step::End);
+    let qualification = owner.qualification().id();
     let select = |context, receiver| {
         fill.flat
             .select_recoverable(
@@ -98,7 +101,7 @@ pub(super) fn start(
                 &fill.select,
                 &RECOVERED_CELL,
                 fill.bytes,
-                cell::AccessRequest::for_context(context, Rights::READ_WRITE),
+                cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE),
                 receiver,
                 Fast,
             )
@@ -110,7 +113,7 @@ pub(super) fn start(
             RecoveryAddress {
                 context: owner.context(),
                 span,
-                address: InternalAddress::new(address + 8),
+                address: InternalAddress::new(address + 8).into(),
                 access: Rights::READ,
             },
             pager,
@@ -136,6 +139,7 @@ pub(super) fn start(
         Ok(ProjectionProgress::Active)
     );
     let route = Route {
+        qualification: owner.qualification().id(),
         nest,
         queue,
         pull,
@@ -147,6 +151,7 @@ pub(super) fn start(
     check_cancelled_wait(route);
     assert_material_busy(fill);
     let project = owner
+        .nest()
         .prepare_project(mapping.mapping(), peer.0, peer.1, Rights::READ_WRITE)
         .unwrap();
     let second = projections::project_from(project, select(peer.0, &PEER), &PEER).unwrap();
@@ -235,8 +240,8 @@ fn assert_material_busy(fill: &recovery_fill::Fill<'_>) {
 }
 
 impl Eviction {
-    pub(super) fn retire_peer(&self, owner: &mut NestWorker<'_, '_>) {
-        owner.unproject(self.second, 1).unwrap();
+    pub(super) fn retire_peer(&self, owner: &mut Custody<'_, '_>) {
+        owner.nest().unproject(self.second, 1).unwrap();
         projections::advance(self.second, ProjectionProgress::Removed);
     }
 }
@@ -277,7 +282,7 @@ fn claim(current: &Current, route: Route) -> RecoveryAttempt {
         RecoveryAddress {
             context: route.context,
             span: route.span,
-            address: InternalAddress::new(route.address + 8),
+            address: InternalAddress::new(route.address + 8).into(),
             access: Rights::READ
         }
     );
@@ -303,7 +308,7 @@ fn publish(
             &fill.select,
             &RECOVERED_CELL,
             fill.bytes,
-            cell::AccessRequest::for_context(route.context, Rights::READ),
+            cell::AccessRequest::for_admitted(route.context, route.qualification, Rights::READ),
             &RESTORED,
             Fast,
         )
@@ -339,8 +344,9 @@ pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
         execution::create_with_context_permit(
             &exec.units,
             if abandon { claim_and_exit } else { run },
-            route.nest,
-            route.context,
+            smp::resident_context()
+                .execution_binding(route.context)
+                .unwrap(),
             route.permit,
             None,
         )
@@ -362,7 +368,7 @@ pub(crate) fn schedule(exec: &'static Resident, abandon: bool) {
 }
 pub(super) fn restore(
     evicted: Eviction,
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut Custody<'_, '_>,
     fill: &recovery_fill::Fill<'_>,
 ) -> recovery_fill::Restored {
     fn share<T: Sync>(input: &T) -> *mut () {
@@ -371,7 +377,9 @@ pub(super) fn restore(
     let r = evicted.route;
     assert_eq!(fill.flat.inspect(fill.page), Ok(None));
     assert_eq!(
-        owner.mapping_at(InternalAddress::new(r.address).into()),
+        owner
+            .nest()
+            .mapping_at(owner.id(), InternalAddress::new(r.address).into()),
         Ok(None)
     );
     let old = r.nest.recovery_decision(evicted.original).unwrap();
@@ -388,7 +396,7 @@ pub(super) fn restore(
         .unwrap()
         .expect("departed Pager's claim");
     r.queue.release_claim(claimed).unwrap();
-    assert_eq!(r.queue.receive(claimed), Err(copy::Error::Gone));
+    assert_eq!(r.queue.receive(claimed), Err(delivery::Error::Gone));
     assert_eq!(
         r.nest.recovery_decision(request),
         Ok(RecoveryDecision::Waiting)
@@ -402,7 +410,10 @@ pub(super) fn restore(
     smp::fault_work(Step::Wake(true));
     smp::fault_work(Step::Resume(Some(UPDATED_WORD)));
     let decision = r.nest.recovery_decision(attempt).unwrap();
-    owner.retract_recovery(attempt, mapping.mapping()).unwrap();
+    owner
+        .nest()
+        .retract_recovery(attempt, mapping.mapping())
+        .unwrap();
     projections::advance(mapping, ProjectionProgress::Removed);
     let RecoveryDecision::Published { input, .. } = decision else {
         panic!("accepted restore");
@@ -412,7 +423,9 @@ pub(super) fn restore(
         Ok(mapping)
     );
     assert_eq!(
-        owner.mapping_at(InternalAddress::new(r.address).into()),
+        owner
+            .nest()
+            .mapping_at(owner.id(), InternalAddress::new(r.address).into()),
         Ok(None)
     );
     r.nest.acknowledge_recovery(attempt, decision).unwrap();
@@ -423,7 +436,7 @@ pub(super) fn restore(
     evicted.owner.shut().unwrap();
     evicted.owner.close_route_at(0, Fast).unwrap();
     assert_eq!(evicted.owner.drain_at(0), Ok(None));
-    owner.begin_release_span(r.span).unwrap();
+    owner.nest().begin_release_span(r.span).unwrap();
     owner.finish_release_span(r.span).unwrap();
     evicted.push.release().unwrap();
     r.pull.release().unwrap();

@@ -1,6 +1,6 @@
 //! Owned Sv39 device pages and their original native directory bindings.
 #[cfg(limen_cooperative)]
-pub use crate::metal::memory::mmu::external::table::FrozenTree;
+pub use crate::metal::memory::mmu::external::table::Root;
 
 use super::{
     Context, Controller, Error,
@@ -8,7 +8,10 @@ use super::{
 };
 use crate::metal::{
     memory::mmu::{
-        external::table::{self, DeviceAccess, DeviceBinding, DeviceFormat},
+        external::{
+            table::{self, Format, LeafAccess},
+            usage::TreeBinding,
+        },
         table::{TableError, TableId, TableStore},
         treaty::TableMaterial,
     },
@@ -16,7 +19,7 @@ use crate::metal::{
 };
 use limen_treaty::model::{ExternalAddress, PhysicalAddress};
 
-impl From<Access> for DeviceAccess {
+impl From<Access> for LeafAccess {
     fn from(access: Access) -> Self {
         match access {
             Access::Read => Self::Read,
@@ -26,7 +29,7 @@ impl From<Access> for DeviceAccess {
 }
 
 // Sv39's coherent walk uses eager A/D and unprivileged, non-executable data pages.
-unsafe impl DeviceFormat for Sv39 {
+unsafe impl Format for Sv39 {
     fn levels(self) -> usize {
         3
     }
@@ -39,11 +42,11 @@ unsafe impl DeviceFormat for Sv39 {
     fn branch_word(self, _level: usize, child: PhysicalAddress) -> Option<u64> {
         self.branch_entry(child).ok()
     }
-    fn leaf_word(self, frame: PhysicalAddress, access: DeviceAccess) -> Option<u64> {
+    fn leaf_word(self, frame: PhysicalAddress, access: LeafAccess) -> Option<u64> {
         let access = match access {
-            DeviceAccess::Read => Access::Read,
-            DeviceAccess::ReadWrite => Access::ReadWrite,
-            DeviceAccess::Write => return None,
+            LeafAccess::Read => Access::Read,
+            LeafAccess::ReadWrite => Access::ReadWrite,
+            LeafAccess::Write => return None,
         };
         self.leaf_entry(frame, access).ok()
     }
@@ -55,7 +58,7 @@ unsafe impl DeviceFormat for Sv39 {
     }
 }
 
-impl DeviceBinding for Controller<'_> {
+impl TreeBinding for Controller<'_> {
     type Format = Sv39;
     fn tree_context(
         &self,

@@ -1,5 +1,6 @@
 //! Execute a fixed position-independent native function from an ordinary image Cell.
 use super::*;
+use limen_server::cross::mapping::internal::Custody;
 
 #[cfg(target_arch = "riscv64")]
 #[path = "../riscv64/internal/image_fault.rs"]
@@ -75,7 +76,7 @@ impl Image {
 #[inline(never)]
 pub(crate) unsafe fn check(
     fixture: &'static Image,
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut Custody<'_, '_>,
     allowance: &Allowance,
     physical: PhysicalRange,
     mapped: unsafe fn(PhysicalRange) -> MappedRange<'static>,
@@ -105,7 +106,7 @@ pub(crate) unsafe fn check(
         fixture.source.prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), rights),
+            cell::AccessRequest::for_admitted(owner.context(), owner.qualification().id(), rights),
             &fixture.access,
             Fast,
         )
@@ -122,7 +123,7 @@ pub(crate) unsafe fn check(
         )
     }
     .unwrap();
-    let active = |owner: &mut NestWorker<'_, '_>| {
+    let active = |owner: &mut Custody<'_, '_>| {
         for _ in 0..8 {
             if unsafe { owner.advance_projection(id, Fast) }.unwrap() == ProjectionProgress::Active
             {
@@ -138,7 +139,7 @@ pub(crate) unsafe fn check(
     let rx = unsafe { descriptor(table, address) };
     check_descriptor(rx, true);
     while_executable(run);
-    let first = owner.observe_projection(id).unwrap().revision;
+    let first = owner.nest().observe_projection(id).unwrap().revision;
     let second = owner
         .begin_protect(id, first, Rights::READ, None, Fast)
         .unwrap();
@@ -162,7 +163,11 @@ pub(crate) unsafe fn check(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_EXECUTE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_EXECUTE,
+            ),
             &fixture.access,
             Fast,
         )
@@ -178,7 +183,7 @@ pub(crate) unsafe fn check(
         .unwrap();
     active(owner);
     assert_eq!(run(), 37);
-    owner.begin_unmap(id.mapping()).unwrap();
+    owner.nest().begin_unmap(id.mapping()).unwrap();
     assert!(
         (0..8).any(|_| unsafe { owner.advance_projection(id, Fast) }.unwrap()
             == ProjectionProgress::Removed)

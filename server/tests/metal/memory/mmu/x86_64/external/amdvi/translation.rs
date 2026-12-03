@@ -1,4 +1,4 @@
-use super::{DeviceAccess, DeviceFormat, ExternalAddress, Format};
+use super::{ExternalAddress, Format, LeafAccess, TableFormat};
 use limen_treaty::model::PhysicalAddress;
 
 #[test]
@@ -43,9 +43,9 @@ fn owned_tree_entries_preserve_the_dma_direction_and_walk_depth() {
             );
         }
         for (access, bits) in [
-            (DeviceAccess::Read, 1),
-            (DeviceAccess::Write, 2),
-            (DeviceAccess::ReadWrite, 3),
+            (LeafAccess::Read, 1),
+            (LeafAccess::Write, 2),
+            (LeafAccess::ReadWrite, 3),
         ] {
             assert_eq!(format.leaf_word(frame, access), Some(0x8001 | (bits << 61)));
         }

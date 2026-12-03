@@ -328,6 +328,7 @@ pub unsafe fn create_funded(
             affinity: Some(affinity),
             queue: Queue::Funded(fund),
             memory: None,
+            native: None,
             cage: None,
             span: Some((span.start, span.end)),
             extension: None,
@@ -365,6 +366,7 @@ pub unsafe fn create_funded_segment(
             affinity: Some(processor),
             queue: Queue::Funded(fund),
             memory: None,
+            native: None,
             cage: None,
             span: Some(span),
             extension: Some(lease),
@@ -376,7 +378,7 @@ fn funded_processor(units: &UnitPool, room: &Room, fund: FundId) -> Result<Proce
     let processor = check_local()?;
     room.check_scope(units.scope)?;
     // The installed Nest profile has not admitted the funded stop path.
-    if units.profile == KernelProfile::NestWorker {
+    if units.profile == KernelProfile::Context {
         return Err(Error::Unsupported);
     }
     room.state

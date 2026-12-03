@@ -1,30 +1,39 @@
-//! Exclusive admission, bounded DMA and original withdrawal of a PCI source.
-mod dma;
-mod group;
+//! Exact admission, source control, binding and original withdrawal.
+use super::{Custody, Material};
 
-use super::super::{ProjectionId, RequesterReservation};
-use super::device::{Controller as NativeController, RequesterBinding, UsePhase};
-use super::{
-    ContextId, ContextPermit, ContextRights, Error, Material, Nest, NestId, NestWorker, Phase,
-    RequesterSlotId, TurnMode,
+use crate::basis::nest::{AssociationId, ContextRef, Exclusion, ProjectionId, Qualification};
+use crate::basis::nest::{
+    ContextId, ContextOperation, ContextPermit, Error, Nest, NestId, Phase, RequesterSlotId,
 };
 use crate::metal::identity::treaty::Generation;
-use crate::metal::memory::access::treaty::dma::RequesterDma;
+use crate::metal::memory::access::treaty::command::CommandControl;
+use crate::metal::memory::mmu::treaty::external::{
+    Controller as NativeController, RequesterBinding, UsePhase,
+};
+use crate::metal::sync::treaty::TurnMode;
 use crate::{
-    basis::pend::{self, HOLDING_TURNS, HoldingAccess, Registration, UseTarget},
+    basis::pend::{self, HOLDING_TURNS, HoldingAccess},
     metal::{identity::treaty::Key, sync::treaty::TurnWorkspace},
 };
 use core::{cell::RefCell, num::NonZeroUsize, ptr};
-pub use dma::RequesterMembers;
-pub use group::{RequesterPairObservation, RequesterPeer};
 
-pub use crate::metal::memory::mmu::treaty::device::source::RequesterControl;
-use crate::metal::memory::mmu::treaty::device::source::{Route, SourceProvider};
+pub use crate::metal::memory::mmu::treaty::external::source::RequesterControl;
+use crate::metal::memory::mmu::treaty::external::source::{Route, SourceProvider};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequesterAssociation {
-    pub context: ContextId,
+    pub(super) id: AssociationId,
     pub binding: RequesterBinding,
+}
+
+impl RequesterAssociation {
+    pub fn id(self) -> AssociationId {
+        self.id
+    }
+
+    pub fn context(self) -> ContextId {
+        self.id.context()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,73 +44,39 @@ pub enum RequesterProgress {
 }
 
 #[derive(Clone, Copy)]
-struct Association {
-    reservation: Option<RequesterReservation>,
-    original: RequesterAssociation,
-    projection: Option<ProjectionId>,
-    withdrawing: bool,
-    dma_pending: bool,
-}
-
-/// The Nest side of the exact stopped association. At most one source
-/// occupies this Context, and each continuous bind has its own Pend ordinal.
-#[derive(Clone, Copy)]
-pub(super) struct Member {
-    source: RequesterSlotId,
-    grant: Option<Registration>,
-    revoking: bool,
-}
-
-impl super::super::State {
-    pub(in super::super) fn revoke_requester(
-        &mut self,
-        nest: NestId,
-        target: UseTarget,
-        grant: Registration,
-    ) -> Result<bool, Error> {
-        let Some(key) = nest.use_identity::<RequesterAssociation>(target) else {
-            return Ok(false);
-        };
-        let member = self
-            .context_record(ContextId::at(
-                key.scope(),
-                Key::new((), key.slot(), key.generation()),
-            ))?
-            .requester
-            .as_mut()
-            .filter(|member| member.grant == Some(grant))
-            .ok_or(Error::Scope)?;
-        member.revoking = true;
-        Ok(true)
-    }
+pub(super) struct Association {
+    pub(super) original: RequesterAssociation,
+    pub(super) projection: Option<ProjectionId>,
+    pub(super) withdrawing: bool,
+    pub(super) command_pending: bool,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-enum Qualification {
-    Qualified,
+pub(super) enum SourcePhase {
+    Open,
     Closing,
 }
 
-enum Position {
+pub(super) enum Position {
     Vacant,
-    Reserved(RequesterReservation),
+    Reserved(AssociationId),
     Occupied(Association),
 }
 
 impl Position {
-    fn reservation(&self) -> Option<RequesterReservation> {
+    pub(super) fn reservation(&self) -> Option<AssociationId> {
         match self {
             Self::Reserved(id) => Some(*id),
             _ => None,
         }
     }
-    fn association(&self) -> Option<Association> {
+    pub(super) fn association(&self) -> Option<Association> {
         match self {
             Self::Occupied(original) => Some(*original),
             _ => None,
         }
     }
-    fn association_mut(&mut self) -> Option<&mut Association> {
+    pub(super) fn association_mut(&mut self) -> Option<&mut Association> {
         match self {
             Self::Occupied(original) => Some(original),
             _ => None,
@@ -109,20 +84,20 @@ impl Position {
     }
 }
 
-struct Resident {
-    generation: Option<Generation>,
-    qualification: Qualification,
-    guarded_nest: Option<NestId>,
-    control: RequesterControl<NativeController>,
-    dma: Option<&'static mut dyn RequesterDma>,
-    peer: Option<crate::metal::memory::mmu::treaty::device::peer::Peer>,
-    input: u32,
-    position: Position,
+pub(super) struct Resident {
+    pub(super) generation: Option<Generation>,
+    pub(super) phase: SourcePhase,
+    pub(super) guarded_nest: Option<NestId>,
+    pub(super) control: RequesterControl<NativeController>,
+    pub(super) command: Option<&'static mut dyn CommandControl>,
+    pub(super) peer: Option<crate::metal::memory::mmu::treaty::external::peer::Peer>,
+    pub(super) input: u32,
+    pub(super) position: Position,
 }
 
 impl Resident {
-    fn withdraw_qualification(&mut self) {
-        self.qualification = Qualification::Closing;
+    pub(super) fn close(&mut self) {
+        self.phase = SourcePhase::Closing;
         if matches!(self.position, Position::Reserved(_)) {
             self.position = Position::Vacant;
         }
@@ -134,7 +109,10 @@ impl Resident {
 
 /// Prepaid original stop and directory controls retained independently of
 /// Context holdings. This slot is local to its trusted device worker.
-pub struct RequesterSlot(RefCell<Option<Resident>>);
+pub struct RequesterSlot(
+    pub(super) RefCell<Option<Resident>>,
+    pub(super) &'static Qualification,
+);
 
 impl RequesterSlot {
     /// # Safety
@@ -142,7 +120,10 @@ impl RequesterSlot {
     /// alternate routing, source spoofing, peer paths, ATS and passthrough.
     /// Settle all earlier requests, caches and fabric transactions. Preserve
     /// these guarantees until reclaim. Only an admitted, retained DMA worker may reopen the source.
+    /// The original platform issuer certifies this entire group for the
+    /// explicitly supplied qualification scope.
     pub unsafe fn admit<C: SourceProvider>(
+        qualification: &'static Qualification,
         route: Route<'_, '_>,
         control: RequesterControl<C>,
     ) -> Result<Self, (RequesterControl<C>, Error)> {
@@ -157,7 +138,7 @@ impl RequesterSlot {
                 Err(_) => Err(Error::State),
             }
         });
-        let input = match result {
+        let input = match result.and_then(|input| qualification.while_open(|| Ok(input))) {
             Ok(input) => input,
             Err(error) => {
                 return Err((
@@ -171,46 +152,70 @@ impl RequesterSlot {
                 ));
             }
         };
-        Ok(Self(RefCell::new(Some(Resident {
-            generation: None,
-            qualification: Qualification::Qualified,
-            guarded_nest: None,
-            control,
-            dma: None,
-            peer: None,
-            input,
-            position: Position::Vacant,
-        }))))
+        Ok(Self(
+            RefCell::new(Some(Resident {
+                generation: None,
+                phase: SourcePhase::Open,
+                guarded_nest: None,
+                control,
+                command: None,
+                peer: None,
+                input,
+                position: Position::Vacant,
+            })),
+            qualification,
+        ))
     }
 
     pub fn id(&'static self) -> RequesterSlotId {
-        RequesterSlotId(NonZeroUsize::new(ptr::from_ref(self).addr()).expect("resident source"))
+        RequesterSlotId {
+            qualification: self.qualification().id(),
+            slot: NonZeroUsize::new(ptr::from_ref(self).addr()).expect("resident source"),
+        }
+    }
+
+    pub fn qualification(&self) -> &'static Qualification {
+        self.1
     }
 
     /// Reserve one original future association without enabling a native source.
-    pub fn reserve(&'static self, context: ContextId) -> Result<RequesterReservation, Error> {
+    pub fn reserve(&'static self, context: ContextId) -> Result<AssociationId, Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if local.qualification == Qualification::Closing {
+        if local.phase == SourcePhase::Closing {
             return Err(Error::Shut);
         }
-        if !matches!(local.position, Position::Vacant) {
-            return Err(Error::Busy);
-        }
-        let generation = Generation::next(local.generation).ok_or(Error::Exhausted)?;
-        let id = RequesterReservation {
-            context,
-            source: self.id(),
-            generation,
-        };
-        local.generation = Some(generation);
-        local.position = Position::Reserved(id);
-        Ok(id)
+        self.qualification().while_open(|| {
+            if !matches!(local.position, Position::Vacant) {
+                return Err(Error::Busy);
+            }
+            let generation = Generation::next(local.generation).ok_or(Error::Exhausted)?;
+            let id = AssociationId {
+                context,
+                source: self.id(),
+                generation,
+            };
+            local.generation = Some(generation);
+            local.position = Position::Reserved(id);
+            Ok(id)
+        })
     }
 
-    pub(in crate::basis::nest) fn while_reserved<R>(
+    pub(crate) fn while_admitting<R>(
         &self,
-        id: RequesterReservation,
+        action: impl FnOnce() -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let resident = self.0.try_borrow().map_err(|_| Error::Busy)?;
+        let original = resident.as_ref().ok_or(Error::Gone)?;
+        if original.phase != SourcePhase::Open {
+            return Err(Error::Shut);
+        }
+        action()
+    }
+
+    pub(crate) fn while_reserved<R>(
+        &self,
+        id: AssociationId,
         action: impl FnOnce() -> Result<R, Error>,
     ) -> Result<R, Error> {
         let inner = self.0.try_borrow().map_err(|_| Error::Busy)?;
@@ -221,7 +226,7 @@ impl RequesterSlot {
         action()
     }
 
-    pub fn cancel_reservation(&self, id: RequesterReservation) -> Result<(), Error> {
+    pub fn cancel_reservation(&self, id: AssociationId) -> Result<(), Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
         if local.position.reservation() != Some(id) {
@@ -238,26 +243,26 @@ impl RequesterSlot {
     pub fn recheck_topology(&self, route: Route<'_, '_>) -> Result<(), Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        if local.qualification == Qualification::Closing {
+        if local.phase == SourcePhase::Closing {
             return Err(Error::Shut);
         }
         if local.peer.is_some() {
-            local.withdraw_qualification();
+            local.close();
             return Err(Error::Scope);
         }
         if local.control.input(route) == Ok(local.input) {
             return Ok(());
         }
-        local.withdraw_qualification();
+        local.close();
         Err(Error::Scope)
     }
 
-    /// Close qualification before any topology change, keeping the original
+    /// Close this original source before a topology change. Keep the original
     /// routes stopped and exclusively controlled until withdrawal and reclaim.
     pub fn withdraw_qualification(&self) -> Result<(), Error> {
         let mut inner = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = inner.as_mut().ok_or(Error::Gone)?;
-        local.withdraw_qualification();
+        local.close();
         Ok(())
     }
 
@@ -294,7 +299,7 @@ impl RequesterSlot {
         if resident.peer.is_some()
             || resident.guarded_nest.is_some()
             || resident.position.association().is_some()
-            || resident.dma.is_some()
+            || resident.command.is_some()
             || resident.position.reservation().is_some()
         {
             return Err(Error::Busy);
@@ -312,19 +317,7 @@ impl RequesterSlot {
     }
 }
 
-impl Nest {
-    /// Bounded discovery even after the initiating Context holding is gone.
-    pub fn context_requester(&self, context: ContextId) -> Result<Option<RequesterSlotId>, Error> {
-        self.state.acquire(|state| {
-            Ok(state
-                .context_record(context)?
-                .requester
-                .map(|member| member.source))
-        })?
-    }
-}
-
-impl<W> NestWorker<'_, '_, W> {
+impl Custody {
     /// The exclusive, previously qualified source and the complete target
     /// holding chain admit one original binding. The source stays stopped.
     pub fn bind_requester(
@@ -378,7 +371,7 @@ impl<W> NestWorker<'_, '_, W> {
         projection: ProjectionId,
         permit: HoldingAccess<ContextPermit>,
         source: &'static RequesterSlot,
-        reservation: RequesterReservation,
+        reservation: AssociationId,
         pscid: u32,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
@@ -405,10 +398,10 @@ impl<W> NestWorker<'_, '_, W> {
         pscid: u32,
         continuous: bool,
         projection: Option<ProjectionId>,
-        reservation: Option<RequesterReservation>,
+        reservation: Option<AssociationId>,
         mode: TurnMode,
     ) -> Result<RequesterAssociation, Error> {
-        if context.nest() != self.id() {
+        if context != self.context() {
             return Err(Error::Scope);
         }
         let mut inner = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
@@ -416,7 +409,7 @@ impl<W> NestWorker<'_, '_, W> {
         if local.guarded_nest.is_some_and(|id| id != context.nest()) {
             return Err(Error::Busy);
         }
-        if local.qualification == Qualification::Closing {
+        if local.phase == SourcePhase::Closing {
             return Err(Error::Shut);
         }
         if local.position.reservation() != reservation {
@@ -425,6 +418,14 @@ impl<W> NestWorker<'_, '_, W> {
         if local.position.association().is_some() {
             return Err(Error::Busy);
         }
+        let association = match reservation {
+            Some(original) => original,
+            None => AssociationId {
+                context,
+                source: source.id(),
+                generation: Generation::next(local.generation).ok_or(Error::Exhausted)?,
+            },
+        };
         if local.control.function.enabled().map_err(|_| Error::State)? {
             return Err(Error::Busy);
         }
@@ -433,28 +434,35 @@ impl<W> NestWorker<'_, '_, W> {
         {
             return Err(Error::Busy);
         }
-        let nesting = self.binding;
-        let admission = projection
-            .map(|id| nesting.projection_admission(id))
-            .transpose()?;
-        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 2 + 2 * pend::MAX_DEPTH }>::new();
+        let nesting = self.locator();
+        let logical = ContextRef::candidate(nesting.slot, context);
+        let views = logical.context_views::<1>(source.qualification())?;
+        if context != self.context() {
+            return Err(Error::Scope);
+        }
+        let custody = &self.payload.native;
+        if !custody.is_idle() {
+            return Err(Error::State);
+        }
+        // The exclusive worker retains this original frozen root while the
+        // Nest and the qualification admit its native binding.
+        let address = custody.binding_address(mode).map_err(Error::Table)?;
+        let mut space = TurnWorkspace::<{ HOLDING_TURNS + 6 + 2 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(nesting.state()).expect("original Nest");
+        views.plan(&mut plan)?;
         permit.plan(&mut plan).map_err(Error::Pend)?;
-        if let Some(original) = &admission {
-            original.plan(&mut plan)?;
-        }
         plan.acquire(mode, |held| {
+            source.qualification().check_open(held)?;
             let grant = permit.resolve(held).map_err(Error::Pend)?;
-            if grant.id != context || !grant.rights.covers(ContextRights::BindRequester) {
+            if grant.id != context || !grant.rights.contains(ContextOperation::Associate) {
                 return Err(Error::Scope);
             }
-            if let Some(original) = &admission
-                && !original.device_active(nesting, held, source.id(), reservation)?
-            {
-                return Err(Error::Shut);
-            }
+            views.validate_single_source(logical, held, projection, association)?;
             let state = held.access(nesting.state()).expect("original Nest");
+            if state.context_associations(context)?.next().is_some() {
+                return Err(Error::Busy);
+            }
             if state.record(context.nest())?.phase != Phase::Open {
                 return Err(Error::Shut);
             }
@@ -471,9 +479,10 @@ impl<W> NestWorker<'_, '_, W> {
             if record.view.phase != Phase::Open {
                 return Err(Error::Shut);
             }
-            let position = record.material.ok_or(Error::Scope)?.index();
+            self.check(state)?;
+            let relation_slot = state.prepare_association()?;
             let edge = if continuous {
-                let target = NestId::use_target::<RequesterAssociation>(Key::new(
+                let target = NestId::use_target::<AssociationId>(Key::new(
                     context.nest(),
                     context.directory_position().slot(),
                     context.directory_position().generation(),
@@ -482,11 +491,11 @@ impl<W> NestWorker<'_, '_, W> {
             } else {
                 None
             };
-            let slot = &mut self.context_material.as_mut().expect("published Contexts")[position];
-            let Some(Material::Device(custody, work)) = slot.as_mut() else {
-                return Err(Error::State);
-            };
-            if work.as_ref().map(|w| w.id) != projection {
+            let Material {
+                native: custody,
+                effects: work,
+            } = &mut self.payload;
+            if work.only().original() != projection {
                 return Err(Error::State);
             }
             if let Some(peer) = &local.peer {
@@ -494,28 +503,26 @@ impl<W> NestWorker<'_, '_, W> {
                     &local.control.controller,
                     local.input,
                     custody.idle().ok_or(Error::State)?,
+                    &address,
                     pscid,
                 )?;
             }
-            let binding =
-                unsafe { custody.bind(&mut local.control.controller, local.input, pscid) }?;
-            let original = RequesterAssociation { context, binding };
+            let binding = unsafe {
+                custody.bind(&mut local.control.controller, &address, local.input, pscid)
+            }?;
+            let original = RequesterAssociation {
+                id: association,
+                binding,
+            };
             let grant = edge.map(|prepared| prepared.publish(held));
             let state = held.access(nesting.state()).expect("original Nest");
-            state
-                .context_record(context)
-                .expect("validated Context")
-                .requester = Some(Member {
-                source: source.id(),
-                grant,
-                revoking: false,
-            });
+            state.attach_association(relation_slot, association, grant);
+            local.generation = Some(association.generation);
             local.position = Position::Occupied(Association {
-                reservation,
                 original,
                 projection,
                 withdrawing: false,
-                dma_pending: false,
+                command_pending: false,
             });
             Ok(original)
         })?
@@ -529,7 +536,7 @@ impl<W> NestWorker<'_, '_, W> {
         source: &'static RequesterSlot,
         mode: TurnMode,
     ) -> Result<RequesterProgress, Error> {
-        if original.context.nest() != self.id() {
+        if original.context() != self.context() {
             return Err(Error::Scope);
         }
         let mut inner = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
@@ -537,8 +544,8 @@ impl<W> NestWorker<'_, '_, W> {
         if local.position.association().map(|a| a.original) != Some(original) {
             return Err(Error::Gone);
         }
-        let context = original.context;
-        let nesting = self.binding;
+        let context = original.context();
+        let nesting = self.locator();
         // An accepted aperture belongs to exactly one preclaimed device
         // request. Keep its driver, tree and data exposure until all effects
         // settle, including an uncertain enable or a partial submission.
@@ -546,17 +553,17 @@ impl<W> NestWorker<'_, '_, W> {
             .position
             .association_mut()
             .expect("checked association");
-        let primary_drained = if primary.dma_pending {
+        let primary_drained = if primary.command_pending {
             if local
-                .dma
+                .command
                 .as_mut()
                 .expect("retained device worker")
                 .drained()
             {
                 local.control.function.stop().map_err(|_| Error::State)?;
-                primary.dma_pending = false;
+                primary.command_pending = false;
             }
-            !primary.dma_pending
+            !primary.command_pending
         } else {
             if local.control.function.enabled().map_err(|_| Error::State)? {
                 return Err(Error::Busy);
@@ -570,16 +577,9 @@ impl<W> NestWorker<'_, '_, W> {
         if !primary_drained || !peer_drained {
             return Ok(RequesterProgress::Pending);
         }
-        let grant = nesting.state().acquire(|state| {
-            let member = state
-                .context_record(context)?
-                .requester
-                .ok_or(Error::Gone)?;
-            if member.source != source.id() {
-                return Err(Error::Scope);
-            }
-            Ok(member.grant)
-        })??;
+        let grant = nesting
+            .state()
+            .acquire(|state| state.association(original.id()).map(|member| member.grant))??;
         let projection = local
             .position
             .association()
@@ -588,9 +588,10 @@ impl<W> NestWorker<'_, '_, W> {
         let admission = projection
             .map(|id| nesting.projection_admission(id))
             .transpose()?;
-        let mut space = TurnWorkspace::<{ 2 + 3 * pend::MAX_DEPTH }>::new();
+        let mut space = TurnWorkspace::<{ 3 + 3 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         plan.insert(nesting.state()).expect("original Nest");
+        source.qualification().plan(&mut plan)?;
         if let Some(grant) = grant {
             grant.plan_admission(&mut plan).map_err(Error::Pend)?;
         }
@@ -598,18 +599,16 @@ impl<W> NestWorker<'_, '_, W> {
             original.plan(&mut plan)?;
         }
         plan.acquire(mode, |held| {
+            let scope_open = source.qualification().is_open(held);
             let projected = admission
                 .as_ref()
-                .map(|original| {
-                    original.device_active(
+                .map(|admission| {
+                    admission.source_active(
                         nesting,
                         held,
+                        source.qualification(),
                         source.id(),
-                        local
-                            .position
-                            .association()
-                            .expect("original association")
-                            .reservation,
+                        Some(original.id()),
                     )
                 })
                 .transpose()?
@@ -624,17 +623,19 @@ impl<W> NestWorker<'_, '_, W> {
             };
             let state = held.access(nesting.state()).expect("original Nest");
             let parent = state.record(context.nest())?.phase;
-            let record = state.context_record(context)?;
-            let member = record.requester.ok_or(Error::Gone)?;
-            if member.source != source.id() || member.grant != grant {
+            let member = state.association(original.id())?;
+            if member.grant != grant {
                 return Err(Error::Scope);
             }
-            let position = record.material.ok_or(Error::Scope)?.index();
-            let slot = &mut self.context_material.as_mut().expect("published Contexts")[position];
-            let Some(Material::Device(custody, work)) = slot.as_mut() else {
-                return Err(Error::State);
-            };
-            if work.as_ref().map(|w| w.id) != projection {
+            let relation_slot = state.association_position(original.id())?;
+            let record = state.context_record(context)?;
+            let context_open = record.view.phase == Phase::Open;
+            self.check(state)?;
+            let Material {
+                native: custody,
+                effects: work,
+            } = &mut self.payload;
+            if work.only().original() != projection {
                 return Err(Error::Scope);
             }
             let usage = custody.bound_mut().ok_or(Error::State)?;
@@ -643,11 +644,15 @@ impl<W> NestWorker<'_, '_, W> {
                 .position
                 .association_mut()
                 .expect("checked source association");
-            association.withdrawing |= !projected
+            association.withdrawing |= !scope_open
+                || !projected
                 || !open
-                || member.revoking
+                || member.stage == crate::basis::nest::context::association::Stage::Closing
                 || parent != Phase::Open
-                || record.view.phase != Phase::Open;
+                || !context_open;
+            if association.withdrawing {
+                state.close_association(relation_slot);
+            }
             let controller = &mut local.control.controller;
             let phase = usage.observe(controller)?;
             if phase == UsePhase::Active
@@ -660,6 +665,7 @@ impl<W> NestWorker<'_, '_, W> {
                     }
                     Err(error) => {
                         association.withdrawing = true;
+                        state.close_association(relation_slot);
                         return Err(error.into());
                     }
                 }
@@ -674,7 +680,7 @@ impl<W> NestWorker<'_, '_, W> {
                 UsePhase::Active => Ok(RequesterProgress::Installed),
                 UsePhase::Withdrawn => {
                     custody.finish_withdrawal()?;
-                    record.requester = None;
+                    state.detach_association(relation_slot, original.id());
                     if let Some(grant) = grant {
                         grant
                             .unregister(held)
@@ -689,7 +695,7 @@ impl<W> NestWorker<'_, '_, W> {
     }
 }
 
-impl<W> NestWorker<'_, '_, W> {
+impl Custody {
     /// Fund independent address exclusion before the selected device can
     /// issue a request. This profile conservatively reserves the address
     /// across the whole Nest. The native singleton owner retains both controls.
@@ -697,14 +703,16 @@ impl<W> NestWorker<'_, '_, W> {
         &mut self,
         projection: ProjectionId,
         source: &'static RequesterSlot,
-    ) -> Result<super::super::Exclusion, Error> {
+    ) -> Result<Exclusion, Error> {
         if projection.mapping().nest() != self.id() {
             return Err(Error::Scope);
         }
         let context = projection.context();
-        let position = self.binding.material_position(context)?;
-        if !matches!(self.context_material.as_ref().and_then(|slots| slots.get(position)), Some(Some(Material::Device(custody, Some(work)))) if custody.is_idle() && work.id == projection)
-        {
+        if context != self.context() {
+            return Err(Error::Scope);
+        }
+        let material = &self.payload;
+        if !material.native.is_idle() || material.effects.only().retained(projection).is_err() {
             return Err(Error::State);
         }
         let mut local = source.0.try_borrow_mut().map_err(|_| Error::Busy)?;
@@ -716,12 +724,19 @@ impl<W> NestWorker<'_, '_, W> {
         }
         if local.position.association().is_some()
             || local.guarded_nest.is_some_and(|id| id != self.id())
-            || local.qualification == Qualification::Closing
+            || local.phase == SourcePhase::Closing
             || local.control.function.enabled().map_err(|_| Error::State)?
         {
             return Err(Error::Busy);
         }
-        self.binding.state().acquire(|state| {
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(self.locator().state()).expect("original Nest");
+        source.qualification().plan(&mut plan)?;
+        plan.acquire(TurnMode::Fast, |held| {
+            source.qualification().check_open(held)?;
+            let state = held.access(self.locator().state()).expect("original Nest");
+            self.check(state)?;
             if state.record(self.id())?.phase != Phase::Open
                 || state.context_record(context)?.view.phase != Phase::Open
             {
@@ -737,17 +752,13 @@ impl<W> NestWorker<'_, '_, W> {
             }
             let range =
                 state.exclusion_range(projection, source.id(), local.position.reservation())?;
-            let slot = state
-                .exclusions
-                .iter_mut()
-                .find(|slot| slot.is_none())
-                .ok_or(Error::Capacity)?;
-            let duty = super::super::Exclusion {
+            let position = state.vacant_exclusion()?;
+            let duty = Exclusion {
                 projection,
                 range,
                 source: source.id(),
             };
-            *slot = Some(duty);
+            state.publish_exclusion(position, duty);
             local.guarded_nest = Some(self.id());
             Ok(duty)
         })?
@@ -759,7 +770,7 @@ impl Nest {
     /// The Mapping, data or table tree may already have been returned.
     pub fn settle_requester_exclusion(
         &self,
-        duty: super::super::Exclusion,
+        duty: Exclusion,
         source: &'static RequesterSlot,
     ) -> Result<(), Error> {
         if duty.source != source.id() {
@@ -781,16 +792,7 @@ impl Nest {
             return Err(Error::Busy);
         }
         self.state.acquire(|state| {
-            state.record(duty.projection.mapping().nest())?;
-            if state.projection_retained(duty.projection)? {
-                return Err(Error::Busy);
-            }
-            let slot = state
-                .exclusions
-                .iter_mut()
-                .find(|slot| **slot == Some(duty))
-                .ok_or(Error::Gone)?;
-            *slot = None;
+            state.settle_exclusion(duty)?;
             if !state
                 .exclusions
                 .iter()

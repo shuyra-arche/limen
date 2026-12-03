@@ -49,7 +49,7 @@ pub fn check(mut boot: Boot<'_>) {
     // rejection the original locations are still owned by the caller.
     let nested = execution::establish(
         boot.take_major().expect("original major"),
-        KernelProfile::NestWorker,
+        KernelProfile::Context,
         unsafe { &mut *(&raw mut STACKS) },
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },

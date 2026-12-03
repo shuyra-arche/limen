@@ -4,6 +4,7 @@ use core::sync::atomic::{
     AtomicUsize,
     Ordering::{Acquire, Release},
 };
+use limen_server::cross::mapping::internal::Custody;
 use limen_server::metal::{
     memory::mmu::internal::Peer,
     platform::description::treaty::devicetree::DeviceTree,
@@ -23,7 +24,7 @@ struct Input {
 static COMMAND: AtomicUsize = AtomicUsize::new(0);
 static DONE: AtomicUsize = AtomicUsize::new(0);
 
-pub(super) fn start(owner: &mut NestWorker<'_, '_>, boot: &Boot<'_>) -> &'static Peer {
+pub(super) fn start(owner: &mut Custody<'_, '_>, boot: &Boot<'_>) -> &'static Peer {
     let hart = (0..3)
         .find(|hart| {
             *hart != boot.processor()
@@ -34,7 +35,16 @@ pub(super) fn start(owner: &mut NestWorker<'_, '_>, boot: &Boot<'_>) -> &'static
                     .is_some_and(|c| c.enabled())
         })
         .unwrap();
-    let original = unsafe { owner.share_installed_context(hart, &mut *(&raw mut SLOT)) }.unwrap();
+    let original = unsafe {
+        owner.share_installed_context::<SHARE_VIEWS, SHARE_MEMBERS, SHARE_TURNS>(
+            owner
+                .prepare_shared_offer::<SHARE_VIEWS, SHARE_MEMBERS>()
+                .unwrap(),
+            hart,
+            &mut *(&raw mut SLOT),
+        )
+    }
+    .unwrap();
     let input = Input {
         original,
         firmware: boot.device_tree().unwrap(),

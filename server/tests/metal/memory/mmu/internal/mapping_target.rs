@@ -1,9 +1,10 @@
 //! Follow the address relation across a partial installation, removal and slot reuse.
 use super::*;
+use limen_server::cross::mapping::internal::Custody;
 
 #[inline(never)]
 pub(super) unsafe fn check(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut Custody<'_, '_>,
     span: nest::SpanId,
     address: InternalAddress,
     cell: CellId,
@@ -15,7 +16,10 @@ pub(super) unsafe fn check(
     const PAGE: u64 = 4096;
     let start = address.get();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(2 * PAGE)).unwrap();
-    assert_eq!(owner.mapping_at(address.into()), Ok(None));
+    assert_eq!(
+        owner.nest().mapping_at(owner.id(), address.into()),
+        Ok(None)
+    );
     let unscoped = DATA_CONSTRUCTION
         .prepare(cell, bytes, Rights::READ, &FIRST_ACCESS, Fast)
         .unwrap();
@@ -24,13 +28,20 @@ pub(super) unsafe fn check(
         Err(nest::Error::Cell(cell::Error::Scope))
     );
     assert_eq!(FIRST_ACCESS.observe(), Ok(Some(unscoped)));
-    assert_eq!(owner.mapping_at(address.into()), Ok(None));
+    assert_eq!(
+        owner.nest().mapping_at(owner.id(), address.into()),
+        Ok(None)
+    );
     FIRST_ACCESS.cancel(unscoped, Fast).unwrap();
     let access = DATA_CONSTRUCTION
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             &FIRST_ACCESS,
             Fast,
         )
@@ -42,16 +53,20 @@ pub(super) unsafe fn check(
         range: address.range(bytes.length()).unwrap().into(),
         target: cell::CellRegion { cell, bytes },
     };
-    assert_eq!(owner.observe_mapping(id.mapping()), Ok(relation));
+    assert_eq!(owner.nest().observe_mapping(id.mapping()), Ok(relation));
     for byte in [start, start + PAGE, start + 2 * PAGE - 1] {
         assert_eq!(
-            owner.mapping_at(InternalAddress::new(byte).into()),
+            owner
+                .nest()
+                .mapping_at(owner.id(), InternalAddress::new(byte).into()),
             Ok(Some(relation))
         );
     }
     for byte in [start - 1, start + 2 * PAGE] {
         assert_eq!(
-            owner.mapping_at(InternalAddress::new(byte).into()),
+            owner
+                .nest()
+                .mapping_at(owner.id(), InternalAddress::new(byte).into()),
             Ok(None)
         );
     }
@@ -59,17 +74,23 @@ pub(super) unsafe fn check(
         unsafe { owner.advance_projection(id, Fast) },
         Ok(ProjectionProgress::Pending)
     );
-    owner.unproject(id, 1).unwrap();
+    owner.nest().unproject(id, 1).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(id, Fast) },
         Ok(ProjectionProgress::Pending)
     );
-    assert_eq!(owner.mapping_at(address.into()), Ok(Some(relation)));
+    assert_eq!(
+        owner.nest().mapping_at(owner.id(), address.into()),
+        Ok(Some(relation))
+    );
     assert_eq!(
         unsafe { owner.advance_projection(id, Fast) },
         Ok(ProjectionProgress::Removed)
     );
-    assert_eq!(owner.mapping_at(address.into()), Ok(None));
+    assert_eq!(
+        owner.nest().mapping_at(owner.id(), address.into()),
+        Ok(None)
+    );
 
     // Reuse the starting address for just the original second Cell page.
     let bytes = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
@@ -77,15 +98,26 @@ pub(super) unsafe fn check(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ,
+            ),
             &FIRST_ACCESS,
             Fast,
         )
         .unwrap();
     let replacement = unsafe { owner.map(span, address, &FIRST_ACCESS, access, Fast) }.unwrap();
     assert_ne!(replacement, id);
-    assert_eq!(owner.observe_mapping(id.mapping()), Err(nest::Error::Gone));
-    let observed = owner.mapping_at(address.into()).unwrap().unwrap();
+    assert_eq!(
+        owner.nest().observe_mapping(id.mapping()),
+        Err(nest::Error::Gone)
+    );
+    let observed = owner
+        .nest()
+        .mapping_at(owner.id(), address.into())
+        .unwrap()
+        .unwrap();
     assert_eq!(observed.id, replacement.mapping());
     assert_eq!(observed.target, cell::CellRegion { cell, bytes });
     assert_eq!(
@@ -104,12 +136,15 @@ pub(super) unsafe fn check(
         unsafe { (start as *const u64).read_volatile() },
         second_word
     );
-    owner.begin_unmap(replacement.mapping()).unwrap();
+    owner.nest().begin_unmap(replacement.mapping()).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(replacement, Fast) },
         Ok(ProjectionProgress::Removed)
     );
-    assert_eq!(owner.mapping_at(address.into()), Ok(None));
+    assert_eq!(
+        owner.nest().mapping_at(owner.id(), address.into()),
+        Ok(None)
+    );
     limen_server::metal::platform::boot::treaty::write(
         "PASS mapping-target original-cell=1 nonzero-offset=1 half-open=1 partial-retirement=1 stale=1 release=1\n",
     );

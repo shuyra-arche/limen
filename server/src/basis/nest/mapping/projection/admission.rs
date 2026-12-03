@@ -1,0 +1,479 @@
+//! Exact live projection admission and complete bounded Context discovery.
+use super::*;
+impl NestLocator {
+    pub(crate) fn require_context(
+        self,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        context: ContextId,
+    ) -> Result<(), Error> {
+        held.access(self.state())
+            .expect("original Nest")
+            .context_phase(context)?;
+        Ok(())
+    }
+
+    // Order each native step claim and each positive completion against the
+    // original Cell and the whole continuous grant. A step claimed before a
+    // close stays covered by the retained access until native withdrawal.
+    pub(crate) fn finish_protect(
+        self,
+        id: ProjectionId,
+        qualification: &'static Qualification,
+        mode: TurnMode,
+        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<ProjectionProgress, Error>,
+    ) -> Result<ProjectionProgress, Error> {
+        let admission = self.projection_admission(id)?;
+        let completion = self
+            .state()
+            .acquire(|state| Ok::<_, Error>(state.view(id)?.projection.protect_completion(id)))??;
+        let mut workspace = TurnWorkspace::<{ 7 + 2 * MAX_DEPTH }>::new();
+        let mut plan = workspace.plan();
+        plan.insert(self.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
+        admission.plan(&mut plan)?;
+        if let Some((_, receiver)) = completion {
+            receiver.plan(&mut plan);
+        }
+        plan.acquire(mode, |held| {
+            let state = held.access(self.state()).expect("original Nest");
+            let current = state.view(id)?.projection.protect_completion(id);
+            let key = |(ticket, receiver)| (ticket, ptr::from_ref(receiver));
+            if current.map(key) != completion.map(key) {
+                return Err(Error::Busy);
+            }
+            self.require_context(held, id.context())?;
+            let progress = admission.with_view(self, held, qualification, operation)?;
+            if progress == ProjectionProgress::Active
+                && let Some((ticket, receiver)) = completion
+            {
+                receiver.complete(held, ticket, ProtectOutcome::Applied(ticket));
+            }
+            Ok(progress)
+        })?
+    }
+
+    pub(crate) fn with_projection_gates<R>(
+        self,
+        id: ProjectionId,
+        qualification: &'static Qualification,
+        mode: TurnMode,
+        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let original = self.projection_admission(id)?;
+        let mut workspace = TurnWorkspace::<{ 6 + 2 * MAX_DEPTH }>::new();
+        let mut plan = workspace.plan();
+        plan.insert(self.state()).expect("original Nest");
+        qualification.plan(&mut plan)?;
+        original.plan(&mut plan)?;
+        plan.acquire(mode, |held| {
+            original.with_view(self, held, qualification, operation)
+        })?
+    }
+
+    pub(crate) fn projection_admission(
+        self,
+        id: ProjectionId,
+    ) -> Result<ProjectionAdmission, Error> {
+        let (slot, grants, recovery, revision, access, phase, qualification, target) =
+            self.state().acquire(|state| {
+                let projection = state.view(id)?.projection;
+                let qualification = projection.qualification;
+                let slot = projection.current.access.slot();
+                let revision = projection.current.revision;
+                let access = projection.current.access.id();
+                let phase = projection.phase();
+                let target = projection.target().map(|target| {
+                    (
+                        target.revision,
+                        target.rights,
+                        target.replacement().map(AcceptedAccess::id),
+                    )
+                });
+                let grants = if phase == ProjectionPhase::Removing {
+                    [None, None]
+                } else {
+                    state.projection_grants(id)?
+                };
+                let placement = state.view(id)?.placement;
+                let recovery = match placement {
+                    super::Placement::Reserved(span) if state.spans.is_recoverable(span)? => {
+                        Some(self.slot)
+                    }
+                    _ => None,
+                };
+                Ok::<_, Error>((
+                    slot,
+                    grants,
+                    recovery,
+                    revision,
+                    access,
+                    phase,
+                    qualification,
+                    target,
+                ))
+            })??;
+        Ok(ProjectionAdmission {
+            id,
+            slot,
+            grants,
+            recovery,
+            revision,
+            access,
+            phase,
+            qualification,
+            target,
+        })
+    }
+}
+
+/// Discover the original physical and grant Turns once; revalidate their
+/// authority together with the caller's other admission and hardware state.
+#[derive(Clone, Copy)]
+pub(crate) struct ProjectionAdmission {
+    id: ProjectionId,
+    slot: &'static cell::CellSlot,
+    grants: [Option<Registration>; 2],
+    recovery: Option<&'static Nest>,
+    revision: u64,
+    access: AccessId,
+    phase: ProjectionPhase,
+    qualification: &'static Qualification,
+    target: Option<(u64, Rights, Option<AccessId>)>,
+}
+
+impl ProjectionAdmission {
+    pub(crate) fn qualification(&self) -> &'static Qualification {
+        self.qualification
+    }
+
+    pub(crate) fn plan(
+        &self,
+        plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
+    ) -> Result<(), Error> {
+        self.qualification.plan(plan)?;
+        if let Some(nest) = self.recovery {
+            nest.plan_recovery_view(self.id, plan)?;
+        }
+        self.slot.plan(plan);
+        for grant in self.grants.into_iter().flatten() {
+            grant.plan_admission(plan).map_err(Error::Pend)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn source_active(
+        &self,
+        binding: NestLocator,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        qualification: &'static Qualification,
+        source: crate::basis::nest::RequesterSlotId,
+        reservation: Option<crate::basis::nest::AssociationId>,
+    ) -> Result<bool, Error> {
+        self.with_view(binding, held, qualification, |view, _| {
+            if !view.projection.current.access.admits_requester(
+                self.id.context(),
+                source,
+                reservation,
+            ) {
+                return Err(Error::Scope);
+            }
+            Ok(view.projection.phase() == ProjectionPhase::Active)
+        })
+    }
+
+    pub(crate) fn with_view<R>(
+        &self,
+        binding: NestLocator,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        qualification: &'static Qualification,
+        operation: impl FnOnce(View<'_>, &mut cell::CellTurn<'_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let Self {
+            id,
+            slot,
+            grants,
+            recovery,
+            ..
+        } = *self;
+        // The actual owner supplies the original permanent scope and has
+        // planned its Turn. A closed scope stops new effects, not settlement.
+        if !ptr::eq(qualification, self.qualification) {
+            return Err(Error::Scope);
+        }
+        let scope_open = self.qualification.is_open(held);
+        let mut grant_open = match recovery {
+            Some(_) => binding.check_recovery_view(id, held)?,
+            None => true,
+        };
+        for grant in grants.into_iter().flatten() {
+            match grant.check_admission(held) {
+                Ok(()) => (),
+                Err(crate::basis::pend::Error::Revoked) => grant_open = false,
+                Err(error) => return Err(Error::Pend(error)),
+            }
+        }
+        let (state, mut cell) = slot.together(held, binding.state());
+        let parent = state.record(binding.id())?;
+        // The original v2 address owner may continue its existing Span while
+        // its Context stays Open. General domains acquire no such permission.
+        let nest_open = parent.phase == Phase::Open
+            || (parent.domain.is_none() && parent.phase == Phase::Shutting);
+        let mapping = state.mappings.original(id.mapping())?;
+        let (placement, range) = (mapping.placement, mapping.range);
+        let placement_open = match placement.check(state, binding.id(), range) {
+            Ok(()) => true,
+            Err(Error::Shut) => false,
+            Err(error) => return Err(error),
+        };
+        let context_open = state.context_phase(id.context())? == Phase::Open;
+        let current_grants = state.projection_grants(id)?;
+        let current_custody = state.custody_position(id.context())?;
+        let mut mapping = state.view(id)?;
+        if current_custody != Some(mapping.projection.effect_position().custody)
+            || mapping.projection.effect_position().projection != id
+            || !ptr::eq(mapping.projection.qualification, self.qualification)
+            || mapping.projection.current.revision != self.revision
+            || mapping.projection.current.access.id() != self.access
+            || mapping.projection.target().map(|target| {
+                (
+                    target.revision,
+                    target.rights,
+                    target.replacement().map(AcceptedAccess::id),
+                )
+            }) != self.target
+            || !ptr::eq(mapping.projection.current.access.slot(), self.slot)
+            || (self.phase != ProjectionPhase::Removing && current_grants != self.grants)
+        {
+            return Err(Error::Busy);
+        }
+        let matches_scope =
+            |access: &AcceptedAccess| access.matches_scope(id.context(), qualification.id());
+        if !matches_scope(&mapping.projection.current.access)
+            || mapping
+                .projection
+                .target()
+                .and_then(|target| target.replacement())
+                .is_some_and(|access| !matches_scope(access))
+        {
+            return Err(Error::Scope);
+        }
+        if !scope_open
+            || !context_open
+            || !grant_open
+            || !nest_open
+            || !placement_open
+            || !mapping
+                .projection
+                .current
+                .access
+                .admission_open(&cell)
+                .map_err(Error::Cell)?
+        {
+            mapping.remove();
+        }
+        operation(mapping, &mut cell)
+    }
+}
+
+/// Unit publication uses the current three-view supervisor profile.
+/// Other source admissions supply their actual prepaid projection bound.
+pub(crate) const UNIT_VIEW_LIMIT: usize = 3;
+
+/// Bounded discovery, not an authority or a second projection directory.
+pub(crate) struct ContextViews<const N: usize> {
+    projections: [Option<ProjectionAdmission>; N],
+    qualification: &'static Qualification,
+}
+
+impl ContextRef {
+    pub(crate) fn unit_views(
+        self,
+        qualification: &'static Qualification,
+    ) -> Result<ContextViews<UNIT_VIEW_LIMIT>, Error> {
+        self.context_views(qualification)
+    }
+
+    pub(crate) fn context_views<const N: usize>(
+        self,
+        qualification: &'static Qualification,
+    ) -> Result<ContextViews<N>, Error> {
+        let (count, mut next) = self.state().acquire(|state| {
+            Ok::<_, Error>((
+                *state.projection_count(self.context())?,
+                state.context_projection(self.context())?,
+            ))
+        })??;
+        if count > N {
+            return Err(Error::Capacity);
+        }
+        let mut views = ContextViews {
+            projections: [None; N],
+            qualification,
+        };
+        for entry in &mut views.projections {
+            let Some(id) = next else {
+                break;
+            };
+            *entry = Some(self.nest.projection_admission(id)?);
+            next = self
+                .state()
+                .acquire(|state| state.next_context_projection_link(id))??;
+        }
+        if next.is_some() {
+            return Err(Error::Capacity);
+        }
+        if views.projections.iter().flatten().count() != count {
+            return Err(Error::Busy);
+        }
+        Ok(views)
+    }
+}
+
+impl<const N: usize> ContextViews<N> {
+    pub(crate) fn plan(
+        &self,
+        plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
+    ) -> Result<(), Error> {
+        self.qualification.plan(plan)?;
+        for view in self.projections.iter().flatten() {
+            view.plan(plan)?;
+        }
+        Ok(())
+    }
+
+    fn check_set(&self, binding: ContextRef, state: &mut State) -> Result<(), Error> {
+        if *state.projection_count(binding.context())? != self.projections.iter().flatten().count()
+        {
+            return Err(Error::Busy);
+        }
+        let mut next = state.context_projection(binding.context())?;
+        for candidate in self.projections.iter().flatten() {
+            if next != Some(candidate.id) {
+                return Err(Error::Busy);
+            }
+            let view = &state.projection_index.original(candidate.id)?.projection;
+            if candidate.phase != ProjectionPhase::Active || view.phase() != candidate.phase {
+                return Err(Error::Busy);
+            }
+            if view.current.revision != candidate.revision
+                || view.current.access.id() != candidate.access
+                || !ptr::eq(view.current.access.slot(), candidate.slot)
+                || !ptr::eq(view.qualification, candidate.qualification)
+                || view.target().map(|target| {
+                    (
+                        target.revision,
+                        target.rights,
+                        target.replacement().map(AcceptedAccess::id),
+                    )
+                }) != candidate.target
+                || state.projection_grants(candidate.id)? != candidate.grants
+            {
+                return Err(Error::Busy);
+            }
+            next = state.next_context_projection_link(candidate.id)?;
+        }
+        if next.is_some() {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
+
+    /// The current shared-root provider admits only stable views and open
+    /// source selections. Every admitted software subject must fit both
+    /// physical audiences; the original member directory is read in this Turn.
+    pub(crate) fn validate_shared(
+        &self,
+        binding: ContextRef,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+    ) -> Result<(), Error> {
+        self.qualification.check_open(held)?;
+        let state = held.access(binding.state()).expect("original Nest");
+        self.check_set(binding, state)?;
+        state.check_shared_dispatch(binding.context())?;
+        for candidate in self.projections.iter().flatten() {
+            let audiences =
+                candidate.with_view(binding.nest, held, self.qualification, |view, _| {
+                    if view.projection.phase() != ProjectionPhase::Active {
+                        return Err(Error::Shut);
+                    }
+                    Ok(view.projection.current.access.audiences())
+                })?;
+            let state = held.access(binding.state()).expect("original Nest");
+            for audience in audiences {
+                let required =
+                    state.source_audience(binding.context(), self.qualification, Some(audience))?;
+                if !audience.covers(required) {
+                    return Err(Error::Scope);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The current independent native root has at most one leaf position.
+    /// Bind must match the entire logical set, not just a supplied projection.
+    pub(crate) fn validate_single_source(
+        &self,
+        binding: ContextRef,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        expected: Option<ProjectionId>,
+        association: crate::basis::nest::AssociationId,
+    ) -> Result<(), Error> {
+        self.qualification.check_open(held)?;
+        let state = held.access(binding.state()).expect("original Nest");
+        self.check_set(binding, state)?;
+        if *state.context_unit_count(binding.context())? != 0 {
+            return Err(Error::Scope);
+        }
+        let mut candidates = self.projections.iter().flatten();
+        match (expected, candidates.next()) {
+            (None, None) => Ok(()),
+            (Some(id), Some(candidate)) if id == candidate.id && candidates.next().is_none() => {
+                if !candidate.source_active(
+                    binding.nest,
+                    held,
+                    self.qualification,
+                    association.source(),
+                    Some(association),
+                )? {
+                    return Err(Error::Shut);
+                }
+                Ok(())
+            }
+            // A requested binding that does not match the existing leaf
+            // set is a native/logical state mismatch, not a different grant.
+            _ => Err(Error::State),
+        }
+    }
+
+    pub(crate) fn validate(
+        &self,
+        binding: ContextRef,
+        held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        unit: crate::basis::unit::UnitId,
+    ) -> Result<(), Error> {
+        self.qualification.check_open(held)?;
+        let state = held.access(binding.state()).expect("original Nest");
+        if *state.projection_count(binding.context())? != self.projections.iter().flatten().count()
+        {
+            return Err(Error::Busy);
+        }
+        for view in self.projections.iter().flatten() {
+            binding.nest.require_context(held, binding.context())?;
+            view.with_view(binding.nest, held, self.qualification, |record, _| {
+                if record.projection.phase() != ProjectionPhase::Active {
+                    return Err(Error::Shut);
+                }
+                if !record.projection.current.access.admits_unit(
+                    binding.context(),
+                    self.qualification.id(),
+                    unit,
+                ) {
+                    return Err(Error::Scope);
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+}

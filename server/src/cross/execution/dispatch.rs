@@ -1,8 +1,9 @@
 //! Joint entry, occupancy, and settlement of actual machine departure.
 
+use crate::cross::mapping::internal::Binding;
 use crate::{
     basis::{
-        nest::{ContextRef, ExecutionRef},
+        nest::ExecutionRef,
         room::{LeaveDestination, Occupancy, Room},
         unit::{End, KernelProfile, UnitId},
     },
@@ -31,7 +32,7 @@ pub fn enter(
     dispatchers: &DispatchSet<Occupancy>,
     terminal: Terminal,
 ) -> Result<Option<Occupancy>, Error> {
-    let (id, local) = if units.profile == KernelProfile::NestWorker {
+    let (id, local) = if units.profile == KernelProfile::Context {
         check_dispatchers(room, dispatchers)?;
         dispatchers.resident_dispatcher()?
     } else {
@@ -42,21 +43,25 @@ pub fn enter(
             return Ok(None);
         };
         let (binding, _) = units.live(unit)?;
-        Ok(Some((
-            unit,
-            binding.memory.as_ref().map(ExecutionRef::binding),
-        )))
+        if binding.memory.as_ref().map(ExecutionRef::context)
+            != binding.native.map(Binding::context)
+        {
+            return Err(Error::State);
+        }
+        Ok(Some((unit, binding.native)))
     })?;
     let Some((unit, memory)) = candidate else {
         return Ok(None);
     };
-    let native = memory.map(ContextRef::native).transpose()?;
+    let native = memory.map(Binding::native).transpose()?;
     if native.is_some() && !crate::metal::processor::treaty::cooperative_ready_in(native) {
         return Err(Error::Unsupported);
     }
     let occupy = |held: &mut TurnAccess<'_>| {
-        if let Some(nest) = memory {
-            nest.check_current(held)?;
+        if let Some(origin) = memory {
+            if Some(origin.check_execution(held)?) != native {
+                return Err(Error::Busy);
+            }
         }
         let (units, room) = held
             .access_pair(&units.state, &room.state)
@@ -65,7 +70,10 @@ pub fn enter(
             return Err(Error::Busy);
         }
         let (binding, context) = units.live(unit)?;
-        if binding.memory.as_ref().map(ExecutionRef::context) != memory.map(ContextRef::context) {
+        if binding.memory.as_ref().map(ExecutionRef::context) != memory.map(Binding::context)
+            || binding.native.map(|origin| origin.original.id)
+                != memory.map(|origin| origin.original.id)
+        {
             return Err(Error::State);
         }
         if unsafe { context.suspended() }
@@ -89,12 +97,12 @@ pub fn enter(
             occupy_fixed(units, room, binding, unit, occupy)?
         }
         _ => {
-            let mut workspace = TurnWorkspace::<3>::new();
+            let mut workspace = TurnWorkspace::<5>::new();
             let mut plan = workspace.plan();
             plan.insert(&units.state).expect("Unit owner");
             plan.insert(&room.state).expect("Room owner");
             if let Some(nest) = memory {
-                plan.insert(nest.state()).expect("original Nest owner");
+                nest.plan(&mut plan)?;
             }
             plan.acquire(TurnMode::Slow, occupy)??
         }
@@ -120,19 +128,19 @@ pub fn enter(
 fn occupy_fixed<R>(
     units: &UnitPool,
     room: &Room,
-    binding: ContextRef,
+    binding: Binding,
     unit: UnitId,
     occupy: impl FnOnce(&mut TurnAccess<'_>) -> Result<R, Error>,
 ) -> Result<R, Error> {
-    let views = binding.unit_views()?;
-    let mut workspace = TurnWorkspace::<{ 3 + super::admission::UNIT_PROJECTION_TURNS }>::new();
+    let views = binding.logical.unit_views(binding.qualification())?;
+    let mut workspace = TurnWorkspace::<{ 4 + super::admission::UNIT_PROJECTION_TURNS }>::new();
     let mut plan = workspace.plan();
     plan.insert(&units.state).expect("Unit owner");
     plan.insert(&room.state).expect("Room owner");
-    plan.insert(binding.state()).expect("original Nest");
+    binding.plan(&mut plan)?;
     views.plan(&mut plan)?;
     plan.acquire(TurnMode::Slow, |held| {
-        views.validate(binding, held, unit)?;
+        views.validate(binding.logical, held, unit)?;
         occupy(held)
     })?
 }
@@ -187,7 +195,7 @@ unsafe fn enter_with_stop(
     discard: bool,
 ) -> Result<Option<Occupancy>, Error> {
     let (id, local) = dispatcher(room, dispatchers)?;
-    if units.profile == KernelProfile::NestWorker || span.is_empty() {
+    if units.profile == KernelProfile::Context || span.is_empty() {
         return Err(Error::Unsupported);
     }
     let Some((occupancy, context, entry, segment)) = with_unit_room(units, room, |units, room| {

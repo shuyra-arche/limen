@@ -2,7 +2,7 @@
 
 use crate::metal::{
     interrupt::riscv64::external::Barrier,
-    memory::access::treaty::device::DeviceWindow,
+    memory::access::treaty::register::RegisterWindow,
     platform::description::devicetree::{Error, Node, NodeId, cell},
 };
 use limen_treaty::model::{Alignment, PhysicalRange};
@@ -123,7 +123,7 @@ pub struct Controller<'storage, 'tree> {
 #[must_use]
 pub struct Access<'access, 'storage, 'tree> {
     controller: &'access mut Controller<'storage, 'tree>,
-    mapping: DeviceWindow<'access>,
+    mapping: RegisterWindow<'access>,
     barrier: Barrier,
 }
 
@@ -173,7 +173,7 @@ impl<'storage, 'tree> Controller<'storage, 'tree> {
     /// later access may update the same word on another Hart.
     pub unsafe fn access<'access>(
         &'access mut self,
-        mapping: &'access mut DeviceWindow<'_>,
+        mapping: &'access mut RegisterWindow<'_>,
         barrier: Barrier,
     ) -> Result<Access<'access, 'storage, 'tree>, Failure> {
         if self.domain.registers() != mapping.physical()

@@ -1,6 +1,6 @@
 //! Observe the two original EDU write faults after the global Off gate returns.
 use super::{order, pci};
-use limen_server::metal::memory::access::treaty::device::DeviceWindow;
+use limen_server::metal::memory::access::treaty::register::RegisterWindow;
 
 const DDTP: usize = 0x10;
 const FQB: usize = 0x28;
@@ -16,7 +16,7 @@ const ENTRIES: usize = 128;
 struct FaultPage([[u64; 4]; ENTRIES]);
 static mut FAULTS: FaultPage = FaultPage([[0; 4]; ENTRIES]);
 
-fn select_queue(window: &mut DeviceWindow<'_>, enable: bool) {
+fn select_queue(window: &mut RegisterWindow<'_>, enable: bool) {
     let desired = if enable { ENABLE | ACTIVE } else { 0 };
     unsafe { window.write_u32(FQCSR, if enable { ENABLE } else { 0 }) }.unwrap();
     for _ in 0..100_000 {
@@ -30,7 +30,7 @@ fn select_queue(window: &mut DeviceWindow<'_>, enable: bool) {
     panic!("fault queue did not acknowledge its control");
 }
 
-fn observe_faults(window: &mut DeviceWindow<'_>, device: u32, address: u32) {
+fn observe_faults(window: &mut RegisterWindow<'_>, device: u32, address: u32) {
     // The EDU RUN bit has already cleared. On virt its synchronous memory
     // transaction and the controller's writes to the coherent fault ring are done.
     order();
@@ -55,7 +55,7 @@ fn observe_faults(window: &mut DeviceWindow<'_>, device: u32, address: u32) {
 /// The full group has been returned. Each word is its endpoint's own original
 /// four-byte RAM, with contents matching that EDU's internal word in Bare.
 pub(super) fn check(
-    window: &mut DeviceWindow<'_>,
+    window: &mut RegisterWindow<'_>,
     endpoints: &mut [pci::Edu; 2],
     words: [*mut u32; 2],
 ) {

@@ -5,7 +5,7 @@ mod binding;
 use limen_server::metal::memory::mmu::treaty::{BindingControl, BindingEffect, BindingRejection};
 use limen_server::metal::{
     memory::{
-        access::treaty::device::DeviceWindow,
+        access::treaty::register::RegisterWindow,
         mmu::external::smmu::{self, Controller, DeviceOrder, Effect, Refresh, queue::Ring},
     },
     platform::description::treaty::devicetree::DeviceTree,
@@ -56,7 +56,7 @@ pub(super) fn check(tree: &DeviceTree<'_>) {
     let range = range.expect("virt SMMUv3");
     // The retained AAVMF mapping covers this exact physical register scope.
     let mut registers =
-        unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() };
+        unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())).unwrap() };
     let (storage, table) = unsafe { stream::directory() };
     let mut controller =
         unsafe { Controller::admit(&mut registers, DeviceOrder::native(), storage) }.unwrap();

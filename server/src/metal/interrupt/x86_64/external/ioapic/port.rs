@@ -1,15 +1,15 @@
 //! One selector/data pair for the original I/O APIC mapping.
 
-use crate::metal::memory::access::treaty::device::DeviceWindow;
+use crate::metal::memory::access::treaty::register::RegisterWindow;
 use limen_treaty::model::PhysicalAddress;
 
 const SELECT: usize = 0;
 const DATA: usize = 0x10;
 
-pub(super) struct Port<'a>(DeviceWindow<'a>);
+pub(super) struct Port<'a>(RegisterWindow<'a>);
 
 impl<'map> Port<'map> {
-    pub(super) fn from_window(window: &'map mut DeviceWindow<'_>) -> Option<Self> {
+    pub(super) fn from_window(window: &'map mut RegisterWindow<'_>) -> Option<Self> {
         (window.physical().start().get().is_multiple_of(4096)
             && window.supports_u32(SELECT)
             && window.supports_u32(DATA))

@@ -1,8 +1,8 @@
 //! Ordinary allocation disposition and its independently revocable physical grant.
 use super::{
     AccessId, AccessPreparation, AccessRequest, Admission, AllocationId, ByteRange, Cell, CellId,
-    CellPermit, CellRef, CellTurn, Error, LeafAuthorization, Preparation, Retired, Role, Storage,
-    TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
+    CellPermit, CellRef, CellTurn, Error, LeafAuthorization, OrdinaryMaterial, Preparation,
+    Retired, Role, TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
 };
 
 pub(super) struct Construction {
@@ -128,16 +128,16 @@ impl CellOrigin {
         }
         let mut locked = CellTurn { slot, state };
         let state = expected.state(&mut locked)?;
-        let record = state.cell.as_ref().expect("live Cell");
+        let slot_body = state.ordinary_mut().map_err(|_| Error::Access)?;
+        let record = slot_body.record()?;
         if record.admission != Admission::Open {
             return Err(Error::Shut);
         }
-        if record.role != Role::Ordinary || !matches!(record.storage, Storage::Retained(_)) {
+        if !matches!(record.storage, OrdinaryMaterial::Retained(_)) {
             return Err(Error::Access);
         }
-        let access = state
+        let access = slot_body
             .accesses
-            .ordinary()?
             .prepare(id, range, rights, receiver, self)?;
         let id = access.id;
         *held.access(&receiver.0).expect("original access receiver") = Some(Preparation {
@@ -171,9 +171,8 @@ impl CellOrigin {
             let record = original
                 .cell
                 .state(&mut locked)?
-                .cell
-                .as_mut()
-                .expect("live Cell");
+                .ordinary_mut()?
+                .record_mut()?;
             record.admission = Admission::Shut;
             Ok(())
         })?

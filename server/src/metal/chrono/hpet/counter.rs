@@ -6,7 +6,7 @@ use limen_treaty::model::Alignment;
 use super::{Failure, frequency};
 use crate::metal::{
     chrono::treaty::Clock,
-    memory::access::treaty::device::DeviceWindow,
+    memory::access::treaty::register::RegisterWindow,
     platform::description::treaty::acpi::Hpet as Description,
     processor::treaty::{ProcessorId, try_current_processor},
 };
@@ -29,7 +29,7 @@ const TIMER_FSB: u32 = 1 << 14;
 /// enable effect until the actual configuration is observed.
 #[must_use]
 pub struct Prepared {
-    window: DeviceWindow<'static>,
+    window: RegisterWindow<'static>,
     processor: ProcessorId,
     frequency: NonZeroU64,
     timers: usize,
@@ -60,8 +60,8 @@ impl Hpet {
     /// The nominal rate is not a physical worst-case timing certificate.
     pub unsafe fn prepare(
         description: Description<'_>,
-        window: DeviceWindow<'static>,
-    ) -> Result<Prepared, (DeviceWindow<'static>, Failure)> {
+        window: RegisterWindow<'static>,
+    ) -> Result<Prepared, (RegisterWindow<'static>, Failure)> {
         let Some(processor) = try_current_processor() else {
             return Err((window, Failure::Scope));
         };
@@ -150,12 +150,12 @@ impl Prepared {
     }
 }
 
-fn register(window: &DeviceWindow<'_>, offset: usize) -> u32 {
+fn register(window: &RegisterWindow<'_>, offset: usize) -> u32 {
     // Only checked, non-destructive HPET registers use this helper.
     u32::from_le(unsafe { window.observe_u32(offset) }.expect("validated HPET geometry"))
 }
 
-fn quiet(window: &DeviceWindow<'_>, timers: usize) -> bool {
+fn quiet(window: &RegisterWindow<'_>, timers: usize) -> bool {
     register(window, CONFIGURATION) & LEGACY == 0
         && register(window, STATUS) == 0
         && (0..timers).all(|timer| {
@@ -163,7 +163,7 @@ fn quiet(window: &DeviceWindow<'_>, timers: usize) -> bool {
         })
 }
 
-fn observe(window: &DeviceWindow<'_>) -> Option<u64> {
+fn observe(window: &RegisterWindow<'_>) -> Option<u64> {
     // A device is allowed to split a 64-bit MMIO read into two accesses.
     // Bound the high/low/high retry and reject an inconsistent result.
     if register(window, CONFIGURATION) & (ENABLED | LEGACY) != ENABLED {

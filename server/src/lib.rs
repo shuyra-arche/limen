@@ -11,5 +11,9 @@ pub mod cross;
 pub mod entry;
 pub mod metal;
 
+#[cfg(all(feature = "verification", limen_cooperative))]
+#[path = "../tests/basis/nest/mod.rs"]
+pub mod verification;
+
 #[cfg(test)]
 extern crate std;

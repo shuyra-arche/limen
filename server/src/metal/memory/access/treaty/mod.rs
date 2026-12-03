@@ -1,6 +1,5 @@
-//! Access to memory through CPU and device address relationships.
+//! Retained byte access, register windows and command completion.
 
-pub mod device;
+pub mod command;
 pub mod ram;
-
-pub mod dma;
+pub mod register;

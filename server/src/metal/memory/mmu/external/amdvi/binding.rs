@@ -5,7 +5,7 @@ use super::{
     command::{Batch, Operation, Progress},
     translation::Format,
 };
-use crate::metal::memory::mmu::external::table::{DeviceBinding, DeviceFormat};
+use crate::metal::memory::mmu::external::{table::Format as TableFormat, usage::TreeBinding};
 use crate::metal::{
     memory::mmu::treaty::{
         BindingChange, BindingCommand, BindingControl, BindingEffect, BindingObservation,
@@ -146,7 +146,7 @@ impl Controller<'_> {
     }
 }
 
-impl DeviceBinding for Controller<'_> {
+impl TreeBinding for Controller<'_> {
     type Format = Format;
 
     fn tree_context(

@@ -18,6 +18,7 @@ pub(super) struct Fill<'a> {
     pub bytes: ByteRange,
     pub page: PageOffset,
     pub context: limen_server::basis::nest::ContextId,
+    pub qualification: limen_server::basis::nest::QualificationId,
 }
 pub(super) struct Restored {
     pub allocation: AllocationId,
@@ -107,7 +108,7 @@ impl Fill<'_> {
             RECOVERED_CELL.prepare(
                 cell,
                 bytes,
-                cell::AccessRequest::for_context(context, Rights::READ),
+                cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ),
                 &NATIVE_ACCESS,
                 Fast
             ),
@@ -172,7 +173,7 @@ impl Fill<'_> {
                 &select,
                 &RECOVERED_CELL,
                 bytes,
-                cell::AccessRequest::for_context(context, Rights::READ),
+                cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ),
                 &NATIVE_ACCESS,
                 Fast
             )
@@ -196,7 +197,7 @@ impl Fill<'_> {
             RECOVERED_CELL.prepare(
                 cell,
                 bytes,
-                cell::AccessRequest::for_context(context, Rights::READ),
+                cell::AccessRequest::for_admitted(context, self.qualification, Rights::READ),
                 &NATIVE_ACCESS,
                 Fast
             ),

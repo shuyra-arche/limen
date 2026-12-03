@@ -1,7 +1,7 @@
 //! Legacy fixed-vector routing through one exclusive physical I/O APIC.
 
 use crate::metal::{
-    memory::access::treaty::device::DeviceWindow,
+    memory::access::treaty::register::RegisterWindow,
     platform::description::acpi::{IoApic, Madt},
 };
 
@@ -38,7 +38,10 @@ impl<'a> Controller<'a> {
     /// format is active, interrupt remapping cannot reinterpret these entries,
     /// and this controller's probed GSI interval is exclusive in the system.
     /// Keep this controller live until every reserved route and effect settles.
-    pub unsafe fn admit(madt: Madt<'a>, window: &'a mut DeviceWindow<'_>) -> Result<Self, Failure> {
+    pub unsafe fn admit(
+        madt: Madt<'a>,
+        window: &'a mut RegisterWindow<'_>,
+    ) -> Result<Self, Failure> {
         let address = window.physical().start();
         let IoApic { id, gsi_base, .. } = madt
             .io_apics()

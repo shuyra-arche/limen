@@ -1,6 +1,6 @@
 //! Transfer of the unique Cell disposition, independent of ordinary grants.
 
-use super::{Cell, CellTurn, Error, Record, Role, Storage};
+use super::{Cell, CellTurn, Error, OrdinaryMaterial, OrdinaryRecord};
 use crate::metal::memory::allocator::treaty::Retired;
 
 impl Cell {
@@ -8,21 +8,23 @@ impl Cell {
     /// access has settled. The caller owns this exact disposition and
     /// retains the original Cell Turn until it publishes the return.
     pub(super) unsafe fn retire_ordinary(&self, held: &mut CellTurn<'_>) -> Result<Retired, Error> {
-        let state = self.state(held)?;
-        let record = state.cell.as_ref().expect("live Cell");
-        if record.role != Role::Ordinary
-            || !state.accesses.is_empty()
-            || !matches!(record.storage, Storage::Retained(_))
-        {
+        let slot = self
+            .state(held)?
+            .ordinary_mut()
+            .map_err(|_| Error::Access)?;
+        let record = slot.record()?;
+        if !slot.accesses.is_empty() || !matches!(record.storage, OrdinaryMaterial::Retained(_)) {
             return Err(Error::Access);
         }
-        let Record {
+        let OrdinaryRecord {
             allocation,
             storage,
             ..
-        } = state.cell.take().expect("validated Cell");
-        let Storage::Retained(_ended) = storage else {
-            unreachable!("validated retained storage");
+        } = slot.record.take().expect("validated Cell");
+        let _ended = match storage {
+            OrdinaryMaterial::Retained(mapping) => mapping,
+            #[cfg(any(limen_cooperative, test))]
+            OrdinaryMaterial::WithMaintenanceReceiver => unreachable!("validated retained storage"),
         };
         Ok(unsafe { allocation.retire() })
     }
@@ -31,8 +33,8 @@ impl Cell {
 #[cfg(any(limen_cooperative, test))]
 mod ordinary {
     use super::super::{
-        AccessCursor, Admission, Cell, CellId, CellOrigin, CellRef, CellSlot, Error, Role,
-        TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
+        AccessCursor, Admission, Cell, CellId, CellOrigin, CellRef, CellSlot, Error, TurnAccess,
+        TurnLock, TurnMode, TurnPlan, TurnWorkspace, pend,
     };
     use super::Retired;
 
@@ -42,10 +44,7 @@ mod ordinary {
             if state.generation != Some(self.id.generation) {
                 return Err(Error::Scope);
             }
-            let record = state.cell.as_ref().ok_or(Error::Scope)?;
-            if record.role != Role::Ordinary {
-                return Err(Error::Scope);
-            }
+            let record = state.ordinary()?.record()?;
             if record.admission != Admission::Open {
                 return Err(Error::Shut);
             }
@@ -64,7 +63,7 @@ mod ordinary {
         ) -> Result<(), Error> {
             self.0.check_open(held)?;
             let state = held.access(&self.slot().0).expect("original Cell");
-            state.cell.as_mut().expect("validated Cell").admission = Admission::Shut;
+            state.ordinary_mut()?.record_mut()?.admission = Admission::Shut;
             Ok(())
         }
     }
@@ -112,7 +111,7 @@ mod ordinary {
                 let (state, cell) = slot.together(held, &self.0);
                 let original = Self::original(state, id)?;
                 if original.disposition.is_some()
-                    || (cell.state.generation == Some(id.generation) && cell.state.cell.is_some())
+                    || (cell.state.generation == Some(id.generation) && cell.state.is_live())
                 {
                     return Err(Error::Access);
                 }

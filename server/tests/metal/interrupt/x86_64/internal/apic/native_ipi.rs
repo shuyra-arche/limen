@@ -28,7 +28,7 @@ use limen_server::{
                 Failure, IpiTarget, LocalApic, Probe, Reception, VectorLease,
             },
         },
-        memory::access::treaty::device::DeviceWindow,
+        memory::access::treaty::register::RegisterWindow,
         platform::description::treaty::acpi::Madt,
     },
 };
@@ -324,7 +324,7 @@ fn minor(processor: usize, argument: usize) -> ! {
     // Both QEMU CPUs inherit the UC identity range. Local APIC access to
     // that address addresses this CPU's independent register bank.
     let mut window =
-        unsafe { DeviceWindow::admit(physical, InternalAddress::new(address.get())) }.unwrap();
+        unsafe { RegisterWindow::admit(physical, InternalAddress::new(address.get())) }.unwrap();
     unsafe { hardware::prepare(&mut window) };
     let mut local = unsafe { LocalApic::admit(processor, madt, window, Probe::native()) }
         .ok()

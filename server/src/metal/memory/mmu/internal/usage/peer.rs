@@ -238,7 +238,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             .ok_or(SwitchError::Scope)?;
         let peer = slot.write(Peer {
             native: local.on_processor(processor),
-            format: self.table.format,
+            format: self.tree.root.table.format,
             #[cfg(target_arch = "x86_64")]
             predecessor: self.previous.root(),
             #[cfg(target_arch = "x86_64")]

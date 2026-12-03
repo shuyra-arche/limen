@@ -10,7 +10,7 @@ use super::{
     registers::{FEATURES, RUNNING, STATUS},
 };
 use crate::metal::memory::{
-    access::treaty::device::DeviceWindow,
+    access::treaty::register::RegisterWindow,
     mmu::treaty::{BindingControl, BindingEffect, BindingProgress, BindingRejection},
 };
 use limen_treaty::model::{ByteLength, InternalAddress, PhysicalAddress};
@@ -139,7 +139,7 @@ fn only_the_original_running_batch_can_release_the_binding() {
     registers[FEATURES / 8] = 1 << 6;
     let base = registers.as_mut_ptr().expose_provenance() as u64;
     let mut window =
-        unsafe { DeviceWindow::admit(unit.registers(), InternalAddress::new(base)) }.unwrap();
+        unsafe { RegisterWindow::admit(unit.registers(), InternalAddress::new(base)) }.unwrap();
     let mut devices = Box::<Table>::new_uninit();
     unsafe { devices.as_mut_ptr().write_bytes(0, 1) };
     let mut devices = unsafe { devices.assume_init() };
@@ -159,7 +159,7 @@ fn only_the_original_running_batch_can_release_the_binding() {
     controller.progress = Progress::Ready;
     controller.registers.write(STATUS, RUNNING);
 
-    use crate::metal::memory::mmu::external::table::DeviceBinding;
+    use crate::metal::memory::mmu::external::usage::TreeBinding;
     let mut short = [0; 3];
     assert!(unit.retain_in(&mut short).is_err());
     let mut retained = [0; 4];

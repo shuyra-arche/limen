@@ -1,13 +1,16 @@
 //! Legacy three-level second-level tables for an admitted VT-d controller.
 
 use super::{Controller, Error, binding::Context, translation::Format};
-use crate::metal::memory::mmu::external::table::{DeviceAccess, DeviceBinding, DeviceFormat};
+use crate::metal::memory::mmu::external::{
+    table::{Format as TableFormat, LeafAccess},
+    usage::TreeBinding,
+};
 use limen_treaty::model::{ExternalAddress, PhysicalAddress};
 
 // The legacy context selects AW=1 and publishes a three-level walk without
 // hardware-managed accessed/dirty bits. Its second-level read and write
 // permissions are independent. All owned leaves are 4 KiB.
-unsafe impl DeviceFormat for Format {
+unsafe impl TableFormat for Format {
     fn levels(self) -> usize {
         3
     }
@@ -27,11 +30,11 @@ unsafe impl DeviceFormat for Format {
         }
     }
 
-    fn leaf_word(self, frame: PhysicalAddress, access: DeviceAccess) -> Option<u64> {
+    fn leaf_word(self, frame: PhysicalAddress, access: LeafAccess) -> Option<u64> {
         match access {
-            DeviceAccess::Read => self.read_only_leaf(frame),
-            DeviceAccess::Write => Some(self.page(frame)? | 2),
-            DeviceAccess::ReadWrite => self.writable_leaf(frame),
+            LeafAccess::Read => self.read_only_leaf(frame),
+            LeafAccess::Write => Some(self.page(frame)? | 2),
+            LeafAccess::ReadWrite => self.writable_leaf(frame),
         }
     }
 
@@ -40,7 +43,7 @@ unsafe impl DeviceFormat for Format {
     }
 }
 
-impl DeviceBinding for Controller<'_> {
+impl TreeBinding for Controller<'_> {
     type Format = Format;
 
     fn tree_context(

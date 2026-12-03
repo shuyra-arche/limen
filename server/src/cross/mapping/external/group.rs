@@ -1,10 +1,12 @@
 //! A fixed pair of independently stopped RIDs in one translated source group.
 //! Both bindings use the original Context root and tag. The second directory
 //! use must return before its primary owner can withdraw and return the tree.
-use super::*;
+use super::association::*;
+use super::{Error, RequesterAssociation, RequesterControl, RequesterSlot};
 use crate::metal::memory::mmu::external::iommu::Binding;
-use crate::metal::memory::mmu::treaty::device::peer::Peer;
-pub use crate::metal::memory::mmu::treaty::device::peer::RequesterPeer;
+use crate::metal::memory::mmu::treaty::external::peer::Peer;
+pub use crate::metal::memory::mmu::treaty::external::peer::RequesterPeer;
+use crate::metal::memory::mmu::treaty::external::source::SourceProvider;
 use crate::metal::{
     memory::mmu::external::iommu,
     platform::description::treaty::devicetree::{DeviceTree, NodeId},
@@ -24,7 +26,7 @@ impl RequesterSlot {
     ///
     /// # Safety
     /// Own the complete fixed hardware group, its two exclusive original
-    /// functions and both drain paths. Meet `admit` and `attach_dma` for
+    /// functions and both drain paths. Meet `admit` and `attach_command` for
     /// both members, including all alias, routing and hotplug restrictions.
     pub unsafe fn with_peer(
         mut self,
@@ -35,7 +37,7 @@ impl RequesterSlot {
     ) -> Result<Self, (Self, RequesterPeer, Error)> {
         let result = (|| {
             let local = self.0.get_mut().as_mut().ok_or(Error::Gone)?;
-            if local.qualification == super::Qualification::Closing || local.peer.is_some() {
+            if local.phase == SourcePhase::Closing || local.peer.is_some() {
                 return Err(Error::State);
             }
             if local
@@ -55,7 +57,7 @@ impl RequesterSlot {
             if peer.function.enabled().map_err(|_| Error::State)? {
                 return Err(Error::Busy);
             }
-            Ok(input)
+            self.qualification().while_open(|| Ok(input))
         })();
         match result {
             Ok(input) => {
@@ -76,11 +78,11 @@ impl RequesterSlot {
     ) -> Result<(), Error> {
         let mut slot = self.0.try_borrow_mut().map_err(|_| Error::Busy)?;
         let local = slot.as_mut().ok_or(Error::Gone)?;
-        if local.qualification == super::Qualification::Closing {
+        if local.phase == SourcePhase::Closing {
             return Err(Error::Shut);
         }
         let Some(peer) = local.peer.as_ref() else {
-            local.withdraw_qualification();
+            local.close();
             return Err(Error::Scope);
         };
         if local
@@ -94,7 +96,7 @@ impl RequesterSlot {
         {
             return Ok(());
         }
-        local.withdraw_qualification();
+        local.close();
         Err(Error::Scope)
     }
 
@@ -114,7 +116,7 @@ impl RequesterSlot {
         let binding = peer.binding();
         Ok(RequesterPairObservation {
             peer: binding,
-            pending: [current.dma_pending, peer.pending],
+            pending: [current.command_pending, peer.pending],
         })
     }
 
@@ -126,7 +128,7 @@ impl RequesterSlot {
         let peer = local.peer.as_ref().ok_or(Error::Scope)?;
         if local.guarded_nest.is_some()
             || local.position.association().is_some()
-            || local.dma.is_some()
+            || local.command.is_some()
             || local.position.reservation().is_some()
             || peer.pending
             || peer.binding().is_some()

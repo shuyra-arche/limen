@@ -124,7 +124,7 @@ impl From<treaty::DispatchError> for Error {
 }
 
 /// The Unit's native cooperative entry and placement.
-pub type KernelBinding = unit::KernelBinding<Entry>;
+pub type KernelBinding = unit::KernelBinding<Entry, crate::cross::mapping::internal::Binding>;
 
 /// The Unit owner for trusted cooperative entries.
 pub type UnitPool = unit::Pool<KernelBinding>;

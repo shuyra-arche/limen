@@ -1,12 +1,11 @@
 //! Two separately granted, actual ordinary views of one address and Cell.
 use super::*;
+use limen_server::cross::mapping::internal::ContextSlot;
+use limen_server::cross::mapping::internal::Custody;
 use limen_server::{
     basis::{
         cell::{self, AccessId, AccessPreparation, AccessStorage, CellOrigin, Rights},
-        nest::{
-            CpuContextSlot, MappingRetirement, Placement, ProjectRequest, ProjectionId,
-            ProjectionProgress,
-        },
+        nest::{MappingRetirement, Placement, ProjectRequest, ProjectionId, ProjectionProgress},
         pend::{BranchRevoker, HoldingAccess},
     },
     metal::sync::treaty::TurnLock,
@@ -87,7 +86,7 @@ pub(super) fn read_word(address: u64, value: u64) {
     issue(Command::ReadWord(address, value));
 }
 
-pub(super) fn on_peer(slot: &CpuContextSlot) {
+pub(super) fn on_peer(slot: &ContextSlot) {
     match COMMAND.acquire(|s| s.take().unwrap()).unwrap() {
         Command::Project(request, access, receiver) => {
             let result = unsafe { slot.project(request, receiver, access, Fast) };
@@ -125,8 +124,7 @@ pub(super) fn on_peer(slot: &CpuContextSlot) {
 
 #[inline(never)]
 pub(super) fn check(
-    owner: &mut NestWorker<'_, '_>,
-    issuer: &NestIssuer,
+    owner: &mut Custody<'_, '_>,
     tree: &Tree<'_>,
     other: &Tree<'_>,
     context: nest::ContextId,
@@ -135,7 +133,7 @@ pub(super) fn check(
     admin: HoldingAccess<nest::ContextPermit>,
     revoker: BranchRevoker,
     bootstrap: HoldingAccess<nest::ContextPermit>,
-    close_context: impl FnOnce(&mut NestWorker<'_, '_>, ProjectionId, nest::ProtectRequest, AccessId),
+    close_context: impl FnOnce(&mut Custody<'_, '_>, ProjectionId, nest::ProtectRequest, AccessId),
 ) {
     let start = BASE + (PAGES as u64 - 2) * PAGE;
     assert!(start >= BASE + (BACKING + TABLE_SLOTS) as u64 * PAGE);
@@ -160,13 +158,17 @@ pub(super) fn check(
     let primary_table = tree.find(0, ADDRESS).unwrap();
     let peer_table = other.find(0, ADDRESS).unwrap();
     let descriptor = |table: Node| unsafe { mapping::descriptor((table.store, table.id), ADDRESS) };
-    check_reserved(owner, issuer, cell, context, grant, admin, peer_table);
+    check_reserved(owner, cell, context, grant, admin, peer_table);
     for primary_first in [true, false] {
         let access = SOURCE
             .prepare(
                 cell,
                 bytes,
-                cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                cell::AccessRequest::for_admitted(
+                    owner.context(),
+                    owner.qualification().id(),
+                    Rights::READ_WRITE,
+                ),
                 &PRIMARY,
                 Fast,
             )
@@ -178,27 +180,37 @@ pub(super) fn check(
             unsafe { owner.advance_projection(inline, Fast) },
             Ok(ProjectionProgress::Active)
         );
-        assert!(
+        assert_eq!(
             owner
-                .mapping_projections(mapping.mapping())
-                .unwrap()
-                .eq([inline])
+                .nest()
+                .next_mapping_projection(mapping.mapping(), None),
+            Ok(Some(inline))
+        );
+        assert_eq!(
+            owner
+                .nest()
+                .next_mapping_projection(mapping.mapping(), Some(inline)),
+            Ok(None)
         );
         let request = owner
+            .nest()
             .prepare_project(mapping.mapping(), context, grant, Rights::READ)
             .unwrap();
         let wrong_scope = owner
+            .nest()
             .prepare_project(mapping.mapping(), context, inspect, Rights::READ)
             .unwrap();
+        let qualification = owner.qualification().id();
         let prepare = |bytes| {
             SOURCE
                 .prepare(
                     cell,
                     bytes,
                     if primary_first {
-                        cell::AccessRequest::for_units(context, &[], Rights::READ).unwrap()
+                        cell::AccessRequest::for_units(context, qualification, &[], Rights::READ)
+                            .unwrap()
                     } else {
-                        cell::AccessRequest::for_context(context, Rights::READ)
+                        cell::AccessRequest::for_admitted(context, qualification, Rights::READ)
                     },
                     &PEER,
                     Fast,
@@ -215,25 +227,37 @@ pub(super) fn check(
         if primary_first {
             // Cancel before Make, then acquire the same endpoints in a fresh sparse generation.
             let stale = additional;
-            owner.unproject(stale, 1).unwrap();
+            owner.nest().unproject(stale, 1).unwrap();
             issue(Command::Advance(stale, ProjectionProgress::Removed));
             assert_eq!(descriptor(peer_table), 0);
             additional = project(request, prepare(bytes)).unwrap();
             assert_ne!(stale, additional);
-            assert_eq!(owner.unproject(stale, 1), Err(nest::Error::Gone));
+            assert_eq!(owner.nest().unproject(stale, 1), Err(nest::Error::Gone));
             assert_eq!(
-                owner.unproject_authorized(stale, 1, admin, Fast),
+                owner.nest().unproject_authorized(stale, 1, admin, Fast),
                 Err(nest::Error::Gone)
             );
             let duplicate = prepare(bytes);
             assert_eq!(project(request, duplicate), Err(nest::Error::Conflict));
             PEER.cancel(duplicate, Fast).unwrap();
         }
-        assert!(
+        assert_eq!(
             owner
-                .mapping_projections(mapping.mapping())
-                .unwrap()
-                .eq([inline, additional])
+                .nest()
+                .next_mapping_projection(mapping.mapping(), None),
+            Ok(Some(inline))
+        );
+        assert_eq!(
+            owner
+                .nest()
+                .next_mapping_projection(mapping.mapping(), Some(inline)),
+            Ok(Some(additional))
+        );
+        assert_eq!(
+            owner
+                .nest()
+                .next_mapping_projection(mapping.mapping(), Some(additional)),
+            Ok(None)
         );
         assert_ne!(inline, additional);
         assert_eq!(additional.context(), context);
@@ -254,31 +278,45 @@ pub(super) fn check(
         assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, value);
         issue(Command::Read(value));
         owner
+            .nest()
             .observe_retirement(mapping.mapping(), &RECEIPT, Fast)
             .unwrap();
         let first = if primary_first { inline } else { additional };
         assert_eq!(
-            owner.observe_projection_retirement(first, 2, &FIRST_REMOVAL, Fast),
+            owner
+                .nest()
+                .observe_projection_retirement(first, 2, &FIRST_REMOVAL, Fast),
             Err(nest::Error::Scope)
         );
         owner
+            .nest()
             .observe_projection_retirement(first, 1, &FIRST_REMOVAL, Fast)
             .unwrap();
         assert_eq!(FIRST_REMOVAL.observe(first), Ok(None));
         if primary_first {
-            owner.unproject(inline, 1).unwrap();
+            owner.nest().unproject(inline, 1).unwrap();
             assert_eq!(
                 unsafe { owner.advance_projection(inline, Fast) },
                 Ok(ProjectionProgress::Removed)
             );
-            assert_eq!(owner.observe_projection(inline), Err(nest::Error::Gone));
+            assert_eq!(
+                owner.nest().observe_projection(inline),
+                Err(nest::Error::Gone)
+            );
             assert_eq!(descriptor(primary_table), 0);
-            assert!(owner.mapping_at(address.into()).unwrap().is_some());
+            assert!(
+                owner
+                    .nest()
+                    .mapping_at(owner.id(), address.into())
+                    .unwrap()
+                    .is_some()
+            );
             let removal = FIRST_REMOVAL.observe(first).unwrap().unwrap();
             assert_eq!(removal.projection, first);
             assert!(RECEIPT.observe(mapping.mapping()).unwrap().is_none());
             issue(Command::Read(value));
             let restore = owner
+                .nest()
                 .prepare_project(
                     mapping.mapping(),
                     owner.context(),
@@ -290,7 +328,11 @@ pub(super) fn check(
                 .prepare(
                     cell,
                     bytes,
-                    cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+                    cell::AccessRequest::for_admitted(
+                        owner.context(),
+                        owner.qualification().id(),
+                        Rights::READ_WRITE,
+                    ),
                     &PRIMARY,
                     Fast,
                 )
@@ -302,8 +344,9 @@ pub(super) fn check(
                 Ok(ProjectionProgress::Active)
             );
             assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, value);
-            assert_eq!(owner.unproject(inline, 1), Err(nest::Error::Gone));
+            assert_eq!(owner.nest().unproject(inline, 1), Err(nest::Error::Gone));
             owner
+                .nest()
                 .unproject_authorized(rebuilt, 1, bootstrap, Fast)
                 .unwrap();
             assert_eq!(
@@ -311,19 +354,32 @@ pub(super) fn check(
                 Ok(ProjectionProgress::Removed)
             );
             let widen = owner
+                .nest()
                 .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
                 .unwrap();
-            let input = writable(cell, bytes, context);
+            let input = writable(cell, bytes, context, owner.qualification().id());
             issue(Command::Protect(widen, Some(input), Ok(2)));
             issue(Command::Advance(additional, ProjectionProgress::Pending));
             issue(Command::Advance(additional, ProjectionProgress::Active));
             issue(Command::Write(value + 2));
             assert_eq!(unsafe { (start as *const u64).read_volatile() }, value + 2);
-            let sole = owner.mapping_projections(mapping.mapping()).unwrap();
-            assert!(sole.eq([additional]));
+            assert_eq!(
+                owner
+                    .nest()
+                    .next_mapping_projection(mapping.mapping(), None),
+                Ok(Some(additional))
+            );
+            assert_eq!(
+                owner
+                    .nest()
+                    .next_mapping_projection(mapping.mapping(), Some(additional)),
+                Ok(None)
+            );
             check_unproject(owner, additional, grant, admin);
             assert!(matches!(
-                owner.prepare_project(mapping.mapping(), context, grant, Rights::READ),
+                owner
+                    .nest()
+                    .prepare_project(mapping.mapping(), context, grant, Rights::READ),
                 Err(nest::Error::Shut)
             ));
             let closed = prepare(bytes);
@@ -335,9 +391,10 @@ pub(super) fn check(
             PEER.cancel(closed, Fast).unwrap();
         } else {
             let widen = owner
+                .nest()
                 .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
                 .unwrap();
-            let input = writable(cell, bytes, context);
+            let input = writable(cell, bytes, context, owner.qualification().id());
             let sweep = revoker.revoke().unwrap();
             issue(Command::Protect(
                 widen,
@@ -346,19 +403,25 @@ pub(super) fn check(
             ));
             PEER.cancel(input, Fast).unwrap();
             for _ in 0..12 {
-                owner.advance_revoke(&sweep, Fast).unwrap();
-                if owner.observe_projection(additional).unwrap().phase
+                owner
+                    .nest()
+                    .advance_revoke(owner.id(), &sweep, Fast)
+                    .unwrap();
+                if owner.nest().observe_projection(additional).unwrap().phase
                     == nest::ProjectionPhase::Removing
                 {
                     break;
                 }
             }
             assert_eq!(
-                owner.observe_projection(additional).unwrap().phase,
+                owner.nest().observe_projection(additional).unwrap().phase,
                 nest::ProjectionPhase::Removing
             );
             issue(Command::Advance(additional, ProjectionProgress::Removed));
-            assert_eq!(owner.observe_projection(additional), Err(nest::Error::Gone));
+            assert_eq!(
+                owner.nest().observe_projection(additional),
+                Err(nest::Error::Gone)
+            );
             assert_eq!(descriptor(peer_table), 0);
             let removal = FIRST_REMOVAL.observe(first).unwrap().unwrap();
             assert_eq!(removal.projection, first);
@@ -371,18 +434,18 @@ pub(super) fn check(
             let read = prepare(bytes);
             assert!(matches!(project(request, read), Err(nest::Error::Pend(_))));
             PEER.cancel(read, Fast).unwrap();
-            owner.begin_unmap(mapping.mapping()).unwrap();
-            owner.begin_unmap(mapping.mapping()).unwrap();
+            owner.nest().begin_unmap(mapping.mapping()).unwrap();
+            owner.nest().begin_unmap(mapping.mapping()).unwrap();
             assert_eq!(
-                owner.mapping_projection_counts(mapping.mapping()),
+                owner.nest().mapping_projection_counts(mapping.mapping()),
                 Ok((1, 1))
             );
             assert_eq!(
-                owner.observe_projection(inline).unwrap().phase,
+                owner.nest().observe_projection(inline).unwrap().phase,
                 nest::ProjectionPhase::Removing
             );
             assert_eq!(
-                owner.mapping_projection_counts(mapping.mapping()),
+                owner.nest().mapping_projection_counts(mapping.mapping()),
                 Ok((0, 1))
             );
             assert_eq!(
@@ -392,9 +455,14 @@ pub(super) fn check(
         }
         assert_eq!(descriptor(primary_table), 0);
         assert_eq!(descriptor(peer_table), 0);
-        assert_eq!(owner.mapping_at(address.into()), Ok(None));
+        assert_eq!(
+            owner.nest().mapping_at(owner.id(), address.into()),
+            Ok(None)
+        );
         assert!(matches!(
-            owner.mapping_projections(mapping.mapping()),
+            owner
+                .nest()
+                .next_mapping_projection(mapping.mapping(), None),
             Err(nest::Error::Gone)
         ));
         let receipt = RECEIPT.observe(mapping.mapping()).unwrap().unwrap();
@@ -416,7 +484,11 @@ pub(super) fn check(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &PRIMARY,
             Fast,
         )
@@ -429,13 +501,18 @@ pub(super) fn check(
         Ok(ProjectionProgress::Active)
     );
     let request = owner
+        .nest()
         .prepare_project(mapping.mapping(), context, admin, Rights::READ)
         .unwrap();
     let wrong = SOURCE
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(context, Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                context,
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &PEER,
             Fast,
         )
@@ -446,7 +523,7 @@ pub(super) fn check(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(context, Rights::READ),
+            cell::AccessRequest::for_admitted(context, owner.qualification().id(), Rights::READ),
             &PEER,
             Fast,
         )
@@ -454,18 +531,27 @@ pub(super) fn check(
     let additional = project(request, read).unwrap();
     issue(Command::Advance(additional, ProjectionProgress::Active));
     let change = owner
+        .nest()
         .prepare_protect(additional, 1, Rights::READ_WRITE, admin)
         .unwrap();
-    let input = writable(cell, bytes, context);
+    let input = writable(cell, bytes, context, owner.qualification().id());
     close_context(owner, additional, change, input);
-    assert_eq!(owner.observe_projection(additional), Err(nest::Error::Gone));
     assert_eq!(
-        owner.mapping_at(address.into()).unwrap().unwrap().id,
+        owner.nest().observe_projection(additional),
+        Err(nest::Error::Gone)
+    );
+    assert_eq!(
+        owner
+            .nest()
+            .mapping_at(owner.id(), address.into())
+            .unwrap()
+            .unwrap()
+            .id,
         mapping.mapping()
     );
     unsafe { (ADDRESS as *mut u64).write_volatile(0xca11) };
     assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, 0xca11);
-    owner.begin_unmap(mapping.mapping()).unwrap();
+    owner.nest().begin_unmap(mapping.mapping()).unwrap();
     assert_eq!(
         unsafe { owner.advance_projection(inline, Fast) },
         Ok(ProjectionProgress::Removed)
@@ -492,8 +578,7 @@ pub(super) fn check(
 // secondary has a second, independent registration under its Context branch.
 #[inline(never)]
 fn check_reserved(
-    owner: &mut NestWorker<'_, '_>,
-    issuer: &NestIssuer,
+    owner: &mut Custody<'_, '_>,
     cell: cell::CellId,
     context: nest::ContextId,
     project_grant: HoldingAccess<nest::ContextPermit>,
@@ -506,8 +591,12 @@ fn check_reserved(
     let address = InternalAddress::new(ADDRESS);
     let range = address.range(ByteLength::new(PAGE)).unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
-    let (root, ancestor) = issuer.issue_reserve(&ROOT, range.into(), Fast).unwrap();
-    let (leaf, _) = issuer
+    let (root, ancestor) = owner
+        .reserve_issuer()
+        .issue_reserve(&ROOT, range.into(), Fast)
+        .unwrap();
+    let (leaf, _) = owner
+        .reserve_issuer()
         .derive_reserve(root, &LEAF, range.into(), Fast)
         .unwrap();
     let span = owner
@@ -517,7 +606,11 @@ fn check_reserved(
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(owner.context(), Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
             &PRIMARY,
             Fast,
         )
@@ -530,20 +623,29 @@ fn check_reserved(
         Ok(ProjectionProgress::Active)
     );
     let (grant, revoker) = owner
-        .derive_context(project_grant, &CONTEXT, nest::ContextRights::Project, Fast)
+        .nest()
+        .derive_context(
+            owner.id(),
+            project_grant,
+            &CONTEXT,
+            nest::ContextRights::only(nest::ContextOperation::Project),
+            Fast,
+        )
         .unwrap();
+    let qualification = owner.qualification().id();
     let access = || {
         SOURCE
             .prepare(
                 cell,
                 bytes,
-                cell::AccessRequest::for_context(context, Rights::READ),
+                cell::AccessRequest::for_admitted(context, qualification, Rights::READ),
                 &PEER,
                 Fast,
             )
             .unwrap()
     };
     let first = owner
+        .nest()
         .prepare_project(mapping.mapping(), context, grant, Rights::READ)
         .unwrap();
     let extra = project(first, access()).unwrap();
@@ -554,12 +656,13 @@ fn check_reserved(
     let _context_sweep = revoker.revoke().unwrap();
     issue(Command::Advance(extra, ProjectionProgress::Removed));
     assert_eq!(
-        owner.observe_span(span).unwrap().phase,
+        owner.nest().observe_span(span).unwrap().phase,
         nest::SpanPhase::Open
     );
     unsafe { (ADDRESS as *mut u64).write_volatile(72) };
     assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, 72);
     let next = owner
+        .nest()
         .prepare_project(mapping.mapping(), context, admin, Rights::READ)
         .unwrap();
     let extra = project(next, access()).unwrap();
@@ -568,9 +671,10 @@ fn check_reserved(
     // A closed reservation blocks the pending Make. The accepted replacement
     // remains with the original view until that processor settles removal.
     let widening = owner
+        .nest()
         .prepare_protect(extra, 1, Rights::READ_WRITE, admin)
         .unwrap();
-    let replacement = writable(cell, bytes, context);
+    let replacement = writable(cell, bytes, context, owner.qualification().id());
     issue(Command::Protect(widening, Some(replacement), Ok(2)));
     issue(Command::Advance(extra, ProjectionProgress::Pending));
     assert_eq!(
@@ -579,37 +683,53 @@ fn check_reserved(
     );
     let sweep = ancestor.revoke().unwrap();
     for _ in 0..32 {
-        owner.advance_revoke(&sweep, Fast).unwrap();
-        if owner.observe_span(span).unwrap().phase == nest::SpanPhase::Shutting
-            && owner.observe_projection(extra).unwrap().phase == nest::ProjectionPhase::Removing
+        owner
+            .nest()
+            .advance_revoke(owner.id(), &sweep, Fast)
+            .unwrap();
+        if owner.nest().observe_span(span).unwrap().phase == nest::SpanPhase::Shutting
+            && owner.nest().observe_projection(extra).unwrap().phase
+                == nest::ProjectionPhase::Removing
         {
             break;
         }
     }
     assert_eq!(
-        owner.observe_span(span).unwrap().phase,
+        owner.nest().observe_span(span).unwrap().phase,
         nest::SpanPhase::Shutting
     );
     assert_eq!(
-        owner.observe_projection(extra).unwrap().phase,
+        owner.nest().observe_projection(extra).unwrap().phase,
         nest::ProjectionPhase::Removing
     );
     assert_eq!(
         unsafe { owner.advance_revoked_span(span, Fast) },
         Ok(Progress::Pending)
     );
-    assert_eq!(owner.observe_projection(inline), Err(nest::Error::Gone));
+    assert_eq!(
+        owner.nest().observe_projection(inline),
+        Err(nest::Error::Gone)
+    );
     assert_eq!(
         unsafe { owner.advance_revoked_span(span, Fast) },
         Ok(Progress::Pending)
     );
-    assert!(owner.mapping_at(address.into()).unwrap().is_some());
+    assert!(
+        owner
+            .nest()
+            .mapping_at(owner.id(), address.into())
+            .unwrap()
+            .is_some()
+    );
     issue(Command::Advance(extra, ProjectionProgress::Removed));
     assert_eq!(
         unsafe { owner.advance_revoked_span(span, Fast) },
         Ok(Progress::Retired)
     );
-    assert_eq!(owner.mapping_at(address.into()), Ok(None));
+    assert_eq!(
+        owner.nest().mapping_at(owner.id(), address.into()),
+        Ok(None)
+    );
     assert_eq!(
         unsafe { mapping::descriptor((peer_table.store, peer_table.id), ADDRESS) },
         0
@@ -625,12 +745,17 @@ fn check_reserved(
     );
 }
 
-fn writable(cell: cell::CellId, bytes: ByteRange, context: nest::ContextId) -> AccessId {
+fn writable(
+    cell: cell::CellId,
+    bytes: ByteRange,
+    context: nest::ContextId,
+    qualification: nest::QualificationId,
+) -> AccessId {
     SOURCE
         .prepare(
             cell,
             bytes,
-            cell::AccessRequest::for_context(context, Rights::READ_WRITE),
+            cell::AccessRequest::for_admitted(context, qualification, Rights::READ_WRITE),
             &PEER,
             Fast,
         )
@@ -639,7 +764,7 @@ fn writable(cell: cell::CellId, bytes: ByteRange, context: nest::ContextId) -> A
 
 #[inline(never)]
 fn check_protect(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut Custody<'_, '_>,
     extra: ProjectionId,
     cell: cell::CellId,
     project: HoldingAccess<nest::ContextPermit>,
@@ -649,43 +774,59 @@ fn check_protect(
     static PARENT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let (parent, revoke) = owner
-        .derive_context(admin, &PARENT, nest::ContextRights::Protect, Fast)
+        .nest()
+        .derive_context(
+            owner.id(),
+            admin,
+            &PARENT,
+            nest::ContextRights::only(nest::ContextOperation::Protect),
+            Fast,
+        )
         .unwrap();
     let (protect, _) = owner
-        .derive_context(parent, &CHILD, nest::ContextRights::Protect, Fast)
+        .nest()
+        .derive_context(
+            owner.id(),
+            parent,
+            &CHILD,
+            nest::ContextRights::only(nest::ContextOperation::Protect),
+            Fast,
+        )
         .unwrap();
     let denied = owner
+        .nest()
         .prepare_protect(extra, 1, Rights::READ_WRITE, project)
         .unwrap();
     let widen = owner
+        .nest()
         .prepare_protect(extra, 1, Rights::READ_WRITE, protect)
         .unwrap();
     let bytes = ByteRange::new(ByteOffset::new(0), ByteOffset::new(PAGE)).unwrap();
     let other = ByteRange::new(ByteOffset::new(PAGE), ByteOffset::new(2 * PAGE)).unwrap();
-    let wrong = writable(cell, other, extra.context());
+    let wrong = writable(cell, other, extra.context(), owner.qualification().id());
     issue(Command::Protect(
         widen,
         Some(wrong),
         Err(nest::Error::Cell(cell::Error::Scope)),
     ));
     PEER.cancel(wrong, Fast).unwrap();
-    let wrong = writable(cell, bytes, owner.context());
+    let wrong = writable(cell, bytes, owner.context(), owner.qualification().id());
     issue(Command::Protect(
         widen,
         Some(wrong),
         Err(nest::Error::Cell(cell::Error::Scope)),
     ));
     PEER.cancel(wrong, Fast).unwrap();
-    let input = writable(cell, bytes, extra.context());
+    let input = writable(cell, bytes, extra.context(), owner.qualification().id());
     issue(Command::Protect(
         denied,
         Some(input),
         Err(nest::Error::Scope),
     ));
     assert_eq!(PEER.observe(), Ok(Some(input)));
-    let original = owner.observe_projection(extra).unwrap();
+    let original = owner.nest().observe_projection(extra).unwrap();
     issue(Command::Protect(widen, Some(input), Ok(2)));
-    let accepted = owner.observe_projection(extra).unwrap();
+    let accepted = owner.nest().observe_projection(extra).unwrap();
     assert_eq!(accepted.access, original.access);
     assert_eq!(accepted.target_access, Some(input));
     revoke.revoke().unwrap();
@@ -696,12 +837,13 @@ fn check_protect(
     issue(Command::Advance(extra, ProjectionProgress::Active));
     issue(Command::Write(73));
     assert_eq!(unsafe { (ADDRESS as *const u64).read_volatile() }, 73);
-    let wide = owner.observe_projection(extra).unwrap();
+    let wide = owner.nest().observe_projection(extra).unwrap();
     assert_eq!(
         (wide.revision, wide.rights, wide.access),
         (2, Rights::READ_WRITE, input)
     );
     let closed = owner
+        .nest()
         .prepare_protect(extra, 2, Rights::READ, protect)
         .unwrap();
     issue(Command::Protect(
@@ -710,6 +852,7 @@ fn check_protect(
         Err(nest::Error::Pend(pend::Error::Revoked)),
     ));
     let narrow = owner
+        .nest()
         .prepare_protect(extra, 2, Rights::READ, admin)
         .unwrap();
     issue(Command::Protect(narrow, None, Ok(3)));
@@ -717,7 +860,7 @@ fn check_protect(
     assert_eq!(descriptor(), 0);
     issue(Command::Advance(extra, ProjectionProgress::Active));
     issue(Command::Read(73));
-    let narrow_view = owner.observe_projection(extra).unwrap();
+    let narrow_view = owner.nest().observe_projection(extra).unwrap();
     assert_eq!(
         (narrow_view.revision, narrow_view.rights, narrow_view.access),
         (3, Rights::READ, input)
@@ -743,7 +886,7 @@ pub(super) fn reject_closed_context(request: nest::ProtectRequest, input: Access
 // and discharge it even if that delegate disappears before native removal.
 #[inline(never)]
 fn check_unproject(
-    owner: &mut NestWorker<'_, '_>,
+    owner: &mut Custody<'_, '_>,
     id: ProjectionId,
     project: HoldingAccess<nest::ContextPermit>,
     admin: HoldingAccess<nest::ContextPermit>,
@@ -752,45 +895,72 @@ fn check_unproject(
     static CHILD: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     static DUTY: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let (parent, revoke) = owner
-        .derive_context(admin, &PARENT, nest::ContextRights::Unproject, Fast)
+        .nest()
+        .derive_context(
+            owner.id(),
+            admin,
+            &PARENT,
+            nest::ContextRights::only(nest::ContextOperation::Unproject),
+            Fast,
+        )
         .unwrap();
     let (child, _) = owner
-        .derive_context(parent, &CHILD, nest::ContextRights::Unproject, Fast)
+        .nest()
+        .derive_context(
+            owner.id(),
+            parent,
+            &CHILD,
+            nest::ContextRights::only(nest::ContextOperation::Unproject),
+            Fast,
+        )
         .unwrap();
     let (delegate, release) = owner
-        .derive_context(admin, &DUTY, nest::ContextRights::Unproject, Fast)
+        .nest()
+        .derive_context(
+            owner.id(),
+            admin,
+            &DUTY,
+            nest::ContextRights::only(nest::ContextOperation::Unproject),
+            Fast,
+        )
         .unwrap();
-    let change = owner.prepare_protect(id, 2, Rights::READ, admin).unwrap();
+    let change = owner
+        .nest()
+        .prepare_protect(id, 2, Rights::READ, admin)
+        .unwrap();
     issue(Command::Protect(change, None, Ok(3)));
     issue(Command::Advance(id, ProjectionProgress::Pending));
     assert_eq!(
-        owner.unproject_authorized(id, 2, project, Fast),
+        owner.nest().unproject_authorized(id, 2, project, Fast),
         Err(nest::Error::Scope)
     );
     revoke.revoke().unwrap();
     assert_eq!(
-        owner.unproject_authorized(id, 2, child, Fast),
+        owner.nest().unproject_authorized(id, 2, child, Fast),
         Err(nest::Error::Pend(pend::Error::Revoked))
     );
     assert_eq!(
-        owner.unproject_authorized(id, 3, delegate, Fast),
+        owner.nest().unproject_authorized(id, 3, delegate, Fast),
         Err(nest::Error::State)
     );
-    let old = owner.observe_projection(id).unwrap();
+    let old = owner.nest().observe_projection(id).unwrap();
     assert_eq!(old.phase, nest::ProjectionPhase::Protecting);
     assert_eq!(old.target, Some((3, Rights::READ)));
-    owner.unproject_authorized(id, 2, delegate, Fast).unwrap();
+    owner
+        .nest()
+        .unproject_authorized(id, 2, delegate, Fast)
+        .unwrap();
     release.revoke().unwrap();
     delegate.release().unwrap();
     child.release().unwrap();
     parent.release().unwrap();
     let original = owner
-        .mapping_projections(id.mapping())
+        .nest()
+        .next_mapping_projection(id.mapping(), None)
         .unwrap()
-        .next()
         .unwrap();
     assert_eq!(original, id);
-    let removing = owner.observe_projection(original).unwrap();
+    let removing = owner.nest().observe_projection(original).unwrap();
     assert_eq!(removing.phase, nest::ProjectionPhase::Removing);
     assert_eq!((removing.access, removing.target), (old.access, old.target));
 }

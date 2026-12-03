@@ -10,6 +10,21 @@ use limen_treaty::model::{PhysicalAddress, PhysicalRange};
 #[cfg(target_arch = "riscv64")]
 #[path = "../../../tests/entry/boot/sbi/mod.rs"]
 mod native;
+
+#[cfg(target_os = "uefi")]
+#[path = "../../../benches/metal/machine/stack.rs"]
+mod stack;
+
+#[cfg(target_os = "uefi")]
+static mut WATERMARK: Option<stack::Watermark> = None;
+
+#[cfg(target_os = "uefi")]
+fn measured_complete() -> ! {
+    // The original major's normal completion owns this last observation.
+    let watermark = unsafe { (&mut *(&raw mut WATERMARK)).take().unwrap() };
+    watermark.report("boot-handoff");
+    guest::finish()
+}
 #[cfg(target_os = "uefi")]
 #[path = "../../../tests/entry/boot/uefi/mod.rs"]
 mod native;
@@ -49,6 +64,11 @@ guest::entry! {
             native::check(boot);
         }
         #[cfg(target_os = "uefi")]
-        native::check(boot, guest::finish)
+        if option_env!("LIMEN_MEMORY_MEASUREMENT").is_some() {
+            unsafe { WATERMARK = Some(stack::Watermark::paint(boot.stack_range())); }
+            native::check(boot, measured_complete)
+        } else {
+            native::check(boot, guest::finish)
+        }
     },
 }

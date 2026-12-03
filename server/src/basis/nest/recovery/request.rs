@@ -8,7 +8,7 @@ use crate::basis::{
     pend::{Registration, UseTarget},
 };
 use crate::metal::identity::treaty::{Generation, Key, Slot};
-use limen_treaty::model::InternalAddress;
+use limen_treaty::model::NestAddress;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecoveryRequestId(Key<NestId>);
@@ -23,7 +23,7 @@ pub struct RecoveryAttempt {
 pub struct RecoveryAddress {
     pub context: ContextId,
     pub span: SpanId,
-    pub address: InternalAddress,
+    pub address: NestAddress,
     pub access: Rights,
 }
 
@@ -46,20 +46,19 @@ pub enum RecoveryDecision {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::basis::nest) struct Request {
-    pub(in crate::basis::nest) attempt: RecoveryAttempt,
-    pub(in crate::basis::nest) terms: RecoveryAddress,
-    #[cfg(target_arch = "riscv64")]
-    pub(in crate::basis::nest) delivered: bool,
-    pub(in crate::basis::nest) decision: RecoveryDecision,
-    pub(in crate::basis::nest) grant: Option<Registration>,
+pub(crate) struct Request {
+    pub(crate) attempt: RecoveryAttempt,
+    pub(crate) terms: RecoveryAddress,
+    pub(crate) delivered: bool,
+    pub(crate) decision: RecoveryDecision,
+    pub(crate) grant: Option<Registration>,
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::basis::nest) struct Entry {
+pub(crate) struct Entry {
     generation: Option<Generation>,
     current: Option<Request>,
-    pub(in crate::basis::nest) origin: Option<(MappingId, HeldAt, ContentPublication)>,
+    pub(crate) origin: Option<(MappingId, HeldAt, ContentPublication)>,
 }
 pub struct RecoveryRequests<const N: usize>([Entry; N]);
 
@@ -81,10 +80,7 @@ impl<const N: usize> Default for RecoveryRequests<N> {
 }
 
 impl super::super::State {
-    pub(in crate::basis::nest) fn request(
-        &mut self,
-        attempt: RecoveryAttempt,
-    ) -> Result<&mut Request, Error> {
+    pub(crate) fn request(&mut self, attempt: RecoveryAttempt) -> Result<&mut Request, Error> {
         self.requests
             .get_mut(attempt.request.0.slot().index())
             .and_then(|s| s.current.as_mut())
@@ -98,7 +94,7 @@ impl super::super::State {
             .find(|r| r.terms.span == span && r.grant.is_some())
             .map(|r| r.attempt)
     }
-    pub(in crate::basis::nest) fn revoke_recovery(
+    pub(crate) fn revoke_recovery(
         &mut self,
         nest: NestId,
         target: UseTarget,
@@ -191,7 +187,10 @@ impl Nest {
 
     /// Close any undecided trusted attempt in the same Turn as the Unit's End.
     /// The continuous grant remains discoverable until finish_end releases it.
-    #[cfg(target_arch = "riscv64")]
+    #[allow(
+        dead_code,
+        reason = "original fault cleanup remains compiled without a native continuation provider"
+    )]
     pub(crate) fn close_fault_attempt(
         &self,
         id: RecoveryRequestId,
@@ -210,7 +209,10 @@ impl Nest {
         }
     }
 
-    #[cfg(target_arch = "riscv64")]
+    #[allow(
+        dead_code,
+        reason = "original fault cleanup remains compiled without a native continuation provider"
+    )]
     pub(crate) fn cancel_original_request(&self, id: RecoveryRequestId) -> Result<(), Error> {
         let attempt = self.state.acquire(|s| {
             s.requests
@@ -241,7 +243,6 @@ impl Nest {
         mode: TurnMode,
     ) -> Result<RecoveryAttempt, Error> {
         let retry = self.prepare_retry(attempt)?;
-        #[cfg(target_arch = "riscv64")]
         if retry.original.delivered {
             // A trusted Copy successor must also update the Unit and deliver
             // its new descriptor in the same commit as this generation.
@@ -250,7 +251,7 @@ impl Nest {
         let mut space = TurnWorkspace::<{ 4 + 2 * pend::MAX_DEPTH }>::new();
         let mut plan = space.plan();
         retry.plan(&mut plan)?;
-        plan.acquire(mode, |held| retry.commit(held))?
+        plan.acquire(mode, |held| retry.commit(held, false))?
     }
 
     pub(super) fn prepare_retry(&self, attempt: RecoveryAttempt) -> Result<Retry<'_>, Error> {
@@ -404,7 +405,6 @@ impl<'nest> RequestAdmission<'nest> {
             terms,
             decision: RecoveryDecision::Waiting,
             grant: Some(grant),
-            #[cfg(target_arch = "riscv64")]
             delivered: false,
         });
         Ok(attempt)
@@ -432,6 +432,7 @@ impl<'a> Retry<'a> {
     pub(super) fn commit(
         &self,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
+        delivered: bool,
     ) -> Result<RecoveryAttempt, Error> {
         self.source.validate(held).map_err(Error::Flat)?;
         self.grant.check_admission(held).map_err(Error::Pend)?;
@@ -441,6 +442,9 @@ impl<'a> Retry<'a> {
         let state = held.access(&self.nest.state).expect("original Nest");
         state.check_recovery_address(self.original.terms)?;
         let r = state.request(self.original.attempt)?;
+        if r.delivered != delivered {
+            return Err(Error::Scope);
+        }
         if r.decision != RecoveryDecision::Waiting || r.grant != Some(self.grant) {
             return Err(Error::State);
         }

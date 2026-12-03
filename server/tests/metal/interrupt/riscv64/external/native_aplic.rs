@@ -23,7 +23,7 @@ use limen_server::{
                 timer::{self, State, Timer},
             },
         },
-        memory::access::treaty::device::DeviceWindow,
+        memory::access::treaty::register::RegisterWindow,
     },
 };
 use limen_treaty::model::InternalAddress;
@@ -145,12 +145,12 @@ fn timer_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) {
     boot_diagnostic::write("PASS sbi-timer received=3 runtime=1 cleared=3 states=1 rejected=1\n");
 }
 
-fn uart_read(window: &mut DeviceWindow<'_>, register: usize) -> u8 {
+fn uart_read(window: &mut RegisterWindow<'_>, register: usize) -> u8 {
     // The test owns the QEMU ns16550a byte register window during this step.
     unsafe { window.read_u8(register) }.unwrap()
 }
 
-fn uart_write(window: &mut DeviceWindow<'_>, register: usize, value: u8) {
+fn uart_write(window: &mut RegisterWindow<'_>, register: usize, value: u8) {
     unsafe {
         window.write_u8(register, value).unwrap();
         core::arch::asm!("fence iorw, iorw", options(nostack));
@@ -178,7 +178,7 @@ fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) 
     // Bare QEMU virt supplies this exact device mapping; the fixture owns
     // the register accesses, and uses no firmware console during reception.
     let mut serial =
-        unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap();
+        unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap();
     let route = domain_description.route(&tree, uart).unwrap();
     assert_eq!(route.mode(), Mode::LevelHigh);
     assert_eq!(uart_read(&mut serial, 3) & 0x80, 0, "DLAB must be clear");
@@ -192,7 +192,8 @@ fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) 
     // supervisor domain delegated by OpenSBI establish this test's ownership.
     let counter = unsafe { Counter::admit(timebase, boot.processor() as u64) }.unwrap();
     let clock = counter.clock();
-    let mut mapping = unsafe { DeviceWindow::admit(domain_description.registers(), base) }.unwrap();
+    let mut mapping =
+        unsafe { RegisterWindow::admit(domain_description.registers(), base) }.unwrap();
     assert_eq!(mapping.physical(), domain_description.registers());
     assert!(mapping.supports_u32(0));
     assert!(!mapping.supports_u32(1));
@@ -200,7 +201,7 @@ fn external_test(boot: &Boot<'_>, local: &mut Reception, wrong: &mut Reception) 
     assert!(!mapping.supports_u32(end));
     assert!(!mapping.supports_u32(usize::MAX));
     // All of these requests fail before an actual bus access.
-    use limen_server::metal::memory::access::treaty::device::Error as DeviceError;
+    use limen_server::metal::memory::access::treaty::register::Error as DeviceError;
     assert_eq!(unsafe { mapping.read_u32(1) }, Err(DeviceError::Range));
     assert_eq!(
         unsafe { mapping.write_u32(end, 0) },

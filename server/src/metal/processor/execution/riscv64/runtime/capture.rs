@@ -98,7 +98,7 @@ extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
         return false;
     };
     let mut returning = None;
-    if let Some(fault) = super::PageFaultCause::from_scause(cause) {
+    if let Some(fault) = super::fault::from_scause(cause) {
         let (address, satp): (usize, u64);
         unsafe {
             core::arch::asm!("csrr {}, stval","csrr {}, satp",out(reg) address,out(reg) satp,options(nomem,nostack));

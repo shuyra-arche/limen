@@ -3,7 +3,7 @@
 use core::{marker::PhantomData, num::NonZeroU64};
 
 #[cfg(limen_target)]
-use crate::metal::memory::access::treaty::device::DeviceWindow;
+use crate::metal::memory::access::treaty::register::RegisterWindow;
 use crate::metal::processor::treaty::ProcessorId;
 
 #[cfg(any(limen_target, test))]
@@ -33,8 +33,8 @@ enum Read {
     Register(unsafe fn() -> u64),
     #[cfg(limen_target)]
     Mapped {
-        window: DeviceWindow<'static>,
-        observe: fn(&DeviceWindow<'_>) -> Option<u64>,
+        window: RegisterWindow<'static>,
+        observe: fn(&RegisterWindow<'_>) -> Option<u64>,
     },
 }
 
@@ -70,8 +70,8 @@ impl Counter {
     pub(super) fn mapped(
         processor: ProcessorId,
         frequency: NonZeroU64,
-        window: DeviceWindow<'static>,
-        observe: fn(&DeviceWindow<'_>) -> Option<u64>,
+        window: RegisterWindow<'static>,
+        observe: fn(&RegisterWindow<'_>) -> Option<u64>,
     ) -> Self {
         Self {
             processor,

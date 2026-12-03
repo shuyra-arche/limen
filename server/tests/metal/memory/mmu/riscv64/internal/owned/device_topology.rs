@@ -1,5 +1,6 @@
 //! Revalidate a proposed expansion while the original EDU command is draining.
 use super::{Controls, DeviceTree, RID, nest};
+use limen_server::cross::mapping::external;
 
 fn put_word(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
@@ -12,7 +13,7 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
 pub(in super::super) fn check_group_expansion(
     tree: &DeviceTree<'_>,
     controls: Controls<'_>,
-    source: &nest::RequesterSlot,
+    source: &external::RequesterSlot,
 ) {
     source
         .recheck_pair(tree, controls.host, [RID, super::PEER_RID])

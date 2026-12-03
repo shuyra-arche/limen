@@ -2,7 +2,7 @@
 
 mod capture;
 mod fault;
-pub use fault::{PageFault, PageFaultCause, PageFaultReport};
+pub use fault::{PageFault, PageFaultReport};
 mod installation;
 mod material;
 

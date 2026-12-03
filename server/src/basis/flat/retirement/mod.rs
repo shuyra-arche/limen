@@ -131,7 +131,7 @@ impl Flat {
                 return Err(Error::Gone);
             }
             match *record {
-                Record::Ready { holding, .. } => Ok(Some(holding)),
+                Record::Held { holding, .. } => Ok(Some(holding)),
                 Record::Shutting(_) => Ok(None),
                 _ => Err(Error::Gone),
             }
@@ -143,7 +143,7 @@ impl Flat {
         }
         plan.acquire(mode, |held| {
             let (binding, holding) = match *delete.record(held)? {
-                Record::Ready { binding, holding } => (binding, holding),
+                Record::Held { binding, holding } => (binding, holding),
                 Record::Shutting(_) => return Ok(()),
                 Record::Retired(_) => return Err(Error::Gone),
                 Record::Vacant => unreachable!("validated retirement record"),

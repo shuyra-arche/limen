@@ -4,12 +4,12 @@ use core::{
     ptr::NonNull,
     sync::atomic::{AtomicBool, Ordering},
 };
-use limen_server::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
+use limen_server::metal::memory::access::treaty::command::{CommandControl, Direction};
 use limen_server::{
-    basis::cell::fixed_dma::{Grant, Group, Member, Progress},
+    metal::memory::mmu::external::iommu::fixed::{Grant, Group, Member, Progress},
     metal::{
         memory::{
-            access::treaty::{device::DeviceWindow, ram::MappedRange},
+            access::treaty::{ram::MappedRange, register::RegisterWindow},
             mmu::external::iommu::{DeviceOrder, Error},
         },
         platform::description::treaty::devicetree::{DeviceTree, Node},
@@ -28,19 +28,19 @@ struct Port {
     device: pci::edu::Edu,
     delayed: bool,
 }
-unsafe impl RequesterDma for Port {
-    fn supports(&self, start: ExternalAddress, bytes: ByteLength, direction: DmaDirection) -> bool {
+unsafe impl CommandControl for Port {
+    fn supports(&self, start: ExternalAddress, bytes: ByteLength, direction: Direction) -> bool {
         self.device.supports(start, bytes, direction)
     }
     unsafe fn submit(
         &mut self,
         start: ExternalAddress,
         bytes: ByteLength,
-        direction: DmaDirection,
+        direction: Direction,
     ) -> bool {
         let accepted = unsafe { self.device.submit(start, bytes, direction) };
         // Deliver the real second write, then withhold its acknowledgement.
-        accepted && !(self.delayed && direction == DmaDirection::WriteMemory)
+        accepted && !(self.delayed && direction == Direction::WriteMemory)
     }
     fn drained(&mut self) -> bool {
         self.device.drained() && !(self.delayed && HOLD.load(Ordering::Acquire))
@@ -48,13 +48,13 @@ unsafe impl RequesterDma for Port {
 }
 
 fn epoch(
-    window: DeviceWindow<'static>,
+    window: RegisterWindow<'static>,
     host: Node<'_, '_>,
     controller: Node<'_, '_>,
     endpoints: [pci::Edu; 2],
     words: [*mut u32; 2],
-    direction: DmaDirection,
-) -> (DeviceWindow<'static>, [pci::Edu; 2]) {
+    direction: Direction,
+) -> (RegisterWindow<'static>, [pci::Edu; 2]) {
     let inputs = endpoints.each_ref().map(pci::Edu::input);
     let ranges = words.map(|p| {
         ExternalAddress::new(p.addr() as u64)
@@ -122,7 +122,7 @@ fn epoch(
 type Original = Group<'static, Port, 2>;
 static mut OWNER: Option<Original> = None;
 
-fn start(inputs: [u32; 2], ranges: [ExternalRange; 2], direction: DmaDirection) {
+fn start(inputs: [u32; 2], ranges: [ExternalRange; 2], direction: Direction) {
     let group = unsafe { (*(&raw mut OWNER)).as_mut() }.unwrap();
     group.open().unwrap();
     assert_eq!(super::retry(|| group.advance()), Progress::Open);
@@ -135,8 +135,8 @@ fn start(inputs: [u32; 2], ranges: [ExternalRange; 2], direction: DmaDirection) 
         Err(Error::Address)
     );
     let other_direction = match direction {
-        DmaDirection::ReadMemory => DmaDirection::WriteMemory,
-        DmaDirection::WriteMemory => DmaDirection::ReadMemory,
+        Direction::ReadMemory => Direction::WriteMemory,
+        Direction::WriteMemory => Direction::ReadMemory,
     };
     assert_eq!(
         group.submit(inputs[0], ranges[0], other_direction),
@@ -149,7 +149,7 @@ fn start(inputs: [u32; 2], ranges: [ExternalRange; 2], direction: DmaDirection) 
     );
     for i in 0..2 {
         let result = group.submit(inputs[i], ranges[i], direction);
-        if i == 1 && direction == DmaDirection::WriteMemory {
+        if i == 1 && direction == Direction::WriteMemory {
             assert_eq!(result, Err(Error::Unconfirmed));
         } else {
             result.unwrap();
@@ -164,8 +164,8 @@ fn start(inputs: [u32; 2], ranges: [ExternalRange; 2], direction: DmaDirection) 
 fn finish(
     inputs: [u32; 2],
     ranges: [ExternalRange; 2],
-    direction: DmaDirection,
-) -> (DeviceWindow<'static>, [Member<Port>; 2]) {
+    direction: Direction,
+) -> (RegisterWindow<'static>, [Member<Port>; 2]) {
     let original = unsafe { &mut *(&raw mut OWNER) };
     let group = original.as_mut().unwrap();
     HOLD.store(true, Ordering::Release);
@@ -194,7 +194,7 @@ fn finish(
     }
     assert_eq!(
         group.completion(inputs[1]).unwrap(),
-        Some(direction == DmaDirection::ReadMemory)
+        Some(direction == Direction::ReadMemory)
     );
     assert_eq!(group.open(), Err(Error::Mode));
     original.take().unwrap().release().ok().unwrap()
@@ -211,9 +211,9 @@ pub(super) fn check_topology(tree: &DeviceTree<'_>) {
 
 pub(super) fn check(
     tree: &DeviceTree<'_>,
-    mut window: DeviceWindow<'static>,
+    mut window: RegisterWindow<'static>,
     endpoints: [pci::Edu; 2],
-) -> (DeviceWindow<'static>, [pci::Edu; 2]) {
+) -> (RegisterWindow<'static>, [pci::Edu; 2]) {
     let host = tree
         .nodes()
         .find(|node| node.compatible(b"pci-host-ecam-generic").unwrap() && node.enabled().unwrap())
@@ -239,7 +239,7 @@ pub(super) fn check(
         controller,
         endpoints,
         words,
-        DmaDirection::ReadMemory,
+        Direction::ReadMemory,
     );
     for (word, pattern) in words.into_iter().zip(PATTERNS) {
         unsafe { word.write_volatile(!pattern) };
@@ -251,7 +251,7 @@ pub(super) fn check(
         controller,
         endpoints,
         words,
-        DmaDirection::WriteMemory,
+        Direction::WriteMemory,
     );
     for (word, pattern) in words.into_iter().zip(PATTERNS) {
         assert_eq!(unsafe { word.read_volatile() }, pattern);

@@ -1,6 +1,6 @@
 //! GICR geometry and an independently held frame for each described PE.
 use super::GicV3;
-use crate::metal::memory::access::treaty::device::DeviceWindow;
+use crate::metal::memory::access::treaty::register::RegisterWindow;
 use core::marker::PhantomData;
 use limen_treaty::model::{ByteLength, PhysicalAddress, PhysicalRange};
 
@@ -111,7 +111,7 @@ fn scan(
 /// Frame can coexist with every other Frame from this domain.
 pub struct Redistributor<'map, 'records> {
     domain: PhysicalRange,
-    remaining: Option<DeviceWindow<'map>>,
+    remaining: Option<RegisterWindow<'map>>,
     records: &'records [Slot],
     next: usize,
 }
@@ -125,7 +125,7 @@ impl<'map, 'records> Redistributor<'map, 'records> {
     /// Keep the original physical domain and mapping stable throughout use.
     pub unsafe fn admit(
         gic: GicV3<'_>,
-        mut mapping: DeviceWindow<'map>,
+        mut mapping: RegisterWindow<'map>,
         records: &'records mut [Slot],
     ) -> Result<Self, Failure> {
         let domain = gic.redistributor();
@@ -188,7 +188,7 @@ impl<'map> Iterator for Redistributor<'map, '_> {
 pub struct Frame<'map> {
     geometry: Geometry,
     domain: PhysicalRange,
-    mapping: DeviceWindow<'map>,
+    mapping: RegisterWindow<'map>,
     private: [input::State; 32],
     // CPU Interface borrows and local mappings may change while this frame lives.
     pub(super) claim_round: u64,
@@ -274,8 +274,8 @@ impl<'origin> FrameHandoff<'origin> {
     /// Failure returns the untouched frame authority and new local window.
     pub fn attach<'map>(
         self,
-        mut mapping: DeviceWindow<'map>,
-    ) -> Result<Frame<'map>, (Self, DeviceWindow<'map>, Failure)>
+        mut mapping: RegisterWindow<'map>,
+    ) -> Result<Frame<'map>, (Self, RegisterWindow<'map>, Failure)>
     where
         'origin: 'map,
     {

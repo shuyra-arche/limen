@@ -127,7 +127,8 @@ impl Flat {
         let result = holding_request(ticket, input, || {
             let cell = source.disposition(id)?;
             let range = self.range(at, cell)?;
-            let mut workspace = TurnWorkspace::<{ 3 + HOLDING_TURNS }>::new();
+            // Flat, original construction, Cell, request, and the full Holding path.
+            let mut workspace = TurnWorkspace::<{ 4 + HOLDING_TURNS }>::new();
             let mut plan = workspace.plan();
             plan.insert(&self.slot.state).expect("target Flat");
             source.plan_disposition(&mut plan);

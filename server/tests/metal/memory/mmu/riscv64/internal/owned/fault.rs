@@ -54,7 +54,7 @@ fn denied(current: &mut Current) -> u64 {
 }
 pub(super) fn check(
     exec: &'static Resident,
-    nest: &'static Nest,
+    slot: &limen_server::cross::mapping::internal::ContextSlot,
     context: nest::ContextId,
     permit: pend::HoldingAccess<nest::ContextPermit>,
 ) {
@@ -73,7 +73,13 @@ pub(super) fn check(
         ),
     ] {
         let unit = unsafe {
-            handoff::create_with_context_permit(&exec.units, entry, nest, context, permit, None)
+            handoff::create_with_context_permit(
+                &exec.units,
+                entry,
+                slot.execution_binding(context).unwrap(),
+                permit,
+                None,
+            )
         }
         .unwrap();
         handoff::submit(&exec.units, &exec.room, unit).unwrap();

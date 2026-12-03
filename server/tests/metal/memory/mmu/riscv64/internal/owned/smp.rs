@@ -13,6 +13,7 @@ use guest::execution::Resident;
 use limen_server::basis::unit::KernelProfile;
 use limen_server::cross::cage::{CageSource, SourceError};
 use limen_server::cross::execution::{self as handoff, Current, KernelBinding};
+use limen_server::cross::mapping::internal::{ContextSlot, Progress as CpuProgress};
 use limen_server::metal::processor::treaty::RuntimeEntry;
 
 use limen_server::{
@@ -21,12 +22,15 @@ use limen_server::{
             self, CageOwner, CageRef, CageStorage, CloseProgress, LocalHandle, LocalReceive,
             Segment,
         },
-        nest::{NestIssuer, NestReserve},
+        nest::NestReserve,
         pend::DirectSlot,
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitRecord},
     },
-    cross::delivery::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
+    cross::{
+        ReserveIssuer,
+        delivery::{Error as DeliveryError, ReserveDelivery, share_reserve_to_cage},
+    },
     entry::boot::Boot,
     metal::{
         chrono::riscv64::description::RiscvTimebase,
@@ -80,7 +84,7 @@ static mut TARGET_OWNER: MaybeUninit<CageOwner> = MaybeUninit::uninit();
 static ROOT: DirectSlot<NestReserve> = DirectSlot::new();
 static PATH: [DirectSlot<NestReserve>; 3] = [const { DirectSlot::new() }; 3];
 static UNIT: TurnLock<Option<UnitWork>> = TurnLock::new(None);
-static PREPARED: TurnLock<Option<[ReserveDelivery<'static>; 2]>> = TurnLock::new(None);
+static PREPARED: TurnLock<Option<[ReserveDelivery; 2]>> = TurnLock::new(None);
 
 static FIRST_CAGE: CageStorage = CageStorage::new();
 static SECOND_CAGE: CageStorage = CageStorage::new();
@@ -90,7 +94,7 @@ static mut GROUPS: [GroupSlot<'static, Segment>; 1] = [const { GroupSlot::EMPTY 
 static mut POOL: MaybeUninit<CagePool> = MaybeUninit::uninit();
 const POOL_BASE: u64 = 0x8431_0000;
 
-type FrozenRoot = limen_server::metal::memory::mmu::internal::RetainedRoot<super::CellPage>;
+type FrozenRoot = limen_server::metal::memory::mmu::internal::QualifiedRoot<super::CellPage>;
 static RETURNED_ROOT: TurnLock<Option<FrozenRoot>> = TurnLock::new(None);
 
 /// The major keeps the checked firmware bytes mapped until this handshake
@@ -149,7 +153,7 @@ fn use_root(root: FrozenRoot, firmware: core::ops::Range<usize>) {
         .unwrap();
 }
 
-use limen_server::basis::nest::{ContextId, CpuContextSlot, CpuProgress, Nest};
+use limen_server::basis::nest::{ContextId, Nest};
 use limen_server::metal::memory::mmu::treaty::LocalContext;
 use limen_treaty::model::PhysicalAddress;
 
@@ -164,7 +168,7 @@ pub(super) fn fault_sign() -> &'static FaultSign {
     unsafe { (&*(&raw const SIGN)).assume_init_ref() }
 }
 static mut PEER_CONTROL: MaybeUninit<LocalContext<'static>> = MaybeUninit::uninit();
-static mut PEER_CONTEXT: MaybeUninit<CpuContextSlot> = MaybeUninit::uninit();
+static mut PEER_CONTEXT: MaybeUninit<ContextSlot> = MaybeUninit::uninit();
 
 pub(super) fn peer() -> usize {
     PEER.load(Relaxed)
@@ -201,8 +205,8 @@ pub(super) fn finish_shared() {
     await_flag(&DONE, "peer returned its shared root installation");
 }
 
-pub(super) fn check_fault(nest: &'static Nest, context: ContextId, permit: ContextGrant) {
-    issue(Work::Fault(nest, context, permit));
+pub(super) fn check_fault(context: ContextId, permit: ContextGrant) {
+    issue(Work::Fault(context, permit));
     await_flag(&DONE, "peer checked original fault frames");
 }
 
@@ -222,6 +226,21 @@ pub(super) fn run_projection() {
 pub(super) fn claim_context(nest: &'static Nest, id: ContextId) {
     issue(Work::ClaimContext(nest, id));
     await_flag(&DONE, "peer claimed original Context");
+}
+
+pub(super) fn close_installation(
+    nest: &'static Nest,
+    id: ContextId,
+    close: ContextGrant,
+    claim_first: bool,
+) {
+    issue(Work::CloseInstallation(nest, id, close, claim_first));
+    await_flag(&DONE, "original installation claim settled after close");
+}
+
+pub(super) fn check_closed_qualification(nest: &'static Nest, id: ContextId) {
+    issue(Work::ClosedQualification(nest, id));
+    await_flag(&DONE, "qualification alone denied original installation");
 }
 
 pub(super) fn withdraw_context(id: ContextId) {
@@ -256,10 +275,13 @@ fn install_context(
     let cpu = cpus.cpu(peer() as u64).unwrap();
     let control = unsafe { admit_context(RiscvMmu::describe(&cpu).unwrap().unwrap()) }.unwrap();
     let control = unsafe { (&mut *(&raw mut PEER_CONTROL)).write(control) };
-    let slot = unsafe { (&mut *(&raw mut PEER_CONTEXT)).write(CpuContextSlot::new(control)) };
-    slot.claim(nest, id).unwrap();
+    static mut PEER_EFFECTS: limen_server::cross::mapping::internal::Effects<1> =
+        limen_server::cross::mapping::internal::Effects::new();
+    let effects = unsafe { &mut *(&raw mut PEER_EFFECTS) };
+    let slot = unsafe { (&mut *(&raw mut PEER_CONTEXT)).write(ContextSlot::new(control, effects)) };
+    slot.claim(nest, id, &super::PEER_SOURCE).unwrap();
     assert!(matches!(
-        slot.claim(nest, id),
+        slot.claim(nest, id, &super::PEER_SOURCE),
         Err(limen_server::basis::nest::Error::Busy)
     ));
     assert!((0..8).any(|_| unsafe { slot.advance(id, Fast) }.unwrap() == CpuProgress::Installed));
@@ -270,7 +292,7 @@ fn install_context(
     );
 }
 
-pub(super) fn resident_context() -> &'static CpuContextSlot {
+pub(super) fn resident_context() -> &'static ContextSlot {
     unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() }
 }
 
@@ -281,9 +303,8 @@ type ContextGrant =
     limen_server::basis::pend::HoldingAccess<limen_server::basis::nest::ContextPermit>;
 #[derive(Clone, Copy)]
 pub(super) struct UnitGrants {
-    pub nest: &'static Nest,
     pub id: ContextId,
-    pub other: ContextId,
+    pub other: limen_server::cross::mapping::internal::Binding,
     pub bind: ContextGrant,
     pub inspect: ContextGrant,
     pub revoked: ContextGrant,
@@ -329,19 +350,13 @@ fn end_context_unit(grants: UnitGrants) {
     let id = grants.id;
     let execution = execution();
     let slot = resident_context();
-    let publish = |context, permit| unsafe {
-        handoff::create_with_context_permit(
-            &execution.units,
-            read_context,
-            grants.nest,
-            context,
-            permit,
-            None,
-        )
+    let native = slot.execution_binding(id).unwrap();
+    let publish = |binding, permit| unsafe {
+        handoff::create_with_context_permit(&execution.units, read_context, binding, permit, None)
     };
     use limen_server::basis::{nest::Error as NestError, pend::Error as PendError};
     assert_eq!(
-        publish(id, grants.inspect),
+        publish(native, grants.inspect),
         Err(handoff::Error::Nest(NestError::Scope))
     );
     assert_eq!(
@@ -349,10 +364,10 @@ fn end_context_unit(grants: UnitGrants) {
         Err(handoff::Error::Nest(NestError::Scope))
     );
     assert_eq!(
-        publish(id, grants.revoked),
+        publish(native, grants.revoked),
         Err(handoff::Error::Nest(NestError::Pend(PendError::Revoked)))
     );
-    let unit = publish(id, grants.bind).unwrap();
+    let unit = publish(native, grants.bind).unwrap();
     assert_eq!(execution.units.context(unit), Ok(Some(id)));
     handoff::submit(&execution.units, &execution.room, unit).unwrap();
     let occupancy = handoff::enter(
@@ -389,7 +404,7 @@ fn end_context_unit(grants: UnitGrants) {
     await_flag(&FINALIZE, "close won before original Ended commit");
     assert_eq!(unsafe { slot.advance(id, Fast) }, Ok(CpuProgress::Pending));
     assert_eq!(
-        publish(id, grants.bind),
+        publish(native, grants.bind),
         Err(handoff::Error::Nest(NestError::Pend(PendError::Revoked)))
     );
     assert_eq!(
@@ -436,7 +451,7 @@ enum Work {
     DistinctClose,
     Projection,
     FaultWork(super::fault_delivery::Step),
-    Fault(&'static Nest, ContextId, ContextGrant),
+    Fault(ContextId, ContextGrant),
     PrivateFetch(ContextId, PhysicalAddress, u64),
     EndContextUnit(UnitGrants),
     StartContext(
@@ -447,6 +462,8 @@ enum Work {
     ),
     WithdrawContext(ContextId),
     ClaimContext(&'static Nest, ContextId),
+    CloseInstallation(&'static Nest, ContextId, ContextGrant, bool),
+    ClosedQualification(&'static Nest, ContextId),
     UseRoot(FrozenRoot, core::ops::Range<usize>),
     HoldPool(&'static CagePool),
     HoldPendPool(&'static PendPool),
@@ -460,7 +477,6 @@ struct UnitWork {
     context: ContextId,
     source: CageRef,
     handle: LocalHandle,
-    issuer: &'static NestIssuer,
     target: &'static CageOwner,
     receive: LocalReceive,
 }
@@ -515,7 +531,7 @@ pub(super) fn start(boot: &mut Boot<'_>) {
     let instance = Resident::new(
         boot.take_major().unwrap(),
         boot.terminal(),
-        KernelProfile::NestWorker,
+        KernelProfile::Context,
         stacks,
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
@@ -565,8 +581,8 @@ fn dispatch(_: &'static ()) -> ! {
             Work::StartContext(nest, id, firmware, address) => {
                 install_context(nest, id, firmware, address)
             }
-            Work::Fault(nest, context, permit) => {
-                super::fault::check(execution, nest, context, permit)
+            Work::Fault(context, permit) => {
+                super::fault::check(execution, resident_context(), context, permit)
             }
             Work::FaultWork(step) => {
                 super::fault_delivery::on_peer(execution, resident_context(), step)
@@ -591,9 +607,35 @@ fn dispatch(_: &'static ()) -> ! {
             }
             Work::ClaimContext(nest, id) => {
                 let slot = unsafe { (&*(&raw const PEER_CONTEXT)).assume_init_ref() };
-                slot.claim(nest, id).unwrap();
+                slot.claim(nest, id, &super::PEER_SOURCE).unwrap();
                 // Bind the original control, then let the parent close before install.
                 assert_eq!(unsafe { slot.advance(id, Fast) }, Ok(CpuProgress::Pending));
+            }
+            Work::CloseInstallation(nest, id, close, claim_first) => {
+                use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+                let previous = Context::current();
+                let slot = resident_context();
+                slot.claim(nest, id, &super::PEER_SOURCE).unwrap();
+                unsafe {
+                    limen_server::verification::close_installation(
+                        nest,
+                        slot,
+                        id,
+                        close,
+                        claim_first,
+                    )
+                };
+                assert_eq!(Context::current(), previous);
+            }
+            Work::ClosedQualification(nest, id) => {
+                use limen_server::metal::memory::mmu::internal::riscv64::context::Context;
+                let previous = Context::current();
+                limen_server::verification::check_closed_qualification(
+                    nest,
+                    resident_context(),
+                    id,
+                );
+                assert_eq!(Context::current(), previous);
             }
             Work::WithdrawContext(id) => return_context(id),
             Work::EndContextUnit(id) => end_context_unit(id),
@@ -683,13 +725,7 @@ fn prepare_on_peer(current: &mut Current) -> u64 {
     let input = UNIT.acquire(|slot| slot.take().unwrap()).unwrap();
     let source = current.cage_source().unwrap().unwrap();
     let prepared = core::array::from_fn(|_| {
-        ReserveDelivery::prepare(
-            input.issuer,
-            (source, input.handle),
-            input.target,
-            input.receive,
-        )
-        .unwrap()
+        ReserveDelivery::prepare((source, input.handle), input.target, input.receive).unwrap()
     });
     PREPARED
         .acquire(|slot| assert!(slot.replace(prepared).is_none()))
@@ -700,7 +736,7 @@ fn prepare_on_peer(current: &mut Current) -> u64 {
 }
 
 pub(super) fn check_unit_commit(
-    issuer: &'static NestIssuer,
+    issuer: &ReserveIssuer<'_, '_, '_>,
     window: InternalRange,
     context: ContextId,
 ) {
@@ -723,7 +759,6 @@ pub(super) fn check_unit_commit(
             context,
             source: source.reference(),
             handle,
-            issuer,
             target,
             receive,
         }));
@@ -742,7 +777,7 @@ pub(super) fn check_unit_commit(
         // Commit runs on the hart with this Nest installed, while the peer's
         // ordinary Unit can enter Ending on its own dispatcher. Slow waits
         // for the actual Unit lock before either operation changes anything.
-        let result = prepared.transfer(Slow);
+        let result = prepared.transfer(issuer, Slow);
         if order == 0 {
             PROCEED.store(true, Release);
             assert!(result.is_ok(), "{result:?}");
@@ -780,7 +815,7 @@ pub(super) fn check_unit_commit(
         FINALIZE.store(true, Release);
         await_flag(&DONE, "retire original binding");
         assert_eq!(
-            replay.transfer(Slow),
+            replay.transfer(issuer, Slow),
             Err(DeliveryError::Source(SourceError::Unit(
                 limen_server::basis::unit::Error::Gone
             )))

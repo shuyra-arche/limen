@@ -53,10 +53,7 @@ pub struct ByteRequest(TurnLock<State>);
 
 impl AccessRequest {
     pub fn for_direct_bytes(owner: &'static ByteRequest, rights: Rights) -> Self {
-        Self {
-            rights,
-            audience: Some(Audience::Direct(ptr::from_ref(owner).addr())),
-        }
+        Self::for_direct(owner, rights)
     }
 }
 
@@ -126,11 +123,8 @@ impl ByteRequest {
                 return Err(Error::Scope);
             }
             let state = held.access(&input.slot().0).expect("Cell");
-            if state.accesses.ordinary()?.active != 1 {
-                return Err(Error::Occupied);
-            }
-            let record = state.cell.as_ref().ok_or(Error::Scope)?;
-            let Storage::Retained(storage) = &record.storage else {
+            let record = state.ordinary()?.record()?;
+            let OrdinaryMaterial::Retained(storage) = &record.storage else {
                 return Err(Error::Access);
             };
             if !storage
@@ -141,14 +135,8 @@ impl ByteRequest {
             }
             let target = Self::target(id);
             let use_edge = authority.prepare_use(held, target.0)?;
-            let access = input.accept(held, target, Audience::Direct(permit.0))?;
+            let access = input.accept_direct(held, target, self)?;
             let registration = use_edge.publish(held);
-            held.access(&input.slot().0)
-                .expect("Cell")
-                .accesses
-                .ordinary()
-                .expect("ordinary access")
-                .direct = true;
             held.access(&self.0).expect("byte request").request = Request::Pending(Pending {
                 access,
                 registration,
@@ -224,8 +212,8 @@ impl ByteRequest {
                 return Err(Error::Scope);
             };
             let run = live && source_open && !s.shut && p.access.admission_open(&cell)?;
-            let storage = &cell.state.cell.as_ref().ok_or(Error::Scope)?.storage;
-            let Storage::Retained(storage) = storage else {
+            let storage = &cell.state.ordinary()?.record()?.storage;
+            let OrdinaryMaterial::Retained(storage) = storage else {
                 return Err(Error::Access);
             };
             let bytes = storage.bytes_in(p.range).ok_or(Error::Scope)?;

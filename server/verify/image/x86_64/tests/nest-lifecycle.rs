@@ -9,6 +9,19 @@ use guest::platform;
 #[path = "../../../../tests/entry/boot/uefi/nest.rs"]
 mod native;
 
+#[path = "../../../../benches/metal/machine/stack.rs"]
+mod stack;
+
+static mut WATERMARK: Option<stack::Watermark> = None;
+
+fn measured_complete() -> ! {
+    // The single original major transfers this measurement through its
+    // existing completion callback after every native assertion has finished.
+    let watermark = unsafe { (&mut *(&raw mut WATERMARK)).take().unwrap() };
+    watermark.report("nest-lifecycle");
+    guest::finish()
+}
+
 guest::entry! {
     platform: platform::Platform::native(4),
     prepare: native::prepare,
@@ -17,6 +30,11 @@ guest::entry! {
     // stack and fourteen actual Turn nodes for Recoverable publication.
     major: (128 * 1024, 14),
     test: |boot| {
-        native::check(boot, guest::finish)
+        if option_env!("LIMEN_MEMORY_MEASUREMENT").is_some() {
+            unsafe { WATERMARK = Some(stack::Watermark::paint(boot.stack_range())); }
+            native::check(boot, measured_complete)
+        } else {
+            native::check(boot, guest::finish)
+        }
     },
 }

@@ -1095,7 +1095,14 @@ fn check_ordinary_cell_publication(transfer: bool, maintain: bool) {
             place_cell(&left, at, construction, published, left_transfer),
             Err(flat::Error::Scope)
         );
-        let held = place_cell(&left, at, construction, published, left_hold).unwrap();
+        // HOLD must protect the original Cell, construction and request
+        // alongside a full ancestry in an independent holding position.
+        let mut initial_hold = left_hold;
+        for _ in 0..HOLDING_TURNS - 2 {
+            initial_hold = derive_flat_grant(initial_hold).0;
+        }
+        let initial_hold = move_flat_grant(initial_hold);
+        let held = place_cell(&left, at, construction, published, initial_hold).unwrap();
         let pending_offer = maintain.then(|| {
             let (current, _) = flat_grant(&left, &left_issuer, left_window, FlatRight::Maintain);
             let (successor, _) = flat_grant(&left, &left_issuer, left_window, FlatRight::Maintain);

@@ -12,7 +12,7 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         index: usize,
         mode: TurnMode,
     ) -> Result<(), LocalTableError<M::Error>> {
-        if self.stage != Stage::AwaitingPredecessor || !self.previous.is_current() {
+        if self.stage != Stage::BorrowingPredecessor || !self.previous.is_current() {
             return Err(SwitchError::Current.into());
         }
         let branch = BorrowedBranch {
@@ -20,23 +20,27 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
             original: self.previous.root().ok_or(SwitchError::Scope)?,
             index,
         };
-        self.table.with_node(self.id, mode, |node, held| {
-            let Node::Admitted(page) = node else {
-                return Err(TableError::State);
-            };
-            if page.exposure != Exposure::Root(None) {
-                return Err(TableError::State);
-            }
-            let entry = live_entry(page, held, index)?;
-            let bit = 1 << (index % 64);
-            if self.available[index / 64] & bit == 0 || unsafe { entry.read() } != 0 {
-                return Err(TableError::Occupied);
-            }
-            unsafe { entry.write(branch.descriptor) };
-            self.available[index / 64] &= !bit;
-            page.exposure = Exposure::Root(Some(branch));
-            Ok(())
-        })?;
+        self.tree
+            .root
+            .table
+            .with_node(self.tree.root.id(), mode, |node, held| {
+                let Node::Admitted(page) = node else {
+                    return Err(TableError::State);
+                };
+                if page.exposure != Exposure::Root(None) {
+                    return Err(TableError::State);
+                }
+                let entry = live_entry(page, held, index)?;
+                let bit = 1 << (index % 64);
+                if self.tree.layout.available[index / 64] & bit == 0 || unsafe { entry.read() } != 0
+                {
+                    return Err(TableError::Occupied);
+                }
+                unsafe { entry.write(branch.descriptor) };
+                self.tree.layout.available[index / 64] &= !bit;
+                page.exposure = Exposure::Root(Some(branch));
+                Ok(())
+            })?;
         Ok(())
     }
 
@@ -49,26 +53,29 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         if !matches!(self.stage, Stage::Prepared | Stage::Restored) || !self.previous.is_current() {
             return Err(TableError::State);
         }
-        self.table.with_node(self.id, mode, |node, held| {
-            let Node::Admitted(page) = node else {
-                return Err(TableError::State);
-            };
-            let Exposure::Root(loan) = page.exposure else {
-                return Err(TableError::State);
-            };
-            let Some(branch) = loan else { return Ok(()) };
-            if self.previous.root() != Some(branch.original) {
-                return Err(TableError::Scope);
-            }
-            let entry = live_entry(page, held, branch.index)?;
-            // A hardware traversal can set Accessed on this non-leaf.
-            if unsafe { entry.read() } & !(1 << 5) != branch.descriptor & !(1 << 5) {
-                return Err(TableError::State);
-            }
-            unsafe { entry.write(0) };
-            self.available[branch.index / 64] |= 1 << (branch.index % 64);
-            page.exposure = Exposure::Root(None);
-            Ok(())
-        })
+        self.tree
+            .root
+            .table
+            .with_node(self.tree.root.id(), mode, |node, held| {
+                let Node::Admitted(page) = node else {
+                    return Err(TableError::State);
+                };
+                let Exposure::Root(loan) = page.exposure else {
+                    return Err(TableError::State);
+                };
+                let Some(branch) = loan else { return Ok(()) };
+                if self.previous.root() != Some(branch.original) {
+                    return Err(TableError::Scope);
+                }
+                let entry = live_entry(page, held, branch.index)?;
+                // A hardware traversal can set Accessed on this non-leaf.
+                if unsafe { entry.read() } & !(1 << 5) != branch.descriptor & !(1 << 5) {
+                    return Err(TableError::State);
+                }
+                unsafe { entry.write(0) };
+                self.tree.layout.available[branch.index / 64] |= 1 << (branch.index % 64);
+                page.exposure = Exposure::Root(None);
+                Ok(())
+            })
     }
 }

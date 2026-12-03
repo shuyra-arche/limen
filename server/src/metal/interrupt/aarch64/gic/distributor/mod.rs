@@ -6,7 +6,7 @@ mod retirement;
 mod route;
 use crate::metal::{
     interrupt::treaty::{RouteControl, RouteOperation, RouteState},
-    memory::access::treaty::device::DeviceWindow,
+    memory::access::treaty::register::RegisterWindow,
     processor::description::aarch64::cpu::AFFINITY_MASK,
 };
 use retirement::RetirementKey;
@@ -103,7 +103,7 @@ impl Barrier {
 
 #[must_use]
 pub struct Distributor<'map, 'tree> {
-    mapping: DeviceWindow<'map>,
+    mapping: RegisterWindow<'map>,
     gic: GicV3<'tree>,
     barrier: Barrier,
     slots: &'map mut [Slot<'tree>],
@@ -172,7 +172,7 @@ impl<'map, 'tree> Distributor<'map, 'tree> {
     /// all admitted sources and their effects settle.
     pub unsafe fn admit(
         gic: GicV3<'tree>,
-        mapping: DeviceWindow<'map>,
+        mapping: RegisterWindow<'map>,
         barrier: Barrier,
         slots: &'map mut [Slot<'tree>],
     ) -> Result<Self, Failure> {

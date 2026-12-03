@@ -6,7 +6,7 @@ use limen_server::metal::platform::boot::treaty as boot_diagnostic;
 use limen_server::metal::processor::treaty::{Startup, Terminal};
 use limen_server::metal::{
     interrupt::x86_64::internal::apic::{self, LocalApic, Probe},
-    memory::access::treaty::device::DeviceWindow,
+    memory::access::treaty::register::RegisterWindow,
     processor::description::x86_64::cpu::{X86Cpus, initial_apic_id},
 };
 use limen_treaty::model::PhysicalAddress;
@@ -81,7 +81,7 @@ pub unsafe fn hpet(boot: &boot::Boot<'_>) -> limen_server::metal::chrono::hpet::
     let description = boot.acpi().unwrap().hpet().unwrap().expect("original HPET");
     let range = description.registers();
     let window =
-        unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap();
+        unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap();
     let prepared = unsafe { Hpet::prepare(description, window) }
         .unwrap_or_else(|(_, reason)| panic!("HPET prepare: {reason:?}"));
     prepared
@@ -89,18 +89,18 @@ pub unsafe fn hpet(boot: &boot::Boot<'_>) -> limen_server::metal::chrono::hpet::
         .unwrap_or_else(|(_, reason)| panic!("HPET start: {reason:?}"))
 }
 
-pub fn local_window(boot: &boot::Boot<'_>) -> DeviceWindow<'static> {
+pub fn local_window(boot: &boot::Boot<'_>) -> RegisterWindow<'static> {
     let madt = boot.acpi().unwrap().madt().unwrap();
     let address = madt.local_controller_address().unwrap();
     let physical = address.range(ByteLength::new(4096)).unwrap();
     // The q35 loader's retained identity mappings include this local APIC
     // page with UC attributes. This fixture owns the actual original ICR.
-    unsafe { DeviceWindow::admit(physical, InternalAddress::new(address.get())) }.unwrap()
+    unsafe { RegisterWindow::admit(physical, InternalAddress::new(address.get())) }.unwrap()
 }
 
 pub fn local_controller(
     boot: &boot::Boot<'_>,
-    window: DeviceWindow<'static>,
+    window: RegisterWindow<'static>,
 ) -> LocalApic<'static> {
     let madt = boot.acpi().unwrap().madt().unwrap();
     let probe = Probe::native();

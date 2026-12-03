@@ -2,16 +2,20 @@
 use super::edu::{Endpoint, REQUESTER};
 use crate::external_context;
 use core::{mem::MaybeUninit, ptr};
-use limen_server::metal::memory::access::treaty::dma::RequesterDma;
+use limen_server::basis::nest::Qualification;
+use limen_server::metal::memory::access::treaty::command::CommandControl;
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::{
-    basis::nest::{Error, RequesterControl, RequesterSlot},
+    basis::nest::Error,
+    cross::mapping::external::{RequesterControl, RequesterSlot},
     entry::boot::Boot,
     metal::{
         memory::mmu::external::vtd::{Controller, State},
         platform::boot::treaty as diagnostic,
     },
 };
+
+static QUALIFICATION: Qualification = Qualification::new();
 
 static mut SOURCE: MaybeUninit<RequesterSlot> = MaybeUninit::uninit();
 static mut DRIVER: MaybeUninit<Endpoint> = MaybeUninit::uninit();
@@ -34,28 +38,30 @@ pub(super) fn check(boot: &Boot<'_>, controller: Controller<'static>, primary: E
     // have drained, both BME bits are clear and both directory slots are empty.
     // A different PCI segment cannot consume these same controls.
     let (control, error) =
-        unsafe { RequesterSlot::admit(Route::Acpi(acpi, 1, REQUESTER), control) }
+        unsafe { RequesterSlot::admit(&QUALIFICATION, Route::Acpi(acpi, 1, REQUESTER), control) }
             .err()
             .expect("wrong PCI segment rejected");
     assert_eq!(error, Error::Scope);
-    let (control, error) = unsafe { RequesterSlot::admit(Route::Acpi(acpi, 0, 7 << 3), control) }
-        .err()
-        .expect("the peer ECAM page cannot name this endpoint");
+    let (control, error) =
+        unsafe { RequesterSlot::admit(&QUALIFICATION, Route::Acpi(acpi, 0, 7 << 3), control) }
+            .err()
+            .expect("the peer ECAM page cannot name this endpoint");
     assert_eq!(error, Error::Scope);
-    let source = unsafe { RequesterSlot::admit(Route::Acpi(acpi, 0, REQUESTER), control) }
-        .map_err(|(_, error)| error)
-        .unwrap();
+    let source =
+        unsafe { RequesterSlot::admit(&QUALIFICATION, Route::Acpi(acpi, 0, REQUESTER), control) }
+            .map_err(|(_, error)| error)
+            .unwrap();
     let source = unsafe { &mut *(&raw mut SOURCE) }.write(source);
     source
         .recheck_topology(Route::Acpi(acpi, 0, REQUESTER))
         .unwrap();
-    unsafe { source.attach_dma(driver) }
+    unsafe { source.attach_command(driver) }
         .map_err(|(_, error)| error)
         .unwrap();
 
     external_context::check(boot, source, format);
 
-    let returned: &mut dyn RequesterDma = source.detach_dma().unwrap();
+    let returned: &mut dyn CommandControl = source.detach_command().unwrap();
     assert_eq!(ptr::from_mut(returned).cast::<()>(), original_driver);
     assert!(returned.drained());
     let mut returned = source.reclaim::<Controller>().unwrap();

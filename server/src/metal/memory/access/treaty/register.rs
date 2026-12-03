@@ -11,13 +11,13 @@ pub enum Error {
 /// Actual mapping retention supplied by the owner of a removable mapping.
 /// Borrowing a window keeps that original retention in place.
 #[must_use]
-pub struct DeviceMapping<R> {
+pub struct RegisterMapping<R> {
     extent: Extent,
     retention: R,
     local: PhantomData<*mut ()>,
 }
 
-impl<R> DeviceMapping<R> {
+impl<R> RegisterMapping<R> {
     /// # Safety
     /// The retention must own the actual mapping of this region, including
     /// its backing, device attributes and permissions. No outside action may
@@ -39,8 +39,8 @@ impl<R> DeviceMapping<R> {
         }
     }
 
-    pub fn window(&mut self) -> DeviceWindow<'_> {
-        DeviceWindow::from_extent(self.extent)
+    pub fn window(&mut self) -> RegisterWindow<'_> {
+        RegisterWindow::from_extent(self.extent)
     }
 
     /// Return the original retention after every window borrow has ended.
@@ -85,12 +85,12 @@ impl Extent {
 /// slice. The register protocol, interconnect ordering and live device effects
 /// remain the responsibility of the register's controller.
 #[must_use]
-pub struct DeviceWindow<'mapping> {
+pub struct RegisterWindow<'mapping> {
     extent: Extent,
     local: PhantomData<(&'mapping mut (), *mut ())>,
 }
 
-impl DeviceWindow<'static> {
+impl RegisterWindow<'static> {
     /// Admit an early, permanently resident platform device mapping.
     ///
     /// # Safety
@@ -98,13 +98,13 @@ impl DeviceWindow<'static> {
     /// valid device attributes and privileged access. The trusted platform
     /// guarantees the mapping remains fixed and grants exclusive register
     /// access for every use derived from this window. A removable mapping
-    /// requires a retention represented by a DeviceMapping.
+    /// requires a retention represented by a RegisterMapping.
     pub unsafe fn admit(physical: PhysicalRange, base: InternalAddress) -> Result<Self, Error> {
         Extent::checked(physical, base).map(Self::from_extent)
     }
 }
 
-impl<'mapping> DeviceWindow<'mapping> {
+impl<'mapping> RegisterWindow<'mapping> {
     fn from_extent(extent: Extent) -> Self {
         Self {
             extent,
@@ -112,15 +112,15 @@ impl<'mapping> DeviceWindow<'mapping> {
         }
     }
 
-    pub fn reborrow(&mut self) -> DeviceWindow<'_> {
-        DeviceWindow::from_extent(self.extent)
+    pub fn reborrow(&mut self) -> RegisterWindow<'_> {
+        RegisterWindow::from_extent(self.extent)
     }
 
     /// Borrow a checked physical subrange without granting a second parent view.
-    pub fn subrange(&mut self, physical: PhysicalRange) -> Result<DeviceWindow<'_>, Error> {
+    pub fn subrange(&mut self, physical: PhysicalRange) -> Result<RegisterWindow<'_>, Error> {
         self.extent
             .restrict(physical)
-            .map(DeviceWindow::from_extent)
+            .map(RegisterWindow::from_extent)
     }
 
     /// Consume the parent view and grant disjoint views with the same retention.

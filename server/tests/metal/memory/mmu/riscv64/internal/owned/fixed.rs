@@ -1,7 +1,8 @@
 //! Original fixed RAM relation, retained until the Bare Unit really leaves.
 use super::*;
 use guest::execution::Resident;
-use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
+use limen_server::basis::nest::ProjectionStorage;
+use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::{
     basis::{
         cell::{
@@ -11,7 +12,10 @@ use limen_server::{
         },
         unit::End,
     },
-    cross::execution::{self as handoff, Current},
+    cross::{
+        execution::{self as handoff, Current},
+        mapping::{fixed as fixed_path, internal::Source},
+    },
     metal::{platform::description::treaty::devicetree::DeviceTree, processor::treaty::RiscvCpus},
 };
 use limen_treaty::model::ByteOffset;
@@ -25,6 +29,9 @@ static INPUT: AccessPreparation = AccessPreparation::new();
 static DIRECT: ByteRequest = ByteRequest::new();
 static BYTE_INPUT: AccessPreparation = AccessPreparation::new();
 type BytePermit = pend::HoldingAccess<Permit>;
+static QUALIFICATION: nest::Qualification = nest::Qualification::new();
+static PROCESSOR_SOURCE: Source = Source::new(&QUALIFICATION);
+
 pub(super) struct Input {
     nest: &'static Nest,
     cell: CellId,
@@ -40,13 +47,21 @@ fn use_byte(current: &mut Current) -> u64 {
     panic!("closed Fixed Unit resumed")
 }
 
+fn retain_byte(current: &mut Current) -> u64 {
+    assert_eq!(Context::current(), Some(Context::BARE));
+    assert_eq!(current.processor(), smp::peer());
+    assert_eq!(unsafe { (BYTE as *const u8).read_volatile() }, 0x4a);
+    current.yield_now().unwrap();
+    panic!("Unit with a closed Fixed qualification resumed")
+}
+
 static CLOSE: nest::NestClose = nest::NestClose::new();
 static MANAGE: DirectSlot<nest::NestManagement> = DirectSlot::new();
 static GRANT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
 static RETIRE: nest::MappingRetirement = nest::MappingRetirement::new();
 static WITHDRAW: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
-#[derive(Clone, Copy)]
-struct Fixed {
+struct Fixed<'control, 'scope> {
+    custody: fixed_path::Custody<'control, 'scope>,
     nest: &'static Nest,
     owner: nest::NestId,
     management: pend::HoldingAccess<nest::NestManagement>,
@@ -54,14 +69,10 @@ struct Fixed {
     permit: pend::HoldingAccess<nest::ContextPermit>,
 }
 #[inline(never)]
-fn open(input: &Input) -> Fixed {
-    let firmware = unsafe {
-        core::slice::from_raw_parts(input.firmware.start as *const u8, input.firmware.len())
-    };
-    let dt = DeviceTree::new(firmware).unwrap();
-    let cpus = RiscvCpus::read(&dt).unwrap().unwrap();
-    let cpu = cpus.cpu(smp::peer() as u64).unwrap();
-    let control = unsafe { admit_context(RiscvMmu::describe(&cpu).unwrap().unwrap()) }.unwrap();
+fn open<'control, 'scope>(
+    input: &Input,
+    control: &'control limen_server::metal::memory::mmu::treaty::LocalContext<'scope>,
+) -> Fixed<'control, 'scope> {
     let nest = input.nest;
     let window = InternalAddress::new(START)
         .range(ByteLength::new(PAGE))
@@ -69,10 +80,30 @@ fn open(input: &Input) -> Fixed {
     let (owner, management, _) = nest
         .publish_empty(window.into(), &MANAGE, &CLOSE, Fast)
         .unwrap();
-    let (context, permit, _) =
-        unsafe { nest.create_fixed_context(management, &GRANT, &control, Fast) }.unwrap();
-    assert_eq!(nest.inspect_context(permit, Fast).unwrap().root, None);
+    let (custody, permit, _) = unsafe {
+        fixed_path::attach(
+            nest,
+            management,
+            {
+                static CLOSE: ContextClose = ContextClose::new();
+                ContextPublication::new(&GRANT, &CLOSE)
+            },
+            control,
+            &PROCESSOR_SOURCE,
+            Fast,
+        )
+    }
+    .unwrap();
+    assert!(
+        nest.inspect_context(permit, Fast)
+            .unwrap()
+            .custody
+            .is_some()
+    );
+    let context = custody.context();
+    assert_eq!(custody.observe_context(context).unwrap().root, None);
     Fixed {
+        custody,
         nest,
         owner,
         management,
@@ -95,7 +126,7 @@ fn prepare_byte(cell: CellId, rights: Rights) -> AccessId {
 }
 
 #[inline(never)]
-fn seed_byte(fixed: Fixed, cell: CellId) -> BytePermit {
+fn seed_byte(fixed: &Fixed<'_, '_>, cell: CellId) -> BytePermit {
     static CONTROL: DirectSlot<Permit> = DirectSlot::new();
     let (permit, _) = unsafe { DIRECT.issue(&CONTROL, Fast) }.unwrap();
     let write = prepare_byte(cell, Rights::READ_WRITE);
@@ -109,7 +140,7 @@ fn seed_byte(fixed: Fixed, cell: CellId) -> BytePermit {
         DATA.prepare(
             cell,
             region,
-            AccessRequest::for_context(fixed.context, Rights::READ_WRITE),
+            AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ_WRITE),
             &INPUT,
             Fast
         ),
@@ -123,7 +154,7 @@ fn seed_byte(fixed: Fixed, cell: CellId) -> BytePermit {
 
 #[inline(never)]
 fn map(
-    fixed: Fixed,
+    fixed: &Fixed<'_, '_>,
     cell: CellId,
 ) -> (
     nest::ProjectionId,
@@ -135,14 +166,14 @@ fn map(
         context,
         permit,
         ..
-    } = fixed;
+    } = *fixed;
     static PROJECT: DirectSlot<nest::ContextPermit> = DirectSlot::new();
     let (project, revoke) = nest
         .derive_context(
             fixed.owner,
             permit,
             &PROJECT,
-            nest::ContextRights::Project,
+            nest::ContextRights::only(nest::ContextOperation::Project),
             Fast,
         )
         .unwrap();
@@ -151,14 +182,14 @@ fn map(
         .prepare(
             cell,
             region,
-            AccessRequest::for_context(context, Rights::READ_WRITE),
+            AccessRequest::for_admitted(context, QUALIFICATION.id(), Rights::READ_WRITE),
             &INPUT,
             Fast,
         )
         .unwrap();
     assert_eq!(
         unsafe {
-            nest.map_fixed(
+            fixed.custody.map(
                 fixed.management,
                 context,
                 project,
@@ -171,7 +202,7 @@ fn map(
         Err(nest::Error::Scope)
     );
     let mapping = unsafe {
-        nest.map_fixed(
+        fixed.custody.map(
             fixed.management,
             context,
             project,
@@ -184,30 +215,33 @@ fn map(
     .unwrap();
     let view = mapping;
     assert_eq!(
-        nest.advance_fixed(view, Fast),
+        fixed.custody.advance_projection(view, Fast),
         Ok(nest::ProjectionProgress::Active)
     );
     assert_eq!(
-        nest.protect_fixed(view, 1, Rights::READ, permit, Fast),
+        fixed.custody.protect(view, 1, Rights::READ, permit, Fast),
         Err(nest::Error::Scope)
     );
     assert_eq!(
-        nest.protect_fixed(view, 1, Rights::READ_WRITE, permit, Fast),
+        fixed
+            .custody
+            .protect(view, 1, Rights::READ_WRITE, permit, Fast),
         Ok(())
     );
     project.release().unwrap();
     (mapping, access, revoke)
 }
 #[inline(never)]
-fn run(fixed: Fixed, execution: &'static Resident) -> limen_server::basis::unit::UnitId {
-    let Fixed {
-        nest,
-        context,
-        permit,
-        ..
-    } = fixed;
+fn run(fixed: &Fixed<'_, '_>, execution: &'static Resident) -> limen_server::basis::unit::UnitId {
+    let permit = fixed.permit;
     let bind = || unsafe {
-        handoff::create_with_context_permit(&execution.units, use_byte, nest, context, permit, None)
+        handoff::create_with_context_permit(
+            &execution.units,
+            use_byte,
+            fixed.custody.execution_binding()?,
+            permit,
+            None,
+        )
     };
     let unit = bind().unwrap();
     handoff::submit(&execution.units, &execution.room, unit).unwrap();
@@ -224,7 +258,7 @@ fn run(fixed: Fixed, execution: &'static Resident) -> limen_server::basis::unit:
     // Even a yielded Unit retains the original Room occupancy up to Vacate.
     assert!(
         unsafe {
-            handoff::stop_ready_fixed(&execution.units, &execution.room, nest, context, unit)
+            handoff::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit)
         }
         .is_err()
     );
@@ -241,21 +275,22 @@ fn run(fixed: Fixed, execution: &'static Resident) -> limen_server::basis::unit:
 #[inline(never)]
 fn withdraw(
     revoke: pend::BranchRevoker,
-    fixed: Fixed,
+    fixed: &Fixed<'_, '_>,
     execution: &'static Resident,
     mapping: nest::ProjectionId,
     unit: limen_server::basis::unit::UnitId,
     (read, byte_permit): (AccessId, BytePermit),
-) -> nest::FixedExclusion {
-    let Fixed {
-        nest,
-        context,
-        permit,
-        ..
-    } = fixed;
+) -> nest::Exclusion {
+    let Fixed { nest, permit, .. } = *fixed;
     let view = mapping;
     let bind = || unsafe {
-        handoff::create_with_context_permit(&execution.units, use_byte, nest, context, permit, None)
+        handoff::create_with_context_permit(
+            &execution.units,
+            use_byte,
+            fixed.custody.execution_binding()?,
+            permit,
+            None,
+        )
     };
     let enter = || {
         handoff::enter(
@@ -265,13 +300,15 @@ fn withdraw(
             execution.terminal,
         )
     };
-    let exclusion = nest.prepay_fixed_exclusion(view, permit, Fast).unwrap();
+    let exclusion = fixed.custody.prepay_exclusion(view, permit, Fast).unwrap();
+    assert_eq!(exclusion.source.qualification(), QUALIFICATION.id());
+    assert_eq!(nest.exclusion_at(fixed.owner, 0), Ok(Some(exclusion)));
     assert_eq!(
-        nest.prepay_fixed_exclusion(view, permit, Fast),
+        fixed.custody.prepay_exclusion(view, permit, Fast),
         Err(nest::Error::Capacity)
     );
     assert_eq!(
-        nest.settle_fixed_exclusion(exclusion),
+        fixed.custody.settle_exclusion(exclusion),
         Err(nest::Error::Busy)
     );
     let sweep = revoke.revoke().unwrap();
@@ -280,17 +317,17 @@ fn withdraw(
         Err(handoff::Error::Nest(nest::Error::Shut))
     ));
     assert_eq!(
-        nest.unproject_fixed(view, 2, permit, &WITHDRAW, Fast),
+        nest.unproject_observed(view, 2, permit, &WITHDRAW, Fast),
         Err(nest::Error::State)
     );
-    nest.unproject_fixed(view, 1, permit, &WITHDRAW, Fast)
+    nest.unproject_observed(view, 1, permit, &WITHDRAW, Fast)
         .unwrap();
-    nest.unmap_fixed(fixed.management, mapping.mapping(), &RETIRE, Fast)
+    nest.unmap_observed(fixed.management, mapping.mapping(), &RETIRE, Fast)
         .unwrap();
     assert!(bind().is_err());
     assert!(enter().is_err());
     assert_eq!(
-        nest.advance_fixed(view, Fast),
+        fixed.custody.advance_projection(view, Fast),
         Ok(nest::ProjectionProgress::Pending)
     );
     assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
@@ -299,13 +336,13 @@ fn withdraw(
         Err(cell::Error::Occupied)
     );
     assert_eq!(BYTE_INPUT.observe(), Ok(Some(read)));
-    unsafe { handoff::stop_ready_fixed(&execution.units, &execution.room, nest, context, unit) }
+    unsafe { handoff::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
         .unwrap();
     assert_eq!(RETIRE.observe(mapping.mapping()), Ok(None));
     handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
     assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
     assert_eq!(
-        nest.advance_fixed(view, Fast),
+        fixed.custody.advance_projection(view, Fast),
         Ok(nest::ProjectionProgress::Removed)
     );
     assert!(
@@ -316,11 +353,12 @@ fn withdraw(
 }
 #[inline(never)]
 fn retire(
-    fixed: Fixed,
+    fixed: &mut Fixed<'_, '_>,
+    execution: &'static Resident,
     cell: CellId,
     mapping: nest::ProjectionId,
     access: limen_server::basis::cell::AccessId,
-    exclusion: nest::FixedExclusion,
+    exclusion: nest::Exclusion,
 ) {
     let Fixed {
         nest,
@@ -328,22 +366,23 @@ fn retire(
         permit,
         owner,
         management,
-    } = fixed;
+        ..
+    } = *fixed;
     let view = mapping;
     let region = ByteOffset::new(11).range(ByteLength::new(1)).unwrap();
-    assert_eq!(nest.fixed_exclusion(owner), Ok(Some(exclusion)));
+    assert_eq!(nest.exclusion_at(owner, 0), Ok(Some(exclusion)));
     let retry = DATA
         .prepare(
             cell,
             region,
-            AccessRequest::for_context(context, Rights::READ_WRITE),
+            AccessRequest::for_admitted(context, QUALIFICATION.id(), Rights::READ_WRITE),
             &INPUT,
             Fast,
         )
         .unwrap();
     assert_eq!(
         unsafe {
-            nest.map_fixed(
+            fixed.custody.map(
                 fixed.management,
                 context,
                 permit,
@@ -355,13 +394,14 @@ fn retire(
         },
         Err(nest::Error::Conflict)
     );
-    nest.settle_fixed_exclusion(exclusion).unwrap();
+    fixed.custody.settle_exclusion(exclusion).unwrap();
+    assert_eq!(nest.exclusion_at(owner, 0), Ok(None));
     assert_eq!(
-        nest.settle_fixed_exclusion(exclusion),
+        fixed.custody.settle_exclusion(exclusion),
         Err(nest::Error::Gone)
     );
     let next = unsafe {
-        nest.map_fixed(
+        fixed.custody.map(
             fixed.management,
             context,
             permit,
@@ -373,13 +413,78 @@ fn retire(
     }
     .unwrap();
     assert_ne!(mapping, next);
+    assert_eq!(
+        fixed.custody.advance_projection(next, Fast),
+        Ok(nest::ProjectionProgress::Active)
+    );
+    let retained = fixed.custody.prepay_exclusion(next, permit, Fast).unwrap();
+    let unit = unsafe {
+        handoff::create_with_context_permit(
+            &execution.units,
+            retain_byte,
+            fixed.custody.execution_binding().unwrap(),
+            permit,
+            None,
+        )
+    }
+    .unwrap();
+    handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    let occupied = handoff::enter(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        execution.terminal,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(occupied.unit(), unit);
+    handoff::vacate(
+        &execution.units,
+        &execution.room,
+        &execution.dispatchers,
+        occupied,
+    )
+    .unwrap();
+    QUALIFICATION.close().unwrap();
+    assert_eq!(
+        nest.observe_context(context).unwrap().phase,
+        nest::Phase::Open
+    );
+    assert_eq!(
+        fixed
+            .custody
+            .protect(next, 1, Rights::READ_WRITE, permit, Fast),
+        Err(nest::Error::Shut)
+    );
+    nest.unproject(next, 1).unwrap();
+    assert_eq!(
+        fixed.custody.advance_projection(next, Fast),
+        Ok(nest::ProjectionProgress::Pending)
+    );
+    unsafe { handoff::stop_ready_fixed(&execution.units, &execution.room, &fixed.custody, unit) }
+        .unwrap();
+    handoff::finish_end(&execution.units, &execution.room, unit).unwrap();
+    assert_eq!(execution.units.reap(unit), Ok(End::Cancelled));
+    assert_eq!(
+        fixed.custody.advance_projection(next, Fast),
+        Ok(nest::ProjectionProgress::Removed)
+    );
+    fixed.custody.settle_exclusion(retained).unwrap();
+    nest.shut_context_authorized(permit, Fast).unwrap();
+    assert_eq!(nest.retire_empty_context(context), Err(nest::Error::Busy));
     management.release().unwrap();
     CLOSE.shut(nest, owner, Fast).unwrap();
-    for _ in 0..6 {
-        if nest.advance_empty_retirement(owner).unwrap() == nest::Progress::Retired {
+    let mut returned = false;
+    for _ in 0..8 {
+        if !returned {
+            returned =
+                fixed.custody.advance_context_retirement(Fast).unwrap() == nest::Progress::Retired;
+        }
+        if nest.advance_retirement(owner).unwrap() == nest::Progress::Retired {
             break;
         }
     }
+    assert!(returned);
     let receipt = RETIRE.observe(mapping.mapping()).unwrap().unwrap();
     assert_eq!(receipt.mapping, mapping.mapping());
     assert_eq!(
@@ -402,7 +507,7 @@ fn retire(
 // The lower byte carries its own read-only Cell grant and mapping identity.
 #[inline(never)]
 fn map_neighbor(
-    fixed: Fixed,
+    fixed: &Fixed<'_, '_>,
     cell: CellId,
 ) -> (nest::ProjectionId, limen_server::basis::cell::AccessId) {
     static ADMIT: AccessPreparation = AccessPreparation::new();
@@ -413,13 +518,13 @@ fn map_neighbor(
         .prepare(
             cell,
             bytes,
-            AccessRequest::for_context(fixed.context, Rights::READ),
+            AccessRequest::for_admitted(fixed.context, QUALIFICATION.id(), Rights::READ),
             &ADMIT,
             Fast,
         )
         .unwrap();
     let mapping = unsafe {
-        fixed.nest.map_fixed(
+        fixed.custody.map(
             fixed.management,
             fixed.context,
             fixed.permit,
@@ -432,14 +537,14 @@ fn map_neighbor(
     .unwrap();
     assert_eq!(
         fixed
-            .nest
-            .protect_fixed(mapping, 1, Rights::READ_WRITE, fixed.permit, Fast),
+            .custody
+            .protect(mapping, 1, Rights::READ_WRITE, fixed.permit, Fast),
         Err(nest::Error::Scope)
     );
     assert_eq!(
         fixed
-            .nest
-            .protect_fixed(mapping, 1, Rights::READ, fixed.permit, Fast),
+            .custody
+            .protect(mapping, 1, Rights::READ, fixed.permit, Fast),
         Ok(())
     );
     (mapping, access)
@@ -455,7 +560,7 @@ fn read_neighbor(current: &mut Current) -> u64 {
 // The distinct original grant still authorizes its byte for a new Unit.
 #[inline(never)]
 fn settle_neighbor(
-    fixed: Fixed,
+    fixed: &Fixed<'_, '_>,
     execution: &'static Resident,
     mapping: nest::ProjectionId,
     access: limen_server::basis::cell::AccessId,
@@ -464,15 +569,14 @@ fn settle_neighbor(
     let view = mapping;
     assert_eq!(fixed.nest.context_projection(fixed.context), Ok(Some(view)));
     assert_eq!(
-        fixed.nest.advance_fixed(view, Fast),
+        fixed.custody.advance_projection(view, Fast),
         Ok(nest::ProjectionProgress::Active)
     );
     let unit = unsafe {
         handoff::create_with_context_permit(
             &execution.units,
             read_neighbor,
-            fixed.nest,
-            fixed.context,
+            fixed.custody.execution_binding().unwrap(),
             fixed.permit,
             None,
         )
@@ -501,11 +605,11 @@ fn settle_neighbor(
     assert_eq!(execution.units.reap(unit), Ok(End::Returned { value: 0 }));
     fixed
         .nest
-        .unproject_fixed(view, 1, fixed.permit, &RECEIPT, Fast)
+        .unproject_observed(view, 1, fixed.permit, &RECEIPT, Fast)
         .unwrap();
     assert_eq!(RECEIPT.observe(view), Ok(None));
     assert_eq!(
-        fixed.nest.advance_fixed(view, Fast),
+        fixed.custody.advance_projection(view, Fast),
         Ok(nest::ProjectionProgress::Removed)
     );
     let original = RECEIPT.observe(view).unwrap().unwrap();
@@ -514,25 +618,34 @@ fn settle_neighbor(
 }
 
 pub(super) fn on_peer(input: Input, execution: &'static Resident) {
-    let fixed = open(&input);
-    let permit = seed_byte(fixed, input.cell);
-    let (mapping, access, revoke) = map(fixed, input.cell);
-    let (neighbor, neighbor_access) = map_neighbor(fixed, input.cell);
+    let firmware = unsafe {
+        core::slice::from_raw_parts(input.firmware.start as *const u8, input.firmware.len())
+    };
+    let dt = DeviceTree::new(firmware).unwrap();
+    let cpus = RiscvCpus::read(&dt).unwrap().unwrap();
+    let cpu = cpus.cpu(smp::peer() as u64).unwrap();
+    let control = unsafe { admit_context(RiscvMmu::describe(&cpu).unwrap().unwrap()) }.unwrap();
+    let mut fixed = open(&input, &control);
+    let permit = seed_byte(&fixed, input.cell);
+    let (mapping, access, revoke) = map(&fixed, input.cell);
+    let (neighbor, neighbor_access) = map_neighbor(&fixed, input.cell);
     let read = prepare_byte(input.cell, Rights::READ);
     assert_eq!(
         DIRECT.submit(&BYTE_INPUT, read, permit, Operation::Read, Fast),
         Err(cell::Error::Occupied)
     );
-    let unit = run(fixed, execution);
-    let exclusion = withdraw(revoke, fixed, execution, mapping, unit, (read, permit));
+    let unit = run(&fixed, execution);
+    let exclusion = withdraw(revoke, &fixed, execution, mapping, unit, (read, permit));
     // Direct ownership covers the entire original Cell. Its neighbor still
     // has a retained grant after the first projection has retired.
     assert_eq!(
         DIRECT.submit(&BYTE_INPUT, read, permit, Operation::Read, Fast),
         Err(cell::Error::Occupied)
     );
-    settle_neighbor(fixed, execution, neighbor, neighbor_access);
-    retire(fixed, input.cell, mapping, access, exclusion);
+    settle_neighbor(&fixed, execution, neighbor, neighbor_access);
+    retire(
+        &mut fixed, execution, input.cell, mapping, access, exclusion,
+    );
     DIRECT
         .submit(&BYTE_INPUT, read, permit, Operation::Read, Fast)
         .unwrap();
@@ -566,9 +679,11 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
     static mut SPANS: SpanStorage<1> = SpanStorage::new();
     static mut MAPPINGS: MappingStorage<2> = MappingStorage::new();
     static mut PROJECTIONS: ProjectionStorage<2> = ProjectionStorage::new();
-    static mut NATIVE: NativeStorage<0> = NativeStorage::new();
     static mut CONTEXTS: ContextStorage<2> = ContextStorage::new();
     static mut NEST: MaybeUninit<Nest> = MaybeUninit::uninit();
+    static mut EXCLUSIONS: nest::ExclusionStorage<1> = nest::ExclusionStorage::new();
+    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
+        limen_server::basis::nest::AssociationStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut NEST)).write(
             Nest::new(
@@ -576,11 +691,13 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut NATIVE),
+                &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
         )
     };
+    nest.track_exclusions(unsafe { &mut *(&raw mut EXCLUSIONS) })
+        .unwrap();
     smp::run_fixed(Input {
         nest,
         cell,
@@ -602,6 +719,6 @@ pub(super) fn check(tree: &Tree<'_>, boot: &Boot<'_>) {
         "PASS fixed-neighbor rw-narrowing-refused=1 read-expansion-refused=1 unit-stopped=1 original-read=1 exact-receipt=1\n",
     );
     limen_server::metal::platform::boot::treaty::write(
-        "PASS fixed-context bare=1 byte=1 unit=1 unmap=1 parent-close=1 direct-handoff=1 original-refund=1\n",
+        "PASS fixed-context bare=1 byte=1 unit=1 unmap=1 qualification-close=1 retained-stop=1 retained-exclusion=1 parent-close=1 direct-handoff=1 original-refund=1\n",
     );
 }

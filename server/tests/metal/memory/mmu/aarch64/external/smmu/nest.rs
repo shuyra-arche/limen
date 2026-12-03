@@ -1,13 +1,15 @@
 //! A Cell-backed Nest Context on the virt SMMUv3 and its original EDU stream.
 use core::{arch::asm, mem::MaybeUninit, ptr};
-use limen_server::metal::memory::access::treaty::dma::RequesterDma;
+use limen_server::basis::nest::Qualification;
+use limen_server::metal::memory::access::treaty::command::CommandControl;
 use limen_server::metal::memory::mmu::external::usage::controller::source::Route;
 use limen_server::{
     basis::nest,
+    cross::mapping::external,
     entry::boot::Boot,
     metal::{
         memory::{
-            access::treaty::device::DeviceWindow,
+            access::treaty::register::RegisterWindow,
             mmu::external::smmu::{
                 self, Binding, Controller, DeviceOrder, Sequence, Storage, directory::Entry,
                 queue::Ring,
@@ -21,19 +23,21 @@ use limen_server::{
 use limen_treaty::model::{InternalAddress, PhysicalAddress, PhysicalRange};
 
 use crate::external_context;
-use limen_server::metal::memory::mmu::external::table::DeviceBinding;
+use limen_server::metal::memory::mmu::external::usage::TreeBinding;
 #[path = "../../../../../../../verify/guest/pci/ecam.rs"]
 #[allow(dead_code)]
 mod pci;
 
 #[repr(C, align(4096))]
 struct Directory([Entry; 64]);
+static QUALIFICATION: Qualification = Qualification::new();
+
 static mut STREAMS: Directory = Directory([const { Entry::EMPTY }; 64]);
 static mut RECORDS: [Option<Binding>; 1] = [None];
 static mut SEQUENCE: Sequence = Sequence::FRESH;
-static mut WINDOW: MaybeUninit<DeviceWindow<'static>> = MaybeUninit::uninit();
+static mut WINDOW: MaybeUninit<RegisterWindow<'static>> = MaybeUninit::uninit();
 static mut COMMANDS: Ring = Ring::EMPTY;
-static mut SLOT: MaybeUninit<nest::RequesterSlot> = MaybeUninit::uninit();
+static mut SLOT: MaybeUninit<external::RequesterSlot> = MaybeUninit::uninit();
 static mut DRIVER: MaybeUninit<pci::edu::Edu> = MaybeUninit::uninit();
 
 fn order() {
@@ -44,9 +48,9 @@ fn now() -> u64 {
     unsafe { asm!("mrs {}, cntvct_el0", out(reg) ticks, options(nostack)) };
     ticks
 }
-fn window(range: PhysicalRange) -> DeviceWindow<'static> {
+fn window(range: PhysicalRange) -> RegisterWindow<'static> {
     // The AAVMF mapping retained at handoff identity maps the discovered MMIO.
-    unsafe { DeviceWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap()
+    unsafe { RegisterWindow::admit(range, InternalAddress::new(range.start().get())) }.unwrap()
 }
 fn observe<T>(mut poll: impl FnMut() -> Result<T, smmu::Error>) -> T {
     for _ in 0..100_000 {
@@ -142,29 +146,37 @@ pub fn check(boot: Boot<'_>) {
     assert!(edu.device.drained());
     edu.source.stop().unwrap();
     let config = edu.source.physical();
-    let original = nest::RequesterControl {
+    let original = external::RequesterControl {
         controller,
         function: edu.source,
     };
     let (original, e) = unsafe {
-        nest::RequesterSlot::admit(Route::DeviceTree(&tree, host.id(), pci::RID + 8), original)
+        external::RequesterSlot::admit(
+            &QUALIFICATION,
+            Route::DeviceTree(&tree, host.id(), pci::RID + 8),
+            original,
+        )
     }
     .err()
     .unwrap();
     assert_eq!(e, nest::Error::Scope);
     let source = unsafe {
         (&mut *(&raw mut SLOT)).write(
-            nest::RequesterSlot::admit(Route::DeviceTree(&tree, host.id(), pci::RID), original)
-                .ok()
-                .unwrap(),
+            external::RequesterSlot::admit(
+                &QUALIFICATION,
+                Route::DeviceTree(&tree, host.id(), pci::RID),
+                original,
+            )
+            .ok()
+            .unwrap(),
         )
     };
     let driver = unsafe { (&mut *(&raw mut DRIVER)).write(edu.device) };
-    unsafe { source.attach_dma(driver) }.ok().unwrap();
+    unsafe { source.attach_command(driver) }.ok().unwrap();
     external_context::check(&boot, source, format);
-    let driver = source.detach_dma().unwrap();
+    let driver = source.detach_command().unwrap();
     assert!(driver.drained());
-    let nest::RequesterControl {
+    let external::RequesterControl {
         mut controller,
         mut function,
     } = source.reclaim::<smmu::Controller>().unwrap();

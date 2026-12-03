@@ -12,7 +12,7 @@ use super::{
 };
 use crate::metal::{
     interrupt::riscv64::internal::supervisor::Reception as LocalReception,
-    memory::access::treaty::device::DeviceWindow,
+    memory::access::treaty::register::RegisterWindow,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,7 +70,7 @@ impl<'description, 'resources> Domain<'description, 'resources> {
     /// accessed.
     pub unsafe fn admit(
         description: Description<'description>,
-        mapping: &'resources mut DeviceWindow<'_>,
+        mapping: &'resources mut RegisterWindow<'_>,
         storage: &'resources mut [Source],
         local: &'resources mut LocalReception,
         barrier: Barrier,

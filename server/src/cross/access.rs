@@ -5,7 +5,7 @@ use crate::basis::{
     },
     pend,
 };
-use crate::metal::memory::access::treaty::dma::{DmaDirection, RequesterDma};
+use crate::metal::memory::access::treaty::command::{CommandControl, Direction};
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 use crate::{
     basis::pend::{BranchRevoker, DirectSlot, HOLDING_TURNS, HoldingAccess, Registration},
@@ -80,7 +80,7 @@ enum Request {
 
 struct Controller {
     function: EcamBusMaster<'static>,
-    driver: &'static mut dyn RequesterDma,
+    driver: &'static mut dyn CommandControl,
     path: CoherentWindow,
     request: Request,
     closed: bool,
@@ -89,12 +89,12 @@ struct Controller {
 
 /// A prepaid, processor-local command owner. Its original platform owner
 /// retains this position independently of every request and control holding.
-pub struct DirectDma(RefCell<Option<Controller>>);
+pub struct Command(RefCell<Option<Controller>>);
 
-impl DirectDma {
+impl Command {
     /// Select this exact qualified source as the physical access audience.
     pub fn access_request(&'static self, rights: Rights) -> crate::basis::cell::AccessRequest {
-        crate::basis::cell::AccessRequest::for_direct_dma_source(ptr::from_ref(self).addr(), rights)
+        crate::basis::cell::AccessRequest::for_direct(self, rights)
     }
 
     /// # Safety
@@ -105,10 +105,17 @@ impl DirectDma {
     /// request is live. The order primitive synchronizes CPU and DMA access.
     pub unsafe fn admit(
         mut function: EcamBusMaster<'static>,
-        driver: &'static mut dyn RequesterDma,
+        driver: &'static mut dyn CommandControl,
         path: CoherentWindow,
         order: fn(),
-    ) -> Result<Self, (EcamBusMaster<'static>, &'static mut dyn RequesterDma, Error)> {
+    ) -> Result<
+        Self,
+        (
+            EcamBusMaster<'static>,
+            &'static mut dyn CommandControl,
+            Error,
+        ),
+    > {
         if function.enabled() != Ok(false) || !driver.drained() {
             return Err((function, driver, Error::Occupied));
         }
@@ -123,8 +130,8 @@ impl DirectDma {
     }
 
     /// Bind the unique original platform holder to this permanent position.
-    pub fn owner(&'static mut self) -> DmaOwner {
-        DmaOwner { original: self }
+    pub fn owner(&'static mut self) -> Owner {
+        Owner { original: self }
     }
 
     fn controller(&self) -> Result<Ref<'_, Controller>, Error> {
@@ -165,7 +172,7 @@ impl DirectDma {
         receiver: &'static AccessPreparation,
         id: AccessId,
         authority: HoldingAccess<Permit>,
-        direction: DmaDirection,
+        direction: Direction,
         mode: TurnMode,
     ) -> Result<Outcome, Error> {
         let mut state = self.controller_mut()?;
@@ -179,8 +186,8 @@ impl DirectDma {
         let extent = input.physical();
         let addr = state.path.locate(extent)?;
         let required = match direction {
-            DmaDirection::ReadMemory => Rights::READ,
-            DmaDirection::WriteMemory => Rights::WRITE,
+            Direction::ReadMemory => Rights::READ,
+            Direction::WriteMemory => Rights::WRITE,
         };
         let rights = input.rights();
         if !rights.covers(required)
@@ -205,7 +212,7 @@ impl DirectDma {
             }
             let target = Self::target(id);
             let registration = authority.prepare_use(held, target.0)?;
-            let access = input.accept_direct_dma(held, target, owner)?;
+            let access = input.accept_direct(held, target, self)?;
             state.request = Request::Active(Active {
                 access,
                 extent,
@@ -330,20 +337,22 @@ impl DirectDma {
 /// Independent local ownership of the native controls and result position.
 /// The designated successor retains this holder through original detachment.
 #[must_use]
-pub struct DmaOwner {
-    original: &'static DirectDma,
+pub struct Owner {
+    original: &'static Command,
 }
 
-impl DmaOwner {
+impl Owner {
     /// The physical issuer may select this consumer without acquiring
     /// authority to issue permits, close the endpoint, or take its controls.
-    pub fn consumer(&self) -> &'static DirectDma {
+    pub fn consumer(&self) -> &'static Command {
         self.original
     }
 
     /// Return the original native controls after closure and acknowledgement
     /// of the last result. This consumer identity remains permanently closed.
-    pub fn detach(&self) -> Result<(EcamBusMaster<'static>, &'static mut dyn RequesterDma), Error> {
+    pub fn detach(
+        &self,
+    ) -> Result<(EcamBusMaster<'static>, &'static mut dyn CommandControl), Error> {
         let mut slot = self
             .original
             .0

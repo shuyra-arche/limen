@@ -14,6 +14,10 @@ use crate::metal::{
 
 #[cfg(limen_target)]
 mod root;
+#[cfg(limen_target)]
+pub use root::Root;
+#[cfg(limen_cooperative)]
+pub use root::RootAddress;
 
 pub(super) mod branch;
 pub use branch::TableBranch;

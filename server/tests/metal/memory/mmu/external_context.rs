@@ -1,15 +1,18 @@
 //! Native UEFI device Context, with a Cell-funded table and two generations
 //! of fixture-owned ordinary RAM behind the same four-byte EDU transfer.
 use core::mem::MaybeUninit;
-use limen_server::basis::nest::{NativeStorage, ProjectionStorage};
-use limen_server::metal::memory::access::treaty::dma::DmaDirection;
+use limen_server::basis::nest::{ContextClose, ContextPublication};
+use limen_server::basis::nest::{ContextOperation, ContextRights, ProjectionStorage};
+use limen_server::cross::mapping::external::{
+    self, Custody, RequesterAssociation, RequesterProgress, RequesterSlot,
+};
+use limen_server::metal::memory::access::treaty::command::Direction;
 use limen_server::{
     basis::{
         cell::{AccessPreparation, AccessRequest, AccessStorage, CellOrigin, CellSlot, Rights},
         nest::{
             self, ContextPermit, ContextStorage, MappingRetirement, MappingStorage, Nest,
-            NestClose, NestManagement, NestWorker, Progress, ProjectionProgress,
-            ProjectionRetirement, RequesterAssociation, RequesterProgress, RequesterSlot,
+            NestClose, NestManagement, Progress, ProjectionProgress, ProjectionRetirement,
             SpanStorage,
         },
         pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
@@ -45,10 +48,10 @@ static mut CONTEXTS: ContextStorage<1> = ContextStorage::new();
 static mut SPANS: SpanStorage<1> = SpanStorage::new();
 static mut MAPPINGS: MappingStorage<1> = MappingStorage::new();
 static mut PROJECTIONS: ProjectionStorage<1> = ProjectionStorage::new();
-static mut NATIVE: NativeStorage<1> = NativeStorage::new();
 static CONTROL: DirectSlot<NestManagement> = DirectSlot::new();
 static ADMIN: DirectSlot<ContextPermit> = DirectSlot::new();
 static CLOSE: NestClose = NestClose::new();
+static CONTEXT_CLOSE: ContextClose = ContextClose::new();
 
 pub(crate) fn prepare() -> Result<(), Status> {
     WINDOW.prepare()
@@ -97,7 +100,7 @@ fn prepare_ram(boot: &Boot<'_>) -> (&'static Allowance, u64) {
 }
 
 fn wait(
-    owner: &mut NestWorker<'static, 'static, ()>,
+    owner: &mut Custody,
     original: RequesterAssociation,
     source: &'static RequesterSlot,
     until: RequesterProgress,
@@ -116,17 +119,19 @@ struct Grants {
     nest: &'static Nest,
     management: HoldingAccess<NestManagement>,
     admin: HoldingAccess<ContextPermit>,
+    context: nest::ContextId,
 }
 
 #[inline(never)]
 fn transfer(
-    owner: &mut NestWorker<'static, 'static, ()>,
+    owner: &mut Custody,
     grants: &Grants,
     source: &'static RequesterSlot,
     allowance: &Allowance,
     target: PhysicalRange,
     slot: &'static CellSlot,
-    direction: DmaDirection,
+    direction: Direction,
+    close_parent: bool,
 ) -> RequesterAssociation {
     static SOURCE: CellOrigin = CellOrigin::new();
     static ALLOCATIONS: [AllocationConstruction; 2] = [const { AllocationConstruction::new() }; 2];
@@ -136,7 +141,7 @@ fn transfer(
     static MAP: MappingRetirement = MappingRetirement::new();
     static VIEW: ProjectionRetirement = ProjectionRetirement::new();
     let before = allowance.balance().unwrap();
-    let read = direction == DmaDirection::ReadMemory;
+    let read = direction == Direction::ReadMemory;
     let (cell, allocation) = if read {
         unsafe {
             ordinary_ram::publish_initialized(
@@ -163,7 +168,7 @@ fn transfer(
             )
         }
     };
-    let context = owner.context();
+    let context = grants.context;
     let reserve = source.reserve(context).unwrap();
     let rights = if read { Rights::READ } else { Rights::WRITE };
     let access = SOURCE
@@ -176,7 +181,7 @@ fn transfer(
         )
         .unwrap();
     let view = owner
-        .map_reserved_device(
+        .map_reserved(
             grants.management,
             grants.admin,
             source,
@@ -192,10 +197,12 @@ fn transfer(
         grants.nest.settle_requester_exclusion(exclusion, source),
         Err(nest::Error::Busy)
     );
-    owner
+    grants
+        .nest
         .observe_retirement(view.mapping(), &MAP, Fast)
         .unwrap();
-    owner
+    grants
+        .nest
         .observe_projection_retirement(view, 1, &VIEW, Fast)
         .unwrap();
     assert!(
@@ -209,20 +216,28 @@ fn transfer(
     wait(owner, original, source, RequesterProgress::Installed);
     {
         let denied = if read {
-            DmaDirection::WriteMemory
+            Direction::WriteMemory
         } else {
-            DmaDirection::ReadMemory
+            Direction::ReadMemory
         };
         assert_eq!(
-            unsafe {
-                owner.submit_requester_dma(original, source, ByteLength::new(4), denied, Fast)
-            },
+            unsafe { owner.submit_command(original, source, ByteLength::new(4), denied, Fast) },
             Err(nest::Error::Scope)
         );
     }
-    unsafe { owner.submit_requester_dma(original, source, ByteLength::new(4), direction, Fast) }
-        .unwrap();
-    owner.begin_unmap(view.mapping()).unwrap();
+    unsafe { owner.submit_command(original, source, ByteLength::new(4), direction, Fast) }.unwrap();
+    if close_parent {
+        // Closing new admission must preserve the already accepted command,
+        // its original native withdrawal and every original return receiver.
+        source.qualification().close().unwrap();
+        assert_eq!(source.reserve(context), Err(nest::Error::Shut));
+        assert_eq!(
+            owner.observe_context(context).unwrap().phase,
+            nest::Phase::Open
+        );
+        grants.nest.shut_empty(grants.management, Fast).unwrap();
+    }
+    grants.nest.begin_unmap(view.mapping()).unwrap();
     assert_eq!(MAP.observe(view.mapping()), Ok(None));
     assert_eq!(VIEW.observe(view), Ok(None));
     wait(owner, original, source, RequesterProgress::Returned);
@@ -231,7 +246,7 @@ fn transfer(
         Err(nest::Error::Gone)
     );
     assert_eq!(
-        owner.advance_device_projection(view, Fast),
+        owner.advance_projection(view, Fast),
         Ok(ProjectionProgress::Removed)
     );
     VIEW.acknowledge(VIEW.observe(view).unwrap().unwrap())
@@ -288,6 +303,8 @@ pub(crate) fn check(
     let domain = InternalAddress::new(IOVA)
         .range(ByteLength::new(PAGE))
         .unwrap();
+    static mut ASSOCIATIONS: limen_server::basis::nest::AssociationStorage<1> =
+        limen_server::basis::nest::AssociationStorage::new();
     let nest = unsafe {
         (&mut *(&raw mut STORAGE)).write(
             Nest::new(
@@ -295,7 +312,7 @@ pub(crate) fn check(
                 &mut *(&raw mut MAPPINGS),
                 &mut *(&raw mut PROJECTIONS),
                 &mut *(&raw mut CONTEXTS),
-                &mut *(&raw mut NATIVE),
+                &mut *(&raw mut ASSOCIATIONS),
             )
             .unwrap(),
         )
@@ -306,16 +323,54 @@ pub(crate) fn check(
     let (id, management, _) = nest
         .publish_empty(domain.into(), &CONTROL, &CLOSE, Fast)
         .unwrap();
-    let (mut owner, admin, _) =
-        unsafe { nest.attach_device_context(management, root, &ADMIN, Fast) }
-            .ok()
-            .unwrap();
+    let original_root = root.id();
+    let retained_balance = allowance.balance().unwrap();
+    let (root, rejected) = unsafe {
+        external::attach(
+            nest,
+            management,
+            root,
+            ContextPublication::new(&ADMIN, &CONTEXT_CLOSE),
+            ContextRights::new(&[ContextOperation::Inspect]).unwrap(),
+            Fast,
+        )
+    }
+    .err()
+    .expect("unsupported initial rights return the original tree");
+    assert_eq!(rejected, nest::Error::Scope);
+    assert_eq!(root.id(), original_root);
+    assert_eq!(CONTEXT_CLOSE.original(), Ok(None));
+    assert_eq!(allowance.balance(), Ok(retained_balance));
+    let (mut owner, admin, _) = unsafe {
+        external::attach(
+            nest,
+            management,
+            root,
+            ContextPublication::new(&ADMIN, &CONTEXT_CLOSE),
+            ContextRights::new(&[
+                ContextOperation::Inspect,
+                ContextOperation::Shut,
+                ContextOperation::Project,
+                ContextOperation::Unproject,
+                ContextOperation::Associate,
+            ])
+            .unwrap(),
+            Fast,
+        )
+    }
+    .ok()
+    .unwrap();
+    let context = owner.context();
+    assert_eq!(
+        owner.observe_context(context).unwrap().root,
+        Some(original_root)
+    );
     let grants = Grants {
         nest,
         management,
         admin,
+        context,
     };
-    let context = owner.context();
     let slot = unsafe {
         (&mut *(&raw mut DATA)).write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap())
     };
@@ -327,7 +382,8 @@ pub(crate) fn check(
         allowance,
         target,
         slot,
-        DmaDirection::ReadMemory,
+        Direction::ReadMemory,
+        false,
     );
     let second = transfer(
         &mut owner,
@@ -336,12 +392,17 @@ pub(crate) fn check(
         allowance,
         target,
         slot,
-        DmaDirection::WriteMemory,
+        Direction::WriteMemory,
+        true,
     );
     assert_ne!(first, second);
     assert_eq!(
         owner.advance_requester(first, source, Fast),
         Err(nest::Error::Gone)
+    );
+    assert_eq!(
+        owner.observe_context(context).unwrap().root,
+        Some(original_root)
     );
     nest.shut_context_authorized(admin, Fast).unwrap();
     admin.release().unwrap();
@@ -351,10 +412,10 @@ pub(crate) fn check(
         }
     }
     assert_eq!(nest.observe_context(context), Err(nest::Error::Gone));
-    owner.detach_external().ok().unwrap();
+    CONTEXT_CLOSE.acknowledge(nest, context, Fast).unwrap();
     CLOSE.shut(nest, id, Fast).unwrap();
     management.release().unwrap();
-    assert!((0..16).any(|_| nest.advance_empty_retirement(id).unwrap() == Progress::Retired));
+    assert!((0..16).any(|_| nest.advance_retirement(id).unwrap() == Progress::Retired));
     CLOSE.acknowledge(nest, id, Fast).unwrap();
     pages.settle();
     assert_eq!(allowance.balance(), Ok(baseline));
