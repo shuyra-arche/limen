@@ -81,6 +81,7 @@ impl From<TurnAcquireError> for Error {
 
 enum State<Binding> {
     Vacant(Option<Slot>),
+    Reserved,
     Retired,
     Live(Binding),
     Ending { end: End, binding: Binding },
@@ -262,6 +263,11 @@ impl<Entry: 'static, Native: 'static> Pool<KernelBinding<Entry, Native>> {
     }
 }
 
+pub(crate) struct UnitReservation {
+    pub(crate) id: UnitId,
+    stack: StackLease,
+}
+
 pub(crate) struct Units<Binding: 'static> {
     scope: Scope,
     records: &'static mut [UnitRecord<Binding>],
@@ -324,32 +330,46 @@ impl<Binding: 'static> Units<Binding> {
         })
     }
 
-    /// Commit the observed free position in the same protected scope.
-    pub(crate) fn publish(
+    /// Keep the previous generation in the private slot until publication.
+    /// A cancelled candidate cannot be named by any public operation.
+    pub(crate) fn reserve(
         &mut self,
-        id: UnitId,
-        binding: Binding,
-        origin: Origin,
         start: extern "C" fn(*const ()) -> !,
-    ) -> Result<(), (Binding, Error)> {
-        let vacant = match self.vacant() {
-            Ok(vacant) => vacant,
-            Err(error) => return Err((binding, error)),
-        };
-        assert_eq!(vacant, id);
+    ) -> Result<UnitReservation, Error> {
+        let id = self.vacant()?;
         let State::Vacant(next) = self.records[id.slot()].state else {
             unreachable!("validated free record");
         };
-        if let Err(error) = self.check_origin(origin) {
-            return Err((binding, error));
-        }
-        let Some(stack) = self.stacks.claim(start) else {
-            return Err((binding, Error::Capacity));
-        };
+        let stack = self.stacks.claim(start).ok_or(Error::Capacity)?;
+        self.free = next;
+        self.records[id.slot()].state = State::Reserved;
+        Ok(UnitReservation { id, stack })
+    }
+
+    pub(crate) fn cancel_reserved(&mut self, reservation: UnitReservation) {
+        let id = reservation.id;
+        assert_eq!(id.scope, self.scope);
+        let record = &mut self.records[id.slot()];
+        assert!(matches!(record.state, State::Reserved));
+        // The candidate never had a public execution or a Room admission.
+        unsafe { self.stacks.release(reservation.stack) };
+        record.state = State::Vacant(self.free);
+        self.free = Some(id.slot);
+    }
+
+    /// The caller has revalidated the origin under this same Unit Turn.
+    pub(crate) fn commit_reserved(
+        &mut self,
+        reservation: UnitReservation,
+        binding: Binding,
+        origin: Origin,
+    ) -> UnitId {
+        let UnitReservation { id, stack } = reservation;
+        assert_eq!(id.scope, self.scope);
+        assert!(matches!(self.records[id.slot()].state, State::Reserved));
         if let Some(supervisor) = origin.supervisor {
             self.records[supervisor.slot()].member = Some(id);
         }
-        self.free = next;
         self.records[id.slot()] = UnitRecord {
             generation: Some(id.generation),
             state: State::Live(Bound {
@@ -360,10 +380,29 @@ impl<Binding: 'static> Units<Binding> {
             origin,
             member: None,
         };
+        id
+    }
+
+    pub(crate) fn publish(
+        &mut self,
+        id: UnitId,
+        binding: Binding,
+        origin: Origin,
+        start: extern "C" fn(*const ()) -> !,
+    ) -> Result<(), (Binding, Error)> {
+        if let Err(error) = self.check_origin(origin) {
+            return Err((binding, error));
+        }
+        let reservation = match self.reserve(start) {
+            Ok(reservation) => reservation,
+            Err(error) => return Err((binding, error)),
+        };
+        assert_eq!(reservation.id, id);
+        self.commit_reserved(reservation, binding, origin);
         Ok(())
     }
 
-    fn check_origin(&mut self, origin: Origin) -> Result<(), Error> {
+    pub(crate) fn check_origin(&mut self, origin: Origin) -> Result<(), Error> {
         if let Some(creator) = origin.creator {
             self.live(creator)?;
         }
@@ -385,7 +424,7 @@ impl<Binding: 'static> Units<Binding> {
         }
         let slot = self.records.get_mut(id.slot()).ok_or(Error::Gone)?;
         if slot.generation != Some(id.generation)
-            || matches!(slot.state, State::Vacant(_) | State::Retired)
+            || matches!(slot.state, State::Vacant(_) | State::Reserved | State::Retired)
         {
             return Err(Error::Gone);
         }
@@ -397,7 +436,7 @@ impl<Binding: 'static> Units<Binding> {
             State::Live(_) => Lifecycle::Live,
             State::Ending { .. } => Lifecycle::Ending,
             State::Ended(end) => Lifecycle::Ended(*end),
-            State::Vacant(_) | State::Retired => unreachable!(),
+            State::Vacant(_) | State::Reserved | State::Retired => unreachable!(),
         })
     }
 
@@ -405,7 +444,7 @@ impl<Binding: 'static> Units<Binding> {
         Ok(match &mut self.record(id)?.state {
             State::Live(bound) | State::Ending { binding: bound, .. } => Some(&bound.binding),
             State::Ended(_) => None,
-            State::Vacant(_) | State::Retired => unreachable!(),
+            State::Vacant(_) | State::Reserved | State::Retired => unreachable!(),
         })
     }
 
