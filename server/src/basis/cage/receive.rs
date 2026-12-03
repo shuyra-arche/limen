@@ -354,6 +354,7 @@ impl CageReceipts {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct Delivery {
     reference: CageRef,
     receive: LocalReceive,

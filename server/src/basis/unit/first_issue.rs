@@ -51,12 +51,24 @@ impl From<cage::Error> for IssueError {
 
 /// One initial role appointed by the trusted constructor. Its Cage reserved
 /// the actual receiver and its issuer supplied the original resident root.
+#[derive(Clone, Copy)]
 pub struct UnitGrant {
     root: &'static UnitGrantRoot,
     generation: Generation,
     destination: Delivery,
     rights: UnitRights,
 }
+
+impl PartialEq for UnitGrant {
+    fn eq(&self, other: &Self) -> bool {
+        ptr::eq(self.root, other.root)
+            && self.generation == other.generation
+            && self.destination == other.destination
+            && self.rights == other.rights
+    }
+}
+
+impl Eq for UnitGrant {}
 
 impl UnitGrant {
     pub fn new(
@@ -84,6 +96,7 @@ impl UnitGrant {
 /// At most one distinct Cage and resident Pend Turn per promised receiver.
 pub(crate) const ISSUE_TURNS: usize = 2 * INSPECT_BRANCHES;
 
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub struct UnitIssues {
     grants: [Option<UnitGrant>; INSPECT_BRANCHES],
 }
