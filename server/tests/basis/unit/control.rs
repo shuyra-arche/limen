@@ -37,17 +37,41 @@ fn stopped(current: &mut Current) -> u64 {
     panic!("cancelled stack resumed");
 }
 
+fn parked(current: &mut Current) -> u64 {
+    unsafe { current.wait_tick(&TICK) }.unwrap();
+    panic!("terminated parked continuation resumed")
+}
+
+fn yielded(current: &mut Current) -> u64 {
+    current.yield_now().unwrap();
+    73
+}
+
 pub(super) fn check() {
     let execution = execution();
     let (units, room) = (&execution.units, &execution.room);
     let unit = unsafe { handoff::create_stoppable(units, stopped) }.unwrap();
-    let (root, role) = units.issue_permit(unit, UnitRights::ALL, &ROOT, Slow).unwrap();
-    let (view, view_role) = units.derive_permit(root, &VIEW, UnitRights::INSPECT, Slow).unwrap();
-    assert_eq!(handoff::submit_with_permit(units, room, view, Slow), Err(Error::Denied));
-    assert_eq!(handoff::stop_with_permit(units, room, view, Slow), Err(Error::Denied));
+    let (root, role) = units
+        .issue_permit(unit, UnitRights::ALL, &ROOT, Slow)
+        .unwrap();
+    let (view, view_role) = units
+        .derive_permit(root, &VIEW, UnitRights::INSPECT, Slow)
+        .unwrap();
+    assert_eq!(
+        handoff::submit_with_permit(units, room, view, Slow),
+        Err(Error::Denied)
+    );
+    assert_eq!(
+        handoff::stop_with_permit(units, room, view, Slow),
+        Err(Error::Denied)
+    );
     let mut page = [None; 1];
-    assert_eq!(handoff::inspect_members_with_permit(units, view, unit, None, &mut page, Slow), Err(Error::Denied));
-    let members = handoff::inspect_members_with_permit(units, root, unit, None, &mut page, Slow).unwrap();
+    assert_eq!(
+        handoff::inspect_members_with_permit(units, view, unit, None, &mut page, Slow),
+        Err(Error::Denied)
+    );
+    let members =
+        handoff::inspect_members_with_permit(units, root, unit, None, &mut page, Slow).unwrap();
     assert_eq!((members.count, members.has_more), (0, false));
 
     let cage = CAGE.create().unwrap();
@@ -55,23 +79,41 @@ pub(super) fn check() {
     let handle = handoff::transfer_permit_to_cage(units, view, &cage, incoming, Slow).unwrap();
     let observer = (CageSource::from_owner(&cage), handle);
     assert!(handoff::inspect_with_permit(units, view, Slow).is_err());
-    assert_eq!(handoff::inspect_with_permit(units, observer, Slow), Ok(Inspection::Live));
+    assert_eq!(
+        handoff::inspect_with_permit(units, observer, Slow),
+        Ok(Inspection::Live)
+    );
     let incoming = cage.reserve().unwrap();
     let controller = handoff::share_permit_to_cage(units, root, &cage, incoming, Slow).unwrap();
     let submitter = (CageSource::from_owner(&cage), controller);
     handoff::submit_with_permit(units, room, submitter, Slow).unwrap();
     STOP.acquire(|slot| *slot = Some(root)).unwrap();
     let occupancy = dispatch(unit);
-    assert_eq!(handoff::inspect_with_permit(units, observer, Slow), Ok(Inspection::Ending));
-    assert_eq!(handoff::stop_with_permit(units, room, submitter, Slow), Ok(Stop::Ending));
+    assert_eq!(
+        handoff::inspect_with_permit(units, observer, Slow),
+        Ok(Inspection::Ending)
+    );
+    assert_eq!(
+        handoff::stop_with_permit(units, room, submitter, Slow),
+        Ok(Stop::Ending)
+    );
     assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
     handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
     handoff::finish_end(units, room, unit).unwrap();
-    assert_eq!(handoff::inspect_with_permit(units, observer, Slow), Ok(Inspection::Ended(ObservedEnd::Stopped)));
-    assert_eq!(handoff::stop_with_permit(units, room, submitter, Slow), Ok(Stop::Ended));
+    assert_eq!(
+        handoff::inspect_with_permit(units, observer, Slow),
+        Ok(Inspection::Ended(ObservedEnd::Stopped))
+    );
+    assert_eq!(
+        handoff::stop_with_permit(units, room, submitter, Slow),
+        Ok(Stop::Ended)
+    );
     assert_eq!(units.reap(unit), Err(UnitError::Inspected));
     role.revoke().unwrap();
-    assert_eq!(handoff::inspect_with_permit(units, observer, Slow), Err(Error::Source(SourceError::Pend(pend::Error::Revoked))));
+    assert_eq!(
+        handoff::inspect_with_permit(units, observer, Slow),
+        Err(Error::Source(SourceError::Pend(pend::Error::Revoked)))
+    );
     assert_eq!(units.reap(unit), Ok(End::Cancelled));
     submitter.0.release(submitter.1, Slow).unwrap();
     observer.0.release(observer.1, Slow).unwrap();
@@ -82,20 +124,78 @@ pub(super) fn check() {
 
     // Stop may select an already parked stack only with the original wait
     // owner. Its dispatcher receipt is still required to release the Room.
-    let unit = unsafe { handoff::create_stoppable(units, |current| {
-        unsafe { current.wait_tick(&TICK) }.unwrap();
-        panic!("terminated parked continuation resumed")
-    }) }.unwrap();
-    let (root, role) = units.issue_permit(unit, UnitRights::ALL, &ROOT, Slow).unwrap();
+    let unit = unsafe { handoff::create_stoppable(units, parked) }.unwrap();
+    let (root, role) = units
+        .issue_permit(unit, UnitRights::ALL, &ROOT, Slow)
+        .unwrap();
     handoff::submit_with_permit(units, room, root, Slow).unwrap();
     let occupancy = dispatch(unit);
-    assert_eq!(handoff::stop_with_permit(units, room, root, Slow), Err(Error::Busy));
-    assert_eq!(handoff::stop_tick_with_permit(units, room, root, &TICK, Slow), Ok(Stop::Selected));
+    assert_eq!(
+        handoff::stop_with_permit(units, room, root, Slow),
+        Err(Error::Busy)
+    );
+    assert_eq!(
+        handoff::stop_tick_with_permit(units, room, root, &TICK, Slow),
+        Ok(Stop::Selected)
+    );
     assert_eq!(handoff::finish_end(units, room, unit), Err(Error::Busy));
     handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
-    handoff::service_tick(units, room, &execution.dispatchers, &TICK, core::num::NonZeroUsize::MIN).unwrap();
+    handoff::service_tick(
+        units,
+        room,
+        &execution.dispatchers,
+        &TICK,
+        core::num::NonZeroUsize::MIN,
+    )
+    .unwrap();
     handoff::finish_end(units, room, unit).unwrap();
     root.release().unwrap();
     assert_eq!(units.reap(unit), Ok(End::Cancelled));
     ROOT.reclaim(role.branch_id(), Slow).unwrap();
+    check_withdrawn();
+}
+
+// A regular Kernel entry can be cancelled before it starts. Once it yields,
+// only its certified counterpart can abandon that continuation after withdrawal.
+fn check_withdrawn() {
+    let execution = execution();
+    let (units, room) = (&execution.units, &execution.room);
+    for stoppable in [false, true] {
+        let unit = if stoppable {
+            unsafe { handoff::create_stoppable(units, yielded) }
+        } else {
+            unsafe { handoff::create(units, yielded) }
+        }
+        .unwrap();
+        let (controller, role) = units
+            .issue_permit(unit, UnitRights::ALL, &ROOT, Slow)
+            .unwrap();
+        let admission = handoff::submit_with_permit(units, room, controller, Slow).unwrap();
+        let occupancy = dispatch(unit);
+        handoff::vacate(units, room, &execution.dispatchers, occupancy).unwrap();
+        handoff::withdraw_ready(units, room, unit, admission).unwrap();
+        let end = if stoppable {
+            assert_eq!(
+                handoff::stop_with_permit(units, room, controller, Slow),
+                Ok(Stop::Selected)
+            );
+            handoff::finish_end(units, room, unit).unwrap();
+            End::Cancelled
+        } else {
+            assert_eq!(
+                handoff::stop_with_permit(units, room, controller, Slow),
+                Err(Error::Busy)
+            );
+            handoff::submit_with_permit(units, room, controller, Slow).unwrap();
+            super::finish(unit, dispatch(unit), 73);
+            assert_eq!(
+                handoff::inspect_with_permit(units, controller, Slow),
+                Ok(Inspection::Ended(ObservedEnd::Returned { value: 73 }))
+            );
+            End::Returned { value: 73 }
+        };
+        controller.release().unwrap();
+        assert_eq!(units.reap(unit), Ok(end));
+        ROOT.reclaim(role.branch_id(), Slow).unwrap();
+    }
 }
