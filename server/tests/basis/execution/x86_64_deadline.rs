@@ -158,6 +158,13 @@ fn sign() -> &'static Sign<'static, 2, Occupancy> {
     unsafe { (&*(&raw const SIGN)).assume_init_ref() }
 }
 
+fn tick_sources() -> (
+    &'static limen_server::metal::chrono::treaty::Clock,
+    &'static tick_deadline::LocalSign,
+) {
+    (hpet().clock(), sign())
+}
+
 fn schedule(initial: &'static Initial) -> ! {
     let stack: usize;
     unsafe { asm!("mov {}, rsp", out(reg) stack, options(nomem, nostack)) };
@@ -288,11 +295,11 @@ fn schedule(initial: &'static Initial) -> ! {
                 tick_deadline::check(
                     execution,
                     hpet().clock(),
-                    |current| tick_deadline::listener(current, hpet().clock(), sign()),
+                    (wait_late, LATE_END),
                     &mut RECEPTION.owner(),
-                    |receiver| {
+                    |receiver, tick| {
                         receiver.with_timer(|timer| {
-                            tick_deadline::service(execution, sign(), timer).unwrap()
+                            tick_deadline::service(execution, tick, sign(), timer).unwrap()
                         })
                     },
                     |receiver| receive_next(receiver.captured.load(Ordering::Acquire)),

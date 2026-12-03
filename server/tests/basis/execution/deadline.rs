@@ -59,6 +59,15 @@ pub fn check(boot: Boot<'_>, firmware_timer: Option<TimerService>, complete: fn(
     setup::run(boot, firmware_timer, schedule, complete)
 }
 
+fn tick_sources() -> (
+    &'static limen_server::metal::chrono::treaty::Clock,
+    &'static tick_deadline::LocalSign,
+) {
+    (counter().clock(), unsafe {
+        (&*(&raw const SIGN)).assume_init_ref()
+    })
+}
+
 fn schedule(
     Prepared {
         mut timer,
@@ -190,12 +199,19 @@ fn schedule(
     tick_deadline::check(
         execution,
         clock,
-        |current| {
-            let sign = unsafe { (&*(&raw const SIGN)).assume_init_ref() };
-            tick_deadline::listener(current, counter().clock(), sign)
-        },
+        (
+            |current| {
+                let clock = counter().clock();
+                wait(
+                    current,
+                    clock.sample().unwrap().count() + clock.frequency().get(),
+                    LATE_END,
+                )
+            },
+            LATE_END,
+        ),
         &mut timer,
-        |timer| match tick_deadline::service(execution, sign, timer) {
+        |timer, tick| match tick_deadline::service(execution, tick, sign, timer) {
             Err(DeadlineError::Timer(Failure::Busy))
                 if timer.pending_effect() == Ok(Some(TimerEffect::Clearing)) =>
             {

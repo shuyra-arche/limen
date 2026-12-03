@@ -48,6 +48,18 @@ pub fn check(boot: Boot<'_>, complete: fn() -> !) -> ! {
     setup::run(boot, schedule, complete)
 }
 
+fn tick_sources() -> (
+    &'static limen_server::metal::chrono::treaty::Clock,
+    &'static tick_deadline::LocalSign,
+) {
+    unsafe {
+        (
+            setup::counter().clock(),
+            (&*(&raw const SIGN)).assume_init_ref(),
+        )
+    }
+}
+
 fn schedule(
     setup::Prepared {
         execution,
@@ -182,12 +194,9 @@ fn schedule(
     tick_deadline::check(
         execution,
         clock,
-        |current| {
-            let sign = unsafe { (&*(&raw const SIGN)).assume_init_ref() };
-            tick_deadline::listener(current, unsafe { setup::counter() }.clock(), sign)
-        },
+        (wait_late, LATE_END),
         &mut timer,
-        |timer| tick_deadline::service(execution, sign, timer).unwrap(),
+        |timer, tick| tick_deadline::service(execution, tick, sign, timer).unwrap(),
         |timer| {
             let until = clock.sample().unwrap().count() + 4 * clock.frequency().get();
             reception::receive(timer, until)
