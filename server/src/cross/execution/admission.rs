@@ -514,16 +514,13 @@ fn publish_with_plan<'a, const N: usize>(
             .reference()
             .and_then(|reference| reference.position());
         let result = (|| {
-            let prepared = space.map(|target| target.immediate(held)).transpose()?;
-            if let Some(target) = &prepared {
-                match target.bind(held) {
-                    Ok(cage) => binding.cage = Some(cage),
-                    Err(error) => {
-                        prepared.expect("binding candidate").cancel(held);
-                        return Err(error.into());
-                    }
-                }
-            }
+            let prepared = if let Some(target) = space {
+                let (cage, prepared) = target.bind_now(held)?;
+                binding.cage = Some(cage);
+                Some(prepared)
+            } else {
+                None
+            };
             if let Err((binding, error)) = held
                 .access(&units.state)
                 .expect("Unit owner")

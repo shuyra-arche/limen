@@ -7,6 +7,8 @@ use limen_server::metal::processor::treaty::DispatchError;
 use limen_server::metal::processor::treaty::RuntimeEntry;
 #[cfg(target_arch = "riscv64")]
 mod admission;
+#[path = "../../unit/cage.rs"]
+mod bound_cage;
 #[cfg(target_arch = "riscv64")]
 mod buddy;
 #[cfg(target_arch = "riscv64")]
@@ -555,6 +557,7 @@ fn schedule(initial: &'static Initial) -> ! {
     );
     permits::check();
     supervision::check();
+    bound_cage::check();
     assert_eq!(SEQUENCE.load(Relaxed), 4);
     tick::check();
     observation::check();
