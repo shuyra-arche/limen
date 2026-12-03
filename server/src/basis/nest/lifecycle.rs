@@ -57,7 +57,10 @@ impl<Target> ProjectionStage<Target> {
     }
 
     pub(super) fn complete_protection(&mut self) -> Target {
-        assert!(matches!(self, Self::Protecting(_)), "preflighted protection");
+        assert!(
+            matches!(self, Self::Protecting(_)),
+            "preflighted protection"
+        );
         let Self::Protecting(target) = core::mem::replace(self, Self::Active) else {
             unreachable!("preflighted protection")
         };

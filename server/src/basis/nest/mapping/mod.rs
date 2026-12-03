@@ -14,8 +14,8 @@ pub(crate) use projection::UNIT_VIEW_LIMIT;
 pub(crate) use projection::{Projection, RequesterAudience};
 pub use projection::{ProjectionId, ProjectionObservation, ProtectRequest};
 
-use super::{Error, MappingRetirement, Nest, NestId, Phase, ProjectionRetirement, SpanId};
 use super::lifecycle::MappingViews;
+use super::{Error, MappingRetirement, Nest, NestId, Phase, ProjectionRetirement, SpanId};
 use crate::{
     basis::cell,
     metal::{
@@ -395,7 +395,11 @@ impl MappingIndex {
 
     fn settle(&mut self, id: MappingId) {
         let original = self.original(id).expect("retained Mapping");
-        assert_eq!(original.views.counts(), (0, 0), "every original Projection settled");
+        assert_eq!(
+            original.views.counts(),
+            (0, 0),
+            "every original Projection settled"
+        );
         let key = self.key(id);
         self.tree.remove(key.slot());
         self.entries.detach(key).expect("original indexed Mapping");

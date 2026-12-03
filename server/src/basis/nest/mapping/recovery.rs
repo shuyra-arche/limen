@@ -3,7 +3,8 @@
 use super::super::{
     Error, Nest, NestLocator, RecoveryAttempt, RecoveryDecision, recovery::RecoveryExtent,
 };
-use super::{MappingId, Placement, ProjectionPhase};
+use super::{MappingId, Placement};
+use super::super::ProjectionPhase;
 use crate::basis::pend::MAX_DEPTH;
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 

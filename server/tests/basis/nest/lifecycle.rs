@@ -11,7 +11,10 @@ fn protection_commit_returns_the_original_material() {
     stage.activate();
     stage.begin_protection(material);
     assert_eq!(stage.phase(), ProjectionPhase::Protecting);
-    assert_eq!(core::ptr::from_ref(stage.target().unwrap().as_ref()), original);
+    assert_eq!(
+        core::ptr::from_ref(stage.target().unwrap().as_ref()),
+        original
+    );
 
     let committed = stage.complete_protection();
     assert_eq!(core::ptr::from_ref(committed.as_ref()), original);
@@ -43,7 +46,10 @@ fn mapping_closure_keeps_interrupted_protection_until_settlement() {
     assert!(first.remove());
     views.begin_removal();
     assert_eq!(first.phase(), ProjectionPhase::Removing);
-    assert_eq!(core::ptr::from_ref(first.target().unwrap().as_ref()), original);
+    assert_eq!(
+        core::ptr::from_ref(first.target().unwrap().as_ref()),
+        original
+    );
     assert!(!first.remove());
     assert_eq!(views.counts(), (1, 2));
 
@@ -55,7 +61,10 @@ fn mapping_closure_keeps_interrupted_protection_until_settlement() {
     drop(second);
     views.settle();
     assert_eq!(views.counts(), (0, 1));
-    assert_eq!(core::ptr::from_ref(first.target().unwrap().as_ref()), original);
+    assert_eq!(
+        core::ptr::from_ref(first.target().unwrap().as_ref()),
+        original
+    );
     drop(first);
     views.settle();
     assert_eq!(views.counts(), (0, 0));

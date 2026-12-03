@@ -3,13 +3,13 @@
 mod admission;
 mod protection;
 mod retirement;
+use super::super::lifecycle::ProjectionStage;
 use super::super::{
     ContextId, ContextRef, CustodyPosition, Error, Nest, NestId, NestLocator, Phase, Qualification,
 };
 use super::super::{ContextPermit, ProtectCompletion, ProtectId, ProtectOutcome, State};
-use super::{MappingId, Placement};
-use super::super::lifecycle::ProjectionStage;
 use super::super::{ProjectionPhase, ProjectionProgress};
+use super::{MappingId, Placement};
 use crate::{
     basis::{
         cell::{
