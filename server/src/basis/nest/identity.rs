@@ -13,12 +13,12 @@ pub struct NestId {
 pub struct ContextId(Key<NestId>);
 
 impl ContextId {
-    #[cfg(any(limen_target, test))]
+    #[cfg(limen_target)]
     pub(crate) fn directory_position(self) -> Key<()> {
         Key::new((), self.0.slot(), self.0.generation())
     }
 
-    #[cfg(any(limen_target, test))]
+    #[cfg(limen_target)]
     pub(crate) fn at(nest: NestId, position: Key<()>) -> Self {
         Self(Key::new(nest, position.slot(), position.generation()))
     }

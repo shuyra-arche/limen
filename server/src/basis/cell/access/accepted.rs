@@ -83,7 +83,6 @@ impl PreparedAccess {
         )
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn check_fixed_ram(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let cell = held
             .access(&self.slot.0)

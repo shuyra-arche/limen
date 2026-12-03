@@ -11,7 +11,7 @@ mod reference;
 #[cfg(limen_target)]
 pub(super) use branch::derive;
 pub use branch::{BranchId, BranchRevoker, Sweep};
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 pub(crate) use branch::{Discovery, MAX_DEPTH};
 pub(crate) use branch::{Registration, UseTarget};
 pub use holding::HoldingAccess;

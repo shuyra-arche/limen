@@ -142,9 +142,9 @@ impl CellOrigin {
         let id = access.id;
         *held.access(&receiver.0).expect("original access receiver") = Some(Preparation {
             slot,
-            #[cfg(any(limen_target, test))]
+            #[cfg(limen_target)]
             source: self,
-            #[cfg(any(limen_target, test))]
+            #[cfg(limen_target)]
             audience: request.audience,
             access,
         });

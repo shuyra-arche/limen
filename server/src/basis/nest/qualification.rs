@@ -3,7 +3,7 @@
 use core::{num::NonZeroUsize, ptr};
 
 use crate::metal::sync::treaty::TurnLock;
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 use crate::metal::sync::treaty::{TurnAccess, TurnPlan};
 
 use super::{Error, identity::QualificationId};
@@ -39,7 +39,7 @@ impl Qualification {
         Ok(self.state.acquire(|phase| *phase = Phase::Closing)?)
     }
 
-    #[cfg(any(limen_target, test))]
+    #[cfg(limen_target)]
     pub(crate) fn while_open<R>(
         &self,
         action: impl FnOnce() -> Result<R, Error>,
@@ -52,19 +52,19 @@ impl Qualification {
         })?
     }
 
-    #[cfg(any(limen_target, test))]
+    #[cfg(limen_target)]
     pub(crate) fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         plan.insert(&self.state)
             .map(|_| ())
             .map_err(|_| Error::Capacity)
     }
 
-    #[cfg(any(limen_target, test))]
+    #[cfg(limen_target)]
     pub(crate) fn is_open(&self, held: &mut TurnAccess<'_>) -> bool {
         *held.access(&self.state).expect("planned qualification") == Phase::Open
     }
 
-    #[cfg(any(limen_target, test))]
+    #[cfg(limen_target)]
     pub(crate) fn check_open(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         if self.is_open(held) {
             Ok(())

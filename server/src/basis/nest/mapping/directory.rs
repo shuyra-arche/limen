@@ -141,7 +141,7 @@ impl State {
         if previous.is_none() {
             mapping.projection_head = Some(id);
         }
-        mapping.retain_projection();
+        mapping.views.retain();
         let context_next = self.context_head(id.context()).replace(id);
         *self
             .projection_count(id.context())
@@ -186,7 +186,7 @@ impl State {
             .mappings
             .original(id.mapping())
             .expect("retained address");
-        mapping.settle_projection();
+        mapping.views.settle();
         if mapping.projection_head == Some(id) {
             mapping.projection_head = next;
         }

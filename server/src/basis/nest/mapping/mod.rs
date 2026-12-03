@@ -6,22 +6,16 @@ pub(crate) mod projection;
 mod recovery;
 pub(super) use directory::ProjectionIndex;
 pub use directory::ProjectionStorage;
-#[cfg(limen_target)]
 pub(crate) use project::ProjectPosition;
 pub use project::ProjectRequest;
 
-#[cfg(limen_target)]
 pub(crate) use projection::ContextViews;
-#[cfg(limen_target)]
 pub(crate) use projection::UNIT_VIEW_LIMIT;
-pub(crate) use projection::Projection;
-#[cfg(limen_target)]
-pub(crate) use projection::RequesterAudience;
-pub use projection::{
-    ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress, ProtectRequest,
-};
+pub(crate) use projection::{Projection, RequesterAudience};
+pub use projection::{ProjectionId, ProjectionObservation, ProtectRequest};
 
 use super::{Error, MappingRetirement, Nest, NestId, Phase, ProjectionRetirement, SpanId};
+use super::lifecycle::MappingViews;
 use crate::{
     basis::cell,
     metal::{
@@ -148,9 +142,7 @@ impl super::State {
                 placement,
                 range,
                 projection_head: None,
-                explicitly_closed: false,
-                not_removing: 0,
-                retained: 0,
+                views: MappingViews::new(),
                 retirement: None,
             },
         );
@@ -204,10 +196,7 @@ pub struct MappingObservation {
 pub(crate) struct Mapping {
     pub(crate) target: cell::CellRegion,
     projection_head: Option<ProjectionId>,
-    /// K counts original views that have not entered Removing. R includes all.
-    explicitly_closed: bool,
-    not_removing: usize,
-    retained: usize,
+    views: MappingViews,
     id: MappingId,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,
@@ -215,28 +204,8 @@ pub(crate) struct Mapping {
 }
 
 impl Mapping {
-    /// K counts views outside Removing; R counts every unsettled view.
-    /// Explicit closure is independent: a closed Mapping may still have K > 0.
-    fn retain_projection(&mut self) {
-        self.not_removing += 1;
-        self.retained += 1;
-    }
-
-    fn begin_projection_removal(&mut self) {
-        assert!(self.not_removing > 0 && self.not_removing <= self.retained);
-        self.not_removing -= 1;
-    }
-
-    fn settle_projection(&mut self) {
-        assert!(
-            self.retained > self.not_removing,
-            "an original Removing view"
-        );
-        self.retained -= 1;
-    }
-
     pub(crate) fn admits_project(&self) -> bool {
-        !self.explicitly_closed && self.not_removing != 0
+        self.views.admits_project()
     }
 
     pub(crate) fn relation(&self) -> MappingObservation {
@@ -306,7 +275,7 @@ impl MappingIndex {
     }
 
     pub(crate) fn close(&mut self, id: MappingId) -> Result<(), Error> {
-        self.original(id)?.explicitly_closed = true;
+        self.original(id)?.views.close();
         Ok(())
     }
 
@@ -426,8 +395,7 @@ impl MappingIndex {
 
     fn settle(&mut self, id: MappingId) {
         let original = self.original(id).expect("retained Mapping");
-        assert_eq!(original.retained, 0, "every original Projection settled");
-        assert_eq!(original.not_removing, 0);
+        assert_eq!(original.views.counts(), (0, 0), "every original Projection settled");
         let key = self.key(id);
         self.tree.remove(key.slot());
         self.entries.detach(key).expect("original indexed Mapping");

@@ -208,7 +208,7 @@ impl Flat {
                 if matches!(&state.disposition, Disposition::Recoverable { content, .. } if !content.is_empty()) {
                     return Err(Error::Conflict);
                 }
-                #[cfg(any(limen_target, test))]
+                #[cfg(limen_target)]
                 if matches!(state.disposition, Disposition::Recoverable { span: Some(_), .. }) {
                     return Err(Error::Conflict);
                 }

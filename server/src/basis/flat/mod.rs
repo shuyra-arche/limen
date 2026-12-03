@@ -22,7 +22,7 @@ pub(crate) use maintenance::PAIR_MAINTENANCE_TURNS;
 mod retirement;
 
 pub use authority::{FlatIssuer, FlatPermit, FlatRight};
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 pub(crate) use content::BoundSource;
 use content::Disposition;
 pub use content::{
@@ -35,7 +35,7 @@ pub use content::{
     RecoveryIssuer, RecoveryOffer, RecoveryPermit, RecoveryReceiver, RecoveryReference,
     RecoveryRole,
 };
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 pub use content::{RecoveryWindow, ResidentPage};
 #[cfg(test)]
 pub(crate) use conversion::tests::{interleave_merge, interleave_split};

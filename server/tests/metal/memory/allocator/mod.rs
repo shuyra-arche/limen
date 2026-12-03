@@ -46,5 +46,3 @@ mod buddy;
 
 mod pool;
 mod source;
-
-pub(crate) use source::with_projection_cell;

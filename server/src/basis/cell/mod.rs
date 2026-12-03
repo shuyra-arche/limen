@@ -413,7 +413,7 @@ pub(super) mod construction;
 pub(super) mod conversion;
 mod disposition;
 pub(super) mod maintenance;
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 pub use access::PhysicalGrant;
 pub use access::{AccessCursor, AccessDiscovery};
 pub use disposition::CellReturn;
@@ -422,10 +422,10 @@ pub use maintenance::{MaintenanceId, MaintenanceMode, MaintenancePhase};
 
 mod access;
 pub use access::AccessConsumer;
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 pub(crate) use access::Audience;
 use access::Preparation;
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 pub(in crate::basis) use access::SubjectSelection;
 pub use access::{AccessId, AccessPreparation, AccessRequest, AccessStorage, Rights};
 use access::{AccessPhase, AccessRecord, AccessState, OrdinaryAccesses};
@@ -434,7 +434,7 @@ pub use origin::CellOrigin;
 use origin::Construction;
 #[cfg(limen_target)]
 pub mod direct;
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 pub(crate) use access::{AcceptedAccess, PreparedAccess};
 
 #[cfg(test)]

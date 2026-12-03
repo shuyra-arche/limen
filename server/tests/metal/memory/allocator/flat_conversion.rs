@@ -94,7 +94,7 @@ fn allocation_at(
         .unwrap()
 }
 
-pub(super) fn allocate(
+fn allocate(
     source: &'static Allocator,
     allowance: &super::Allowance,
     length: ByteLength,

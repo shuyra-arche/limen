@@ -108,7 +108,7 @@ impl PreparedUse {
 }
 
 impl Registration {
-    #[cfg(any(limen_target, test))]
+    #[cfg(limen_target)]
     pub(crate) fn branch_id(self) -> super::BranchId {
         self.branch.id()
     }
@@ -121,7 +121,7 @@ impl Registration {
         self.branch.plan(plan);
     }
 
-    #[cfg(any(limen_target, test))]
+    #[cfg(limen_target)]
     pub(crate) fn plan_admission(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
         self.branch.plan_chain(plan)
     }
