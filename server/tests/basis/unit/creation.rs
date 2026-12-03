@@ -41,10 +41,17 @@ fn close(owner: &CageOwner) {
 }
 
 pub(super) fn check(processor: ProcessorId) {
-    let resident = execution();
-    let units = &resident.units;
-    let input = CreateInput {
-        units,
+    let input = direct(processor);
+    recover(&input);
+    publish_fresh(&input);
+    reject_closed(&input);
+    first_issue(CreateInput { cage: None, ..input });
+    ended_creator();
+}
+
+fn direct(processor: ProcessorId) -> CreateInput {
+    CreateInput {
+        units: &execution().units,
         processor,
         entry: &ENTRY,
         origin: Origin::default(),
@@ -52,8 +59,11 @@ pub(super) fn check(processor: ProcessorId) {
         memory: None,
         issues: None,
         supervisor_permit: None,
-    };
+    }
+}
 
+fn recover(input: &CreateInput) {
+    let input = *input;
     let key = SLOT.key().unwrap();
     let original = prepared(input);
     assert!(FRESH.create().is_err());
@@ -78,6 +88,11 @@ pub(super) fn check(processor: ProcessorId) {
         key.acknowledge().unwrap();
     }
 
+}
+fn publish_fresh(input: &CreateInput) {
+    let input = *input;
+    let resident = execution();
+    let units = input.units;
     let key = SLOT.key().unwrap();
     let receipt = creation::publish_unit(prepared(input)).map_err(|(e, _)| e).unwrap();
     let child = receipt.unit;
@@ -94,6 +109,9 @@ pub(super) fn check(processor: ProcessorId) {
     assert!(original.fresh_cage.unwrap().reference() == owner.reference());
     key.acknowledge().unwrap();
 
+}
+fn reject_closed(input: &CreateInput) {
+    let input = *input;
     let owner = EXISTING.create().unwrap();
     let input = CreateInput { cage: Some(CageTarget::Existing(owner.reference())), ..input };
     let key = SLOT.key().unwrap();
@@ -107,7 +125,6 @@ pub(super) fn check(processor: ProcessorId) {
     key.acknowledge().unwrap();
     close(&owner);
 
-    first_issue(CreateInput { cage: None, ..input });
 }
 
 fn first_issue(input: CreateInput) {
@@ -147,4 +164,35 @@ fn first_issue(input: CreateInput) {
     owner.receipts().forget(submit).unwrap();
     owner.receipts().forget(stop).unwrap();
     close(&owner);
+}
+
+fn prepare_and_return(current: &mut handoff::Current) -> u64 {
+    let key = SLOT.key().unwrap();
+    let input = direct(ProcessorId::new(current.processor()));
+    let permits = creation::CreatePermits { supervisor: None, cage: None, context: None };
+    assert!(matches!(unsafe { current.prepare_delegated_child(key, input, permits) },
+        Ok(Creation::Prepared(_))));
+    38
+}
+
+fn ended_creator() {
+    let resident = execution();
+    let units = &resident.units;
+    let creator = unsafe { handoff::create(units, prepare_and_return) }.unwrap();
+    handoff::submit(units, &resident.room, creator).unwrap();
+    let occupancy = dispatch(creator);
+    let key = SLOT.key().unwrap();
+    let token = key.take_over().unwrap();
+    // The returning creator has already crossed BeginEnd. No owner can
+    // publish this preparation even on a different processor or continuation.
+    let Err((Error::UnitNotLive, token)) = creation::publish_unit(token) else {
+        panic!("creator exited with a private preparation");
+    };
+    assert_eq!(units.member(creator), Ok(None));
+    finish(creator, occupancy, 38);
+    assert_eq!(units.reap(creator), Ok(End::Returned { value: 38 }));
+    assert!(matches!(creation::publish_unit(token), Err((Error::Gone, _))));
+    key.cancel_pending().unwrap();
+    key.acknowledge().unwrap();
+    close(&FRESH.create().unwrap());
 }
