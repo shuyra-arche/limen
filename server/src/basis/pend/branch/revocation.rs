@@ -12,12 +12,23 @@ use super::{Admission, Branch, BranchLocator, Error, MAX_DEPTH, Sweep, index};
 /// The resource owner's exact generational identity. Its type and original
 /// scope identify which owner must interpret it and settle the use.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct UseTarget {
-    kind: TypeId,
-    scope: usize,
-    scope_generation: Generation,
-    slot: IdentitySlot,
-    generation: Generation,
+pub(crate) struct UseTarget(TargetIdentity);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TargetIdentity {
+    Scoped {
+        kind: TypeId,
+        scope: usize,
+        scope_generation: Generation,
+        slot: IdentitySlot,
+        generation: Generation,
+    },
+    #[cfg(limen_cooperative)]
+    TickWait {
+        slot_address: usize,
+        tick_generation: core::num::NonZeroU64,
+        wait_generation: core::num::NonZeroU64,
+    },
 }
 
 impl UseTarget {
@@ -27,13 +38,26 @@ impl UseTarget {
         slot: IdentitySlot,
         generation: Generation,
     ) -> Self {
-        Self {
+        Self(TargetIdentity::Scoped {
             kind: TypeId::of::<K>(),
             scope,
             scope_generation,
             slot,
             generation,
-        }
+        })
+    }
+
+    #[cfg(limen_cooperative)]
+    pub(crate) fn tick_wait(
+        slot_address: usize,
+        tick_generation: core::num::NonZeroU64,
+        wait_generation: core::num::NonZeroU64,
+    ) -> Self {
+        Self(TargetIdentity::TickWait {
+            slot_address,
+            tick_generation,
+            wait_generation,
+        })
     }
 
     pub(crate) fn identity<K: 'static>(
@@ -41,10 +65,18 @@ impl UseTarget {
         scope: usize,
         scope_generation: Generation,
     ) -> Option<(IdentitySlot, Generation)> {
-        (self.kind == TypeId::of::<K>()
-            && self.scope == scope
-            && self.scope_generation == scope_generation)
-            .then_some((self.slot, self.generation))
+        match self.0 {
+            TargetIdentity::Scoped {
+                kind,
+                scope: original,
+                scope_generation: epoch,
+                slot,
+                generation,
+            } if kind == TypeId::of::<K>() && original == scope && epoch == scope_generation => {
+                Some((slot, generation))
+            }
+            _ => None,
+        }
     }
 }
 

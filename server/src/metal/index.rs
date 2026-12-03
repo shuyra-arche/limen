@@ -223,6 +223,11 @@ impl Tree {
         self.color(self.root.expect("inserted root"), Color::Black);
     }
 
+    #[cfg(limen_cooperative)]
+    pub(crate) fn len(&self) -> usize {
+        self.length
+    }
+
     #[cfg(any(limen_cooperative, test))]
     pub(crate) fn is_empty(&self) -> bool {
         self.length == 0

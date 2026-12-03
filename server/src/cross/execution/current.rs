@@ -294,7 +294,7 @@ impl Current {
         if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
             return Err(Error::Protection);
         }
-        super::tick::wait::<N, 0>(self, tick, None)
+        super::tick::wait::<N, 0>(self, tick, None, None)
     }
 
     /// Wait on a Tick until a deadline from the fixed Unit's exact local clock.
@@ -315,7 +315,46 @@ impl Current {
         if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
             return Err(Error::Protection);
         }
-        super::tick::wait(self, tick, Some((sign, deadline)))
+        super::tick::wait(self, tick, Some((sign, deadline)), None)
+    }
+
+    /// Observe a Tick through one live LISTEN holding or local Cage handle.
+    /// Release of the holding leaves an accepted observation with its original
+    /// branch. Its revocation can cancel that observation independently.
+    ///
+    /// # Safety
+    /// Uphold the switch contract of `wait_tick`. The dispatcher must have
+    /// Turn supply for the full grant ancestry and periodically service even
+    /// a quiet Tick while authorized observations remain.
+    pub unsafe fn wait_tick_with_permit<'a, const N: usize>(
+        &self,
+        tick: &'static Tick<N, Occupancy>,
+        source: impl Into<crate::cross::HoldingSource<'a, crate::basis::sign::SignPermit>>,
+    ) -> Result<TickOutcome, Error> {
+        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
+            return Err(Error::Protection);
+        }
+        let source = source.into().discover()?;
+        super::tick::wait::<N, 0>(self, tick, None, Some(&source))
+    }
+
+    /// Wait through a LISTEN holding until the original fixed-processor deadline.
+    ///
+    /// # Safety
+    /// Uphold the switch, ancestry, periodic-service and comparator contracts
+    /// of `wait_tick_with_permit` and `wait_tick_until`.
+    pub unsafe fn wait_tick_until_with_permit<'a, const N: usize, const D: usize>(
+        &self,
+        tick: &'static Tick<N, Occupancy>,
+        sign: &'static Sign<'static, D, Occupancy>,
+        deadline: Deadline<'_>,
+        source: impl Into<crate::cross::HoldingSource<'a, crate::basis::sign::SignPermit>>,
+    ) -> Result<TickOutcome, Error> {
+        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
+            return Err(Error::Protection);
+        }
+        let source = source.into().discover()?;
+        super::tick::wait(self, tick, Some((sign, deadline)), Some(&source))
     }
 
     /// Wait for a deadline in this fixed processor's Sign clock domain.

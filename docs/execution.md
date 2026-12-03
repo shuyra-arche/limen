@@ -313,6 +313,47 @@ Ending Unit discards it. Keep servicing the pair through any outstanding
 interrupt, even after an event or cancellation wins. Each pass separately bounds expiry discovery, Due attempts and
 delivery. `Recheck` requests another pass.
 
+## Pend-authorized Tick operations
+
+Supply `TickGrants<G>` to `Tick::with_grants`, then call `create_tick` to
+publish a fresh `TickId` and its first installed grant together. This
+constructor supplies vacant storage.
+Publication installs a quiet level with the new generation. The published
+source then transitions through `Quiet`, `Raised` and `Shutting`, while
+retirement returns it to vacant storage only after its grants and waits
+have settled. The trusted or managed source policy remains fixed.
+
+Each new branch created by `derive_permit` can keep or narrow the original
+`LISTEN`, `RAISE` and `LOWER` rights. Each branch costs one of the G
+grant positions. Sharing or transferring a holding to a direct receiver
+or a Cage uses the same branch. The Tick checks its exact generation and
+the full authorization chain at every new operation.
+
+The joint notification and grant operations return `cross::sign::Error`,
+which preserves source-discovery, Tick, Pend and destination Cage failures.
+Insufficient Sign rights return `Rights`. Cooperative waits keep their
+`cross::execution::Error` boundary because they also admit Unit and Room
+state; a denied LISTEN right is reported there as `Denied`.
+
+A listener calls `wait_tick_with_permit` or `wait_tick_until_with_permit`
+with a direct holding or its current Cage source and handle. Once the wait
+parks, the Tick keeps a Pend use for that branch. Releasing the original
+handle leaves this use in place. Revoking its branch or an ancestor permits
+cancellation and prevents a later Event or SourceShut from winning. An
+absolute deadline can still win if it commits first. Room delivers the
+selected outcome once the Unit has left the processor and the registrations
+have settled.
+
+Schedule periodic `service_tick` calls for an untimed Tick, or
+`service_tick_deadlines` with its paired clock while a finite wait is
+outstanding. A quiet Tick can have a revoked listener or a newly exhausted
+grant even when no notification arrives. Each pass checks a bounded number
+of branches. When the last branch loses all external holdings or has a
+revoked ancestor, collection closes the Tick. A still-authorized listener
+can then receive `SourceShut`. The owner can also advance the grant index
+through `collect_grants`. Once all waits settle, `retire_tick` makes the
+slot available for another `create_tick`, which issues a new generation.
+
 ## RV64 terminal stop
 
 A trusted Kernel Unit may admit a native code span for terminal stop

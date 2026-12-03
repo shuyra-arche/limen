@@ -100,6 +100,10 @@ impl<Permit: Copy + Eq> WeakGrant<Permit> {
         Self(holding.0.pend, core::marker::PhantomData)
     }
 
+    pub(crate) fn id(self) -> super::PendId {
+        self.0.id()
+    }
+
     /// Exhaustion, revocation and reclamation of this exact record are
     /// irreversible. A transfer preserves the ledger's holding count.
     pub(crate) fn retains(self) -> Result<bool, Error> {

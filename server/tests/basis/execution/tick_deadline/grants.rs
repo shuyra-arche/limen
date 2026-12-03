@@ -1,0 +1,131 @@
+//! Finite LISTEN observations use the original comparator and retain the branch through settlement.
+use core::{
+    mem::MaybeUninit,
+    num::NonZeroUsize,
+    sync::atomic::{AtomicU64, Ordering::Relaxed},
+    time::Duration,
+};
+use guest::execution::Resident;
+use limen_server::{
+    basis::{
+        pend::{self, DirectSlot, HoldingAccess},
+        room::Occupancy,
+        sign::{SignPermit, SignRights, Tick, TickGrants, TickOutcome},
+        unit::End,
+    },
+    cross::execution::{self, Current, DeadlineProgress},
+    metal::sync::treaty::{TurnLock, TurnMode::Slow},
+};
+
+static mut GRANTS: TickGrants<1> = TickGrants::new();
+static mut TICK: MaybeUninit<Tick<1, Occupancy>> = MaybeUninit::uninit();
+static ROOT: DirectSlot<SignPermit> = DirectSlot::new();
+static DEADLINE: AtomicU64 = AtomicU64::new(0);
+static INPUT: TurnLock<Option<(HoldingAccess<SignPermit>, Case)>> = TurnLock::new(None);
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Case {
+    Withdraw,
+    Revoked,
+    Due,
+}
+
+fn tick() -> &'static Tick<1, Occupancy> {
+    unsafe { (&*(&raw const TICK)).assume_init_ref() }
+}
+
+fn listener(current: &mut Current) -> u64 {
+    let (grant, case) = INPUT.acquire(Option::take).unwrap().unwrap();
+    let (clock, sign) = super::super::tick_sources();
+    let now = clock.sample().unwrap().count();
+    let delay = if case == Case::Due { 1 } else { 60 };
+    let target = now.checked_add(delay * clock.frequency().get()).unwrap();
+    DEADLINE.store(target, Relaxed);
+    let result =
+        unsafe { current.wait_tick_until_with_permit(tick(), sign, clock.deadline(target), grant) };
+    if case == Case::Due {
+        assert_eq!(result, Ok(TickOutcome::TimedOut));
+        assert!(clock.sample().unwrap().count() >= target);
+    } else {
+        assert_eq!(result, Ok(TickOutcome::Cancelled));
+        assert!(clock.sample().unwrap().count() < target);
+    }
+    19
+}
+
+pub(super) fn check<T>(
+    runtime: &'static Resident,
+    timer: &mut T,
+    mut service: impl FnMut(&mut T, &Tick<1, Occupancy>) -> DeadlineProgress,
+    mut receive: impl FnMut(&mut T),
+) {
+    unsafe { (&mut *(&raw mut TICK)).write(Tick::with_grants(&mut *(&raw mut GRANTS))) };
+    let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
+    let (clock, _) = super::super::tick_sources();
+    let enter = || execution::enter(units, room, dispatchers, runtime.terminal).unwrap();
+
+    for case in [Case::Withdraw, Case::Revoked, Case::Due] {
+        let (id, source, role) = tick().create_tick(SignRights::LISTEN, &ROOT, Slow).unwrap();
+        INPUT
+            .acquire(|input| *input = Some((source, case)))
+            .unwrap();
+        let unit = unsafe { execution::create(units, listener) }.unwrap();
+        let admission = execution::submit(units, room, unit).unwrap();
+        let original = enter().unwrap();
+        assert_eq!(original.unit(), unit);
+        if case == Case::Withdraw {
+            execution::withdraw_tick(units, room, tick(), unit, admission).unwrap();
+            assert_eq!(service(timer, tick()), DeadlineProgress::Recheck);
+        }
+        execution::vacate(units, room, dispatchers, original).unwrap();
+        if case == Case::Due {
+            assert_eq!(service(timer, tick()), DeadlineProgress::Armed);
+        }
+        if case != Case::Withdraw {
+            role.revoke().unwrap();
+        }
+        source.release().unwrap();
+        assert_eq!(
+            ROOT.reclaim(role.branch_id(), Slow),
+            Err(pend::Error::References)
+        );
+        // Plain service cannot take over the finite clock's registration.
+        assert_eq!(
+            execution::service_tick(units, room, dispatchers, tick(), NonZeroUsize::MIN)
+                .unwrap()
+                .settled,
+            0
+        );
+        assert_eq!(enter(), None);
+        if case == Case::Due {
+            // Revocation has happened, but no service has selected it. The
+            // comparator may first interrupt early. Service the clock only once
+            // its original trusted sample actually qualifies the timeout.
+            receive(timer);
+            while clock.sample().unwrap().count() < DEADLINE.load(Relaxed) {
+                core::hint::spin_loop();
+            }
+        }
+        let start = clock.sample().unwrap();
+        loop {
+            match service(timer, tick()) {
+                DeadlineProgress::Idle => break,
+                DeadlineProgress::Recheck => {}
+                DeadlineProgress::Armed | DeadlineProgress::AwaitInterrupt => receive(timer),
+            }
+            assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < Duration::from_secs(4));
+        }
+        ROOT.reclaim(role.branch_id(), Slow).unwrap();
+        tick().collect_grants(id, 1).unwrap();
+        tick().retire_tick(id).unwrap();
+        if case == Case::Withdraw {
+            assert_eq!(enter(), None);
+            assert_ne!(execution::submit(units, room, unit).unwrap(), admission);
+        }
+        let returned = enter().unwrap();
+        assert_eq!(returned.unit(), unit);
+        execution::vacate(units, room, dispatchers, returned).unwrap();
+        execution::finish_end(units, room, unit).unwrap();
+        assert_eq!(units.reap(unit), Ok(End::Returned { value: 19 }));
+    }
+}
