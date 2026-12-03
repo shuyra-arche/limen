@@ -6,7 +6,7 @@ use crate::metal::{
 };
 
 use super::{ChargeSettlement, Departure, FundId, PeriodKey, PeriodSettlement, RoomState};
-use crate::basis::room::{Error, LeaveDestination, Occupancy, Room, ParticipationId};
+use crate::basis::room::{Error, LeaveDestination, Occupancy, ParticipationId, Room};
 
 impl Room {
     pub(crate) fn fund_identity(&self, participant: ParticipationId) -> FundId {

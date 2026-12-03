@@ -55,7 +55,9 @@ fn ready_and_participant_identity_are_retained_until_exact_departure() {
     assert_eq!(state.ready_started(unit, admission), Err(Error::Busy));
     assert_eq!(state.commit_leave(occupancy), Err(Error::State));
     assert_eq!(state.begin_stop(unit, false), Err(Error::Busy));
-    state.request_leave(occupancy, LeaveDestination::Ready).unwrap();
+    state
+        .request_leave(occupancy, LeaveDestination::Ready)
+        .unwrap();
     assert_eq!(
         state.request_leave(occupancy, LeaveDestination::Release),
         Err(Error::Busy)
@@ -84,7 +86,9 @@ fn ready_and_participant_identity_are_retained_until_exact_departure() {
     assert_ne!(resumed, occupancy);
     assert_eq!(resumed.admission(), admission);
     assert_eq!(state.check_occupied(occupancy), Err(Error::Gone));
-    state.request_leave(resumed, LeaveDestination::Ready).unwrap();
+    state
+        .request_leave(resumed, LeaveDestination::Ready)
+        .unwrap();
     state.begin_stop(unit, true).unwrap();
     state.commit_leave(resumed).unwrap();
     assert!(!state.admitted(unit));
@@ -110,7 +114,9 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
     let first = state.occupy(processor, unit).unwrap();
     let mut deadlines = Deadlines::<Occupancy, 2>::new();
     let tock = deadlines.arm(first, 100).unwrap();
-    state.request_leave(first, LeaveDestination::Wait(tock)).unwrap();
+    state
+        .request_leave(first, LeaveDestination::Wait(tock))
+        .unwrap();
     assert_eq!(state.pure_wait(unit), Ok((first, tock)));
     assert_eq!(state.settle_timeout(first, tock), Err(Error::Busy));
     state.commit_leave(first).unwrap();
@@ -124,7 +130,9 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
         panic!("quiet Tick should accept the original waiter");
     };
     state.check_tick_arm(second).unwrap();
-    state.request_leave(second, LeaveDestination::Tick(wait)).unwrap();
+    state
+        .request_leave(second, LeaveDestination::Tick(wait))
+        .unwrap();
     assert_eq!(state.check_tick_arm(second), Err(Error::Busy));
     assert_eq!(state.tick_wait(unit, admission), Ok((second, wait)));
     state.withdraw_tick(unit, admission).unwrap();
@@ -138,12 +146,17 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
         .unwrap();
     let third = state.occupy(processor, unit).unwrap();
     let completion = CompletionWait::<Occupancy>::new();
-    let observed = completion.state.acquire(|s| {
-        let id = s.prepare(Slot::new(0).unwrap()).unwrap();
-        s.arm(id, third);
-        id
-    }).unwrap();
-    state.request_leave(third, LeaveDestination::Unit(observed)).unwrap();
+    let observed = completion
+        .state
+        .acquire(|s| {
+            let id = s.prepare(Slot::new(0).unwrap()).unwrap();
+            s.arm(id, third);
+            id
+        })
+        .unwrap();
+    state
+        .request_leave(third, LeaveDestination::Unit(observed))
+        .unwrap();
     state.withdraw_unit_wait(third, observed).unwrap();
     assert_eq!(state.settle_unit_wait(third, observed), Err(Error::Busy));
     state.commit_leave(third).unwrap();
@@ -151,10 +164,14 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
     assert_eq!(state.admission(unit), None);
     assert_eq!(state.withdraw_unstarted(unit, admission), Err(Error::Gone));
 
-    state.submit(unit, Processors::Any, Queue::Ordinary).unwrap();
+    state
+        .submit(unit, Processors::Any, Queue::Ordinary)
+        .unwrap();
     let fourth = state.occupy(processor, unit).unwrap();
     let tock = deadlines.arm(fourth, 200).unwrap();
-    state.request_leave(fourth, LeaveDestination::Wait(tock)).unwrap();
+    state
+        .request_leave(fourth, LeaveDestination::Wait(tock))
+        .unwrap();
     state.release_pure_wait(fourth, tock);
     assert_eq!(state.check_occupied(fourth), Ok(()));
     state.commit_leave(fourth).unwrap();

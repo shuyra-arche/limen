@@ -17,9 +17,7 @@ use crate::{
     metal::processor::treaty::ProcessorId,
 };
 
-use super::{
-    AdmissionId, Error, Occupancy, OccupancyId, ParticipationId, fund::Fund, wait::Park,
-};
+use super::{AdmissionId, Error, Occupancy, OccupancyId, ParticipationId, fund::Fund, wait::Park};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Processors {
@@ -288,7 +286,11 @@ impl RoomState {
         Ok(())
     }
 
-    pub(super) fn admission_slot(&self, unit: UnitId, admission: AdmissionId) -> Result<usize, Error> {
+    pub(super) fn admission_slot(
+        &self,
+        unit: UnitId,
+        admission: AdmissionId,
+    ) -> Result<usize, Error> {
         self.units
             .iter()
             .position(|slot| {
@@ -313,7 +315,11 @@ impl RoomState {
         }
     }
 
-    pub(super) fn withdraw_unstarted(&mut self, unit: UnitId, admission: AdmissionId) -> Result<(), Error> {
+    pub(super) fn withdraw_unstarted(
+        &mut self,
+        unit: UnitId,
+        admission: AdmissionId,
+    ) -> Result<(), Error> {
         if self.ready_started(unit, admission)? {
             return Err(Error::Busy);
         }
@@ -373,7 +379,11 @@ impl RoomState {
             })
     }
 
-    pub(super) fn available(&self, processor: ProcessorId, queue: Queue) -> Result<ParticipationId, Error> {
+    pub(super) fn available(
+        &self,
+        processor: ProcessorId,
+        queue: Queue,
+    ) -> Result<ParticipationId, Error> {
         let participation = self.participation(processor).ok_or(Error::Unsupported)?;
         let participant = self.participants[participation.slot]
             .as_ref()
@@ -402,7 +412,11 @@ impl RoomState {
         self.candidate_for(processor, Queue::Ordinary)
     }
 
-    pub(super) fn candidate_for(&self, processor: ProcessorId, queue: Queue) -> Result<Option<UnitId>, Error> {
+    pub(super) fn candidate_for(
+        &self,
+        processor: ProcessorId,
+        queue: Queue,
+    ) -> Result<Option<UnitId>, Error> {
         self.available(processor, queue)?;
         Ok(self
             .first_ready(processor, queue)

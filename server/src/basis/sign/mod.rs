@@ -22,12 +22,12 @@ pub use unit::{CompletionWait, UnitWaitOutcome};
 pub(crate) use unit::{UnitObservation, UnitWaitId};
 
 pub use grant::{GrantError, SignPermit, SignRights, TickGrants};
-pub(crate) use tick::TickWaitId;
-pub use tick::{Tick, TickError, TickId, TickOutcome};
 #[cfg(any(limen_target, test))]
 pub(crate) use tick::TickArm;
 #[cfg(limen_target)]
 pub(crate) use tick::TickDeadline;
+pub(crate) use tick::TickWaitId;
+pub use tick::{Tick, TickError, TickId, TickOutcome};
 
 #[cfg(any(limen_target, test))]
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};

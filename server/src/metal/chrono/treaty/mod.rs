@@ -12,9 +12,9 @@ mod meter;
 pub(crate) use meter::{Meter, MeterReceipt, PreparedMeter};
 #[cfg(any(limen_target, test))]
 mod timing;
+#[cfg(test)]
+pub(crate) use clock::controlled_timing;
 #[cfg(any(limen_target, test))]
 pub use timing::{DurationBounds, LocalTiming};
 #[cfg(limen_target)]
 pub use timing::{StopBounds, TimingBounds};
-#[cfg(test)]
-pub(crate) use clock::controlled_timing;

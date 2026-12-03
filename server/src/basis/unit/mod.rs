@@ -34,9 +34,9 @@ mod record;
 mod stack;
 
 #[cfg(limen_target)]
-pub use binding::KernelBinding;
-#[cfg(limen_target)]
 pub(crate) use binding::ExecutionMemory;
+#[cfg(limen_target)]
+pub use binding::KernelBinding;
 #[cfg(limen_target)]
 pub use execution::{KernelPool, UnitRecord};
 #[cfg(limen_target)]
@@ -51,12 +51,12 @@ pub use observation::ObserverStorage;
 pub use permit::{PermitError, UnitPermit, UnitRights};
 #[cfg(any(limen_target, test))]
 pub(crate) use record::Records;
+#[cfg(test)]
+pub(crate) use record::room_units;
 #[cfg(any(limen_target, test))]
 pub use record::{Pool, Record};
 #[cfg(limen_target)]
 pub use stack::Stacks;
-#[cfg(test)]
-pub(crate) use record::room_units;
 
 #[cfg(any(limen_target, test))]
 use super::room::FundId;

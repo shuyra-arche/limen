@@ -3,7 +3,9 @@
 use crate::{
     basis::unit::{Scope as UnitScope, UnitId},
     metal::{
-        processor::treaty::{DispatchError, DispatchIdentity, DispatchSet, LeaveReceipt, ProcessorId},
+        processor::treaty::{
+            DispatchError, DispatchIdentity, DispatchSet, LeaveReceipt, ProcessorId,
+        },
         sync::treaty::TurnLock,
     },
 };
@@ -65,7 +67,10 @@ impl Room {
             .map_err(Error::Acquire)?
     }
 
-    pub(super) fn local_dispatcher(&self, dispatchers: &DispatchSet<Occupancy>) -> Result<ProcessorId, Error> {
+    pub(super) fn local_dispatcher(
+        &self,
+        dispatchers: &DispatchSet<Occupancy>,
+    ) -> Result<ProcessorId, Error> {
         if self.dispatchers != dispatchers.identity() {
             return Err(Error::Dispatcher(DispatchError::Context));
         }

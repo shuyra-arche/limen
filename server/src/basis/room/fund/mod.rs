@@ -7,7 +7,10 @@ use super::{
     RoomState, state::Participant,
 };
 use crate::{
-    basis::{sign::SignId, unit::{Queue, UnitId}},
+    basis::{
+        sign::SignId,
+        unit::{Queue, UnitId},
+    },
     metal::{chrono::treaty::DurationBounds, processor::treaty::ProcessorId},
 };
 
@@ -184,19 +187,20 @@ impl RoomState {
             }
             _ => return Err(Error::State),
         }
-        self.commit_leave(occupancy).expect("exact funded departure");
+        self.commit_leave(occupancy)
+            .expect("exact funded departure");
         self.periods_mut(index).settle(settlement);
         Ok(settlement)
     }
 
-    fn periods(&self, id: super::ParticipationId) -> &Periods {
+    fn periods(&self, id: ParticipationId) -> &Periods {
         self.participants[id.slot]
             .as_ref()
             .and_then(|p| p.fund.as_ref().map(|fund| &fund.periods))
             .expect("funded participant")
     }
 
-    fn periods_mut(&mut self, id: super::ParticipationId) -> &mut Periods {
+    fn periods_mut(&mut self, id: ParticipationId) -> &mut Periods {
         self.participants[id.slot]
             .as_mut()
             .and_then(|p| p.fund.as_mut().map(|fund| &mut fund.periods))
