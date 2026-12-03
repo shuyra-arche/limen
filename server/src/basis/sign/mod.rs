@@ -1,7 +1,15 @@
 //! Coalescing Tick notifications and waits on an admitted local clock.
 
+#[cfg_attr(
+    not(any(limen_target, test)),
+    expect(dead_code, reason = "native wait consumers are not yet portable")
+)]
 mod deadlines;
 mod grant;
+#[cfg_attr(
+    not(any(limen_target, test)),
+    expect(dead_code, reason = "native wait consumers are not yet portable")
+)]
 mod tick;
 #[cfg(limen_target)]
 mod unit;
@@ -49,3 +57,7 @@ impl<'clock, const CAPACITY: usize, Target: Copy + Eq> Sign<'clock, CAPACITY, Ta
         SignId(core::ptr::from_ref(self).addr())
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/sign/portable.rs"]
+mod tests;

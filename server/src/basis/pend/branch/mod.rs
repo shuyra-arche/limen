@@ -1,11 +1,21 @@
 //! Branch admission, immutable ancestry, and indexed revocation work.
 
+#[cfg_attr(
+    not(any(limen_target, test)),
+    expect(dead_code, reason = "native sweep consumers are not yet portable")
+)]
 mod index;
 use index::Index;
+#[cfg_attr(
+    not(any(limen_target, test)),
+    expect(dead_code, reason = "native effect consumers are not yet portable")
+)]
 mod revocation;
 #[cfg(limen_target)]
 pub(crate) use revocation::PreparedUse;
-pub(crate) use revocation::{Discovery, Registration, UseTarget};
+#[cfg(any(limen_target, test))]
+pub(crate) use revocation::Discovery;
+pub(crate) use revocation::{Registration, UseTarget};
 #[cfg(test)]
 #[path = "../../../../tests/basis/pend/branch.rs"]
 mod tests;
@@ -56,6 +66,10 @@ impl Parent {
     }
 }
 
+#[cfg_attr(
+    not(any(limen_target, test)),
+    expect(dead_code, reason = "native sweep cursors are not yet used by portable consumers")
+)]
 pub(super) struct Branch {
     admission: Admission,
     parent: Option<Parent>,

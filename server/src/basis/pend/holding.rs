@@ -384,6 +384,7 @@ impl<Permit: Copy> HoldingAccess<Permit> {
         self.0.pend.branch().prepare_use(held, target)
     }
 
+    #[cfg(any(limen_target, test))]
     pub(crate) fn register_use(
         self,
         held: &mut TurnAccess<'_>,

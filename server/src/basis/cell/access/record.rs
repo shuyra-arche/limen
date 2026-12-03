@@ -35,6 +35,10 @@ pub(in crate::basis::cell) enum AccessState {
         receiver: &'static AccessPreparation,
         source: &'static CellOrigin,
     },
+    #[cfg_attr(
+        not(any(limen_target, test)),
+        expect(dead_code, reason = "accepted effects require a native consumer")
+    )]
     Accepted(AccessConsumer),
 }
 
@@ -85,6 +89,7 @@ impl<S> AccessRecord<S> {
     }
 }
 
+#[cfg(any(limen_target, test))]
 impl AccessRecord {
     pub(in crate::basis::cell) fn check_consumer(
         &self,

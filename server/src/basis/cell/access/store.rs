@@ -110,6 +110,7 @@ impl OrdinaryAccesses {
         Key::new(self.scope, id.slot(), id.generation())
     }
 
+    #[cfg(any(limen_target, test))]
     pub(in crate::basis::cell) fn original(
         &mut self,
         id: AccessId,
@@ -121,6 +122,7 @@ impl OrdinaryAccesses {
             .ok_or(Error::Scope)
     }
 
+    #[cfg(any(limen_target, test))]
     pub(in crate::basis::cell) fn accept(
         &mut self,
         access: &CellAccess,
@@ -140,6 +142,7 @@ impl OrdinaryAccesses {
         Ok(())
     }
 
+    #[cfg(any(limen_target, test))]
     pub(in crate::basis::cell) fn settle(&mut self, access: AccessId) {
         let key = self.key(access);
         let record = self.entries.get(key).expect("validated accepted access");
