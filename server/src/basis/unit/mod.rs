@@ -2,6 +2,8 @@
 
 use core::num::NonZeroU64;
 
+mod end;
+pub use end::{End, ExecutionCause, ExecutionFault, FaultReason};
 #[cfg(target_arch = "riscv64")]
 pub mod fault;
 mod members;
@@ -51,16 +53,6 @@ impl UnitId {
     pub(super) fn slot(self) -> usize {
         self.slot.index()
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum End {
-    #[cfg(all(target_arch = "riscv64", limen_target))]
-    Faulted(crate::metal::processor::treaty::PageFaultReport),
-    Returned {
-        value: u64,
-    },
-    Cancelled,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

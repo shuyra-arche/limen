@@ -73,6 +73,25 @@ pub(super) fn start(
     };
     let (push, _) = queue_owner.issue_push(&PUSH, Fast).unwrap();
     let (pull, _) = queue_owner.issue_pull(&PULL, Fast).unwrap();
+    // Permanent closure of an already parked original span is independently
+    // observable before the reservation is recycled for another Unit.
+    let closing = owner
+        .reserve_recoverable_span(domain.into(), reserve, window, Rights::READ_WRITE, Fast)
+        .unwrap();
+    nest.configure_fault_route(closing, reserve, push, Fast)
+        .unwrap();
+    smp::fault_work(Step::Start(nest, peer.0, peer.1, closing, address + 8));
+    let original = fault_delivery::deliver().unwrap();
+    smp::fault_work(Step::Park);
+    owner.nest().begin_release_span(closing).unwrap();
+    smp::fault_work(Step::EndSourceShut);
+    let (claim, notice) = queue.claim(pull, Fast).unwrap().unwrap();
+    assert_eq!(queue.receive(claim), Ok(notice));
+    assert_eq!(notice.attempt, original);
+    nest.acknowledge_recovery(original, RecoveryDecision::Cancelled)
+        .unwrap();
+    assert_eq!(owner.finish_release_span(closing), Err(nest::Error::Busy));
+    owner.finish_release_span(closing).unwrap();
     let previous = owner
         .reserve_recoverable_span(domain.into(), reserve, window, Rights::READ_WRITE, Fast)
         .unwrap();
@@ -91,7 +110,9 @@ pub(super) fn start(
     assert_ne!(previous, span);
     assert_eq!(fault_delivery::deliver(), Err(execution::Error::Gone));
     assert!(queue.claim(pull, Fast).unwrap().is_none());
-    smp::fault_work(Step::End);
+    smp::fault_work(Step::End(Some(
+        limen_server::basis::unit::FaultReason::SourceShut,
+    )));
     let qualification = owner.qualification().id();
     let select = |context, receiver| {
         fill.flat

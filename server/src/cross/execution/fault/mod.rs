@@ -1,7 +1,9 @@
 //! Publish a trusted page-fault description after the exact native departure.
+mod end;
 mod parked;
 mod qualification;
 use crate::cross::mapping::internal::{Binding, ContextSlot, Custody};
+pub use end::end_page_fault;
 pub use parked::Parked;
 
 use super::{Current, Error, UnitPool, check_dispatchers};
@@ -174,6 +176,53 @@ impl<'a> Stopped<'a> {
         })?;
         self.deliver(target, sign, mode)
     }
+    /// Make the last local delivery attempt. A full or closed receiver and a
+    /// revoked delivery grant can end an unpublished fault in this profile.
+    /// A successful delivery retains its ordinary request and recovery path.
+    pub fn deliver_local_or_end<const N: usize>(
+        &self,
+        owner: &mut Custody<'_, '_>,
+        sign: &Sign<'_, N, Occupancy>,
+        mode: TurnMode,
+    ) -> Result<Option<RecoveryAttempt>, Error> {
+        self.finish_delivery(self.deliver_local(owner, sign, mode), sign)
+    }
+
+    /// Make the last delivery attempt on the original peer CPU Context.
+    pub fn deliver_peer_or_end<const N: usize>(
+        &self,
+        owner: &ContextSlot,
+        sign: &Sign<'_, N, Occupancy>,
+        mode: TurnMode,
+    ) -> Result<Option<RecoveryAttempt>, Error> {
+        self.finish_delivery(self.deliver_peer(owner, sign, mode), sign)
+    }
+
+    fn finish_delivery<const N: usize>(
+        &self,
+        result: Result<RecoveryAttempt, Error>,
+        sign: &Sign<'_, N, Occupancy>,
+    ) -> Result<Option<RecoveryAttempt>, Error> {
+        use crate::basis::nest::{Error as NestError, delivery::Error as DeliveryError};
+
+        match result {
+            Ok(attempt) => Ok(Some(attempt)),
+            Err(
+                error @ (Error::Timing
+                | Error::Nest(
+                    NestError::Delivery(
+                        DeliveryError::Capacity | DeliveryError::Shut | DeliveryError::Exhausted,
+                    )
+                    | NestError::Pend(pend::Error::Revoked),
+                )),
+            ) => {
+                end::end_rejected(self, sign, error)?;
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Transfer the captured departure into the ordinary Room wait. The
     /// continuation remains with the Unit and the dispatcher becomes available.
     pub fn arm<const N: usize>(&self, sign: &Sign<'_, N, Occupancy>) -> Result<(), Error> {

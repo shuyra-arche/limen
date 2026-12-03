@@ -28,12 +28,7 @@ pub(super) fn target(
     {
         return Err(Error::Scope);
     }
-    let rights = match report.cause {
-        PageFaultCause::Load => Rights::READ,
-        PageFaultCause::Store => Rights::WRITE,
-        PageFaultCause::Instruction => Rights::EXECUTE,
-    };
-    let candidate = binding.locate_fault(report.address.into(), rights)?;
+    let candidate = binding.locate_fault(report.address.into(), access(report.cause))?;
     if !root
         .admits_span(range(candidate.range()), mode)
         .map_err(Error::Table)?
@@ -41,4 +36,12 @@ pub(super) fn target(
         return Err(Error::Scope);
     }
     candidate.resolve_route(qualification)
+}
+
+pub(super) fn access(cause: PageFaultCause) -> Rights {
+    match cause {
+        PageFaultCause::Load => Rights::READ,
+        PageFaultCause::Store => Rights::WRITE,
+        PageFaultCause::Instruction => Rights::EXECUTE,
+    }
 }

@@ -4,6 +4,15 @@ use super::{
     TurnMode, TurnWorkspace, UnitPool, check_dispatchers, pend,
 };
 
+use crate::basis::unit::{End, ExecutionFault, FaultReason};
+
+#[derive(Clone, Copy)]
+enum Decision {
+    Stop,
+    SourceShut,
+    Expire,
+}
+
 /// A parked fault remains independently discoverable after the dispatcher
 /// consumes its original Leave. Reusing a Unit slot cannot recover an old wait.
 pub struct Parked<'a> {
@@ -292,18 +301,26 @@ impl<'a> Parked<'a> {
     /// Cancel the original suspended fault. An accepted publication is retained
     /// by its Nest while the Unit proceeds through ordinary Ending.
     pub fn cancel<const N: usize>(&self, sign: &Sign<'_, N, Occupancy>) -> Result<(), Error> {
-        self.end(sign, false)
+        self.end(sign, Decision::Stop)
+    }
+
+    /// The exact original Span has permanently closed or been retired.
+    pub fn end_source_shut<const N: usize>(
+        &self,
+        sign: &Sign<'_, N, Occupancy>,
+    ) -> Result<(), Error> {
+        self.end(sign, Decision::SourceShut)
     }
 
     /// The original clock must have reached the original absolute deadline.
     pub fn expire<const N: usize>(&self, sign: &Sign<'_, N, Occupancy>) -> Result<(), Error> {
-        self.end(sign, true)
+        self.end(sign, Decision::Expire)
     }
 
     fn end<const N: usize>(
         &self,
         sign: &Sign<'_, N, Occupancy>,
-        expired: bool,
+        decision: Decision,
     ) -> Result<(), Error> {
         let original = self.wait.notice.occupancy;
         let binding = self.binding()?;
@@ -330,17 +347,46 @@ impl<'a> Parked<'a> {
             if state.step.parked() != Some(self.wait) {
                 return Err(Error::Gone);
             }
-            if state.sign != sign.identity()
-                || expired && sign.clock.sample().ok_or(Error::Timing)?.count() < state.deadline
-            {
+            if state.sign != sign.identity() {
                 return Err(Error::Timing);
             }
+            let deadline = state.deadline;
+            let armed = matches!(state.step, FaultStep::Armed(_));
+            let ready = held
+                .access(&self.room.state)
+                .expect("Room")
+                .ready_after(original);
+            // Only deadline settlement can make an Armed admission Ready. A
+            // source wake installs Checking under the same Room protection.
+            let end = if armed && ready {
+                End::Faulted(ExecutionFault::kernel_page(FaultReason::TimedOut))
+            } else {
+                match decision {
+                    Decision::Stop => End::Cancelled,
+                    Decision::SourceShut => {
+                        if !super::end::source_shut(
+                            held,
+                            binding.logical,
+                            self.wait.notice.target.span,
+                        )? {
+                            return Err(Error::Busy);
+                        }
+                        End::Faulted(ExecutionFault::kernel_page(FaultReason::SourceShut))
+                    }
+                    Decision::Expire => {
+                        if sign.clock.sample().ok_or(Error::Timing)?.count() < deadline {
+                            return Err(Error::Timing);
+                        }
+                        End::Faulted(ExecutionFault::kernel_page(FaultReason::TimedOut))
+                    }
+                }
+            };
             let (room, deadlines) = held
                 .access_pair(&self.room.state, &sign.deadlines)
                 .expect("Room and Sign");
             // The ordinary expiry service may already have moved this exact
             // admission to Ready and recycled the index under this same pair.
-            if !room.ready_after(original) {
+            if !ready {
                 room.settle_timeout(original, self.wait.tock)?;
                 deadlines
                     .withdraw(self.wait.tock, original)
@@ -354,10 +400,7 @@ impl<'a> Parked<'a> {
                 .close_fault_attempt(self.wait.notice.attempt.request, held);
             held.access(&self.units.state)
                 .expect("Unit")
-                .begin_end(
-                    original.unit(),
-                    crate::basis::unit::End::Faulted(self.wait.report),
-                )
+                .begin_end(original.unit(), end)
                 .expect("original live Unit");
             Ok(())
         })?
