@@ -35,14 +35,23 @@ fn failed_claim_and_cancel_preserve_the_exact_identity_and_material() {
     let id = units.commit_reserved(preparation, 9, Origin::default());
     assert_eq!(id, first);
     assert_eq!(units.lifecycle(id), Ok(Lifecycle::Live));
-    assert_eq!(units.finish_with(id, |_, _| panic!("early return")), Err(Error::NotEnding));
+    assert_eq!(
+        units.finish_with(id, |_, _| panic!("early return")),
+        Err(Error::NotEnding)
+    );
     units.begin_end(id, End::Cancelled).unwrap();
     assert!(units.supply.is_none());
-    assert_eq!(units.finish_with(id, |supply, material| {
-        assert_eq!(core::ptr::from_ref(&*material), address);
-        assert!(supply.replace(material).is_none());
-    }), Ok(Some(9)));
-    assert_eq!(units.finish_with(id, |_, _| panic!("double return")), Ok(None));
+    assert_eq!(
+        units.finish_with(id, |supply, material| {
+            assert_eq!(core::ptr::from_ref(&*material), address);
+            assert!(supply.replace(material).is_none());
+        }),
+        Ok(Some(9))
+    );
+    assert_eq!(
+        units.finish_with(id, |_, _| panic!("double return")),
+        Ok(None)
+    );
     assert_eq!(units.reap(id), Ok(End::Cancelled));
     assert_eq!(units.lifecycle(id), Err(Error::Gone));
     let next = units.vacant().unwrap();
@@ -63,14 +72,23 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
     let pool = Pool::new(units, KernelProfile::Direct);
     assert!(pool.profile() == KernelProfile::Direct);
     let root = Box::leak(Box::new(DirectSlot::new()));
-    let (grant, revoker) = pool.issue_permit(id, UnitRights::INSPECT, root, TurnMode::Slow).unwrap();
-    pool.state.acquire(|units| {
-        units.begin_end(id, End::Returned { value: 5 }).unwrap();
-        units.finish_with(id, |supply, material| {
-            assert!(supply.replace(material).is_none());
-        }).unwrap();
-    }).unwrap();
-    assert_eq!(pool.lifecycle(id), Ok(Lifecycle::Ended(End::Returned { value: 5 })));
+    let (grant, revoker) = pool
+        .issue_permit(id, UnitRights::INSPECT, root, TurnMode::Slow)
+        .unwrap();
+    pool.state
+        .acquire(|units| {
+            units.begin_end(id, End::Returned { value: 5 }).unwrap();
+            units
+                .finish_with(id, |supply, material| {
+                    assert!(supply.replace(material).is_none());
+                })
+                .unwrap();
+        })
+        .unwrap();
+    assert_eq!(
+        pool.lifecycle(id),
+        Ok(Lifecycle::Ended(End::Returned { value: 5 }))
+    );
     assert_eq!(pool.reap(id), Err(Error::Inspected));
     grant.release().unwrap();
     assert_eq!(pool.reap(id), Ok(End::Returned { value: 5 }));
@@ -116,7 +134,9 @@ fn accepted_completion_retains_record_after_last_external_grant() {
                 wait: identity,
                 grant: registration,
             };
-            held.access(&pool.state).unwrap().install_observation(id, original);
+            held.access(&pool.state)
+                .unwrap()
+                .install_observation(id, original);
             original
         })
         .unwrap();
@@ -143,11 +163,17 @@ fn accepted_completion_retains_record_after_last_external_grant() {
         assert!(units.unit_observation(id, original.wait) == Ok(original));
         let wait = held.access(&wait.state).unwrap();
         assert_eq!(wait.original(original.wait), Some((7, None)));
-        assert_eq!(wait.resolve(original.wait, UnitWaitOutcome::Event), UnitWaitOutcome::Event);
+        assert_eq!(
+            wait.resolve(original.wait, UnitWaitOutcome::Event),
+            UnitWaitOutcome::Event
+        );
         wait.retire(original.wait);
         original.grant.unregister(held).unwrap();
-        held.access(&pool.state).unwrap().remove_observation(id, original);
-    }).unwrap();
+        held.access(&pool.state)
+            .unwrap()
+            .remove_observation(id, original);
+    })
+    .unwrap();
     assert_eq!(pool.reap(id), Ok(End::Cancelled));
     root.reclaim(revoker.branch_id(), TurnMode::Slow).unwrap();
 }

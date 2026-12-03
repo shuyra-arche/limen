@@ -6,7 +6,7 @@ use crate::{
 };
 
 use super::{
-    End, Error, Origin, State, UnitId,
+    Error, Origin, State, UnitId,
     record::{Pool, Record, Records, Reservation},
     stack::{StackLease, StackPool, Stacks},
 };
@@ -44,7 +44,10 @@ impl<Binding: 'static> Units<Binding> {
     ) -> Result<UnitReservation, Error> {
         self.reserve_with(|supply| {
             let stack = supply.claim(start).ok_or(Error::Capacity)?;
-            Ok(Resident { stack, resume: None })
+            Ok(Resident {
+                stack,
+                resume: None,
+            })
         })
     }
 
@@ -90,7 +93,9 @@ impl<Binding: 'static> Units<Binding> {
     }
     pub(crate) fn stack_range(&mut self, id: UnitId) -> Result<core::ops::Range<usize>, Error> {
         match &self.record(id)?.state {
-            State::Live(bound) | State::Ending { binding: bound, .. } => Ok(bound.material.stack.range()),
+            State::Live(bound) | State::Ending { binding: bound, .. } => {
+                Ok(bound.material.stack.range())
+            }
             _ => Err(Error::NotLive),
         }
     }

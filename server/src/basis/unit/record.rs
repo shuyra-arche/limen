@@ -6,8 +6,7 @@ use crate::metal::{identity::treaty::Slot, sync::treaty::TurnLock};
 
 use super::{
     End, Error, KernelProfile, Lifecycle, MemberPage, Origin, Scope, State, UnitId,
-    inspection::Inspection,
-    members::Members,
+    inspection::Inspection, members::Members,
 };
 
 /// Actual resident Unit record storage, supplied independently of stacks.
@@ -45,10 +44,7 @@ pub struct Pool<Binding: 'static, Material: 'static, Supply> {
 }
 
 impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply> {
-    pub(crate) fn new(
-        state: Records<Binding, Material, Supply>,
-        profile: KernelProfile,
-    ) -> Self {
+    pub(crate) fn new(state: Records<Binding, Material, Supply>, profile: KernelProfile) -> Self {
         let scope = state.scope();
         Self {
             state: TurnLock::new(state),
