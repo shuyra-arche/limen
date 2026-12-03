@@ -13,6 +13,8 @@ use limen_server::{
     metal::{chrono::treaty::Clock, interrupt::treaty::Reminder, sync::treaty::TurnMode::Slow},
 };
 
+mod grants;
+
 pub(super) type LocalSign = Sign<'static, 2, Occupancy>;
 static TICK: Tick<1, Occupancy> = Tick::new();
 static OTHER: Tick<1, Occupancy> = Tick::new();
@@ -200,6 +202,7 @@ pub(super) fn check<T>(
     }
     assert_eq!(enter(), None);
     stop_pure(runtime);
+    grants::check(runtime, timer, service, receive);
 }
 
 static STOP: DirectSlot<UnitPermit> = DirectSlot::new();

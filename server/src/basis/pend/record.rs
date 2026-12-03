@@ -102,7 +102,7 @@ impl<Permit: Copy> Pend<Permit> {
 }
 
 /// Identity of the permission and holding ledger, independent of local slots.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct PendId {
     position: usize,
     generation: Generation,

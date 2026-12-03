@@ -212,6 +212,7 @@ semihosting is enabled to report completion.
 | --- | --- |
 | Boot | `kernel-guest:boot-handoff`: original SBI/UEFI handoff, major/minor stacks, firmware reservation, memory admission and Foundation |
 | Execution | `kernel-guest:execution-lifecycle`: creation, admission, cancellation, exact departure, return, reap and stack reuse on all architectures |
+| Sign | `kernel-guest:sign-tick-grants` exercises independent listener revocation, Cage grant delivery, STOP, withdrawal, closure and reuse. The three architecture-specific `sign-deadline` guests also exercise authorized finite waits. |
 | Migration | `kernel-guest:execution-migration`: cross-processor continuation, stack, ABI and stale receipts |
 | Sync | `kernel-guest:sync`: collected cases and native synchronization contracts, plus the riscv64 enabled-interrupt contract |
 | Participation | `riscv64-guest:execution-participation`: independent occupancies, exact switch-boundary integer registers, Turn/Snapshot, three admitted participants, fourth rejected |

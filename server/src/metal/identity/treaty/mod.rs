@@ -18,7 +18,7 @@ impl Slot {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) struct Generation(NonZeroU32);
 
 impl Generation {

@@ -36,7 +36,7 @@ mod native_stop;
 mod reception;
 #[path = "riscv_timer.rs"]
 mod setup;
-#[path = "tick_deadline.rs"]
+#[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
 
 use setup::{Prepared, check_comparison, clear_inherited, counter, execution};

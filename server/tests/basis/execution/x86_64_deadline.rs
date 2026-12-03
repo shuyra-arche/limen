@@ -39,7 +39,7 @@ use uefi_fixture::q35;
 mod hardware;
 #[path = "x86_64_stop.rs"]
 mod native_stop;
-#[path = "tick_deadline.rs"]
+#[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
 
 const VECTOR: u8 = 0xf2;

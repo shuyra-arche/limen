@@ -17,14 +17,15 @@ use super::{
 };
 
 /// Progress pure deadline waits and finite or untimed observations of this Tick.
-/// Each pass budgets deadline discovery, Due attempts and Tick delivery
-/// separately. An expired comparator keeps its actual interrupt responsibility.
+/// Each pass budgets deadline discovery, Due attempts, grant-index collection
+/// and Tick delivery separately. An expired comparator keeps its actual interrupt responsibility.
 ///
 /// # Safety
 /// The comparator must satisfy the dedicated-clock and receiver obligations of
 /// `service_deadlines`. While this Sign carries finite Tick waits, service its
 /// original Tick on the clock's own Executor using this mixed operation. Keep
-/// that Executor and at least four Turn nodes resident and provide independent
+/// that Executor and four Turn nodes resident, plus the full ancestry of any
+/// registered LISTEN branch. Provide independent
 /// wakes or periodic service for comparator, Tick and native departure work.
 /// Callers must continue through Recheck and outstanding interrupt effects.
 pub unsafe fn service_tick_deadlines<T: Reminder, const N: usize, const D: usize>(
@@ -44,7 +45,7 @@ pub unsafe fn service_tick_deadlines<T: Reminder, const N: usize, const D: usize
         return Err(DeadlineError::Execution(Error::Timing));
     }
 
-    let (next, due, observations) = with_tick_index(units, room, tick, Some(sign), |held| {
+    with_tick_index(units, room, tick, Some(sign), |held| {
         let (observations, deadlines) = held
             .access_pair(&tick.state, &sign.deadlines)
             .expect("Tick and clock");
@@ -82,6 +83,9 @@ pub unsafe fn service_tick_deadlines<T: Reminder, const N: usize, const D: usize
                     let (observations, deadlines) = held
                         .access_pair(&tick.state, &sign.deadlines)
                         .expect("Tick and clock");
+                    // An accepted Tock's exact clock can prove timeout even
+                    // if its LISTEN holding has since moved or been revoked.
+                    // A previously selected source or cancellation still wins.
                     let deadline = TickDeadline {
                         sign: sign.identity(),
                         registration,
@@ -99,14 +103,30 @@ pub unsafe fn service_tick_deadlines<T: Reminder, const N: usize, const D: usize
                 }
             }
         }
-        // A failed counter sample postpones expiry only. Original source
-        // and cancellation decisions can still discharge their deadlines.
-        let progress = settle_observations(held, units, room, tick, Some(sign), budget.get())?;
-        let deadlines = held.access(&sign.deadlines).expect("clock");
+        Ok(())
+    })
+    .map_err(DeadlineError::Execution)?;
+
+    // A failed counter sample postpones expiry only. Each registered listener
+    // rechecks its own branch, independent of other Due and source candidates.
+    settle_observations(units, room, tick, Some(sign), budget.get())
+        .map_err(DeadlineError::Execution)?;
+    let (next, due, observations) = with_tick_index(units, room, tick, Some(sign), |held| {
+        let (current, deadlines) = held
+            .access_pair(&tick.state, &sign.deadlines)
+            .expect("Tick and clock");
+        if current
+            .clock()
+            .is_some_and(|clock| clock != sign.identity())
+            || !deadlines.accepts_tick(current.identity())
+        {
+            return Err(Error::Gone);
+        }
+        let next = deadlines.earliest();
         Ok((
-            deadlines.earliest(),
+            next,
             deadlines.due().is_some(),
-            progress.recheck || (sample.is_none() && deadlines.earliest().is_some()),
+            current.needs_service() || (next.is_some() && sign.clock.sample().is_none()),
         ))
     })
     .map_err(DeadlineError::Execution)?;

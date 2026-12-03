@@ -1,6 +1,8 @@
 //! Coalescing Tick notifications and waits on an admitted local clock.
 
 mod deadlines;
+#[cfg(limen_cooperative)]
+mod grant;
 mod tick;
 #[cfg(limen_cooperative)]
 mod unit;
@@ -10,10 +12,12 @@ pub(crate) use unit::{UnitObservation, UnitWaitId};
 #[cfg(limen_cooperative)]
 pub use unit::{UnitWait, UnitWaitOutcome};
 
-pub use tick::{Tick, TickError, TickOutcome};
+#[cfg(limen_cooperative)]
+pub use grant::{GrantError, SignPermit, SignRights, TickGrants};
+pub(crate) use tick::TickWaitId;
+pub use tick::{Tick, TickError, TickId, TickOutcome};
 #[cfg(limen_cooperative)]
 pub(crate) use tick::{TickArm, TickDeadline};
-pub(crate) use tick::{TickId, TickWaitId};
 
 #[cfg(limen_cooperative)]
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};

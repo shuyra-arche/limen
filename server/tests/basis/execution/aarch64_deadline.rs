@@ -28,7 +28,7 @@ mod native_stop;
 mod reception;
 #[path = "aarch64_timer.rs"]
 mod setup;
-#[path = "tick_deadline.rs"]
+#[path = "tick_deadline/mod.rs"]
 mod tick_deadline;
 
 static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
