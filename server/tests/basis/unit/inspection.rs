@@ -10,7 +10,7 @@ use limen_server::{
         unit::{
             End, Error, InspectionStorage, KernelProfile, Origin, PermitError, Stacks, UnitId,
             UnitPermit, UnitRecord, UnitRights,
-            first_issue::{UnitGrant, UnitGrantRoot, UnitIssues},
+            first_issue::{UnitGrant, UnitGrantRoot, UnitIssues, UnitReceivers},
         },
     },
     cross::execution::{
@@ -162,10 +162,13 @@ fn branches(units: &'static UnitPool, room: &Room, unit: UnitId) {
 
 fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) {
     let owner = RECEIVER.create().unwrap();
-    let receivers = [owner.reserve().unwrap(), owner.reserve().unwrap()];
+    let receivers = [
+        UnitReceivers::reserve(&owner, &[UnitRights::INSPECT]).unwrap(),
+        UnitReceivers::reserve(&owner, &[UnitRights::INSPECT]).unwrap(),
+    ];
     let grants = [
-        UnitGrant::new(&ROOTS[0], &owner, receivers[0], UnitRights::INSPECT).unwrap(),
-        UnitGrant::new(&ROOTS[1], &owner, receivers[1], UnitRights::INSPECT).unwrap(),
+        UnitGrant::new(&ROOTS[0], &owner, receivers[0], 0).unwrap(),
+        UnitGrant::new(&ROOTS[1], &owner, receivers[1], 0).unwrap(),
     ];
     let key = SLOT.key().unwrap();
     let request = CreateInput {
@@ -184,7 +187,13 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
     ));
     assert!(matches!(key.recall(), Ok(CreateStatus::Vacant)));
     for receiver in receivers {
-        assert!(owner.receipts().result(receiver).unwrap().is_none());
+        assert!(
+            owner
+                .receipts()
+                .initial_result(receiver.receipt())
+                .unwrap()
+                .is_none()
+        );
     }
     // The rejected bundle retained no record, stack, grant or receiver. The
     // same request key and exact candidate can publish one fitting grant.
@@ -203,13 +212,25 @@ fn initial_quota(units: &'static UnitPool, room: &Room, processor: ProcessorId) 
     let receipt = creation::publish_unit(prepared)
         .map_err(|(error, _)| error)
         .unwrap();
-    assert!(owner.receipts().result(receivers[0]).unwrap().is_some());
-    assert!(owner.receipts().result(receivers[1]).unwrap().is_none());
+    assert!(
+        owner
+            .receipts()
+            .initial_result(receivers[0].receipt())
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        owner
+            .receipts()
+            .initial_result(receivers[1].receipt())
+            .unwrap()
+            .is_none()
+    );
     // Owner-audience receipts need explicit settlement; closing the Cage
     // cannot infer that their caller has observed or abandoned the result.
-    owner.receipts().forget(receivers[0]).unwrap();
-    owner.receipts().cancel(receivers[1]).unwrap();
-    owner.receipts().forget(receivers[1]).unwrap();
+    owner.receipts().forget(receivers[0].receipt()).unwrap();
+    owner.receipts().cancel(receivers[1].receipt()).unwrap();
+    owner.receipts().forget(receivers[1].receipt()).unwrap();
     key.acknowledge().unwrap();
     finish(units, room, receipt.unit);
     assert_eq!(units.reap(receipt.unit), Err(Error::Inspected));

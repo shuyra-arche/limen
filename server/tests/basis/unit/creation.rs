@@ -6,7 +6,7 @@ use limen_server::{
         cage::{self, CageOwner, CageStorage, CageTarget, CloseProgress},
         unit::{
             End, Origin, UnitRights,
-            first_issue::{IssueError, UnitGrant, UnitGrantRoot, UnitIssues},
+            first_issue::{IssueError, UnitGrant, UnitGrantRoot, UnitIssues, UnitReceivers},
         },
     },
     cross::execution::{
@@ -22,7 +22,9 @@ static SLOT: CreateSlot = CreateSlot::new();
 static FRESH: CageStorage = CageStorage::new();
 static EXISTING: CageStorage = CageStorage::new();
 static RECEIVER: CageStorage = CageStorage::new();
+static STOP_RECEIVER: CageStorage = CageStorage::new();
 static SUBMIT_ROOT: UnitGrantRoot = UnitGrantRoot::new();
+static OTHER_SUBMIT_ROOT: UnitGrantRoot = UnitGrantRoot::new();
 static STOP_ROOT: UnitGrantRoot = UnitGrantRoot::new();
 static ENTRY: KernelStart = KernelStart::new(|_| 21);
 static OTHER: KernelStart = KernelStart::new(|_| 22);
@@ -210,38 +212,45 @@ fn reject_closed(input: &CreateInput) {
 
 fn first_issue(input: CreateInput) {
     let owner = RECEIVER.create().unwrap();
-    let submit = owner.reserve().unwrap();
-    let stop = owner.reserve().unwrap();
-    let (grant, failed_offer) =
-        UnitGrant::revocable(&SUBMIT_ROOT, &owner, submit, UnitRights::SUBMIT).unwrap();
+    let stop_owner = STOP_RECEIVER.create().unwrap();
+    let submit = UnitReceivers::reserve(&owner, &[UnitRights::SUBMIT, UnitRights::SUBMIT]).unwrap();
+    let stop = UnitReceivers::reserve(&stop_owner, &[UnitRights::STOP]).unwrap();
+    let (grant, failed_offer) = UnitGrant::revocable(&SUBMIT_ROOT, &owner, submit, 0).unwrap();
+    let other = UnitGrant::new(&OTHER_SUBMIT_ROOT, &owner, submit, 1).unwrap();
+    let stop_grant = UnitGrant::new(&STOP_ROOT, &stop_owner, stop, 0).unwrap();
+    assert!(matches!(
+        UnitIssues::new([grant, stop_grant]),
+        Err(IssueError::Incomplete)
+    ));
     assert!(matches!(
         failed_offer.take(),
         Err(IssueError::ReceiptUnavailable)
     ));
-    let group = UnitIssues::new([
-        grant,
-        UnitGrant::new(&STOP_ROOT, &owner, stop, UnitRights::STOP).unwrap(),
-    ])
-    .unwrap();
+    let group = UnitIssues::new([grant, other, stop_grant]).unwrap();
     let key = SLOT.key().unwrap();
     let token = prepared(CreateInput {
         issues: Some(group),
         ..input
     });
-    owner.receipts().cancel(stop).unwrap();
+    stop_owner.receipts().cancel(stop.receipt()).unwrap();
     let Err((Error::Issue(_), token)) = creation::publish_unit(token) else {
         panic!("a cancelled last receiver must reject the entire issue");
     };
-    assert!(owner.receipts().result(submit).unwrap().is_none());
+    assert_eq!(owner.receipts().initial_result(submit.receipt()), Ok(None));
     creation::cancel_unit(token).map_err(|(e, _)| e).unwrap();
     key.acknowledge().unwrap();
-    owner.receipts().forget(stop).unwrap();
-    let stop = owner.reserve().unwrap();
-    let (grant, published_offer) =
-        UnitGrant::revocable(&SUBMIT_ROOT, &owner, submit, UnitRights::SUBMIT).unwrap();
+    stop_owner.receipts().forget(stop.receipt()).unwrap();
+    let old_stop = stop.receipt();
+    let stop = UnitReceivers::reserve(&stop_owner, &[UnitRights::STOP]).unwrap();
+    assert_eq!(
+        stop_owner.receipts().initial_result(old_stop),
+        Err(cage::Error::StaleReceive)
+    );
+    let (grant, published_offer) = UnitGrant::revocable(&SUBMIT_ROOT, &owner, submit, 0).unwrap();
     let group = UnitIssues::new([
         grant,
-        UnitGrant::new(&STOP_ROOT, &owner, stop, UnitRights::STOP).unwrap(),
+        other,
+        UnitGrant::new(&STOP_ROOT, &stop_owner, stop, 0).unwrap(),
     ])
     .unwrap();
     let input = CreateInput {
@@ -252,14 +261,34 @@ fn first_issue(input: CreateInput) {
     let receipt = creation::publish_unit(prepared(input))
         .map_err(|(e, _)| e)
         .unwrap();
-    let handles = (
-        owner.receipts().result(submit).unwrap().unwrap(),
-        owner.receipts().result(stop).unwrap().unwrap(),
-    );
-    assert_ne!(handles.0, handles.1);
+    let submitted = owner
+        .receipts()
+        .initial_result(submit.receipt())
+        .unwrap()
+        .unwrap();
+    let [submit_handle, other_handle] = *submitted.as_slice() else {
+        panic!("the complete two-position result is required");
+    };
+    assert_ne!(submit_handle, other_handle);
+    let stopped = stop_owner
+        .receipts()
+        .initial_result(stop.receipt())
+        .unwrap()
+        .unwrap();
+    let [stop_handle] = *stopped.as_slice() else {
+        panic!("the independent one-position result is required");
+    };
     key.acknowledge().unwrap();
-    assert_eq!(owner.receipts().result(submit), Ok(Some(handles.0)));
-    assert_eq!(owner.receipts().result(stop), Ok(Some(handles.1)));
+    assert_eq!(
+        owner.receipts().initial_result(submit.receipt()),
+        Ok(Some(submitted))
+    );
+    assert_eq!(
+        stop_owner.receipts().initial_result(stop.receipt()),
+        Ok(Some(stopped))
+    );
+    owner.receipts().forget(submit.receipt()).unwrap();
+    stop_owner.receipts().forget(stop.receipt()).unwrap();
     // Same original root, receiver and rights. Only the offer whose creation
     // published owns this endpoint, and its revocation leaves STOP usable.
     assert!(matches!(
@@ -272,21 +301,31 @@ fn first_issue(input: CreateInput) {
         Err(IssueError::ReceiptUnavailable)
     ));
     let source = limen_server::cross::cage::CageSource::from_owner(&owner);
+    let stop_source = limen_server::cross::cage::CageSource::from_owner(&stop_owner);
     assert_eq!(
-        handoff::submit_with_permit(input.units, &execution().room, (source, handles.0), Slow),
+        handoff::submit_with_permit(
+            input.units,
+            &execution().room,
+            (source, submit_handle),
+            Slow
+        ),
         Err(Error::Source(limen_server::cross::cage::SourceError::Pend(
             limen_server::basis::pend::Error::Revoked
         )))
     );
     assert_eq!(
-        handoff::stop_with_permit(input.units, &execution().room, (source, handles.1), Slow),
+        handoff::stop_with_permit(
+            input.units,
+            &execution().room,
+            (stop_source, stop_handle),
+            Slow
+        ),
         Ok(handoff::Stop::Selected)
     );
     handoff::finish_end(input.units, &execution().room, receipt.unit).unwrap();
     assert_eq!(input.units.reap(receipt.unit), Ok(End::Cancelled));
-    owner.receipts().forget(submit).unwrap();
-    owner.receipts().forget(stop).unwrap();
     close(&owner);
+    close(&stop_owner);
 }
 
 fn prepare_and_return(current: &mut handoff::Current) -> u64 {

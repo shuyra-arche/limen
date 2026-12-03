@@ -1,14 +1,13 @@
 //! Receipt identities, audiences and protected delivery.
 
 #[cfg(limen_target)]
-use crate::basis::pend::{self, BranchRevoker, RecordSlot, RecordStorage};
-use crate::basis::pend::{DeliveryMode, HoldingAccess, Installation};
+use super::{CageBindingRef, TurnAccess};
+use super::{CageId, CageOwner, CageRef, Error, Generation, LocalHandle, State};
+
+mod delivery;
 
 #[cfg(limen_target)]
-use super::CageBindingRef;
-use super::{
-    CageId, CageOwner, CageRef, Error, Generation, LocalHandle, State, TurnAccess, TurnPlan,
-};
+pub(crate) use delivery::{Delivery, InitialDelivery};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LocalReceive {
@@ -17,16 +16,64 @@ pub struct LocalReceive {
     pub(super) generation: Generation,
 }
 
+// The current trusted constructor supplies at most four founding grants.
+pub(crate) const INITIAL_LIMIT: usize = 4;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InitialReceive {
+    receipt: LocalReceive,
+    count: usize,
+}
+
+impl From<InitialReceive> for LocalReceive {
+    fn from(receive: InitialReceive) -> Self {
+        receive.receipt
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InitialHandles {
+    handles: [LocalHandle; INITIAL_LIMIT],
+    count: usize,
+}
+
+impl InitialHandles {
+    pub fn as_slice(&self) -> &[LocalHandle] {
+        &self.handles[..self.count]
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Handles {
+    Grant(LocalHandle),
+    Initial(InitialHandles),
+}
+
+impl Handles {
+    fn as_slice(&self) -> &[LocalHandle] {
+        match self {
+            Self::Grant(handle) => core::slice::from_ref(handle),
+            Self::Initial(group) => group.as_slice(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Shape {
+    Grant,
+    Initial(usize),
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum ReceiveState {
     Vacant,
-    Reserved(LocalHandle),
-    Delivered(LocalHandle),
+    Reserved(Handles),
+    Delivered(Handles),
     Cancelled,
 }
 
 impl ReceiveState {
-    fn destination(self) -> Result<LocalHandle, Error> {
+    fn destination(self) -> Result<Handles, Error> {
         match self {
             Self::Reserved(handle) => Ok(handle),
             Self::Cancelled => Err(Error::Cancelled),
@@ -83,16 +130,22 @@ impl State {
 }
 
 impl State {
-    pub(super) fn reserve(
+    fn reserve(
         &mut self,
         cage: CageId,
         audience: Audience,
+        shape: Shape,
     ) -> Result<LocalReceive, Error> {
         self.check_open()?;
+        let count = match shape {
+            Shape::Grant => 1,
+            Shape::Initial(count) if (1..=INITIAL_LIMIT).contains(&count) => count,
+            Shape::Initial(_) => return Err(Error::Capacity),
+        };
         // Make one abandoned obligation progress even when no separate
         // worker is running. The original receive table is the work index.
         #[cfg(limen_target)]
-        self.retire_abandoned_receive()?;
+        self.retire_abandoned_receive();
         let (slot, generation) = self
             .receive_positions()
             .enumerate()
@@ -101,27 +154,44 @@ impl State {
                 Generation::next(entry.generation).map(|generation| (slot, generation))
             })
             .ok_or(Error::Capacity)?;
-        let (handle_slot, handle_position, handle_generation) = self
-            .handle_positions()
-            .enumerate()
-            .find_map(|(slot, entry)| {
-                let generation = entry.next_generation().ok()?;
-                Some((slot, entry, generation))
-            })
-            .ok_or(Error::Capacity)?;
-        let handle = LocalHandle {
-            cage,
-            slot: handle_slot,
-            generation: handle_generation,
+        let mut handles = [None; INITIAL_LIMIT];
+        {
+            let mut positions = self
+                .handle_positions()
+                .enumerate()
+                .filter_map(|(slot, entry)| {
+                    let generation = entry.next_generation().ok()?;
+                    Some(LocalHandle {
+                        cage,
+                        slot,
+                        generation,
+                    })
+                });
+            for handle in &mut handles[..count] {
+                *handle = Some(positions.next().ok_or(Error::Capacity)?);
+            }
+        }
+        let first = handles[0].expect("nonempty receive");
+        let reserved = match shape {
+            Shape::Grant => Handles::Grant(first),
+            Shape::Initial(_) => Handles::Initial(InitialHandles {
+                handles: handles.map(|handle| handle.unwrap_or(first)),
+                count,
+            }),
         };
-        handle_position.reserve(handle_generation);
+        for handle in reserved.as_slice() {
+            self.handle_positions()
+                .nth(handle.slot)
+                .expect("preflighted handle position")
+                .reserve(handle.generation);
+        }
         *self
             .receive_positions()
             .nth(slot)
             .expect("preflighted receive") = ReceivePosition {
             generation: Some(generation),
             audience,
-            state: ReceiveState::Reserved(handle),
+            state: ReceiveState::Reserved(reserved),
         };
         Ok(LocalReceive {
             cage,
@@ -135,15 +205,42 @@ impl State {
         receive: LocalReceive,
         audience: Audience,
     ) -> Result<Option<LocalHandle>, Error> {
+        match self.result_for(receive, audience, Shape::Grant)? {
+            Some(Handles::Grant(handle)) => Ok(Some(handle)),
+            None => Ok(None),
+            Some(Handles::Initial(_)) => unreachable!("checked receive shape"),
+        }
+    }
+
+    fn result_for(
+        &mut self,
+        receive: LocalReceive,
+        audience: Audience,
+        shape: Shape,
+    ) -> Result<Option<Handles>, Error> {
         let receipt = self.receipt(receive)?;
         if receipt.audience != audience {
             return Err(Error::WrongAudience);
         }
         match receipt.state {
-            ReceiveState::Delivered(handle) => Ok(Some(handle)),
-            ReceiveState::Reserved(_) => Ok(None),
+            ReceiveState::Delivered(result) => {
+                shape.check(result)?;
+                Ok(Some(result))
+            }
+            ReceiveState::Reserved(reserved) => {
+                shape.check(reserved)?;
+                Ok(None)
+            }
             ReceiveState::Cancelled => Err(Error::Cancelled),
             ReceiveState::Vacant => Err(Error::StaleReceive),
+        }
+    }
+
+    pub(super) fn release_reservations(&mut self, reserved: Handles) {
+        for handle in reserved.as_slice() {
+            self.handle(*handle)
+                .expect("original reserved handle")
+                .cancel_reservation();
         }
     }
 
@@ -157,8 +254,8 @@ impl State {
             return Err(Error::WrongAudience);
         }
         match receipt.state {
-            ReceiveState::Reserved(handle) => {
-                self.handle(handle)?.cancel_reservation();
+            ReceiveState::Reserved(reserved) => {
+                self.release_reservations(reserved);
                 *self.receive(receive)? = ReceiveState::Cancelled;
             }
             ReceiveState::Delivered(_) => return Ok(Cancel::Delivered),
@@ -190,7 +287,7 @@ impl State {
     /// delegation path. Its returned binding generation remains retired
     /// after reuse. Owner-held receipts have no automatic expiry proof.
     #[cfg(limen_target)]
-    pub(super) fn retire_abandoned_receive(&mut self) -> Result<bool, Error> {
+    pub(super) fn retire_abandoned_receive(&mut self) -> bool {
         let retired = self
             .resident
             .receives
@@ -207,21 +304,21 @@ impl State {
             })
             .map(|(index, receipt)| (index, receipt.state));
         let Some((index, original)) = retired else {
-            return Ok(false);
+            return false;
         };
-        if let ReceiveState::Reserved(handle) = original {
+        if let ReceiveState::Reserved(reserved) = original {
             // The internal delivery effect commits entirely under this
             // same Turn. A prepared identity has no outstanding effect.
-            self.handle(handle)?.cancel_reservation();
+            self.release_reservations(reserved);
         }
         self.receive_positions()
             .nth(index)
             .expect("original receive")
             .state = ReceiveState::Vacant;
-        Ok(true)
+        true
     }
 
-    fn delivery_destination(&mut self, receive: LocalReceive) -> Result<LocalHandle, Error> {
+    fn delivery_destination(&mut self, receive: LocalReceive) -> Result<Handles, Error> {
         self.check_open()?;
         let receipt = self.receipt(receive)?;
         #[cfg(limen_target)]
@@ -235,6 +332,16 @@ impl State {
     }
 }
 
+impl Shape {
+    fn check(self, handles: Handles) -> Result<(), Error> {
+        match (self, handles) {
+            (Self::Grant, Handles::Grant(_)) => Ok(()),
+            (Self::Initial(count), Handles::Initial(group)) if count == group.count => Ok(()),
+            _ => Err(Error::TypeMismatch),
+        }
+    }
+}
+
 impl CageRef {
     /// Advance at most one receive obligation whose exact internal binding
     /// permanently returned, while the Cage is open or shutting.
@@ -243,7 +350,7 @@ impl CageRef {
     pub fn advance_receive_retirement(self) -> Result<bool, Error> {
         self.storage.state.acquire(|state| {
             self.check(state)?;
-            state.retire_abandoned_receive()
+            Ok(state.retire_abandoned_receive())
         })?
     }
 
@@ -254,7 +361,7 @@ impl CageRef {
         binding: CageBindingRef,
     ) -> Result<LocalReceive, Error> {
         let state = self.source_state(held, Some(binding))?;
-        state.reserve(self.id(), Audience::Binding(binding))
+        state.reserve(self.id(), Audience::Binding(binding), Shape::Grant)
     }
 
     #[cfg(limen_target)]
@@ -303,26 +410,20 @@ impl CageRef {
 impl CageOwner {
     /// Reserve a receipt with retained trusted-owner observation rights.
     pub fn reserve(&self) -> Result<LocalReceive, Error> {
-        let reference = self.0;
-        reference.storage.state.acquire(|state| {
-            reference.check(state)?;
-            state.reserve(reference.id(), Audience::Owner)
-        })?
+        self.reserve_for(Shape::Grant)
     }
 
-    pub(crate) fn delivery(&self, receive: LocalReceive) -> Result<Delivery, Error> {
+    /// Prepay every destination in an initial result before admitting a constructor.
+    pub fn reserve_initial(&self, count: usize) -> Result<InitialReceive, Error> {
+        let receipt = self.reserve_for(Shape::Initial(count))?;
+        Ok(InitialReceive { receipt, count })
+    }
+
+    fn reserve_for(&self, shape: Shape) -> Result<LocalReceive, Error> {
         let reference = self.0;
-        if receive.cage != reference.id() {
-            return Err(Error::StaleReceive);
-        }
         reference.storage.state.acquire(|state| {
             reference.check(state)?;
-            let handle = state.delivery_destination(receive)?;
-            Ok(Delivery {
-                reference,
-                receive,
-                handle,
-            })
+            state.reserve(reference.id(), Audience::Owner, shape)
         })?
     }
 }
@@ -342,7 +443,28 @@ impl CageReceipts {
         })?
     }
 
-    pub fn cancel(&self, receive: LocalReceive) -> Result<Cancel, Error> {
+    /// Observe the original complete group without acquiring new holdings.
+    pub fn initial_result(&self, receive: InitialReceive) -> Result<Option<InitialHandles>, Error> {
+        let reference = self.0;
+        if receive.receipt.cage != reference.id() {
+            return Err(Error::StaleReceive);
+        }
+        reference.storage.state.acquire(|state| {
+            reference.check(state)?;
+            match state.result_for(
+                receive.receipt,
+                Audience::Owner,
+                Shape::Initial(receive.count),
+            )? {
+                Some(Handles::Initial(result)) => Ok(Some(result)),
+                None => Ok(None),
+                Some(Handles::Grant(_)) => unreachable!("checked receive shape"),
+            }
+        })?
+    }
+
+    pub fn cancel(&self, receive: impl Into<LocalReceive>) -> Result<Cancel, Error> {
+        let receive = receive.into();
         let reference = self.0;
         if receive.cage != reference.id() {
             return Err(Error::StaleReceive);
@@ -353,7 +475,8 @@ impl CageReceipts {
         })?
     }
 
-    pub fn forget(&self, receive: LocalReceive) -> Result<(), Error> {
+    pub fn forget(&self, receive: impl Into<LocalReceive>) -> Result<(), Error> {
+        let receive = receive.into();
         let reference = self.0;
         if receive.cage != reference.id() {
             return Err(Error::StaleReceive);
@@ -362,83 +485,5 @@ impl CageReceipts {
             reference.check(state)?;
             state.forget(receive, Audience::Owner)
         })?
-    }
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct Delivery {
-    reference: CageRef,
-    receive: LocalReceive,
-    handle: LocalHandle,
-}
-
-impl Delivery {
-    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
-        self.reference.plan(plan);
-    }
-
-    pub(in crate::basis) fn check(&self, held: &mut TurnAccess<'_>) -> Result<Installation, Error> {
-        let state = self.reference.locked(held)?;
-        if state.delivery_destination(self.receive)? != self.handle {
-            return Err(Error::StaleReceive);
-        }
-        if !state.handle(self.handle)?.is_reserved() {
-            return Err(Error::StaleHandle);
-        }
-        Ok(self
-            .reference
-            .position(self.handle.slot)
-            .reserved(held, self.handle.generation)?)
-    }
-
-    pub(crate) fn deliver<Permit: Copy + Send>(
-        self,
-        held: &mut TurnAccess<'_>,
-        source: HoldingAccess<Permit>,
-        mode: DeliveryMode,
-    ) -> Result<LocalHandle, Error> {
-        let destination = self.check(held)?;
-        source.deliver_to(held, destination, mode)?;
-        Ok(self.publish(held))
-    }
-
-    #[cfg(limen_target)]
-    pub(crate) fn derive<Permit: Copy + Send>(
-        self,
-        held: &mut TurnAccess<'_>,
-        source: HoldingAccess<Permit>,
-        storage: &'static RecordSlot<Permit>,
-        narrowed: Permit,
-    ) -> Result<(LocalHandle, BranchRevoker), Error> {
-        let destination = self.check(held)?;
-        let (_, revoker) = pend::derive(source, held, storage, destination, narrowed)?;
-        Ok((self.publish(held), revoker))
-    }
-
-    #[cfg(limen_target)]
-    pub(in crate::basis) fn same_destination(&self, other: &Self) -> bool {
-        self.handle == other.handle
-    }
-
-    /// Install a preflighted resident root in the original receiver and write
-    /// that Cage's receipt in the same Turn as the enclosing group.
-    #[cfg(limen_target)]
-    pub(in crate::basis) fn issue_root<Permit: Copy + Send, Issuer: Send>(
-        &self,
-        held: &mut TurnAccess<'_>,
-        storage: &'static RecordStorage<Permit, Issuer>,
-        permit: Permit,
-    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
-        let receiver = self.check(held)?;
-        let issued = storage.issue_root(held, receiver, permit)?;
-        self.publish(held);
-        Ok(issued)
-    }
-
-    fn publish(&self, held: &mut TurnAccess<'_>) -> LocalHandle {
-        let state = self.reference.locked(held).expect("preflighted live cage");
-        *state.receive(self.receive).expect("preflighted receive") =
-            ReceiveState::Delivered(self.handle);
-        self.handle
     }
 }

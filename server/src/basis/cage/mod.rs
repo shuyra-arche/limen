@@ -21,10 +21,10 @@ pub use construction::CageTarget;
 pub(crate) use construction::PreparedCage;
 pub use handle::LocalHandle;
 pub use permit::CageBind;
-#[cfg(limen_target)]
-pub(crate) use receive::Delivery;
 use receive::{Audience, ReceivePosition, ReceiveState};
-pub use receive::{CageReceipts, Cancel, LocalReceive};
+pub use receive::{CageReceipts, Cancel, InitialHandles, InitialReceive, LocalReceive};
+#[cfg(limen_target)]
+pub(crate) use receive::{Delivery, INITIAL_LIMIT, InitialDelivery};
 pub use retirement::{CageClose, CloseProgress};
 pub use supply::Segment;
 
@@ -35,6 +35,10 @@ mod permit;
 mod receive;
 mod retirement;
 mod supply;
+
+#[cfg(test)]
+#[path = "../../../tests/basis/cage/receive.rs"]
+mod tests;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {

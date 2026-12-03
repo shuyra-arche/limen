@@ -1,0 +1,181 @@
+//! Install a grant or the complete founding group under the original Turn.
+
+#[cfg(limen_target)]
+use crate::basis::pend::{self, BranchRevoker, RecordSlot, RecordStorage};
+use crate::{
+    basis::pend::{DeliveryMode, HoldingAccess, Installation},
+    metal::sync::treaty::{TurnAccess, TurnPlan},
+};
+
+use super::{CageOwner, CageRef, Error, Handles, LocalHandle, LocalReceive, ReceiveState};
+#[cfg(limen_target)]
+use super::{InitialHandles, InitialReceive, State};
+
+impl CageOwner {
+    pub(crate) fn delivery(&self, receive: LocalReceive) -> Result<Delivery, Error> {
+        let reference = self.0;
+        if receive.cage != reference.id() {
+            return Err(Error::StaleReceive);
+        }
+        reference.storage.state.acquire(|state| {
+            reference.check(state)?;
+            let Handles::Grant(handle) = state.delivery_destination(receive)? else {
+                return Err(Error::TypeMismatch);
+            };
+            Ok(Delivery {
+                reference,
+                receive,
+                handle,
+            })
+        })?
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn initial_delivery(
+        &self,
+        receive: InitialReceive,
+        index: usize,
+    ) -> Result<InitialDelivery, Error> {
+        let reference = self.0;
+        if receive.receipt.cage != reference.id() {
+            return Err(Error::StaleReceive);
+        }
+        reference.storage.state.acquire(|state| {
+            reference.check(state)?;
+            let destination = InitialDelivery {
+                reference,
+                receive,
+                index,
+            };
+            destination.group(state)?;
+            if index >= receive.count {
+                return Err(Error::TypeMismatch);
+            }
+            Ok(destination)
+        })?
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct Delivery {
+    reference: CageRef,
+    receive: LocalReceive,
+    handle: LocalHandle,
+}
+
+impl Delivery {
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+        self.reference.plan(plan);
+    }
+
+    pub(in crate::basis) fn check(&self, held: &mut TurnAccess<'_>) -> Result<Installation, Error> {
+        let state = self.reference.locked(held)?;
+        let Handles::Grant(handle) = state.delivery_destination(self.receive)? else {
+            return Err(Error::TypeMismatch);
+        };
+        if handle != self.handle {
+            return Err(Error::StaleReceive);
+        }
+        if !state.handle(self.handle)?.is_reserved() {
+            return Err(Error::StaleHandle);
+        }
+        Ok(self
+            .reference
+            .position(self.handle.slot)
+            .reserved(held, self.handle.generation)?)
+    }
+
+    pub(crate) fn deliver<Permit: Copy + Send>(
+        self,
+        held: &mut TurnAccess<'_>,
+        source: HoldingAccess<Permit>,
+        mode: DeliveryMode,
+    ) -> Result<LocalHandle, Error> {
+        let destination = self.check(held)?;
+        source.deliver_to(held, destination, mode)?;
+        Ok(self.publish(held))
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn derive<Permit: Copy + Send>(
+        self,
+        held: &mut TurnAccess<'_>,
+        source: HoldingAccess<Permit>,
+        storage: &'static RecordSlot<Permit>,
+        narrowed: Permit,
+    ) -> Result<(LocalHandle, BranchRevoker), Error> {
+        let destination = self.check(held)?;
+        let (_, revoker) = pend::derive(source, held, storage, destination, narrowed)?;
+        Ok((self.publish(held), revoker))
+    }
+
+    fn publish(&self, held: &mut TurnAccess<'_>) -> LocalHandle {
+        let state = self.reference.locked(held).expect("preflighted live cage");
+        *state.receive(self.receive).expect("preflighted receive") =
+            ReceiveState::Delivered(Handles::Grant(self.handle));
+        self.handle
+    }
+}
+
+/// A position in the exact group appointed for founding grants. The
+/// constructor preflights every position and owns the joint commit.
+#[cfg(limen_target)]
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct InitialDelivery {
+    reference: CageRef,
+    receive: InitialReceive,
+    index: usize,
+}
+
+#[cfg(limen_target)]
+impl InitialDelivery {
+    pub(crate) fn receive(self) -> InitialReceive {
+        self.receive
+    }
+
+    pub(crate) fn count(self) -> usize {
+        self.receive.count
+    }
+
+    pub(crate) fn first(self) -> bool {
+        self.index == 0
+    }
+
+    pub(crate) fn plan(&self, plan: &mut TurnPlan<'_, '_>) {
+        self.reference.plan(plan);
+    }
+
+    fn group(&self, state: &mut State) -> Result<InitialHandles, Error> {
+        match state.delivery_destination(self.receive.receipt)? {
+            Handles::Initial(group) if group.count == self.receive.count => Ok(group),
+            _ => Err(Error::TypeMismatch),
+        }
+    }
+
+    pub(in crate::basis) fn check(&self, held: &mut TurnAccess<'_>) -> Result<Installation, Error> {
+        let state = self.reference.locked(held)?;
+        let handle = self.group(state)?.as_slice()[self.index];
+        Ok(self
+            .reference
+            .position(handle.slot)
+            .reserved(held, handle.generation)?)
+    }
+
+    pub(in crate::basis) fn issue_root<Permit: Copy + Send, Issuer: Send>(
+        &self,
+        held: &mut TurnAccess<'_>,
+        storage: &'static RecordStorage<Permit, Issuer>,
+        permit: Permit,
+    ) -> Result<(HoldingAccess<Permit>, BranchRevoker), Error> {
+        let receiver = self.check(held)?;
+        Ok(storage.issue_root(held, receiver, permit)?)
+    }
+
+    pub(in crate::basis) fn publish_receipt(&self, held: &mut TurnAccess<'_>) {
+        let state = self.reference.locked(held).expect("preflighted live cage");
+        let group = self.group(state).expect("preflighted receive group");
+        *state
+            .receive(self.receive.receipt)
+            .expect("preflighted receive") = ReceiveState::Delivered(Handles::Initial(group));
+    }
+}
