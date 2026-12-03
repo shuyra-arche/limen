@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU64;
 
-use super::{ObservationId, SourceId};
+use super::{ObservationId, ObservationOwner};
 
 /// One timed wait in the Sign that issued it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,10 +57,10 @@ pub(crate) struct Deadlines<Target, const CAPACITY: usize> {
     scheduled: usize,
     first_due: Option<usize>,
     last_due: Option<usize>,
-    // One mixed comparator service covers one resident source plus ordinary
+    // One mixed comparator service covers an observation owner and ordinary
     // deadline-only registrations. Keep the binding until the last finite
     // Tock's target accepts settlement.
-    source: Option<(SourceId, usize)>,
+    owner: Option<(ObservationOwner, usize)>,
 }
 
 impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
@@ -78,17 +78,17 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
             scheduled: 0,
             first_due: None,
             last_due: None,
-            source: None,
+            owner: None,
         }
     }
 
-    pub(crate) fn accepts_source(&self, source: SourceId) -> bool {
-        self.source.is_none_or(|(original, _)| original == source)
+    pub(crate) fn accepts_owner(&self, owner: ObservationOwner) -> bool {
+        self.owner.is_none_or(|(original, _)| original == owner)
     }
 
     #[cfg(limen_target)]
     pub(crate) fn mixed(&self) -> bool {
-        self.source.is_some()
+        self.owner.is_some()
     }
 
     pub(crate) fn has_capacity(&self) -> bool {
@@ -105,11 +105,11 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
         deadline: u64,
         wait: ObservationId,
     ) -> Result<TockId, Failure> {
-        if !self.accepts_source(wait.source()) {
+        if !self.accepts_owner(wait.owner()) {
             return Err(Failure::Gone);
         }
         let registration = self.insert(target, deadline, Some(wait))?;
-        let (_, count) = self.source.get_or_insert((wait.source(), 0));
+        let (_, count) = self.owner.get_or_insert((wait.owner(), 0));
         *count += 1;
         Ok(registration)
     }
@@ -118,11 +118,11 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     /// joint protection. Its deadline may have been unregistered before
     /// Vacate, but the original comparator service still owed delivery.
     pub(crate) fn finish_observation(&mut self, wait: ObservationId) {
-        let (source, count) = self.source.as_mut().expect("original finite source");
-        assert_eq!(*source, wait.source());
+        let (owner, count) = self.owner.as_mut().expect("original finite source");
+        assert_eq!(*owner, wait.owner());
         *count -= 1;
         if *count == 0 {
-            self.source = None;
+            self.owner = None;
         }
     }
 

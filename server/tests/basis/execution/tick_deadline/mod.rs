@@ -15,6 +15,7 @@ use limen_server::{
 
 pub(super) mod copy;
 mod grants;
+pub(super) mod multiple;
 
 pub(super) type LocalSign = Sign<'static, 2, Occupancy>;
 static TICK: Tick<1, Occupancy> = Tick::new();
@@ -111,6 +112,7 @@ pub(super) fn check<T>(
     mut service: impl FnMut(&mut T, &Tick<1, Occupancy>) -> DeadlineProgress,
     mut receive: impl FnMut(&mut T),
     service_copy: impl FnMut(&mut T, limen_server::basis::copy::QueueId) -> DeadlineProgress,
+    service_multiple: impl FnMut(&mut T) -> DeadlineProgress,
 ) {
     let units = &runtime.units;
     let room = &runtime.room;
@@ -205,7 +207,8 @@ pub(super) fn check<T>(
     assert_eq!(enter(), None);
     stop_pure(runtime);
     grants::check(runtime, timer, service, &mut receive);
-    copy::check(runtime, clock, pure, timer, service_copy, receive);
+    copy::check(runtime, clock, pure, timer, service_copy, &mut receive);
+    multiple::check(runtime, clock, timer, service_multiple, receive);
 }
 
 static STOP: DirectSlot<UnitPermit> = DirectSlot::new();

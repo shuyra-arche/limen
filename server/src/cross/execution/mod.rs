@@ -10,6 +10,7 @@ mod establishment;
 #[cfg(target_arch = "riscv64")]
 pub mod fault;
 mod fund;
+mod multiple;
 mod observation;
 mod observed;
 pub use observation::{
@@ -44,6 +45,10 @@ pub use fund::{
     FundAttachFailure, FundConfig, FundError, FundEstablishFailure, PreparedFund,
     advance_funded_period, attach_fund, create_funded, create_funded_segment, enter_funded,
     service_funded_deadlines, vacate_funded,
+};
+pub use multiple::{
+    WaitProgress, WaitSet, WaitSource, service_wait_deadlines, service_waits, stop_wait,
+    withdraw_wait,
 };
 pub use segment::create_segment;
 pub use termination::{finish_end, stop_dormant, stop_ready_fixed};

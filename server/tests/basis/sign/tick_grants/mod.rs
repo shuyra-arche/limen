@@ -27,6 +27,7 @@ use limen_server::{
 mod cage;
 mod capacity;
 mod copy;
+mod multiple;
 mod stop;
 
 static mut STACKS: Stacks<3> = Stacks::new();
@@ -113,6 +114,7 @@ fn run(runtime: &'static &'static Resident) -> ! {
     cage::check();
     capacity::check();
     copy::check(runtime);
+    multiple::check(runtime);
     guest::finish()
 }
 

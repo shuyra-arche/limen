@@ -32,8 +32,10 @@ pub(crate) use tick::TickArm;
 pub use tick::{Tick, TickId};
 #[cfg(any(limen_target, test))]
 pub(crate) use tock::ObservationDeadline;
-pub(crate) use tock::{ObservationId, SourceId, Tocks};
-pub use tock::{TickError, TickOutcome, WaitOutcome};
+#[cfg(limen_target)]
+pub(crate) use tock::{DEADLINE_MEMBER, Member};
+pub(crate) use tock::{ObservationId, ObservationOwner, Tocks};
+pub use tock::{TickError, TickOutcome, WaitOutcome, WaitResult};
 
 #[cfg(any(limen_target, test))]
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};

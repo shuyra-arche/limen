@@ -11,6 +11,6 @@ mod grants;
 
 guest::entry! {
     platform: platform::Platform::native(1),
-    major: (32 * 1024, 12),
+    major: (32 * 1024, 36),
     test: |boot| grants::check(boot),
 }

@@ -7,8 +7,8 @@ use crate::{
         pend::{self, MAX_DEPTH, Registration},
         room::{AdmissionId, LeaveDestination, Occupancy, Room},
         sign::{
-            GrantError, ObservationDeadline, ObservationId, Sign, SignPermit, SignRights, SourceId,
-            Tick, TickArm, TickError, TickOutcome,
+            GrantError, ObservationDeadline, ObservationId, ObservationOwner, Sign, SignPermit,
+            SignRights, Tick, TickArm, TickError, TickOutcome,
         },
         unit::{End, UnitId},
     },
@@ -149,7 +149,7 @@ pub(super) fn wait<const N: usize, const D: usize>(
                 .tocks
                 .clock()
                 .is_some_and(|clock| clock != sign.identity())
-                || !deadlines.accepts_source(SourceId::Tick(observations.identity()))
+                || !deadlines.accepts_owner(ObservationOwner::Tick(observations.identity()))
             {
                 return Err(Error::Busy);
             }

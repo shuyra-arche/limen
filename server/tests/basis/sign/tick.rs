@@ -253,14 +253,14 @@ fn a_clock_services_pure_deadlines_alongside_one_resident_tick_at_a_time() {
 
     let pure = deadlines.arm(4, 50).unwrap();
     assert_eq!(deadlines.observation(pure, 4), Ok(None));
-    assert!(deadlines.accepts_source(super::SourceId::Tick(tick.identity())));
-    assert!(deadlines.accepts_source(super::SourceId::Tick(peer.identity())));
+    assert!(deadlines.accepts_owner(super::ObservationOwner::Tick(tick.identity())));
+    assert!(deadlines.accepts_owner(super::ObservationOwner::Tick(peer.identity())));
     let early = deadlines.arm_observation(1, 10, first).unwrap();
     let late = deadlines.arm_observation(2, 30, second).unwrap();
     assert_eq!(deadlines.observation(early, 1), Ok(Some(first)));
     assert_eq!(deadlines.observation(late, 2), Ok(Some(second)));
     assert!(deadlines.has_capacity());
-    assert!(!deadlines.accepts_source(super::SourceId::Tick(peer.identity())));
+    assert!(!deadlines.accepts_owner(super::ObservationOwner::Tick(peer.identity())));
     assert!(deadlines.arm_observation(3, 20, other).is_err());
     let pure_early = deadlines.arm(5, 5).unwrap();
     assert!(!deadlines.has_capacity());
@@ -271,15 +271,15 @@ fn a_clock_services_pure_deadlines_alongside_one_resident_tick_at_a_time() {
     assert_eq!(deadlines.due(), Some((early, 1, 10)));
     deadlines.withdraw(early, 1).unwrap();
     assert!(deadlines.has_capacity());
-    assert!(!deadlines.accepts_source(super::SourceId::Tick(peer.identity())));
+    assert!(!deadlines.accepts_owner(super::ObservationOwner::Tick(peer.identity())));
     deadlines.withdraw(late, 2).unwrap();
     deadlines.finish_observation(first);
-    assert!(!deadlines.accepts_source(super::SourceId::Tick(peer.identity())));
+    assert!(!deadlines.accepts_owner(super::ObservationOwner::Tick(peer.identity())));
     deadlines.finish_observation(second);
-    assert!(deadlines.accepts_source(super::SourceId::Tick(peer.identity())));
+    assert!(deadlines.accepts_owner(super::ObservationOwner::Tick(peer.identity())));
     let replacement = deadlines.arm_observation(3, 20, other).unwrap();
     assert_eq!(deadlines.observation(replacement, 3), Ok(Some(other)));
-    assert!(!deadlines.accepts_source(super::SourceId::Tick(tick.identity())));
+    assert!(!deadlines.accepts_owner(super::ObservationOwner::Tick(tick.identity())));
     assert!(deadlines.observation(early, 1).is_err());
     deadlines.withdraw(replacement, 3).unwrap();
     deadlines.finish_observation(other);

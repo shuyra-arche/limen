@@ -132,7 +132,7 @@ fn wait<'a, const Q: usize, const W: usize, const D: usize>(
         })
         .transpose()?;
     let authority = permit.into().discover()?;
-    let identity = source.waits.source(source.id);
+    let identity = source.waits.identity(source.id);
     let mut work = TurnWorkspace::<{ 5 + CAGE_HOLDING_TURNS }>::new();
     let mut plan = work.plan();
     source.plan(
@@ -156,7 +156,7 @@ fn wait<'a, const Q: usize, const W: usize, const D: usize>(
             let (tocks, deadlines) = held
                 .access_pair(&source.waits.tocks, &sign.deadlines)
                 .expect("observation and deadline owner");
-            if !deadlines.accepts_source(identity)
+            if !deadlines.accepts_owner(identity)
                 || tocks
                     .clock()
                     .is_some_and(|original| original != sign.identity())
@@ -326,14 +326,12 @@ fn check_index<const Q: usize, const W: usize, const D: usize>(
     let (tocks, deadlines) = held
         .access_pair(&source.waits.tocks, &sign.deadlines)
         .expect("Copy observation and deadline owner");
-    let expected = source.waits.source(source.id);
-    if tocks
-        .source_id()
-        .is_some_and(|original| original != expected)
+    let expected = source.waits.identity(source.id);
+    if tocks.owner().is_some_and(|original| original != expected)
         || tocks
             .clock()
             .is_some_and(|original| original != sign.identity())
-        || !deadlines.accepts_source(expected)
+        || !deadlines.accepts_owner(expected)
     {
         return Err(Error::Gone);
     }
@@ -348,11 +346,11 @@ fn settle<const Q: usize, const W: usize, const D: usize>(
     budget: usize,
 ) -> Result<CopyWaitProgress, Error> {
     room.check_scope(units.scope)?;
-    let expected = source.waits.source(source.id);
+    let expected = source.waits.identity(source.id);
     let mut settled = 0;
     for _ in 0..budget.min(W) {
         let candidate = source.waits.tocks.acquire(|tocks| {
-            if tocks.source_id() != Some(expected)
+            if tocks.owner() != Some(expected)
                 || tocks
                     .clock()
                     .is_some_and(|clock| sign.is_none_or(|sign| sign.identity() != clock))
@@ -445,7 +443,7 @@ fn settle<const Q: usize, const W: usize, const D: usize>(
 
     let recheck = source.with_index(units, room, sign, |held| {
         let tocks = held.access(&source.waits.tocks).expect("observation owner");
-        if tocks.source_id() != Some(expected) {
+        if tocks.owner() != Some(expected) {
             return Ok(false);
         }
         let ready = source.condition(held)?.is_some();
@@ -515,7 +513,7 @@ fn cancel<const Q: usize, const W: usize>(
             .access(&room.state)
             .expect("Room")
             .observation_wait(unit, admission)?;
-        if wait.source() != source.waits.source(source.id) {
+        if wait.owner() != source.waits.identity(source.id) {
             return Err(Error::Gone);
         }
         held.access(&source.waits.tocks)

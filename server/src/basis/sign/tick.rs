@@ -4,7 +4,7 @@ use core::{num::NonZeroU64, ptr};
 
 #[cfg(test)]
 use super::{ObservationDeadline as TickDeadline, SignId};
-use super::{ObservationId as TickWaitId, SourceId, TickError, TickOutcome, Tocks};
+use super::{ObservationId as TickWaitId, ObservationOwner, TickError, TickOutcome, Tocks};
 use crate::basis::pend::Registration;
 use crate::metal::sync::treaty::TurnLock;
 
@@ -190,7 +190,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Observations<Target, CAPACITY> {
         if let Some(outcome) = self.immediate()? {
             return Ok(TickArm::Immediate(outcome));
         }
-        let source = SourceId::Tick(self.identity());
+        let source = ObservationOwner::Tick(self.identity());
         Ok(TickArm::Armed(self.tocks.arm(source, target)?))
     }
 

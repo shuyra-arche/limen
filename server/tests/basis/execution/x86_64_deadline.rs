@@ -308,6 +308,11 @@ fn schedule(initial: &'static Initial) -> ! {
                             tick_deadline::copy::service(execution, id, sign(), timer).unwrap()
                         })
                     },
+                    |receiver| {
+                        receiver.with_timer(|timer| {
+                            tick_deadline::multiple::service(execution, sign(), timer).unwrap()
+                        })
+                    },
                 );
                 native_stop::check(execution);
                 write(

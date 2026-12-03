@@ -59,6 +59,13 @@ impl Current {
         })
     }
 
+    pub(super) fn check_wait_context(&self) -> Result<(), Error> {
+        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
+            return Err(Error::Protection);
+        }
+        Ok(())
+    }
+
     pub fn id(&self) -> UnitId {
         self.unit
     }

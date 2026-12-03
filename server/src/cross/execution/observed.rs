@@ -4,7 +4,7 @@ use crate::{
     basis::{
         pend::Registration,
         room::{self, Occupancy, Room},
-        sign::{ObservationId, WaitOutcome},
+        sign::{ObservationId, WaitResult},
         unit::{Lifecycle, Queue},
     },
     metal::{
@@ -45,7 +45,7 @@ pub(super) fn deliver_result(
     room: &Room,
     wait: ObservationId,
     original: Occupancy,
-    outcome: WaitOutcome,
+    outcome: impl Into<WaitResult>,
     grant: Option<Registration>,
 ) -> Result<bool, Error> {
     let pool = held.access(&units.state).expect("Unit");
@@ -72,7 +72,7 @@ pub(super) fn deliver_result(
             if live {
                 held.access(&units.state)
                     .expect("Unit")
-                    .set_observed_result(unit, wait, outcome);
+                    .set_observed_result(unit, wait, outcome.into());
             }
             Ok(true)
         }

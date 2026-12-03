@@ -202,6 +202,7 @@ fn schedule(
             reception::receive(timer, until)
         },
         |timer, id| tick_deadline::copy::service(execution, id, sign, timer).unwrap(),
+        |timer| tick_deadline::multiple::service(execution, sign, timer).unwrap(),
     );
     native_stop::check(execution, clock, &mut timer);
     assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));

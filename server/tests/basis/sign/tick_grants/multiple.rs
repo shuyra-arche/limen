@@ -1,0 +1,333 @@
+//! Shared Sign arbitration with Tick and Copy's original source records.
+
+use core::num::NonZeroUsize;
+use guest::execution::Resident;
+use limen_server::{
+    basis::{
+        copy::{CloseProgress, CopyWaits, Limits, Permit, Queue, QueueId, Rights},
+        pend::{DirectSlot, HoldingAccess},
+        room::Occupancy,
+        sign::{Tick, WaitOutcome, WaitResult},
+        unit::End,
+    },
+    cross::execution::{self, Current, Error, WaitSet, WaitSource},
+    metal::{
+        platform::boot::treaty::write,
+        sync::treaty::{TurnLock, TurnMode::Slow},
+    },
+};
+
+use super::{dispatch, empty, finish, park, vacate};
+
+static SET: WaitSet<1, 3, 1, 1, 1> = WaitSet::new();
+static QUIET: Tick<1, Occupancy> = Tick::new();
+static OTHER: Tick<1, Occupancy> = Tick::new();
+static SHUT: Tick<1, Occupancy> = Tick::new();
+static QUEUE: Queue<1> = Queue::new();
+static WAITS: CopyWaits<1, Occupancy> = CopyWaits::new();
+static GRANTS: [DirectSlot<Permit>; 4] = [const { DirectSlot::new() }; 4];
+
+#[derive(Clone, Copy)]
+struct Input {
+    queue: QueueId,
+    pull: HoldingAccess<Permit>,
+    send: HoldingAccess<Permit>,
+}
+static INPUT: TurnLock<Option<Input>> = TurnLock::new(None);
+
+fn input() -> Input {
+    INPUT.acquire(|input| input.unwrap()).unwrap()
+}
+
+fn copy(input: Input) -> WaitSource<'static, 1, 1, 1> {
+    WaitSource::Copy {
+        queue: &QUEUE,
+        id: input.queue,
+        waits: &WAITS,
+        permit: input.pull.into(),
+    }
+}
+
+fn result(outcome: WaitOutcome, source: Option<u8>) -> Result<WaitResult, Error> {
+    Ok(WaitResult { outcome, source })
+}
+
+fn immediate(current: &mut Current) -> u64 {
+    let input = input();
+    let original = current.occupancy().unwrap();
+    assert_eq!(
+        unsafe {
+            current.wait_any(
+                &SET,
+                &[
+                    WaitSource::Tick(&QUIET),
+                    copy(input),
+                    WaitSource::Tick(&SHUT),
+                ],
+            )
+        },
+        result(WaitOutcome::SourceShut, Some(2))
+    );
+    assert_eq!(
+        unsafe { current.wait_any(&SET, &[WaitSource::Tick(&QUIET), copy(input)]) },
+        result(WaitOutcome::Event, Some(0))
+    );
+    assert_eq!(
+        unsafe {
+            current.wait_any(
+                &SET,
+                &[
+                    WaitSource::Tick(&QUIET),
+                    copy(Input {
+                        pull: input.send,
+                        ..input
+                    }),
+                ],
+            )
+        },
+        Err(Error::Denied)
+    );
+    assert_eq!(
+        unsafe { current.wait_any(&SET, &[WaitSource::Tick(&QUIET), WaitSource::Tick(&QUIET)]) },
+        Err(Error::State)
+    );
+    assert_eq!(current.occupancy(), Ok(original));
+    40
+}
+
+fn blocked(current: &mut Current) -> u64 {
+    assert_eq!(unsafe { current.wait_tick(&OTHER) }, Ok(WaitOutcome::Event));
+    41
+}
+
+fn rollback(current: &mut Current) -> u64 {
+    let original = current.occupancy().unwrap();
+    assert_eq!(
+        unsafe { current.wait_any(&SET, &[WaitSource::Tick(&QUIET), WaitSource::Tick(&OTHER)]) },
+        Err(Error::Capacity)
+    );
+    assert_eq!(current.occupancy(), Ok(original));
+    42
+}
+
+fn event(current: &mut Current) -> u64 {
+    let original = current.occupancy().unwrap();
+    assert_eq!(
+        unsafe { current.wait_any(&SET, &[WaitSource::Tick(&QUIET), copy(input())]) },
+        result(WaitOutcome::Event, Some(0))
+    );
+    assert_ne!(current.occupancy().unwrap(), original);
+    43
+}
+
+fn revoked(current: &mut Current) -> u64 {
+    assert_eq!(
+        unsafe { current.wait_any(&SET, &[copy(input()), WaitSource::Tick(&QUIET)]) },
+        result(WaitOutcome::Cancelled, Some(0))
+    );
+    44
+}
+
+fn withdrawn(current: &mut Current) -> u64 {
+    let original = current.occupancy().unwrap();
+    assert_eq!(
+        unsafe { current.wait_any(&SET, &[WaitSource::Tick(&QUIET), copy(input())]) },
+        result(WaitOutcome::Cancelled, None)
+    );
+    assert_ne!(
+        current.occupancy().unwrap().admission(),
+        original.admission()
+    );
+    45
+}
+
+fn stopped(current: &mut Current) -> u64 {
+    let _ = unsafe { current.wait_any(&SET, &[WaitSource::Tick(&QUIET), copy(input())]) };
+    panic!("stopped wait resumed");
+}
+
+static WIDE: WaitSet<1, 32, 1, 1, 1> = WaitSet::new();
+static TICKS: [Tick<1, Occupancy>; 32] = [const { Tick::new() }; 32];
+
+fn wide(current: &mut Current) -> u64 {
+    let sources: [_; 32] = core::array::from_fn(|index| WaitSource::Tick(&TICKS[index]));
+    assert_eq!(
+        unsafe { current.wait_any(&WIDE, &sources) },
+        result(WaitOutcome::Event, Some(31))
+    );
+    46
+}
+
+static CONCURRENT: WaitSet<2, 2, 1, 1, 1> = WaitSet::new();
+
+fn pair(current: &Current, start: usize, expected: u8) -> u64 {
+    let sources = [
+        WaitSource::Tick(&TICKS[start]),
+        WaitSource::Tick(&TICKS[start + 1]),
+    ];
+    assert_eq!(
+        unsafe { current.wait_any(&CONCURRENT, &sources) },
+        result(WaitOutcome::Event, Some(expected))
+    );
+    start as u64
+}
+
+fn concurrent(runtime: &'static Resident) {
+    let (units, room) = (&runtime.units, &runtime.room);
+    let first = unsafe { execution::create(units, |current| pair(current, 0, 0)) }.unwrap();
+    let second = unsafe { execution::create(units, |current| pair(current, 2, 1)) }.unwrap();
+    park(runtime, first);
+    park(runtime, second);
+    TICKS[3].raise().unwrap();
+    let pass = || {
+        execution::service_waits(
+            units,
+            room,
+            &runtime.dispatchers,
+            &CONCURRENT,
+            NonZeroUsize::new(4).unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(pass().settled, 0);
+    assert_eq!(pass().settled, 1);
+    finish(runtime, second, 2);
+    empty(runtime);
+
+    TICKS[0].raise().unwrap();
+    assert_eq!(pass().settled, 1);
+    finish(runtime, first, 0);
+    empty(runtime);
+}
+
+pub(super) fn check(runtime: &'static Resident) {
+    let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
+    let limits = Limits {
+        message_bytes: 1,
+        queued_bytes: 1,
+    };
+    let owner = QUEUE.create(limits).unwrap();
+    let (pull, _) = owner.issue(Rights::PULL, &GRANTS[0], Slow).unwrap();
+    let (send, _) = owner
+        .issue(Rights::PUSH.union(Rights::DELETE), &GRANTS[1], Slow)
+        .unwrap();
+    let queue = owner.id();
+    INPUT
+        .acquire(|input| *input = Some(Input { queue, pull, send }))
+        .unwrap();
+
+    SHUT.shut().unwrap();
+    QUIET.raise().unwrap();
+    let slot = QUEUE.reserve(queue, send, 1, Slow).unwrap();
+    QUEUE.publish(slot, send, b"x", Slow).unwrap();
+    let unit = unsafe { execution::create(units, immediate) }.unwrap();
+    execution::submit(units, room, unit).unwrap();
+    finish(runtime, unit, 40);
+    QUIET.lower().unwrap();
+    QUEUE.delete(queue, send, Slow).unwrap();
+    assert_eq!(QUEUE.advance_close(queue, Slow), Ok(CloseProgress::Pending));
+    assert_eq!(QUEUE.advance_close(queue, Slow), Ok(CloseProgress::Retired));
+
+    let held = unsafe { execution::create(units, blocked) }.unwrap();
+    park(runtime, held);
+    let unit = unsafe { execution::create(units, rollback) }.unwrap();
+    execution::submit(units, room, unit).unwrap();
+    finish(runtime, unit, 42);
+    OTHER.raise().unwrap();
+    assert_eq!(super::service(runtime, &OTHER), 1);
+    finish(runtime, held, 41);
+
+    let owner = QUEUE.create(limits).unwrap();
+    let (pull, revoke) = owner.issue(Rights::PULL, &GRANTS[2], Slow).unwrap();
+    let (send, _) = owner.issue(Rights::DELETE, &GRANTS[3], Slow).unwrap();
+    let queue = owner.id();
+    INPUT
+        .acquire(|input| *input = Some(Input { queue, pull, send }))
+        .unwrap();
+    let progress =
+        || execution::service_waits(units, room, dispatchers, &SET, NonZeroUsize::MIN).unwrap();
+
+    let unit = unsafe { execution::create(units, withdrawn) }.unwrap();
+    let admission = execution::submit(units, room, unit).unwrap();
+    let departure = dispatch(runtime, unit);
+    execution::withdraw_wait(units, room, &SET, unit, admission).unwrap();
+    assert_eq!(progress().settled, 0);
+    vacate(runtime, departure);
+    assert_eq!(progress().settled, 1);
+    empty(runtime);
+    assert_ne!(execution::submit(units, room, unit).unwrap(), admission);
+    finish(runtime, unit, 45);
+
+    let unit = unsafe { execution::create(units, stopped) }.unwrap();
+    let admission = execution::submit(units, room, unit).unwrap();
+    let departure = dispatch(runtime, unit);
+    unsafe { execution::stop_wait(units, room, &SET, unit, admission) }.unwrap();
+    assert_eq!(progress().settled, 0);
+    vacate(runtime, departure);
+    assert_eq!(progress().settled, 1);
+    empty(runtime);
+    execution::finish_end(units, room, unit).unwrap();
+    assert_eq!(units.reap(unit), Ok(End::Cancelled));
+
+    let unit = unsafe { execution::create(units, revoked) }.unwrap();
+    park(runtime, unit);
+    revoke.revoke().unwrap();
+    QUIET.raise().unwrap();
+    assert_eq!(progress().settled, 0);
+    empty(runtime);
+    assert_eq!(progress().settled, 1);
+    finish(runtime, unit, 44);
+    QUIET.lower().unwrap();
+    QUEUE.delete(queue, send, Slow).unwrap();
+    assert_eq!(QUEUE.advance_close(queue, Slow), Ok(CloseProgress::Retired));
+
+    // A new queue generation and fresh branch reuse the same observation
+    // supply. Select the first winner while the original Unit is leaving.
+    let owner = QUEUE.create(limits).unwrap();
+    pull.release().unwrap();
+    GRANTS[2].reclaim(revoke.branch_id(), Slow).unwrap();
+    let (pull, _) = owner.issue(Rights::PULL, &GRANTS[2], Slow).unwrap();
+    let (send, _) = owner.issue(Rights::DELETE, &EVENT_SEND, Slow).unwrap();
+    let queue = owner.id();
+    INPUT
+        .acquire(|input| *input = Some(Input { queue, pull, send }))
+        .unwrap();
+    let unit = unsafe { execution::create(units, event) }.unwrap();
+    execution::submit(units, room, unit).unwrap();
+    let departure = dispatch(runtime, unit);
+    QUIET.raise().unwrap();
+    let selected = progress();
+    assert_eq!(selected.settled, 0);
+    assert!(selected.recheck);
+    QUEUE.delete(queue, send, Slow).unwrap();
+    assert_eq!(QUEUE.advance_close(queue, Slow), Ok(CloseProgress::Pending));
+    assert_eq!(progress().settled, 0);
+    assert_eq!(QUEUE.advance_close(queue, Slow), Ok(CloseProgress::Retired));
+    vacate(runtime, departure);
+    assert_eq!(progress().settled, 1);
+    finish(runtime, unit, 43);
+
+    let unit = unsafe { execution::create(units, wide) }.unwrap();
+    park(runtime, unit);
+    TICKS[31].raise().unwrap();
+    let wide = || {
+        execution::service_waits(
+            units,
+            room,
+            dispatchers,
+            &WIDE,
+            NonZeroUsize::new(32).unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(wide().settled, 0);
+    empty(runtime);
+    assert_eq!(wide().settled, 1);
+    finish(runtime, unit, 46);
+    concurrent(runtime);
+    write(
+        "PASS sign-multiple immediate=1 rollback=1 revocation=1 leave=1 withdraw=1 stop=1 sources=32 concurrent=2\n",
+    );
+}
+
+static EVENT_SEND: DirectSlot<Permit> = DirectSlot::new();

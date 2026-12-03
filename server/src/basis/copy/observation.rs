@@ -3,7 +3,7 @@
 use core::ptr;
 
 use crate::{
-    basis::sign::{SourceId, Tocks, WaitOutcome},
+    basis::sign::{ObservationOwner, Tocks, WaitOutcome},
     metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
@@ -23,8 +23,8 @@ impl<const W: usize, Target: Copy + Eq> CopyWaits<W, Target> {
         }
     }
 
-    pub(crate) fn source(&self, queue: QueueId) -> SourceId {
-        SourceId::Copy {
+    pub(crate) fn identity(&self, queue: QueueId) -> ObservationOwner {
+        ObservationOwner::Copy {
             queue,
             owner: self.owner(),
         }

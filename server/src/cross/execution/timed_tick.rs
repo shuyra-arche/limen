@@ -5,7 +5,7 @@ use core::num::NonZeroUsize;
 use crate::{
     basis::{
         room::{Occupancy, Room},
-        sign::{Sign, SourceId, Tick},
+        sign::{ObservationOwner, Sign, Tick},
     },
     metal::{interrupt::treaty::Reminder, processor::treaty::DispatchSet},
 };
@@ -53,7 +53,7 @@ pub unsafe fn service_tick_deadlines<T: Reminder, const N: usize, const D: usize
             .tocks
             .clock()
             .is_some_and(|clock| clock != sign.identity())
-            || !deadlines.accepts_source(SourceId::Tick(observations.identity()))
+            || !deadlines.accepts_owner(ObservationOwner::Tick(observations.identity()))
         {
             return Err(Error::Gone);
         }
@@ -87,7 +87,7 @@ pub unsafe fn service_tick_deadlines<T: Reminder, const N: usize, const D: usize
             .tocks
             .clock()
             .is_some_and(|clock| clock != sign.identity())
-            || !deadlines.accepts_source(SourceId::Tick(current.identity()))
+            || !deadlines.accepts_owner(ObservationOwner::Tick(current.identity()))
         {
             return Err(Error::Gone);
         }

@@ -1,0 +1,197 @@
+//! Direct multi-source waits with one Sign decision and one native departure.
+
+mod arm;
+mod service;
+mod source;
+
+use core::{
+    cell::UnsafeCell,
+    ptr,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+use crate::{
+    basis::{
+        room::{Occupancy, Room},
+        sign::{DEADLINE_MEMBER, ObservationId, ObservationOwner, Sign, Tocks},
+        unit::Scope,
+    },
+    metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
+};
+
+use crate::cross::holding::CAGE_HOLDING_TURNS;
+
+use super::{Error, UnitPool};
+pub use service::{WaitProgress, service_wait_deadlines, service_waits, stop_wait, withdraw_wait};
+pub use source::WaitSource;
+use source::{Pending, Source};
+
+const SOURCES: usize = DEADLINE_MEMBER as usize;
+const ARM_TURNS: usize = 4 + SOURCES * (2 + CAGE_HOLDING_TURNS);
+
+struct Preparation<const M: usize, const T: usize, const Q: usize, const W: usize> {
+    busy: AtomicBool,
+    storage: UnsafeCell<Scratch<M, T, Q, W>>,
+}
+
+struct Scratch<const M: usize, const T: usize, const Q: usize, const W: usize> {
+    pending: [Option<Pending<T, Q, W>>; M],
+    workspace: TurnWorkspace<'static, ARM_TURNS>,
+    len: usize,
+}
+
+struct Arm<'a, const M: usize, const T: usize, const Q: usize, const W: usize> {
+    preparation: &'a Preparation<M, T, Q, W>,
+}
+
+// Each reservation exclusively owns the private workspace until joint Arm
+// returns. Only its static lock references survive between reservations.
+unsafe impl<const M: usize, const T: usize, const Q: usize, const W: usize> Sync
+    for Preparation<M, T, Q, W>
+{
+}
+
+impl<const M: usize, const T: usize, const Q: usize, const W: usize> Preparation<M, T, Q, W> {
+    const fn new() -> Self {
+        Self {
+            busy: AtomicBool::new(false),
+            storage: UnsafeCell::new(Scratch {
+                pending: [const { None }; M],
+                workspace: TurnWorkspace::new(),
+                len: 0,
+            }),
+        }
+    }
+
+    fn reserve(&self) -> Result<Arm<'_, M, T, Q, W>, Error> {
+        self.busy
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .map_err(|_| Error::Busy)?;
+        Ok(Arm { preparation: self })
+    }
+}
+
+impl<const M: usize, const T: usize, const Q: usize, const W: usize> Arm<'_, M, T, Q, W> {
+    fn storage(&mut self) -> &mut Scratch<M, T, Q, W> {
+        // Only the successful reservation has access until Drop.
+        unsafe { &mut *self.preparation.storage.get() }
+    }
+}
+
+impl<const M: usize, const T: usize, const Q: usize, const W: usize> Drop for Arm<'_, M, T, Q, W> {
+    fn drop(&mut self) {
+        let storage = self.storage();
+        for pending in &mut storage.pending[..storage.len] {
+            *pending = None;
+        }
+        storage.len = 0;
+        self.preparation.busy.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Link<const T: usize, const Q: usize, const W: usize> {
+    source: Source<T, Q, W>,
+    local: ObservationId,
+}
+
+// Discovery only. The Tock owns outstanding bits and the decision, and the
+// source's table owns each original registration and its retained grant.
+struct Roster<const M: usize, const T: usize, const Q: usize, const W: usize> {
+    links: [Option<Link<T, Q, W>>; M],
+    len: usize,
+    cursor: usize,
+}
+
+struct State<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize> {
+    tocks: Tocks<Occupancy, C>,
+    scope: Option<Scope>,
+    routes: [Roster<M, T, Q, W>; C],
+}
+
+impl<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize>
+    State<C, M, T, Q, W>
+{
+    fn check_scope(&self, scope: Scope) -> Result<(), Error> {
+        if self.scope.is_some_and(|original| original != scope) {
+            return Err(Error::Protection);
+        }
+        Ok(())
+    }
+}
+
+/// Prepaid Tocks and source discovery routes for a resident kernel dispatcher.
+/// `C` is the number of concurrent waits and `M` is the number of
+/// supplied source positions per wait (the protocol limit is 32). One shared
+/// preparation workspace is released before any Unit leaves the processor.
+pub struct WaitSet<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize> {
+    state: TurnLock<State<C, M, T, Q, W>>,
+    preparation: Preparation<M, T, Q, W>,
+}
+
+impl<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize>
+    WaitSet<C, M, T, Q, W>
+{
+    pub const fn new() -> Self {
+        Self {
+            state: TurnLock::new(State {
+                tocks: Tocks::new(),
+                scope: None,
+                routes: [const {
+                    Roster {
+                        links: [None; M],
+                        len: 0,
+                        cursor: 0,
+                    }
+                }; C],
+            }),
+            preparation: Preparation::new(),
+        }
+    }
+
+    fn identity(&self) -> ObservationOwner {
+        ObservationOwner::WaitSet(ptr::from_ref(self).addr())
+    }
+
+    fn plan<'a, const D: usize>(
+        &'a self,
+        plan: &mut TurnPlan<'a, '_>,
+        units: &'a UnitPool,
+        room: &'a Room,
+        sign: Option<&'a Sign<'_, D, Occupancy>>,
+    ) {
+        plan.insert(&self.state).expect("Tock owner");
+        plan.insert(&units.state).expect("Unit owner");
+        plan.insert(&room.state).expect("Room owner");
+        if let Some(sign) = sign {
+            plan.insert(&sign.deadlines).expect("deadline owner");
+        }
+    }
+
+    fn with_turn<const D: usize, R>(
+        &self,
+        units: &UnitPool,
+        room: &Room,
+        sign: Option<&Sign<'_, D, Occupancy>>,
+        operation: impl FnOnce(&mut TurnAccess<'_>) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        room.check_scope(units.scope)?;
+        let mut workspace = TurnWorkspace::<4>::new();
+        let mut plan = workspace.plan();
+        self.plan(&mut plan, units, room, sign);
+        plan.acquire(TurnMode::Slow, |held| {
+            held.access(&self.state)
+                .expect("Tock owner")
+                .check_scope(units.scope)?;
+            operation(held)
+        })?
+    }
+}
+
+impl<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize> Default
+    for WaitSet<C, M, T, Q, W>
+{
+    fn default() -> Self {
+        Self::new()
+    }
+}

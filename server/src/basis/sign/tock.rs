@@ -8,8 +8,10 @@ use super::{SignId, TickId, deadlines::TockId};
 use crate::{basis::pend::Registration, metal::sync::treaty::TurnAcquireError};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum SourceId {
+pub(crate) enum ObservationOwner {
     Tick(TickId),
+    #[cfg(limen_target)]
+    WaitSet(usize),
     #[cfg(limen_target)]
     Copy {
         queue: crate::basis::copy::QueueId,
@@ -17,11 +19,12 @@ pub(crate) enum SourceId {
     },
 }
 
-impl SourceId {
+impl ObservationOwner {
     #[cfg(limen_target)]
     fn generation(self) -> NonZeroU64 {
         match self {
             Self::Tick(id) => id.generation(),
+            Self::WaitSet(_) => NonZeroU64::MIN,
             Self::Copy { queue, .. } => queue.observation_generation(),
         }
     }
@@ -30,13 +33,18 @@ impl SourceId {
 /// Exact registration in the resident owner of one source.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct ObservationId {
-    owner: SourceId,
+    owner: ObservationOwner,
     slot: usize,
     pub(super) generation: NonZeroU64,
 }
 
 impl ObservationId {
-    pub(crate) fn source(self) -> SourceId {
+    #[cfg(limen_target)]
+    pub(crate) fn slot(self) -> usize {
+        self.slot
+    }
+
+    pub(crate) fn owner(self) -> ObservationOwner {
         self.owner
     }
 }
@@ -49,6 +57,32 @@ pub enum WaitOutcome {
     TimedOut,
     SourceShut,
     Cancelled,
+}
+
+/// The first result of a wait and the input position of its winning source.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WaitResult {
+    pub outcome: WaitOutcome,
+    pub source: Option<u8>,
+}
+
+impl From<WaitOutcome> for WaitResult {
+    fn from(outcome: WaitOutcome) -> Self {
+        Self {
+            outcome,
+            source: None,
+        }
+    }
+}
+
+#[cfg(limen_target)]
+pub(crate) const DEADLINE_MEMBER: u8 = 32;
+
+#[cfg(limen_target)]
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct Member {
+    pub(crate) wait: ObservationId,
+    pub(crate) index: u8,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -92,13 +126,19 @@ struct Observation<Target> {
     target: Target,
     grant: Option<Registration>,
     timing: Timing,
+    #[cfg(limen_target)]
+    remaining: u64,
 }
 
 #[derive(Clone, Copy)]
 enum Slot<Target> {
-    Vacant { next: Option<usize> },
+    Vacant {
+        next: Option<usize>,
+    },
     Armed(Observation<Target>),
-    Resolved(Observation<Target>, TickOutcome),
+    Resolved(Observation<Target>, WaitResult),
+    #[cfg(limen_target)]
+    Linked(Member, Option<Registration>),
     Retired,
 }
 
@@ -108,7 +148,7 @@ pub(super) struct Record<Target> {
 }
 
 pub(crate) struct Tocks<Target, const CAPACITY: usize> {
-    source: Option<SourceId>,
+    owner: Option<ObservationOwner>,
     pub(super) records: [Record<Target>; CAPACITY],
     unused: usize,
     free: Option<usize>,
@@ -116,6 +156,8 @@ pub(crate) struct Tocks<Target, const CAPACITY: usize> {
     armed: usize,
     resolved: usize,
     listeners: usize,
+    #[cfg(limen_target)]
+    linked: usize,
     // All finite waits remain reachable from their original service cursor.
     clock: Option<(SignId, usize)>,
 }
@@ -123,7 +165,7 @@ pub(crate) struct Tocks<Target, const CAPACITY: usize> {
 impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     pub(crate) const fn new() -> Self {
         Self {
-            source: None,
+            owner: None,
             records: [const {
                 Record {
                     generation: NonZeroU64::MIN,
@@ -136,24 +178,22 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             armed: 0,
             resolved: 0,
             listeners: 0,
+            #[cfg(limen_target)]
+            linked: 0,
             clock: None,
         }
     }
 
     fn id(&self, slot: usize) -> ObservationId {
         ObservationId {
-            owner: self.source.expect("active observation source"),
+            owner: self.owner.expect("active observation owner"),
             slot,
             generation: self.records[slot].generation,
         }
     }
 
-    pub(crate) fn arm(
-        &mut self,
-        source: SourceId,
-        target: Target,
-    ) -> Result<ObservationId, TickError> {
-        if self.source.is_some_and(|original| original != source) {
+    fn allocate(&mut self, owner: ObservationOwner) -> Result<usize, TickError> {
+        if self.owner.is_some_and(|original| original != owner) {
             return Err(TickError::Gone);
         }
         let slot = match self.free {
@@ -171,19 +211,167 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             }
             None => return Err(TickError::Capacity),
         };
+        self.owner = Some(owner);
+        Ok(slot)
+    }
+
+    pub(crate) fn arm(
+        &mut self,
+        owner: ObservationOwner,
+        target: Target,
+    ) -> Result<ObservationId, TickError> {
+        let slot = self.allocate(owner)?;
         self.records[slot].slot = Slot::Armed(Observation {
             target,
             grant: None,
             timing: Timing::Untimed,
+            #[cfg(limen_target)]
+            remaining: 0,
         });
-        self.source = Some(source);
         self.armed += 1;
         Ok(self.id(slot))
     }
 
+    #[cfg(limen_target)]
+    pub(crate) fn link(
+        &mut self,
+        owner: ObservationOwner,
+        member: Member,
+    ) -> Result<ObservationId, TickError> {
+        let slot = self.allocate(owner)?;
+        self.records[slot].slot = Slot::Linked(member, None);
+        self.linked += 1;
+        Ok(self.id(slot))
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn linked_grant(
+        &self,
+        local: ObservationId,
+        member: Member,
+    ) -> Result<Option<Registration>, TickError> {
+        let record = self.records.get(local.slot).ok_or(TickError::Gone)?;
+        if self.owner != Some(local.owner()) || local.generation != record.generation {
+            return Err(TickError::Gone);
+        }
+        match record.slot {
+            Slot::Linked(original, grant) if original == member => Ok(grant),
+            _ => Err(TickError::Gone),
+        }
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn bind_link(&mut self, local: ObservationId, member: Member, grant: Registration) {
+        assert!(matches!(self.linked_grant(local, member), Ok(None)));
+        self.records[local.slot].slot = Slot::Linked(member, Some(grant));
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn unlink(&mut self, local: ObservationId, member: Member, published: bool) {
+        self.linked_grant(local, member)
+            .expect("exact linked observation");
+        self.linked -= 1;
+        if published {
+            self.recycle(local.slot);
+        } else {
+            self.records[local.slot].slot = Slot::Vacant {
+                next: self.free.replace(local.slot),
+            };
+            self.clear_owner();
+        }
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn bind_members(
+        &mut self,
+        id: ObservationId,
+        target: Target,
+        count: u8,
+        timed: bool,
+    ) {
+        let Ok(Slot::Armed(mut original)) = self.original(id, target) else {
+            unreachable!("new Tock");
+        };
+        assert!(count > 0 && count <= DEADLINE_MEMBER && original.remaining == 0);
+        original.remaining = (1_u64 << count) - 1;
+        if timed {
+            original.remaining |= 1 << DEADLINE_MEMBER;
+        }
+        self.records[id.slot].slot = Slot::Armed(original);
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn includes(&self, member: Member, target: Target) -> Result<bool, TickError> {
+        let original = match self.original(member.wait, target)? {
+            Slot::Armed(original) | Slot::Resolved(original, _) => original,
+            _ => unreachable!("original Tock"),
+        };
+        Ok(original.remaining & (1 << member.index) != 0)
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn release_member(&mut self, member: Member, target: Target) {
+        assert_eq!(self.includes(member, target), Ok(true));
+        let Slot::Resolved(mut original, result) = self.records[member.wait.slot].slot else {
+            unreachable!("member retires only after selection");
+        };
+        original.remaining &= !(1 << member.index);
+        self.records[member.wait.slot].slot = Slot::Resolved(original, result);
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn decision(
+        &self,
+        id: ObservationId,
+        target: Target,
+    ) -> Result<Option<(WaitResult, bool)>, TickError> {
+        match self.original(id, target)? {
+            Slot::Armed(_) => Ok(None),
+            Slot::Resolved(original, result) => Ok(Some((result, original.remaining == 0))),
+            _ => unreachable!("original Tock"),
+        }
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn select_member(
+        &mut self,
+        member: Member,
+        target: Target,
+        outcome: WaitOutcome,
+    ) -> Result<(), TickError> {
+        if !self.includes(member, target)? {
+            return Err(TickError::Gone);
+        }
+        if let Slot::Armed(original) = self.records[member.wait.slot].slot {
+            self.resolve(
+                member.wait.slot,
+                original,
+                WaitResult {
+                    outcome,
+                    source: Some(member.index),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(limen_target)]
+    pub(crate) fn active(&mut self) -> Option<(ObservationId, Target)> {
+        if self.armed + self.resolved == 0 {
+            return None;
+        }
+        let slot = self.visit();
+        match self.records[slot].slot {
+            Slot::Armed(original) | Slot::Resolved(original, _) => {
+                Some((self.id(slot), original.target))
+            }
+            _ => None,
+        }
+    }
+
     fn original(&self, id: ObservationId, target: Target) -> Result<Slot<Target>, TickError> {
         let record = self.records.get(id.slot).ok_or(TickError::Gone)?;
-        if Some(id.source()) != self.source || id.generation != record.generation {
+        if Some(id.owner()) != self.owner || id.generation != record.generation {
             return Err(TickError::Gone);
         }
         match record.slot {
@@ -231,7 +419,7 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     pub(crate) fn use_target(&self, wait: ObservationId) -> crate::basis::pend::UseTarget {
         crate::basis::pend::UseTarget::source_observation(
             ptr::from_ref(&self.records[wait.slot]).addr(),
-            wait.source().generation(),
+            wait.owner().generation(),
             wait.generation,
         )
     }
@@ -305,10 +493,10 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         }
         match self.original(id, target)? {
             Slot::Armed(observation) => {
-                self.resolve(id.slot, observation, TickOutcome::TimedOut);
+                self.resolve(id.slot, observation, TickOutcome::TimedOut.into());
                 Ok(TickOutcome::TimedOut)
             }
-            Slot::Resolved(_, outcome) => Ok(outcome),
+            Slot::Resolved(_, outcome) => Ok(outcome.outcome),
             _ => unreachable!("original live Tock"),
         }
     }
@@ -348,11 +536,11 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         self.records[id.slot].slot = Slot::Vacant {
             next: self.free.replace(id.slot),
         };
-        self.clear_source();
+        self.clear_owner();
         Ok(())
     }
 
-    fn resolve(&mut self, slot: usize, observation: Observation<Target>, outcome: TickOutcome) {
+    fn resolve(&mut self, slot: usize, observation: Observation<Target>, outcome: WaitResult) {
         self.records[slot].slot = Slot::Resolved(observation, outcome);
         self.armed -= 1;
         self.resolved += 1;
@@ -366,10 +554,10 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     ) -> Result<TickOutcome, TickError> {
         match self.original(id, target)? {
             Slot::Armed(observation) => {
-                self.resolve(id.slot, observation, TickOutcome::Cancelled);
+                self.resolve(id.slot, observation, TickOutcome::Cancelled.into());
                 Ok(TickOutcome::Cancelled)
             }
-            Slot::Resolved(_, outcome) => Ok(outcome),
+            Slot::Resolved(_, outcome) => Ok(outcome.outcome),
             _ => unreachable!("original live Tock"),
         }
     }
@@ -379,17 +567,21 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     }
 
     #[cfg(limen_target)]
-    pub(crate) fn source_id(&self) -> Option<SourceId> {
-        self.source
+    pub(crate) fn owner(&self) -> Option<ObservationOwner> {
+        self.owner
     }
 
     pub(crate) fn has_waits(&self) -> bool {
+        #[cfg(limen_target)]
+        if self.linked != 0 {
+            return true;
+        }
         self.armed != 0 || self.resolved != 0
     }
 
-    fn clear_source(&mut self) {
+    fn clear_owner(&mut self) {
         if !self.has_waits() {
-            self.source = None;
+            self.owner = None;
         }
     }
 
@@ -402,14 +594,19 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         if !self.needs_service(source_ready) && self.listeners == 0 {
             return None;
         }
-        let slot = self.cursor;
-        self.cursor = if slot + 1 == self.unused { 0 } else { slot + 1 };
+        let slot = self.visit();
         match self.records[slot].slot {
             Slot::Armed(observation) | Slot::Resolved(observation, _) => {
                 Some((self.id(slot), observation.target, observation.grant))
             }
             _ => None,
         }
+    }
+
+    fn visit(&mut self) -> usize {
+        let slot = self.cursor;
+        self.cursor = if slot + 1 == self.unused { 0 } else { slot + 1 };
+        slot
     }
 
     pub(crate) fn resolve_source(
@@ -421,13 +618,13 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         match self.original(id, target)? {
             Slot::Armed(observation) => {
                 if let Some(outcome) = ready {
-                    self.resolve(id.slot, observation, outcome);
+                    self.resolve(id.slot, observation, outcome.into());
                     Ok(Some(outcome))
                 } else {
                     Ok(None)
                 }
             }
-            Slot::Resolved(_, outcome) => Ok(Some(outcome)),
+            Slot::Resolved(_, outcome) => Ok(Some(outcome.outcome)),
             _ => unreachable!("original live Tock"),
         }
     }
@@ -437,6 +634,10 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         let Slot::Resolved(observation, _) = self.original(id, target)? else {
             return Err(TickError::State);
         };
+        #[cfg(limen_target)]
+        if observation.remaining != 0 {
+            return Err(TickError::State);
+        }
         match observation.timing {
             Timing::Untimed => {}
             Timing::Registered(_) => return Err(TickError::State),
@@ -453,16 +654,20 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
             self.listeners -= 1;
         }
         self.resolved -= 1;
-        let record = &mut self.records[id.slot];
+        self.recycle(id.slot);
+        Ok(())
+    }
+
+    fn recycle(&mut self, slot: usize) {
+        let record = &mut self.records[slot];
         record.slot = if let Some(generation) = record.generation.checked_add(1) {
             record.generation = generation;
             Slot::Vacant {
-                next: self.free.replace(id.slot),
+                next: self.free.replace(slot),
             }
         } else {
             Slot::Retired
         };
-        self.clear_source();
-        Ok(())
+        self.clear_owner();
     }
 }

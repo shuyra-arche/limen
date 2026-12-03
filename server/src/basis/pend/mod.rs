@@ -12,7 +12,7 @@ mod reference;
 pub(super) use branch::derive;
 pub use branch::{BranchId, BranchRevoker, Sweep};
 #[cfg(limen_target)]
-pub(crate) use branch::{Discovery, MAX_DEPTH};
+pub(crate) use branch::{Discovery, MAX_DEPTH, PreparedUse};
 pub(crate) use branch::{Registration, UseTarget};
 pub use holding::HoldingAccess;
 pub(crate) use holding::{DeliveryMode, HOLDING_TURNS};

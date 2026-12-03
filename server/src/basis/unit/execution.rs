@@ -1,7 +1,7 @@
 //! Native Unit material and its exact continuation settlement.
 
 use crate::{
-    basis::sign::{ObservationId, TickOutcome, UnitWaitId, UnitWaitOutcome},
+    basis::sign::{ObservationId, TickOutcome, UnitWaitId, UnitWaitOutcome, WaitResult},
     metal::processor::treaty::Continuation,
 };
 
@@ -20,7 +20,7 @@ pub struct Resident {
 
 enum Resume {
     Stack,
-    Observed(ObservationId, TickOutcome),
+    Observed(ObservationId, WaitResult),
     Unit(UnitWaitId, UnitWaitOutcome),
 }
 
@@ -139,7 +139,7 @@ impl<Binding: 'static> Units<Binding> {
         &mut self,
         id: UnitId,
         wait: ObservationId,
-        outcome: TickOutcome,
+        outcome: WaitResult,
     ) {
         let resume = self.resume(id).expect("validated live continuation");
         assert!(!matches!(
@@ -154,6 +154,14 @@ impl<Binding: 'static> Units<Binding> {
         id: UnitId,
         wait: ObservationId,
     ) -> Result<TickOutcome, Error> {
+        Ok(self.take_wait_result(id, wait)?.outcome)
+    }
+
+    pub(crate) fn take_wait_result(
+        &mut self,
+        id: UnitId,
+        wait: ObservationId,
+    ) -> Result<WaitResult, Error> {
         let resume = self.resume(id)?;
         match *resume {
             Some(Resume::Observed(original, outcome)) if original == wait => {
