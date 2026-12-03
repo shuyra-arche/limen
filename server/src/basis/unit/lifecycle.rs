@@ -1,10 +1,10 @@
 //! Logical publication and terminal decisions, independent of machine material.
 
-#[cfg(any(limen_target, test))]
-use crate::metal::identity::treaty::Slot;
+use super::End;
 #[cfg(any(limen_target, test))]
 use super::Error;
-use super::End;
+#[cfg(any(limen_target, test))]
+use crate::metal::identity::treaty::Slot;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Lifecycle {

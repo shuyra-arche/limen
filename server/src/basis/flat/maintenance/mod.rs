@@ -16,7 +16,9 @@ use crate::{
     },
 };
 
-use super::{Error, Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, holding::reference::HoldingPlan};
+use super::{
+    Error, Flat, FlatIssuer, FlatPermit, FlatRight, HeldAt, holding::reference::HoldingPlan,
+};
 
 pub(super) mod control;
 use control::ControlObservation;

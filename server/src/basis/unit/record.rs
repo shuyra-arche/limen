@@ -4,11 +4,7 @@ use core::num::NonZeroU64;
 
 use crate::{
     basis::sign::{TickOutcome, TickWaitId, UnitWaitId, UnitWaitOutcome},
-    metal::{
-        identity::treaty::Slot,
-        processor::treaty::Continuation,
-        sync::treaty::TurnLock,
-    },
+    metal::{identity::treaty::Slot, processor::treaty::Continuation, sync::treaty::TurnLock},
 };
 
 use super::{
