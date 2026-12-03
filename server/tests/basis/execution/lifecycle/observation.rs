@@ -67,7 +67,9 @@ fn close_observer(terminal: bool) {
     assert_eq!(service(), Ok(Settled));
     assert_eq!(handoff::enter(units, room, dispatchers, runtime.terminal), Ok(None));
     if terminal {
+        assert_eq!(stop_wait(stop), Ok(handoff::Stop::Ending));
         handoff::finish_end(units, room, observer).unwrap();
+        assert_eq!(stop_wait(stop), Ok(handoff::Stop::Ended));
         assert_eq!(units.reap(observer), Ok(End::Cancelled));
     } else {
         handoff::submit(units, room, observer).unwrap();

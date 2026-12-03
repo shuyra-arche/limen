@@ -199,18 +199,18 @@ pub fn stop_unit_wait_with_permit<'a>(
     plan.acquire(mode, |held| {
         let (observer, _) = authorize(&source, held, UnitRights::STOP)?;
         let pool = held.access(&units.state).expect("Unit");
-        let selected = match pool.lifecycle(observer)? {
-            Lifecycle::Ended(_) => return Err(Error::Gone),
-            Lifecycle::Ending => Stop::Ending,
-            Lifecycle::Live if pool.live(observer)?.0.stoppable => Stop::Selected,
-            Lifecycle::Live => return Err(Error::Unsupported),
-        };
+        match pool.lifecycle(observer)? {
+            Lifecycle::Ended(_) => return Ok(Stop::Ended),
+            Lifecycle::Ending => return Ok(Stop::Ending),
+            Lifecycle::Live if !pool.live(observer)?.0.stoppable => return Err(Error::Unsupported),
+            Lifecycle::Live => {}
+        }
         close_observation(held, units, room, subject, wait, observer, admission)?;
         held.access(&units.state)
             .expect("Unit")
             .begin_end(observer, End::Cancelled)
             .expect("original parked Unit with terminal cancellation");
-        Ok(selected)
+        Ok(Stop::Selected)
     })?
 }
 
