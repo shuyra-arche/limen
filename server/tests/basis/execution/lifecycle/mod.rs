@@ -13,6 +13,8 @@ mod bound_cage;
 mod buddy;
 #[path = "../../unit/control.rs"]
 mod control;
+#[path = "../../unit/cage_grant.rs"]
+mod cage_grant;
 #[cfg(target_arch = "riscv64")]
 mod interrupt;
 #[cfg(target_arch = "x86_64")]
@@ -565,6 +567,7 @@ fn schedule(initial: &'static Initial) -> ! {
     control::check();
     supervision::check();
     bound_cage::check();
+    cage_grant::check();
     assert_eq!(SEQUENCE.load(Relaxed), 4);
     tick::check();
     observation::check();

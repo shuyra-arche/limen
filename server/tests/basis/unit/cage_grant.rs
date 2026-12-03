@@ -1,0 +1,153 @@
+//! Delegated creation rechecks the original BIND path at publication.
+
+use super::{dispatch, execution, finish};
+use limen_server::{
+    basis::{
+        cage::{self, CageBind, CageRef, CageStorage, CageTarget},
+        pend::{DirectSlot, HoldingAccess},
+        unit::{End, Origin, UnitPermit, UnitRights},
+    },
+    cross::execution::{
+        self as handoff, Current, Error,
+        creation::{
+            self, CreateInput, CreatePermits, CreateSlot, CreateStatus, Creation, KernelStart,
+        },
+    },
+    metal::{
+        processor::treaty::ProcessorId,
+        sync::treaty::{TurnLock, TurnMode::Fast},
+    },
+};
+
+static SPACE: CageStorage = CageStorage::new();
+static SUPERVISOR: DirectSlot<UnitPermit> = DirectSlot::new();
+static ROOTS: [DirectSlot<CageBind>; 2] = [const { DirectSlot::new() }; 2];
+static GRANTS: [DirectSlot<CageBind>; 2] = [const { DirectSlot::new() }; 2];
+static REQUEST: CreateSlot = CreateSlot::new();
+static ENTRY: KernelStart = KernelStart::new(member);
+static INPUT: TurnLock<Option<Inputs>> = TurnLock::new(None);
+
+#[derive(Clone, Copy)]
+struct Inputs {
+    space: CageRef,
+    supervisor: HoldingAccess<UnitPermit>,
+    grants: [HoldingAccess<CageBind>; 2],
+}
+
+fn creator(current: &mut Current) -> u64 {
+    let input = INPUT.acquire(|input| input.unwrap()).unwrap();
+    for grant in input.grants {
+        let key = REQUEST.key().unwrap();
+        let request = CreateInput {
+            entry: &ENTRY,
+            units: &execution().units,
+            processor: ProcessorId::new(current.processor()),
+            origin: Origin {
+                creator: None,
+                supervisor: Some(current.id()),
+            },
+            cage: Some(CageTarget::Existing(input.space)),
+            memory: None,
+            issues: None,
+            supervisor_permit: None,
+        };
+        let permits = CreatePermits {
+            supervisor: Some(input.supervisor),
+            cage: Some(grant),
+            context: None,
+        };
+        let outcome = unsafe { current.prepare_delegated_child(key, request, permits) }.unwrap();
+        assert!(matches!(outcome, Creation::Prepared(_)));
+        current.yield_now().unwrap();
+    }
+    83
+}
+
+fn member(current: &mut Current) -> u64 {
+    let original = INPUT.acquire(|input| input.unwrap().space).unwrap();
+    assert!(current.cage().unwrap() == Some(original));
+    assert_eq!(original.counts(), Ok((1, 0)));
+    let source = current.cage_source().unwrap().unwrap();
+    let receive = source.reserve_receive().unwrap();
+    source.cancel_receive(receive).unwrap();
+    source.forget_receive(receive).unwrap();
+    84
+}
+
+pub(super) fn check() {
+    let resident = execution();
+    let units = &resident.units;
+    let owner = SPACE.create().unwrap();
+    let space = owner.reference();
+    let roots = ROOTS
+        .each_ref()
+        .map(|slot| owner.issue_bind(slot, Fast).unwrap());
+    let grants =
+        core::array::from_fn(|n| space.derive_bind(roots[n].0, &GRANTS[n], Fast).unwrap().0);
+    let creator = unsafe { handoff::create(units, creator) }.unwrap();
+    let (supervisor, _) = units
+        .issue_permit(creator, UnitRights::ADMIT_MEMBER, &SUPERVISOR, Fast)
+        .unwrap();
+    INPUT
+        .acquire(|input| {
+            *input = Some(Inputs {
+                space,
+                supervisor,
+                grants,
+            })
+        })
+        .unwrap();
+    handoff::submit(units, &resident.room, creator).unwrap();
+    let yield_creator = || {
+        let leave = dispatch(creator);
+        handoff::vacate(units, &resident.room, &resident.dispatchers, leave).unwrap();
+    };
+
+    yield_creator();
+    let key = REQUEST.key().unwrap();
+    assert_eq!(space.counts(), Ok((0, 1)));
+    roots[0].1.revoke().unwrap();
+    let token = key.take_over().unwrap();
+    let Err((error, token)) = creation::publish_unit(token) else {
+        panic!("revoked ancestor bound a new member");
+    };
+    assert!(matches!(
+        error,
+        Error::Cage(cage::Error::Pend(limen_server::basis::pend::Error::Revoked))
+    ));
+    assert!(matches!(key.recall(), Ok(CreateStatus::InProgress)));
+    creation::cancel_unit(token)
+        .map_err(|(error, _)| error)
+        .unwrap();
+    assert_eq!(space.counts(), Ok((0, 0)));
+    assert_eq!(units.member(creator), Ok(None));
+    key.acknowledge().unwrap();
+
+    yield_creator();
+    let key = REQUEST.key().unwrap();
+    let token = key.take_over().unwrap();
+    let published = creation::publish_unit(token)
+        .map_err(|(error, _)| error)
+        .unwrap();
+    let child = published.unit;
+    assert!(published.fresh_cage.is_none());
+    roots[1].1.revoke().unwrap();
+    assert_eq!(space.counts(), Ok((1, 0)));
+    assert!(units.cage(child).unwrap() == Some(space));
+    assert_eq!(units.member(creator), Ok(Some(child)));
+    key.acknowledge().unwrap();
+    finish(creator, dispatch(creator), 83);
+    handoff::submit(units, &resident.room, child).unwrap();
+    finish(child, dispatch(child), 84);
+    assert_eq!(space.counts(), Ok((0, 0)));
+    assert_eq!(units.reap(child), Ok(End::Returned { value: 84 }));
+    assert_eq!(units.reap(creator), Ok(End::Returned { value: 83 }));
+    supervisor.release().unwrap();
+    for ((root, _), grant) in roots.into_iter().zip(grants) {
+        grant.release().unwrap();
+        root.release().unwrap();
+    }
+    INPUT.acquire(|input| *input = None).unwrap();
+    owner.begin_close().unwrap();
+    super::bound_cage::finish_close(&owner);
+}

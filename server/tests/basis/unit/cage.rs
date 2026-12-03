@@ -103,7 +103,7 @@ pub(super) fn check() {
     finish_close(&next);
 }
 
-fn finish_close(owner: &cage::CageOwner) {
+pub(super) fn finish_close(owner: &cage::CageOwner) {
     for _ in 0..16 {
         if owner.advance_close(Fast).unwrap() == CloseProgress::Retired {
             return;
