@@ -3521,3 +3521,44 @@ fn check_maintenance_copy<const N: usize, const DEEP: bool>() {
     }
     assert_eq!(allowance.balance(), Ok(balance));
 }
+
+/// Provide a real, retained ordinary Cell for logical Nest/Cell integration.
+/// The fixture returns its original allocation and does not install any MMU.
+pub(crate) fn with_projection_cell(
+    test: impl FnOnce(&'static CellOrigin, CellId, PhysicalRange),
+) {
+    use crate::{
+        basis::cell::{AccessStorage, CellSlot},
+        metal::{
+            memory::allocator::treaty::MappedStorage,
+            processor::executor::local,
+        },
+    };
+
+    local::supply::<24>();
+    let (source, allowance) = source(&mut None, 8 * PAGE);
+    let initial = allowance.balance().unwrap();
+    let (allocation, spending, closing) =
+        flat_conversion::allocate(source, &allowance, ByteLength::new(PAGE));
+    let physical = allocation.physical();
+    let mapped = Box::leak(Box::new(Mapped([MaybeUninit::uninit(); 2 * PAGE as usize])));
+    let mapping = unsafe { MappedRange::new(physical, &mut mapped.0[..PAGE as usize]) }.unwrap();
+    let material = unsafe { MappedStorage::prepare(allocation, mapping) }.ok().unwrap();
+    let storage = Box::leak(Box::new(AccessStorage::<3>::new()));
+    let slot = Box::leak(Box::new(CellSlot::for_ordinary(storage).unwrap()));
+    let origin = Box::leak(Box::new(CellOrigin::new()));
+    let cell = origin.publish(slot, spending, material, Fast).ok().unwrap();
+    closing.revoke().unwrap();
+    spending.release().unwrap();
+
+    test(origin, cell, physical);
+
+    origin.shut(cell, Fast).unwrap();
+    let mut retired = None;
+    unsafe { origin.retire(cell, &mut retired, Fast) }.unwrap();
+    let receipt = begin_return(retired.unwrap());
+    let returned = receipt.finish(Fast).unwrap();
+    assert_eq!(returned.physical, physical);
+    receipt.acknowledge().unwrap();
+    assert_eq!(allowance.balance(), Ok(initial));
+}

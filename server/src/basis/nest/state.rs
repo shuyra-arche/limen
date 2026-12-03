@@ -320,3 +320,7 @@ impl Nest {
         })?
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/basis/nest/state.rs"]
+mod tests;
