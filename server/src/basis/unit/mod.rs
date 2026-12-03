@@ -5,6 +5,8 @@ use core::num::NonZeroU64;
 #[cfg(target_arch = "riscv64")]
 pub mod fault;
 mod members;
+pub mod first_issue;
+mod permit;
 mod stack;
 use crate::metal::{
     processor::treaty::Continuation,
@@ -12,6 +14,9 @@ use crate::metal::{
 };
 use members::Members;
 pub use members::{MemberPage, MemberStorage};
+pub(crate) use permit::INSPECT_BRANCHES;
+use permit::Inspection;
+pub use permit::{PermitError, UnitPermit, UnitRights};
 pub use stack::Stacks;
 use stack::{StackLease, StackPool};
 
@@ -21,7 +26,7 @@ use crate::{
         cage::{CageBinding, CageRef},
         nest::{ContextId, ExecutionRef, NestId},
         room::FundId,
-        sign::{TickOutcome, TickWaitId},
+        sign::{TickOutcome, TickWaitId, UnitObservation, UnitWaitId, UnitWaitOutcome},
     },
     metal::processor::treaty::{ProcessorId, extension::Lease},
 };
@@ -75,6 +80,8 @@ pub enum Error {
     MembersRemaining,
     PageSize,
     WaitResult,
+    Inspected,
+    Inspection(crate::basis::pend::Error),
 }
 
 impl From<TurnAcquireError> for Error {
@@ -106,6 +113,7 @@ pub struct UnitRecord<Binding> {
     state: State<Bound<Binding>>,
     origin: Origin,
     members: Members,
+    inspection: Inspection,
 }
 
 impl<Binding> UnitRecord<Binding> {
@@ -117,6 +125,7 @@ impl<Binding> UnitRecord<Binding> {
             supervisor: None,
         },
         members: Members::Inline(None),
+        inspection: Inspection::EMPTY,
     };
 }
 
@@ -131,6 +140,7 @@ struct Bound<Binding> {
 enum Resume {
     Stack,
     Tick(TickWaitId, TickOutcome),
+    Unit(UnitWaitId, UnitWaitOutcome),
 }
 
 /// The placement policy supplied for this Unit pool.
@@ -247,7 +257,13 @@ impl<Binding: 'static> Pool<Binding> {
     }
 
     pub fn reap(&self, unit: UnitId) -> Result<End, Error> {
-        self.state.acquire(|units| units.reap(unit))?
+        match self.state.acquire(|units| units.reap(unit))? {
+            Err(Error::Inspected) => {
+                self.collect_inspect(unit)?;
+                self.state.acquire(|units| units.reap(unit))?
+            }
+            result => result,
+        }
     }
 }
 
@@ -509,7 +525,7 @@ impl<Binding: 'static> Units<Binding> {
     }
 
     pub(crate) fn check_tick_result_slot(&mut self, id: UnitId) -> Result<(), Error> {
-        if matches!(self.resume(id)?, Some(Resume::Tick(..))) {
+        if matches!(self.resume(id)?, Some(Resume::Tick(..) | Resume::Unit(..))) {
             return Err(Error::WaitResult);
         }
         Ok(())
@@ -519,7 +535,7 @@ impl<Binding: 'static> Units<Binding> {
     /// slot under this same Turn before committing the Room transition.
     pub(crate) fn set_tick_result(&mut self, id: UnitId, wait: TickWaitId, outcome: TickOutcome) {
         let resume = self.resume(id).expect("validated live continuation");
-        assert!(!matches!(resume, Some(Resume::Tick(..))));
+        assert!(!matches!(resume, Some(Resume::Tick(..) | Resume::Unit(..))));
         *resume = Some(Resume::Tick(wait, outcome));
     }
 
@@ -536,6 +552,53 @@ impl<Binding: 'static> Units<Binding> {
             }
             _ => Err(Error::WaitResult),
         }
+    }
+
+    pub(crate) fn set_unit_result(
+        &mut self,
+        id: UnitId,
+        wait: UnitWaitId,
+        outcome: UnitWaitOutcome,
+    ) {
+        let resume = self.resume(id).expect("validated live continuation");
+        assert!(!matches!(resume, Some(Resume::Tick(..) | Resume::Unit(..))));
+        *resume = Some(Resume::Unit(wait, outcome));
+    }
+
+    pub(crate) fn take_unit_result(
+        &mut self,
+        id: UnitId,
+        wait: UnitWaitId,
+    ) -> Result<UnitWaitOutcome, Error> {
+        let resume = self.resume(id)?;
+        let Some(Resume::Unit(original, outcome)) = *resume else {
+            return Err(Error::WaitResult);
+        };
+        if original != wait {
+            return Err(Error::WaitResult);
+        }
+        *resume = Some(Resume::Stack);
+        Ok(outcome)
+    }
+
+    pub(crate) fn unit_observation(
+        &mut self,
+        id: UnitId,
+    ) -> Result<Option<UnitObservation>, Error> {
+        Ok(self.record(id)?.inspection.observation)
+    }
+
+    pub(crate) fn set_unit_observation(
+        &mut self,
+        id: UnitId,
+        observation: Option<UnitObservation>,
+    ) -> Result<(), Error> {
+        let slot = &mut self.record(id)?.inspection.observation;
+        if slot.is_some() == observation.is_some() {
+            return Err(Error::WaitResult);
+        }
+        *slot = observation;
+        Ok(())
     }
 
     pub(crate) fn begin_end(&mut self, id: UnitId, end: End) -> Result<(), Error> {
@@ -589,6 +652,9 @@ impl<Binding: 'static> Units<Binding> {
         };
         if record.members.first().is_some() {
             return Err(Error::MembersRemaining);
+        }
+        if record.inspection.retained() {
+            return Err(Error::Inspected);
         }
         if id.generation.get() == u64::MAX {
             record.state = State::Retired;

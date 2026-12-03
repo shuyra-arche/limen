@@ -19,6 +19,8 @@ mod memory;
 #[path = "../../room/participation.rs"]
 mod participation;
 mod observation;
+#[path = "../../unit/permits.rs"]
+mod permits;
 #[cfg(target_arch = "riscv64")]
 mod pool;
 #[cfg(target_arch = "riscv64")]
@@ -551,6 +553,7 @@ fn schedule(initial: &'static Initial) -> ! {
         ),
         Ok(None)
     );
+    permits::check();
     supervision::check();
     assert_eq!(SEQUENCE.load(Relaxed), 4);
     tick::check();

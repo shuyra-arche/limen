@@ -85,6 +85,42 @@ impl<Permit: Copy> HoldingLocator<Permit> {
     }
 }
 
+/// An exact, non-retaining branch locator for a resource's external grants.
+/// Its only observation is whether any external holding still has this grant.
+#[cfg(limen_cooperative)]
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct WeakGrant<Permit: Copy + Eq + 'static>(
+    PendLocator,
+    core::marker::PhantomData<fn() -> Permit>,
+);
+
+#[cfg(limen_cooperative)]
+impl<Permit: Copy + Eq> WeakGrant<Permit> {
+    pub(crate) fn new(holding: super::HoldingAccess<Permit>) -> Self {
+        Self(holding.0.pend, core::marker::PhantomData)
+    }
+
+    /// Exhaustion, revocation and reclamation of this exact record are
+    /// irreversible. A transfer preserves the ledger's holding count.
+    pub(crate) fn retains(self) -> Result<bool, Error> {
+        use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
+        let check = || -> Result<(), Error> {
+            let mut workspace = TurnWorkspace::<{ super::MAX_DEPTH }>::new();
+            let mut plan = workspace.plan();
+            self.0.branch().plan_chain(&mut plan)?;
+            plan.acquire(TurnMode::Slow, |held| {
+                self.0.branch().check_chain(held)?;
+                self.0.ledger::<Permit>(held)?.resolve().map(|_| ())
+            })?
+        };
+        match check() {
+            Ok(()) => Ok(true),
+            Err(Error::Receiver | Error::Exhausted | Error::Revoked) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+}
+
 /// Storage retention limited to the scope of `HoldingAccess::with_borrow`.
 pub struct StorageBorrow(PendLocator);
 

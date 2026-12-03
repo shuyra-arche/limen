@@ -621,6 +621,33 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     }
 }
 
+#[cfg(limen_cooperative)]
+impl<Permit: Copy + Send> RecordSlot<Permit> {
+    /// Preflight the precise next generation of a prepaid resident founding
+    /// record. A pooled record would still need a fallible allocation.
+    pub(in crate::basis) fn resident_root_generation(
+        &self,
+        held: &mut TurnAccess<'_>,
+    ) -> Result<Generation, Error> {
+        if self.pool.is_some() {
+            return Err(Error::Protection);
+        }
+        held.access(&self.state)
+            .ok_or(Error::Protection)?
+            .next_record(self.borrows.load(Ordering::Acquire))
+    }
+
+    pub(in crate::basis) fn issue_root(
+        &'static self,
+        held: &mut TurnAccess<'_>,
+        receiver: super::holding::Installation,
+        permit: Permit,
+    ) -> Result<HoldingAccess<Permit>, Error> {
+        let root = self.publish_record(held, permit, None)?;
+        Ok(receiver.install(held, super::holding::HeldPend(root)))
+    }
+}
+
 impl<Permit: Copy> DirectSlot<Permit> {
     #[cfg(any(limen_cooperative, test))]
     pub(crate) fn check_publication(&'static self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
