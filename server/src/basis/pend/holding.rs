@@ -7,8 +7,10 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnMode, TurnPlan, TurnWorkspace},
 };
 
+#[cfg(any(limen_target, test))]
+use super::branch::{Registration, UseTarget};
 use super::{
-    branch::{MAX_DEPTH, Registration, UseTarget},
+    branch::MAX_DEPTH,
     record::DirectSlot,
 };
 

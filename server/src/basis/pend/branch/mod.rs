@@ -11,10 +11,10 @@ use index::Index;
     expect(dead_code, reason = "native effect consumers are not yet portable")
 )]
 mod revocation;
-#[cfg(limen_target)]
-pub(crate) use revocation::PreparedUse;
 #[cfg(any(limen_target, test))]
 pub(crate) use revocation::Discovery;
+#[cfg(limen_target)]
+pub(crate) use revocation::PreparedUse;
 pub(crate) use revocation::{Registration, UseTarget};
 #[cfg(test)]
 #[path = "../../../../tests/basis/pend/branch.rs"]
@@ -68,7 +68,7 @@ impl Parent {
 
 #[cfg_attr(
     not(any(limen_target, test)),
-    expect(dead_code, reason = "native sweep cursors are not yet used by portable consumers")
+    expect(dead_code, reason = "native sweep needs native consumers")
 )]
 pub(super) struct Branch {
     admission: Admission,
