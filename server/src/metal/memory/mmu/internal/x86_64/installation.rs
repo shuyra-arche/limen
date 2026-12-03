@@ -145,12 +145,10 @@ unsafe impl NativeInstallation for NativeRoot {
         self.prepare(previous, root)
     }
 
-    #[cfg(limen_cooperative)]
     unsafe fn order_table() {
         unsafe { asm!("mfence", options(nostack, preserves_flags)) };
     }
 
-    #[cfg(limen_cooperative)]
     unsafe fn synchronize_tree() {
         unsafe {
             asm!(
@@ -160,14 +158,12 @@ unsafe impl NativeInstallation for NativeRoot {
         }
     }
 
-    #[cfg(limen_cooperative)]
     unsafe fn synchronize_instructions() {
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         let _ = __cpuid(0);
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
     }
 
-    #[cfg(limen_cooperative)]
     unsafe fn synchronize_leaf(address: limen_treaty::model::InternalAddress) {
         unsafe {
             asm!("mfence", "invlpg [{address}]", "mfence",
