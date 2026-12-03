@@ -9,10 +9,7 @@ use crate::metal::{
 
 #[cfg(any(limen_target, test))]
 use super::branch::{Registration, UseTarget};
-use super::{
-    branch::MAX_DEPTH,
-    record::DirectSlot,
-};
+use super::{branch::MAX_DEPTH, record::DirectSlot};
 
 use super::{
     Error,
