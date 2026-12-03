@@ -105,6 +105,13 @@ impl Members {
         }
     }
 
+    pub(super) fn is_empty(&self) -> bool {
+        match self {
+            Self::Inline(id) => id.is_none(),
+            Self::Supplied(index) => index.tree.is_empty(),
+        }
+    }
+
     pub(super) fn has_capacity(&self) -> bool {
         match self {
             Self::Inline(id) => id.is_none(),

@@ -247,7 +247,7 @@ impl<Binding: 'static> Pool<Binding> {
     pub fn drained(&self, supervisor: UnitId) -> Result<bool, Error> {
         self.state.acquire(|units| {
             let record = units.record(supervisor)?;
-            Ok(!matches!(record.state, State::Live(_)) && record.members.first().is_none())
+            Ok(!matches!(record.state, State::Live(_)) && record.members.is_empty())
         })?
     }
 
@@ -649,7 +649,7 @@ impl<Binding: 'static> Units<Binding> {
         let State::Ended(end) = record.state else {
             return Err(Error::NotEnded);
         };
-        if record.members.first().is_some() {
+        if !record.members.is_empty() {
             return Err(Error::MembersRemaining);
         }
         if record.inspection.retained() {
