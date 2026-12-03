@@ -211,7 +211,11 @@ once Room has accepted the matching native leave. A dispatcher can recheck
 the Tick after a notification or through periodic service.
 
 `Room::withdraw_unstarted` releases a Ready admission before its first
-occupancy. `withdraw_tick` closes an admission parked on the supplied Tick
+occupancy. For an ordinary Direct Unit, `withdraw_ready` also accepts an
+already yielded cooperative stack once the dispatcher has settled its leave.
+The Unit retains that stack across resubmission. Dormant stop rejects it
+even if the fresh admission is withdrawn before running.
+`withdraw_tick` closes an admission parked on the supplied Tick
 and selects Cancelled if the wait is still armed. After settlement the
 continuation holds the original outcome. Submitting the Unit again issues a
 new admission, and the resumed wait returns that outcome once. A platform that can safely
