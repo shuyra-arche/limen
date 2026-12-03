@@ -14,7 +14,7 @@ mod wait;
 pub use admission::{
     EstablishError, EstablishFailure, attach, create, create_in_cage, create_in_cpu_context,
     create_local, create_migratable, create_supervised, create_with_context_permit, establish,
-    submit,
+    submit, withdraw_ready,
 };
 pub use current::Current;
 #[cfg(target_arch = "riscv64")]

@@ -18,6 +18,8 @@ mod interrupt;
 mod memory;
 #[path = "../../room/participation.rs"]
 mod participation;
+#[path = "../../room/withdrawal.rs"]
+mod withdrawal;
 #[cfg(target_arch = "riscv64")]
 mod pool;
 #[cfg(target_arch = "riscv64")]
@@ -441,7 +443,12 @@ fn schedule(initial: &'static Initial) -> ! {
     let initial = dispatch(a);
     assert_eq!(initial.admission(), a_admission);
     assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Live));
+    assert_eq!(
+        handoff::withdraw_ready(&execution.units, &execution.room, a, a_admission),
+        Err(Error::Busy)
+    );
     participation::detach_after_leave(execution, initial);
+    let a_admission = withdrawal::readmit_yielded(execution, initial);
 
     let leaving = dispatch(b);
     assert_eq!(leaving.admission(), b_admission);

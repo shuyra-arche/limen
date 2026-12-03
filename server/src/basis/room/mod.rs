@@ -414,10 +414,23 @@ impl RoomState {
             .ok_or(Error::Gone)
     }
 
-    fn withdraw_unstarted(&mut self, unit: UnitId, admission: AdmissionId) -> Result<(), Error> {
+    /// An exact Ready proves the original machine has no active write to its
+    /// continuation. Report whether this admission already reached Occupy.
+    pub(crate) fn ready_started(
+        &self,
+        unit: UnitId,
+        admission: AdmissionId,
+    ) -> Result<bool, Error> {
         let slot = self.admission_slot(unit, admission)?;
         let entry = self.units[slot].as_ref().expect("original admission");
-        if !matches!(entry.placement, Placement::Ready(id) if id.0 == NonZeroU64::MIN) {
+        match entry.placement {
+            Placement::Ready(id) => Ok(id.0 != NonZeroU64::MIN),
+            _ => Err(Error::Busy),
+        }
+    }
+
+    fn withdraw_unstarted(&mut self, unit: UnitId, admission: AdmissionId) -> Result<(), Error> {
+        if self.ready_started(unit, admission)? {
             return Err(Error::Busy);
         }
         self.cancel_ready(unit)

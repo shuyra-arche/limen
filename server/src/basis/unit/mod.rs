@@ -120,7 +120,14 @@ impl<Binding> UnitRecord<Binding> {
 struct Bound<Binding> {
     binding: Binding,
     stack: StackLease,
-    tick_result: Option<(TickWaitId, TickOutcome)>,
+    // A withdrawn, already-entered continuation must run again or be
+    // explicitly abandoned. Its obligation belongs to the Unit across admissions.
+    resume: Option<Resume>,
+}
+
+enum Resume {
+    Stack,
+    Tick(TickWaitId, TickOutcome),
 }
 
 /// The placement policy supplied for this Unit pool.
@@ -348,7 +355,7 @@ impl<Binding: 'static> Units<Binding> {
             state: State::Live(Bound {
                 binding,
                 stack,
-                tick_result: None,
+                resume: None,
             }),
             origin,
             member: None,
@@ -423,15 +430,24 @@ impl<Binding: 'static> Units<Binding> {
         }
     }
 
-    fn tick_result(&mut self, id: UnitId) -> Result<&mut Option<(TickWaitId, TickOutcome)>, Error> {
+    fn resume(&mut self, id: UnitId) -> Result<&mut Option<Resume>, Error> {
         match &mut self.record(id)?.state {
-            State::Live(bound) => Ok(&mut bound.tick_result),
+            State::Live(bound) => Ok(&mut bound.resume),
             _ => Err(Error::NotLive),
         }
     }
 
+    pub(crate) fn retain_stack(&mut self, id: UnitId) -> Result<(), Error> {
+        self.resume(id)?.get_or_insert(Resume::Stack);
+        Ok(())
+    }
+
+    pub(crate) fn needs_resume(&mut self, id: UnitId) -> Result<bool, Error> {
+        Ok(matches!(&self.record(id)?.state, State::Live(bound) if bound.resume.is_some()))
+    }
+
     pub(crate) fn check_tick_result_slot(&mut self, id: UnitId) -> Result<(), Error> {
-        if self.tick_result(id)?.is_some() {
+        if matches!(self.resume(id)?, Some(Resume::Tick(..))) {
             return Err(Error::WaitResult);
         }
         Ok(())
@@ -440,9 +456,9 @@ impl<Binding: 'static> Units<Binding> {
     /// The settlement owner checked the live destination and its empty result
     /// slot under this same Turn before committing the Room transition.
     pub(crate) fn set_tick_result(&mut self, id: UnitId, wait: TickWaitId, outcome: TickOutcome) {
-        let slot = self.tick_result(id).expect("validated live continuation");
-        assert!(slot.is_none());
-        *slot = Some((wait, outcome));
+        let resume = self.resume(id).expect("validated live continuation");
+        assert!(!matches!(resume, Some(Resume::Tick(..))));
+        *resume = Some(Resume::Tick(wait, outcome));
     }
 
     pub(crate) fn take_tick_result(
@@ -450,10 +466,14 @@ impl<Binding: 'static> Units<Binding> {
         id: UnitId,
         wait: TickWaitId,
     ) -> Result<TickOutcome, Error> {
-        let slot = self.tick_result(id)?;
-        slot.take_if(|(original, _)| *original == wait)
-            .map(|(_, outcome)| outcome)
-            .ok_or(Error::WaitResult)
+        let resume = self.resume(id)?;
+        match *resume {
+            Some(Resume::Tick(original, outcome)) if original == wait => {
+                *resume = Some(Resume::Stack);
+                Ok(outcome)
+            }
+            _ => Err(Error::WaitResult),
+        }
     }
 
     pub(crate) fn begin_end(&mut self, id: UnitId, end: End) -> Result<(), Error> {

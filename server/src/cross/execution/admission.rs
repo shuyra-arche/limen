@@ -443,6 +443,41 @@ pub fn submit(units: &UnitPool, room: &Room, unit: UnitId) -> Result<AdmissionId
     })
 }
 
+/// Release an exact Ready admission of an ordinary cooperative Direct Unit.
+/// A prior Yield has already left the CPU. Its stack and any settled return
+/// stay with the live Unit until a new admission resumes it.
+pub fn withdraw_ready(
+    units: &UnitPool,
+    room: &Room,
+    unit: UnitId,
+    admission: AdmissionId,
+) -> Result<(), Error> {
+    with_unit_room(units, room, |units, room| {
+        let started = room.ready_started(unit, admission)?;
+        let (binding, continuation) = units.live(unit)?;
+        if binding.queue != Queue::Ordinary
+            || !matches!(binding.memory, ExecutionMemory::Direct)
+            || binding.extension.is_some()
+        {
+            return Err(Error::Unsupported);
+        }
+        #[cfg(target_arch = "riscv64")]
+        if binding.fault.is_some() {
+            return Err(Error::Unsupported);
+        }
+        // The exact Ready placement under both Turns excludes native writes
+        // and a concurrent entry. Async recovery belongs to its original admission.
+        if unsafe { continuation.suspended() } {
+            return Err(Error::Unsupported);
+        }
+        if started {
+            units.retain_stack(unit).expect("validated live Unit");
+        }
+        room.cancel_ready(unit).expect("validated exact Ready");
+        Ok(())
+    })
+}
+
 pub(super) fn qualify_attachment(
     room: &Room,
     dispatchers: &DispatchSet<Occupancy>,
