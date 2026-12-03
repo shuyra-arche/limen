@@ -1,3 +1,6 @@
+//! Public Sign operations under the controlled Host synchronization fixture.
+
+use crate as limen_server;
 use std::boxed::Box;
 
 use crate::{
@@ -9,6 +12,14 @@ use crate::{
     cross::{cage::CageSource, sign::Error},
     metal::sync::treaty::TurnMode::Slow,
 };
+
+#[path = "tick_grants/capacity.rs"]
+mod capacity;
+
+#[test]
+fn managed_tick_publication_failure_and_reuse_preserve_grants() {
+    capacity::check();
+}
 
 #[test]
 fn owner_cage_and_managed_tick_share_one_logical_authorization_path() {
