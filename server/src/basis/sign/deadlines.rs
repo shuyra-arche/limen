@@ -2,6 +2,8 @@
 
 use core::num::NonZeroU64;
 
+use super::{TickId, TickWaitId};
+
 /// One timed wait in the Sign that issued it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TockId {
@@ -30,6 +32,7 @@ struct Tock<Target> {
     target: Target,
     deadline: u64,
     position: Position,
+    tick: Option<TickWaitId>,
 }
 
 enum Slot<Target> {
@@ -54,6 +57,9 @@ pub(crate) struct Deadlines<Target, const CAPACITY: usize> {
     scheduled: usize,
     first_due: Option<usize>,
     last_due: Option<usize>,
+    // One mixed comparator service covers one resident Tick plus ordinary
+    // deadline-only registrations. Binding ends when the last finite Tock's target has accepted settlement.
+    tick_source: Option<(TickId, usize)>,
 }
 
 impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
@@ -71,10 +77,61 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
             scheduled: 0,
             first_due: None,
             last_due: None,
+            tick_source: None,
         }
     }
 
+    pub(crate) fn accepts_tick(&self, source: TickId) -> bool {
+        self.tick_source
+            .is_none_or(|(original, _)| original == source)
+    }
+
+    #[cfg(limen_cooperative)]
+    pub(crate) fn mixed(&self) -> bool {
+        self.tick_source.is_some()
+    }
+
+    pub(crate) fn has_capacity(&self) -> bool {
+        self.free.is_some() || self.unused < CAPACITY
+    }
+
     pub(crate) fn arm(&mut self, target: Target, deadline: u64) -> Result<TockId, Failure> {
+        self.insert(target, deadline, None)
+    }
+
+    pub(crate) fn arm_tick(
+        &mut self,
+        target: Target,
+        deadline: u64,
+        wait: TickWaitId,
+    ) -> Result<TockId, Failure> {
+        if !self.accepts_tick(wait.source()) {
+            return Err(Failure::Gone);
+        }
+        let registration = self.insert(target, deadline, Some(wait))?;
+        let (_, count) = self.tick_source.get_or_insert((wait.source(), 0));
+        *count += 1;
+        Ok(registration)
+    }
+
+    /// The original Tick just retired this exact finite Tock under the same
+    /// joint protection. Its deadline may have been unregistered before
+    /// Vacate, but the original comparator service still owed delivery.
+    pub(crate) fn finish_tick(&mut self, wait: TickWaitId) {
+        let (source, count) = self.tick_source.as_mut().expect("original finite Tick");
+        assert_eq!(*source, wait.source());
+        *count -= 1;
+        if *count == 0 {
+            self.tick_source = None;
+        }
+    }
+
+    fn insert(
+        &mut self,
+        target: Target,
+        deadline: u64,
+        tick: Option<TickWaitId>,
+    ) -> Result<TockId, Failure> {
         let slot = match self.free {
             Some(slot) => slot,
             None if self.unused < CAPACITY => {
@@ -95,12 +152,18 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
                 target,
                 deadline,
                 position: Position::Scheduled(position),
+                tick,
             },
         };
         self.heap[position] = slot;
         self.scheduled += 1;
         self.sift_up(position);
         Ok(TockId { slot, generation })
+    }
+
+    pub(crate) fn tick(&self, id: TockId, target: Target) -> Result<Option<TickWaitId>, Failure> {
+        self.original(id, target)?;
+        Ok(self.tock(id.slot).tick)
     }
 
     pub(crate) fn earliest(&self) -> Option<u64> {
@@ -173,7 +236,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Deadlines<Target, CAPACITY> {
     /// Remove the exact original registration from either discovery position.
     /// The caller commits the original target's cancellation or other winning
     /// result under the same protection; this index does not decide an outcome.
-    #[cfg(any(test, all(limen_cooperative, target_arch = "riscv64")))]
     pub(crate) fn withdraw(&mut self, id: TockId, target: Target) -> Result<(), Failure> {
         match self.original(id, target)? {
             Position::Scheduled(_) => self.unarm(id, target),

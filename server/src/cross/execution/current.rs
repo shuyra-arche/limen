@@ -4,7 +4,7 @@ use crate::{
     basis::{
         cage::{CageBinding, CageRef},
         room::{FundId, LeaveDestination, Occupancy, Room},
-        sign::Sign,
+        sign::{Sign, Tick, TickOutcome},
         unit::{End, UnitId},
     },
     metal::{
@@ -206,6 +206,48 @@ impl Current {
         // execution handle or occupancy after the actual machine transfer.
         unsafe { local.leave(occupancy, context) };
         Ok(())
+    }
+
+    /// Observe one trusted kernel Tick. An Event leaves its notification raised
+    /// until a caller consumes it with Lower. A pending wait yields this Unit's
+    /// processor and returns the exact outcome on its next eligible dispatch.
+    ///
+    /// # Safety
+    /// The resident execution service must retain and service this Tick for
+    /// the original Room, including while this caller is parked or its admission
+    /// is being withdrawn. Arrange a wake or periodic service independently of
+    /// this Unit. Any native stop or fault window must exclude the code from
+    /// Arm through the cooperative switch. For a migratable Unit, the caller's
+    /// live values must permit resumption on another compatible Executor.
+    pub unsafe fn wait_tick<const N: usize>(
+        &mut self,
+        tick: &'static Tick<N, Occupancy>,
+    ) -> Result<TickOutcome, Error> {
+        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
+            return Err(Error::Protection);
+        }
+        super::tick::wait::<N, 0>(self, tick, None)
+    }
+
+    /// Wait on a Tick until a deadline from the fixed Unit's exact local clock.
+    /// A closed or raised Tick wins an immediate check before a reached deadline.
+    ///
+    /// # Safety
+    /// Uphold the cooperative-switch and wake contract of `wait_tick`. The
+    /// resident dispatcher must provide four Turn nodes and drive this original
+    /// Sign, Tick and dedicated comparator with `service_tick_deadlines`
+    /// until every finite registration settles, including after withdrawal or
+    /// termination. Use ordinary fixed-processor execution for this profile.
+    pub unsafe fn wait_tick_until<const N: usize, const D: usize>(
+        &mut self,
+        tick: &'static Tick<N, Occupancy>,
+        sign: &'static Sign<'static, D, Occupancy>,
+        deadline: Deadline<'_>,
+    ) -> Result<TickOutcome, Error> {
+        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
+            return Err(Error::Protection);
+        }
+        super::tick::wait(self, tick, Some((sign, deadline)))
     }
 
     /// Wait for a deadline in this fixed processor's Sign clock domain.

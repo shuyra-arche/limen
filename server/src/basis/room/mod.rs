@@ -10,7 +10,7 @@ use core::{
 };
 
 use super::{
-    sign::TockId,
+    sign::{TickWaitId, TockId},
     unit::{Queue, Scope as UnitScope, UnitId},
 };
 use crate::metal::{
@@ -19,9 +19,13 @@ use crate::metal::{
 };
 
 mod fund;
+mod participation;
+mod wait;
 use fund::Fund;
 pub(crate) use fund::Schedule;
 pub use fund::{ChargeSettlement, FundId, PeriodKey, PeriodRecord, PeriodSettlement};
+pub use participation::Participation;
+use wait::Park;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Processors {
@@ -54,9 +58,11 @@ pub enum Error {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AdmissionId(NonZeroU64);
 
-// Participants do not detach or reuse slots in the cooperative Room.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct ParticipationId(usize);
+pub(crate) struct ParticipationId {
+    slot: usize,
+    round: NonZeroU64,
+}
 
 // This sequence is scoped by the admission in Occupancy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,13 +96,14 @@ impl Occupancy {
 pub(crate) enum LeaveDestination {
     Ready,
     Wait(TockId),
+    Tick(TickWaitId),
     Release,
 }
 
 #[derive(Clone, Copy)]
 enum LeaveRequest {
     Ready(OccupancyId),
-    Wait { tock: TockId, next: OccupancyId },
+    Wait { park: Park, next: OccupancyId },
     Release,
 }
 
@@ -109,7 +116,7 @@ enum Placement {
     },
     Waiting {
         occupancy: Occupancy,
-        tock: TockId,
+        park: Park,
         next: OccupancyId,
     },
 }
@@ -120,9 +127,12 @@ struct UnitEntry {
     processors: Processors,
     queue: Queue,
     placement: Placement,
+    withdrawing: bool,
 }
 
 struct Participant {
+    round: NonZeroU64,
+    detaching: bool,
     processor: ProcessorId,
     occupied: Option<usize>,
     queue: Queue,
@@ -130,8 +140,10 @@ struct Participant {
 }
 
 impl Participant {
-    const fn new(processor: ProcessorId) -> Self {
+    const fn new(processor: ProcessorId, round: NonZeroU64) -> Self {
         Self {
+            round,
+            detaching: false,
             processor,
             occupied: None,
             queue: Queue::Ordinary,
@@ -251,6 +263,15 @@ impl Room {
             .map_err(Error::Acquire)?
     }
 
+    /// Release this exact admission before its first Occupy. A suspended
+    /// continuation still needs its original return or settlement path.
+    pub fn withdraw_unstarted(&self, unit: UnitId, admission: AdmissionId) -> Result<(), Error> {
+        self.check_scope(unit.scope())?;
+        self.state
+            .acquire(|room| room.withdraw_unstarted(unit, admission))
+            .map_err(Error::Acquire)?
+    }
+
     fn local_dispatcher(&self, dispatchers: &DispatchSet<Occupancy>) -> Result<ProcessorId, Error> {
         if self.dispatchers != dispatchers.identity() {
             return Err(Error::Dispatcher(DispatchError::Context));
@@ -270,6 +291,7 @@ pub(crate) struct RoomState {
     ready_len: usize,
     ready_revision: &'static AtomicU64,
     next_admission: Option<AdmissionId>,
+    next_participation: Option<NonZeroU64>,
 }
 
 impl RoomState {
@@ -285,13 +307,14 @@ impl RoomState {
             ready_len: 0,
             ready_revision: &admissions.ready_revision,
             next_admission: Some(AdmissionId(NonZeroU64::MIN)),
+            next_participation: Some(NonZeroU64::MIN),
         }
     }
 
     /// Called after the trusted entry has established the Executor.
     pub(crate) fn attach(&mut self, processor: ProcessorId) -> Result<(), Error> {
         let position = self.attachment_position(processor)?;
-        self.participants[position.0] = Some(Participant::new(processor));
+        self.install_participant(position, Participant::new(processor, position.round));
         Ok(())
     }
 
@@ -302,11 +325,20 @@ impl RoomState {
         if self.participation(processor).is_some() {
             return Err(Error::Busy);
         }
-        self.participants
+        let slot = self
+            .participants
             .iter()
             .position(Option::is_none)
-            .map(ParticipationId)
-            .ok_or(Error::Capacity)
+            .ok_or(Error::Capacity)?;
+        let round = self.next_participation.ok_or(Error::Capacity)?;
+        Ok(ParticipationId { slot, round })
+    }
+
+    fn install_participant(&mut self, id: ParticipationId, participant: Participant) {
+        debug_assert_eq!(self.next_participation, Some(id.round));
+        debug_assert!(self.participants[id.slot].is_none());
+        self.participants[id.slot] = Some(participant);
+        self.next_participation = id.round.checked_add(1);
     }
 
     pub(crate) fn submit(
@@ -332,6 +364,7 @@ impl RoomState {
             processors,
             queue,
             placement: Placement::Ready(OccupancyId(NonZeroU64::MIN)),
+            withdrawing: false,
         });
         self.enqueue(slot);
         Ok(admission)
@@ -343,6 +376,10 @@ impl RoomState {
         self.ready_len += 1;
         // Room's Turn serializes every Ready publication. Saturation prevents
         // an old idle observation from becoming current again.
+        self.notify_dispatchers();
+    }
+
+    fn notify_dispatchers(&self) {
         let revision = self.ready_revision.load(Relaxed);
         self.ready_revision
             .store(revision.saturating_add(1), Release);
@@ -367,6 +404,25 @@ impl RoomState {
         Ok(())
     }
 
+    fn admission_slot(&self, unit: UnitId, admission: AdmissionId) -> Result<usize, Error> {
+        self.units
+            .iter()
+            .position(|slot| {
+                slot.as_ref()
+                    .is_some_and(|entry| entry.unit == unit && entry.admission == admission)
+            })
+            .ok_or(Error::Gone)
+    }
+
+    fn withdraw_unstarted(&mut self, unit: UnitId, admission: AdmissionId) -> Result<(), Error> {
+        let slot = self.admission_slot(unit, admission)?;
+        let entry = self.units[slot].as_ref().expect("original admission");
+        if !matches!(entry.placement, Placement::Ready(id) if id.0 == NonZeroU64::MIN) {
+            return Err(Error::Busy);
+        }
+        self.cancel_ready(unit)
+    }
+
     pub(crate) fn admitted(&self, unit: UnitId) -> bool {
         self.units.iter().flatten().any(|entry| entry.unit == unit)
     }
@@ -374,19 +430,22 @@ impl RoomState {
     fn participation(&self, processor: ProcessorId) -> Option<ParticipationId> {
         self.participants
             .iter()
-            .position(|slot| {
-                slot.as_ref()
-                    .is_some_and(|attached| attached.processor == processor)
+            .enumerate()
+            .find_map(|(slot, entry)| {
+                let participant = entry.as_ref()?;
+                (participant.processor == processor).then_some(ParticipationId {
+                    slot,
+                    round: participant.round,
+                })
             })
-            .map(ParticipationId)
     }
 
     fn available(&self, processor: ProcessorId, queue: Queue) -> Result<ParticipationId, Error> {
         let participation = self.participation(processor).ok_or(Error::Unsupported)?;
-        let participant = self.participants[participation.0]
+        let participant = self.participants[participation.slot]
             .as_ref()
             .expect("participant");
-        if participant.occupied.is_some() {
+        if participant.detaching || participant.occupied.is_some() {
             return Err(Error::Busy);
         }
         if participant.queue != queue {
@@ -479,7 +538,7 @@ impl RoomState {
         };
         self.ready.copy_within(index + 1..self.ready_len, index);
         self.ready_len -= 1;
-        self.participants[participation.0]
+        self.participants[participation.slot]
             .as_mut()
             .expect("participant")
             .occupied = Some(slot);
@@ -493,7 +552,7 @@ impl RoomState {
     fn active(&self, occupancy: Occupancy) -> Result<usize, Error> {
         let slot = self
             .participants
-            .get(occupancy.participation.0)
+            .get(occupancy.participation.slot)
             .and_then(Option::as_ref)
             .and_then(|participant| participant.occupied)
             .ok_or(Error::Gone)?;
@@ -525,9 +584,18 @@ impl RoomState {
                 occupancy.id.0.checked_add(1).ok_or(Error::Capacity)?,
             )),
             LeaveDestination::Wait(tock) => LeaveRequest::Wait {
-                tock,
+                park: Park::Deadline(tock),
                 next: OccupancyId(occupancy.id.0.checked_add(1).ok_or(Error::Capacity)?),
             },
+            LeaveDestination::Tick(wait) => {
+                if entry.queue != Queue::Ordinary {
+                    return Err(Error::Unsupported);
+                }
+                LeaveRequest::Wait {
+                    park: Park::Tick(wait),
+                    next: OccupancyId(occupancy.id.0.checked_add(1).ok_or(Error::Capacity)?),
+                }
+            }
             LeaveDestination::Release => LeaveRequest::Release,
         });
         Ok(())
@@ -536,7 +604,7 @@ impl RoomState {
     /// An ordinary departure may never consume an outstanding funded Charge.
     pub(crate) fn check_unfunded(&self, occupancy: Occupancy) -> Result<(), Error> {
         self.check_occupied(occupancy)?;
-        let participant = self.participants[occupancy.participation.0]
+        let participant = self.participants[occupancy.participation.slot]
             .as_ref()
             .expect("participant");
         if participant.queue != Queue::Ordinary {
@@ -565,85 +633,18 @@ impl RoomState {
                 self.enqueue(slot);
             }
             LeaveRequest::Release => self.units[slot] = None,
-            LeaveRequest::Wait { tock, next } => {
+            LeaveRequest::Wait { park, next } => {
                 entry.placement = Placement::Waiting {
                     occupancy,
-                    tock,
+                    park,
                     next,
                 };
             }
         }
-        self.participants[occupancy.participation.0]
+        self.participants[occupancy.participation.slot]
             .as_mut()
             .expect("participant")
             .occupied = None;
         Ok(())
-    }
-
-    #[cfg(target_arch = "riscv64")]
-    pub(crate) fn ready_after(&self, original: Occupancy) -> bool {
-        self.units.iter().flatten().any(|entry| {
-            entry.unit == original.unit
-                && entry.admission == original.admission
-                && matches!(entry.placement, Placement::Ready(next) if Some(next.0) == original.id.0.checked_add(1))
-        })
-    }
-
-    /// A previously woken fault lost its eligibility before the next entry.
-    /// Its same prepaid admission can return to Waiting with a fresh Tock.
-    #[cfg(target_arch = "riscv64")]
-    pub(crate) fn rearm_after(&mut self, original: Occupancy, tock: TockId) -> Result<(), Error> {
-        let index = self.ready[..self.ready_len].iter().position(|&slot| {
-            self.units[slot].as_ref().is_some_and(|entry| entry.unit == original.unit
-                && entry.admission == original.admission
-                && matches!(entry.placement, Placement::Ready(next) if Some(next.0) == original.id.0.checked_add(1)))
-        }).ok_or(Error::Gone)?;
-        let entry = self.units[self.ready[index]]
-            .as_mut()
-            .expect("ready admission");
-        let Placement::Ready(next) = entry.placement else {
-            unreachable!("matched Ready");
-        };
-        entry.placement = Placement::Waiting {
-            occupancy: original,
-            tock,
-            next,
-        };
-        self.ready.copy_within(index + 1..self.ready_len, index);
-        self.ready_len -= 1;
-        Ok(())
-    }
-
-    pub(crate) fn settle_timeout(
-        &mut self,
-        occupancy: Occupancy,
-        tock: TockId,
-    ) -> Result<(), Error> {
-        let slot = self
-            .units
-            .iter()
-            .position(|entry| {
-                entry.as_ref().is_some_and(|entry| {
-                    entry.unit == occupancy.unit && entry.admission == occupancy.admission
-                })
-            })
-            .ok_or(Error::Gone)?;
-        let entry = self.units[slot].as_mut().expect("indexed admission");
-        match entry.placement {
-            Placement::Occupied {
-                occupancy: original,
-                leave: Some(LeaveRequest::Wait { tock: waiting, .. }),
-            } if original == occupancy && waiting == tock => Err(Error::Busy),
-            Placement::Waiting {
-                occupancy: original,
-                tock: waiting,
-                next,
-            } if original == occupancy && waiting == tock => {
-                entry.placement = Placement::Ready(next);
-                self.enqueue(slot);
-                Ok(())
-            }
-            _ => Err(Error::Gone),
-        }
     }
 }

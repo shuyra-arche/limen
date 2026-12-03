@@ -39,6 +39,8 @@ use uefi_fixture::q35;
 mod hardware;
 #[path = "x86_64_stop.rs"]
 mod native_stop;
+#[path = "tick_deadline.rs"]
+mod tick_deadline;
 
 const VECTOR: u8 = 0xf2;
 const EARLY: Duration = Duration::from_millis(200);
@@ -283,6 +285,18 @@ fn schedule(initial: &'static Initial) -> ! {
                     Ok(None)
                 );
                 assert_eq!(execution.dispatchers.pending_leave(), Ok(None));
+                tick_deadline::check(
+                    execution,
+                    hpet().clock(),
+                    |current| tick_deadline::listener(current, hpet().clock(), sign()),
+                    &mut RECEPTION.owner(),
+                    |receiver| {
+                        receiver.with_timer(|timer| {
+                            tick_deadline::service(execution, sign(), timer).unwrap()
+                        })
+                    },
+                    |receiver| receive_next(receiver.captured.load(Ordering::Acquire)),
+                );
                 native_stop::check(execution);
                 write(
                     "PASS x86-sign-deadline hpet=1 calibrated=1 advanced=1 native-irq=1 resumed=2 leaves=4\n",

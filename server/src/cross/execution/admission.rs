@@ -7,7 +7,9 @@ use crate::{
         nest::{ContextId, ContextPermit},
         pend::{HOLDING_TURNS, HoldingAccess},
         room::{AdmissionId, Admissions, Occupancy, Participants, Processors, Room},
-        unit::{self, ExecutionMemory, KernelProfile, Queue, Stacks, UnitId, UnitRecord, Units},
+        unit::{
+            self, ExecutionMemory, KernelProfile, Origin, Queue, Stacks, UnitId, UnitRecord, Units,
+        },
     },
     metal::{
         processor::treaty::{self, DispatchSet, Dispatchers, LocalExecution, Major, ProcessorId},
@@ -16,7 +18,8 @@ use crate::{
 };
 
 use super::{
-    Entry, Error, KernelBinding, UnitPool, current::start, dispatch::dispatcher, with_unit_room,
+    Current, Entry, Error, KernelBinding, UnitPool, current::start, dispatch::dispatcher,
+    with_unit_room,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -120,6 +123,70 @@ pub unsafe fn create(units: &UnitPool, entry: Entry) -> Result<UnitId, Error> {
     create_unit(units, entry, Some(processor), None, None)
 }
 
+/// Publish a fixed-local direct Unit with a trusted appointment of its
+/// supervisor. The original supervisor and child share the same Unit pool.
+/// The relationship stays observable until the child finishes, even if the
+/// supervisor returns first.
+///
+/// # Safety
+/// The caller appoints the supervisor and entry for this trusted platform.
+/// The processor, stack and native execution obligations are those of `create`.
+pub unsafe fn create_supervised(
+    units: &UnitPool,
+    entry: Entry,
+    supervisor: UnitId,
+) -> Result<UnitId, Error> {
+    let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+    let binding = ordinary_binding(entry, Some(processor));
+    let origin = Origin {
+        creator: None,
+        supervisor: Some(supervisor),
+    };
+    publish_with_plan(
+        units,
+        binding,
+        None,
+        None,
+        None,
+        origin,
+        &mut TurnWorkspace::<1>::new(),
+    )
+}
+
+impl Current {
+    /// Create a fixed-local direct Unit from this actual execution. The
+    /// creator's identity is recorded by value. Supervision is optional and
+    /// the child receives neither its creator's Cage nor control of its peers.
+    ///
+    /// # Safety
+    /// The caller appoints the entry and any supervisor under the same trusted
+    /// contract as `create_supervised`. The entry must satisfy `create`.
+    pub unsafe fn create_child(
+        &self,
+        entry: Entry,
+        supervisor: Option<UnitId>,
+    ) -> Result<UnitId, Error> {
+        if self.units.profile != KernelProfile::Direct {
+            return Err(Error::Unsupported);
+        }
+        let occupancy = self.occupancy()?;
+        let processor = treaty::try_current_processor().ok_or(Error::Protection)?;
+        let origin = Origin {
+            creator: Some(self.id()),
+            supervisor,
+        };
+        with_unit_room(self.units, self.room, |units, room| {
+            room.check_occupied(occupancy)?;
+            let id = units.vacant()?;
+            let binding = ordinary_binding(entry, Some(processor));
+            units
+                .publish(id, binding, origin, start)
+                .map_err(|(_, error)| error)?;
+            Ok(id)
+        })
+    }
+}
+
 /// Construct a Unit eligible to resume on any attached compatible processor.
 ///
 /// # Safety
@@ -217,6 +284,7 @@ pub unsafe fn create_with_context_permit(
         cage,
         Some(native),
         Some(permit),
+        Origin::default(),
         &mut workspace,
     )
 }
@@ -256,7 +324,15 @@ pub(super) fn publish_unit_with_space(
     memory: Option<Binding>,
 ) -> Result<UnitId, Error> {
     let mut workspace = TurnWorkspace::<{ 4 + UNIT_PROJECTION_TURNS }>::new();
-    publish_with_plan(units, binding, space, memory, None, &mut workspace)
+    publish_with_plan(
+        units,
+        binding,
+        space,
+        memory,
+        None,
+        Origin::default(),
+        &mut workspace,
+    )
 }
 
 fn publish_with_plan<'a, const N: usize>(
@@ -265,6 +341,7 @@ fn publish_with_plan<'a, const N: usize>(
     space: Option<CageRef>,
     memory: Option<Binding>,
     grant: Option<HoldingAccess<ContextPermit>>,
+    origin: Origin,
     workspace: &mut TurnWorkspace<'a, N>,
 ) -> Result<UnitId, Error> {
     if memory.is_some() != (units.profile == KernelProfile::Context) {
@@ -329,7 +406,7 @@ fn publish_with_plan<'a, const N: usize>(
             if let Err((binding, error)) = held
                 .access(&units.state)
                 .expect("Unit owner")
-                .publish(unit, binding, start)
+                .publish(unit, binding, origin, start)
             {
                 if let Some(space) = binding.cage {
                     space.release(held);

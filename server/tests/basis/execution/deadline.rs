@@ -36,6 +36,8 @@ mod native_stop;
 mod reception;
 #[path = "riscv_timer.rs"]
 mod setup;
+#[path = "tick_deadline.rs"]
+mod tick_deadline;
 
 use setup::{Prepared, check_comparison, clear_inherited, counter, execution};
 
@@ -185,6 +187,24 @@ fn schedule(
     );
     write("PASS sign-deadline armed=2 advanced=1 irq=2 resumed=2 leaves=4 route=");
     write(if direct { "sstc\n" } else { "sbi-time\n" });
+    tick_deadline::check(
+        execution,
+        clock,
+        |current| {
+            let sign = unsafe { (&*(&raw const SIGN)).assume_init_ref() };
+            tick_deadline::listener(current, counter().clock(), sign)
+        },
+        &mut timer,
+        |timer| match tick_deadline::service(execution, sign, timer) {
+            Err(DeadlineError::Timer(Failure::Busy))
+                if timer.pending_effect() == Ok(Some(TimerEffect::Clearing)) =>
+            {
+                DeadlineProgress::Recheck
+            }
+            result => result.unwrap(),
+        },
+        |timer| reception::receive(timer, timer.counter().unwrap() + 4 * hertz),
+    );
     if direct {
         native_stop::check(execution, &mut timer);
     }

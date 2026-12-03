@@ -18,6 +18,7 @@ use crate::{
         cage::{CageBinding, CageRef},
         nest::{ContextId, ExecutionRef, NestId},
         room::FundId,
+        sign::{TickOutcome, TickWaitId},
     },
     metal::processor::treaty::{ProcessorId, extension::Lease},
 };
@@ -68,6 +69,8 @@ pub enum Error {
     NotLive,
     NotEnding,
     NotEnded,
+    MembersRemaining,
+    WaitResult,
 }
 
 impl From<TurnAcquireError> for Error {
@@ -84,22 +87,40 @@ enum State<Binding> {
     Ended(End),
 }
 
+/// Creation identities are historical values. Neither role grants authority
+/// over the child or retains its creator's record.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Origin {
+    pub creator: Option<UnitId>,
+    pub supervisor: Option<UnitId>,
+}
+
 /// Actual resident Unit record storage, supplied independently of stacks.
 pub struct UnitRecord<Binding> {
     generation: Option<NonZeroU64>,
     state: State<Bound<Binding>>,
+    origin: Origin,
+    // The two-stack kernel profile can admit one other live Unit at a time.
+    // This prepaid edge survives the supervisor's own Ended commit.
+    member: Option<UnitId>,
 }
 
 impl<Binding> UnitRecord<Binding> {
     pub const EMPTY: Self = Self {
         generation: None,
         state: State::Vacant(None),
+        origin: Origin {
+            creator: None,
+            supervisor: None,
+        },
+        member: None,
     };
 }
 
 struct Bound<Binding> {
     binding: Binding,
     stack: StackLease,
+    tick_result: Option<(TickWaitId, TickOutcome)>,
 }
 
 /// The placement policy supplied for this Unit pool.
@@ -183,6 +204,25 @@ impl<Binding: 'static> Pool<Binding> {
 
     pub fn lifecycle(&self, unit: UnitId) -> Result<Lifecycle, Error> {
         self.state.acquire(|units| units.lifecycle(unit))?
+    }
+
+    pub fn origin(&self, unit: UnitId) -> Result<Origin, Error> {
+        self.state.acquire(|units| Ok(units.record(unit)?.origin))?
+    }
+
+    /// Sample the exact outstanding direct member in this fixed stack profile.
+    pub fn member(&self, supervisor: UnitId) -> Result<Option<UnitId>, Error> {
+        self.state
+            .acquire(|units| Ok(units.record(supervisor)?.member))?
+    }
+
+    /// Closing admission at BeginEnd and settling the last direct edge are
+    /// independent of publishing the supervisor's own End.
+    pub fn drained(&self, supervisor: UnitId) -> Result<bool, Error> {
+        self.state.acquire(|units| {
+            let record = units.record(supervisor)?;
+            Ok(!matches!(record.state, State::Live(_)) && record.member.is_none())
+        })?
     }
 
     pub fn reap(&self, unit: UnitId) -> Result<End, Error> {
@@ -282,6 +322,7 @@ impl<Binding: 'static> Units<Binding> {
         &mut self,
         id: UnitId,
         binding: Binding,
+        origin: Origin,
         start: extern "C" fn(*const ()) -> !,
     ) -> Result<(), (Binding, Error)> {
         let vacant = match self.vacant() {
@@ -292,18 +333,46 @@ impl<Binding: 'static> Units<Binding> {
         let State::Vacant(next) = self.records[id.slot()].state else {
             unreachable!("validated free record");
         };
+        if let Err(error) = self.check_origin(origin) {
+            return Err((binding, error));
+        }
         let Some(stack) = self.stacks.claim(start) else {
             return Err((binding, Error::Capacity));
         };
+        if let Some(supervisor) = origin.supervisor {
+            self.records[supervisor.slot()].member = Some(id);
+        }
         self.free = next;
         self.records[id.slot()] = UnitRecord {
             generation: Some(id.generation),
-            state: State::Live(Bound { binding, stack }),
+            state: State::Live(Bound {
+                binding,
+                stack,
+                tick_result: None,
+            }),
+            origin,
+            member: None,
         };
         Ok(())
     }
 
-    fn record(&mut self, id: UnitId) -> Result<&mut State<Bound<Binding>>, Error> {
+    fn check_origin(&mut self, origin: Origin) -> Result<(), Error> {
+        if let Some(creator) = origin.creator {
+            self.live(creator)?;
+        }
+        if let Some(supervisor) = origin.supervisor {
+            let parent = self.record(supervisor)?;
+            if !matches!(parent.state, State::Live(_)) {
+                return Err(Error::NotLive);
+            }
+            if parent.member.is_some() {
+                return Err(Error::Capacity);
+            }
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, id: UnitId) -> Result<&mut UnitRecord<Binding>, Error> {
         if self.scope != id.scope {
             return Err(Error::Gone);
         }
@@ -313,11 +382,11 @@ impl<Binding: 'static> Units<Binding> {
         {
             return Err(Error::Gone);
         }
-        Ok(&mut slot.state)
+        Ok(slot)
     }
 
     pub(crate) fn lifecycle(&mut self, id: UnitId) -> Result<Lifecycle, Error> {
-        Ok(match self.record(id)? {
+        Ok(match &mut self.record(id)?.state {
             State::Live(_) => Lifecycle::Live,
             State::Ending { .. } => Lifecycle::Ending,
             State::Ended(end) => Lifecycle::Ended(*end),
@@ -326,7 +395,7 @@ impl<Binding: 'static> Units<Binding> {
     }
 
     pub(crate) fn binding(&mut self, id: UnitId) -> Result<Option<&Binding>, Error> {
-        Ok(match self.record(id)? {
+        Ok(match &mut self.record(id)?.state {
             State::Live(bound) | State::Ending { binding: bound, .. } => Some(&bound.binding),
             State::Ended(_) => None,
             State::Vacant(_) | State::Retired => unreachable!(),
@@ -335,27 +404,60 @@ impl<Binding: 'static> Units<Binding> {
 
     #[cfg(target_arch = "riscv64")]
     pub(crate) fn ending_binding_mut(&mut self, id: UnitId) -> Result<&mut Binding, Error> {
-        match self.record(id)? {
+        match &mut self.record(id)?.state {
             State::Ending { binding, .. } => Ok(&mut binding.binding),
             _ => Err(Error::NotEnding),
         }
     }
     #[cfg(target_arch = "riscv64")]
     pub(crate) fn live_binding_mut(&mut self, id: UnitId) -> Result<&mut Binding, Error> {
-        match self.record(id)? {
+        match &mut self.record(id)?.state {
             State::Live(bound) => Ok(&mut bound.binding),
             _ => Err(Error::NotLive),
         }
     }
     pub(crate) fn live(&mut self, id: UnitId) -> Result<(&Binding, &'static Continuation), Error> {
-        match self.record(id)? {
+        match &mut self.record(id)?.state {
             State::Live(bound) => Ok((&bound.binding, bound.stack.context())),
             _ => Err(Error::NotLive),
         }
     }
 
+    fn tick_result(&mut self, id: UnitId) -> Result<&mut Option<(TickWaitId, TickOutcome)>, Error> {
+        match &mut self.record(id)?.state {
+            State::Live(bound) => Ok(&mut bound.tick_result),
+            _ => Err(Error::NotLive),
+        }
+    }
+
+    pub(crate) fn check_tick_result_slot(&mut self, id: UnitId) -> Result<(), Error> {
+        if self.tick_result(id)?.is_some() {
+            return Err(Error::WaitResult);
+        }
+        Ok(())
+    }
+
+    /// The settlement owner checked the live destination and its empty result
+    /// slot under this same Turn before committing the Room transition.
+    pub(crate) fn set_tick_result(&mut self, id: UnitId, wait: TickWaitId, outcome: TickOutcome) {
+        let slot = self.tick_result(id).expect("validated live continuation");
+        assert!(slot.is_none());
+        *slot = Some((wait, outcome));
+    }
+
+    pub(crate) fn take_tick_result(
+        &mut self,
+        id: UnitId,
+        wait: TickWaitId,
+    ) -> Result<TickOutcome, Error> {
+        let slot = self.tick_result(id)?;
+        slot.take_if(|(original, _)| *original == wait)
+            .map(|(_, outcome)| outcome)
+            .ok_or(Error::WaitResult)
+    }
+
     pub(crate) fn begin_end(&mut self, id: UnitId, end: End) -> Result<(), Error> {
-        let state = self.record(id)?;
+        let state = &mut self.record(id)?.state;
         match state {
             State::Live(_) => {}
             State::Ending { end: accepted, .. } | State::Ended(accepted) if *accepted == end => {
@@ -375,7 +477,9 @@ impl<Binding: 'static> Units<Binding> {
     /// The caller holds the protection that proves Room has released the
     /// admission and Metal no longer holds any use of the continuation.
     pub(crate) unsafe fn finish_end(&mut self, id: UnitId) -> Result<Option<Binding>, Error> {
-        let state = self.record(id)?;
+        let record = self.record(id)?;
+        let supervisor = record.origin.supervisor;
+        let state = &mut record.state;
         let end = match state {
             State::Ending { end, .. } => *end,
             State::Ended(_) => return Ok(None),
@@ -386,20 +490,29 @@ impl<Binding: 'static> Units<Binding> {
         };
         // Clear and return the continuation before the protected End can be read.
         unsafe { self.stacks.release(binding.stack) };
+        if let Some(supervisor) = supervisor {
+            let parent = self
+                .record(supervisor)
+                .expect("original supervisor retained by edge");
+            assert_eq!(parent.member.take(), Some(id));
+        }
         Ok(Some(binding.binding))
     }
 
     pub(crate) fn reap(&mut self, id: UnitId) -> Result<End, Error> {
         let free = self.free;
-        let state = self.record(id)?;
-        let State::Ended(end) = *state else {
+        let record = self.record(id)?;
+        let State::Ended(end) = record.state else {
             return Err(Error::NotEnded);
         };
+        if record.member.is_some() {
+            return Err(Error::MembersRemaining);
+        }
         if id.generation.get() == u64::MAX {
-            *state = State::Retired;
+            record.state = State::Retired;
             self.retired += 1;
         } else {
-            *state = State::Vacant(free);
+            record.state = State::Vacant(free);
             self.free = Some(id.slot);
         }
         Ok(end)

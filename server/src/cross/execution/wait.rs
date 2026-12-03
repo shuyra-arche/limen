@@ -3,7 +3,7 @@
 use crate::{
     basis::{
         room::{self, LeaveDestination, Occupancy, Room, RoomState},
-        sign::{Deadlines, Sign},
+        sign::{Deadlines, Sign, TockId},
         unit::Queue,
     },
     metal::{
@@ -97,24 +97,40 @@ pub(super) fn settle_deadlines<const N: usize>(
     budget: usize,
 ) -> Result<(Option<u64>, bool), Error> {
     with_room_sign(room, sign, |room, deadlines| {
+        // The mixed service can visit every member of this same heap. Let
+        // it own the Due cursor while any finite Tick registration is live;
+        // alternating budget-one passes must never keep skipping each other.
+        if deadlines.mixed() {
+            return Ok((deadlines.earliest(), deadlines.due().is_some()));
+        }
         let lower = sign.clock.sample().ok_or(Error::Timing)?.count();
         deadlines.discover_due(lower, budget);
         for _ in 0..budget {
             let Some((tock, occupancy, _)) = deadlines.due() else {
                 break;
             };
-            match room.settle_timeout(occupancy, tock) {
-                Ok(()) => deadlines
-                    .retire_due(tock, occupancy)
-                    .expect("observed exact Due"),
-                Err(room::Error::Busy) => deadlines
-                    .rotate_due(tock, occupancy)
-                    .expect("observed exact Due"),
-                Err(error) => return Err(error.into()),
-            }
+            settle_pure(room, deadlines, occupancy, tock)?;
         }
         Ok((deadlines.earliest(), deadlines.due().is_some()))
     })
+}
+
+pub(super) fn settle_pure<const N: usize>(
+    room: &mut RoomState,
+    deadlines: &mut Deadlines<Occupancy, N>,
+    occupancy: Occupancy,
+    tock: TockId,
+) -> Result<(), Error> {
+    match room.settle_timeout(occupancy, tock) {
+        Ok(()) => deadlines
+            .retire_due(tock, occupancy)
+            .expect("observed exact Due"),
+        Err(room::Error::Busy) => deadlines
+            .rotate_due(tock, occupancy)
+            .expect("observed exact Due"),
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
 }
 
 fn with_room_sign<const N: usize, R>(

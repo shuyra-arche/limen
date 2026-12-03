@@ -8,10 +8,13 @@ pub mod fault;
 mod fund;
 mod segment;
 mod termination;
+mod tick;
+mod timed_tick;
 mod wait;
 pub use admission::{
     EstablishError, EstablishFailure, attach, create, create_in_cage, create_in_cpu_context,
-    create_local, create_migratable, create_with_context_permit, establish, submit,
+    create_local, create_migratable, create_supervised, create_with_context_permit, establish,
+    submit,
 };
 pub use current::Current;
 #[cfg(target_arch = "riscv64")]
@@ -24,6 +27,8 @@ pub use fund::{
 };
 pub use segment::create_segment;
 pub use termination::{finish_end, stop_dormant, stop_ready_fixed};
+pub use tick::{TickProgress, service_tick, stop_tick_wait, withdraw_tick};
+pub use timed_tick::service_tick_deadlines;
 pub use wait::{DeadlineError, DeadlineProgress, service_deadlines};
 
 use crate::{
@@ -81,6 +86,8 @@ impl From<unit::Error> for Error {
             unit::Error::NotLive => Self::UnitNotLive,
             unit::Error::NotEnding => Self::UnitNotEnding,
             unit::Error::NotEnded => Self::UnitNotEnded,
+            unit::Error::MembersRemaining => Self::Busy,
+            unit::Error::WaitResult => Self::State,
         }
     }
 }

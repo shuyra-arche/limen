@@ -16,12 +16,18 @@ mod interrupt;
 mod interrupt;
 #[path = "../../../entry/boot/material/memory.rs"]
 mod memory;
+#[path = "../../room/participation.rs"]
+mod participation;
 #[cfg(target_arch = "riscv64")]
 mod pool;
 #[cfg(target_arch = "riscv64")]
 #[path = "../../../entry/boot/material/pool.rs"]
 mod pool_material;
 mod retirement;
+#[path = "../../unit/supervision.rs"]
+mod supervision;
+#[path = "../tick.rs"]
+mod tick;
 #[cfg(target_os = "uefi")]
 #[path = "../../../entry/boot/material/window.rs"]
 mod window;
@@ -435,13 +441,7 @@ fn schedule(initial: &'static Initial) -> ! {
     let initial = dispatch(a);
     assert_eq!(initial.admission(), a_admission);
     assert_eq!(execution.units.lifecycle(a), Ok(Lifecycle::Live));
-    handoff::vacate(
-        &execution.units,
-        &execution.room,
-        &execution.dispatchers,
-        initial,
-    )
-    .expect("return to ready");
+    participation::detach_after_leave(execution, initial);
 
     let leaving = dispatch(b);
     assert_eq!(leaving.admission(), b_admission);
@@ -543,7 +543,9 @@ fn schedule(initial: &'static Initial) -> ! {
         ),
         Ok(None)
     );
+    supervision::check();
     assert_eq!(SEQUENCE.load(Relaxed), 4);
+    tick::check();
 
     #[cfg(target_arch = "riscv64")]
     write(concat!(

@@ -12,13 +12,18 @@ use crate::{
 
 use super::{Error, UnitPool, admission::settlement_nodes, with_unit_room};
 
-/// Select cancellation for a Unit that has never been admitted to Room.
-/// A successful submission wins against this operation. After a
-/// cancellation, use `finish_end` and `reap` to release the slot.
+/// Select cancellation for a dormant Unit with an abandonable continuation.
+/// An active admission or a withdrawn wait with an undelivered continuation
+/// result retains the Unit. Finish and reap a cancelled Unit separately.
 pub fn stop_dormant(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Error> {
     with_unit_room(units, room, |units, room| {
         if room.admitted(unit) {
             return Err(Error::Busy);
+        }
+        if units.lifecycle(unit)? == unit::Lifecycle::Live {
+            units
+                .check_tick_result_slot(unit)
+                .map_err(|_| Error::Busy)?;
         }
         units.begin_end(unit, End::Cancelled).map_err(Error::from)
     })

@@ -80,7 +80,9 @@ fn description_sample(processor: ProcessorId) -> (&'static DescriptionSample, Oc
                 .access_pair(&sample.units.state, &sample.room.state)
                 .unwrap();
             let unit = units.vacant().unwrap();
-            units.publish(unit, (), never_entered).unwrap();
+            units
+                .publish(unit, (), unit::Origin::default(), never_entered)
+                .unwrap();
             room.attach(processor).unwrap();
             room.submit(
                 unit,

@@ -140,9 +140,7 @@ impl RoomState {
         sign: SignId,
         records: &'static mut [PeriodRecord],
     ) {
-        let slot = &mut self.participants[fund.participant.0];
-        assert!(slot.is_none());
-        let mut participant = Participant::new(processor);
+        let mut participant = Participant::new(processor, fund.participant.round);
         participant.queue = Queue::Funded(fund);
         let periods = Periods::new(fund, schedule.quota, records);
         participant.fund = Some(Fund {
@@ -150,13 +148,13 @@ impl RoomState {
             sign,
             periods,
         });
-        *slot = Some(participant);
+        self.install_participant(fund.participant, participant);
     }
 
     pub(crate) fn fund(&self, processor: ProcessorId, id: FundId) -> Result<&Fund, Error> {
         let slot = self
             .participants
-            .get(id.participant.0)
+            .get(id.participant.slot)
             .and_then(Option::as_ref)
             .filter(|slot| slot.processor == processor && slot.queue == Queue::Funded(id))
             .ok_or(Error::Gone)?;
@@ -250,7 +248,7 @@ impl RoomState {
         let occupancy = leave.occupancy();
         let index = occupancy.participation;
         let slot = self.active(occupancy)?;
-        if self.participants[index.0]
+        if self.participants[index.slot]
             .as_ref()
             .expect("participant")
             .queue
@@ -293,14 +291,14 @@ impl RoomState {
     }
 
     fn periods(&self, id: super::ParticipationId) -> &Periods {
-        self.participants[id.0]
+        self.participants[id.slot]
             .as_ref()
             .and_then(|p| p.fund.as_ref().map(|fund| &fund.periods))
             .expect("funded participant")
     }
 
     fn periods_mut(&mut self, id: super::ParticipationId) -> &mut Periods {
-        self.participants[id.0]
+        self.participants[id.slot]
             .as_mut()
             .and_then(|p| p.fund.as_mut().map(|fund| &mut fund.periods))
             .expect("funded participant")

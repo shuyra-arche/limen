@@ -28,6 +28,8 @@ mod native_stop;
 mod reception;
 #[path = "aarch64_timer.rs"]
 mod setup;
+#[path = "tick_deadline.rs"]
+mod tick_deadline;
 
 static mut SIGN: MaybeUninit<Sign<'static, 2, Occupancy>> = MaybeUninit::uninit();
 
@@ -176,7 +178,22 @@ fn schedule(
         Ok(None)
     );
 
-    native_stop::check(execution, counter.clock(), &mut timer);
+    let clock = counter.clock();
+    tick_deadline::check(
+        execution,
+        clock,
+        |current| {
+            let sign = unsafe { (&*(&raw const SIGN)).assume_init_ref() };
+            tick_deadline::listener(current, unsafe { setup::counter() }.clock(), sign)
+        },
+        &mut timer,
+        |timer| tick_deadline::service(execution, sign, timer).unwrap(),
+        |timer| {
+            let until = clock.sample().unwrap().count() + 4 * clock.frequency().get();
+            reception::receive(timer, until)
+        },
+    );
+    native_stop::check(execution, clock, &mut timer);
     assert_eq!(unsafe { timer.settle_idle() }, Ok(ReminderProgress::Idle));
     drop(timer);
     assert_eq!(receiver.state(), Reception::Empty);
