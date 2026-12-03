@@ -2,7 +2,7 @@
 
 use core::{num::NonZeroU64, ptr};
 
-use super::{CreateInput, Creation, Error, PreparedCage, PreparedExecution, UnitReservation};
+use super::{Creation, Error, PreparedCage, PreparedExecution, Request, UnitReservation};
 use crate::{
     basis::{cage::CageOwner, unit::UnitId},
     metal::sync::treaty::TurnLock,
@@ -33,12 +33,12 @@ pub(super) struct Materials {
 pub(super) enum Stage {
     Vacant,
     Prepared {
-        request: CreateInput,
+        request: Request,
         worker: NonZeroU64,
         materials: Materials,
     },
-    Published(CreateInput, CreateReceipt),
-    Cancelled(CreateInput),
+    Published(Request, CreateReceipt),
+    Cancelled(Request),
 }
 
 pub(super) struct Record {
@@ -148,7 +148,7 @@ impl CreateKey {
     pub(super) fn existing(
         self,
         record: &Record,
-        request: CreateInput,
+        request: &Request,
     ) -> Result<Option<Creation>, Error> {
         self.check(record)?;
         let (original, outcome) = match &record.stage {
@@ -175,7 +175,7 @@ pub struct PreparedUnit {
 }
 
 impl PreparedUnit {
-    pub(super) fn request(&self, record: &Record) -> Result<CreateInput, Error> {
+    pub(super) fn request(&self, record: &Record) -> Result<Request, Error> {
         self.key.check(record)?;
         match &record.stage {
             Stage::Prepared {

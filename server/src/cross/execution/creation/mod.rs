@@ -12,8 +12,8 @@ use super::{
 };
 use crate::{
     basis::{
-        cage::{CageTarget, PreparedCage},
-        nest::{PreparedExecution, UNIT_VIEW_LIMIT, mapping::ContextViews},
+        cage::{self, CageBind, CageTarget, PreparedCage},
+        nest::{self, ContextPermit, PreparedExecution, UNIT_VIEW_LIMIT, mapping::ContextViews},
         pend::{HOLDING_TURNS, HoldingAccess},
         room::{Occupancy, Room},
         unit::{
@@ -33,7 +33,60 @@ use state::{Materials, Stage};
 
 /// Identity of an appointed kernel entry. Replays refer to the same descriptor
 /// even if the compiler merges machine code for two different functions.
-pub struct KernelStart(pub fn(&mut Current) -> u64);
+pub struct KernelStart {
+    entry: fn(&mut Current) -> u64,
+    stoppable: bool,
+}
+
+impl KernelStart {
+    pub const fn new(entry: fn(&mut Current) -> u64) -> Self {
+        Self {
+            entry,
+            stoppable: false,
+        }
+    }
+
+    /// Appoint an entry whose stack may be abandoned at cooperative Yield
+    /// or Wait, including a suspension subsequently withdrawn from its Room.
+    ///
+    /// # Safety
+    /// Every effect, obligation, guard and borrow still needed at a terminal
+    /// suspension must already be settled or live independently of the stack.
+    pub const unsafe fn stoppable(entry: fn(&mut Current) -> u64) -> Self {
+        Self {
+            entry,
+            stoppable: true,
+        }
+    }
+}
+
+/// Exact independently revocable branches for an admission made by a Unit.
+#[derive(Clone, Copy)]
+pub struct CreatePermits {
+    pub supervisor: HoldingAccess<UnitPermit>,
+    pub cage: Option<HoldingAccess<CageBind>>,
+    pub context: Option<HoldingAccess<ContextPermit>>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct BindingPermits {
+    cage: Option<HoldingAccess<CageBind>>,
+    context: Option<HoldingAccess<ContextPermit>>,
+}
+
+#[derive(Clone, Copy)]
+struct Request {
+    input: CreateInput,
+    delegated: Option<BindingPermits>,
+}
+
+impl core::ops::Deref for Request {
+    type Target = CreateInput;
+
+    fn deref(&self) -> &CreateInput {
+        &self.input
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct CreateInput {
@@ -48,10 +101,11 @@ pub struct CreateInput {
     pub supervisor_permit: Option<HoldingAccess<UnitPermit>>,
 }
 
-impl CreateInput {
-    fn matches(self, other: Self) -> bool {
+impl Request {
+    fn matches(&self, other: &Self) -> bool {
         let memory = |binding: Binding| (binding.context(), binding.original.id);
-        ptr::eq(self.units, other.units)
+        self.delegated == other.delegated
+            && ptr::eq(self.units, other.units)
             && ptr::eq(self.entry, other.entry)
             && self.processor == other.processor
             && self.origin == other.origin
@@ -62,7 +116,7 @@ impl CreateInput {
     }
 
     fn validate(
-        self,
+        &self,
         held: &mut TurnAccess<'_>,
         views: Option<&ContextViews<UNIT_VIEW_LIMIT>>,
         id: UnitId,
@@ -89,6 +143,20 @@ impl CreateInput {
                 return Err(Error::Protection);
             }
         }
+        if let Some(delegated) = self.delegated {
+            if let Some(grant) = delegated.cage {
+                let permit = grant.resolve(held).map_err(cage::Error::Pend)?;
+                if self.cage != Some(CageTarget::Existing(permit.reference())) {
+                    return Err(Error::Protection);
+                }
+            }
+            if let Some(grant) = delegated.context {
+                let permit = grant.resolve(held).map_err(nest::Error::Pend)?;
+                if !permit.admits_unit(self.memory.expect("delegated Context").context()) {
+                    return Err(Error::Protection);
+                }
+            }
+        }
         if let Some(issues) = &self.issues {
             issues.check(held).map_err(Error::Issue)?;
         }
@@ -111,7 +179,14 @@ pub enum Creation {
 /// satisfy the stack, native access and suspension contracts of `create` or
 /// `create_local` through the resulting Unit's termination.
 pub unsafe fn prepare_unit(key: CreateKey, request: CreateInput) -> Result<Creation, Error> {
-    prepare(key, request, None)
+    prepare(
+        key,
+        &Request {
+            input: request,
+            delegated: None,
+        },
+        None,
+    )
 }
 
 impl Current {
@@ -125,20 +200,69 @@ impl Current {
     pub unsafe fn prepare_child(
         &self,
         key: CreateKey,
+        request: CreateInput,
+    ) -> Result<Creation, Error> {
+        self.prepare_current(key, request, None)
+    }
+
+    /// Prepare a child using independently held admission permissions. Existing
+    /// Cage and Context selections require their exact BIND and ADMIT_UNIT
+    /// branches. Revocation closes publication of a pending preparation.
+    ///
+    /// # Safety
+    /// The kernel entry, stack, processor, Fresh supplies and promised startup
+    /// roles require the same trusted appointment as `prepare_child`.
+    pub unsafe fn prepare_delegated_child(
+        &self,
+        key: CreateKey,
         mut request: CreateInput,
+        permits: CreatePermits,
+    ) -> Result<Creation, Error> {
+        if request.origin.supervisor.is_none()
+            || request
+                .supervisor_permit
+                .is_some_and(|grant| grant != permits.supervisor)
+            || matches!(request.cage, Some(CageTarget::Existing(_))) != permits.cage.is_some()
+            || request.memory.is_some() != permits.context.is_some()
+        {
+            return Err(Error::Protection);
+        }
+        request.supervisor_permit = Some(permits.supervisor);
+        self.prepare_current(
+            key,
+            request,
+            Some(BindingPermits {
+                cage: permits.cage,
+                context: permits.context,
+            }),
+        )
+    }
+
+    fn prepare_current(
+        &self,
+        key: CreateKey,
+        mut request: CreateInput,
+        delegated: Option<BindingPermits>,
     ) -> Result<Creation, Error> {
         if !ptr::eq(request.units, self.units) {
             return Err(Error::Protection);
         }
         let occupancy = self.occupancy()?;
         request.origin.creator = Some(self.id());
-        prepare(key, request, Some((self.room, occupancy)))
+        prepare(
+            key,
+            &Request {
+                input: request,
+                delegated,
+            },
+            Some((self.room, occupancy)),
+        )
     }
 }
 
 fn prepare(
     key: CreateKey,
-    request: CreateInput,
+    request: &Request,
     caller: Option<(&'static Room, Occupancy)>,
 ) -> Result<Creation, Error> {
     if let Some(outcome) = key
@@ -176,7 +300,7 @@ fn prepare(
                 held.access(&request.units.state)
                     .expect("Unit owner")
                     .cancel_reserved(reservation);
-                held.access(&key.slot.0).expect("request").stage = Stage::Cancelled(request);
+                held.access(&key.slot.0).expect("request").stage = Stage::Cancelled(*request);
                 return Err(error.into());
             }
         };
@@ -197,13 +321,13 @@ fn prepare(
                 held.access(&request.units.state)
                     .expect("Unit owner")
                     .cancel_reserved(reservation);
-                held.access(&key.slot.0).expect("request").stage = Stage::Cancelled(request);
+                held.access(&key.slot.0).expect("request").stage = Stage::Cancelled(*request);
                 return Err(error.into());
             }
         };
         let worker = NonZeroU64::MIN;
         held.access(&key.slot.0).expect("request").stage = Stage::Prepared {
-            request,
+            request: *request,
             worker,
             materials: Materials {
                 unit: reservation,
@@ -221,7 +345,7 @@ pub fn publish_unit(prepared: PreparedUnit) -> Result<CreateReceipt, (Error, Pre
     let key = prepared.key;
     let publish = || {
         let request = key.slot.0.acquire(|record| prepared.request(record))??;
-        with_creation(key, request, None, |held, views| {
+        with_creation(key, &request, None, |held, views| {
             let record = held.access(&key.slot.0).expect("request");
             prepared.request(record)?;
             let Stage::Prepared { materials, .. } = &record.stage else {
@@ -236,7 +360,8 @@ pub fn publish_unit(prepared: PreparedUnit) -> Result<CreateReceipt, (Error, Pre
             else {
                 unreachable!("validated private preparation");
             };
-            let mut binding = ordinary_binding(request.entry.0, Some(request.processor));
+            let mut binding = ordinary_binding(request.entry.entry, Some(request.processor));
+            binding.stoppable = request.entry.stoppable;
             if let Some(cage) = &materials.cage {
                 match cage.bind(held) {
                     Ok(relation) => binding.cage = Some(relation),
@@ -346,16 +471,16 @@ type Views = ContextViews<UNIT_VIEW_LIMIT>;
 
 fn with_creation<R>(
     key: CreateKey,
-    request: CreateInput,
+    request: &Request,
     room: Option<&Room>,
     operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
 ) -> Result<R, Error> {
     if request.memory.is_some() {
-        with_workspace::<{ 6 + UNIT_PROJECTION_TURNS + ISSUE_TURNS + HOLDING_TURNS }, _>(
+        with_workspace::<{ 6 + UNIT_PROJECTION_TURNS + ISSUE_TURNS + 3 * HOLDING_TURNS }, _>(
             key, request, room, operation,
         )
     } else if request.issues.is_some() || request.supervisor_permit.is_some() {
-        with_workspace::<{ 4 + ISSUE_TURNS + HOLDING_TURNS }, _>(key, request, room, operation)
+        with_workspace::<{ 4 + ISSUE_TURNS + 2 * HOLDING_TURNS }, _>(key, request, room, operation)
     } else {
         with_workspace::<4, _>(key, request, room, operation)
     }
@@ -365,7 +490,7 @@ fn with_creation<R>(
 #[inline(never)]
 fn with_workspace<const N: usize, R>(
     key: CreateKey,
-    request: CreateInput,
+    request: &Request,
     room: Option<&Room>,
     operation: impl FnOnce(&mut TurnAccess<'_>, Option<&Views>) -> Result<R, Error>,
 ) -> Result<R, Error> {
@@ -391,6 +516,14 @@ fn with_workspace<const N: usize, R>(
         grant.plan(&mut plan).map_err(|error| {
             Error::Issue(crate::basis::unit::first_issue::IssueError::Pend(error))
         })?;
+    }
+    if let Some(delegated) = request.delegated {
+        if let Some(grant) = delegated.cage {
+            grant.plan(&mut plan).map_err(cage::Error::Pend)?;
+        }
+        if let Some(grant) = delegated.context {
+            grant.plan(&mut plan).map_err(nest::Error::Pend)?;
+        }
     }
     if let Some(issues) = &request.issues {
         issues.plan(&mut plan);
