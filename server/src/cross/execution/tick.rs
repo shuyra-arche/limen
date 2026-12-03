@@ -182,8 +182,10 @@ pub struct TickProgress {
 
 /// Visit up to `budget` Tick slots from the Tick's retained cursor. A resolved
 /// wait remains discoverable until Room has consumed its real machine leave.
-/// Retry `recheck` after progressing outstanding departures. As with idle Room
-/// observation, the caller arranges a wake or another check for later changes.
+/// Retry `recheck` after progressing outstanding departures. While a finite
+/// wait holds the Tick's service clock, route this recheck to
+/// `service_tick_deadlines` on that clock. The plain service leaves the
+/// shared cursor in place. Arrange a wake or another check for later changes.
 pub fn service_tick<const N: usize>(
     units: &UnitPool,
     room: &Room,
@@ -196,10 +198,11 @@ pub fn service_tick<const N: usize>(
     with_tick(units, room, tick, |held| {
         // A finite wait appoints the mixed service. Its single-slot cursor
         // must keep making progress even when plain service calls interleave.
-        if held.access(&tick.state).expect("Tick").clock().is_some() {
+        let observations = held.access(&tick.state).expect("Tick");
+        if observations.clock().is_some() {
             return Ok(TickProgress {
                 settled: 0,
-                recheck: true,
+                recheck: observations.needs_service(),
             });
         }
         settle_observations::<N, 0>(held, units, room, tick, None, budget.get())

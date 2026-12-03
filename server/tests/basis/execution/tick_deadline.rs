@@ -117,7 +117,13 @@ pub(super) fn check<T>(
     let event = enter().unwrap();
     assert_eq!(event.unit(), unit);
     assert_eq!(event.admission(), admission);
+    let plain_service =
+        || execution::service_tick(units, room, dispatchers, &TICK, NonZeroUsize::MIN).unwrap();
+    assert!(!plain_service().recheck);
     TICK.raise().unwrap();
+    let pending = plain_service();
+    assert_eq!(pending.settled, 0);
+    assert!(pending.recheck);
     assert_eq!(service(timer, &TICK), DeadlineProgress::Recheck);
     vacate(event);
 
