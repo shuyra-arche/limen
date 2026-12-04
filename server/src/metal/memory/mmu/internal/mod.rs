@@ -5,22 +5,16 @@ pub mod riscv64;
 pub mod x86_64;
 
 use super::descriptor;
-#[cfg(limen_target)]
 pub(crate) use descriptor::PAGE_BYTES;
 pub(super) mod format;
 pub use format::InternalFormat;
 pub(super) mod installation;
-#[cfg(limen_target)]
 mod native_installation;
 mod table;
 pub use table::{OwnedBranch, OwnedTable, map_leaf, read_private};
-#[cfg(limen_target)]
 pub mod usage;
-#[cfg(limen_target)]
 pub use usage::{Peer, SharedInstallation};
-#[cfg(limen_target)]
 pub use usage::{QualifiedRoot, Usage};
-#[cfg(limen_target)]
 pub use usage::{RootRetirement, Translation, TranslationPhase};
 
 #[cfg(all(limen_target, target_arch = "aarch64"))]
@@ -29,6 +23,11 @@ type Native<'scope> = aarch64::installation::NativeRoot;
 type Native<'scope> = riscv64::installation::NativeRoot<'scope>;
 #[cfg(all(limen_target, target_arch = "x86_64"))]
 type Native<'scope> = x86_64::installation::NativeRoot;
+
+#[cfg(not(limen_target))]
+mod unavailable;
+#[cfg(not(limen_target))]
+type Native<'scope> = unavailable::Unavailable;
 
 use super::{table::TableError, treaty::SwitchError};
 

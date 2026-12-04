@@ -170,8 +170,8 @@ unsafe impl NativeInstallation for NativeRoot {
         self.format
     }
 
-    unsafe fn observe() -> Controls {
-        unsafe { Controls::current() }
+    unsafe fn observe() -> Result<Controls, SwitchError> {
+        Ok(unsafe { Controls::current() })
     }
 
     fn physical_root(&self, controls: Controls) -> Option<PhysicalAddress> {
@@ -214,11 +214,11 @@ unsafe impl NativeInstallation for NativeRoot {
         self.prepare(previous, root)
     }
 
-    unsafe fn order_table() {
+    unsafe fn order_table(&self) {
         unsafe { asm!("dsb ishst", options(nostack, preserves_flags)) };
     }
 
-    unsafe fn synchronize_tree() {
+    unsafe fn synchronize_tree(&self) {
         unsafe {
             asm!(
                 "dsb ishst",
@@ -230,11 +230,11 @@ unsafe impl NativeInstallation for NativeRoot {
         }
     }
 
-    unsafe fn synchronize_instructions() {
+    unsafe fn synchronize_instructions(&self) {
         unsafe { asm!("dsb ish", "ic iallu", "dsb ish", "isb", options(nostack)) };
     }
 
-    unsafe fn synchronize_leaf(address: limen_treaty::model::InternalAddress) {
+    unsafe fn synchronize_leaf(&self, address: limen_treaty::model::InternalAddress) {
         let operand = (address.get() >> 12) & ((1u64 << 44) - 1);
         unsafe {
             asm!("dsb ish", "tlbi vaae1is, {operand}", "dsb ish", "isb",

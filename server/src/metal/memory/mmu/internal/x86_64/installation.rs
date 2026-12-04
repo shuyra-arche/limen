@@ -115,8 +115,8 @@ unsafe impl NativeInstallation for NativeRoot {
         self.format
     }
 
-    unsafe fn observe() -> Controls {
-        unsafe { Controls::current() }
+    unsafe fn observe() -> Result<Controls, SwitchError> {
+        Ok(unsafe { Controls::current() })
     }
 
     fn physical_root(&self, controls: Controls) -> Option<PhysicalAddress> {
@@ -145,11 +145,11 @@ unsafe impl NativeInstallation for NativeRoot {
         self.prepare(previous, root)
     }
 
-    unsafe fn order_table() {
+    unsafe fn order_table(&self) {
         unsafe { asm!("mfence", options(nostack, preserves_flags)) };
     }
 
-    unsafe fn synchronize_tree() {
+    unsafe fn synchronize_tree(&self) {
         unsafe {
             asm!(
                 "mfence", "mov {root}, cr3", "mov cr3, {root}", "mfence",
@@ -158,13 +158,13 @@ unsafe impl NativeInstallation for NativeRoot {
         }
     }
 
-    unsafe fn synchronize_instructions() {
+    unsafe fn synchronize_instructions(&self) {
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         let _ = __cpuid(0);
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
     }
 
-    unsafe fn synchronize_leaf(address: limen_treaty::model::InternalAddress) {
+    unsafe fn synchronize_leaf(&self, address: limen_treaty::model::InternalAddress) {
         unsafe {
             asm!("mfence", "invlpg [{address}]", "mfence",
                 address = in(reg) address.get(), options(nostack, preserves_flags));

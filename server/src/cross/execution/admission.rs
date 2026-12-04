@@ -1,21 +1,28 @@
-//! Submit and withdraw exact Unit admissions under the Unit and Room owners.
-
-use super::{Error, KernelBinding, UnitPool, with_unit_room};
-use crate::basis::{
-    room::{AdmissionId, Processors, Room, RoomState},
-    unit::{Queue, UnitId, Units},
+//! Admit the exact live Unit to its Room under both owners' Turns.
+use super::{Error, UnitPool, control::with_permit, with_unit_room};
+use crate::{
+    basis::{
+        room::{AdmissionId, Processors, Room, RoomState},
+        unit::{KernelBinding, Pool, Queue, Records, UnitId, UnitPermit, UnitRights},
+    },
+    cross::HoldingSource,
+    metal::sync::treaty::TurnMode,
 };
 
-pub fn submit(units: &UnitPool, room: &Room, unit: UnitId) -> Result<AdmissionId, Error> {
+pub fn submit<Entry, Native, Material, Supply>(
+    units: &Pool<KernelBinding<Entry, Native>, Material, Supply>,
+    room: &Room,
+    unit: UnitId,
+) -> Result<AdmissionId, Error> {
     with_unit_room(units, room, |units, room| submit_held(units, room, unit))
 }
 
-pub(super) fn submit_held(
-    units: &mut Units<KernelBinding>,
+fn submit_held<Entry, Native, Material, Supply>(
+    units: &mut Records<KernelBinding<Entry, Native>, Material, Supply>,
     room: &mut RoomState,
     unit: UnitId,
 ) -> Result<AdmissionId, Error> {
-    let binding = units.live(unit)?.0;
+    let binding = units.live_binding_mut(unit)?;
     let processors = match (&binding.extension, binding.affinity) {
         (Some(lease), _) => {
             let (original, peer) = lease.supply().processors();
@@ -25,6 +32,27 @@ pub(super) fn submit_held(
         (None, None) => Processors::Any,
     };
     Ok(room.submit(unit, processors, binding.queue)?)
+}
+
+pub fn submit_with_permit<'a, Entry, Native, Material, Supply>(
+    units: &Pool<KernelBinding<Entry, Native>, Material, Supply>,
+    room: &Room,
+    source: impl Into<HoldingSource<'a, UnitPermit>>,
+    mode: TurnMode,
+) -> Result<AdmissionId, Error> {
+    with_permit(
+        units,
+        Some(room),
+        source,
+        UnitRights::SUBMIT,
+        mode,
+        |unit, held| {
+            let (units, room) = held
+                .access_pair(&units.state, &room.state)
+                .expect("Unit and Room");
+            submit_held(units, room, unit)
+        },
+    )
 }
 
 /// Release an exact Ready admission of an ordinary cooperative Unit.
@@ -42,7 +70,6 @@ pub fn withdraw_ready(
         if binding.queue != Queue::Ordinary || binding.extension.is_some() {
             return Err(Error::Unsupported);
         }
-        #[cfg(target_arch = "riscv64")]
         if binding.fault.is_some() {
             return Err(Error::Unsupported);
         }

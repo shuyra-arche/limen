@@ -4,7 +4,6 @@ use core::{num::NonZeroU64, ptr};
 
 use super::{Member, WaitError};
 use crate::basis::pend::Registration;
-#[cfg(limen_target)]
 use crate::basis::pend::UseTarget;
 
 /// One incarnation of the source using this table. A Copy observation supply
@@ -121,7 +120,6 @@ impl<const N: usize> Registrations<N> {
         );
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn use_target(&self, local: RegistrationId) -> UseTarget {
         UseTarget::source_observation(
             ptr::from_ref(&self.records[local.slot]).addr(),
@@ -169,7 +167,6 @@ impl<const N: usize> Registrations<N> {
 }
 
 /// Capacity-independent access to a source's exact held registration table.
-#[cfg(limen_target)]
 pub(crate) trait LocalTable {
     fn use_target(&self, local: RegistrationId) -> UseTarget;
     fn linked_grant(
@@ -182,7 +179,6 @@ pub(crate) trait LocalTable {
     fn retire(&mut self, local: RegistrationId, member: Member);
 }
 
-#[cfg(limen_target)]
 impl<const N: usize> LocalTable for Registrations<N> {
     fn use_target(&self, local: RegistrationId) -> UseTarget {
         self.use_target(local)

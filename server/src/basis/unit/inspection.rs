@@ -163,7 +163,6 @@ impl<B, M> Record<B, M> {
 impl<B: 'static, M: 'static, S> Records<B, M, S> {
     /// A private candidate is not a live Unit. Match its next generation and
     /// reserved/vacant slot while the constructor holds the original pool.
-    #[cfg(limen_target)]
     pub(crate) fn check_initial_inspect(
         &self,
         candidate: UnitId,

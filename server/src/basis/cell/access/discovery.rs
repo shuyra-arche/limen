@@ -187,7 +187,6 @@ impl AccessCursor {
         }
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn slot(&self) -> &'static CellSlot {
         self.slot
     }
@@ -195,7 +194,6 @@ impl AccessCursor {
     /// The original Cell and consumer are jointly protected. Confirm that
     /// this exact discovered use still belongs to that consumer; an empty
     /// position in the same closed generation is already settled.
-    #[cfg(limen_target)]
     pub(crate) fn check_consumer(
         &self,
         held: &mut super::super::CellTurn<'_>,
@@ -220,7 +218,6 @@ impl AccessCursor {
 
     /// Called only after the original joint consumer handoff or proof
     /// of absence. Not a public cursor skip.
-    #[cfg(limen_target)]
     pub(crate) fn acknowledge(&mut self, held: &mut super::super::CellTurn<'_>, access: AccessId) {
         self.step(held.state, access.0.slot().index())
             .expect("original jointly validated discovery position");

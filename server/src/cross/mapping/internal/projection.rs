@@ -480,7 +480,6 @@ impl<'a, 'control, 'scope> Editor<'a, 'control, 'scope> {
         self.work.editing_projection()
     }
 
-    #[cfg(target_arch = "riscv64")]
     pub(crate) fn with_fault_usage<R>(
         &self,
         query: impl FnOnce(

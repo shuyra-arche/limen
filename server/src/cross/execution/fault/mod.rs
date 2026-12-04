@@ -34,6 +34,9 @@ impl Current {
         sign: &'static Sign<'static, N, Occupancy>,
         deadline: Deadline<'_>,
     ) -> Result<(), Error> {
+        if !crate::metal::processor::treaty::page_fault_supported() {
+            return Err(Error::Unsupported);
+        }
         let occupancy = self.occupancy()?;
         let deadline = sign.clock.count_for(deadline).ok_or(Error::Timing)?;
         if sign.clock.processor() != occupancy.processor()

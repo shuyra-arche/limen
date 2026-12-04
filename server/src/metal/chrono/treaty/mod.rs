@@ -6,15 +6,11 @@ pub use clock::{Clock, Deadline, Sample};
 #[cfg(any(limen_target, test))]
 pub(in crate::metal::chrono) mod counter;
 
-#[cfg(any(test, limen_target))]
 mod meter;
-#[cfg(limen_target)]
-pub(crate) use meter::{Meter, MeterReceipt, PreparedMeter};
-#[cfg(any(limen_target, test))]
+pub(crate) use meter::{Meter, PreparedMeter};
+mod receipt;
+pub(crate) use receipt::MeterReceipt;
 mod timing;
 #[cfg(test)]
 pub(crate) use clock::controlled_timing;
-#[cfg(any(limen_target, test))]
-pub use timing::{DurationBounds, LocalTiming};
-#[cfg(limen_target)]
-pub use timing::{StopBounds, TimingBounds};
+pub use timing::{DurationBounds, LocalTiming, StopBounds, TimingBounds};

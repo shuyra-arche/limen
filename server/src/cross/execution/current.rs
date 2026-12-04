@@ -14,7 +14,11 @@ use crate::{
 };
 use core::{marker::PhantomData, ops::Range};
 
-use super::{Entry, Error, KernelBinding, UnitPool, fund, local, wait::wait_until, with_unit_room};
+#[cfg(limen_target)]
+use super::fund;
+use super::{
+    Entry, Error, KernelBinding, UnitPool, fund::FundEntry, local, wait::wait_until, with_unit_room,
+};
 use crate::cross::cage::CageSource;
 
 /// The currently running trusted Unit, scoped to its entry and continuation.
@@ -26,7 +30,7 @@ pub struct Current {
     pub(super) unit: UnitId,
     local: PhantomData<*mut ()>,
     stoppable: bool,
-    pub(super) funded: Option<fund::FundEntry>,
+    pub(super) funded: Option<FundEntry>,
     pub(super) segment_terminal: Option<Terminal>,
 }
 
@@ -151,9 +155,9 @@ impl Current {
     /// complete integer state and stable stack, or terminal departure if the
     /// fault is denied. No live lock, outstanding cleanup or borrowed machine
     /// control may cross that boundary. Keep the native Hook resident.
-    #[cfg(target_arch = "riscv64")]
     pub unsafe fn allow_page_fault_in(&mut self, span: Range<usize>) -> Result<Occupancy, Error> {
-        if self.funded.is_some()
+        if !treaty::page_fault_supported()
+            || self.funded.is_some()
             || self.segment_terminal.is_some()
             || self.native.is_none_or(|n| n.root().is_none())
         {
@@ -285,6 +289,13 @@ impl Current {
     }
 }
 
+#[cfg_attr(
+    not(limen_target),
+    expect(
+        dead_code,
+        reason = "the native first-entry trampoline consumes this exact dispatch record"
+    )
+)]
 pub(super) struct Start {
     pub(super) native: Option<crate::metal::memory::mmu::treaty::Context>,
     pub(super) terminal: Terminal,
@@ -292,11 +303,12 @@ pub(super) struct Start {
     pub(super) room: &'static Room,
     pub(super) dispatchers: &'static [Dispatcher<Occupancy>],
     pub(super) entry: Entry,
-    pub(super) funded: Option<fund::FundEntry>,
+    pub(super) funded: Option<FundEntry>,
     pub(super) segment: bool,
     pub(super) stoppable: bool,
 }
 
+#[cfg(limen_target)]
 pub(super) extern "C" fn start(argument: *const ()) -> ! {
     // On first entry this points to the suspended dispatcher's live Start.
     let start = unsafe { argument.cast::<Start>().read() };

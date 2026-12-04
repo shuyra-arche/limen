@@ -1,4 +1,4 @@
-//! Prepaid continuation metadata for one RV64 Unit, across actual departures.
+//! Prepaid continuation metadata for one Unit, across actual departures.
 use super::UnitId;
 use crate::{
     basis::{

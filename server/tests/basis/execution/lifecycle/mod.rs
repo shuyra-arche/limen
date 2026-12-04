@@ -162,6 +162,10 @@ fn dispatch(unit: UnitId) -> Occupancy {
     .expect("ready unit");
     assert_eq!(occupancy.unit(), unit);
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(occupancy)));
+    assert_eq!(
+        execution.dispatchers.pending_page_fault(occupancy),
+        Ok(None)
+    );
     occupancy
 }
 

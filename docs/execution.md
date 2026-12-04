@@ -334,9 +334,11 @@ can opt into stop at cooperative suspension with `create_stoppable` or
 those points. Selecting Stop closes execution admission. The occupied Unit
 still owes its actual machine leave, and each parked wait uses its original
 source and Room to settle. Inspection reports the selected result only after
-FinishEnd. On the RV64 recoverable page-fault path the retained result contains
-the normalized cause and recovery reason. The privileged trap address and
-page-table state stay with the native dispatcher.
+FinishEnd. Every target represents a faulted Unit with the same normalized
+cause and recovery reason. RV64 supplies native page-fault capture. Its
+dispatcher retains the interrupted instruction, address and translation
+state. Recovery requires the original departure and a match against the
+currently installed translation on the reporting processor.
 
 ### Closing an ordinary participation
 

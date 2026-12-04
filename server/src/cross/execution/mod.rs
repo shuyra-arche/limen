@@ -6,31 +6,28 @@ pub mod creation;
 mod current;
 mod dispatch;
 mod establishment;
-#[cfg(target_arch = "riscv64")]
 pub mod fault;
 mod fund;
 mod schedule;
 mod segment;
+mod stop;
 mod termination;
 mod wait;
-pub use admission::{submit, withdraw_ready};
+pub use admission::{submit, submit_with_permit, withdraw_ready};
 pub use control::{
-    FundedStackRelease, Inspection, ObservedEnd, Stop, inspect_members_with_permit,
-    inspect_with_permit, share_permit_to_cage, stop_deadline_with_permit,
-    stop_funded_ready_with_permit, stop_preempted_with_permit, stop_with_permit,
-    submit_with_permit, transfer_permit_to_cage,
+    Inspection, ObservedEnd, inspect_members_with_permit, inspect_with_permit,
+    share_permit_to_cage, transfer_permit_to_cage,
 };
 pub use creation::immediate::{
     create, create_bound, create_in_cage, create_in_cpu_context, create_local, create_migratable,
     create_preemptible, create_stoppable, create_supervised, create_with_context_permit,
 };
 pub use current::Current;
-#[cfg(target_arch = "riscv64")]
-pub use dispatch::end_page_fault;
 pub use dispatch::{enter, enter_discardable_segment, enter_recoverable, vacate};
-pub use establishment::{
-    EstablishError, EstablishFailure, attach, establish, establish_with_stacks,
-};
+pub use establishment::attach;
+#[cfg(limen_target)]
+pub use establishment::{EstablishError, EstablishFailure, establish, establish_with_stacks};
+pub use fault::end_page_fault;
 pub use fund::{
     DetachedFund, FundAttachFailure, FundConfig, FundError, FundEstablishFailure, PreparedFund,
     advance_funded_period, attach_fund, begin_fund_detach, create_funded, create_funded_segment,
@@ -38,6 +35,10 @@ pub use fund::{
 };
 pub use schedule::{Schedule, schedule};
 pub use segment::create_segment;
+pub use stop::{
+    FundedStackRelease, Stop, stop_deadline_with_permit, stop_funded_ready_with_permit,
+    stop_preempted_with_permit, stop_with_permit,
+};
 pub use termination::{finish_end, stop_dormant, stop_ready_fixed};
 pub use wait::{
     DeadlineError, DeadlineProgress, QueueRegistrations, QueueSource, TickSource, WaitProgress,
@@ -49,9 +50,9 @@ use crate::{
     basis::{
         cage::Error as CageError,
         flat, nest,
-        room::{self, Occupancy, Room, RoomState},
+        room::{self, Occupancy, Room},
         sign::{GrantError, TickError},
-        unit::{self, Units},
+        unit,
     },
     metal::{
         processor::treaty::{self, DispatchSet, Dispatcher, LocalExecution, ProcessorId},
@@ -196,23 +197,10 @@ impl From<treaty::DispatchError> for Error {
     }
 }
 
-/// The Unit's native cooperative entry and placement.
-pub type KernelBinding = unit::KernelBinding<Entry, crate::cross::mapping::internal::Binding>;
-
-/// The Unit owner for trusted cooperative entries.
-pub type UnitPool = unit::KernelPool<KernelBinding>;
-
-fn check_dispatchers(room: &Room, dispatchers: &DispatchSet<Occupancy>) -> Result<(), Error> {
-    if room.dispatchers != dispatchers.identity() {
-        return Err(Error::Protection);
-    }
-    Ok(())
-}
-
-fn with_unit_room<R>(
-    units: &UnitPool,
-    room: &Room,
-    operation: impl FnOnce(&mut Units<KernelBinding>, &mut RoomState) -> Result<R, Error>,
+fn with_unit_room<B, M, S, R>(
+    units: &unit::Pool<B, M, S>,
+    room: &room::Room,
+    operation: impl FnOnce(&mut unit::Records<B, M, S>, &mut room::RoomState) -> Result<R, Error>,
 ) -> Result<R, Error> {
     room.check_scope(units.scope)?;
     let mut workspace = TurnWorkspace::<2>::new();
@@ -227,6 +215,19 @@ fn with_unit_room<R>(
             .expect("complete Unit and Room plan");
         operation(units, room)
     })?
+}
+
+/// The Unit's native cooperative entry and placement.
+pub type KernelBinding = unit::KernelBinding<Entry, crate::cross::mapping::internal::Binding>;
+
+/// The Unit owner for trusted cooperative entries.
+pub type UnitPool = unit::KernelPool<KernelBinding>;
+
+fn check_dispatchers(room: &Room, dispatchers: &DispatchSet<Occupancy>) -> Result<(), Error> {
+    if room.dispatchers != dispatchers.identity() {
+        return Err(Error::Protection);
+    }
+    Ok(())
 }
 
 fn local(

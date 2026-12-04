@@ -442,7 +442,6 @@ impl Flat {
     }
 
     /// Capture the Cell's exact round through the original Holding.
-    #[cfg(limen_target)]
     pub fn observe_quiescence(
         &self,
         expected: HeldAt,

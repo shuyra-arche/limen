@@ -3,10 +3,11 @@
 //! This is an internal hardware contract, not a public Unit ABI or an
 //! admission to execute an extension in an ordinary Rust continuation.
 
+pub(crate) use crate::metal::processor::execution::extension::ClaimError;
+pub(crate) use crate::metal::processor::execution::extension::Lease;
 pub use crate::metal::processor::execution::extension::Supply;
-pub(crate) use crate::metal::processor::execution::extension::{ClaimError, Lease};
 
-#[cfg(target_arch = "riscv64")]
+#[cfg(all(limen_target, target_arch = "riscv64"))]
 pub use crate::metal::processor::execution::riscv64::extension::{
     Body, Component, Floating, Image, Pause, Segment,
 };
@@ -29,9 +30,9 @@ pub enum Preservation {
 /// The original component's live ownership and the buffer lifetime, layout
 /// and writability remain with the caller. Only a successful preserve
 /// settles that component; a return of zero leaves the original obligation.
-#[cfg(target_arch = "riscv64")]
+#[cfg(all(limen_target, target_arch = "riscv64"))]
 pub type Install = unsafe extern "C" fn(*const u64, usize) -> usize;
-#[cfg(target_arch = "riscv64")]
+#[cfg(all(limen_target, target_arch = "riscv64"))]
 pub type Preserve = unsafe extern "C" fn(*mut u64, usize) -> usize;
 
 /// A bounded native segment and its independently supplied material.
@@ -48,6 +49,13 @@ pub type Preserve = unsafe extern "C" fn(*mut u64, usize) -> usize;
 /// closing the original processor's Window. The native capture must settle
 /// all resident groups before ordinary handlers. Only a separately authorized
 /// terminal return may discard the old stack after this settlement.
+#[cfg_attr(
+    not(limen_target),
+    expect(
+        dead_code,
+        reason = "only native segment execution invokes these operations"
+    )
+)]
 pub(in crate::metal::processor) unsafe trait NativeSegment:
     Send
 {

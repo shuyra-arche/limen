@@ -15,7 +15,13 @@ use super::backend::terminal as native;
 mod console;
 pub use console::Console;
 
-#[cfg(limen_target)]
+#[cfg_attr(
+    not(limen_target),
+    expect(
+        dead_code,
+        reason = "only the installed platform terminal performs output and shutdown"
+    )
+)]
 #[derive(Clone, Copy)]
 pub struct Terminal {
     output: Option<fn(u8) -> bool>,

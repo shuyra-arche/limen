@@ -6,7 +6,6 @@ use super::super::*;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AccessId(pub(in crate::basis::cell) Key<CellId>);
 
-#[cfg(limen_target)]
 impl AccessId {
     pub(crate) fn consumer<T: 'static>(self) -> AccessConsumer {
         let cell = self.0.scope();
@@ -35,10 +34,6 @@ pub(in crate::basis::cell) enum AccessState {
         receiver: &'static AccessPreparation,
         source: &'static CellOrigin,
     },
-    #[cfg_attr(
-        not(any(limen_target, test)),
-        expect(dead_code, reason = "accepted effects require a native consumer")
-    )]
     Accepted(AccessConsumer),
 }
 
@@ -89,7 +84,6 @@ impl<S> AccessRecord<S> {
     }
 }
 
-#[cfg(any(limen_target, test))]
 impl AccessRecord {
     pub(in crate::basis::cell) fn check_consumer(
         &self,

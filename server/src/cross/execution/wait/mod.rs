@@ -26,7 +26,8 @@ use crate::{
 use crate::cross::holding::CAGE_HOLDING_TURNS;
 
 use super::{Error, UnitPool};
-pub use deadline::{DeadlineError, DeadlineProgress, service_deadlines};
+pub use deadline::service_deadlines;
+pub use deadline::{DeadlineError, DeadlineProgress};
 pub(super) use deadline::{program_deadlines, settle_deadlines, wait_until};
 pub(super) use service::settle_wait_deadlines;
 pub use service::{

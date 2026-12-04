@@ -80,7 +80,6 @@ pub(in crate::basis::flat) enum Disposition {
         issue: IssueId,
         content: ContentIndex,
         retirement: &'static FlatRetirement,
-        #[cfg(limen_target)]
         span: Option<crate::basis::nest::SpanId>,
     },
 }
@@ -207,7 +206,6 @@ impl RecoverableConstruction {
                         issue,
                         content,
                         retirement,
-                        #[cfg(limen_target)]
                         span: None,
                     },
                 );

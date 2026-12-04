@@ -1,13 +1,11 @@
 //! Copy's exact destination and independently retained result.
 
-#[cfg(limen_target)]
 use crate::basis::{copy::PayloadRef, pend::Installation};
 use crate::{
     basis::copy::{Bytes, INLINE_BYTES, QueueId},
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
 
-#[cfg(limen_target)]
 use super::LocalHandle;
 use super::{
     Audience, CageOwner, CageReceipts, CageRef, Error, LocalReceive, ReceiveState, Received,
@@ -17,7 +15,6 @@ use super::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Kind {
     Bytes,
-    #[cfg(limen_target)]
     Payload,
 }
 
@@ -40,14 +37,12 @@ impl From<CopyReceive> for LocalReceive {
     }
 }
 
-#[cfg(limen_target)]
 #[derive(Clone, Copy)]
 pub(in crate::basis::cage) struct PayloadPositions {
     pub(super) target: CopyTarget,
     pub(super) handles: [LocalHandle; 2],
 }
 
-#[cfg(limen_target)]
 #[derive(Clone, Copy)]
 pub struct PayloadResult {
     pub select: LocalHandle,
@@ -55,7 +50,6 @@ pub struct PayloadResult {
     pub(crate) original: PayloadRef,
 }
 
-#[cfg(limen_target)]
 impl PayloadResult {
     pub fn length(self) -> usize {
         self.original.length()
@@ -66,7 +60,6 @@ impl CopyReceive {
     fn shape(self) -> Shape {
         match self.kind {
             Kind::Bytes => Shape::Bytes(self.target),
-            #[cfg(limen_target)]
             Kind::Payload => Shape::Payload(self.target),
         }
     }
@@ -82,7 +75,6 @@ impl CageOwner {
     }
 
     /// Reserve both capability slots for one Cell-backed delivery.
-    #[cfg(limen_target)]
     pub fn reserve_payload(&self, queue: QueueId, maximum: usize) -> Result<CopyReceive, Error> {
         if maximum == 0 {
             return Err(Error::Capacity);
@@ -93,7 +85,6 @@ impl CageOwner {
     fn reserve_copy(&self, target: CopyTarget, kind: Kind) -> Result<CopyReceive, Error> {
         let shape = match kind {
             Kind::Bytes => Shape::Bytes(target),
-            #[cfg(limen_target)]
             Kind::Payload => Shape::Payload(target),
         };
         Ok(CopyReceive {
@@ -127,7 +118,6 @@ impl CageReceipts {
         }
     }
 
-    #[cfg(limen_target)]
     pub fn payload_result(&self, receive: CopyReceive) -> Result<Option<PayloadResult>, Error> {
         if receive.kind != Kind::Payload {
             return Err(Error::TypeMismatch);
@@ -198,7 +188,6 @@ impl CopyDelivery {
         });
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn payload_positions(
         self,
         held: &mut TurnAccess<'_>,
@@ -214,7 +203,6 @@ impl CopyDelivery {
         ])
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn publish_payload(self, held: &mut TurnAccess<'_>, payload: PayloadRef) {
         let state = self.cage.locked(held).expect("preflighted receiving Cage");
         let Reservation::Payload(original) = self.original(state).expect("preflighted receive")

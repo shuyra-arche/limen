@@ -53,7 +53,11 @@ fn description_sample(processor: ProcessorId) -> (&'static DescriptionSample, Oc
     // This one test owns the prepaid resident records for the image lifetime.
     let sample = unsafe {
         let units = unit::Pool::new(
-            Units::new(&mut *(&raw mut STACKS), &mut *(&raw mut RECORDS)),
+            Units::new(
+                &mut *(&raw mut STACKS),
+                &mut *(&raw mut RECORDS),
+                never_entered,
+            ),
             KernelProfile::Direct,
         );
         let dispatchers = (&mut *(&raw mut DISPATCHERS)).bind();
@@ -80,9 +84,7 @@ fn description_sample(processor: ProcessorId) -> (&'static DescriptionSample, Oc
                 .access_pair(&sample.units.state, &sample.room.state)
                 .unwrap();
             let unit = units.vacant().unwrap();
-            units
-                .publish(unit, (), unit::Origin::default(), never_entered)
-                .unwrap();
+            units.publish(unit, (), unit::Origin::default()).unwrap();
             room.attach(processor).unwrap();
             room.submit(
                 unit,

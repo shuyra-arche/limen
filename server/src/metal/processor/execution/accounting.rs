@@ -7,12 +7,16 @@ use crate::metal::{
     interrupt::treaty::{StopFailure, StopTimer},
 };
 
-use super::continuation::Continuation;
+use crate::metal::processor::treaty::{Continuation, LeaveReceipt, LocalExecution};
 
 type Comparator = &'static mut dyn StopTimer<Failure = StopFailure>;
 
 #[derive(Clone, Copy)]
 pub(crate) enum MeterExit {
+    #[cfg_attr(
+        not(limen_target),
+        expect(dead_code, reason = "only an entered Unit can return a value")
+    )]
     Returned(u64),
     Deadline(u64),
 }
@@ -47,6 +51,7 @@ pub(crate) struct Qualification {
 }
 
 impl<Occupancy> Accounting<Occupancy> {
+    #[cfg(limen_target)]
     pub(super) const fn new() -> Self {
         Self {
             timing: RefCell::new(None),
@@ -94,7 +99,7 @@ impl<Occupancy: Copy + Eq> Accounting<Occupancy> {
         }
     }
 
-    pub(super) fn arm(&'static self, occupancy: Occupancy) {
+    pub(super) fn arm(&self, occupancy: Occupancy) {
         assert!(self.idle());
         let timing = &self.qualification().expect("original local timing").timing;
         *self.state.borrow_mut() = State::Armed(PreparedMeter::new(timing, occupancy));
@@ -170,5 +175,57 @@ impl<Occupancy: Copy + Eq> Accounting<Occupancy> {
     pub(super) fn acknowledge(&self, occupancy: Occupancy) {
         assert!(self.closed(occupancy).is_some());
         *self.state.borrow_mut() = State::Idle;
+    }
+}
+
+impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
+    pub(crate) fn record_metered_exit(
+        &self,
+        occupancy: Occupancy,
+        result: MeterExit,
+    ) -> Option<&'static Continuation> {
+        if self.running() != Some(occupancy) {
+            return None;
+        }
+        self.accounting().record_return(occupancy, result)
+    }
+
+    /// The same Turn has settled the original Room charge and departure.
+    pub(crate) fn settle_meter(&self, receipt: LeaveReceipt<Occupancy>) {
+        self.accounting().acknowledge(receipt.occupancy());
+        self.settle(receipt);
+    }
+}
+
+impl<Occupancy: Copy + Eq> LocalExecution<'_, Occupancy> {
+    /// Delivery stays masked from the start decision to native entry or cancellation.
+    pub(crate) unsafe fn start_meter(
+        &self,
+        occupancy: Occupancy,
+        context: &'static Continuation,
+        sample: Option<Sample<'static>>,
+    ) -> bool {
+        match self.accounting().start(occupancy, context, sample) {
+            Ok(()) => true,
+            Err(prepared) => {
+                unsafe { self.cancel_unstarted(occupancy) };
+                self.accounting().cancel(prepared);
+                false
+            }
+        }
+    }
+
+    pub(crate) fn close_meter(&self, occupancy: Occupancy, sample: Option<Sample<'static>>) {
+        assert!(
+            self.stopped()
+                .is_some_and(|leave| leave.occupancy() == occupancy)
+        );
+        self.accounting().close(occupancy, sample);
+    }
+}
+
+impl<Occupancy: Copy + Eq> LocalExecution<'static, Occupancy> {
+    pub(crate) fn arm_meter(&self, occupancy: Occupancy) {
+        self.accounting().arm(occupancy);
     }
 }

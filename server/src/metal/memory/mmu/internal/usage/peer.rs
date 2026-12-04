@@ -2,7 +2,7 @@
 //! The root remains the only editor and keeps the entire tree through withdrawal.
 use super::{TableMaterial, Usage};
 use crate::metal::memory::mmu::{
-    internal::{InternalFormat, Native, native_installation::NativeInstallation},
+    internal::InternalFormat,
     treaty::{Context, LocalContext, SwitchError},
 };
 use core::{
@@ -26,9 +26,9 @@ const FENCING: u8 = 2;
 pub struct Peer {
     native: Context,
     format: InternalFormat,
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(limen_target, target_arch = "x86_64"))]
     predecessor: Option<limen_treaty::model::PhysicalAddress>,
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(limen_target, target_arch = "x86_64"))]
     local_cr4: AtomicU8,
     stage: AtomicU8,
     fence: AtomicU8,
@@ -37,12 +37,12 @@ pub struct Peer {
 
 impl Peer {
     fn target(&self) -> Context {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(limen_target, target_arch = "x86_64"))]
         {
             self.native
                 .with_local_cr4_flags(self.local_cr4.load(Acquire))
         }
-        #[cfg(not(target_arch = "x86_64"))]
+        #[cfg(not(all(limen_target, target_arch = "x86_64")))]
         {
             self.native
         }
@@ -89,7 +89,7 @@ impl Peer {
     ) -> Result<SharedInstallation<'_, 'a, 'scope>, SwitchError> {
         let previous = control.current().ok_or(SwitchError::Unconfirmed)?;
         // The x86 successor can borrow the original firmware branch.
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(limen_target, target_arch = "x86_64"))]
         if previous.root() != self.predecessor {
             return Err(SwitchError::Scope);
         }
@@ -97,7 +97,7 @@ impl Peer {
             control.prepare_table(self.format, self.native.root().ok_or(SwitchError::Scope)?)
         }?;
         let expected = self.native;
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(limen_target, target_arch = "x86_64"))]
         let expected = expected.with_local_cr4_flags(candidate.local_cr4_flags());
         if !previous.is_current() || candidate != expected || self.closing() {
             return Err(SwitchError::Scope);
@@ -105,7 +105,7 @@ impl Peer {
         self.stage
             .compare_exchange(OFFERED, CLAIMED, AcqRel, Acquire)
             .map_err(|_| SwitchError::Current)?;
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(limen_target, target_arch = "x86_64"))]
         self.local_cr4.store(candidate.local_cr4_flags(), Release);
         Ok(SharedInstallation {
             peer: self,
@@ -134,7 +134,7 @@ impl SharedInstallation<'_, '_, '_> {
             return Err(SwitchError::Current);
         }
         unsafe { self.switch(self.previous, self.peer.target()) }?;
-        unsafe { Native::synchronize_instructions() };
+        unsafe { self.control.synchronize_instructions() };
         self.installed = true;
         self.peer.stage.store(INSTALLED, Release);
         Ok(())
@@ -154,7 +154,7 @@ impl SharedInstallation<'_, '_, '_> {
         self.peer.fence.swap(FENCING, AcqRel);
         unsafe {
             self.control.synchronize_tree(self.peer.target())?;
-            Native::synchronize_instructions();
+            self.control.synchronize_instructions();
         }
         Ok(self
             .peer
@@ -239,9 +239,9 @@ impl<M: TableMaterial> Usage<'_, '_, M> {
         let peer = slot.write(Peer {
             native: local.on_processor(processor),
             format: self.tree.root.table.format,
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(limen_target, target_arch = "x86_64"))]
             predecessor: self.previous.root(),
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(limen_target, target_arch = "x86_64"))]
             local_cr4: AtomicU8::new(0),
             stage: AtomicU8::new(OFFERED),
             fence: AtomicU8::new(CLEAN),

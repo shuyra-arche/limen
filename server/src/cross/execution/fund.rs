@@ -3,7 +3,7 @@
 use core::{num::NonZeroUsize, ops::Range, ptr, time::Duration};
 
 use super::{
-    Current, DeadlineError, DeadlineProgress, Entry, Error, KernelBinding, UnitPool,
+    DeadlineError, DeadlineProgress, Entry, Error, KernelBinding, UnitPool,
     creation::immediate::publish_unit,
     current::Start,
     dispatch::dispatcher,
@@ -30,6 +30,9 @@ use crate::{
         sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
+
+#[cfg(limen_target)]
+use super::Current;
 
 #[derive(Clone, Copy)]
 pub(super) struct FundEntry {
@@ -310,6 +313,7 @@ pub fn detach_fund<const N: usize>(
     Ok(detached)
 }
 
+#[cfg(limen_target)]
 pub(super) fn end(current: &Current, terminal: Terminal, value: u64) -> ! {
     if !treaty::stop_ready() || !treaty::can_switch() {
         terminal.reject(format_args!("FAIL Fund terminal gate"));
@@ -404,7 +408,6 @@ pub unsafe fn create_funded(
     publish_unit(
         units,
         KernelBinding {
-            #[cfg(target_arch = "riscv64")]
             fault: None,
             entry,
             stoppable: false,
@@ -442,7 +445,6 @@ pub unsafe fn create_funded_segment(
     publish_unit(
         units,
         KernelBinding {
-            #[cfg(target_arch = "riscv64")]
             fault: None,
             entry,
             stoppable: false,

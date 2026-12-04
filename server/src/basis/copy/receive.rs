@@ -328,7 +328,6 @@ impl<const N: usize, D: Copy> Queue<N, D> {
             };
             match state.position(key)?.entry {
                 Entry::Claimed(_, claim) => Ok(CloseStep::Claim(claim.request)),
-                #[cfg(limen_target)]
                 Entry::Published(Message::Payload(payload)) => {
                     Ok(CloseStep::Payload(MessageId(key), payload))
                 }
@@ -345,7 +344,6 @@ impl<const N: usize, D: Copy> Queue<N, D> {
                 Ok(_) | Err(Error::Gone) => Ok(CloseProgress::Pending),
                 Err(error) => Err(error),
             },
-            #[cfg(limen_target)]
             CloseStep::Payload(message, payload) => {
                 let mut work = TurnWorkspace::<2>::new();
                 let mut plan = work.plan();
@@ -371,6 +369,5 @@ enum CloseStep {
     Complete,
     Pending,
     Claim(PullKey),
-    #[cfg(limen_target)]
     Payload(MessageId, super::PayloadRef),
 }

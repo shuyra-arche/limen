@@ -12,23 +12,16 @@ use crate::metal::{
     sync::treaty::{TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-#[cfg(limen_target)]
 mod root;
-#[cfg(limen_target)]
 pub use root::Root;
-#[cfg(limen_target)]
 pub use root::RootAddress;
 
 pub(super) mod branch;
 pub use branch::TableBranch;
 
-#[cfg(limen_target)]
 pub(super) mod path;
-#[cfg(limen_target)]
 pub(super) mod retirement;
-#[cfg(limen_target)]
 pub use retirement::{Retirement, TableProgress};
-#[cfg(limen_target)]
 pub(super) mod subtree;
 
 /// Stable scope and generation of the original table page.
@@ -71,7 +64,6 @@ pub(in crate::metal::memory::mmu) struct TablePage<M: TableMaterial, F: TableFor
     pub(in crate::metal::memory::mmu) initialized: bool,
     pub(in crate::metal::memory::mmu) exposure: Exposure<F::RootBorrow>,
     pub(in crate::metal::memory::mmu) children: usize,
-    #[cfg(limen_target)]
     pub(in crate::metal::memory::mmu) claims: F::Claims,
 }
 
@@ -93,7 +85,6 @@ impl<M: TableMaterial, F: TableFormat> TablePage<M, F> {
             .ok_or(TableError::Layout)
     }
 
-    #[cfg(limen_target)]
     fn read_live(
         &self,
         held: &mut M::Turn<'_>,
@@ -105,7 +96,6 @@ impl<M: TableMaterial, F: TableFormat> TablePage<M, F> {
         unsafe { format.read_live(level, bytes, index) }.ok_or(TableError::Layout)
     }
 
-    #[cfg(limen_target)]
     pub(in crate::metal::memory::mmu) fn vacant_live(
         &self,
         held: &mut M::Turn<'_>,
@@ -127,7 +117,6 @@ impl<M: TableMaterial, F: TableFormat> TablePage<M, F> {
         Ok(self.read_live(held, format, level, index)? == format.empty(level))
     }
 
-    #[cfg(limen_target)]
     pub(in crate::metal::memory::mmu) fn empty_live(
         &self,
         held: &mut M::Turn<'_>,
@@ -150,13 +139,8 @@ impl<M: TableMaterial, F: TableFormat> TablePage<M, F> {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::metal::memory::mmu) enum Exposure<R> {
     Private,
-    Child {
-        parent: TableId,
-        index: usize,
-    },
-    #[cfg_attr(not(limen_target), allow(dead_code))]
+    Child { parent: TableId, index: usize },
     Root(R),
-    #[cfg(limen_target)]
     Retiring(TableId),
 }
 
@@ -164,7 +148,6 @@ pub(in crate::metal::memory::mmu) enum Node<M: TableMaterial, F: TableFormat> {
     Vacant,
     Constructing(M::Prepared),
     Admitted(TablePage<M, F>),
-    #[cfg(limen_target)]
     Returning {
         root: TableId,
         allocation: AllocationId,
@@ -177,7 +160,6 @@ impl<M: TableMaterial, F: TableFormat> Node<M, F> {
             Self::Vacant => Err(TableError::State),
             Self::Constructing(prepared) => Ok(M::prepared_info(prepared)),
             Self::Admitted(page) => Ok(page.material.info()),
-            #[cfg(limen_target)]
             Self::Returning { .. } => Err(TableError::State),
         }
     }
@@ -370,7 +352,6 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
                 initialized: false,
                 exposure: Exposure::Private,
                 children: 0,
-                #[cfg(limen_target)]
                 claims: self.format.claims(self.level),
             });
             Ok(())
@@ -404,14 +385,11 @@ impl<M: TableMaterial, F: TableFormat> TableStore<M, F> {
         allocation: AllocationId,
     ) -> Result<Option<TableId>, TableError<M::Error>> {
         Ok(self.state.acquire(|state| {
-            #[cfg(limen_target)]
             let retained = if let Node::Returning { allocation, .. } = &state.node {
                 *allocation
             } else {
                 state.node.info().ok()?.allocation
             };
-            #[cfg(not(limen_target))]
-            let retained = state.node.info().ok()?.allocation;
             (retained == allocation).then(|| TableId {
                 store: ptr::from_ref(self).addr(),
                 generation: state.generation.expect("live node generation"),

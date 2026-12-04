@@ -5,22 +5,20 @@ mod pull;
 /// A FIFO whose outstanding Pull retains its exact Cage destination.
 pub type Queue<const N: usize> = copy::Queue<N, crate::basis::cage::CopyDelivery>;
 
-use super::cage::SourceError;
-use crate::{
-    basis::{cage, copy, pend},
-    metal::sync::treaty::TurnAcquireError,
+use super::{
+    HoldingSource,
+    cage::{CageSource, SourceError},
+    holding::CAGE_HOLDING_TURNS,
 };
-
-#[cfg(limen_target)]
-use super::{HoldingSource, cage::CageSource, holding::CAGE_HOLDING_TURNS};
-#[cfg(limen_target)]
 use crate::{
     basis::{
-        cage::PayloadResult,
+        cage::{self, PayloadResult},
         cell::CellPermit,
+        copy,
         flat::{FlatPermit, HeldAt},
+        pend,
     },
-    metal::sync::treaty::{TurnMode, TurnWorkspace},
+    metal::sync::treaty::{TurnAcquireError, TurnMode, TurnWorkspace},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -59,8 +57,8 @@ impl From<pend::Error> for Error {
         Self::Copy(error.into())
     }
 }
+
 /// Select the exact Flat placement with the independently installed SELECT.
-#[cfg(limen_target)]
 pub fn select_payload(
     recipient: CageSource<'_>,
     result: PayloadResult,
@@ -83,7 +81,6 @@ pub fn select_payload(
 }
 
 /// Read a bounded chunk with the independently installed Cell READ.
-#[cfg(limen_target)]
 pub fn read_payload(
     recipient: CageSource<'_>,
     result: PayloadResult,

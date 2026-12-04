@@ -1,7 +1,6 @@
 //! Structural operations needed by an owned tree independently of its material.
 
 use core::mem::MaybeUninit;
-#[cfg(limen_target)]
 use core::ptr::NonNull;
 use limen_treaty::model::{ByteLength, PhysicalAddress};
 
@@ -57,6 +56,21 @@ pub unsafe trait TableFormat: Copy + Eq + 'static {
         bytes: NonNull<[MaybeUninit<u8>]>,
         index: usize,
     ) -> Option<Self::Entry>;
+
+    /// Portable formats can participate in private table construction without
+    /// implementing live descriptor reads. A tree walk rejects a missing read.
+    ///
+    /// # Safety
+    /// The original material and software exclusion must cover this read.
+    #[cfg(not(limen_target))]
+    unsafe fn read_live(
+        self,
+        _level: usize,
+        _bytes: NonNull<[MaybeUninit<u8>]>,
+        _index: usize,
+    ) -> Option<Self::Entry> {
+        None
+    }
 
     fn empty(self, level: usize) -> Self::Entry;
     fn branch(self, level: usize, address: PhysicalAddress) -> Option<Self::Entry>;

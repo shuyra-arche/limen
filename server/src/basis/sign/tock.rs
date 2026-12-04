@@ -1,7 +1,6 @@
 //! A wait set owns the decision, outstanding members and exact retirement.
 
 use core::num::NonZeroU64;
-#[cfg(limen_target)]
 use core::ptr;
 
 use super::{SignId, deadlines::DeadlineId};
@@ -18,7 +17,6 @@ pub(crate) struct TockId {
 }
 
 impl TockId {
-    #[cfg(limen_target)]
     pub(crate) fn slot(self) -> usize {
         self.slot
     }
@@ -54,10 +52,8 @@ impl From<WaitOutcome> for WaitResult {
     }
 }
 
-#[cfg(any(limen_target, test))]
 pub(crate) const DEADLINE_MEMBER: u8 = 32;
 
-#[cfg(any(limen_target, test))]
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct Member {
     pub(crate) wait: TockId,
@@ -93,7 +89,6 @@ enum Timing {
 struct Wait<Target> {
     target: Target,
     timing: Timing,
-    #[cfg(any(limen_target, test))]
     remaining: u64,
 }
 
@@ -179,14 +174,12 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         self.records[slot].slot = Slot::Armed(Wait {
             target,
             timing: Timing::Untimed,
-            #[cfg(any(limen_target, test))]
             remaining: 0,
         });
         self.armed += 1;
         Ok(self.id(slot))
     }
 
-    #[cfg(any(limen_target, test))]
     pub(crate) fn bind_members(&mut self, id: TockId, target: Target, count: u8, timed: bool) {
         let Ok(Slot::Armed(mut original)) = self.original(id, target) else {
             unreachable!("new Tock");
@@ -199,7 +192,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         self.records[id.slot].slot = Slot::Armed(original);
     }
 
-    #[cfg(any(limen_target, test))]
     pub(crate) fn includes(&self, member: Member, target: Target) -> Result<bool, WaitError> {
         let original = match self.original(member.wait, target)? {
             Slot::Armed(original) | Slot::Resolved(original, _) => original,
@@ -208,7 +200,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         Ok(original.remaining & (1 << member.index) != 0)
     }
 
-    #[cfg(any(limen_target, test))]
     pub(crate) fn release_member(&mut self, member: Member, target: Target) {
         assert_eq!(self.includes(member, target), Ok(true));
         let Slot::Resolved(mut original, result) = self.records[member.wait.slot].slot else {
@@ -218,7 +209,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         self.records[member.wait.slot].slot = Slot::Resolved(original, result);
     }
 
-    #[cfg(any(limen_target, test))]
     pub(crate) fn decision(
         &self,
         id: TockId,
@@ -231,7 +221,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         }
     }
 
-    #[cfg(any(limen_target, test))]
     pub(crate) fn select_member(
         &mut self,
         member: Member,
@@ -254,7 +243,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         Ok(())
     }
 
-    #[cfg(any(limen_target, test))]
     pub(crate) fn active(&mut self, clock: Option<SignId>) -> Option<(TockId, Target)> {
         if self.armed + self.resolved == 0 {
             return None;
@@ -292,7 +280,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
     }
 
     /// Validate the original live registration before committing its Unit's End.
-    #[cfg(limen_target)]
     pub(crate) fn check_wait(&self, id: TockId, target: Target) -> Result<(), WaitError> {
         self.original(id, target).map(|_| ())
     }
@@ -324,7 +311,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         Ok(())
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn use_target(&self, wait: TockId) -> crate::basis::pend::UseTarget {
         crate::basis::pend::UseTarget::source_observation(
             ptr::from_ref(&self.records[wait.slot]).addr(),
@@ -463,7 +449,6 @@ impl<Target: Copy + Eq, const CAPACITY: usize> Tocks<Target, CAPACITY> {
         let Slot::Resolved(observation, _) = self.original(id, target)? else {
             return Err(WaitError::State);
         };
-        #[cfg(any(limen_target, test))]
         if observation.remaining != 0 {
             return Err(WaitError::State);
         }

@@ -20,6 +20,11 @@ Basis retains each original owner. Cross joins the owners needed for execution,
 Cage delivery and Flat maintenance. The Unit retains the original Nest and Cage
 binding. Room retains admission, participation and its Fund ledger. Metal
 retains the local comparator loan, running meter and machine departure receipts.
+The ordinary Host library compiles the same Unit, Room, wait and recovery
+operations. Metal selects the provider that can issue a receipt. On Host,
+neither a local MMU control nor a resident machine continuation can be
+constructed. A caller that needs local processor protection receives the
+corresponding acquisition error.
 
 Flat holds maintenance consent, content decisions and operation receivers.
 It checks the exact maintenance grant or recovery role in the same Turn as

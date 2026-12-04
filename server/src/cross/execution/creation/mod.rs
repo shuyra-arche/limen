@@ -7,7 +7,7 @@ mod state;
 
 use core::{mem, num::NonZeroU64, ptr};
 
-use super::{Current, Error, UnitPool, current::start};
+use super::{Current, Error, UnitPool};
 use crate::{
     basis::{
         cage::{self, CageBind, CageTarget},
@@ -325,7 +325,7 @@ fn reserve_materials(
     let reservation = held
         .access(&request.units.state)
         .expect("Unit owner")
-        .reserve(start)?;
+        .reserve()?;
     assert_eq!(reservation.id, unit);
     held.access(&key.slot.0).expect("request").accept(request);
     let cage = request.cage.map(|target| target.prepare(held)).transpose();

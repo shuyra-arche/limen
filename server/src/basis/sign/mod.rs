@@ -1,43 +1,22 @@
 //! Tick notifications, source observations and waits on an admitted local clock.
 
-#[cfg_attr(
-    not(any(limen_target, test)),
-    expect(dead_code, reason = "native wait consumers are not yet portable")
-)]
 mod deadlines;
 mod grant;
-#[cfg(any(limen_target, test))]
 mod registration;
-#[cfg(limen_target)]
 pub(crate) use registration::{LocalTable, RegistrationId, Registrations, SourceId};
-#[cfg_attr(
-    not(any(limen_target, test)),
-    expect(dead_code, reason = "native wait consumers are not yet portable")
-)]
 mod tick;
-#[cfg_attr(
-    not(any(limen_target, test)),
-    expect(dead_code, reason = "native wait consumers are not yet portable")
-)]
 mod tock;
 pub use grant::{GrantError, SignPermit, SignRights, TickGrants};
 pub use tick::{Tick, TickError, TickId};
-#[cfg(limen_target)]
 pub(crate) use tock::DEADLINE_MEMBER;
-#[cfg(any(limen_target, test))]
 pub(crate) use tock::Member;
-#[cfg(limen_target)]
 pub(crate) use tock::ObservationDeadline;
-#[cfg(any(limen_target, test))]
 pub(crate) use tock::Tocks;
-#[cfg(any(limen_target, test))]
 pub(crate) use tock::WaitError;
 pub(crate) use tock::{TockId, WaitSetId};
 pub use tock::{WaitOutcome, WaitResult};
 
-#[cfg(any(limen_target, test))]
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};
-#[cfg(any(limen_target, test))]
 pub(crate) use deadlines::{DeadlineId, Deadlines};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,13 +27,11 @@ pub(crate) struct SignId(usize);
 /// The clock stays borrowed for the lifetime of the index. The index stores
 /// integer comparisons in this one domain and retains the original waiting
 /// target until its timeout has been committed.
-#[cfg(any(limen_target, test))]
 pub struct Sign<'clock, const CAPACITY: usize, Target> {
     pub(crate) clock: &'clock Clock,
     pub(crate) deadlines: TurnLock<Deadlines<Target, CAPACITY>>,
 }
 
-#[cfg(any(limen_target, test))]
 impl<'clock, const CAPACITY: usize, Target: Copy + Eq> Sign<'clock, CAPACITY, Target> {
     pub const fn new(clock: &'clock Clock) -> Self {
         Self {

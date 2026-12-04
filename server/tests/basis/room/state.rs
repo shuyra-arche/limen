@@ -293,3 +293,38 @@ fn prepared_dispatch_rejects_replaced_admission_participation_and_occupied_round
     assert_eq!(current.admission(), replacement);
     assert_ne!(current, occupied);
 }
+
+#[test]
+fn fault_rearm_requires_the_immediate_ready_successor() {
+    let (_, [unit]) = room_units::<1>();
+    let mut state = state();
+    let processor = ProcessorId::new(1);
+    state.attach(processor).unwrap();
+    state
+        .submit(unit, Processors::Any, Queue::Ordinary)
+        .unwrap();
+    let first = dispatch(&mut state, processor, unit);
+    let mut deadlines = Deadlines::<Occupancy, 2>::new();
+    let original = deadlines.arm(first, 100).unwrap();
+    state
+        .request_leave(first, LeaveDestination::Wait(original))
+        .unwrap();
+    assert!(!state.ready_after(first));
+    state.commit_leave(first).unwrap();
+    state.settle_timeout(first, original).unwrap();
+    assert!(state.ready_after(first));
+
+    let fresh = deadlines.arm(first, 200).unwrap();
+    state.rearm_after(first, fresh).unwrap();
+    assert_eq!(state.candidate(processor), Ok(None));
+    assert_eq!(state.settle_timeout(first, original), Err(Error::Gone));
+    state.settle_timeout(first, fresh).unwrap();
+    let second = dispatch(&mut state, processor, unit);
+    state
+        .request_leave(second, LeaveDestination::Ready)
+        .unwrap();
+    state.commit_leave(second).unwrap();
+    assert!(!state.ready_after(first));
+    assert_eq!(state.rearm_after(first, original), Err(Error::Gone));
+    assert!(state.ready_after(second));
+}

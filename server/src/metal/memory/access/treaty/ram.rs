@@ -76,16 +76,15 @@ pub(crate) struct RetainedBytes {
 impl RetainedBytes {
     /// This profile supports a real RV64 Bare byte through its identity-mapped
     /// original borrow. A retained physical allocation alone is insufficient.
-    #[cfg(limen_target)]
     pub(crate) fn is_bare_range(&self, physical: PhysicalRange) -> bool {
-        #[cfg(target_arch = "riscv64")]
+        #[cfg(all(limen_target, target_arch = "riscv64"))]
         {
             use crate::metal::memory::mmu::internal::riscv64::context::Context;
             physical.length().as_usize() == Some(self.bytes.len())
                 && self.bytes.cast::<u8>().as_ptr().addr() as u64 == physical.start().get()
                 && Context::current() == Some(Context::BARE)
         }
-        #[cfg(not(target_arch = "riscv64"))]
+        #[cfg(not(all(limen_target, target_arch = "riscv64")))]
         {
             let _ = physical;
             false
@@ -93,14 +92,12 @@ impl RetainedBytes {
     }
 
     /// Read the initialized byte under its original exclusive claim.
-    #[cfg(limen_target)]
     pub(crate) unsafe fn read_byte(self) -> u8 {
         assert_eq!(self.bytes.len(), 1);
         unsafe { self.bytes.cast::<u8>().as_ptr().read_volatile() }
     }
 
     /// Write the byte under its original exclusive claim.
-    #[cfg(limen_target)]
     pub(crate) unsafe fn write_byte(self, value: u8) {
         assert_eq!(self.bytes.len(), 1);
         unsafe { self.bytes.cast::<u8>().as_ptr().write_volatile(value) }
@@ -109,7 +106,6 @@ impl RetainedBytes {
     /// # Safety
     /// The initialized original bytes must be retained without a conflicting
     /// writer through the copy. The output is an independent Rust borrow.
-    #[cfg(limen_target)]
     pub(crate) unsafe fn read_into(self, output: &mut [u8]) {
         assert_eq!(self.bytes.len(), output.len());
         unsafe {

@@ -19,8 +19,7 @@ use crate::{
 };
 
 use super::super::{
-    DeadlineError, DeadlineProgress, Stop, check_dispatchers,
-    control::{authorize, prior_stop},
+    DeadlineError, DeadlineProgress, Stop, check_dispatchers, control::authorize, stop::prior_stop,
 };
 use super::{
     Error, Link, UnitPool, WaitSet,
@@ -46,7 +45,7 @@ pub fn service_waits<const C: usize, const M: usize>(
     budget: NonZeroUsize,
 ) -> Result<WaitProgress, Error> {
     check_dispatchers(room, dispatchers)?;
-    dispatchers.resident_dispatcher()?;
+    dispatchers.resident_processor()?;
     progress::<C, M, 0>(units, room, set, None, budget.get())
 }
 
@@ -111,7 +110,7 @@ pub(in crate::cross::execution) fn settle_wait_deadlines<
     budget: NonZeroUsize,
 ) -> Result<DeadlineWork, Error> {
     check_dispatchers(room, dispatchers)?;
-    let (processor, _) = dispatchers.resident_dispatcher()?;
+    let processor = dispatchers.resident_processor()?;
     if processor.get() != sign.clock.processor() {
         return Err(Error::Timing);
     }

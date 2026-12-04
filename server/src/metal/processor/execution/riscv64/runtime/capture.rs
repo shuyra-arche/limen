@@ -8,7 +8,7 @@ use crate::metal::{
         description::riscv64::status::{EXTENSION_MASK, SUPERVISOR_PREVIOUS, Status},
         execution::{
             continuation::Continuation,
-            runtime::{Capture, Interrupt, Return},
+            runtime::{Capture, Interrupt, PageFault, Return},
         },
         executor::{local, riscv64::local::EXTENSION_WINDOW},
     },
@@ -103,14 +103,9 @@ extern "C" fn dispatch(frame: &mut Frame, cause: usize) -> bool {
         unsafe {
             core::arch::asm!("csrr {}, stval","csrr {}, satp",out(reg) address,out(reg) satp,options(nomem,nostack));
         }
-        runtime.handle(Capture::PageFault(super::PageFault::capture(
-            processor,
-            fault,
-            address,
-            satp,
-            frame,
-            &mut returning,
-        )));
+        runtime.handle(
+            PageFault::capture(processor, fault, address, satp, frame, &mut returning).into(),
+        );
         let Some(returning) = returning else {
             return false;
         };

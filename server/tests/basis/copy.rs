@@ -240,3 +240,62 @@ fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation
         Ok(QueueStatus::Empty)
     );
 }
+
+#[test]
+fn a_closed_queue_cannot_retire_before_its_last_observation() {
+    use crate::{
+        basis::{
+            copy::CopyWaits,
+            sign::{Member, Tocks, WaitOutcome, WaitSetId},
+        },
+        metal::sync::treaty::TurnWorkspace,
+    };
+
+    let queue = resident(Queue::<1>::new());
+    let waits = CopyWaits::<1>::new();
+    let owner = queue
+        .create(Limits {
+            message_bytes: 4,
+            queued_bytes: 4,
+        })
+        .unwrap();
+    let id = owner.id();
+    let (delete, _) = owner
+        .issue(Rights::DELETE, resident(DirectSlot::new()), Slow)
+        .unwrap();
+    let mut tocks = Tocks::<_, 1>::new();
+    let member = Member {
+        wait: tocks.arm(WaitSetId(1), id).unwrap(),
+        index: 0,
+    };
+    let mut workspace = TurnWorkspace::<2>::new();
+    let mut plan = workspace.plan();
+    queue.plan_observation(&mut plan);
+    plan.insert(&waits.links).unwrap();
+    let link = plan
+        .acquire(Slow, |held| {
+            queue.check_observation(held, id, waits.owner()).unwrap();
+            let links = held.access(&waits.links).unwrap();
+            let link = links.reserve(waits.identity(id), member).unwrap();
+            links.publish(link, member, None);
+            queue.retain_observation(held, id, waits.owner());
+            link
+        })
+        .unwrap();
+
+    queue.delete(id, delete, Slow).unwrap();
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Pending));
+    let mut plan = workspace.plan();
+    queue.plan_observation(&mut plan);
+    plan.insert(&waits.links).unwrap();
+    plan.acquire(Slow, |held| {
+        assert_eq!(
+            queue.observation(held, id, waits.owner()),
+            Ok(Some(WaitOutcome::SourceShut))
+        );
+        held.access(&waits.links).unwrap().retire(link, member);
+        queue.release_observation(held, id, waits.owner());
+    })
+    .unwrap();
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
+}

@@ -3,7 +3,6 @@
 use core::{num::NonZeroU64, ptr};
 
 use super::WaitOutcome;
-#[cfg(any(limen_target, test))]
 use super::registration::{Registrations, SourceId};
 use crate::metal::sync::treaty::{TurnAcquireError, TurnLock};
 
@@ -31,7 +30,6 @@ pub struct TickId {
 }
 
 impl TickId {
-    #[cfg(any(limen_target, test))]
     pub(crate) fn source_id(self) -> SourceId {
         SourceId {
             address: self.owner,
@@ -140,7 +138,6 @@ impl Source {
 /// Tick's level and its source registrations share the original Turn.
 pub(crate) struct Observations<const CAPACITY: usize> {
     pub(super) source: Source,
-    #[cfg(any(limen_target, test))]
     pub(crate) links: Registrations<CAPACITY>,
 }
 
@@ -148,7 +145,6 @@ impl<const CAPACITY: usize> Observations<CAPACITY> {
     pub(super) const fn new() -> Self {
         Self {
             source: Source::Trusted(Level::Quiet),
-            #[cfg(any(limen_target, test))]
             links: Registrations::new(),
         }
     }
@@ -197,14 +193,7 @@ impl<const CAPACITY: usize> Observations<CAPACITY> {
     }
 
     pub(super) fn has_waits(&self) -> bool {
-        #[cfg(any(limen_target, test))]
-        {
-            self.links.has_waits()
-        }
-        #[cfg(not(any(limen_target, test)))]
-        {
-            false
-        }
+        self.links.has_waits()
     }
 
     pub(crate) fn immediate(&self) -> Result<Option<WaitOutcome>, TickError> {

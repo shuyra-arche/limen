@@ -28,8 +28,8 @@ pub(super) struct LocalProtection {
     active: Cell<Option<Active>>,
 }
 
-#[cfg(any(limen_target, test))]
 impl LocalProtection {
+    #[cfg(any(limen_target, test))]
     pub(super) const fn new() -> Self {
         Self {
             active: Cell::new(None),
@@ -54,7 +54,6 @@ impl Protection {
         self.local.synchronization.get().copied()
     }
 
-    #[cfg(any(limen_target, test))]
     pub(in crate::metal::processor) fn is_outer(&self) -> bool {
         self.local.protection.depth() == Some(1)
     }

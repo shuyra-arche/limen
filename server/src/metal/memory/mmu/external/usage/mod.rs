@@ -17,17 +17,11 @@ pub trait TreeBinding: BindingControl {
     fn stale() -> Self::Error;
 }
 
-#[cfg(limen_target)]
 use super::table::{LeafAccess, Root};
-#[cfg(limen_target)]
 mod binding;
-#[cfg(limen_target)]
 pub use binding::{Usage, UsagePhase};
-#[cfg(limen_target)]
 mod edit;
-#[cfg(limen_target)]
 pub use edit::{IdleEdit, Leaf};
-#[cfg(limen_target)]
 pub mod controller;
 
 use super::iommu;

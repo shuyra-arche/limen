@@ -1,11 +1,9 @@
 //! Shared CPU translation and I/O binding contracts.
 
-#[cfg(limen_target)]
 pub(crate) use super::external::usage::controller as external;
 pub use super::internal::installation::Installation;
 mod format;
 mod material;
-#[cfg(limen_target)]
 pub use super::internal::installation::{Context, LocalContext, LocalInstall};
 pub use format::{TableFormat, TableLayout};
 pub use material::{TableMaterial, TableMaterialInfo};

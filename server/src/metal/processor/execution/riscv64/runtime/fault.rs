@@ -1,8 +1,8 @@
 //! The live supervisor page-fault frame and its architectural report.
 use super::super::continuation::Frame;
 use crate::metal::processor::{
-    execution::{continuation::Continuation, runtime::Return},
-    treaty::{PageFaultCause, ProcessorId},
+    execution::runtime::{PageFault, Return},
+    treaty::{PageFaultCause, PageFaultReport, ProcessorId},
 };
 use limen_treaty::model::InternalAddress;
 
@@ -15,23 +15,21 @@ pub(super) fn from_scause(cause: usize) -> Option<PageFaultCause> {
     }
 }
 
-/// Facts read on this processor before any handler ran. A page fault can
-/// denote an absent translation or an access denial in the same address space.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PageFaultReport {
-    pub processor: ProcessorId,
-    pub pc: InternalAddress,
-    pub address: InternalAddress,
-    pub cause: PageFaultCause,
-    pub satp: u64,
-}
+impl PageFaultReport {
+    /// Re-read the original Hart's controls under its admitted installation.
+    pub(crate) fn matches_context(
+        self,
+        native: crate::metal::memory::mmu::treaty::Context,
+    ) -> bool {
+        use crate::metal::memory::mmu::internal::riscv64::context::Context;
 
-#[must_use]
-pub struct PageFault<'frame> {
-    report: PageFaultReport,
-    frame: &'frame mut Frame,
-    returning: &'frame mut Option<Return>,
-    local: core::marker::PhantomData<*mut ()>,
+        native.processor() == self.processor.get()
+            && native.root().is_some()
+            && native.is_current()
+            && Context::current().is_some_and(|current| {
+                current.bits() == self.satp && current.root() == native.root()
+            })
+    }
 }
 
 impl<'frame> PageFault<'frame> {
@@ -55,20 +53,5 @@ impl<'frame> PageFault<'frame> {
             returning,
             local: core::marker::PhantomData,
         }
-    }
-    pub fn report(&self) -> PageFaultReport {
-        self.report
-    }
-    pub(in crate::metal::processor::execution) fn retain(
-        self,
-        span: core::ops::Range<usize>,
-        dispatcher: &'static Continuation,
-        continuation: &'static Continuation,
-    ) -> bool {
-        if !span.contains(&self.frame.pc) || self.returning.is_some() {
-            return false;
-        }
-        *self.returning = Some(Return::new(dispatcher, Some(continuation)));
-        true
     }
 }

@@ -196,10 +196,6 @@ impl Nest {
 
     /// Close any undecided trusted attempt in the same Turn as the Unit's End.
     /// The continuous grant remains discoverable until finish_end releases it.
-    #[allow(
-        dead_code,
-        reason = "original fault cleanup remains compiled without a native continuation provider"
-    )]
     pub(crate) fn close_fault_attempt(
         &self,
         id: RecoveryRequestId,
@@ -218,10 +214,6 @@ impl Nest {
         }
     }
 
-    #[allow(
-        dead_code,
-        reason = "original fault cleanup remains compiled without a native continuation provider"
-    )]
     pub(crate) fn cancel_original_request(&self, id: RecoveryRequestId) -> Result<(), Error> {
         let attempt = self.state.acquire(|s| {
             s.requests

@@ -44,6 +44,10 @@ pub struct Pool<Binding: 'static, Material: 'static, Supply> {
 }
 
 impl<Binding: 'static, Material: 'static, Supply> Pool<Binding, Material, Supply> {
+    #[cfg_attr(
+        not(any(limen_target, test)),
+        expect(dead_code, reason = "the kernel major publishes the Unit pool")
+    )]
     pub(crate) fn new(state: Records<Binding, Material, Supply>, profile: KernelProfile) -> Self {
         let scope = state.scope();
         Self {
@@ -267,13 +271,26 @@ impl<Binding: 'static, Material: 'static, Supply> Records<Binding, Material, Sup
         self.record(id)?.state.lifecycle()
     }
 
-    #[cfg(limen_target)]
     pub(crate) fn binding(&mut self, id: UnitId) -> Result<Option<&Binding>, Error> {
         Ok(match &mut self.record(id)?.state {
             State::Live(bound) | State::Ending { binding: bound, .. } => Some(&bound.binding),
             State::Ended(_) => None,
             State::Vacant(_) | State::Reserved | State::Retired => unreachable!(),
         })
+    }
+
+    pub(crate) fn ending_binding_mut(&mut self, id: UnitId) -> Result<&mut Binding, Error> {
+        match &mut self.record(id)?.state {
+            State::Ending { binding, .. } => Ok(&mut binding.binding),
+            _ => Err(Error::NotEnding),
+        }
+    }
+
+    pub(crate) fn live_binding_mut(&mut self, id: UnitId) -> Result<&mut Binding, Error> {
+        match &mut self.record(id)?.state {
+            State::Live(bound) => Ok(&mut bound.binding),
+            _ => Err(Error::NotLive),
+        }
     }
 
     pub(crate) fn require_live(&mut self, id: UnitId) -> Result<(), Error> {

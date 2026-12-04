@@ -1,17 +1,24 @@
 //! Independent resident supplies and attachment to their native executors.
-
-use super::{Error, KernelBinding, UnitPool, dispatch::dispatcher};
+use super::{Error, dispatch::dispatcher};
 use crate::{
-    basis::{
-        room::{Admissions, Occupancy, Participants, Room},
-        unit::{self, KernelProfile, Stacks, UnitRecord, Units},
-    },
+    basis::room::{Occupancy, Room},
     metal::{
-        processor::treaty::{self, DispatchSet, Dispatchers, LocalExecution, Major, ProcessorId},
+        processor::treaty::{DispatchSet, LocalExecution, ProcessorId},
         sync::treaty::turn_capacity,
     },
 };
 
+#[cfg(limen_target)]
+use super::{KernelBinding, UnitPool, termination::settlement_nodes};
+#[cfg(limen_target)]
+use crate::{
+    basis::{
+        room::{Admissions, Participants},
+        unit::{self, KernelProfile, Stacks, UnitRecord, Units},
+    },
+    metal::processor::treaty::{self, Dispatchers, Major},
+};
+#[cfg(limen_target)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EstablishError {
     WrongProcessor,
@@ -21,6 +28,7 @@ pub enum EstablishError {
 }
 
 /// The original handoff and independent supplies, returned before ownership.
+#[cfg(limen_target)]
 pub struct EstablishFailure<
     const ADMISSIONS: usize,
     const PARTICIPANTS: usize,
@@ -35,10 +43,6 @@ pub struct EstablishFailure<
     pub reason: EstablishError,
 }
 
-pub(super) const fn settlement_nodes(has_nest: bool, has_cage: bool) -> usize {
-    2 + has_nest as usize + has_cage as usize
-}
-
 /// Establish independent resident supplies on the original native major.
 ///
 /// The major's permanent ordinary Executor and node supply give this Room
@@ -46,6 +50,7 @@ pub(super) const fn settlement_nodes(has_nest: bool, has_cage: bool) -> usize {
 /// Terminal settlement can run on that executor without Room participation.
 /// There is no processor removal in this profile. Every attached worker
 /// must independently be able to perform the largest terminal commit.
+#[cfg(limen_target)]
 pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
     major: Major,
     profile: KernelProfile,
@@ -67,6 +72,7 @@ pub fn establish<const ADMISSIONS: usize, const PARTICIPANTS: usize>(
 }
 
 /// Establish a Unit pool using the platform's actual prepaid stack count.
+#[cfg(limen_target)]
 pub fn establish_with_stacks<
     const ADMISSIONS: usize,
     const PARTICIPANTS: usize,
@@ -112,7 +118,7 @@ pub fn establish_with_stacks<
             reason,
         });
     }
-    let units = Units::new(stacks, records);
+    let units = Units::new(stacks, records, super::current::start);
     let dispatchers = dispatchers.bind();
     let room = Room::new(
         units.scope(),

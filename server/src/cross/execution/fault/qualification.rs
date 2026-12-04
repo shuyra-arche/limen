@@ -7,7 +7,7 @@ use crate::{
     },
     cross::mapping::internal::range,
     metal::{
-        memory::mmu::internal::{Usage, riscv64::context::Context},
+        memory::mmu::internal::Usage,
         processor::treaty::{PageFaultCause, PageFaultReport},
         sync::treaty::TurnMode,
     },
@@ -21,11 +21,7 @@ pub(super) fn target(
     mode: TurnMode,
 ) -> Result<FaultTarget, Error> {
     let (_, native) = root.installed().ok_or(Error::Shut)?;
-    if !native.is_current()
-        || native.processor() != report.processor.get()
-        || native.root().is_none()
-        || Context::current().is_none_or(|r| r.bits() != report.satp || r.root() != native.root())
-    {
+    if !report.matches_context(native) {
         return Err(Error::Scope);
     }
     let candidate = binding.locate_fault(report.address.into(), access(report.cause))?;

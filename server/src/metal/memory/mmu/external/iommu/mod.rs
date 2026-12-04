@@ -174,7 +174,6 @@ impl<'a> Controller<'a> {
     }
 
     /// Check both original positions and tag compatibility before writing either entry.
-    #[cfg(limen_target)]
     pub(crate) fn check_pair(
         &self,
         first: u32,

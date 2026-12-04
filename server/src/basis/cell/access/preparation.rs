@@ -1,15 +1,12 @@
 //! Prepaid receiver of one revocable ordinary access preparation.
 use super::super::{AccessId, CellAccess, CellSlot, Error, TurnLock, TurnMode, TurnWorkspace};
-#[cfg(limen_target)]
 use super::{super::CellOrigin, Audience};
 
 pub(in crate::basis::cell) struct Preparation {
-    #[cfg(limen_target)]
     pub(in crate::basis::cell) audience: Option<Audience>,
     pub(in crate::basis::cell) slot: &'static CellSlot,
     // The direct root belongs to this exact construction and Cell generation.
     // No additional authority or independent holding is created by preparation.
-    #[cfg(limen_target)]
     pub(in crate::basis::cell) source: &'static CellOrigin,
     pub(in crate::basis::cell) access: CellAccess,
 }

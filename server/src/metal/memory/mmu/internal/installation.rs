@@ -2,10 +2,8 @@
 
 use crate::metal::memory::mmu::treaty::SwitchError;
 
-#[cfg(limen_target)]
 pub use bound::{Context, LocalContext, LocalInstall};
 
-#[cfg(limen_target)]
 mod bound {
     use super::{Installation, SwitchError};
     use crate::metal::memory::mmu::internal::{
@@ -16,6 +14,7 @@ mod bound {
 
     type Controls = <Native<'static> as NativeInstallation>::Controls;
     type Profile = <Native<'static> as NativeInstallation>::Profile;
+    #[cfg(limen_target)]
     type Preparation = <Native<'static> as NativeInstallation>::Preparation;
 
     /// Copyable description of the native state of one admitted local scope.
@@ -39,12 +38,12 @@ mod bound {
         // AP startup can preserve different debug-extension and machine-check
         // settings. Neither bit changes page-table interpretation. Compare
         // every other control and retain these two exact target-local bits.
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(limen_target, target_arch = "x86_64"))]
         pub(in crate::metal::memory::mmu::internal) fn local_cr4_flags(self) -> u8 {
             (self.controls.cr4 & ((1 << 3) | (1 << 6))) as u8
         }
 
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(limen_target, target_arch = "x86_64"))]
         pub(in crate::metal::memory::mmu::internal) fn with_local_cr4_flags(
             mut self,
             flags: u8,
@@ -59,7 +58,8 @@ mod bound {
 
         /// Verify the actual local controls, not merely the last recorded write.
         pub(crate) fn is_current(self) -> bool {
-            Native::check(self.processor).is_ok() && unsafe { Native::observe() } == self.controls
+            Native::check(self.processor).is_ok()
+                && unsafe { Native::observe() } == Ok(self.controls)
         }
 
         pub(crate) fn processor(self) -> usize {
@@ -100,6 +100,7 @@ mod bound {
     }
 
     impl<'scope> LocalContext<'scope> {
+        #[cfg(limen_target)]
         pub(in crate::metal::memory::mmu::internal) fn bind(
             processor: usize,
             native: Native<'scope>,
@@ -162,7 +163,7 @@ mod bound {
             {
                 return Err(SwitchError::Scope);
             }
-            let observed = unsafe { Native::observe() };
+            let observed = unsafe { Native::observe() }?;
             self.installation
                 .issue(previous, observed, requested.controls)?;
             unsafe { self.apply(requested.controls) }
@@ -173,7 +174,7 @@ mod bound {
         pub fn confirm(&mut self) -> Result<LocalInstall, SwitchError> {
             Native::check(self.installation.processor())?;
             self.installation.pending().ok_or(SwitchError::Current)?;
-            self.settle(unsafe { Native::observe() })
+            self.settle(unsafe { Native::observe() }?)
         }
 
         /// Retry only the exact retained installation on its original processor.
@@ -184,7 +185,7 @@ mod bound {
         /// No unrelated operation may have used its controls.
         pub unsafe fn retry(&mut self) -> Result<LocalInstall, SwitchError> {
             Native::check(self.installation.processor())?;
-            let observed = unsafe { Native::observe() };
+            let observed = unsafe { Native::observe() }?;
             if let Some(next) = self.installation.retry(observed)? {
                 unsafe { self.apply(next) }
             } else {
@@ -194,7 +195,7 @@ mod bound {
 
         unsafe fn apply(&mut self, requested: Controls) -> Result<LocalInstall, SwitchError> {
             unsafe { self.native.install(requested) };
-            self.settle(unsafe { Native::observe() })
+            self.settle(unsafe { Native::observe() }?)
         }
 
         /// Synchronize one actual leaf under the same confirmed local scope.
@@ -212,9 +213,9 @@ mod bound {
             if self.describe(observed) != expected {
                 return Err(SwitchError::Current);
             }
-            unsafe { Native::synchronize_leaf(address) };
+            unsafe { self.native.synchronize_leaf(address) };
             if executable {
-                unsafe { Native::synchronize_instructions() };
+                unsafe { self.native.synchronize_instructions() };
             }
             if !expected.is_current() {
                 return Err(SwitchError::Unconfirmed);
@@ -222,9 +223,13 @@ mod bound {
             Ok(())
         }
 
+        pub(in crate::metal::memory::mmu::internal) unsafe fn synchronize_instructions(&self) {
+            unsafe { self.native.synchronize_instructions() };
+        }
+
         /// Order the initialized private child before its non-leaf Make.
         pub(crate) unsafe fn order_table(&self) {
-            unsafe { Native::order_table() };
+            unsafe { self.native.order_table() };
         }
 
         /// Complete non-leaf publication over the original local tree.
@@ -236,7 +241,7 @@ mod bound {
             if self.describe(observed) != expected {
                 return Err(SwitchError::Current);
             }
-            unsafe { Native::synchronize_tree() };
+            unsafe { self.native.synchronize_tree() };
             if !expected.is_current() {
                 return Err(SwitchError::Unconfirmed);
             }
@@ -266,6 +271,7 @@ mod bound {
 
         /// Pure preparation using the real native input shape. The public
         /// native operation retains its own safety contract.
+        #[cfg(limen_target)]
         pub(in crate::metal::memory::mmu::internal) fn prepare_native(
             &self,
             input: Preparation,
@@ -291,7 +297,7 @@ mod bound {
                 .installation
                 .current()
                 .ok_or(SwitchError::Unconfirmed)?;
-            let observed = unsafe { Native::observe() };
+            let observed = unsafe { Native::observe() }?;
             if observed != previous {
                 return Err(SwitchError::Current);
             }

@@ -30,7 +30,7 @@ pub(crate) enum ClaimError {
 
 impl Supply {
     // The RV64 segment is the current producer of resident image supplies.
-    #[cfg(target_arch = "riscv64")]
+    #[cfg(all(limen_target, target_arch = "riscv64"))]
     pub(in crate::metal::processor) const fn from_segment(
         segment: &'static mut dyn NativeSegment,
         recovery: Option<(usize, usize)>,

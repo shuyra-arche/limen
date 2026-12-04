@@ -1,10 +1,13 @@
 //! A verified native timer reception, retaining the exact live capture.
 
+#[cfg(limen_target)]
 use core::time::Duration;
 
+use crate::metal::processor::treaty::Interrupt;
+#[cfg(limen_target)]
 use crate::metal::{
     chrono::treaty::{Clock, Deadline},
-    processor::treaty::{Interrupt, ProcessorId},
+    processor::treaty::ProcessorId,
 };
 
 /// The original expired native timer whose delivery has actually been
@@ -14,9 +17,17 @@ use crate::metal::{
 /// permission or an actual departure.
 #[must_use]
 pub struct TimerReceipt<'frame> {
+    #[cfg_attr(
+        not(limen_target),
+        expect(
+            dead_code,
+            reason = "only an actual native timer receives an interrupt"
+        )
+    )]
     capture: Interrupt<'frame>,
 }
 
+#[cfg(limen_target)]
 impl<'frame> TimerReceipt<'frame> {
     /// Issue the original accepted timer reception.
     ///

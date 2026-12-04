@@ -71,7 +71,6 @@ impl CageClose {
                 state.closing_at += 1;
                 return Ok(CloseStep::Pending);
             }
-            #[cfg(limen_target)]
             if state.retire_abandoned_receive() {
                 return Ok(CloseStep::Pending);
             }

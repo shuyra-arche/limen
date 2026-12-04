@@ -63,14 +63,11 @@ impl<const N: usize> Queue<N> {
         request.plan(&mut plan);
         claim.destination.plan(&mut plan);
         let authority = claim.authority.plan(&mut plan);
-        #[cfg(limen_target)]
         if let Message::Payload(payload) = payload
             && let Err(error) = payload.plan_delivery(&mut plan, claim.destination.wants_bytes())
         {
             return request.recall()?.ok_or_else(|| error.into());
         }
-        #[cfg(not(limen_target))]
-        let _ = payload;
         plan.acquire(mode, |held| {
             if let Some(result) = request.finished(held, message)? {
                 return Ok(result);
@@ -82,13 +79,11 @@ impl<const N: usize> Queue<N> {
             current.destination.check(held, id, length)?;
             match payload {
                 Message::Inline(bytes) => current.destination.publish_bytes(held, bytes),
-                #[cfg(limen_target)]
                 Message::Payload(payload) if current.destination.wants_bytes() => {
                     let bytes = payload.copy_bytes(held)?;
                     payload.retire(held)?;
                     current.destination.publish_bytes(held, bytes);
                 }
-                #[cfg(limen_target)]
                 Message::Payload(payload) => {
                     let positions = current.destination.payload_positions(held)?;
                     payload.deliver(held, positions)?;

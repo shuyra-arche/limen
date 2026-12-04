@@ -9,7 +9,6 @@ use crate::metal::{
     sync::treaty::TurnMode,
 };
 use core::mem::MaybeUninit;
-#[cfg(limen_target)]
 use core::ptr::NonNull;
 use limen_treaty::model::{ByteLength, ExternalAddress, PhysicalAddress};
 
@@ -110,7 +109,6 @@ unsafe impl<F: Format> TableFormat for F {
         unsafe { self.publish(entry.as_ptr().cast(), entry.len()) };
     }
 
-    #[cfg(limen_target)]
     unsafe fn read_live(
         self,
         level: usize,
@@ -172,7 +170,5 @@ pub unsafe fn map_leaf<M: TableMaterial, F: Format>(
     })
 }
 
-#[cfg(limen_target)]
 mod root;
-#[cfg(limen_target)]
 pub use crate::metal::memory::mmu::table::{Retirement, Root};

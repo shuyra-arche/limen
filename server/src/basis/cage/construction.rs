@@ -1,6 +1,5 @@
 //! Private Fresh generations and retained Existing targets for Unit construction.
 
-#[cfg(limen_target)]
 use super::{CageBinding, CageBorrow, CageOwner, Error, Phase, State, TurnAccess, TurnPlan};
 use super::{CageRef, CageStorage};
 
@@ -24,7 +23,6 @@ impl PartialEq for CageTarget {
 
 impl Eq for CageTarget {}
 
-#[cfg(limen_target)]
 impl CageTarget {
     pub(crate) fn plan(self, plan: &mut TurnPlan<'_, '_>) {
         let storage = match self {
@@ -75,14 +73,12 @@ impl CageTarget {
 }
 
 #[must_use]
-#[cfg(limen_target)]
 pub(crate) struct PreparedCage {
     target: CageTarget,
     reference: CageRef,
     retention: Option<CageBorrow>,
 }
 
-#[cfg(limen_target)]
 impl PreparedCage {
     fn private<'a>(&self, held: &'a mut TurnAccess<'_>) -> &'a mut State {
         let state = held

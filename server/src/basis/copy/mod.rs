@@ -1,17 +1,12 @@
 //! Bounded message ownership and cooperative delivery between Cages.
 
-#[cfg(limen_target)]
 mod observation;
-#[cfg(limen_target)]
 mod payload;
 mod queue;
 mod receive;
 
-#[cfg(limen_target)]
 pub use observation::CopyWaits;
-#[cfg(limen_target)]
 pub(in crate::basis) use payload::PayloadRef;
-#[cfg(limen_target)]
 pub use payload::PayloadSlot;
 pub(crate) use queue::Message;
 pub use queue::{CloseProgress, Limits, MessageId, Queue, QueueOwner, QueueStatus, ReservationId};
