@@ -1,11 +1,10 @@
-use super::{
-    CloseProgress, Error, Limits, Permit, PullOutcome, PullSlot, Queue, QueueStatus, Rights,
-};
+use super::{CloseProgress, Error, Limits, Permit, PullOutcome, PullSlot, QueueStatus, Rights};
 use crate::{
     basis::{
         cage::{self, CageStorage},
         pend::{self, DirectSlot},
     },
+    cross::copy::{Error as DeliveryError, Queue},
     metal::sync::treaty::TurnMode::Slow,
 };
 use std::boxed::Box;
@@ -47,17 +46,20 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     let target = a.reserve_bytes(id, 4).unwrap();
     assert!(matches!(
         queue.claim(id, pull, &a, target, request, Slow),
-        Err(Error::Busy)
+        Err(DeliveryError::Copy(Error::Busy))
     ));
     let original = queue.publish(first, push, b"ABCD", Slow).unwrap();
     let key = queue.claim(id, pull, &a, target, request, Slow).unwrap();
     assert!(request.current().unwrap() == Some(key));
-    assert_eq!(wrong.receive(key, Slow), Err(Error::Gone));
+    assert_eq!(
+        wrong.receive(key, Slow),
+        Err(DeliveryError::Copy(Error::Gone))
+    );
     assert_eq!(queue.peek(id, pull, Slow), Ok(QueueStatus::Claimed));
     a.begin_close().unwrap();
     assert_eq!(
         queue.receive(key, Slow),
-        Err(Error::Cage(cage::Error::Shutting))
+        Err(DeliveryError::Cage(cage::Error::Shutting))
     );
     assert_eq!(queue.recover(key, Slow), Ok(PullOutcome::Cancelled));
     assert_eq!(
@@ -75,14 +77,20 @@ fn original_fifo_recovers_after_target_close_and_retains_both_results() {
     let foreign = b.reserve_bytes(other.id(), 4).unwrap();
     assert!(matches!(
         queue.claim(id, pull, &b, foreign, request, Slow),
-        Err(Error::Cage(cage::Error::TypeMismatch))
+        Err(DeliveryError::Cage(cage::Error::TypeMismatch))
     ));
     let target = b.reserve_bytes(id, 4).unwrap();
     let restored = queue.claim(id, pull, &b, target, request, Slow).unwrap();
     let result = queue.receive(restored, Slow).unwrap();
     assert!(matches!(result, PullOutcome::Delivered(receipt) if receipt.message == original));
-    assert_eq!(queue.receive(key, Slow), Err(Error::Gone));
-    assert_eq!(wrong.receive(restored, Slow), Err(Error::Gone));
+    assert_eq!(
+        queue.receive(key, Slow),
+        Err(DeliveryError::Copy(Error::Gone))
+    );
+    assert_eq!(
+        wrong.receive(restored, Slow),
+        Err(DeliveryError::Copy(Error::Gone))
+    );
     assert_eq!(
         b.receipts()
             .bytes_result(target)
@@ -179,7 +187,7 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
     revoke.revoke().unwrap();
     assert_eq!(
         queue.receive(key, Slow),
-        Err(Error::Pend(pend::Error::Revoked))
+        Err(DeliveryError::Copy(Error::Pend(pend::Error::Revoked)))
     );
     assert_eq!(queue.advance_claim(id, Slow), Ok(true));
     assert_eq!(queue.advance_claim(id, Slow), Ok(false));
@@ -197,5 +205,38 @@ fn revoked_pull_recovers_the_original_head_without_transferring_its_rights() {
             .unwrap()
             .as_slice(),
         b"OK"
+    );
+}
+
+#[test]
+fn closing_queue_keeps_its_identity_until_retirement_then_rejects_old_generation() {
+    let queue = resident(Queue::<1>::new());
+    let limits = Limits {
+        message_bytes: 4,
+        queued_bytes: 4,
+    };
+    let owner = queue.create(limits).unwrap();
+    let id = owner.id();
+    let (permit, _) = owner
+        .issue(Rights::ALL, resident(DirectSlot::new()), Slow)
+        .unwrap();
+
+    queue.delete(id, permit, Slow).unwrap();
+    queue.delete(id, permit, Slow).unwrap();
+    assert_eq!(queue.peek(id, permit, Slow), Ok(QueueStatus::Shutting));
+    assert_eq!(queue.reserve(id, permit, 4, Slow), Err(Error::Shutting));
+    assert!(matches!(queue.create(limits), Err(Error::Conflict)));
+    assert_eq!(queue.advance_close(id, Slow), Ok(CloseProgress::Retired));
+    assert_eq!(queue.peek(id, permit, Slow), Err(Error::Gone));
+
+    let replacement = queue.create(limits).unwrap();
+    assert_ne!(replacement.id(), id);
+    assert_eq!(queue.peek(id, permit, Slow), Err(Error::Gone));
+    let (current, _) = replacement
+        .issue(Rights::ALL, resident(DirectSlot::new()), Slow)
+        .unwrap();
+    assert_eq!(
+        queue.peek(replacement.id(), current, Slow),
+        Ok(QueueStatus::Empty)
     );
 }

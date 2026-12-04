@@ -14,19 +14,26 @@ use limen_server::{
     basis::{
         nest::delivery,
         nest::{
-            self, ContextId, ContextPermit, Nest, NestReserve, RecoveryAddress, RecoveryAttempt,
-            RecoveryDecision, RecoveryInput,
+            self, ContextId, ContextOperation, ContextPermit, ContextRights, Nest, NestReserve,
+            RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput,
         },
+        sign::WaitOutcome,
     },
     cross::execution::{self, Current},
     metal::sync::treaty::TurnLock,
 };
 use limen_treaty::model::InternalRange;
 
+#[path = "recovery_wait.rs"]
+pub(crate) mod waits;
+use waits::{Arm, Step as WaitStep, Subject};
+
 type Permit = pend::HoldingAccess<ContextPermit>;
 static PRIMARY: AccessPreparation = AccessPreparation::new();
 static PEER: AccessPreparation = AccessPreparation::new();
 static RESTORED: AccessPreparation = AccessPreparation::new();
+static WIDEN: AccessPreparation = AccessPreparation::new();
+static INSPECT: DirectSlot<ContextPermit> = DirectSlot::new();
 static PUSH: DirectSlot<delivery::Push> = DirectSlot::new();
 static PULL: DirectSlot<delivery::Pull> = DirectSlot::new();
 pub(super) const CLIENT_TAIL: u64 = 0x4a82_5916_e078_d3bc;
@@ -55,6 +62,7 @@ pub(super) fn start(
     nest: &'static Nest,
     owner: &mut Custody<'_, '_>,
     pager: Permit,
+    observer: Permit,
     peer: (ContextId, Permit),
     reserve: pend::HoldingAccess<NestReserve>,
     window: &flat::RecoveryWindow<'_>,
@@ -129,18 +137,28 @@ pub(super) fn start(
             .unwrap()
     };
     let access = select(owner.context(), &PRIMARY);
-    let original = nest
-        .request_recovery(
-            RecoveryAddress {
-                context: owner.context(),
-                span,
-                address: InternalAddress::new(address + 8).into(),
-                access: Rights::READ,
-            },
-            pager,
-            Fast,
-        )
-        .unwrap();
+    let terms = RecoveryAddress {
+        context: owner.context(),
+        span,
+        address: InternalAddress::new(address + 8).into(),
+        access: Rights::READ,
+    };
+    let arm = |subject, expected, permit| {
+        smp::wait_work(WaitStep::Arm(Arm {
+            nest,
+            execution: peer,
+            permit,
+            subject,
+            expected,
+        }));
+        smp::wait_work(WaitStep::Quiet);
+    };
+    let finish = || {
+        smp::wait_work(WaitStep::Select);
+        smp::wait_work(WaitStep::Finish);
+    };
+    let original = nest.request_recovery(terms, pager, Fast).unwrap();
+    arm(Subject::Recovery(original), WaitOutcome::Event, observer);
     let mapping = unsafe {
         owner.publish_recovery(
             original,
@@ -156,9 +174,94 @@ pub(super) fn start(
     }
     .unwrap();
     assert_eq!(
+        nest.observe_projection(mapping).unwrap().phase,
+        nest::ProjectionPhase::Installing
+    );
+    let decision = nest.recovery_decision(original).unwrap();
+    assert!(
+        matches!(decision, RecoveryDecision::Published { projection, revision: 1, .. } if projection == mapping)
+    );
+    assert_eq!(
+        nest.acknowledge_recovery(original, decision),
+        Err(nest::Error::Busy)
+    );
+    finish();
+    arm(
+        Subject::Projection(mapping, 1),
+        WaitOutcome::Event,
+        observer,
+    );
+    assert_eq!(
         unsafe { owner.advance_projection(mapping, Fast) },
         Ok(ProjectionProgress::Active)
     );
+    finish();
+
+    let narrowed = owner
+        .begin_protect(mapping, 1, Rights::READ, None, Fast)
+        .unwrap();
+    arm(
+        Subject::Projection(mapping, narrowed),
+        WaitOutcome::Event,
+        observer,
+    );
+    finish_protection(owner, mapping, narrowed);
+    finish();
+
+    let access = select(owner.context(), &WIDEN);
+    let widened = owner
+        .begin_protect(
+            mapping,
+            narrowed,
+            Rights::READ_WRITE,
+            Some((&WIDEN, access)),
+            Fast,
+        )
+        .unwrap();
+    arm(
+        Subject::Projection(mapping, narrowed),
+        WaitOutcome::SourceShut,
+        observer,
+    );
+    finish_protection(owner, mapping, widened);
+    finish();
+
+    let previous = nest.request_recovery(terms, pager, Fast).unwrap();
+    arm(
+        Subject::Recovery(previous),
+        WaitOutcome::SourceShut,
+        observer,
+    );
+    let retry = nest.retry_recovery(previous, Fast).unwrap();
+    assert_eq!(nest.recovery_decision(retry), Ok(RecoveryDecision::Waiting));
+    finish();
+
+    let (inspect, revoke) = nest
+        .derive_context(
+            owner.id(),
+            observer,
+            &INSPECT,
+            ContextRights::only(ContextOperation::Inspect),
+            Fast,
+        )
+        .unwrap();
+    arm(Subject::Recovery(retry), WaitOutcome::Cancelled, inspect);
+    revoke.revoke().unwrap();
+    finish();
+    assert_eq!(nest.recovery_decision(retry), Ok(RecoveryDecision::Waiting));
+    inspect.release().unwrap();
+    INSPECT.reclaim(revoke.branch_id(), Fast).unwrap();
+
+    arm(Subject::Recovery(retry), WaitOutcome::Event, observer);
+    let decision = nest.cancel_recovery(retry, Fast).unwrap();
+    assert_eq!(decision, RecoveryDecision::Cancelled);
+    assert_eq!(
+        nest.acknowledge_recovery(retry, decision),
+        Err(nest::Error::Busy)
+    );
+    finish();
+    nest.acknowledge_recovery(retry, decision).unwrap();
+    write("PASS sign-nest publishing=1 installing=1 protecting=2 retry=1 revoke=1 receipt=1\n");
     let route = Route {
         qualification: owner.qualification().id(),
         nest,
@@ -208,6 +311,27 @@ pub(super) fn start(
             access,
         },
     )
+}
+
+fn finish_protection(owner: &mut Custody<'_, '_>, projection: ProjectionId, revision: u64) {
+    for _ in 0..6 {
+        match unsafe { owner.advance_projection(projection, Fast) }.unwrap() {
+            ProjectionProgress::Active => {
+                assert_eq!(
+                    owner
+                        .nest()
+                        .observe_projection(projection)
+                        .unwrap()
+                        .revision,
+                    revision,
+                );
+                return;
+            }
+            ProjectionProgress::Pending => {}
+            ProjectionProgress::Removed => panic!("the original projection was removed"),
+        }
+    }
+    panic!("the original projection protection did not settle");
 }
 #[inline(never)]
 fn check_cancelled_wait(route: Route) {

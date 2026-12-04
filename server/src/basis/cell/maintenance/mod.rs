@@ -1,8 +1,8 @@
 //! Temporary ordinary admission closure of the exact held physical instance.
 
 use super::{
-    AccessId, Admission, CellId, CellRef, Error, Generation, OrdinaryMaterial, OrdinarySlot,
-    TurnAccess, conversion::ConversionSource,
+    AccessId, Admission, CellId, CellRef, CellSlot, Error, Generation, OrdinaryMaterial,
+    OrdinarySlot, TurnAccess, conversion::ConversionSource,
 };
 pub(in crate::basis) mod access;
 mod control;
@@ -40,6 +40,43 @@ pub enum MaintenancePhase {
     Accessing {
         access: AccessId,
     },
+}
+
+/// The original Cell's physical maintenance round and visibility boundary.
+/// The boundary is initial quiescence or quiescence after one exact access.
+#[cfg(limen_target)]
+#[derive(Clone, Copy)]
+pub struct MaintenanceObservation {
+    slot: &'static CellSlot,
+    round: MaintenanceId,
+    after: Option<AccessId>,
+}
+
+#[cfg(limen_target)]
+impl PartialEq for MaintenanceObservation {
+    fn eq(&self, other: &Self) -> bool {
+        self.round == other.round && self.after == other.after
+    }
+}
+
+#[cfg(limen_target)]
+impl Eq for MaintenanceObservation {}
+
+#[cfg(limen_target)]
+impl MaintenanceObservation {
+    pub(crate) fn plan(self, plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>) {
+        self.slot.plan(plan);
+    }
+
+    pub(crate) fn quiescent(self, held: &mut TurnAccess<'_>) -> Option<bool> {
+        match phase(self.slot.maintained(held, self.round).ok()?) {
+            MaintenancePhase::Draining { .. } if self.after.is_none() => Some(false),
+            MaintenancePhase::Accessing { access } if self.after == Some(access) => Some(false),
+            MaintenancePhase::Synchronizing { after } if self.after == after => Some(false),
+            MaintenancePhase::Quiescent { after } if self.after == after => Some(true),
+            _ => None,
+        }
+    }
 }
 
 /// Progress between exception uses. An outstanding use is discovered from its
@@ -82,6 +119,24 @@ fn set_progress(slot: &mut OrdinarySlot, progress: RoundProgress) {
         unreachable!("validated maintenance");
     };
     maintenance.progress = progress;
+}
+
+impl CellSlot {
+    fn maintained<'a>(
+        &'static self,
+        held: &'a mut TurnAccess<'_>,
+        id: MaintenanceId,
+    ) -> Result<&'a mut OrdinarySlot, Error> {
+        let state = held.access(&self.0).expect("original Cell");
+        if state.generation != Some(id.cell.generation) {
+            return Err(Error::Scope);
+        }
+        let slot = state.ordinary_mut()?;
+        match slot.record()?.admission {
+            Admission::Maintaining(maintenance) if maintenance.id == id => Ok(slot),
+            _ => Err(Error::Scope),
+        }
+    }
 }
 
 impl Maintenance {
@@ -201,15 +256,25 @@ impl CellRef {
         held: &'a mut TurnAccess<'_>,
         id: MaintenanceId,
     ) -> Result<&'a mut OrdinarySlot, Error> {
-        let state = held.access(&self.slot.0).expect("original Cell");
-        if self.id != id.cell || state.generation != Some(id.cell.generation) {
+        if self.id != id.cell {
             return Err(Error::Scope);
         }
-        let slot = state.ordinary_mut()?;
-        match slot.record()?.admission {
-            Admission::Maintaining(maintenance) if maintenance.id == id => Ok(slot),
-            _ => Err(Error::Scope),
-        }
+        self.slot.maintained(held, id)
+    }
+
+    #[cfg(limen_target)]
+    pub(in crate::basis) fn quiescence_observation(
+        self,
+        held: &mut TurnAccess<'_>,
+        round: MaintenanceId,
+        after: Option<AccessId>,
+    ) -> Result<MaintenanceObservation, Error> {
+        self.maintained(held, round)?;
+        Ok(MaintenanceObservation {
+            slot: self.slot,
+            round,
+            after,
+        })
     }
 
     pub(in crate::basis) fn maintenance_phase(

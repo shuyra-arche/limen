@@ -4,15 +4,13 @@ use limen_server::{
     basis::{
         cage::{CageStorage, Error as CageError},
         cell::{AccessStorage, CellOrigin, CellSlot},
-        copy::{
-            self, CloseProgress, Limits, PayloadSlot, Permit, PullOutcome, PullSlot, Queue, Rights,
-        },
+        copy::{self, CloseProgress, Limits, PayloadSlot, Permit, PullOutcome, PullSlot, Rights},
         flat::{FlatRetirement, FlatSlot, HoldingStorage},
         pend::{DirectSlot, initial::Handle},
     },
     cross::{
         cage::CageSource,
-        copy::{read_payload, select_payload},
+        copy::{Error as DeliveryError, Queue, read_payload, select_payload},
     },
     metal::{
         memory::allocator::treaty::{Allocation, MappedStorage, Returned},
@@ -145,7 +143,7 @@ pub(super) unsafe fn check(
     unavailable.begin_close().unwrap();
     assert_eq!(
         QUEUE.receive(key, Fast),
-        Err(copy::Error::Cage(CageError::Shutting))
+        Err(DeliveryError::Cage(CageError::Shutting))
     );
     assert_eq!(QUEUE.advance_claim(queue, Fast), Ok(true));
     assert_eq!(QUEUE.recover(key, Fast), Ok(PullOutcome::Cancelled));
@@ -165,7 +163,10 @@ pub(super) unsafe fn check(
     let mut returned = None;
     if scenario == Scenario::Close {
         QUEUE.delete(queue, authority_queue, Fast).unwrap();
-        assert_eq!(QUEUE.receive(key, Fast), Err(copy::Error::Shutting));
+        assert_eq!(
+            QUEUE.receive(key, Fast),
+            Err(DeliveryError::Copy(copy::Error::Shutting))
+        );
         assert_eq!(QUEUE.advance_close(queue, Fast), Ok(CloseProgress::Pending));
         assert_eq!(key.recall(), Ok(Some(PullOutcome::Cancelled)));
         assert_eq!(QUEUE.advance_close(queue, Fast), Ok(CloseProgress::Pending));

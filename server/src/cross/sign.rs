@@ -62,7 +62,7 @@ impl From<GrantError> for Error {
     }
 }
 
-impl<const N: usize, Target: Copy + Eq> Tick<N, Target> {
+impl<const N: usize> Tick<N> {
     /// Publish a notification on the exact Tick named by a held RAISE grant.
     pub fn raise_with_permit<'a>(
         &self,

@@ -2,14 +2,14 @@
 
 use super::{AdmissionId, Error, LeaveRequest, Occupancy, Placement, RoomState};
 use crate::basis::{
-    sign::{ObservationId, TockId},
+    sign::{DeadlineId, TockId},
     unit::{Queue, UnitId},
 };
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(super) enum Park {
-    Deadline(TockId),
-    Observed(ObservationId),
+    Deadline(DeadlineId),
+    Observed(TockId),
 }
 
 impl Placement {
@@ -41,7 +41,7 @@ impl RoomState {
         Ok(())
     }
 
-    pub(crate) fn pure_wait(&self, unit: UnitId) -> Result<(Occupancy, TockId), Error> {
+    pub(crate) fn pure_wait(&self, unit: UnitId) -> Result<(Occupancy, DeadlineId), Error> {
         let entry = self
             .units
             .iter()
@@ -56,7 +56,7 @@ impl RoomState {
 
     /// The stop owner has cancelled the exact deadline in this Turn. A
     /// pre-Vacate wait still owes its original machine leave.
-    pub(crate) fn release_pure_wait(&mut self, occupancy: Occupancy, tock: TockId) {
+    pub(crate) fn release_pure_wait(&mut self, occupancy: Occupancy, tock: DeadlineId) {
         let slot = self
             .admission_slot(occupancy.unit(), occupancy.admission())
             .expect("original parked Unit");
@@ -74,7 +74,7 @@ impl RoomState {
         &self,
         unit: UnitId,
         admission: AdmissionId,
-    ) -> Result<(Occupancy, ObservationId), Error> {
+    ) -> Result<(Occupancy, TockId), Error> {
         let slot = self.admission_slot(unit, admission)?;
         let entry = self.units[slot].as_ref().expect("original admission");
         match entry.placement.park() {
@@ -83,12 +83,25 @@ impl RoomState {
         }
     }
 
+    /// Only Vacate publishes Waiting for this exact admission and machine leave.
+    #[cfg(limen_target)]
+    pub(crate) fn observation_departed(&self, original: Occupancy, wait: TockId) -> bool {
+        self.admission_slot(original.unit(), original.admission())
+            .ok()
+            .and_then(|slot| self.units[slot].as_ref())
+            .is_some_and(|entry| {
+                matches!(entry.placement,
+                Placement::Waiting { occupancy, park: Park::Observed(id), .. }
+                    if occupancy == original && id == wait)
+            })
+    }
+
     /// The trusted withdrawal path jointly resolves the exact Tock and closes
     /// this admission. Only settlement with the machine leave can remove it.
     pub(crate) fn withdraw_observation(
         &mut self,
         original: Occupancy,
-        wait: ObservationId,
+        wait: TockId,
     ) -> Result<(), Error> {
         let slot = self.admission_slot(original.unit, original.admission)?;
         let entry = self.units[slot].as_mut().expect("original admission");
@@ -102,7 +115,7 @@ impl RoomState {
     pub(crate) fn settle_observation(
         &mut self,
         occupancy: Occupancy,
-        wait: ObservationId,
+        wait: TockId,
     ) -> Result<(), Error> {
         self.settle_wait(occupancy, Park::Observed(wait))
     }
@@ -110,7 +123,7 @@ impl RoomState {
     pub(crate) fn settle_timeout(
         &mut self,
         occupancy: Occupancy,
-        tock: TockId,
+        tock: DeadlineId,
     ) -> Result<(), Error> {
         self.settle_wait(occupancy, Park::Deadline(tock))
     }
@@ -146,7 +159,11 @@ impl RoomState {
     /// A previously woken fault lost its eligibility before the next entry.
     /// Its same prepaid admission can return to Waiting with a fresh Tock.
     #[cfg(all(limen_target, target_arch = "riscv64"))]
-    pub(crate) fn rearm_after(&mut self, original: Occupancy, tock: TockId) -> Result<(), Error> {
+    pub(crate) fn rearm_after(
+        &mut self,
+        original: Occupancy,
+        tock: DeadlineId,
+    ) -> Result<(), Error> {
         let index = self.ready[..self.ready_len].iter().position(|&slot| {
             self.units[slot].as_ref().is_some_and(|entry| entry.unit == original.unit
                 && entry.admission == original.admission

@@ -2,7 +2,6 @@
 
 mod admission;
 mod control;
-mod copy_wait;
 pub mod creation;
 mod current;
 mod dispatch;
@@ -10,21 +9,14 @@ mod establishment;
 #[cfg(target_arch = "riscv64")]
 pub mod fault;
 mod fund;
-mod multiple;
-mod observed;
 mod segment;
 mod termination;
-mod tick;
-mod timed_tick;
 mod wait;
 pub use admission::{submit, withdraw_ready};
 pub use control::{
     Inspection, ObservedEnd, Stop, inspect_members_with_permit, inspect_with_permit,
-    share_permit_to_cage, stop_deadline_with_permit, stop_tick_with_permit, stop_with_permit,
-    submit_with_permit, transfer_permit_to_cage,
-};
-pub use copy_wait::{
-    CopyWaitProgress, service_copy, service_copy_deadlines, stop_copy_wait, withdraw_copy_wait,
+    share_permit_to_cage, stop_deadline_with_permit, stop_with_permit, submit_with_permit,
+    transfer_permit_to_cage,
 };
 pub use creation::immediate::{
     create, create_bound, create_in_cage, create_in_cpu_context, create_local, create_migratable,
@@ -42,21 +34,20 @@ pub use fund::{
     advance_funded_period, attach_fund, create_funded, create_funded_segment, enter_funded,
     service_funded_deadlines, vacate_funded,
 };
-pub use multiple::{
-    WaitProgress, WaitSet, WaitSource, service_wait_deadlines, service_waits, stop_wait,
-    stop_wait_with_permit, withdraw_wait,
-};
 pub use segment::create_segment;
 pub use termination::{finish_end, stop_dormant, stop_ready_fixed};
-pub use tick::{TickProgress, service_tick, stop_tick_wait, withdraw_tick};
-pub use timed_tick::service_tick_deadlines;
-pub use wait::{DeadlineError, DeadlineProgress, service_deadlines};
+pub use wait::{
+    DeadlineError, DeadlineProgress, QueueRegistrations, QueueSource, TickSource, WaitProgress,
+    WaitSet, WaitSource, service_deadlines, service_wait_deadlines, service_waits, stop_wait,
+    stop_wait_with_permit, withdraw_wait,
+};
 
 use crate::{
     basis::{
         cage::Error as CageError,
-        nest,
+        flat, nest,
         room::{self, Occupancy, Room, RoomState},
+        sign::{GrantError, TickError},
         unit::{self, Units},
     },
     metal::{
@@ -86,6 +77,7 @@ pub enum Error {
     Copy(crate::basis::copy::Error),
     Issue(unit::first_issue::IssueError),
     Nest(nest::Error),
+    Flat(flat::Error),
     Budget,
 }
 
@@ -101,6 +93,28 @@ impl From<crate::basis::copy::Error> for Error {
     }
 }
 
+impl From<TickError> for Error {
+    fn from(error: TickError) -> Self {
+        match error {
+            TickError::Acquire(error) => error.into(),
+            TickError::Shutting | TickError::Gone => Self::Gone,
+            TickError::Capacity => Self::Capacity,
+            TickError::State => Self::State,
+            TickError::Denied => Self::Denied,
+        }
+    }
+}
+
+impl From<GrantError> for Error {
+    fn from(error: GrantError) -> Self {
+        match error {
+            GrantError::Tick(error) => error.into(),
+            GrantError::Pend(error) => error.into(),
+            GrantError::Rights => Self::Denied,
+        }
+    }
+}
+
 impl From<CageError> for Error {
     fn from(error: CageError) -> Self {
         Self::Cage(error)
@@ -110,6 +124,17 @@ impl From<CageError> for Error {
 impl From<nest::Error> for Error {
     fn from(error: nest::Error) -> Self {
         Self::Nest(error)
+    }
+}
+
+impl From<flat::Error> for Error {
+    fn from(error: flat::Error) -> Self {
+        match error {
+            flat::Error::Acquire(error) => error.into(),
+            flat::Error::Capacity => Self::Capacity,
+            flat::Error::Gone => Self::Gone,
+            other => Self::Flat(other),
+        }
     }
 }
 

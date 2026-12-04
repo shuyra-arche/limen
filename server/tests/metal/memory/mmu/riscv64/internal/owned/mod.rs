@@ -966,6 +966,7 @@ fn check_processor_context(
             owner,
             nest,
             pager,
+            bootstrap,
             (id, edits),
             primary.allowance,
             extent(data_start, data_start + 2 * PAGE),

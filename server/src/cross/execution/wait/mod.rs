@@ -1,6 +1,8 @@
-//! Direct multi-source waits with one Sign decision and one native departure.
+//! Wait admission, source settlement and the original Room departure.
 
 mod arm;
+mod deadline;
+mod park;
 mod service;
 mod source;
 
@@ -12,8 +14,10 @@ use core::{
 
 use crate::{
     basis::{
+        nest::mapping::projection::{PROJECTION_TURNS, ProjectionAdmission},
+        pend::PreparedUse,
         room::{Occupancy, Room},
-        sign::{DEADLINE_MEMBER, ObservationOwner, Sign, Tocks},
+        sign::{DEADLINE_MEMBER, Sign, Tocks, WaitSetId},
         unit::Scope,
     },
     metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -22,51 +26,69 @@ use crate::{
 use crate::cross::holding::CAGE_HOLDING_TURNS;
 
 use super::{Error, UnitPool};
+pub use deadline::{DeadlineError, DeadlineProgress, service_deadlines};
+pub(super) use deadline::{program_deadlines, settle_deadlines, wait_until};
 pub use service::{
     WaitProgress, service_wait_deadlines, service_waits, stop_wait, stop_wait_with_permit,
     withdraw_wait,
 };
-pub use source::WaitSource;
-use source::{Local, Pending, Source};
+use source::{Link, Pending, Prepared};
+pub use source::{QueueRegistrations, QueueSource, TickSource, WaitSource};
 
 const SOURCES: usize = DEADLINE_MEMBER as usize;
-const ARM_TURNS: usize = 4 + SOURCES * (2 + CAGE_HOLDING_TURNS);
+// Per supplied source, with room for the four fixed Arm participants in the first row.
+const ARM_TURNS_PER_SOURCE: usize = 4 + PROJECTION_TURNS + CAGE_HOLDING_TURNS;
 
-struct Preparation<const M: usize, const T: usize, const Q: usize, const W: usize> {
+struct Preparation<const M: usize> {
     busy: AtomicBool,
-    storage: UnsafeCell<Scratch<M, T, Q, W>>,
+    storage: UnsafeCell<Scratch<M>>,
 }
 
-struct Scratch<const M: usize, const T: usize, const Q: usize, const W: usize> {
-    pending: [Option<Pending<T, Q, W>>; M],
-    workspace: TurnWorkspace<'static, ARM_TURNS>,
+struct Scratch<const M: usize> {
+    candidates: [Candidate; M],
+    workspace: TurnWorkspace<'static, ARM_TURNS_PER_SOURCE, M>,
     len: usize,
 }
 
-struct Arm<'a, const M: usize, const T: usize, const Q: usize, const W: usize> {
-    preparation: &'a Preparation<M, T, Q, W>,
+struct Candidate {
+    pending: Option<Pending>,
+    projection: Option<ProjectionAdmission>,
+    prepared: Option<Prepared>,
+    grant: Option<PreparedUse>,
+}
+
+impl Candidate {
+    const fn new() -> Self {
+        Self {
+            pending: None,
+            projection: None,
+            prepared: None,
+            grant: None,
+        }
+    }
+}
+
+struct Arm<'a, const M: usize> {
+    preparation: &'a Preparation<M>,
 }
 
 // Each reservation exclusively owns the private workspace until joint Arm
 // returns. Only its static lock references survive between reservations.
-unsafe impl<const M: usize, const T: usize, const Q: usize, const W: usize> Sync
-    for Preparation<M, T, Q, W>
-{
-}
+unsafe impl<const M: usize> Sync for Preparation<M> {}
 
-impl<const M: usize, const T: usize, const Q: usize, const W: usize> Preparation<M, T, Q, W> {
+impl<const M: usize> Preparation<M> {
     const fn new() -> Self {
         Self {
             busy: AtomicBool::new(false),
             storage: UnsafeCell::new(Scratch {
-                pending: [const { None }; M],
+                candidates: [const { Candidate::new() }; M],
                 workspace: TurnWorkspace::new(),
                 len: 0,
             }),
         }
     }
 
-    fn reserve(&self) -> Result<Arm<'_, M, T, Q, W>, Error> {
+    fn reserve(&self) -> Result<Arm<'_, M>, Error> {
         self.busy
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .map_err(|_| Error::Busy)?;
@@ -74,47 +96,42 @@ impl<const M: usize, const T: usize, const Q: usize, const W: usize> Preparation
     }
 }
 
-impl<const M: usize, const T: usize, const Q: usize, const W: usize> Arm<'_, M, T, Q, W> {
-    fn storage(&mut self) -> &mut Scratch<M, T, Q, W> {
+impl<const M: usize> Arm<'_, M> {
+    fn storage(&mut self) -> &mut Scratch<M> {
         // Only the successful reservation has access until Drop.
         unsafe { &mut *self.preparation.storage.get() }
     }
 }
 
-impl<const M: usize, const T: usize, const Q: usize, const W: usize> Drop for Arm<'_, M, T, Q, W> {
+impl<const M: usize> Drop for Arm<'_, M> {
     fn drop(&mut self) {
         let storage = self.storage();
-        for pending in &mut storage.pending[..storage.len] {
-            *pending = None;
+        for candidate in &mut storage.candidates[..storage.len] {
+            assert!(candidate.prepared.is_none(), "settled preparation");
+            candidate.pending = None;
+            candidate.projection = None;
+            candidate.grant = None;
         }
         storage.len = 0;
         self.preparation.busy.store(false, Ordering::Release);
     }
 }
 
-#[derive(Clone, Copy)]
-struct Link<const T: usize, const Q: usize, const W: usize> {
-    source: Source<T, Q, W>,
-    local: Local,
-}
-
 // Discovery only. The Tock owns outstanding bits and the decision, and the
 // source's table owns each original registration and its retained grant.
-struct Roster<const M: usize, const T: usize, const Q: usize, const W: usize> {
-    links: [Option<Link<T, Q, W>>; M],
+struct Roster<const M: usize> {
+    links: [Option<Link>; M],
     len: usize,
     cursor: usize,
 }
 
-struct State<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize> {
+struct State<const C: usize, const M: usize> {
     tocks: Tocks<Occupancy, C>,
     scope: Option<Scope>,
-    routes: [Roster<M, T, Q, W>; C],
+    routes: [Roster<M>; C],
 }
 
-impl<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize>
-    State<C, M, T, Q, W>
-{
+impl<const C: usize, const M: usize> State<C, M> {
     fn check_scope(&self, scope: Scope) -> Result<(), Error> {
         if self.scope.is_some_and(|original| original != scope) {
             return Err(Error::Protection);
@@ -127,14 +144,12 @@ impl<const C: usize, const M: usize, const T: usize, const Q: usize, const W: us
 /// `C` is the number of concurrent waits and `M` is the number of
 /// supplied source positions per wait (the protocol limit is 32). One shared
 /// preparation workspace is released before any Unit leaves the processor.
-pub struct WaitSet<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize> {
-    state: TurnLock<State<C, M, T, Q, W>>,
-    preparation: Preparation<M, T, Q, W>,
+pub struct WaitSet<const C: usize, const M: usize> {
+    state: TurnLock<State<C, M>>,
+    preparation: Preparation<M>,
 }
 
-impl<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize>
-    WaitSet<C, M, T, Q, W>
-{
+impl<const C: usize, const M: usize> WaitSet<C, M> {
     pub const fn new() -> Self {
         Self {
             state: TurnLock::new(State {
@@ -152,8 +167,8 @@ impl<const C: usize, const M: usize, const T: usize, const Q: usize, const W: us
         }
     }
 
-    fn identity(&self) -> ObservationOwner {
-        ObservationOwner::WaitSet(ptr::from_ref(self).addr())
+    fn identity(&self) -> WaitSetId {
+        WaitSetId(ptr::from_ref(self).addr())
     }
 
     fn plan<'a, const D: usize>(
@@ -191,10 +206,19 @@ impl<const C: usize, const M: usize, const T: usize, const Q: usize, const W: us
     }
 }
 
-impl<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize> Default
-    for WaitSet<C, M, T, Q, W>
-{
+impl<const C: usize, const M: usize> Default for WaitSet<C, M> {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl From<crate::basis::sign::WaitError> for Error {
+    fn from(error: crate::basis::sign::WaitError) -> Self {
+        use crate::basis::sign::WaitError;
+        match error {
+            WaitError::Capacity => Self::Capacity,
+            WaitError::Gone => Self::Gone,
+            WaitError::State => Self::State,
+        }
     }
 }

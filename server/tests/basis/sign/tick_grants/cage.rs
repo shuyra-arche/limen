@@ -17,8 +17,8 @@ static CHILD: DirectSlot<SignPermit> = DirectSlot::new();
 static OTHER_ROOT: DirectSlot<SignPermit> = DirectSlot::new();
 static mut GRANTS: TickGrants<2> = TickGrants::new();
 static mut OTHER_GRANTS: TickGrants<1> = TickGrants::new();
-static mut TICK: MaybeUninit<Tick<1, ()>> = MaybeUninit::uninit();
-static mut OTHER: MaybeUninit<Tick<1, ()>> = MaybeUninit::uninit();
+static mut TICK: MaybeUninit<Tick<1>> = MaybeUninit::uninit();
+static mut OTHER: MaybeUninit<Tick<1>> = MaybeUninit::uninit();
 
 pub(super) fn check() {
     // Each inventory is installed once, before any holder can name its Tick.

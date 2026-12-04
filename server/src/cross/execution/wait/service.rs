@@ -4,9 +4,10 @@ use core::num::NonZeroUsize;
 
 use crate::{
     basis::{
+        nest::mapping::projection::PROJECTION_TURNS,
         pend::{self, MAX_DEPTH},
         room::{AdmissionId, Occupancy, Room},
-        sign::{DEADLINE_MEMBER, Member, ObservationId, Sign, WaitOutcome},
+        sign::{DEADLINE_MEMBER, Member, Sign, TockId, WaitOutcome},
         unit::{End, UnitId, UnitPermit, UnitRights},
     },
     cross::{HoldingSource, holding::CAGE_HOLDING_TURNS},
@@ -20,36 +21,33 @@ use crate::{
 use super::super::{
     DeadlineError, DeadlineProgress, Stop, check_dispatchers,
     control::{authorize, prior_stop},
-    observed::deliver_result,
-    wait::{program_deadlines, settle_observed_deadlines},
 };
-use super::{Error, Link, UnitPool, WaitSet};
+use super::{
+    Error, Link, UnitPool, WaitSet,
+    deadline::{program_deadlines, settle_observed_deadlines},
+    park::deliver_result,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WaitProgress {
     pub settled: usize,
-    /// A decided Tock still owes source or Room settlement. Quiet waits also
-    /// need periodic service for source changes or ancestor revocation.
+    /// A decided Tock still owes settlement, or a plain pass found finite
+    /// waits belonging to the original clock. Drive the paired deadline
+    /// service in the latter case. Quiet waits also need periodic service.
     pub recheck: bool,
 }
 
 /// Drive source candidates and the exact Room settlement with bounded work.
-pub fn service_waits<
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
->(
+pub fn service_waits<const C: usize, const M: usize>(
     units: &UnitPool,
     room: &Room,
     dispatchers: &DispatchSet<Occupancy>,
-    set: &WaitSet<C, M, T, Q, W>,
+    set: &WaitSet<C, M>,
     budget: NonZeroUsize,
 ) -> Result<WaitProgress, Error> {
     check_dispatchers(room, dispatchers)?;
     dispatchers.resident_dispatcher()?;
-    progress::<C, M, T, Q, W, 0>(units, room, set, None, budget.get())
+    progress::<C, M, 0>(units, room, set, None, budget.get())
 }
 
 /// Drive this WaitSet, pure deadlines, and their original local reminder.
@@ -61,15 +59,12 @@ pub unsafe fn service_wait_deadlines<
     R: Reminder,
     const C: usize,
     const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
     const D: usize,
 >(
     units: &UnitPool,
     room: &Room,
     dispatchers: &DispatchSet<Occupancy>,
-    set: &WaitSet<C, M, T, Q, W>,
+    set: &WaitSet<C, M>,
     sign: &Sign<'_, D, Occupancy>,
     timer: &mut R,
     budget: NonZeroUsize,
@@ -124,17 +119,10 @@ pub unsafe fn service_wait_deadlines<
     })
 }
 
-fn progress<
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
-    const D: usize,
->(
+fn progress<const C: usize, const M: usize, const D: usize>(
     units: &UnitPool,
     room: &Room,
-    set: &WaitSet<C, M, T, Q, W>,
+    set: &WaitSet<C, M>,
     sign: Option<&Sign<'_, D, Occupancy>>,
     budget: usize,
 ) -> Result<WaitProgress, Error> {
@@ -143,7 +131,7 @@ fn progress<
     for _ in 0..budget.min(C.saturating_mul(M.max(1))) {
         let candidate = set.state.acquire(|state| {
             state.check_scope(units.scope)?;
-            let Some((wait, original)) = state.tocks.active() else {
+            let Some((wait, original)) = state.tocks.active(sign.map(Sign::identity)) else {
                 return Ok(None);
             };
             let roster = &mut state.routes[wait.slot()];
@@ -163,50 +151,59 @@ fn progress<
                 .decision(wait, original)
                 .expect("original Tock")
                 .is_some();
-            Ok::<_, Error>(Some((member, original, link, decided)))
+            Ok::<_, Error>(Some((member, original, link, decided, roster.len == 1)))
         })??;
-        let Some((member, original, link, decided)) = candidate else {
+        let Some((member, original, link, decided, single)) = candidate else {
             continue;
         };
         let selected = match link {
-            Some(link) => service_source(set, member, original, link)?,
+            Some(link) => {
+                // A lone Tick or Copy PULL retains its registration through
+                // the original departure. Vacate is monotonic while this
+                // exact Tock is live; service_source rechecks its member.
+                let retire = !single
+                    || !link.retains_single_departure()
+                    || room
+                        .state
+                        .acquire(|room| room.observation_departed(original, member.wait))?;
+                service_source(set, member, original, link, decided, retire)?
+            }
             None => false,
         };
         if decided || selected {
             settled += usize::from(settle(units, room, set, sign, member.wait, original)?);
         }
     }
-    let recheck = set
-        .state
-        .acquire(|state| state.tocks.needs_service(false))?;
+    let recheck = set.state.acquire(|state| {
+        state.tocks.needs_service() || (sign.is_none() && state.tocks.clock().is_some())
+    })?;
     Ok(WaitProgress { settled, recheck })
 }
 
-fn service_source<
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
->(
-    set: &WaitSet<C, M, T, Q, W>,
+fn service_source<const C: usize, const M: usize>(
+    set: &WaitSet<C, M>,
     member: Member,
     original: Occupancy,
-    link: Link<T, Q, W>,
+    link: Link,
+    decided: bool,
+    retire: bool,
 ) -> Result<bool, Error> {
     let still_linked = || {
         set.state
             .acquire(|state| state.tocks.includes(member, original) == Ok(true))
     };
-    let grant = match link.source.locate(link.local, member) {
+    if !decided {
+        link.service()?;
+    }
+    let grant = match link.locate(member) {
         Ok(grant) => grant,
         Err(Error::Gone) if !still_linked()? => return Ok(false),
         Err(error) => return Err(error),
     };
-    let mut workspace = TurnWorkspace::<{ 3 + MAX_DEPTH }>::new();
+    let mut workspace = TurnWorkspace::<{ 1 + PROJECTION_TURNS + MAX_DEPTH }>::new();
     let mut plan = workspace.plan();
     plan.insert(&set.state).expect("Tock owner");
-    link.source.plan(&mut plan);
+    link.plan(&mut plan);
     if let Some(grant) = grant {
         if let Err(error) = grant.plan_admission(&mut plan) {
             return if still_linked()? {
@@ -216,17 +213,26 @@ fn service_source<
             };
         }
     }
+    let mut probe = None;
+    if !decided {
+        match link.probe(&mut plan, &mut probe) {
+            Ok(()) => {}
+            Err(Error::Busy) => return Ok(false),
+            Err(_) if !still_linked()? => return Ok(false),
+            Err(error) => return Err(error),
+        }
+    }
     plan.acquire(TurnMode::Slow, |held| {
         let tocks = &mut held.access(&set.state).expect("Tock owner").tocks;
         if tocks.includes(member, original) != Ok(true) {
             return Ok(false);
         }
         let decided = tocks.decision(member.wait, original)?.is_some();
-        link.source.check_link(held, link.local, member, grant)?;
+        link.check(held, member, grant)?;
         if !decided {
             let authority = grant.map(|grant| grant.check_admission(held)).transpose();
             let candidate = match authority {
-                Ok(_) => link.source.condition(held)?,
+                Ok(_) => link.condition(held, probe.as_ref())?,
                 Err(pend::Error::Revoked) => Some(WaitOutcome::Cancelled),
                 Err(error) => return Err(error.into()),
             };
@@ -238,28 +244,24 @@ fn service_source<
                 .tocks
                 .select_member(member, original, outcome)?;
         }
-        link.source.retire(held, link.local, member, grant);
+        if !retire {
+            return Ok(true);
+        }
+        link.retire(held, member, grant);
         let state = held.access(&set.state).expect("Tock owner");
         state.tocks.release_member(member, original);
         let route = &mut state.routes[member.wait.slot()].links[usize::from(member.index)];
-        assert!(route.take().is_some_and(|route| route.local == link.local));
+        assert!(route.take().is_some_and(|route| route.same(&link)));
         Ok(true)
     })?
 }
 
-fn settle<
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
-    const D: usize,
->(
+fn settle<const C: usize, const M: usize, const D: usize>(
     units: &UnitPool,
     room: &Room,
-    set: &WaitSet<C, M, T, Q, W>,
+    set: &WaitSet<C, M>,
     sign: Option<&Sign<'_, D, Occupancy>>,
-    wait: ObservationId,
+    wait: TockId,
     original: Occupancy,
 ) -> Result<bool, Error> {
     set.with_turn(units, room, sign, |held| {
@@ -300,7 +302,7 @@ fn settle<
         let Some((result, true)) = state.tocks.decision(wait, original)? else {
             return Ok(false);
         };
-        if !deliver_result(held, units, room, wait, original, result, None)? {
+        if !deliver_result(held, units, room, wait, original, result)? {
             return Ok(false);
         }
         let state = held.access(&set.state).expect("Tock owner");
@@ -320,16 +322,10 @@ fn settle<
 
 /// Withdraw the exact parked admission. The original wait result survives
 /// for a later submission of the same Unit.
-pub fn withdraw_wait<
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
->(
+pub fn withdraw_wait<const C: usize, const M: usize>(
     units: &UnitPool,
     room: &Room,
-    set: &WaitSet<C, M, T, Q, W>,
+    set: &WaitSet<C, M>,
     unit: UnitId,
     admission: AdmissionId,
 ) -> Result<(), Error> {
@@ -340,16 +336,10 @@ pub fn withdraw_wait<
 ///
 /// # Safety
 /// The trusted caller owns STOP and may abandon the parked continuation.
-pub unsafe fn stop_wait<
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
->(
+pub unsafe fn stop_wait<const C: usize, const M: usize>(
     units: &UnitPool,
     room: &Room,
-    set: &WaitSet<C, M, T, Q, W>,
+    set: &WaitSet<C, M>,
     unit: UnitId,
     admission: AdmissionId,
 ) -> Result<(), Error> {
@@ -358,17 +348,10 @@ pub unsafe fn stop_wait<
 
 /// Stop a terminal-safe Unit parked on this exact Tock supply using its STOP grant.
 /// The original dispatcher still settles the native leave and source registrations.
-pub fn stop_wait_with_permit<
-    'a,
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
->(
+pub fn stop_wait_with_permit<'a, const C: usize, const M: usize>(
     units: &UnitPool,
     room: &Room,
-    set: &WaitSet<C, M, T, Q, W>,
+    set: &WaitSet<C, M>,
     admission: AdmissionId,
     source: impl Into<HoldingSource<'a, UnitPermit>>,
     mode: TurnMode,
@@ -393,10 +376,10 @@ pub fn stop_wait_with_permit<
     })?
 }
 
-fn cancel<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize>(
+fn cancel<const C: usize, const M: usize>(
     units: &UnitPool,
     room: &Room,
-    set: &WaitSet<C, M, T, Q, W>,
+    set: &WaitSet<C, M>,
     unit: UnitId,
     admission: AdmissionId,
     stop: bool,
@@ -406,11 +389,11 @@ fn cancel<const C: usize, const M: usize, const T: usize, const Q: usize, const 
     })
 }
 
-fn cancel_held<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize>(
+fn cancel_held<const C: usize, const M: usize>(
     held: &mut TurnAccess<'_>,
     units: &UnitPool,
     room: &Room,
-    set: &WaitSet<C, M, T, Q, W>,
+    set: &WaitSet<C, M>,
     unit: UnitId,
     admission: AdmissionId,
     stop: bool,
@@ -444,16 +427,9 @@ fn cancel_held<const C: usize, const M: usize, const T: usize, const Q: usize, c
     Ok(())
 }
 
-pub(super) fn check_index<
-    const C: usize,
-    const M: usize,
-    const T: usize,
-    const Q: usize,
-    const W: usize,
-    const D: usize,
->(
+pub(super) fn check_index<const C: usize, const M: usize, const D: usize>(
     held: &mut TurnAccess<'_>,
-    set: &WaitSet<C, M, T, Q, W>,
+    set: &WaitSet<C, M>,
     sign: &Sign<'_, D, Occupancy>,
 ) -> Result<(), Error> {
     let (state, deadlines) = held

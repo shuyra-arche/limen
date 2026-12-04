@@ -8,18 +8,18 @@ use limen_server::{
         cage::{CageOwner, CageStorage, CloseProgress, LocalHandle},
         pend::{self, DirectSlot, HoldingAccess},
         room::{Admissions, Occupancy, Participants},
-        sign::{GrantError, SignPermit, SignRights, Tick, TickError, TickGrants, TickOutcome},
+        sign::{GrantError, SignPermit, SignRights, Tick, TickError, TickGrants, WaitOutcome},
         unit::{End, KernelProfile, Stacks, UnitId, UnitRecord},
     },
     cross::{
         HoldingSource,
         cage::CageSource,
-        execution::{self, Current, Error, KernelBinding},
+        execution::{self, Current, Error, KernelBinding, WaitSet, WaitSource},
         sign::Error as SignError,
     },
     entry::boot::Boot,
     metal::{
-        processor::treaty::{Dispatchers, RuntimeEntry},
+        processor::treaty::{Dispatchers, RuntimeEntry, Stack},
         sync::treaty::{TurnLock, TurnMode::Slow},
     },
 };
@@ -27,10 +27,14 @@ use limen_server::{
 mod cage;
 mod capacity;
 mod copy;
+mod copy_push;
 mod multiple;
+mod shut;
 mod stop;
 
+static SET: WaitSet<2, 1> = WaitSet::new();
 static mut STACKS: Stacks<3> = Stacks::new();
+static mut WAIT_STACKS: [Stack<{ 32 * 1024 }>; 3] = [const { Stack::new() }; 3];
 static mut RECORDS: [UnitRecord<KernelBinding>; 3] = [const { UnitRecord::EMPTY }; 3];
 static mut ADMISSIONS: Admissions<3> = Admissions::new();
 static mut PARTICIPANTS: Participants<1> = Participants::new();
@@ -39,10 +43,16 @@ static mut RESIDENT: MaybeUninit<Resident> = MaybeUninit::uninit();
 static mut ENTRY: MaybeUninit<RuntimeEntry<&'static Resident>> = MaybeUninit::uninit();
 
 pub fn check(mut boot: Boot<'_>) {
+    // Debug construction of the 32-source input exceeds the default stack.
+    let stacks = unsafe { &mut *(&raw mut STACKS) };
+    let wait_stacks = unsafe { &mut *(&raw mut WAIT_STACKS) };
+    for (index, stack) in wait_stacks.iter_mut().enumerate() {
+        assert!(stacks.supply(index, stack).is_ok());
+    }
     let (units, room, dispatchers) = execution::establish_with_stacks(
         boot.take_major().unwrap(),
         KernelProfile::Direct,
-        unsafe { &mut *(&raw mut STACKS) },
+        stacks,
         unsafe { &mut *(&raw mut RECORDS) },
         unsafe { &mut *(&raw mut ADMISSIONS) },
         unsafe { &mut *(&raw mut PARTICIPANTS) },
@@ -95,12 +105,12 @@ fn finish(runtime: &'static Resident, unit: UnitId, value: u64) {
     assert_eq!(runtime.units.reap(unit), Ok(End::Returned { value }));
 }
 
-fn service<const N: usize>(runtime: &'static Resident, tick: &Tick<N, Occupancy>) -> usize {
-    execution::service_tick(
+fn service<const N: usize>(runtime: &'static Resident, set: &WaitSet<N, 1>) -> usize {
+    execution::service_waits(
         &runtime.units,
         &runtime.room,
         &runtime.dispatchers,
-        tick,
+        set,
         NonZeroUsize::new(N).unwrap(),
     )
     .unwrap()
@@ -114,12 +124,14 @@ fn run(runtime: &'static &'static Resident) -> ! {
     cage::check();
     capacity::check();
     copy::check(runtime);
+    copy_push::check(runtime);
     multiple::check(runtime);
+    shut::check(runtime);
     guest::finish()
 }
 
 static mut INDEX: TickGrants<6> = TickGrants::new();
-static mut SOURCE: MaybeUninit<Tick<2, Occupancy>> = MaybeUninit::uninit();
+static mut SOURCE: MaybeUninit<Tick<2>> = MaybeUninit::uninit();
 static ROOT: DirectSlot<SignPermit> = DirectSlot::new();
 static ANCESTORS: [DirectSlot<SignPermit>; 2] = [const { DirectSlot::new() }; 2];
 static LISTEN: [DirectSlot<SignPermit>; 2] = [const { DirectSlot::new() }; 2];
@@ -139,7 +151,7 @@ struct Grants {
     producer: LocalHandle,
 }
 
-fn tick() -> &'static Tick<2, Occupancy> {
+fn tick() -> &'static Tick<2> {
     // The original ordinary dispatcher publishes the Tick before any Unit.
     unsafe { (&*(&raw const SOURCE)).assume_init_ref() }
 }
@@ -151,11 +163,20 @@ fn grants() -> Grants {
 fn listen<'a>(
     current: &Current,
     permit: impl Into<HoldingSource<'a, SignPermit>>,
-    expected: TickOutcome,
+    expected: WaitOutcome,
 ) {
     let first = current.occupancy().unwrap();
     assert_eq!(
-        unsafe { current.wait_tick_with_permit(tick(), permit) },
+        unsafe {
+            current.wait_any(
+                &SET,
+                &[WaitSource::Listen {
+                    tick: tick(),
+                    permit: permit.into(),
+                }],
+            )
+        }
+        .map(|result| result.outcome),
         Ok(expected)
     );
     let resumed = current.occupancy().unwrap();
@@ -165,15 +186,27 @@ fn listen<'a>(
 
 fn cancelled(current: &mut Current) -> u64 {
     let permit = (current.cage_source().unwrap().unwrap(), grants().listener);
-    listen(current, permit, TickOutcome::Cancelled);
+    listen(current, permit, WaitOutcome::Cancelled);
     let before = current.occupancy().unwrap();
-    assert!(unsafe { current.wait_tick_with_permit(tick(), permit) }.is_err());
+    assert!(
+        unsafe {
+            current.wait_any(
+                &SET,
+                &[WaitSource::Listen {
+                    tick: tick(),
+                    permit: permit.into(),
+                }],
+            )
+        }
+        .map(|result| result.outcome)
+        .is_err()
+    );
     assert_eq!(current.occupancy(), Ok(before));
     1
 }
 
 fn notified(current: &mut Current) -> u64 {
-    listen(current, grants().listen, TickOutcome::Event);
+    listen(current, grants().listen, WaitOutcome::Event);
     2
 }
 
@@ -185,7 +218,16 @@ fn producer(current: &mut Current) -> u64 {
     );
     let before = current.occupancy().unwrap();
     assert_eq!(
-        unsafe { current.wait_tick_with_permit(tick(), source) },
+        unsafe {
+            current.wait_any(
+                &SET,
+                &[WaitSource::Listen {
+                    tick: tick(),
+                    permit: source.into(),
+                }],
+            )
+        }
+        .map(|result| result.outcome),
         Err(Error::Denied)
     );
     assert_eq!(current.occupancy(), Ok(before));
@@ -195,7 +237,7 @@ fn producer(current: &mut Current) -> u64 {
 }
 
 fn final_listener(current: &mut Current) -> u64 {
-    listen(current, grants().listen, TickOutcome::SourceShut);
+    listen(current, grants().listen, WaitOutcome::SourceShut);
     4
 }
 
@@ -219,7 +261,7 @@ fn empty(runtime: &'static Resident) {
 }
 
 fn independent_listeners(runtime: &'static Resident) {
-    let tick: &'static Tick<2, Occupancy> =
+    let tick: &'static Tick<2> =
         unsafe { (&mut *(&raw mut SOURCE)).write(Tick::with_grants(&mut *(&raw mut INDEX))) };
     let (id, root, _) = tick.create_tick(SignRights::ALL, &ROOT, Slow).unwrap();
     let (ancestor, revoke_first) = tick
@@ -283,14 +325,14 @@ fn independent_listeners(runtime: &'static Resident) {
         unsafe { execution::create_in_cage(&runtime.units, producer, cage.reference()) }.unwrap();
     let old = park(runtime, cancelled);
     park(runtime, notified);
-    assert_eq!(service(runtime, tick), 0);
+    assert_eq!(service(runtime, &SET), 0);
     empty(runtime);
     revoke_first.revoke().unwrap();
     // The producer raises before Sign has advanced either listener's Tock.
     execution::submit(&runtime.units, &runtime.room, sender).unwrap();
     finish(runtime, sender, 3);
-    assert_eq!(service(runtime, tick), 2);
-    assert_eq!(service(runtime, tick), 0);
+    assert_eq!(service(runtime, &SET), 2);
+    assert_eq!(service(runtime, &SET), 0);
     let mut seen = [false; 2];
     for _ in 0..2 {
         let resumed = execution::enter(
@@ -339,10 +381,10 @@ fn independent_listeners(runtime: &'static Resident) {
     let last = unsafe { execution::create(&runtime.units, final_listener) }.unwrap();
     park(runtime, last);
     assert_eq!(
-        execution::withdraw_tick(
+        execution::withdraw_wait(
             &runtime.units,
             &runtime.room,
-            tick,
+            &SET,
             old.unit(),
             old.admission()
         ),
@@ -355,7 +397,7 @@ fn independent_listeners(runtime: &'static Resident) {
         Err(GrantError::Tick(TickError::State))
     );
     // Only the ordinary dispatcher advances this Tick after the final release.
-    assert_eq!((0..8).map(|_| service(runtime, tick)).sum::<usize>(), 1);
+    assert_eq!((0..8).map(|_| service(runtime, &SET)).sum::<usize>(), 1);
     finish(runtime, last, 4);
     empty(runtime);
     tick.retire_tick(id).unwrap();
@@ -390,12 +432,12 @@ fn close(cage: &CageOwner) {
 
 fn quiet_listener(current: &mut Current) -> u64 {
     let permit = QUIET.acquire(|slot| slot.unwrap()).unwrap();
-    listen(current, permit, TickOutcome::Cancelled);
+    listen(current, permit, WaitOutcome::Cancelled);
     5
 }
 
 fn quiet_survivor(current: &mut Current) -> u64 {
-    listen(current, grants().listen, TickOutcome::Event);
+    listen(current, grants().listen, WaitOutcome::Event);
     6
 }
 
@@ -418,13 +460,13 @@ fn quiet_revocation(runtime: &'static Resident, root: HoldingAccess<SignPermit>)
     empty(runtime);
     revoke.revoke().unwrap();
     // One periodic visit checks both registered branches on a quiet Tick.
-    assert_eq!(service(runtime, tick), 1);
+    assert_eq!(service(runtime, &SET), 1);
     finish(runtime, revoked, 5);
-    assert_eq!(service(runtime, tick), 0);
+    assert_eq!(service(runtime, &SET), 0);
     empty(runtime);
     assert_eq!(tick.lower_with_permit(root, Slow), Ok(false));
     tick.raise_with_permit(root, Slow).unwrap();
-    assert_eq!(service(runtime, tick), 1);
+    assert_eq!(service(runtime, &SET), 1);
     finish(runtime, survivor, 6);
     assert_eq!(tick.lower_with_permit(root, Slow), Ok(true));
     leaf.release().unwrap();
