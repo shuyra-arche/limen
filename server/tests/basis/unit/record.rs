@@ -100,7 +100,7 @@ fn accepted_completion_retains_record_after_last_external_grant() {
     use crate::{
         basis::{
             pend::{DirectSlot, HOLDING_TURNS, UseTarget},
-            sign::{Member, Tick, TickArm},
+            sign::{Member, Tocks, WaitSetId},
             unit::{Observation, UnitRights},
         },
         metal::{
@@ -117,10 +117,7 @@ fn accepted_completion_retains_record_after_last_external_grant() {
     let (grant, revoker) = pool
         .issue_permit(id, UnitRights::INSPECT, root, TurnMode::Slow)
         .unwrap();
-    let tick = Tick::<1, u8>::new();
-    let TickArm::Armed(wait) = tick.state.acquire(|source| source.arm(7)).unwrap().unwrap() else {
-        panic!("quiet source");
-    };
+    let wait = Tocks::<_, 1>::new().arm(WaitSetId(1), 7).unwrap();
     let member = Member { wait, index: 0 };
     let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
     let mut plan = work.plan();

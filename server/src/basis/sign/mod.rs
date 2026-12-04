@@ -6,6 +6,10 @@
 )]
 mod deadlines;
 mod grant;
+#[cfg(any(limen_target, test))]
+mod registration;
+#[cfg(limen_target)]
+pub(crate) use registration::{LocalTable, RegistrationId, Registrations, SourceId};
 #[cfg_attr(
     not(any(limen_target, test)),
     expect(dead_code, reason = "native wait consumers are not yet portable")
@@ -17,22 +21,24 @@ mod tick;
 )]
 mod tock;
 pub use grant::{GrantError, SignPermit, SignRights, TickGrants};
-#[cfg(any(limen_target, test))]
-pub(crate) use tick::TickArm;
-pub use tick::{Tick, TickId};
+pub use tick::{Tick, TickError, TickId};
 #[cfg(limen_target)]
 pub(crate) use tock::DEADLINE_MEMBER;
 #[cfg(any(limen_target, test))]
 pub(crate) use tock::Member;
-#[cfg(any(limen_target, test))]
+#[cfg(limen_target)]
 pub(crate) use tock::ObservationDeadline;
-pub(crate) use tock::{ObservationId, ObservationOwner, Tocks};
-pub use tock::{TickError, TickOutcome, WaitOutcome, WaitResult};
+#[cfg(any(limen_target, test))]
+pub(crate) use tock::Tocks;
+#[cfg(any(limen_target, test))]
+pub(crate) use tock::WaitError;
+pub(crate) use tock::{TockId, WaitSetId};
+pub use tock::{WaitOutcome, WaitResult};
 
 #[cfg(any(limen_target, test))]
 use crate::metal::{chrono::treaty::Clock, sync::treaty::TurnLock};
 #[cfg(any(limen_target, test))]
-pub(crate) use deadlines::{Deadlines, TockId};
+pub(crate) use deadlines::{DeadlineId, Deadlines};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct SignId(usize);

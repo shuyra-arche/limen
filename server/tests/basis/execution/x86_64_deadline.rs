@@ -297,15 +297,15 @@ fn schedule(initial: &'static Initial) -> ! {
                     hpet().clock(),
                     (wait_late, LATE_END),
                     &mut RECEPTION.owner(),
-                    |receiver, tick| {
+                    |receiver, set| {
                         receiver.with_timer(|timer| {
-                            tick_deadline::service(execution, tick, sign(), timer).unwrap()
+                            tick_deadline::service(execution, set, sign(), timer).unwrap()
                         })
                     },
                     |receiver| receive_next(receiver.captured.load(Ordering::Acquire)),
-                    |receiver, id| {
+                    |receiver| {
                         receiver.with_timer(|timer| {
-                            tick_deadline::copy::service(execution, id, sign(), timer).unwrap()
+                            tick_deadline::copy::service(execution, sign(), timer).unwrap()
                         })
                     },
                     |receiver| {

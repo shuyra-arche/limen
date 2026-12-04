@@ -5,7 +5,6 @@ use guest::execution::Resident;
 use limen_server::{
     basis::{
         pend::{self, DirectSlot, HoldingAccess, ShutPermit, Sweep, SweepProgress},
-        room::Occupancy,
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{End, UnitId, UnitPermit, UnitRights},
     },
@@ -18,10 +17,10 @@ use limen_server::{
 
 use super::{dispatch, finish, vacate};
 
-type Single = WaitSet<1, 1, 0, 0, 0>;
+type Single = WaitSet<1, 1>;
 static SINGLE: Single = WaitSet::new();
-static MIXED: WaitSet<1, 2, 1, 0, 0> = WaitSet::new();
-static TICK: Tick<1, Occupancy> = Tick::new();
+static MIXED: WaitSet<1, 2> = WaitSet::new();
+static TICK: Tick<1> = Tick::new();
 static INPUT: TurnLock<Option<HoldingAccess<ShutPermit>>> = TurnLock::new(None);
 
 const QUIET: WaitProgress = WaitProgress {
@@ -41,7 +40,7 @@ fn give(permit: HoldingAccess<ShutPermit>) {
     INPUT.acquire(|input| *input = Some(permit)).unwrap();
 }
 
-fn source<const T: usize>() -> WaitSource<'static, T, 0, 0> {
+fn source() -> WaitSource<'static> {
     let permit = INPUT.acquire(|input| input.unwrap()).unwrap();
     WaitSource::Pend {
         permit: permit.into(),
@@ -78,10 +77,7 @@ fn wait_tick(current: &mut Current) -> u64 {
     43
 }
 
-fn service<const M: usize, const T: usize>(
-    runtime: &'static Resident,
-    set: &WaitSet<1, M, T, 0, 0>,
-) -> WaitProgress {
+fn service<const M: usize>(runtime: &'static Resident, set: &WaitSet<1, M>) -> WaitProgress {
     execution::service_waits(
         &runtime.units,
         &runtime.room,

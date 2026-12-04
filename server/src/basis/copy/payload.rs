@@ -9,7 +9,7 @@ use crate::{
             FlatPermit, FlatRetirement, FlatSlot, Phase,
             snapshot::{Placement, Snapshot},
         },
-        pend::{self, BranchId, RecordSlot, RecordStorage, initial::Handle},
+        pend::{self, BranchId, RecordSlot, initial::Handle},
     },
     metal::{
         memory::allocator::treaty::{MappedStorage, Retired},
@@ -168,7 +168,7 @@ impl PayloadSlot {
     }
 }
 
-impl<const N: usize> Queue<N> {
+impl<const N: usize, D: Copy> Queue<N, D> {
     /// Fill an exclusive real allocation outside the joint Turn. The
     /// original message, Flat/Cell snapshot and retirement obligation then
     /// become visible together, even when the producer immediately exits.
@@ -282,13 +282,25 @@ impl PayloadRef {
             .expect("original Payload slot");
     }
 
-    pub(super) fn plan_delivery(self, plan: &mut TurnPlan<'_, '_>) {
+    fn plan_grants(self, plan: &mut TurnPlan<'_, '_>) {
         self.plan(plan);
         self.slot.select.plan(plan);
         self.slot.read.plan(plan);
     }
 
-    pub(super) fn discover(self) -> Result<Snapshot, Error> {
+    pub(crate) fn plan_delivery(
+        self,
+        plan: &mut TurnPlan<'_, '_>,
+        bytes: bool,
+    ) -> Result<(), Error> {
+        self.plan_grants(plan);
+        if bytes {
+            self.discover()?.plan_read(plan);
+        }
+        Ok(())
+    }
+
+    fn discover(self) -> Result<Snapshot, Error> {
         self.slot.state.acquire(|state| match *state {
             State::Queued(found, snapshot) | State::Delivered(found, snapshot, _)
                 if found == self =>
@@ -299,7 +311,7 @@ impl PayloadRef {
         })?
     }
 
-    pub(super) fn queued(self, held: &mut TurnAccess<'_>) -> Result<Snapshot, Error> {
+    fn queued(self, held: &mut TurnAccess<'_>) -> Result<Snapshot, Error> {
         match *held
             .access(&self.slot.state)
             .expect("original Payload slot")
@@ -309,7 +321,7 @@ impl PayloadRef {
         }
     }
 
-    pub(super) fn retire(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    pub(crate) fn retire(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         let snapshot = self.queued(held)?;
         *held
             .access(&self.slot.state)
@@ -317,7 +329,7 @@ impl PayloadRef {
         Ok(())
     }
 
-    pub(super) fn copy_bytes(self, held: &mut TurnAccess<'_>) -> Result<Bytes, Error> {
+    pub(crate) fn copy_bytes(self, held: &mut TurnAccess<'_>) -> Result<Bytes, Error> {
         let snapshot = self.queued(held)?;
         let mut output = [0; super::INLINE_BYTES];
         let chosen = output.get_mut(..self.length).ok_or(Error::Capacity)?;
@@ -325,39 +337,37 @@ impl PayloadRef {
         Bytes::from_slice(chosen)
     }
 
-    pub(super) fn preflight(self, held: &mut TurnAccess<'_>) -> Result<Snapshot, Error> {
-        let original = self.queued(held)?;
-        self.slot.select.resident_root_generation(held)?;
-        self.slot.read.resident_root_generation(held)?;
-        Ok(original)
-    }
-
-    pub(super) fn roots(
-        self,
-    ) -> (
-        &'static RecordStorage<FlatPermit, ()>,
-        &'static RecordStorage<CellPermit, ()>,
-    ) {
-        (&self.slot.select, &self.slot.read)
-    }
-
-    pub(super) fn delivered(
+    /// Install both preflighted roots and retain their exact branches for retirement.
+    pub(crate) fn deliver(
         self,
         held: &mut TurnAccess<'_>,
-        snapshot: Snapshot,
-        select: BranchId,
-        read: BranchId,
-    ) {
+        positions: [pend::Installation; 2],
+    ) -> Result<(), Error> {
+        let [select, read] = positions;
+        let snapshot = self.queued(held)?;
+        self.slot.select.resident_root_generation(held)?;
+        self.slot.read.resident_root_generation(held)?;
+        let (_, select) = self
+            .slot
+            .select
+            .issue_root(held, select, snapshot.logical)
+            .expect("prepaid Flat grant");
+        let (_, read) = self
+            .slot
+            .read
+            .issue_root(held, read, snapshot.physical)
+            .expect("prepaid Cell grant");
         *held
             .access(&self.slot.state)
             .expect("original Payload slot") = State::Delivered(
             self,
             snapshot,
             PublishedGrants {
-                select: Some(select),
-                read: Some(read),
+                select: Some(select.branch_id()),
+                read: Some(read.branch_id()),
             },
         );
+        Ok(())
     }
 
     pub(crate) fn plan_read(self, plan: &mut TurnPlan<'_, '_>) -> Result<(), Error> {
@@ -415,7 +425,7 @@ impl PayloadRef {
     fn advance_grants(self, mode: TurnMode) -> Result<Option<Snapshot>, Error> {
         let mut work = TurnWorkspace::<3>::new();
         let mut plan = work.plan();
-        self.plan_delivery(&mut plan);
+        self.plan_grants(&mut plan);
         plan.acquire(mode, |held| {
             let state = *held
                 .access(&self.slot.state)

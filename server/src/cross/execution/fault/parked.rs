@@ -159,9 +159,9 @@ impl<'a> Parked<'a> {
                         .access_pair(&self.room.state, &sign.deadlines)
                         .expect("Room and Sign");
                     if !room.ready_after(original) {
-                        room.settle_timeout(original, self.wait.tock)?;
+                        room.settle_timeout(original, self.wait.registration)?;
                         deadlines
-                            .withdraw(self.wait.tock, original)
+                            .withdraw(self.wait.registration, original)
                             .expect("exact waiting registration");
                     }
                     held.access(&self.slot.0)
@@ -200,7 +200,7 @@ impl<'a> Parked<'a> {
                     .as_mut()
                     .expect("original Unit")
                     .step = FaultStep::Armed(FaultWait {
-                    tock: next,
+                    registration: next,
                     ..self.wait
                 });
             }
@@ -387,9 +387,9 @@ impl<'a> Parked<'a> {
             // The ordinary expiry service may already have moved this exact
             // admission to Ready and recycled the index under this same pair.
             if !ready {
-                room.settle_timeout(original, self.wait.tock)?;
+                room.settle_timeout(original, self.wait.registration)?;
                 deadlines
-                    .withdraw(self.wait.tock, original)
+                    .withdraw(self.wait.registration, original)
                     .expect("exact waiting registration");
             }
             room.cancel_ready(original.unit())
