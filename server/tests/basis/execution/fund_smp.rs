@@ -51,7 +51,7 @@ use limen_server::{
     },
 };
 
-#[path = "fund_smp/retire.rs"]
+#[path = "fund_retirement.rs"]
 mod retire;
 
 const CEILING: Duration = Duration::from_millis(1_200);
