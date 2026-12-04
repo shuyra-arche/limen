@@ -419,6 +419,8 @@ pub(super) mod maintenance;
 pub use access::PhysicalGrant;
 pub use access::{AccessCursor, AccessDiscovery};
 pub use disposition::CellReturn;
+#[cfg(limen_target)]
+pub use maintenance::MaintenanceObservation;
 pub(in crate::basis) use maintenance::{ControlRef, MaintenanceExit};
 pub use maintenance::{MaintenanceId, MaintenanceMode, MaintenancePhase};
 

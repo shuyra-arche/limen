@@ -1,4 +1,4 @@
-//! Observations of the actual Copy head under its original queue Turn.
+//! FIFO head and reservation capacity under the original queue Turn.
 
 use core::ptr;
 
@@ -7,7 +7,10 @@ use crate::{
     metal::sync::treaty::{TurnAccess, TurnLock, TurnPlan},
 };
 
-use super::{Error, Queue, QueueId, queue::Entry};
+use super::{
+    Error, Queue, QueueId,
+    queue::{Entry, State},
+};
 
 /// Prepaid local Tocks for one resident queue at a time. Its capacity is
 /// supplied independently of message slots and remains resident through
@@ -54,13 +57,7 @@ impl<const N: usize> Queue<N> {
         id: QueueId,
         owner: usize,
     ) -> Result<Option<WaitOutcome>, Error> {
-        let state = self.locked(held, id)?;
-        if state
-            .observers
-            .is_some_and(|(original, _)| original != owner)
-        {
-            return Err(Error::Busy);
-        }
+        let state = self.observed(held, id, owner)?;
         if state.closing() {
             return Ok(Some(WaitOutcome::SourceShut));
         }
@@ -71,6 +68,48 @@ impl<const N: usize> Queue<N> {
             matches!(state.position(head)?.entry, Entry::Published(_))
                 .then_some(WaitOutcome::Event),
         )
+    }
+
+    pub(crate) fn push_observation(
+        &self,
+        held: &mut TurnAccess<'_>,
+        id: QueueId,
+        owner: usize,
+        length: usize,
+    ) -> Result<Option<WaitOutcome>, Error> {
+        let state = self.observed(held, id, owner)?;
+        if state.closing() {
+            return Ok(Some(WaitOutcome::SourceShut));
+        }
+        Ok(state
+            .reservation(length)?
+            .is_some()
+            .then_some(WaitOutcome::Event))
+    }
+
+    pub(crate) fn check_observation(
+        &self,
+        held: &mut TurnAccess<'_>,
+        id: QueueId,
+        owner: usize,
+    ) -> Result<(), Error> {
+        self.observed(held, id, owner).map(|_| ())
+    }
+
+    fn observed<'a>(
+        &'a self,
+        held: &'a mut TurnAccess<'_>,
+        id: QueueId,
+        owner: usize,
+    ) -> Result<&'a mut State<N>, Error> {
+        let state = self.locked(held, id)?;
+        if state
+            .observers
+            .is_some_and(|(original, _)| original != owner)
+        {
+            return Err(Error::Busy);
+        }
+        Ok(state)
     }
 
     /// Only the jointly preflighted Arm of an exact local Tock can retain

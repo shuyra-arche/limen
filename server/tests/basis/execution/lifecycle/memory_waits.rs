@@ -1,0 +1,404 @@
+//! Release phases and original receipts on the actual resident dispatcher.
+
+use core::{mem::MaybeUninit, num::NonZeroUsize};
+use guest::execution::Resident;
+use limen_server::{
+    basis::{
+        cell::{
+            AccessId, AccessStorage, CellId, CellOrigin, CellReturn, CellSlot, MaintenanceMode,
+            MaintenanceObservation, MaintenancePhase,
+        },
+        flat::{
+            self, Flat, FlatPermit, FlatRetirement, FlatRight, FlatSlot, HeldAt, HoldingOperation,
+            HoldingRequest, HoldingRequestId, HoldingResult, HoldingStorage, MaintenanceOutcome,
+            MaintenanceRequest, MaintenanceRequestId, MaintenanceRequestState, MaintenanceResult,
+            MaintenanceSlice, MaintenanceZero,
+        },
+        pend::{DirectSlot, HoldingAccess, initial::InitialSpend},
+        room::Occupancy,
+        sign::{WaitOutcome, WaitResult},
+        unit::End,
+    },
+    cross::execution::{self, Current, Error, WaitProgress, WaitSet, WaitSource},
+    metal::{
+        memory::allocator::treaty::{AllocationConstruction, Allowance},
+        platform::boot::treaty::write,
+        sync::treaty::{TurnLock, TurnMode::Fast},
+    },
+};
+use limen_treaty::model::{ByteOffset, ByteRange, PageCount, PageOffset, PageSize, PhysicalRange};
+
+#[path = "../../ordinary_ram.rs"]
+mod ordinary_ram;
+
+use super::{dispatch, finish, memory::mapped};
+
+static SET: WaitSet<1, 2, 0, 0, 0> = WaitSet::new();
+static INPUT: TurnLock<Option<(Interest, Result<WaitResult, Error>)>> = TurnLock::new(None);
+static SPENDING: InitialSpend = InitialSpend::for_cells();
+static CONSTRUCTION: AllocationConstruction = AllocationConstruction::new();
+static ORIGIN: CellOrigin = CellOrigin::new();
+static RETURN: CellReturn = CellReturn::new();
+static DELETE: FlatRetirement = FlatRetirement::new();
+static HOLDING: HoldingRequest = HoldingRequest::new();
+static MAINTENANCE: MaintenanceRequest = MaintenanceRequest::new();
+static ZERO: MaintenanceZero = MaintenanceZero::new();
+static GRANTS: [DirectSlot<FlatPermit>; 4] = [const { DirectSlot::new() }; 4];
+static mut CELL: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+static mut ACCESSES: AccessStorage<1> = AccessStorage::new();
+static mut FLAT: MaybeUninit<FlatSlot> = MaybeUninit::uninit();
+static mut HOLDINGS: HoldingStorage<1> = HoldingStorage::new();
+
+#[derive(Clone, Copy)]
+enum Interest {
+    Holding(HoldingRequestId),
+    Quiescence(MaintenanceObservation, Option<MaintenanceRequestId>),
+    Maintenance(MaintenanceRequestId),
+}
+
+fn wait(current: &mut Current) -> u64 {
+    let (interest, expected) = INPUT.acquire(|input| input.take().unwrap()).unwrap();
+    let result = unsafe {
+        match interest {
+            Interest::Holding(request) => {
+                current.wait_any(&SET, &[WaitSource::FlatHolding(request)])
+            }
+            Interest::Quiescence(observation, Some(request)) => current.wait_any(
+                &SET,
+                &[
+                    WaitSource::CellQuiescent(observation),
+                    WaitSource::FlatMaintenance(request),
+                ],
+            ),
+            Interest::Quiescence(observation, None) => {
+                current.wait_any(&SET, &[WaitSource::CellQuiescent(observation)])
+            }
+            Interest::Maintenance(request) => {
+                current.wait_any(&SET, &[WaitSource::FlatMaintenance(request)])
+            }
+        }
+    };
+    assert_eq!(result, expected);
+    80
+}
+
+fn enter(runtime: &Resident, interest: Interest, expected: Result<WaitResult, Error>) -> Occupancy {
+    INPUT
+        .acquire(|input| assert!(input.replace((interest, expected)).is_none()))
+        .unwrap();
+    let unit = unsafe { execution::create(&runtime.units, wait) }.unwrap();
+    execution::submit(&runtime.units, &runtime.room, unit).unwrap();
+    dispatch(unit)
+}
+
+fn result(outcome: WaitOutcome) -> Result<WaitResult, Error> {
+    Ok(WaitResult {
+        outcome,
+        source: Some(0),
+    })
+}
+
+fn step(runtime: &Resident) -> WaitProgress {
+    execution::service_waits(
+        &runtime.units,
+        &runtime.room,
+        &runtime.dispatchers,
+        &SET,
+        NonZeroUsize::new(2).unwrap(),
+    )
+    .unwrap()
+}
+
+fn quiet(runtime: &Resident) {
+    assert_eq!(
+        step(runtime),
+        WaitProgress {
+            settled: 0,
+            recheck: false
+        }
+    );
+}
+
+fn selected(runtime: &Resident) {
+    assert_eq!(
+        step(runtime),
+        WaitProgress {
+            settled: 0,
+            recheck: true
+        }
+    );
+}
+
+fn reap(runtime: &Resident, ended: Occupancy) {
+    finish(ended.unit(), ended, 80);
+    assert_eq!(
+        runtime.units.reap(ended.unit()),
+        Ok(End::Returned { value: 80 })
+    );
+}
+
+fn depart(runtime: &Resident, leaving: Occupancy) {
+    execution::vacate(&runtime.units, &runtime.room, &runtime.dispatchers, leaving).unwrap();
+    assert_eq!(
+        step(runtime),
+        WaitProgress {
+            settled: 1,
+            recheck: false
+        }
+    );
+    reap(runtime, dispatch(leaving.unit()));
+}
+
+fn synchronize(
+    flat: &Flat,
+    held: flat::HeldAt,
+    round: limen_server::basis::cell::MaintenanceId,
+    after: Option<AccessId>,
+) {
+    for _ in 0..5 {
+        let phase = unsafe { flat.advance_maintenance(held, round, Fast) }.unwrap();
+        if phase == (MaintenancePhase::Quiescent { after }) {
+            return;
+        }
+    }
+    panic!("the original Cell did not synchronize");
+}
+
+#[inline(never)]
+pub(super) fn check(runtime: &'static Resident, allowance: &Allowance, physical: PhysicalRange) {
+    let (slot, cell) = unsafe {
+        (
+            (&mut *(&raw mut FLAT)).write(FlatSlot::new(&mut *(&raw mut HOLDINGS)).unwrap()),
+            (&mut *(&raw mut CELL))
+                .write(CellSlot::for_ordinary(&mut *(&raw mut ACCESSES)).unwrap()),
+        )
+    };
+    let (cell, allocation) = unsafe {
+        ordinary_ram::publish_data(
+            allowance,
+            physical,
+            mapped,
+            cell,
+            &SPENDING,
+            &CONSTRUCTION,
+            &ORIGIN,
+        )
+    };
+    let pages = PageCount::new(1);
+    let at = PageOffset::new(0);
+    let range = at.range(pages).unwrap();
+    let (flat, issuer, delete) = slot
+        .publish(pages, PageSize::new(4096).unwrap(), &DELETE, Fast)
+        .unwrap();
+    let rights = [
+        FlatRight::Hold,
+        FlatRight::Maintain,
+        FlatRight::Maintain,
+        FlatRight::Release,
+    ];
+    let [hold, current, successor, release] = core::array::from_fn(|index| {
+        issuer
+            .issue(&flat, &GRANTS[index], range, rights[index], Fast)
+            .unwrap()
+            .0
+    });
+    let held = check_holding(runtime, &flat, at, cell, hold);
+    check_maintenance(runtime, &flat, held, current, successor);
+    release_holding(&flat, held, release);
+    let mut retired = None;
+    unsafe { RETURN.retire(cell, &mut retired, Fast) }.unwrap();
+    ORIGIN.forget_retired(cell, Fast).unwrap();
+    let mut returned = None;
+    unsafe { retired.unwrap().begin_return(&mut returned) }
+        .ok()
+        .unwrap();
+    let returned = returned.unwrap();
+    let original = returned.finish(Fast).unwrap();
+    assert_eq!(original.allocation, allocation);
+    assert_eq!(original.physical, physical);
+    returned.acknowledge().unwrap();
+    for grant in [hold, current, successor, release] {
+        grant.release().unwrap();
+    }
+    flat.begin_delete(delete, Fast).unwrap();
+    assert_eq!(flat.advance_retirement(delete, Fast), Ok(None));
+    delete
+        .acknowledge(delete.receipt().unwrap().unwrap(), Fast)
+        .unwrap();
+    write(
+        "PASS sign-flat-cell receipt=1 cancellation=1 reuse=1 quiescence=2 after=1 loser=1 refund=1\n",
+    );
+}
+
+#[inline(never)]
+fn check_holding(
+    runtime: &Resident,
+    flat: &Flat,
+    at: PageOffset,
+    cell: CellId,
+    hold: HoldingAccess<FlatPermit>,
+) -> HeldAt {
+    let operation = HoldingOperation::Hold {
+        target: flat.id(),
+        at,
+        hold: hold.reference(),
+        construction: &ORIGIN,
+        cell,
+    };
+    let ticket = HOLDING.prepare(operation, Fast).unwrap();
+    let original = enter(
+        runtime,
+        Interest::Holding(ticket),
+        result(WaitOutcome::Event),
+    );
+    quiet(runtime);
+    let held = flat.hold(at, &ORIGIN, cell, hold, ticket, Fast).unwrap();
+    let receipt = ticket.receipt().unwrap().unwrap();
+    assert_eq!(receipt.result, HoldingResult::Held(held));
+    assert_eq!(ticket.acknowledge(receipt), Err(flat::Error::Conflict));
+    selected(runtime);
+    ticket.acknowledge(receipt).unwrap();
+    depart(runtime, original);
+
+    let cancelled = HOLDING.prepare(operation, Fast).unwrap();
+    let original = enter(
+        runtime,
+        Interest::Holding(cancelled),
+        result(WaitOutcome::SourceShut),
+    );
+    cancelled.cancel().unwrap();
+    assert_eq!(HOLDING.prepare(operation, Fast), Err(flat::Error::Conflict));
+    selected(runtime);
+    let newer = HOLDING.prepare(operation, Fast).unwrap();
+    assert_ne!(newer, cancelled);
+    depart(runtime, original);
+    reap(
+        runtime,
+        enter(runtime, Interest::Holding(cancelled), Err(Error::Gone)),
+    );
+    newer.cancel().unwrap();
+
+    held
+}
+
+#[inline(never)]
+fn check_maintenance(
+    runtime: &Resident,
+    flat: &Flat,
+    held: HeldAt,
+    current: HoldingAccess<FlatPermit>,
+    successor: HoldingAccess<FlatPermit>,
+) {
+    let ticket = flat
+        .prepare_maintenance(
+            held,
+            MaintenanceMode::ReadWrite,
+            current,
+            successor.reference(),
+            &MAINTENANCE,
+            Fast,
+        )
+        .unwrap();
+    flat.accept_maintenance(held, ticket, successor, Fast)
+        .unwrap();
+    let round = flat.begin_maintenance(held, ticket, current, Fast).unwrap();
+    let initial = flat.observe_quiescence(held, round, None, Fast).unwrap();
+    let original = enter(
+        runtime,
+        Interest::Quiescence(initial, Some(ticket)),
+        result(WaitOutcome::Event),
+    );
+    quiet(runtime);
+    synchronize(flat, held, round, None);
+    selected(runtime);
+    depart(runtime, original);
+    assert_eq!(flat.inspect(held.start).unwrap().unwrap().held, held);
+    assert_eq!(
+        flat.maintenance_phase(held, round, Fast),
+        Ok(MaintenancePhase::Quiescent { after: None })
+    );
+
+    let access = flat
+        .prepare_zero(
+            MaintenanceSlice {
+                held,
+                round,
+                after: None,
+                control: current,
+                authority: &ORIGIN,
+                range: ByteRange::new(ByteOffset::new(0), ByteOffset::new(8)).unwrap(),
+            },
+            &ZERO,
+            Fast,
+        )
+        .unwrap();
+    reap(
+        runtime,
+        enter(
+            runtime,
+            Interest::Quiescence(initial, None),
+            result(WaitOutcome::SourceShut),
+        ),
+    );
+    let after = flat
+        .observe_quiescence(held, round, Some(access), Fast)
+        .unwrap();
+    let original = enter(
+        runtime,
+        Interest::Quiescence(after, None),
+        result(WaitOutcome::Event),
+    );
+    quiet(runtime);
+    flat.cancel_zero(held, round, access, &ZERO, Fast).unwrap();
+    quiet(runtime);
+    assert_eq!(
+        ZERO.receipt(access),
+        Ok(Some(MaintenanceOutcome::Cancelled))
+    );
+    ZERO.acknowledge(access).unwrap();
+    synchronize(flat, held, round, Some(access));
+    selected(runtime);
+    depart(runtime, original);
+
+    let original = enter(
+        runtime,
+        Interest::Maintenance(ticket),
+        result(WaitOutcome::Event),
+    );
+    quiet(runtime);
+    flat.open_maintained(held, round, Some(access), ticket, current, Fast)
+        .unwrap();
+    let MaintenanceRequestState::Done(receipt) = ticket.observe().unwrap() else {
+        panic!("missing original maintenance receipt");
+    };
+    assert_eq!(receipt.result, MaintenanceResult::Opened);
+    assert_eq!(ticket.acknowledge(receipt), Err(flat::Error::Conflict));
+    selected(runtime);
+    ticket.acknowledge(receipt).unwrap();
+    depart(runtime, original);
+    reap(
+        runtime,
+        enter(
+            runtime,
+            Interest::Quiescence(after, None),
+            result(WaitOutcome::SourceShut),
+        ),
+    );
+}
+
+fn release_holding(flat: &Flat, held: HeldAt, release: HoldingAccess<FlatPermit>) {
+    let ticket = HOLDING
+        .prepare(
+            HoldingOperation::Release {
+                source: held,
+                release: release.reference(),
+                receiver: &RETURN,
+            },
+            Fast,
+        )
+        .unwrap();
+    flat.release(held, &RETURN, release, ticket, Fast).unwrap();
+    ticket
+        .acknowledge(ticket.receipt().unwrap().unwrap())
+        .unwrap();
+}

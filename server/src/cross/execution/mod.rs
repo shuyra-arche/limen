@@ -55,7 +55,7 @@ pub use wait::{DeadlineError, DeadlineProgress, service_deadlines};
 use crate::{
     basis::{
         cage::Error as CageError,
-        nest,
+        flat, nest,
         room::{self, Occupancy, Room, RoomState},
         unit::{self, Units},
     },
@@ -86,6 +86,7 @@ pub enum Error {
     Copy(crate::basis::copy::Error),
     Issue(unit::first_issue::IssueError),
     Nest(nest::Error),
+    Flat(flat::Error),
     Budget,
 }
 
@@ -110,6 +111,17 @@ impl From<CageError> for Error {
 impl From<nest::Error> for Error {
     fn from(error: nest::Error) -> Self {
         Self::Nest(error)
+    }
+}
+
+impl From<flat::Error> for Error {
+    fn from(error: flat::Error) -> Self {
+        match error {
+            flat::Error::Acquire(error) => error.into(),
+            flat::Error::Capacity => Self::Capacity,
+            flat::Error::Gone => Self::Gone,
+            other => Self::Flat(other),
+        }
     }
 }
 

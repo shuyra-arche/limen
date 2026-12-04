@@ -4,6 +4,7 @@ use core::num::NonZeroUsize;
 
 use crate::{
     basis::{
+        nest::mapping::projection::PROJECTION_TURNS,
         pend::{self, MAX_DEPTH},
         room::{AdmissionId, Occupancy, Room},
         sign::{DEADLINE_MEMBER, Member, ObservationId, Sign, WaitOutcome},
@@ -23,7 +24,7 @@ use super::super::{
     observed::deliver_result,
     wait::{program_deadlines, settle_observed_deadlines},
 };
-use super::{Error, Link, UnitPool, WaitSet};
+use super::{Error, Link, Source, UnitPool, WaitSet};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WaitProgress {
@@ -169,7 +170,7 @@ fn progress<
             continue;
         };
         let selected = match link {
-            Some(link) => service_source(set, member, original, link)?,
+            Some(link) => service_source(set, member, original, link, decided)?,
             None => false,
         };
         if decided || selected {
@@ -193,6 +194,7 @@ fn service_source<
     member: Member,
     original: Occupancy,
     link: Link<T, Q, W>,
+    decided: bool,
 ) -> Result<bool, Error> {
     let still_linked = || {
         set.state
@@ -203,7 +205,7 @@ fn service_source<
         Err(Error::Gone) if !still_linked()? => return Ok(false),
         Err(error) => return Err(error),
     };
-    let mut workspace = TurnWorkspace::<{ 3 + MAX_DEPTH }>::new();
+    let mut workspace = TurnWorkspace::<{ 1 + PROJECTION_TURNS + MAX_DEPTH }>::new();
     let mut plan = workspace.plan();
     plan.insert(&set.state).expect("Tock owner");
     link.source.plan(&mut plan);
@@ -216,6 +218,15 @@ fn service_source<
             };
         }
     }
+    let mut probe = None;
+    if !decided {
+        match link.source.probe(&mut plan, &mut probe) {
+            Ok(()) => {}
+            Err(Error::Busy) => return Ok(false),
+            Err(_) if !still_linked()? => return Ok(false),
+            Err(error) => return Err(error),
+        }
+    }
     plan.acquire(TurnMode::Slow, |held| {
         let tocks = &mut held.access(&set.state).expect("Tock owner").tocks;
         if tocks.includes(member, original) != Ok(true) {
@@ -226,7 +237,15 @@ fn service_source<
         if !decided {
             let authority = grant.map(|grant| grant.check_admission(held)).transpose();
             let candidate = match authority {
-                Ok(_) => link.source.condition(held)?,
+                Ok(_) => match link.source.condition(held, probe.as_ref()) {
+                    Err(Error::Gone) if matches!(link.source, Source::Memory(_)) => {
+                        Some(WaitOutcome::SourceShut)
+                    }
+                    Err(Error::Busy) if matches!(link.source, Source::Memory(_)) => {
+                        return Ok(false);
+                    }
+                    outcome => outcome?,
+                },
                 Err(pend::Error::Revoked) => Some(WaitOutcome::Cancelled),
                 Err(error) => return Err(error.into()),
             };

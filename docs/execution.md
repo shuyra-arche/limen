@@ -227,6 +227,40 @@ accepted, its registration retains that generation through source settlement.
 The target's revocation sweep can finish while that observation remains. If
 the observer grant is revoked first, cancellation can win the same Tock.
 
+`WaitSource::CopyPush` checks the original queue's current byte budget and
+reusable reservation position for the requested length. It requires PUSH
+and leaves the later reservation to the producer. It can share the original
+Copy wait supply with a PULL observation of the same queue. Arm preflights
+distinct Pend use positions when more than one member uses the same branch,
+and releases all private reservations if the combined Arm fails.
+
+`WaitSource::NestAccessible` checks an exact Projection and revision with
+INSPECT on its Context. Event requires the native provider's committed
+Active revision and a joint recheck of its original Nest, Cell, Span,
+qualification and continuous grants. An Installing or Protecting revision
+remains pending. The original owner advances native work. A revision that
+leaves the selected condition before observation can yield SourceShut.
+
+`WaitSource::NestRecovery` checks INSPECT on the request's original Context.
+Both Published and Cancelled are terminal decisions and yield Event. Read
+the decision by its original attempt. A retry closes observation of the
+superseded attempt, and acknowledging the result can release its position
+after the original observation duties finish. Published and Accessible
+have separate completion points.
+
+`WaitSource::FlatHolding` and `WaitSource::FlatMaintenance` observe a receipt
+by its exact request identity. Canceling an unfinished request still succeeds
+while it is observed, and the original position stays reserved until those
+observers settle. A terminal receipt remains available to its original
+reader while observations settle. Receipt acknowledgment is independent of
+the waiting Unit's native departure.
+
+`WaitSource::CellQuiescent` observes the Holding's original Cell, maintenance
+round and synchronization boundary. The boundary is initial quiescence or
+quiescence after one exact exception access. Reopening, changing rounds or
+passing that boundary closes the condition. Obtaining a maintenance access
+still uses the original authority and rechecks the phase.
+
 An ordinary Kernel entry can be stopped before first entry. A trusted creator
 can opt into stop at cooperative suspension with `create_stoppable` or
 `KernelStart::stoppable` when the entry's stack can safely be abandoned at

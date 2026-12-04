@@ -1,6 +1,7 @@
 //! Direct multi-source waits with one Sign decision and one native departure.
 
 mod arm;
+mod memory;
 mod service;
 mod source;
 
@@ -12,6 +13,8 @@ use core::{
 
 use crate::{
     basis::{
+        nest::mapping::projection::{PROJECTION_TURNS, ProjectionAdmission},
+        pend::PreparedUse,
         room::{Occupancy, Room},
         sign::{DEADLINE_MEMBER, ObservationOwner, Sign, Tocks},
         unit::Scope,
@@ -30,7 +33,7 @@ pub use source::WaitSource;
 use source::{Local, Pending, Source};
 
 const SOURCES: usize = DEADLINE_MEMBER as usize;
-const ARM_TURNS: usize = 4 + SOURCES * (2 + CAGE_HOLDING_TURNS);
+const ARM_TURNS: usize = 4 + SOURCES * (PROJECTION_TURNS + CAGE_HOLDING_TURNS);
 
 struct Preparation<const M: usize, const T: usize, const Q: usize, const W: usize> {
     busy: AtomicBool,
@@ -39,6 +42,8 @@ struct Preparation<const M: usize, const T: usize, const Q: usize, const W: usiz
 
 struct Scratch<const M: usize, const T: usize, const Q: usize, const W: usize> {
     pending: [Option<Pending<T, Q, W>>; M],
+    uses: [Option<PreparedUse>; M],
+    projections: [Option<ProjectionAdmission>; M],
     workspace: TurnWorkspace<'static, ARM_TURNS>,
     len: usize,
 }
@@ -60,6 +65,8 @@ impl<const M: usize, const T: usize, const Q: usize, const W: usize> Preparation
             busy: AtomicBool::new(false),
             storage: UnsafeCell::new(Scratch {
                 pending: [const { None }; M],
+                uses: [const { None }; M],
+                projections: [None; M],
                 workspace: TurnWorkspace::new(),
                 len: 0,
             }),
@@ -86,6 +93,12 @@ impl<const M: usize, const T: usize, const Q: usize, const W: usize> Drop for Ar
         let storage = self.storage();
         for pending in &mut storage.pending[..storage.len] {
             *pending = None;
+        }
+        for prepared in &mut storage.uses[..storage.len] {
+            *prepared = None;
+        }
+        for projection in &mut storage.projections[..storage.len] {
+            *projection = None;
         }
         storage.len = 0;
         self.preparation.busy.store(false, Ordering::Release);

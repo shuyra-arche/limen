@@ -148,7 +148,7 @@ impl super::super::State {
         &mut self,
         id: super::ProjectionId,
     ) -> Result<crate::basis::flat::BoundSource, Error> {
-        let placement = self.refresh_view(id)?.placement;
+        let placement = self.original_view(id)?.placement;
         Ok(self
             .placement_source(placement)?
             .ok_or(Error::State)?

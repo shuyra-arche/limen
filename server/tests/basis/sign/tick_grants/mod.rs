@@ -27,6 +27,7 @@ use limen_server::{
 mod cage;
 mod capacity;
 mod copy;
+mod copy_push;
 mod multiple;
 mod shut;
 mod stop;
@@ -122,6 +123,7 @@ fn run(runtime: &'static &'static Resident) -> ! {
     cage::check();
     capacity::check();
     copy::check(runtime);
+    copy_push::check(runtime);
     multiple::check(runtime);
     shut::check(runtime);
     guest::finish()

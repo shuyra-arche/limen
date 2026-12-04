@@ -179,20 +179,8 @@ impl<const N: usize> Queue<N> {
         mode: TurnMode,
     ) -> Result<ReservationId, Error> {
         self.with_right(id, producer, Rights::PUSH, mode, |state| {
-            let limits = state.open()?;
-            let bytes = state.bytes.checked_add(length).ok_or(Error::Capacity)?;
-            if length > limits.message_bytes || bytes > limits.queued_bytes {
-                return Err(Error::Capacity);
-            }
-            let (position, generation) = state
-                .positions
-                .iter()
-                .enumerate()
-                .filter(|(_, position)| matches!(position.entry, Entry::Vacant))
-                .find_map(|(index, position)| {
-                    Generation::next(position.generation).map(|generation| (index, generation))
-                })
-                .ok_or(Error::Capacity)?;
+            let (position, generation, bytes) =
+                state.reservation(length)?.ok_or(Error::Capacity)?;
             state.positions[position] = Position {
                 generation: Some(generation),
                 bytes: length,
@@ -375,6 +363,32 @@ pub enum CloseProgress {
 }
 
 impl<const N: usize> State<N> {
+    pub(super) fn reservation(
+        &self,
+        length: usize,
+    ) -> Result<Option<(usize, Generation, usize)>, Error> {
+        let limits = self.open()?;
+        if length > limits.message_bytes {
+            return Err(Error::Capacity);
+        }
+        let Some(bytes) = self
+            .bytes
+            .checked_add(length)
+            .filter(|bytes| *bytes <= limits.queued_bytes)
+        else {
+            return Ok(None);
+        };
+        let position = self
+            .positions
+            .iter()
+            .enumerate()
+            .filter(|(_, position)| matches!(position.entry, Entry::Vacant))
+            .find_map(|(index, position)| {
+                Generation::next(position.generation).map(|generation| (index, generation, bytes))
+            });
+        Ok(position)
+    }
+
     pub(super) fn open(&self) -> Result<Limits, Error> {
         if self.closing {
             return Err(Error::Shutting);
