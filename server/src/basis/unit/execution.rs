@@ -1,7 +1,7 @@
 //! Native Unit material and its exact continuation settlement.
 
 use crate::{
-    basis::sign::{ObservationId, TickOutcome, UnitWaitId, UnitWaitOutcome, WaitResult},
+    basis::sign::{TockId, WaitResult},
     metal::processor::treaty::Continuation,
 };
 
@@ -20,8 +20,7 @@ pub struct Resident {
 
 enum Resume {
     Stack,
-    Observed(ObservationId, WaitResult),
-    Unit(UnitWaitId, UnitWaitOutcome),
+    Observed(TockId, WaitResult),
 }
 
 /// Concrete native storage: its record owns a real continuation lease.
@@ -124,10 +123,7 @@ impl<Binding: 'static> Units<Binding> {
     }
 
     pub(crate) fn check_wait_result_slot(&mut self, id: UnitId) -> Result<(), Error> {
-        if matches!(
-            self.resume(id)?,
-            Some(Resume::Observed(..) | Resume::Unit(..))
-        ) {
+        if matches!(self.resume(id)?, Some(Resume::Observed(..))) {
             return Err(Error::WaitResult);
         }
         Ok(())
@@ -135,32 +131,16 @@ impl<Binding: 'static> Units<Binding> {
 
     /// The settlement owner checked the live destination and its empty result
     /// slot under this same Turn before committing the Room transition.
-    pub(crate) fn set_observed_result(
-        &mut self,
-        id: UnitId,
-        wait: ObservationId,
-        outcome: WaitResult,
-    ) {
+    pub(crate) fn set_observed_result(&mut self, id: UnitId, wait: TockId, outcome: WaitResult) {
         let resume = self.resume(id).expect("validated live continuation");
-        assert!(!matches!(
-            resume,
-            Some(Resume::Observed(..) | Resume::Unit(..))
-        ));
+        assert!(!matches!(resume, Some(Resume::Observed(..))));
         *resume = Some(Resume::Observed(wait, outcome));
-    }
-
-    pub(crate) fn take_observed_result(
-        &mut self,
-        id: UnitId,
-        wait: ObservationId,
-    ) -> Result<TickOutcome, Error> {
-        Ok(self.take_wait_result(id, wait)?.outcome)
     }
 
     pub(crate) fn take_wait_result(
         &mut self,
         id: UnitId,
-        wait: ObservationId,
+        wait: TockId,
     ) -> Result<WaitResult, Error> {
         let resume = self.resume(id)?;
         match *resume {
@@ -170,36 +150,6 @@ impl<Binding: 'static> Units<Binding> {
             }
             _ => Err(Error::WaitResult),
         }
-    }
-
-    pub(crate) fn set_unit_result(
-        &mut self,
-        id: UnitId,
-        wait: UnitWaitId,
-        outcome: UnitWaitOutcome,
-    ) {
-        let resume = self.resume(id).expect("validated live continuation");
-        assert!(!matches!(
-            resume,
-            Some(Resume::Observed(..) | Resume::Unit(..))
-        ));
-        *resume = Some(Resume::Unit(wait, outcome));
-    }
-
-    pub(crate) fn take_unit_result(
-        &mut self,
-        id: UnitId,
-        wait: UnitWaitId,
-    ) -> Result<UnitWaitOutcome, Error> {
-        let resume = self.resume(id)?;
-        let Some(Resume::Unit(original, outcome)) = *resume else {
-            return Err(Error::WaitResult);
-        };
-        if original != wait {
-            return Err(Error::WaitResult);
-        }
-        *resume = Some(Resume::Stack);
-        Ok(outcome)
     }
 
     /// # Safety

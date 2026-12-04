@@ -11,8 +11,8 @@ use limen_server::{
     metal::{
         memory::allocator::treaty::{
             Allocation, AllocationConstruction, Allocator, Allowance, Candidate, Config, Error,
-            Initial, LookupObservation, Pending, RamPurpose, Request, ReturnReceipt, Returned,
-            Search,
+            Initial, LookupObservation, Pending, RamPurpose, RegionId, Request, ReturnReceipt,
+            Returned, Search,
         },
         platform::boot::treaty::write,
         sync::treaty::TurnMode::Fast,
@@ -189,7 +189,7 @@ pub(super) fn prepare(boot: &Boot<'_>) -> &'static Scratch {
 }
 
 impl Scratch {
-    pub(super) fn settle(&self) {
+    pub(super) fn settle(&self) -> (Allowance, RegionId, PhysicalRange) {
         let mut owner = self.0.borrow_mut();
         let allowance = owner.allowance.take().unwrap();
         let source = allowance.source();
@@ -295,10 +295,9 @@ impl Scratch {
         cell_spending.release().unwrap();
         owner.closing.take().unwrap().revoke().unwrap();
         spending.release().unwrap();
-        allowance.shut(Some(region), Fast).unwrap();
-        allowance.reclaim(Fast).ok().unwrap();
         write(
             "PASS boot-scratch runtime-stack=1 retired=1 returned=1 same-range=1 new-generation=1\n",
         );
+        (allowance, region, physical)
     }
 }

@@ -22,21 +22,23 @@ impl<T> TurnLock<T> {
     }
 }
 
-impl<'object, const N: usize> TurnWorkspace<'object, N> {
+impl<'object, const N: usize, const ROWS: usize> TurnWorkspace<'object, N, ROWS> {
     pub const fn new() -> Self {
-        Self { queues: [None; N] }
+        Self {
+            queues: [[None; N]; ROWS],
+        }
     }
 
     pub fn plan(&mut self) -> TurnPlan<'object, '_> {
         TurnPlan {
-            queues: &mut self.queues,
+            queues: self.queues.as_flattened_mut(),
             length: 0,
             overflowed: false,
         }
     }
 }
 
-impl<const N: usize> Default for TurnWorkspace<'_, N> {
+impl<const N: usize, const ROWS: usize> Default for TurnWorkspace<'_, N, ROWS> {
     fn default() -> Self {
         Self::new()
     }

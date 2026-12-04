@@ -2,18 +2,16 @@
 
 use core::num::NonZeroUsize;
 use guest::execution::Resident;
+use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
         cage::CageStorage,
-        copy::{
-            CloseProgress, CopyWaits, Limits, Permit, PullOutcome, PullSlot, Queue, QueueId, Rights,
-        },
+        copy::{CloseProgress, CopyWaits, Limits, Permit, PullOutcome, PullSlot, QueueId, Rights},
         pend::{DirectSlot, HoldingAccess},
-        room::Occupancy,
         sign::WaitOutcome,
         unit::End,
     },
-    cross::execution::{self, Current, Error},
+    cross::execution::{self, Current, Error, WaitSet, WaitSource},
     metal::{
         platform::boot::treaty::write,
         sync::treaty::{TurnLock, TurnMode::Slow},
@@ -22,8 +20,9 @@ use limen_server::{
 
 use super::{dispatch, empty, finish, park, vacate};
 
+static SET: WaitSet<2, 1> = WaitSet::new();
 static QUEUE: Queue<2> = Queue::new();
-static WAITS: CopyWaits<2, Occupancy> = CopyWaits::new();
+static WAITS: CopyWaits<2> = CopyWaits::new();
 static GRANTS: [DirectSlot<Permit>; 3] = [const { DirectSlot::new() }; 3];
 static CAGE: CageStorage = CageStorage::new();
 static PULL: PullSlot = PullSlot::new();
@@ -33,7 +32,18 @@ fn observe(current: &mut Current, index: usize, expected: WaitOutcome) -> u64 {
     let (queue, authority) = INPUT.acquire(|input| input.unwrap()).unwrap();
     let original = current.occupancy().unwrap();
     assert_eq!(
-        current.wait_copy(&QUEUE, queue, &WAITS, authority[index]),
+        unsafe {
+            current.wait_any(
+                &SET,
+                &[WaitSource::Copy {
+                    queue: &QUEUE,
+                    id: queue,
+                    waits: &WAITS,
+                    permit: authority[index].into(),
+                }],
+            )
+        }
+        .map(|result| result.outcome),
         Ok(expected)
     );
     let resumed = current.occupancy().unwrap();
@@ -56,7 +66,18 @@ fn withdrawn(current: &mut Current) -> u64 {
     let (queue, authority) = INPUT.acquire(|input| input.unwrap()).unwrap();
     let original = current.occupancy().unwrap();
     assert_eq!(
-        current.wait_copy(&QUEUE, queue, &WAITS, authority[1]),
+        unsafe {
+            current.wait_any(
+                &SET,
+                &[WaitSource::Copy {
+                    queue: &QUEUE,
+                    id: queue,
+                    waits: &WAITS,
+                    permit: authority[1].into(),
+                }],
+            )
+        }
+        .map(|result| result.outcome),
         Ok(WaitOutcome::Cancelled)
     );
     assert_ne!(
@@ -83,13 +104,11 @@ pub(super) fn check(runtime: &'static Resident) {
         .acquire(|input| *input = Some((id, [first_grant, second_grant])))
         .unwrap();
     let service = || {
-        execution::service_copy(
+        execution::service_waits(
             &runtime.units,
             &runtime.room,
             &runtime.dispatchers,
-            &QUEUE,
-            id,
-            &WAITS,
+            &SET,
             NonZeroUsize::new(2).unwrap(),
         )
         .unwrap()
@@ -157,16 +176,7 @@ pub(super) fn check(runtime: &'static Resident) {
     let unit = unsafe { execution::create(&runtime.units, withdrawn) }.unwrap();
     let admission = execution::submit(&runtime.units, &runtime.room, unit).unwrap();
     let original = dispatch(runtime, unit);
-    execution::withdraw_copy_wait(
-        &runtime.units,
-        &runtime.room,
-        &QUEUE,
-        id,
-        &WAITS,
-        unit,
-        admission,
-    )
-    .unwrap();
+    execution::withdraw_wait(&runtime.units, &runtime.room, &SET, unit, admission).unwrap();
     assert_eq!(service().settled, 0);
     vacate(runtime, original);
     assert_eq!(service().settled, 1);
@@ -178,18 +188,8 @@ pub(super) fn check(runtime: &'static Resident) {
     let stopped = unsafe { execution::create(&runtime.units, available) }.unwrap();
     let admission = execution::submit(&runtime.units, &runtime.room, stopped).unwrap();
     let original = dispatch(runtime, stopped);
-    unsafe {
-        execution::stop_copy_wait(
-            &runtime.units,
-            &runtime.room,
-            &QUEUE,
-            id,
-            &WAITS,
-            stopped,
-            admission,
-        )
-    }
-    .unwrap();
+    unsafe { execution::stop_wait(&runtime.units, &runtime.room, &SET, stopped, admission) }
+        .unwrap();
     assert_eq!(service().settled, 0);
     vacate(runtime, original);
     assert_eq!(service().settled, 1);

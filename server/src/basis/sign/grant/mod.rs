@@ -126,7 +126,7 @@ impl Grants {
     }
 }
 
-impl<Target: Copy + Eq, const N: usize> Observations<Target, N> {
+impl<const N: usize> Observations<N> {
     fn grants(&self) -> Result<&Grants, TickError> {
         match &self.source {
             Source::Managed(grants) => Ok(grants),
@@ -172,7 +172,7 @@ impl<Target: Copy + Eq, const N: usize> Observations<Target, N> {
     }
 }
 
-impl<const N: usize, Target: Copy + Eq> Tick<N, Target> {
+impl<const N: usize> Tick<N> {
     /// Supply reusable Tick storage and its prepaid, source-owned grant
     /// entries. The first external holding is published by `create_tick`.
     pub fn with_grants<const G: usize>(storage: &'static mut TickGrants<G>) -> Self {

@@ -2,15 +2,15 @@
 
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
+use limen_server::cross::copy::Queue;
 use limen_server::{
     basis::{
-        copy::{CloseProgress, CopyWaits, Limits, Permit, Queue, QueueId, Rights},
+        copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
         pend::{DirectSlot, HoldingAccess},
-        room::Occupancy,
         sign::WaitOutcome,
         unit::End,
     },
-    cross::execution::{self, Current, DeadlineError, DeadlineProgress},
+    cross::execution::{self, Current, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
     metal::{
         chrono::treaty::Clock,
         interrupt::treaty::Reminder,
@@ -21,8 +21,9 @@ use limen_server::{
 
 use super::LocalSign;
 
+static SET: WaitSet<1, 1> = WaitSet::new();
 static QUEUE: Queue<1> = Queue::new();
-static WAITS: CopyWaits<1, Occupancy> = CopyWaits::new();
+static WAITS: CopyWaits<1> = CopyWaits::new();
 static ROOT: DirectSlot<Permit> = DirectSlot::new();
 static INPUT: TurnLock<Option<(QueueId, HoldingAccess<Permit>)>> = TurnLock::new(None);
 
@@ -32,7 +33,15 @@ fn observe(current: &mut Current, delay: Duration) -> WaitOutcome {
     let (id, grant) = INPUT.acquire(|input| input.unwrap()).unwrap();
     let (clock, sign) = super::super::tick_sources();
     let deadline = clock.sample().unwrap().after(delay).unwrap();
-    unsafe { current.wait_copy_until(&QUEUE, id, &WAITS, sign, deadline, grant) }.unwrap()
+    let source = WaitSource::Copy {
+        queue: &QUEUE,
+        id,
+        waits: &WAITS,
+        permit: grant.into(),
+    };
+    unsafe { current.wait_any_until(&SET, &[source], sign, deadline) }
+        .unwrap()
+        .outcome
 }
 
 fn available(current: &mut Current) -> u64 {
@@ -53,19 +62,16 @@ fn due(current: &mut Current) -> u64 {
 
 pub(in super::super) fn service<T: Reminder>(
     runtime: &Resident,
-    id: QueueId,
     sign: &'static LocalSign,
     timer: &mut T,
 ) -> Result<DeadlineProgress, DeadlineError<T::Failure>> {
     // The native fixture retains the exclusive comparator and its receiver.
     unsafe {
-        execution::service_copy_deadlines(
+        execution::service_wait_deadlines(
             &runtime.units,
             &runtime.room,
             &runtime.dispatchers,
-            &QUEUE,
-            id,
-            &WAITS,
+            &SET,
             sign,
             timer,
             NonZeroUsize::MIN,
@@ -78,7 +84,7 @@ pub(super) fn check<T>(
     clock: &Clock,
     pure: (fn(&mut Current) -> u64, u64),
     timer: &mut T,
-    mut service: impl FnMut(&mut T, QueueId) -> DeadlineProgress,
+    mut service: impl FnMut(&mut T) -> DeadlineProgress,
     mut receive: impl FnMut(&mut T),
 ) {
     let (units, room, dispatchers) = (&runtime.units, &runtime.room, &runtime.dispatchers);
@@ -106,7 +112,7 @@ pub(super) fn check<T>(
         parked[index] = Some(original);
     }
     assert_eq!(enter(), None);
-    assert_eq!(service(timer, id), DeadlineProgress::Armed);
+    assert_eq!(service(timer), DeadlineProgress::Armed);
     let start = clock.sample().unwrap();
     let mut progress = DeadlineProgress::Armed;
     loop {
@@ -127,7 +133,7 @@ pub(super) fn check<T>(
             DeadlineProgress::Armed | DeadlineProgress::AwaitInterrupt => receive(timer),
         }
         assert!(clock.sample().unwrap().elapsed_since(start).unwrap() < Duration::from_secs(4));
-        progress = service(timer, id);
+        progress = service(timer);
     }
     assert!(parked.iter().all(Option::is_none));
 
@@ -137,9 +143,9 @@ pub(super) fn check<T>(
     let original = enter().unwrap();
     assert_eq!(original.unit(), unit);
     QUEUE.publish(slot, grant, b"a", Slow).unwrap();
-    assert_eq!(service(timer, id), DeadlineProgress::Recheck);
+    assert_eq!(service(timer), DeadlineProgress::Recheck);
     vacate(original);
-    assert_eq!(service(timer, id), DeadlineProgress::Idle);
+    assert_eq!(service(timer), DeadlineProgress::Idle);
     let returned = enter().unwrap();
     assert_eq!(returned.unit(), unit);
     assert_ne!(returned, original);

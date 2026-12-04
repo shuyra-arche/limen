@@ -46,6 +46,8 @@ pub use inspection::InspectionStorage;
 #[cfg(any(limen_target, test))]
 pub use members::{MemberPage, MemberStorage};
 #[cfg(any(limen_target, test))]
+pub(crate) use observation::Observation;
+#[cfg(any(limen_target, test))]
 pub use observation::ObserverStorage;
 #[cfg(any(limen_target, test))]
 pub use permit::{PermitError, UnitPermit, UnitRights};
