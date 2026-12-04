@@ -79,7 +79,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
     );
     sibling.withdraw(old_two).unwrap();
     assert_eq!(
-        sibling.0.0.acquire(|state| state.root.generation()),
+        sibling.0.acquire(|state| state.position.generation()),
         Ok(None)
     );
     assert_eq!(
@@ -103,7 +103,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
     assert_eq!(domain.acquire(|id| *id), Ok(Some(offer.id())));
     assert_eq!(offer.receipt(), Ok(Some(ids)));
     assert_eq!(
-        sibling.0.0.acquire(|state| state.root.generation()),
+        sibling.0.acquire(|state| state.position.generation()),
         Ok(Some(Generation::FIRST))
     );
     assert_ne!(two.id().generation, Generation::FIRST);
@@ -178,7 +178,7 @@ fn exact_consent_and_real_domain_publish_are_atomic() {
     assert!(receiver.read(ids[0]).unwrap().is_none());
     receiver.acknowledge(ids[0]).unwrap();
     assert_eq!(
-        first.0.acquire(|state| state.root.record.is_none()),
+        first.0.state().acquire(|slot| slot.node().is_none()),
         Ok(true)
     );
     assert!(matches!(receiver.read(ids[0]), Err(Error::Receiver)));

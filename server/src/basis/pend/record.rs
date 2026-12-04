@@ -227,7 +227,19 @@ impl<Permit: Copy + Send, Placement: Send + 'static> PendStorage
     }
 }
 
-impl<Permit: Copy + Send> HoldingOwner for DirectSlot<Permit> {
+pub(super) trait DirectPosition {
+    fn position(&mut self) -> &mut HoldingPosition;
+}
+
+impl DirectPosition for HoldingPosition {
+    fn position(&mut self) -> &mut HoldingPosition {
+        self
+    }
+}
+
+impl<Permit: Copy + Send, Placement: DirectPosition + Send + 'static> HoldingOwner
+    for RecordStorage<Permit, Placement>
+{
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
         RecordStorage::plan(self, plan);
     }
@@ -275,15 +287,22 @@ impl<Permit: Copy + Send> HoldingOwner for DirectSlot<Permit> {
     }
 }
 
-impl<Permit: Copy + Send> DirectSlot<Permit> {
+impl<Permit: Copy + Send, Placement: Send + 'static> RecordStorage<Permit, Placement> {
     fn protected_position<'a>(
         &'static self,
         held: &'a mut TurnAccess<'_>,
         epoch: Option<Generation>,
         index: usize,
-    ) -> Result<&'a mut HoldingPosition, Error> {
+    ) -> Result<&'a mut HoldingPosition, Error>
+    where
+        Placement: DirectPosition,
+    {
         assert_eq!((epoch, index), (None, 0));
-        Ok(&mut held.access(&self.state).ok_or(Error::Protection)?.placement)
+        Ok(held
+            .access(&self.state)
+            .ok_or(Error::Protection)?
+            .placement
+            .position())
     }
 }
 
@@ -442,7 +461,6 @@ impl<Permit: Copy, Placement: Send + 'static> RecordStorage<Permit, Placement> {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn state(&self) -> &TurnLock<Slot<Permit, Placement>> {
         &self.state
     }

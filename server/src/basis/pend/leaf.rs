@@ -56,11 +56,6 @@ impl<Permit> LeafSlot<Permit> {
         record: None,
     };
 
-    #[cfg(test)]
-    pub(super) fn generation(&self) -> Option<Generation> {
-        self.generation
-    }
-
     pub(super) fn get(&self, generation: Generation) -> Result<&LeafAuthorization<Permit>, Error> {
         if self.generation != Some(generation) {
             return Err(Error::Receiver);
@@ -91,13 +86,5 @@ impl<Permit: Copy> LeafSlot<Permit> {
         assert_eq!(self.next_publication(), Ok(generation));
         self.generation = Some(generation);
         self.record = Some(LeafAuthorization::held(permit));
-    }
-
-    pub(super) fn reclaim(&mut self, generation: Generation) -> Result<(), Error> {
-        if self.get(generation)?.is_held() {
-            return Err(Error::Receiver);
-        }
-        self.record = None;
-        Ok(())
     }
 }

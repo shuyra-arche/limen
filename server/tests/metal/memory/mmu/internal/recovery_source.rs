@@ -26,7 +26,7 @@ impl Funding {
 
 #[inline(never)]
 pub(super) fn closures(owner: &mut Custody<'_, '_>, address: u64) {
-    static mut FUNDING: [Funding; 2] = [const { Funding::new() }; 2];
+    static mut FUNDING: [Funding; 3] = [const { Funding::new() }; 3];
     static RESERVE: DirectSlot<NestReserve> = DirectSlot::new();
     let range = range(address, address + PAGE);
     let (grant, _) = owner
@@ -82,7 +82,25 @@ pub(super) fn closures(owner: &mut Custody<'_, '_>, address: u64) {
         let span = owner
             .reserve_recoverable_span(range.into(), grant, &selection, Rights::READ, Fast)
             .unwrap();
-        if i == 0 {
+        let mut revoked = None;
+        if i == 2 {
+            let (_, revoker) = receivers[1].read(ids[1]).unwrap().unwrap();
+            let sweep = revoker.begin_revoke().unwrap();
+            assert!((0..16).any(|_| sweep.advance(Fast).unwrap() == pend::SweepProgress::AwaitUse));
+            assert!((0..16).any(|_| {
+                owner
+                    .nest()
+                    .advance_revoke(owner.id(), &sweep, Fast)
+                    .unwrap()
+                    == limen_server::basis::nest::RevocationProgress::Discovered
+            }));
+            roles[1].release().unwrap();
+            assert_eq!(
+                receivers[1].acknowledge(ids[1]),
+                Err(pend::Error::References)
+            );
+            revoked = Some(sweep);
+        } else if i == 0 {
             roles[6].release().unwrap();
             assert_eq!(
                 receivers[6].acknowledge(ids[6]),
@@ -101,6 +119,9 @@ pub(super) fn closures(owner: &mut Custody<'_, '_>, address: u64) {
             owner.settle_recovery_source(span, Fast),
             Err(NestError::Gone)
         );
+        if let Some(sweep) = revoked {
+            assert!((0..16).any(|_| sweep.advance(Fast).unwrap() == pend::SweepProgress::Settled));
+        }
         assert_eq!(flat.recovery_span(), Ok(None));
         assert_eq!(
             owner.nest().observe_span(span).unwrap().phase,
@@ -112,7 +133,7 @@ pub(super) fn closures(owner: &mut Custody<'_, '_>, address: u64) {
             .acknowledge(retirement.receipt().unwrap().unwrap(), Fast)
             .unwrap();
         for (idx, role) in roles.into_iter().enumerate() {
-            if i != 0 || idx != 6 {
+            if !matches!((i, idx), (0, 6) | (2, 1)) {
                 role.release().unwrap();
             }
             receivers[idx].acknowledge(ids[idx]).unwrap();
@@ -122,6 +143,6 @@ pub(super) fn closures(owner: &mut Custody<'_, '_>, address: u64) {
     }
     grant.release().unwrap();
     write(
-        "PASS recoverable-source select-release=1 flat-close=1 original-roles=1 reservation-retained=1\n",
+        "PASS recoverable-source select-release=1 flat-close=1 original-roles=1 reservation-retained=1 source-sweep=1\n",
     );
 }

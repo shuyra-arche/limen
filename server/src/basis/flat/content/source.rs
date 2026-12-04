@@ -226,12 +226,9 @@ impl BoundSource {
         Ok(&mut state.recovery_contract_mut()?.span)
     }
 
-    pub(in crate::basis) fn preflight(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+    pub(in crate::basis) fn check_vacant(&self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
         self.validate(held)?;
-        if self.original(held)?.is_some()
-            || self.source.continuous(held)?.is_some()
-            || self.select.continuous(held)?.is_some()
-        {
+        if self.original(held)?.is_some() {
             return Err(Error::Capacity);
         }
         Ok(())
@@ -242,30 +239,34 @@ impl BoundSource {
         held: &mut TurnAccess<'_>,
         span: crate::basis::nest::SpanId,
         target: crate::basis::pend::UseTarget,
-    ) {
+    ) -> Result<[crate::basis::pend::Registration; 2], Error> {
+        // These are distinct, independently consented roles from the same issue.
+        let source = self.source.prepare_use(held, target)?;
+        let select = self.select.prepare_use(held, target)?;
         *self.original(held).expect("preflighted Flat") = Some(span);
-        *self
-            .source
-            .continuous(held)
-            .expect("preflighted RecoverySource") = Some(target);
-        *self.select.continuous(held).expect("preflighted Select") = Some(target);
+        Ok([source.publish(held), select.publish(held)])
     }
 
     pub(in crate::basis) fn unregister(
         &self,
         held: &mut TurnAccess<'_>,
         span: crate::basis::nest::SpanId,
-        target: crate::basis::pend::UseTarget,
+        registrations: [crate::basis::pend::Registration; 2],
     ) -> Result<(), Error> {
-        if *self.original(held)? != Some(span)
-            || *self.source.continuous(held)? != Some(target)
-            || *self.select.continuous(held)? != Some(target)
-        {
+        if *self.original(held)? != Some(span) {
             return Err(Error::Gone);
         }
+        for original in registrations {
+            if !original.registered(held)? {
+                return Err(Error::Gone);
+            }
+        }
+        for original in registrations {
+            original
+                .unregister(held)
+                .expect("original source registration");
+        }
         *self.original(held).expect("checked Flat") = None;
-        *self.source.continuous(held).expect("checked source") = None;
-        *self.select.continuous(held).expect("checked selection") = None;
         Ok(())
     }
 

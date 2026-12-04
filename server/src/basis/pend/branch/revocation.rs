@@ -129,7 +129,7 @@ impl Registration {
         Ok(())
     }
 
-    pub(super) fn registered(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
+    pub(in crate::basis) fn registered(self, held: &mut TurnAccess<'_>) -> Result<bool, Error> {
         Ok(self
             .branch
             .get(held)?
