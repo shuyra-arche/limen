@@ -78,6 +78,7 @@ pub(super) enum Settlement {
 /// under the same uninterrupted Turn, also for multi-input conversion.
 pub(super) struct PreparedExit<'held> {
     ticket: MaintenanceRequestId,
+    control: ControlObservation,
     receipt: MaintenanceReceipt,
     turn: core::marker::PhantomData<&'held mut ()>,
 }
@@ -278,6 +279,7 @@ impl Flat {
         cell.check_maintenance_exit(held, receipt.round, after)?;
         Ok(PreparedExit {
             ticket,
+            control: active.control.current(),
             receipt,
             turn: core::marker::PhantomData,
         })
@@ -289,7 +291,10 @@ impl Flat {
         exit: PreparedExit<'held>,
     ) {
         let PreparedExit {
-            ticket, receipt, ..
+            ticket,
+            control,
+            receipt,
+            ..
         } = exit;
         let original = self
             .locked(held)
@@ -302,7 +307,7 @@ impl Flat {
             .expect("preflighted maintenance binding");
         assert_eq!(binding.request, ticket);
         assert!(binding.receiver.is_none());
-        ticket.finish(held, receipt);
+        ticket.finish(held, control, receipt);
     }
 
     pub(super) fn finish_controlled_exit(

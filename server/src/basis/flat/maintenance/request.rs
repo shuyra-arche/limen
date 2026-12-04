@@ -367,7 +367,12 @@ impl MaintenanceRequestId {
         active.control = Control::TakenOver(successor);
     }
 
-    pub(super) fn finish(self, held: &mut TurnAccess<'_>, receipt: MaintenanceReceipt) {
+    pub(super) fn finish(
+        self,
+        held: &mut TurnAccess<'_>,
+        control: ControlObservation,
+        receipt: MaintenanceReceipt,
+    ) {
         let request = self
             .original(held)
             .expect("preflighted maintenance request");
@@ -375,6 +380,7 @@ impl MaintenanceRequestId {
             request.phase,
             Phase::Active(active) if active.held == receipt.held
                 && active.round == receipt.round
+                && active.control.current() == control
                 && matches!(active.control, Control::TakenOver(_)) == receipt.taken_over
         ));
         request.phase = Phase::Done(receipt);
