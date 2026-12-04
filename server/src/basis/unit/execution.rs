@@ -1,7 +1,7 @@
 //! Native Unit material and its exact continuation settlement.
 
 use crate::{
-    basis::sign::{ObservationId, TickOutcome, UnitWaitId, UnitWaitOutcome, WaitResult},
+    basis::sign::{ObservationId, TickOutcome, WaitResult},
     metal::processor::treaty::Continuation,
 };
 
@@ -21,7 +21,6 @@ pub struct Resident {
 enum Resume {
     Stack,
     Observed(ObservationId, WaitResult),
-    Unit(UnitWaitId, UnitWaitOutcome),
 }
 
 /// Concrete native storage: its record owns a real continuation lease.
@@ -124,10 +123,7 @@ impl<Binding: 'static> Units<Binding> {
     }
 
     pub(crate) fn check_wait_result_slot(&mut self, id: UnitId) -> Result<(), Error> {
-        if matches!(
-            self.resume(id)?,
-            Some(Resume::Observed(..) | Resume::Unit(..))
-        ) {
+        if matches!(self.resume(id)?, Some(Resume::Observed(..))) {
             return Err(Error::WaitResult);
         }
         Ok(())
@@ -142,10 +138,7 @@ impl<Binding: 'static> Units<Binding> {
         outcome: WaitResult,
     ) {
         let resume = self.resume(id).expect("validated live continuation");
-        assert!(!matches!(
-            resume,
-            Some(Resume::Observed(..) | Resume::Unit(..))
-        ));
+        assert!(!matches!(resume, Some(Resume::Observed(..))));
         *resume = Some(Resume::Observed(wait, outcome));
     }
 
@@ -170,36 +163,6 @@ impl<Binding: 'static> Units<Binding> {
             }
             _ => Err(Error::WaitResult),
         }
-    }
-
-    pub(crate) fn set_unit_result(
-        &mut self,
-        id: UnitId,
-        wait: UnitWaitId,
-        outcome: UnitWaitOutcome,
-    ) {
-        let resume = self.resume(id).expect("validated live continuation");
-        assert!(!matches!(
-            resume,
-            Some(Resume::Observed(..) | Resume::Unit(..))
-        ));
-        *resume = Some(Resume::Unit(wait, outcome));
-    }
-
-    pub(crate) fn take_unit_result(
-        &mut self,
-        id: UnitId,
-        wait: UnitWaitId,
-    ) -> Result<UnitWaitOutcome, Error> {
-        let resume = self.resume(id)?;
-        let Some(Resume::Unit(original, outcome)) = *resume else {
-            return Err(Error::WaitResult);
-        };
-        if original != wait {
-            return Err(Error::WaitResult);
-        }
-        *resume = Some(Resume::Stack);
-        Ok(outcome)
     }
 
     /// # Safety

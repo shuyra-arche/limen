@@ -7,8 +7,9 @@ use crate::{
         pend::{self, MAX_DEPTH},
         room::{AdmissionId, Occupancy, Room},
         sign::{DEADLINE_MEMBER, Member, ObservationId, Sign, WaitOutcome},
-        unit::{End, UnitId},
+        unit::{End, UnitId, UnitPermit, UnitRights},
     },
+    cross::{HoldingSource, holding::CAGE_HOLDING_TURNS},
     metal::{
         interrupt::treaty::Reminder,
         processor::treaty::DispatchSet,
@@ -17,7 +18,8 @@ use crate::{
 };
 
 use super::super::{
-    DeadlineError, DeadlineProgress, check_dispatchers,
+    DeadlineError, DeadlineProgress, Stop, check_dispatchers,
+    control::{authorize, prior_stop},
     observed::deliver_result,
     wait::{program_deadlines, settle_observed_deadlines},
 };
@@ -354,6 +356,43 @@ pub unsafe fn stop_wait<
     cancel(units, room, set, unit, admission, true)
 }
 
+/// Stop a terminal-safe Unit parked on this exact Tock supply using its STOP grant.
+/// The original dispatcher still settles the native leave and source registrations.
+pub fn stop_wait_with_permit<
+    'a,
+    const C: usize,
+    const M: usize,
+    const T: usize,
+    const Q: usize,
+    const W: usize,
+>(
+    units: &UnitPool,
+    room: &Room,
+    set: &WaitSet<C, M, T, Q, W>,
+    admission: AdmissionId,
+    source: impl Into<HoldingSource<'a, UnitPermit>>,
+    mode: TurnMode,
+) -> Result<Stop, Error> {
+    room.check_scope(units.scope)?;
+    let source = source.into().discover()?;
+    let mut work = TurnWorkspace::<{ 3 + CAGE_HOLDING_TURNS }>::new();
+    let mut plan = work.plan();
+    set.plan::<0>(&mut plan, units, room, None);
+    source.plan(&mut plan)?;
+    plan.acquire(mode, |held| {
+        let (unit, _) = authorize(&source, held, UnitRights::STOP)?;
+        let pool = held.access(&units.state).expect("Unit");
+        if let Some(prior) = prior_stop(pool.lifecycle(unit)?) {
+            return Ok(prior);
+        }
+        if !pool.live(unit)?.0.stoppable {
+            return Err(Error::Unsupported);
+        }
+        cancel_held(held, units, room, set, unit, admission, true)?;
+        Ok(Stop::Selected)
+    })?
+}
+
 fn cancel<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize>(
     units: &UnitPool,
     room: &Room,
@@ -363,34 +402,46 @@ fn cancel<const C: usize, const M: usize, const T: usize, const Q: usize, const 
     stop: bool,
 ) -> Result<(), Error> {
     set.with_turn::<0, _>(units, room, None, |held| {
-        let (original, wait) = held
-            .access(&room.state)
-            .expect("Room")
-            .observation_wait(unit, admission)?;
-        if wait.owner() != set.identity() {
-            return Err(Error::Gone);
-        }
-        held.access(&set.state)
-            .expect("Tock owner")
-            .tocks
-            .check_wait(wait, original)?;
-        let units = held.access(&units.state).expect("Unit");
-        if stop {
-            units.begin_end(unit, End::Cancelled)?;
-        } else {
-            units.live(unit)?;
-        }
-        held.access(&set.state)
-            .expect("Tock owner")
-            .tocks
-            .cancel(wait, original)
-            .expect("preflighted Tock");
-        held.access(&room.state)
-            .expect("Room")
-            .withdraw_observation(original, wait)
-            .expect("original admission");
-        Ok(())
+        cancel_held(held, units, room, set, unit, admission, stop)
     })
+}
+
+fn cancel_held<const C: usize, const M: usize, const T: usize, const Q: usize, const W: usize>(
+    held: &mut TurnAccess<'_>,
+    units: &UnitPool,
+    room: &Room,
+    set: &WaitSet<C, M, T, Q, W>,
+    unit: UnitId,
+    admission: AdmissionId,
+    stop: bool,
+) -> Result<(), Error> {
+    let (original, wait) = held
+        .access(&room.state)
+        .expect("Room")
+        .observation_wait(unit, admission)?;
+    if wait.owner() != set.identity() {
+        return Err(Error::Gone);
+    }
+    held.access(&set.state)
+        .expect("Tock owner")
+        .tocks
+        .check_wait(wait, original)?;
+    let units = held.access(&units.state).expect("Unit");
+    if stop {
+        units.begin_end(unit, End::Cancelled)?;
+    } else {
+        units.live(unit)?;
+    }
+    held.access(&set.state)
+        .expect("Tock owner")
+        .tocks
+        .cancel(wait, original)
+        .expect("preflighted Tock");
+    held.access(&room.state)
+        .expect("Room")
+        .withdraw_observation(original, wait)
+        .expect("original admission");
+    Ok(())
 }
 
 pub(super) fn check_index<

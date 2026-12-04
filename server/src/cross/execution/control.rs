@@ -165,7 +165,7 @@ pub enum Stop {
     Ended,
 }
 
-fn prior_stop(lifecycle: Lifecycle) -> Option<Stop> {
+pub(super) fn prior_stop(lifecycle: Lifecycle) -> Option<Stop> {
     match lifecycle {
         Lifecycle::Live => None,
         Lifecycle::Ending => Some(Stop::Ending),

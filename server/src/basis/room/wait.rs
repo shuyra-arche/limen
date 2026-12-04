@@ -2,7 +2,7 @@
 
 use super::{AdmissionId, Error, LeaveRequest, Occupancy, Placement, RoomState};
 use crate::basis::{
-    sign::{ObservationId, TockId, UnitWaitId},
+    sign::{ObservationId, TockId},
     unit::{Queue, UnitId},
 };
 
@@ -10,7 +10,6 @@ use crate::basis::{
 pub(super) enum Park {
     Deadline(TockId),
     Observed(ObservationId),
-    Unit(UnitWaitId),
 }
 
 impl Placement {
@@ -106,28 +105,6 @@ impl RoomState {
         wait: ObservationId,
     ) -> Result<(), Error> {
         self.settle_wait(occupancy, Park::Observed(wait))
-    }
-
-    pub(crate) fn withdraw_unit_wait(
-        &mut self,
-        original: Occupancy,
-        wait: UnitWaitId,
-    ) -> Result<(), Error> {
-        let slot = self.admission_slot(original.unit, original.admission)?;
-        let entry = self.units[slot].as_mut().expect("original admission");
-        if entry.placement.park() != Some((original, Park::Unit(wait))) {
-            return Err(Error::Gone);
-        }
-        entry.withdrawing = true;
-        Ok(())
-    }
-
-    pub(crate) fn settle_unit_wait(
-        &mut self,
-        occupancy: Occupancy,
-        wait: UnitWaitId,
-    ) -> Result<(), Error> {
-        self.settle_wait(occupancy, Park::Unit(wait))
     }
 
     pub(crate) fn settle_timeout(

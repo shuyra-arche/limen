@@ -1,4 +1,4 @@
-//! A finite Tick and Copy wait on the exact native clock and comparator.
+//! A finite Tick, Copy and Unit wait on the exact native clock and comparator.
 
 use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
@@ -8,7 +8,7 @@ use limen_server::{
         pend::{DirectSlot, HoldingAccess},
         room::Occupancy,
         sign::{Tick, WaitOutcome, WaitResult},
-        unit::End,
+        unit::{End, UnitId, UnitPermit, UnitRights},
     },
     cross::execution::{self, Current, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
     metal::{
@@ -21,17 +21,31 @@ use limen_server::{
 
 use super::LocalSign;
 
-static SET: WaitSet<1, 2, 1, 1, 1> = WaitSet::new();
+static SET: WaitSet<1, 3, 1, 1, 1> = WaitSet::new();
 static TICK: Tick<1, Occupancy> = Tick::new();
 static QUEUE: Queue<1> = Queue::new();
 static WAITS: CopyWaits<1, Occupancy> = CopyWaits::new();
 static ROOT: DirectSlot<Permit> = DirectSlot::new();
-static INPUT: TurnLock<Option<(QueueId, HoldingAccess<Permit>)>> = TurnLock::new(None);
+static INSPECT: DirectSlot<UnitPermit> = DirectSlot::new();
+static INPUT: TurnLock<Option<Input>> = TurnLock::new(None);
+
+#[derive(Clone, Copy)]
+struct Input {
+    id: QueueId,
+    pull: HoldingAccess<Permit>,
+    subject: UnitId,
+    inspect: HoldingAccess<UnitPermit>,
+}
 
 const DELAY: Duration = Duration::from_millis(700);
 
 fn observe(current: &Current, clock: &Clock) -> WaitResult {
-    let (id, grant) = INPUT.acquire(|input| input.unwrap()).unwrap();
+    let Input {
+        id,
+        pull,
+        subject,
+        inspect,
+    } = INPUT.acquire(|input| input.unwrap()).unwrap();
     let (_, sign) = super::super::tick_sources();
     let deadline = clock.sample().unwrap().after(DELAY).unwrap();
     let sources = [
@@ -40,7 +54,11 @@ fn observe(current: &Current, clock: &Clock) -> WaitResult {
             queue: &QUEUE,
             id,
             waits: &WAITS,
-            permit: grant.into(),
+            permit: pull.into(),
+        },
+        WaitSource::Unit {
+            unit: subject,
+            permit: inspect.into(),
         },
     ];
     unsafe { current.wait_any_until(&SET, &sources, sign, deadline) }.unwrap()
@@ -86,7 +104,7 @@ pub(in super::super) fn service<T: Reminder>(
             &SET,
             sign,
             timer,
-            NonZeroUsize::new(2).unwrap(),
+            NonZeroUsize::new(3).unwrap(),
         )
     }
 }
@@ -121,7 +139,21 @@ pub(super) fn check<T>(
     let (grant, _) = owner
         .issue(Rights::PULL.union(Rights::DELETE), &ROOT, Slow)
         .unwrap();
-    INPUT.acquire(|input| *input = Some((id, grant))).unwrap();
+    let subject =
+        unsafe { execution::create(units, |_| panic!("dormant source entered")) }.unwrap();
+    let (inspect, _) = units
+        .issue_permit(subject, UnitRights::INSPECT, &INSPECT, Slow)
+        .unwrap();
+    INPUT
+        .acquire(|input| {
+            *input = Some(Input {
+                id,
+                pull: grant,
+                subject,
+                inspect,
+            })
+        })
+        .unwrap();
 
     let unit = unsafe { execution::create(units, due) }.unwrap();
     execution::submit(units, room, unit).unwrap();
@@ -151,8 +183,12 @@ pub(super) fn check<T>(
     execution::submit(units, room, unit).unwrap();
     let original = enter().unwrap();
     assert_eq!(service(timer), DeadlineProgress::Armed);
+    inspect.release().unwrap();
+    execution::stop_dormant(units, room, subject).unwrap();
     TICK.raise().unwrap();
     assert_eq!(service(timer), DeadlineProgress::Recheck);
+    execution::finish_end(units, room, subject).unwrap();
+    assert_eq!(units.reap(subject), Ok(End::Cancelled));
     QUEUE.delete(id, grant, Slow).unwrap();
     assert_eq!(QUEUE.advance_close(id, Slow), Ok(CloseProgress::Retired));
     vacate(original);
@@ -161,5 +197,5 @@ pub(super) fn check<T>(
     finish(original, 51);
     drain(timer, &mut service, &mut receive, clock.sample().unwrap());
     assert_eq!(enter(), None);
-    write("PASS sign-multiple-deadline native-irq=1 event-first=1 loser-cleanup=1\n");
+    write("PASS sign-multiple-deadline native-irq=1 event-first=1 loser-cleanup=1 unit-source=1\n");
 }

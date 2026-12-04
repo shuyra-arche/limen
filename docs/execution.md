@@ -208,13 +208,16 @@ issue bundle. Creation preflights all promised initial `INSPECT` positions
 before reserving material and rechecks them at publication. Grant collection
 visits the supplied positions with constant temporary storage.
 
-`Current::wait_unit` observes one exact Unit with a supplied `sign::UnitWait`.
-An already Ended subject returns an event immediately. A parked observation
-retains the subject and its Pend registration through the original dispatcher's
-physical leave. The dispatcher services the wait with `service_unit_wait`.
-The default slot accepts one observer per subject. Before establishment
-`UnitRecord::supply_observers` installs a larger prepaid quota. Concurrent
-observers have separate registrations, outcomes and settlement positions.
+`Current::wait_any` observes a Unit through `WaitSource::Unit` and its exact
+`INSPECT` holding. An already Ended subject returns an event immediately.
+A parked observation retains the subject and its Pend registration until that
+source duty settles. The Tock delivers the winner after all source duties and
+the waiting Unit's actual departure. Use `service_waits` or the original
+`service_wait_deadlines` for a finite wait. The subject Unit keeps the End,
+and a subsequent query still requires live `INSPECT` authority. The default
+slot accepts one observer per subject. Before
+establishment `UnitRecord::supply_observers` installs a larger prepaid quota.
+Concurrent observers have separate registrations and Tocks.
 
 An ordinary Kernel entry can be stopped before first entry. A trusted creator
 can opt into stop at cooperative suspension with `create_stoppable` or

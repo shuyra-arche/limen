@@ -13,7 +13,7 @@ use core::{
 use crate::{
     basis::{
         room::{Occupancy, Room},
-        sign::{DEADLINE_MEMBER, ObservationId, ObservationOwner, Sign, Tocks},
+        sign::{DEADLINE_MEMBER, ObservationOwner, Sign, Tocks},
         unit::Scope,
     },
     metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
@@ -22,9 +22,12 @@ use crate::{
 use crate::cross::holding::CAGE_HOLDING_TURNS;
 
 use super::{Error, UnitPool};
-pub use service::{WaitProgress, service_wait_deadlines, service_waits, stop_wait, withdraw_wait};
+pub use service::{
+    WaitProgress, service_wait_deadlines, service_waits, stop_wait, stop_wait_with_permit,
+    withdraw_wait,
+};
 pub use source::WaitSource;
-use source::{Pending, Source};
+use source::{Local, Pending, Source};
 
 const SOURCES: usize = DEADLINE_MEMBER as usize;
 const ARM_TURNS: usize = 4 + SOURCES * (2 + CAGE_HOLDING_TURNS);
@@ -92,7 +95,7 @@ impl<const M: usize, const T: usize, const Q: usize, const W: usize> Drop for Ar
 #[derive(Clone, Copy)]
 struct Link<const T: usize, const Q: usize, const W: usize> {
     source: Source<T, Q, W>,
-    local: ObservationId,
+    local: Local,
 }
 
 // Discovery only. The Tock owns outstanding bits and the decision, and the

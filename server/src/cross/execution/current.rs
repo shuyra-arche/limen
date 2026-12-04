@@ -264,25 +264,6 @@ impl Current {
         }
     }
 
-    /// Observe the Ended condition using a live INSPECT holding. Event leaves
-    /// the End in the source Unit; reading it requires a fresh INSPECT query.
-    ///
-    /// # Safety
-    /// The original Room must retain this Sign slot and a dispatcher with
-    /// enough Turn nodes to service the accepted branch and Unit, Room and Sign
-    /// owners. Arrange periodic service independent of both Units. All active
-    /// native stop windows must exclude the Arm-to-departure sequence.
-    pub unsafe fn wait_unit<'a>(
-        &self,
-        wait: &'static crate::basis::sign::UnitWait,
-        inspect: impl Into<crate::cross::HoldingSource<'a, crate::basis::unit::UnitPermit>>,
-    ) -> Result<crate::basis::sign::UnitWaitOutcome, Error> {
-        if !treaty::cooperative_ready_in(self.native) || !treaty::can_switch() {
-            return Err(Error::Protection);
-        }
-        super::observation::wait(self, wait, inspect.into())
-    }
-
     /// Observe one trusted kernel Tick. An Event leaves its notification raised
     /// until a caller consumes it with Lower. A pending wait yields this Unit's
     /// processor and returns the exact outcome on its next eligible dispatch.

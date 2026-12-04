@@ -16,24 +16,16 @@ mod tick;
     expect(dead_code, reason = "native wait consumers are not yet portable")
 )]
 mod tock;
-#[cfg(any(limen_target, test))]
-mod unit;
-
-#[cfg(limen_target)]
-pub use unit::UnitWait;
-#[cfg(any(limen_target, test))]
-pub use unit::{CompletionWait, UnitWaitOutcome};
-#[cfg(any(limen_target, test))]
-pub(crate) use unit::{UnitObservation, UnitWaitId};
-
 pub use grant::{GrantError, SignPermit, SignRights, TickGrants};
 #[cfg(any(limen_target, test))]
 pub(crate) use tick::TickArm;
 pub use tick::{Tick, TickId};
+#[cfg(limen_target)]
+pub(crate) use tock::DEADLINE_MEMBER;
+#[cfg(any(limen_target, test))]
+pub(crate) use tock::Member;
 #[cfg(any(limen_target, test))]
 pub(crate) use tock::ObservationDeadline;
-#[cfg(limen_target)]
-pub(crate) use tock::{DEADLINE_MEMBER, Member};
 pub(crate) use tock::{ObservationId, ObservationOwner, Tocks};
 pub use tock::{TickError, TickOutcome, WaitOutcome, WaitResult};
 

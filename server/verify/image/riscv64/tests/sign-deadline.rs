@@ -14,7 +14,7 @@ guest::entry! {
         sstc: platform::Setting::On,
         ..platform::Platform::native(1)
     },
-    major: (32 * 1024, 8),
+    major: (32 * 1024, 9),
     test: |boot| {
         native::check(boot, None, guest::finish)
     },

@@ -11,11 +11,7 @@ mod establishment;
 pub mod fault;
 mod fund;
 mod multiple;
-mod observation;
 mod observed;
-pub use observation::{
-    UnitWaitProgress, service_unit_wait, stop_unit_wait_with_permit, withdraw_unit_wait,
-};
 mod segment;
 mod termination;
 mod tick;
@@ -48,7 +44,7 @@ pub use fund::{
 };
 pub use multiple::{
     WaitProgress, WaitSet, WaitSource, service_wait_deadlines, service_waits, stop_wait,
-    withdraw_wait,
+    stop_wait_with_permit, withdraw_wait,
 };
 pub use segment::create_segment;
 pub use termination::{finish_end, stop_dormant, stop_ready_fixed};

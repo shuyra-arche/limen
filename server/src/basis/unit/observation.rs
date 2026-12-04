@@ -2,13 +2,20 @@
 
 use super::{Error, Record, Records, UnitId};
 use crate::{
-    basis::sign::{UnitObservation, UnitWaitId},
+    basis::{pend::Registration, sign::Member},
     metal::identity::treaty::Slot,
 };
 
+/// The original Unit retains this Tock member and its INSPECT use.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct Observation {
+    pub(crate) member: Member,
+    pub(crate) grant: Registration,
+}
+
 pub(super) enum Position {
     Vacant(Option<Slot>),
-    Accepted(UnitObservation),
+    Accepted(Observation),
 }
 
 /// Prepaid completion observation capacity for one Unit record. Each entry
@@ -32,7 +39,7 @@ impl<const N: usize> Default for ObserverStorage<N> {
 }
 
 pub(super) enum Observers {
-    Inline(Option<UnitObservation>),
+    Inline(Option<Observation>),
     Supplied {
         positions: &'static mut [Position],
         free: Option<Slot>,
@@ -86,8 +93,12 @@ impl<B: 'static, M: 'static, S> Records<B, M, S> {
         }
     }
 
-    pub(crate) fn install_observation(&mut self, unit: UnitId, observation: UnitObservation) {
-        let slot = observation.wait.position();
+    pub(crate) fn install_observation(
+        &mut self,
+        unit: UnitId,
+        slot: Slot,
+        observation: Observation,
+    ) {
         let observers = &mut self
             .record(unit)
             .expect("original protected Unit")
@@ -117,9 +128,10 @@ impl<B: 'static, M: 'static, S> Records<B, M, S> {
     pub(crate) fn unit_observation(
         &mut self,
         unit: UnitId,
-        wait: UnitWaitId,
-    ) -> Result<UnitObservation, Error> {
-        let index = wait.position().index();
+        slot: Slot,
+        member: Member,
+    ) -> Result<Observation, Error> {
+        let index = slot.index();
         let observation = match &self.record(unit)?.inspection.observers {
             Observers::Inline(original) if index == 0 => *original,
             Observers::Supplied { positions, .. } => match positions.get(index) {
@@ -129,13 +141,12 @@ impl<B: 'static, M: 'static, S> Records<B, M, S> {
             _ => None,
         };
         observation
-            .filter(|original| original.wait == wait)
+            .filter(|original| original.member == member)
             .ok_or(Error::Gone)
     }
 
-    pub(crate) fn remove_observation(&mut self, unit: UnitId, original: UnitObservation) {
-        assert!(self.unit_observation(unit, original.wait) == Ok(original));
-        let slot = original.wait.position();
+    pub(crate) fn remove_observation(&mut self, unit: UnitId, slot: Slot, original: Observation) {
+        assert!(self.unit_observation(unit, slot, original.member) == Ok(original));
         match &mut self
             .record(unit)
             .expect("retained observed Unit")

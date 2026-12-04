@@ -99,11 +99,14 @@ fn the_same_pool_retains_ended_records_for_inspect_grants() {
 fn accepted_completion_retains_record_after_last_external_grant() {
     use crate::{
         basis::{
-            pend::{DirectSlot, HOLDING_TURNS},
-            sign::{CompletionWait, UnitObservation, UnitWaitOutcome},
-            unit::UnitRights,
+            pend::{DirectSlot, HOLDING_TURNS, UseTarget},
+            sign::{Member, Tick, TickArm},
+            unit::{Observation, UnitRights},
         },
-        metal::sync::treaty::{TurnMode, TurnWorkspace},
+        metal::{
+            identity::treaty::Generation,
+            sync::treaty::{TurnMode, TurnWorkspace},
+        },
     };
 
     let (mut units, _) = records::<2>();
@@ -114,32 +117,32 @@ fn accepted_completion_retains_record_after_last_external_grant() {
     let (grant, revoker) = pool
         .issue_permit(id, UnitRights::INSPECT, root, TurnMode::Slow)
         .unwrap();
-    let wait = CompletionWait::<u8>::new();
-    let mut work = TurnWorkspace::<{ HOLDING_TURNS + 2 }>::new();
+    let tick = Tick::<1, u8>::new();
+    let TickArm::Armed(wait) = tick.state.acquire(|source| source.arm(7)).unwrap().unwrap() else {
+        panic!("quiet source");
+    };
+    let member = Member { wait, index: 0 };
+    let mut work = TurnWorkspace::<{ HOLDING_TURNS + 1 }>::new();
     let mut plan = work.plan();
     plan.insert(&pool.state).unwrap();
-    plan.insert(&wait.state).unwrap();
     grant.plan(&mut plan).unwrap();
-    let original = plan
+    let (position, original) = plan
         .acquire(TurnMode::Slow, |held| {
-            let position = held
+            let slot = held
                 .access(&pool.state)
                 .unwrap()
                 .prepare_observation(id)
                 .unwrap();
-            let identity = held.access(&wait.state).unwrap().prepare(position).unwrap();
-            let registration = grant.register_use(held, identity.use_target()).unwrap();
-            held.access(&wait.state).unwrap().arm(identity, 7);
-            let original = UnitObservation {
-                wait: identity,
-                grant: registration,
-            };
+            let target = UseTarget::new::<Member>(19, Generation::FIRST, slot, Generation::FIRST);
+            let grant = grant.register_use(held, target).unwrap();
+            let observation = Observation { member, grant };
             held.access(&pool.state)
                 .unwrap()
-                .install_observation(id, original);
-            original
+                .install_observation(id, slot, observation);
+            (slot, observation)
         })
         .unwrap();
+
     pool.state
         .acquire(|units| {
             units.begin_end(id, End::Cancelled).unwrap();
@@ -153,25 +156,26 @@ fn accepted_completion_retains_record_after_last_external_grant() {
     grant.release().unwrap();
     assert_eq!(pool.reap(id), Err(Error::Inspected));
 
-    let mut work = TurnWorkspace::<3>::new();
+    let mut work = TurnWorkspace::<2>::new();
     let mut plan = work.plan();
     plan.insert(&pool.state).unwrap();
-    plan.insert(&wait.state).unwrap();
     original.grant.plan_branch(&mut plan);
     plan.acquire(TurnMode::Slow, |held| {
         let units = held.access(&pool.state).unwrap();
-        assert!(units.unit_observation(id, original.wait) == Ok(original));
-        let wait = held.access(&wait.state).unwrap();
-        assert_eq!(wait.original(original.wait), Some((7, None)));
-        assert_eq!(
-            wait.resolve(original.wait, UnitWaitOutcome::Event),
-            UnitWaitOutcome::Event
-        );
-        wait.retire(original.wait);
+        let other = Member { index: 1, ..member };
+        assert!(matches!(
+            units.unit_observation(id, position, other),
+            Err(Error::Gone)
+        ));
+        assert!(units.unit_observation(id, position, member) == Ok(original));
         original.grant.unregister(held).unwrap();
-        held.access(&pool.state)
-            .unwrap()
-            .remove_observation(id, original);
+        let units = held.access(&pool.state).unwrap();
+        units.remove_observation(id, position, original);
+        assert!(matches!(
+            units.unit_observation(id, position, member),
+            Err(Error::Gone)
+        ));
+        assert_eq!(units.prepare_observation(id), Ok(position));
     })
     .unwrap();
     assert_eq!(pool.reap(id), Ok(End::Cancelled));

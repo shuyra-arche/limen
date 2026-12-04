@@ -78,7 +78,7 @@ impl From<WaitOutcome> for WaitResult {
 #[cfg(limen_target)]
 pub(crate) const DEADLINE_MEMBER: u8 = 32;
 
-#[cfg(limen_target)]
+#[cfg(any(limen_target, test))]
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) struct Member {
     pub(crate) wait: ObservationId,

@@ -106,7 +106,7 @@ fn wait<
         workspace,
     } = preparation.storage();
     for source in sources {
-        let source = source.discover()?;
+        let source = source.discover(current.units)?;
         if pending[..*len]
             .iter()
             .flatten()
@@ -195,6 +195,7 @@ fn arm_wait<
 ) -> Result<ObservationId, Error> {
     let state = held.access(&set.state).expect("Tock owner");
     let wait = state.tocks.arm(set.identity(), original)?;
+    let tock_use = state.tocks.use_target(wait);
     let roster = &mut state.routes[wait.slot()];
     assert_eq!(roster.len, 0);
     roster.cursor = 0;
@@ -213,7 +214,7 @@ fn arm_wait<
             });
             roster.len += 1;
             let grant = source.admit(held)?;
-            let _ = source.source.prepare(held, local, grant)?;
+            let _ = source.source.prepare(held, local, grant, tock_use)?;
         }
         held.access(&room.state)
             .expect("Room")
@@ -252,7 +253,7 @@ fn arm_wait<
         let grant = source.admit(held).expect("preflighted grant");
         let grant = link
             .source
-            .prepare(held, link.local, grant)
+            .prepare(held, link.local, grant, tock_use)
             .expect("preflighted use");
         link.source.publish(
             held,

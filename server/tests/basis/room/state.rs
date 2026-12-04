@@ -1,13 +1,10 @@
 //! Check the shared Room state, not a fabricated machine departure receipt.
 
 use super::*;
-use crate::{
-    basis::{
-        room::Processors,
-        sign::{CompletionWait, Deadlines, Tick, TickArm},
-        unit::room_units,
-    },
-    metal::identity::treaty::Slot,
+use crate::basis::{
+    room::Processors,
+    sign::{Deadlines, Tick, TickArm},
+    unit::room_units,
 };
 use std::boxed::Box;
 
@@ -145,22 +142,19 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
         .submit(unit, Processors::Any, Queue::Ordinary)
         .unwrap();
     let third = state.occupy(processor, unit).unwrap();
-    let completion = CompletionWait::<Occupancy>::new();
-    let observed = completion
-        .state
-        .acquire(|s| {
-            let id = s.prepare(Slot::new(0).unwrap()).unwrap();
-            s.arm(id, third);
-            id
-        })
-        .unwrap();
+    let next = Tick::<1, Occupancy>::new();
+    let TickArm::Armed(observed) = next.state.acquire(|s| s.arm(third)).unwrap().unwrap() else {
+        panic!("quiet source");
+    };
     state
-        .request_leave(third, LeaveDestination::Unit(observed))
+        .request_leave(third, LeaveDestination::Observe(observed))
         .unwrap();
-    state.withdraw_unit_wait(third, observed).unwrap();
-    assert_eq!(state.settle_unit_wait(third, observed), Err(Error::Busy));
+    assert_eq!(state.withdraw_observation(third, wait), Err(Error::Gone));
+    assert_eq!(state.settle_observation(third, wait), Err(Error::Gone));
+    state.withdraw_observation(third, observed).unwrap();
+    assert_eq!(state.settle_observation(third, observed), Err(Error::Busy));
     state.commit_leave(third).unwrap();
-    state.settle_unit_wait(third, observed).unwrap();
+    state.settle_observation(third, observed).unwrap();
     assert_eq!(state.admission(unit), None);
     assert_eq!(state.withdraw_unstarted(unit, admission), Err(Error::Gone));
 
