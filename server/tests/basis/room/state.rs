@@ -15,6 +15,12 @@ fn state() -> RoomState {
     )
 }
 
+fn dispatch(state: &mut RoomState, processor: ProcessorId, expected: UnitId) -> Occupancy {
+    let candidate = state.nominate(processor).unwrap().unwrap();
+    assert_eq!(candidate.unit(), expected);
+    state.occupy_candidate(candidate).unwrap()
+}
+
 #[test]
 fn ready_and_participant_identity_are_retained_until_exact_departure() {
     let (_units, [unit, second]) = room_units::<2>();
@@ -46,7 +52,7 @@ fn ready_and_participant_identity_are_retained_until_exact_departure() {
     state.withdraw_unstarted(second, unused).unwrap();
     assert!(!state.admitted(second));
 
-    let occupancy = state.occupy(first, unit).unwrap();
+    let occupancy = dispatch(&mut state, first, unit);
     assert_eq!(state.check_occupied(occupancy), Ok(()));
     assert_eq!(state.check_unfunded(occupancy), Ok(()));
     assert_eq!(state.ready_started(unit, admission), Err(Error::Busy));
@@ -108,7 +114,7 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
     let admission = state
         .submit(unit, Processors::Any, Queue::Ordinary)
         .unwrap();
-    let first = state.occupy(processor, unit).unwrap();
+    let first = dispatch(&mut state, processor, unit);
     let mut deadlines = Deadlines::<Occupancy, 2>::new();
     let registration = deadlines.arm(first, 100).unwrap();
     state
@@ -119,7 +125,7 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
     state.commit_leave(first).unwrap();
     state.settle_timeout(first, registration).unwrap();
     assert_eq!(state.settle_timeout(first, registration), Err(Error::Gone));
-    let second = state.occupy(processor, unit).unwrap();
+    let second = dispatch(&mut state, processor, unit);
     assert_ne!(first, second);
 
     let wait = Tocks::<_, 1>::new().arm(WaitSetId(1), second).unwrap();
@@ -138,7 +144,7 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
     let admission = state
         .submit(unit, Processors::Any, Queue::Ordinary)
         .unwrap();
-    let third = state.occupy(processor, unit).unwrap();
+    let third = dispatch(&mut state, processor, unit);
     let observed = Tocks::<_, 1>::new().arm(WaitSetId(2), third).unwrap();
     state
         .request_leave(third, LeaveDestination::Observe(observed))
@@ -155,7 +161,7 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
     state
         .submit(unit, Processors::Any, Queue::Ordinary)
         .unwrap();
-    let fourth = state.occupy(processor, unit).unwrap();
+    let fourth = dispatch(&mut state, processor, unit);
     let registration = deadlines.arm(fourth, 200).unwrap();
     state
         .request_leave(fourth, LeaveDestination::Wait(registration))
@@ -164,4 +170,96 @@ fn waits_require_their_original_occupancy_and_leave_before_settlement() {
     assert_eq!(state.check_occupied(fourth), Ok(()));
     state.commit_leave(fourth).unwrap();
     assert!(!state.admitted(unit));
+}
+
+#[test]
+fn ready_order_survives_filtered_dispatch_requeue_and_slot_reuse() {
+    let (_units, [head, middle, next, tail]) = room_units::<4>();
+    let first = ProcessorId::new(1);
+    let peer = ProcessorId::new(2);
+    let mut state = state();
+    state.attach(first).unwrap();
+    state.attach(peer).unwrap();
+    let original = state
+        .submit(head, Processors::Qualified(peer, None), Queue::Ordinary)
+        .unwrap();
+    state
+        .submit(middle, Processors::Any, Queue::Ordinary)
+        .unwrap();
+    state
+        .submit(next, Processors::Any, Queue::Ordinary)
+        .unwrap();
+    let last = state
+        .submit(tail, Processors::Any, Queue::Ordinary)
+        .unwrap();
+
+    // Filter past the head and move only the compatible middle entry to the tail.
+    let occupied = dispatch(&mut state, first, middle);
+    state
+        .request_leave(occupied, LeaveDestination::Ready)
+        .unwrap();
+    state.commit_leave(occupied).unwrap();
+    assert_eq!(state.candidate(first), Ok(Some(next)));
+    assert_eq!(state.candidate(peer), Ok(Some(head)));
+
+    // Remove the requeued tail, then reuse both end slots for new admissions.
+    state.cancel_ready(middle).unwrap();
+    state.withdraw_unstarted(head, original).unwrap();
+    state.withdraw_unstarted(tail, last).unwrap();
+    state
+        .submit(middle, Processors::Any, Queue::Ordinary)
+        .unwrap();
+    state
+        .submit(tail, Processors::Any, Queue::Ordinary)
+        .unwrap();
+    for expected in [next, middle, tail] {
+        let occupied = dispatch(&mut state, first, expected);
+        state
+            .request_leave(occupied, LeaveDestination::Release)
+            .unwrap();
+        state.commit_leave(occupied).unwrap();
+    }
+    assert_eq!(state.candidate(first), Ok(None));
+}
+
+#[test]
+fn prepared_dispatch_rejects_replaced_admission_participation_and_occupied_round() {
+    let (_units, [unit]) = room_units::<1>();
+    let processor = ProcessorId::new(3);
+    let mut state = state();
+    state.attach(processor).unwrap();
+    let original = state
+        .submit(unit, Processors::Any, Queue::Ordinary)
+        .unwrap();
+    let candidate = state.nominate(processor).unwrap().unwrap();
+    state.withdraw_unstarted(unit, original).unwrap();
+    let replacement = state
+        .submit(unit, Processors::Any, Queue::Ordinary)
+        .unwrap();
+    assert_ne!(original, replacement);
+    assert_eq!(state.check_candidate_ready(candidate), Err(Error::Busy));
+    assert_eq!(state.occupy_candidate(candidate), Err(Error::Busy));
+
+    let candidate = state.nominate(processor).unwrap().unwrap();
+    let round = state.participation(processor).unwrap();
+    assert_eq!(state.begin_detach(round), Ok(None));
+    state.check_detach(round, processor).unwrap();
+    state.commit_detach(round);
+    state.attach(processor).unwrap();
+    assert_eq!(state.occupy_candidate(candidate), Err(Error::Busy));
+
+    let candidate = state.nominate(processor).unwrap().unwrap();
+    assert_eq!(state.check_candidate_ready(candidate), Ok(()));
+    let peer = ProcessorId::new(4);
+    state.attach(peer).unwrap();
+    let occupied = dispatch(&mut state, peer, unit);
+    assert_eq!(state.check_candidate_ready(candidate), Err(Error::Busy));
+    state
+        .request_leave(occupied, LeaveDestination::Ready)
+        .unwrap();
+    state.commit_leave(occupied).unwrap();
+    assert_eq!(state.occupy_candidate(candidate), Err(Error::Busy));
+    let current = dispatch(&mut state, processor, unit);
+    assert_eq!(current.admission(), replacement);
+    assert_ne!(current, occupied);
 }

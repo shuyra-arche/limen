@@ -3,14 +3,11 @@
 use core::time::Duration;
 
 use super::{
-    Error, FundId, LeaveDestination, LeaveRequest, Occupancy, ParticipationId, Placement,
-    RoomState, state::Participant,
+    DispatchCandidate, Error, FundId, LeaveDestination, LeaveRequest, Occupancy, ParticipationId,
+    Placement, RoomState, state::Participant,
 };
 use crate::{
-    basis::{
-        sign::SignId,
-        unit::{Queue, UnitId},
-    },
+    basis::{sign::SignId, unit::Queue},
     metal::{chrono::treaty::DurationBounds, processor::treaty::ProcessorId},
 };
 
@@ -109,32 +106,30 @@ impl RoomState {
         processor: ProcessorId,
         fund: FundId,
         ceiling: Duration,
-    ) -> Result<Option<(UnitId, PeriodKey)>, Error> {
+    ) -> Result<Option<(DispatchCandidate, PeriodKey)>, Error> {
         let queue = Queue::Funded(fund);
-        let Some(unit) = self.candidate_for(processor, queue)? else {
+        let Some(candidate) = self.nominate_for(processor, queue)? else {
             return Ok(None);
         };
-        let index = self.available(processor, queue)?;
-        let reservation = self.periods(index).reserve(ceiling)?;
-        Ok(Some((unit, reservation.key())))
+        let reservation = self.periods(candidate.participation()).reserve(ceiling)?;
+        Ok(Some((candidate, reservation.key())))
     }
 
     pub(crate) fn occupy_funded(
         &mut self,
-        processor: ProcessorId,
         fund: FundId,
-        unit: UnitId,
+        candidate: DispatchCandidate,
         expected: PeriodKey,
         ceiling: Duration,
     ) -> Result<Occupancy, Error> {
         let queue = Queue::Funded(fund);
-        let index = self.available(processor, queue)?;
+        let index = self.available(candidate.processor(), queue)?;
         let periods = self.periods(index);
         if periods.key()? != expected {
             return Err(Error::Gone);
         }
         let reservation = periods.reserve(ceiling)?;
-        let occupancy = self.occupy_for(processor, unit, queue, true)?;
+        let occupancy = self.occupy_nomination(candidate, queue, true)?;
         self.periods_mut(index).charge(occupancy, reservation);
         Ok(occupancy)
     }

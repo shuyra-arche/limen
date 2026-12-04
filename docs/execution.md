@@ -134,9 +134,14 @@ it once, including after acknowledgment of the creation request.
 Room's `submit` establishes one admission and returns its `AdmissionId`.
 Trusted entry can create and submit a Unit before any Executor attaches.
 Ready retains its original affinity until a compatible participant is available.
-Ready and participation indices locate that admission's authoritative placement. Each
-dispatch establishes a fresh occupancy for the same admission, identifying
-the Unit, processor and original participation. Metal enters through the Unit's
+Room links Ready entries in submission order. The dispatcher scans for the
+first compatible entry. Once it knows the slot, taking it out of the queue
+also preserves the order of the other entries. When preparation releases
+Room's Turn, the nomination identifies the Unit, admission, processor,
+participation round and next occupancy. The dispatcher must still find that
+same nomination before committing the occupancy. A withdrawal and resubmission
+of the same Unit requires fresh preparation. A funded retry keeps an already
+programmed timer under its original owner and leaves the budget available. Metal enters through the Unit's
 stack and saves its integer continuation at the call boundary on Yield.
 A normal return from the Unit's entry records its sole end value. The terminal
 handoff returns to the dispatcher and the Unit's continuation is no longer
@@ -342,10 +347,15 @@ its accepted registration until that leave. The dispatcher can service the
 set after a notification or poll it periodically.
 
 `Room::withdraw_unstarted` releases a Ready admission before its first
-occupancy. For an ordinary Direct Unit, `withdraw_ready` also accepts an
-already yielded cooperative stack once the dispatcher has settled its leave.
-The Unit retains that stack across resubmission. Dormant stop rejects it
-even if the fresh admission is withdrawn before running.
+occupancy. For an ordinary cooperative Unit, `withdraw_ready` also accepts a
+yielded stack after the dispatcher settles the exact leave. Direct and
+Context-bound Units retain the same stack across resubmission. A Context-bound
+Unit also retains its ExecutionRef and any Cage binding. Its next dispatch
+rechecks the original memory environment, including Fixed projection
+qualification where applicable. An active extension lease, an RV64 fault
+binding or an asynchronously suspended native frame precludes this withdrawal.
+Dormant stop rejects a retained stack even if a fresh admission is withdrawn
+before running.
 `withdraw_wait` closes an admission parked on the supplied set and selects
 Cancelled if the wait is still armed. Submitting the Unit after settlement
 issues a new admission, and the resumed wait returns the original outcome

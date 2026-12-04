@@ -90,7 +90,9 @@ fn description_sample(processor: ProcessorId) -> (&'static DescriptionSample, Oc
                 unit::Queue::Ordinary,
             )
             .unwrap();
-            room.occupy(processor, unit).unwrap()
+            let candidate = room.nominate(processor).unwrap().unwrap();
+            assert_eq!(candidate.unit(), unit);
+            room.occupy_candidate(candidate).unwrap()
         })
         .unwrap();
     (sample, occupancy)

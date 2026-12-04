@@ -447,19 +447,19 @@ pub fn enter_funded<const N: usize>(
             return Err(Error::Busy.into());
         }
     }
-    let Some((unit, period, ceiling, (opens, shuts))) = room
+    let Some((candidate, period, ceiling, (opens, shuts))) = room
         .state
         .acquire(|room| {
             let configuration = room.fund(processor, fund)?;
             let ceiling = configuration.schedule.ceiling;
-            let Some((unit, period)) = room.funded_candidate(processor, fund, ceiling)? else {
+            let Some((candidate, period)) = room.funded_candidate(processor, fund, ceiling)? else {
                 return Ok::<_, crate::basis::room::Error>(None);
             };
             let window = configuration
                 .schedule
                 .window(fund, period)
                 .ok_or(crate::basis::room::Error::Gone)?;
-            Ok(Some((unit, period, ceiling, window)))
+            Ok(Some((candidate, period, ceiling, window)))
         })
         .map_err(Error::from)?
         .map_err(Error::from)?
@@ -491,7 +491,8 @@ pub fn enter_funded<const N: usize>(
         }
         let confirmed = timer.coverage()?;
         Ok(with_unit_room(units, room, |units, room| {
-            let (binding, context) = units.live(unit)?;
+            room.check_candidate_ready(candidate)?;
+            let (binding, context) = units.live(candidate.unit())?;
             if binding.queue != Queue::Funded(fund) {
                 return Err(Error::Gone);
             }
@@ -504,7 +505,7 @@ pub fn enter_funded<const N: usize>(
             if !timing.can_start(opening, opens, planned, confirmed, stop.start) {
                 return Err(Error::Timing);
             }
-            let occupancy = room.occupy_funded(processor, fund, unit, period, ceiling)?;
+            let occupancy = room.occupy_funded(fund, candidate, period, ceiling)?;
             // The prepaid Charge and preallocated local Meter become
             // Armed together. Dispatch can still be safely cancelled.
             local.arm_meter(occupancy);

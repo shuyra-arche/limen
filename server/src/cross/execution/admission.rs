@@ -3,7 +3,7 @@
 use super::{Error, KernelBinding, UnitPool, with_unit_room};
 use crate::basis::{
     room::{AdmissionId, Processors, Room, RoomState},
-    unit::{ExecutionMemory, Queue, UnitId, Units},
+    unit::{Queue, UnitId, Units},
 };
 
 pub fn submit(units: &UnitPool, room: &Room, unit: UnitId) -> Result<AdmissionId, Error> {
@@ -27,9 +27,9 @@ pub(super) fn submit_held(
     Ok(room.submit(unit, processors, binding.queue)?)
 }
 
-/// Release an exact Ready admission of an ordinary cooperative Direct Unit.
-/// A prior Yield has already left the CPU. Its stack and any settled return
-/// stay with the live Unit until a new admission resumes it.
+/// Release an exact Ready admission of an ordinary cooperative Unit.
+/// The Unit retains its stack, original bindings and any settled return.
+/// Dispatch under a later admission checks the original execution environment.
 pub fn withdraw_ready(
     units: &UnitPool,
     room: &Room,
@@ -39,10 +39,7 @@ pub fn withdraw_ready(
     with_unit_room(units, room, |units, room| {
         let started = room.ready_started(unit, admission)?;
         let (binding, continuation) = units.live(unit)?;
-        if binding.queue != Queue::Ordinary
-            || !matches!(binding.memory, ExecutionMemory::Direct)
-            || binding.extension.is_some()
-        {
+        if binding.queue != Queue::Ordinary || binding.extension.is_some() {
             return Err(Error::Unsupported);
         }
         #[cfg(target_arch = "riscv64")]

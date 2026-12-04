@@ -1088,6 +1088,9 @@ fn exercise_members(initial: &Initial) {
     assert_eq!(yielded.unit(), initial.unit);
     assert_eq!(execution.units.lifecycle(initial.unit), Ok(Lifecycle::Live));
     assert_eq!(owner.begin_drain(), Err(nest::Error::Busy));
+    let withdraw =
+        || handoff::withdraw_ready(&execution.units, &execution.room, unit, yielded.admission());
+    assert_eq!(withdraw(), Err(Error::Busy));
     assert_eq!(execution.dispatchers.pending_leave(), Ok(Some(yielded)));
     handoff::vacate(
         &execution.units,
@@ -1096,8 +1099,18 @@ fn exercise_members(initial: &Initial) {
         yielded,
     )
     .unwrap();
+    withdraw().unwrap();
     check_refs(initial.id, Phase::Shutting, 1);
-
+    assert_eq!(execution.units.context(unit), Ok(Some(owner.context())));
+    assert!(execution.units.cage(unit).unwrap() == Some(fixture.space.reference()));
+    assert_eq!(fixture.space.reference().counts(), Ok((1, 0)));
+    assert_eq!(
+        handoff::stop_dormant(&execution.units, &execution.room, unit),
+        Err(Error::Busy)
+    );
+    let readmitted = handoff::submit(&execution.units, &execution.room, unit).unwrap();
+    assert_ne!(readmitted, yielded.admission());
+    assert_eq!(withdraw(), Err(Error::Gone));
     let ended = handoff::enter(
         &execution.units,
         &execution.room,
@@ -1107,7 +1120,7 @@ fn exercise_members(initial: &Initial) {
     .unwrap()
     .unwrap();
     assert_eq!(ended.unit(), initial.unit);
-    assert_ne!(yielded, ended);
+    assert_eq!(ended.admission(), readmitted);
     assert_eq!(
         execution.units.lifecycle(initial.unit),
         Ok(Lifecycle::Ending)
