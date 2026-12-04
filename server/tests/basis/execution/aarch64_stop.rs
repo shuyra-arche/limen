@@ -3,7 +3,9 @@
 use core::{
     arch::{asm, naked_asm},
     ptr,
-    sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering::Relaxed},
+    sync::atomic::{
+        AtomicBool, AtomicPtr, AtomicU8, AtomicU64, AtomicUsize, Ordering, Ordering::Relaxed,
+    },
     time::Duration,
 };
 use guest::execution::Resident;
