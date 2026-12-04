@@ -19,7 +19,7 @@ use crate::{
 use super::Error;
 
 #[derive(Clone, Copy)]
-pub(super) enum Source {
+pub(in crate::cross::execution::multiple) enum Source {
     Accessible {
         nest: &'static Nest,
         projection: ProjectionId,
