@@ -6,7 +6,7 @@ mod registration;
 use crate::{
     basis::{
         cell::MaintenanceObservation,
-        copy::{CopyWaits, Permit, Queue, QueueId, Rights},
+        copy::{CopyWaits, Permit, QueueId, Rights},
         flat::{HoldingRequestId, MaintenanceRequestId},
         nest::{
             ContextOperation, ContextPermit, Nest, ProjectionId, RecoveryAttempt,
@@ -17,7 +17,7 @@ use crate::{
         sign::{SignPermit, SignRights, Tick, WaitOutcome},
         unit::{Lifecycle, UnitId, UnitPermit, UnitRights},
     },
-    cross::{HoldingSource, holding::Admission},
+    cross::{HoldingSource, copy::Queue, holding::Admission},
     metal::sync::treaty::{TurnAccess, TurnPlan},
 };
 

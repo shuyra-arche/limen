@@ -152,7 +152,7 @@ impl CageReceipts {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) struct CopyDelivery {
+pub struct CopyDelivery {
     cage: CageRef,
     receive: CopyReceive,
 }
@@ -199,7 +199,7 @@ impl CopyDelivery {
     }
 
     #[cfg(limen_target)]
-    pub(in crate::basis) fn payload_positions(
+    pub(crate) fn payload_positions(
         self,
         held: &mut TurnAccess<'_>,
     ) -> Result<[Installation; 2], Error> {
@@ -215,7 +215,7 @@ impl CopyDelivery {
     }
 
     #[cfg(limen_target)]
-    pub(in crate::basis) fn publish_payload(self, held: &mut TurnAccess<'_>, payload: PayloadRef) {
+    pub(crate) fn publish_payload(self, held: &mut TurnAccess<'_>, payload: PayloadRef) {
         let state = self.cage.locked(held).expect("preflighted receiving Cage");
         let Reservation::Payload(original) = self.original(state).expect("preflighted receive")
         else {

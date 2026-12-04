@@ -4,12 +4,13 @@ use core::{num::NonZeroUsize, time::Duration};
 use guest::execution::Resident;
 use limen_server::{
     basis::{
-        copy::{CloseProgress, CopyWaits, Limits, Permit, Queue, QueueId, Rights},
+        copy::{CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
         pend::{self, DirectSlot, HoldingAccess, ShutPermit},
         room::Occupancy,
         sign::{Tick, WaitOutcome, WaitResult},
         unit::{End, UnitId, UnitPermit, UnitRights},
     },
+    cross::copy::Queue,
     cross::execution::{self, Current, DeadlineError, DeadlineProgress, WaitSet, WaitSource},
     metal::{
         chrono::treaty::Clock,

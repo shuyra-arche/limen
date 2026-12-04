@@ -4,7 +4,7 @@ use core::num::NonZeroUsize;
 use guest::execution::Resident;
 use limen_server::{
     basis::{
-        copy::{self, CloseProgress, CopyWaits, Limits, Permit, Queue, QueueId, Rights},
+        copy::{self, CloseProgress, CopyWaits, Limits, Permit, QueueId, Rights},
         pend::{self, DirectSlot, HoldingAccess},
         room::Occupancy,
         sign::{WaitOutcome, WaitResult},
@@ -12,6 +12,7 @@ use limen_server::{
     },
     cross::{
         cage::SourceError,
+        copy::Queue,
         execution::{self, Current, Error, WaitSet, WaitSource},
     },
     metal::{

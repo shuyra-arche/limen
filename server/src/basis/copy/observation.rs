@@ -44,7 +44,7 @@ impl<const W: usize, Target: Copy + Eq> Default for CopyWaits<W, Target> {
     }
 }
 
-impl<const N: usize> Queue<N> {
+impl<const N: usize, D: Copy> Queue<N, D> {
     pub(crate) fn plan_observation<'a>(&'a self, plan: &mut TurnPlan<'a, '_>) {
         plan.insert(&self.0).expect("original Copy source");
     }
@@ -101,7 +101,7 @@ impl<const N: usize> Queue<N> {
         held: &'a mut TurnAccess<'_>,
         id: QueueId,
         owner: usize,
-    ) -> Result<&'a mut State<N>, Error> {
+    ) -> Result<&'a mut State<N, D>, Error> {
         let state = self.locked(held, id)?;
         if state
             .observers

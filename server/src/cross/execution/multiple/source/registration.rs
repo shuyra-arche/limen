@@ -2,13 +2,14 @@
 
 use crate::{
     basis::{
-        copy::{CopyWaits, Queue, QueueId},
+        copy::{CopyWaits, QueueId},
         nest::mapping::projection::ProjectionAdmission,
         pend::{self, PreparedUse, Registration, ShutBranch, ShutObservation, UseTarget},
         room::Occupancy,
         sign::{Member, ObservationId, ObservationOwner, Tick, Tocks, WaitOutcome},
         unit::{Observation, UnitId},
     },
+    cross::copy::Queue,
     metal::{
         identity::treaty::Slot,
         sync::treaty::{TurnAccess, TurnPlan},

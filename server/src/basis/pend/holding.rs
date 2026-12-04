@@ -184,7 +184,7 @@ impl PositionRef {
     }
 }
 
-pub(in crate::basis) struct Installation {
+pub(crate) struct Installation {
     position: PositionRef,
     generation: Generation,
 }

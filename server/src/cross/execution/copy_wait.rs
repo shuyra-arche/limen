@@ -4,13 +4,13 @@ use core::num::NonZeroUsize;
 
 use crate::{
     basis::{
-        copy::{CopyWaits, Permit, Queue, QueueId, Rights},
+        copy::{CopyWaits, Permit, QueueId, Rights},
         pend::{self, MAX_DEPTH},
         room::{AdmissionId, LeaveDestination, Occupancy, Room},
         sign::{ObservationDeadline, Sign, WaitOutcome},
         unit::{End, UnitId},
     },
-    cross::{HoldingSource, holding::CAGE_HOLDING_TURNS},
+    cross::{HoldingSource, copy::Queue, holding::CAGE_HOLDING_TURNS},
     metal::{
         chrono::treaty::Deadline,
         interrupt::treaty::Reminder,

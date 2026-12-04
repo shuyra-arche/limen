@@ -13,11 +13,13 @@ pub use observation::CopyWaits;
 pub(in crate::basis) use payload::PayloadRef;
 #[cfg(limen_target)]
 pub use payload::PayloadSlot;
+pub(crate) use queue::Message;
 pub use queue::{CloseProgress, Limits, MessageId, Queue, QueueOwner, QueueStatus, ReservationId};
+pub(crate) use receive::{Claim, PullState};
 pub use receive::{PullKey, PullOutcome, PullSlot, Receipt};
 
 use crate::{
-    basis::{cage, pend},
+    basis::pend,
     metal::{identity::treaty::Generation, sync::treaty::TurnAcquireError},
 };
 
@@ -71,7 +73,6 @@ impl Permit {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     Acquisition(TurnAcquireError),
-    Cage(cage::Error),
     Cell(crate::basis::cell::Error),
     Flat(crate::basis::flat::Error),
     Pend(pend::Error),
@@ -87,12 +88,6 @@ pub enum Error {
 impl From<TurnAcquireError> for Error {
     fn from(error: TurnAcquireError) -> Self {
         Self::Acquisition(error)
-    }
-}
-
-impl From<cage::Error> for Error {
-    fn from(error: cage::Error) -> Self {
-        Self::Cage(error)
     }
 }
 

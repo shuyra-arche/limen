@@ -5,14 +5,13 @@ use guest::execution::Resident;
 use limen_server::{
     basis::{
         cage::CageStorage,
-        copy::{
-            CloseProgress, CopyWaits, Limits, Permit, PullOutcome, PullSlot, Queue, QueueId, Rights,
-        },
+        copy::{CloseProgress, CopyWaits, Limits, Permit, PullOutcome, PullSlot, QueueId, Rights},
         pend::{DirectSlot, HoldingAccess},
         room::Occupancy,
         sign::WaitOutcome,
         unit::End,
     },
+    cross::copy::Queue,
     cross::execution::{self, Current, Error},
     metal::{
         platform::boot::treaty::write,

@@ -19,10 +19,9 @@ pub(crate) use branch::{ShutBranch, ShutObservation};
 #[cfg(limen_target)]
 pub use branch::{ShutPermit, SweepProgress};
 pub use holding::HoldingAccess;
+pub(crate) use holding::Installation;
 pub(crate) use holding::{DeliveryMode, HOLDING_TURNS};
-pub(super) use holding::{
-    ErasedHoldingRef, HoldingPosition, Installation, PositionAccess, PositionRef,
-};
+pub(super) use holding::{ErasedHoldingRef, HoldingPosition, PositionAccess, PositionRef};
 pub(crate) use leaf::LeafAuthorization;
 use leaf::LeafSlot;
 use record::Admission;

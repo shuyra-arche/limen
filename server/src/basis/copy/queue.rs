@@ -15,6 +15,11 @@ pub struct ReservationId(pub(super) Key<QueueId>);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MessageId(pub(super) Key<QueueId>);
+impl MessageId {
+    pub(crate) fn queue(self) -> QueueId {
+        self.0.scope()
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Limits {
@@ -32,14 +37,14 @@ pub enum QueueStatus {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Message {
+pub(crate) enum Message {
     Inline(Bytes),
     #[cfg(limen_target)]
     Payload(super::PayloadRef),
 }
 
 impl Message {
-    pub(super) fn length(self) -> usize {
+    pub(crate) fn length(self) -> usize {
         match self {
             Self::Inline(bytes) => bytes.as_slice().len(),
             #[cfg(limen_target)]
@@ -48,17 +53,17 @@ impl Message {
     }
 }
 
-pub(super) enum Entry {
+pub(super) enum Entry<D> {
     Vacant,
     Reserved(HoldingAccess<Permit>),
     Published(Message),
-    Claimed(Message, Claim),
+    Claimed(Message, Claim<D>),
 }
 
-pub(super) struct Position {
+pub(super) struct Position<D> {
     generation: Option<Generation>,
     pub(super) bytes: usize,
-    pub(super) entry: Entry,
+    pub(super) entry: Entry<D>,
 }
 
 #[derive(Clone, Copy)]
@@ -82,9 +87,9 @@ pub(super) struct Observers {
     pub(super) retained: core::num::NonZeroUsize,
 }
 
-pub(super) struct State<const N: usize> {
+pub(super) struct State<const N: usize, D> {
     phase: Phase,
-    positions: [Position; N],
+    positions: [Position<D>; N],
     order: [usize; N],
     len: usize,
     bytes: usize,
@@ -93,15 +98,19 @@ pub(super) struct State<const N: usize> {
     pub(super) observers: Option<Observers>,
 }
 
-pub struct Queue<const N: usize>(pub(super) TurnLock<State<N>>);
+pub struct Queue<const N: usize, D>(pub(super) TurnLock<State<N, D>>);
 
 /// Trusted lifecycle authority for the original resident queue.
-pub struct QueueOwner<const N: usize> {
-    queue: &'static Queue<N>,
+pub struct QueueOwner<const N: usize, D: 'static> {
+    queue: &'static Queue<N, D>,
     id: QueueId,
 }
 
-impl<const N: usize> Queue<N> {
+impl<const N: usize, D: Copy> Queue<N, D> {
+    pub(crate) fn plan<'a>(&'a self, plan: &mut crate::metal::sync::treaty::TurnPlan<'a, '_>) {
+        plan.insert(&self.0).expect("original Copy queue");
+    }
+
     pub const fn new() -> Self {
         Self(TurnLock::new(State {
             phase: Phase::Vacant { previous: None },
@@ -121,7 +130,7 @@ impl<const N: usize> Queue<N> {
         }))
     }
 
-    pub fn create(&'static self, limits: Limits) -> Result<QueueOwner<N>, Error> {
+    pub fn create(&'static self, limits: Limits) -> Result<QueueOwner<N, D>, Error> {
         if N == 0
             || Index::new(N - 1).is_none()
             || limits.message_bytes == 0
@@ -152,13 +161,13 @@ impl<const N: usize> Queue<N> {
         &'a self,
         held: &'a mut TurnAccess<'_>,
         id: QueueId,
-    ) -> Result<&'a mut State<N>, Error> {
+    ) -> Result<&'a mut State<N, D>, Error> {
         let state = held.access(&self.0).expect("original Copy queue");
         self.check(state, id)?;
         Ok(state)
     }
 
-    pub(super) fn check(&self, state: &State<N>, id: QueueId) -> Result<(), Error> {
+    pub(super) fn check(&self, state: &State<N, D>, id: QueueId) -> Result<(), Error> {
         if !self.owns(id) || state.generation() != Some(id.generation) {
             return Err(Error::Gone);
         }
@@ -175,7 +184,7 @@ impl<const N: usize> Queue<N> {
         permit: HoldingAccess<Permit>,
         right: Rights,
         mode: TurnMode,
-        apply: impl FnOnce(&mut State<N>) -> Result<R, Error>,
+        apply: impl FnOnce(&mut State<N, D>) -> Result<R, Error>,
     ) -> Result<R, Error> {
         let mut work = TurnWorkspace::<{ 1 + HOLDING_TURNS }>::new();
         let mut plan = work.plan();
@@ -339,13 +348,13 @@ impl<const N: usize> Queue<N> {
     }
 }
 
-impl<const N: usize> Default for Queue<N> {
+impl<const N: usize, D: Copy> Default for Queue<N, D> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<const N: usize> QueueOwner<N> {
+impl<const N: usize, D: Copy> QueueOwner<N, D> {
     pub fn id(&self) -> QueueId {
         self.id
     }
@@ -379,7 +388,7 @@ pub enum CloseProgress {
     Retired,
 }
 
-impl<const N: usize> State<N> {
+impl<const N: usize, D: Copy> State<N, D> {
     pub(super) fn reservation(
         &self,
         length: usize,
@@ -466,7 +475,7 @@ impl<const N: usize> State<N> {
         )
     }
 
-    pub(super) fn position(&mut self, key: Key<QueueId>) -> Result<&mut Position, Error> {
+    pub(super) fn position(&mut self, key: Key<QueueId>) -> Result<&mut Position<D>, Error> {
         let position = self
             .positions
             .get_mut(key.slot().index())
