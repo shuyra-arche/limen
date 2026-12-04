@@ -107,6 +107,10 @@ impl PreparedCage {
                 let state = self.private(held);
                 assert_eq!(state.bindings, 1);
                 state.phase = Phase::Open;
+                self.reference
+                    .storage
+                    .distribution
+                    .open(self.reference.generation);
                 Some(CageOwner(self.reference))
             }
         }

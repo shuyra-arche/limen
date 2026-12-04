@@ -32,7 +32,7 @@ pub struct FlatPermit {
 pub struct FlatIssuer {
     pub(super) flat: FlatId,
     pub(super) pages: PageCount,
-    pub(super) origin: crate::basis::cage::Origin,
+    pub(super) origin: crate::basis::pend::RootRef,
 }
 
 impl FlatIssuer {

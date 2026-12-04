@@ -43,6 +43,12 @@ impl Generation {
     }
 }
 
+impl From<Generation> for NonZeroU32 {
+    fn from(generation: Generation) -> Self {
+        generation.0
+    }
+}
+
 impl From<Generation> for core::num::NonZeroU64 {
     fn from(generation: Generation) -> Self {
         generation.0.into()

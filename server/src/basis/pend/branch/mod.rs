@@ -69,7 +69,7 @@ impl Parent {
 #[derive(Clone, Copy)]
 pub(super) enum Ancestry {
     Private,
-    Origin(super::Origin),
+    Origin(super::RootRef),
     Derived(Parent),
 }
 
@@ -122,14 +122,14 @@ impl Branch {
         }
     }
 
-    pub(super) fn origin(&self) -> Option<super::Origin> {
+    pub(super) fn origin(&self) -> Option<super::RootRef> {
         match self.ancestry {
             Ancestry::Origin(origin) => Some(origin),
             _ => None,
         }
     }
 
-    pub(super) fn attach_origin(&mut self, origin: super::Origin) {
+    pub(super) fn attach_origin(&mut self, origin: super::RootRef) {
         assert!(matches!(self.ancestry, Ancestry::Private));
         self.ancestry = Ancestry::Origin(origin);
     }
@@ -154,7 +154,7 @@ impl<P: Copy + Send> HoldingAccess<P> {
     pub(in crate::basis) fn attach_origin(
         self,
         held: &mut TurnAccess<'_>,
-        origin: super::Origin,
+        origin: super::RootRef,
     ) -> PendLocator {
         let root = self.0.pend;
         root.get(held)
@@ -168,7 +168,7 @@ impl PendLocator {
     pub(in crate::basis) fn close_from_origin(
         self,
         held: &mut TurnAccess<'_>,
-        origin: super::Origin,
+        origin: super::RootRef,
     ) -> Result<Sweep, Error> {
         let branch = self.get(held)?;
         if branch.origin() != Some(origin) {
@@ -210,7 +210,7 @@ impl PendLocator {
         self,
         held: &mut TurnAccess<'_>,
         distribute: bool,
-    ) -> Result<Option<super::Origin>, Error> {
+    ) -> Result<Option<super::RootRef>, Error> {
         let mut origin = None;
         let mut current = Some(self);
         for _ in 0..self.depth {

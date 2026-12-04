@@ -5,8 +5,10 @@ pub mod first_issue;
 mod holding;
 pub mod initial;
 mod leaf;
-use super::cage::Origin;
+mod root;
 pub(super) use record::PendLocator;
+pub use root::RootIndex;
+pub(super) use root::{DistributionGate, Root, RootRef};
 mod record;
 mod reference;
 

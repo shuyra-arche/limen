@@ -117,7 +117,7 @@ pub(crate) struct State {
 }
 
 pub(crate) struct Record {
-    origin: super::cage::Origin,
+    origin: super::pend::RootRef,
     pub(crate) id: NestId,
     pub(crate) domain: Option<NestRange>,
     pub(crate) phase: Phase,

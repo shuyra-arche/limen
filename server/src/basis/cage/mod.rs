@@ -32,9 +32,9 @@ mod binding;
 mod construction;
 mod handle;
 mod object;
-pub use object::ObjectRoots;
+pub use super::pend::RootIndex as ObjectRoots;
+pub(super) use object::DirectoryAppointment;
 pub use object::{Directory, ObjectProgress, ObjectSlot, PrivateCage, Published, ReturnedObject};
-pub(super) use object::{DirectoryAppointment, Origin};
 mod permit;
 mod receive;
 mod retirement;
@@ -158,6 +158,7 @@ impl State {
 /// Caller-owned resident storage. Only the trusted constructor can create a
 /// fresh generation; all four receive and handle slots are prepaid here.
 pub struct CageStorage {
+    distribution: pend::DistributionGate,
     borrows: AtomicUsize,
     state: TurnLock<State>,
 }
@@ -165,6 +166,7 @@ pub struct CageStorage {
 impl CageStorage {
     pub const fn new() -> Self {
         Self {
+            distribution: pend::DistributionGate::new(),
             borrows: AtomicUsize::new(0),
             state: TurnLock::new(State::EMPTY),
         }
@@ -190,6 +192,9 @@ impl CageStorage {
         *state = State::EMPTY;
         state.generation = Some(generation);
         state.phase = phase;
+        if phase == Phase::Open {
+            self.distribution.open(generation);
+        }
         Ok(CageRef {
             storage: self,
             generation,

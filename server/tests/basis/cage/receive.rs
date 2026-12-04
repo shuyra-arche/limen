@@ -167,7 +167,16 @@ fn closing_the_publisher_seals_external_descendants_and_returns_custody_before_r
     let mut plan = work.plan();
     leaf.plan(&mut plan).unwrap();
     target.plan(&mut plan);
-    home.begin_close().unwrap();
+    // Shut must complete even while another executor holds an original Root.
+    let mut occupied = TurnWorkspace::<1>::new();
+    let mut root_plan = occupied.plan();
+    published.origin().plan(&mut root_plan);
+    root_plan
+        .acquire(Slow, |_| {
+            std::thread::scope(|s| s.spawn(|| home.begin_close()).join().unwrap())
+        })
+        .unwrap()
+        .unwrap();
     plan.acquire(Slow, |held| {
         assert!(leaf.resolve(held).unwrap().reference() == subject);
         for mode in [DeliveryMode::Share, DeliveryMode::Transfer] {

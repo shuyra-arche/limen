@@ -1,44 +1,35 @@
 //! The publishing directory owns typed custody until the prepaid return
-//! position has accepted it. Old Pend roots retain only their Origin slot.
-mod origin;
-pub use origin::ObjectRoots;
-pub(in crate::basis) use origin::Origin;
-use origin::OriginSlot;
-
+//! position has accepted it. Old direct Pend branches retain only the authorization Root.
 use super::{CageOwner, CageRef, CageStorage, Error, Phase};
 use crate::{
-    basis::pend::Sweep,
-    metal::sync::treaty::{
-        TurnAccess, TurnAcquireError, TurnLock, TurnMode, TurnPlan, TurnWorkspace,
-    },
+    basis::pend::{Root, RootRef, Sweep},
+    metal::sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnPlan, TurnWorkspace},
 };
 
-// Even a full directory can seal all Origins using the same four Turn
-// nodes required to publish a fresh child.
 pub(super) const OBJECTS: usize = 3;
 
 enum Custody<T> {
     Vacant,
-    Resident(Origin, T),
-    Returned(Origin, Option<T>),
+    Resident(RootRef, T),
+    Returned(RootRef, Option<T>),
 }
 
 pub struct ObjectSlot<T> {
-    origin: OriginSlot,
+    origin: Root,
     custody: TurnLock<Custody<T>>,
 }
 
 impl<T> ObjectSlot<T> {
     pub const fn with_roots<const N: usize>(roots: &'static mut super::ObjectRoots<N>) -> Self {
         Self {
-            origin: OriginSlot::supplied(roots),
+            origin: Root::supplied(roots),
             custody: TurnLock::new(Custody::Vacant),
         }
     }
 
     pub const fn new() -> Self {
         Self {
-            origin: OriginSlot::new(),
+            origin: Root::new(),
             custody: TurnLock::new(Custody::Vacant),
         }
     }
@@ -51,14 +42,14 @@ impl<T> Default for ObjectSlot<T> {
 
 trait ReturnCustody: Sync {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>);
-    fn detach(&'static self, held: &mut TurnAccess<'_>, origin: Origin) -> Result<(), Error>;
+    fn detach(&'static self, held: &mut TurnAccess<'_>, origin: RootRef) -> Result<(), Error>;
 }
 
 impl<T: Send> ReturnCustody for ObjectSlot<T> {
     fn plan(&'static self, plan: &mut TurnPlan<'_, '_>) {
         let _ = plan.insert(&self.custody);
     }
-    fn detach(&'static self, held: &mut TurnAccess<'_>, origin: Origin) -> Result<(), Error> {
+    fn detach(&'static self, held: &mut TurnAccess<'_>, origin: RootRef) -> Result<(), Error> {
         let s = held.access(&self.custody).ok_or(Error::Protection)?;
         if !matches!(s, Custody::Resident(key, _) if *key == origin) {
             return Err(Error::Gone);
@@ -73,7 +64,7 @@ impl<T: Send> ReturnCustody for ObjectSlot<T> {
 
 #[derive(Clone, Copy)]
 pub(super) struct Entry {
-    pub(super) origin: Origin,
+    pub(super) origin: RootRef,
     custody: &'static dyn ReturnCustody,
 }
 
@@ -95,7 +86,7 @@ pub enum ObjectProgress {
 pub struct Published<T: 'static> {
     home: CageRef,
     slot: &'static ObjectSlot<T>,
-    origin: Origin,
+    origin: RootRef,
 }
 
 impl<T: Send + 'static> Published<T> {
@@ -141,10 +132,10 @@ impl<T: Send + 'static> Published<T> {
 }
 
 /// The original supplier can recover a handoff after the publisher disappears.
-/// The qualification stays bound to this exact Origin across slot reuse.
+/// The qualification stays bound to this exact RootRef across slot reuse.
 pub struct ReturnedObject<T: 'static> {
     slot: &'static ObjectSlot<T>,
-    origin: Origin,
+    origin: RootRef,
 }
 
 impl<T: Send + 'static> ReturnedObject<T> {
@@ -186,7 +177,7 @@ impl<T> ObjectSlot<T> {
         })?)
     }
 
-    fn is_returned(&self, origin: Origin) -> Result<bool, Error> {
+    fn is_returned(&self, origin: RootRef) -> Result<bool, Error> {
         self.custody.acquire(|s| match s {
             Custody::Resident(key, _) if *key == origin => Ok(false),
             Custody::Returned(key, _) if *key == origin => Ok(true),
@@ -214,14 +205,14 @@ impl PrivateCage {
 #[derive(Clone, Copy)]
 pub struct Directory<'owner> {
     home: CageRef,
-    authority: Option<&'owner Origin>,
+    authority: Option<&'owner RootRef>,
 }
 
 /// Original authority retained by a staged constructor until it rechecks the directory.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(in crate::basis) struct DirectoryAppointment {
     home: CageRef,
-    authority: Option<Origin>,
+    authority: Option<RootRef>,
 }
 
 impl Directory<'_> {
@@ -298,7 +289,7 @@ impl<T: Send + 'static> ObjectSlot<T> {
         Ok(index)
     }
 
-    /// Reserve all directory and Origin capacity before the domain constructor
+    /// Reserve all directory and RootRef capacity before the domain constructor
     /// consumes its private material. The commit keeps the same protection.
     pub(in crate::basis) fn publish_with<E: From<Error>>(
         &'static self,
@@ -321,7 +312,10 @@ impl<T: Send + 'static> ObjectSlot<T> {
         let index = self.check_publication(destination, held, 0)?;
         let home = destination.home;
         let (object, receipt) = construct(held)?;
-        let origin = self.origin.publish(held).expect("preflighted Origin");
+        let origin = self
+            .origin
+            .publish(held, &home.storage.distribution, home.generation)
+            .expect("preflighted Root");
         *held.access(&self.custody).expect("protected custody") = Custody::Resident(origin, object);
         home.locked(held).expect("protected directory").objects[index] = Some(Entry {
             origin,
@@ -339,7 +333,7 @@ impl<T: Send + 'static> ObjectSlot<T> {
 }
 
 impl<T> Published<T> {
-    pub(in crate::basis) fn origin(&self) -> Origin {
+    pub(in crate::basis) fn origin(&self) -> RootRef {
         self.origin
     }
 }
@@ -420,25 +414,10 @@ impl Directory<'_> {
 impl CageOwner {
     pub(super) fn close_distribution(&self) -> Result<(), Error> {
         let home = self.reference();
-        let snapshot = home.storage.state.acquire(|s| {
-            home.check(s)?;
-            Ok::<_, Error>(s.objects)
-        })??;
-        let mut work = TurnWorkspace::<{ OBJECTS + 1 }>::new();
-        let mut plan = work.plan();
-        home.plan(&mut plan);
-        for e in snapshot.iter().flatten() {
-            e.origin.plan(&mut plan);
-        }
-        plan.acquire(TurnMode::Fast, |held| {
-            let state = home.locked(held)?;
-            if state.objects != snapshot {
-                return Err(Error::Turn(TurnAcquireError::Busy));
-            }
-            for e in snapshot.iter().flatten() {
-                e.origin.seal(held).expect("directory retains this Origin");
-            }
-            home.locked(held).expect("protected directory").phase = Phase::Shutting;
+        home.storage.state.acquire(|state| {
+            home.check(state)?;
+            home.storage.distribution.shut();
+            state.phase = Phase::Shutting;
             Ok(())
         })?
     }
