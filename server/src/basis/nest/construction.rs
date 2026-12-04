@@ -169,8 +169,7 @@ impl Nest {
             let (grant, revoker) = initial.publish(held, ContextPermit::empty_management(id))?;
             held.access(&self.state)
                 .expect("original Nest")
-                .contexts
-                .publish_empty(id);
+                .publish_empty_context(id);
             Ok((id, grant, revoker))
         })?
     }

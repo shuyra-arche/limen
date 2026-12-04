@@ -137,7 +137,7 @@ impl Nest {
                 } else {
                     state.next_nest(self)?
                 };
-                let context = state.contexts.next_id(nest)?;
+                let context = state.next_context(nest)?;
                 let association = state.prepare_association()?;
                 let original = source.prepare(held, context)?;
                 let (permit, revoker) =

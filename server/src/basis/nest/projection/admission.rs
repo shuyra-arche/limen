@@ -417,7 +417,7 @@ impl ContextRef {
     ) -> Result<ContextViews<N>, Error> {
         let (count, mut next) = self.state().acquire(|state| {
             Ok::<_, Error>((
-                *state.projection_count(self.context())?,
+                state.projection_count(self.context())?,
                 state.context_projection(self.context())?,
             ))
         })??;
@@ -460,7 +460,7 @@ impl<const N: usize> ContextViews<N> {
     }
 
     fn check_set(&self, binding: ContextRef, state: &mut State) -> Result<(), Error> {
-        if *state.projection_count(binding.context())? != self.projections.iter().flatten().count()
+        if state.projection_count(binding.context())? != self.projections.iter().flatten().count()
         {
             return Err(Error::Busy);
         }
@@ -540,7 +540,7 @@ impl<const N: usize> ContextViews<N> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
         self.check_set(binding, state)?;
-        if *state.context_unit_count(binding.context())? != 0 {
+        if state.context_unit_count(binding.context())? != 0 {
             return Err(Error::Scope);
         }
         let mut candidates = self.projections.iter().flatten();
@@ -572,7 +572,7 @@ impl<const N: usize> ContextViews<N> {
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
-        if *state.projection_count(binding.context())? != self.projections.iter().flatten().count()
+        if state.projection_count(binding.context())? != self.projections.iter().flatten().count()
         {
             return Err(Error::Busy);
         }

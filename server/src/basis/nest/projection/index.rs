@@ -151,10 +151,7 @@ impl State {
             mapping.projection_head = Some(id);
         }
         mapping.views.retain();
-        let context_next = self.context_head(id.context()).replace(id);
-        *self
-            .projection_count(id.context())
-            .expect("original Context") += 1;
+        let context_next = self.link_context_projection(id);
         self.projection_index.publish(ProjectionRecord {
             id,
             projection,
@@ -223,13 +220,7 @@ impl State {
                 .expect("Context successor")
                 .context_previous = context_previous;
         }
-        let head = self.context_head(id.context());
-        if *head == Some(id) {
-            *head = context_next;
-        }
-        *self
-            .projection_count(id.context())
-            .expect("original Context") -= 1;
+        self.unlink_context_projection(id, context_next);
         self.projection_index.reclaim(id);
     }
     pub(crate) fn next_context_projection_link(

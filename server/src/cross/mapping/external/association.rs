@@ -471,8 +471,7 @@ impl Custody {
             {
                 return Err(Error::Busy);
             }
-            let record = state.context_record(context)?;
-            if record.view.phase != Phase::Open {
+            if state.context_phase(context)? != Phase::Open {
                 return Err(Error::Shut);
             }
             self.check(state)?;
@@ -624,8 +623,7 @@ impl Custody {
                 return Err(Error::Scope);
             }
             let relation_slot = state.association_position(original.id())?;
-            let record = state.context_record(context)?;
-            let context_open = record.view.phase == Phase::Open;
+            let context_open = state.context_phase(context)? == Phase::Open;
             self.check(state)?;
             let Material {
                 native: custody,
@@ -734,7 +732,7 @@ impl Custody {
             let state = held.access(self.locator().state()).expect("original Nest");
             self.check(state)?;
             if state.record(self.id())?.phase != Phase::Open
-                || state.context_record(context)?.view.phase != Phase::Open
+                || state.context_phase(context)? != Phase::Open
             {
                 return Err(Error::Shut);
             }

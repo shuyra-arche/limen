@@ -15,7 +15,7 @@ pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterS
 mod qualification;
 pub use qualification::Qualification;
 pub(crate) mod context;
-use context::ContextIndex;
+use context::Contexts;
 pub use context::{
     AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
     ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
@@ -45,8 +45,8 @@ pub use address::{SpanId, SpanObservation, SpanPhase, SpanStorage};
 
 mod state;
 pub use state::Nest;
-pub(crate) use state::{ContextRef, NestLocator, Record, State};
-pub(crate) use state::{ExecutionRef, PreparedExecution};
+pub(crate) use context::{ContextRef, ExecutionRef, PreparedExecution};
+pub(crate) use state::{NestLocator, Record, State};
 
 use crate::basis::pend::UseTarget;
 use crate::metal::{

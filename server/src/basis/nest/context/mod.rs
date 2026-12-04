@@ -8,8 +8,10 @@ pub use authority::{
     ContextClose, ContextOperation, ContextPermit, ContextPublication, ContextRights,
 };
 pub use members::MemberStorage;
+pub(crate) use members::{ExecutionRef, PreparedExecution};
 
-use super::{ContextId, Error, Nest, NestId, Phase};
+use super::{ContextId, Error, Nest, NestId, NestLocator, Phase, State};
+use crate::metal::sync::treaty::{TurnAccess, TurnLock};
 use crate::metal::identity::treaty::{Entry, GenerationTable, Key, ReserveError, Slot};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,12 +36,13 @@ impl CustodyPosition {
     }
 }
 
-pub(crate) struct ContextRecord {
-    pub(crate) view: ContextObservation,
+struct ContextRecord {
+    custody: Option<CustodyPosition>,
+    phase: Phase,
     associations: usize,
     association_head: Option<Slot>,
-    pub(super) units: usize,
-    pub(super) preparing_units: usize,
+    units: usize,
+    preparing_units: usize,
     projections: usize,
     projection: Option<super::ProjectionId>,
 }
@@ -60,7 +63,39 @@ impl<const N: usize> Default for ContextStorage<N> {
     }
 }
 
-pub(crate) struct ContextIndex {
+impl ContextRecord {
+    fn observation(&self) -> ContextObservation {
+        ContextObservation {
+            custody: self.custody,
+            phase: self.phase,
+        }
+    }
+}
+
+pub(super) struct Contexts {
+    index: ContextIndex,
+    associations: association::Associations,
+    members: Option<members::Members>,
+}
+
+impl Contexts {
+    pub(super) fn new<const C: usize, const A: usize>(
+        contexts: &'static mut ContextStorage<C>,
+        associations: &'static mut AssociationStorage<A>,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            index: ContextIndex::new(contexts)?,
+            associations: association::Associations::new(associations)?,
+            members: None,
+        })
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.index.is_empty()
+    }
+}
+
+struct ContextIndex {
     scope: usize,
     records: GenerationTable<'static, usize, ContextRecord>,
     live: usize,
@@ -98,10 +133,8 @@ impl ContextIndex {
                 .publish(
                     reservation,
                     ContextRecord {
-                        view: ContextObservation {
-                            custody,
-                            phase: Phase::Open
-                        },
+                        custody,
+                        phase: Phase::Open,
                         associations: 0,
                         association_head: None,
                         units: 0,
@@ -141,42 +174,42 @@ impl super::NestLocator {
 }
 
 impl super::State {
-    pub(crate) fn context_record(&mut self, id: ContextId) -> Result<&mut ContextRecord, Error> {
+    fn context_record(&mut self, id: ContextId) -> Result<&mut ContextRecord, Error> {
         self.record(id.nest())?;
-        let key = self.contexts.key(id);
-        self.contexts.records.get_mut(key).ok_or(Error::Gone)
+        let key = self.contexts.index.key(id);
+        self.contexts.index.records.get_mut(key).ok_or(Error::Gone)
     }
     pub(crate) fn custody_position(
         &mut self,
         id: ContextId,
     ) -> Result<Option<CustodyPosition>, Error> {
-        Ok(self.context_record(id)?.view.custody)
+        Ok(self.context_record(id)?.custody)
     }
     pub(crate) fn prepare_context(&mut self, nest: NestId) -> Result<ContextId, Error> {
         if self.record(nest)?.phase != Phase::Open {
             return Err(Error::Shut);
         }
-        self.contexts.next_id(nest)
+        self.contexts.index.next_id(nest)
     }
     pub(crate) fn publish_context(&mut self, id: ContextId, slot: Slot) {
-        self.contexts
+        self.contexts.index
             .publish(id, Some(CustodyPosition::new(id, slot)));
     }
     pub(crate) fn check_custody(&mut self, id: ContextId, slot: Slot) -> Result<(), Error> {
-        if self.context_record(id)?.view.custody != Some(CustodyPosition::new(id, slot)) {
+        if self.context_record(id)?.custody != Some(CustodyPosition::new(id, slot)) {
             return Err(Error::Scope);
         }
         Ok(())
     }
     pub(crate) fn begin_context_retirement(&mut self, id: ContextId) -> Result<Phase, Error> {
         let record = self.context_record(id)?;
-        if record.view.phase == Phase::Open {
+        if record.phase == Phase::Open {
             return Err(Error::State);
         }
         if record.units != 0 || record.preparing_units != 0 {
             return Ok(Phase::Shutting);
         }
-        record.view.phase = Phase::Draining;
+        record.phase = Phase::Draining;
         Ok(Phase::Draining)
     }
     /// Called only by the actual owner after its native custody has returned.
@@ -188,7 +221,7 @@ impl super::State {
     ) -> Result<(), Error> {
         self.check_custody(id, slot)?;
         let record = self.context_record(id)?;
-        if record.view.phase == Phase::Open {
+        if record.phase == Phase::Open {
             return Err(Error::State);
         }
         if record.units != 0
@@ -199,21 +232,21 @@ impl super::State {
         {
             return Err(Error::Busy);
         }
-        record.view.custody = None;
+        record.custody = None;
         Ok(())
     }
     pub(crate) fn context_has_units(&mut self, id: ContextId) -> Result<bool, Error> {
-        Ok(*self.context_unit_count(id)? != 0)
+        Ok(self.context_unit_count(id)? != 0)
     }
 
     pub(crate) fn context_phase(&mut self, id: ContextId) -> Result<Phase, Error> {
-        Ok(self.context_record(id)?.view.phase)
+        Ok(self.context_record(id)?.phase)
     }
-    pub(crate) fn context_unit_count(&mut self, id: ContextId) -> Result<&mut usize, Error> {
-        Ok(&mut self.context_record(id)?.units)
+    pub(crate) fn context_unit_count(&mut self, id: ContextId) -> Result<usize, Error> {
+        Ok(self.context_record(id)?.units)
     }
-    pub(crate) fn projection_count(&mut self, id: ContextId) -> Result<&mut usize, Error> {
-        Ok(&mut self.context_record(id)?.projections)
+    pub(crate) fn projection_count(&mut self, id: ContextId) -> Result<usize, Error> {
+        Ok(self.context_record(id)?.projections)
     }
     pub(crate) fn context_projection(
         &mut self,
@@ -221,26 +254,50 @@ impl super::State {
     ) -> Result<Option<super::ProjectionId>, Error> {
         Ok(self.context_record(id)?.projection)
     }
-    pub(crate) fn context_head(&mut self, id: ContextId) -> &mut Option<super::ProjectionId> {
-        &mut self
-            .context_record(id)
-            .expect("retained Context")
-            .projection
+    pub(super) fn link_context_projection(
+        &mut self,
+        id: super::ProjectionId,
+    ) -> Option<super::ProjectionId> {
+        let context = self.context_record(id.context()).expect("retained Context");
+        context.projections += 1;
+        context.projection.replace(id)
+    }
+
+    pub(super) fn unlink_context_projection(
+        &mut self,
+        id: super::ProjectionId,
+        next: Option<super::ProjectionId>,
+    ) {
+        let context = self.context_record(id.context()).expect("retained Context");
+        if context.projection == Some(id) {
+            context.projection = next;
+        }
+        context.projections -= 1;
+    }
+
+    // The candidate may belong to a not-yet-published Nest. Publication
+    // is performed in the original joint construction commit.
+    pub(crate) fn next_context(&self, nest: NestId) -> Result<ContextId, Error> {
+        self.contexts.index.next_id(nest)
+    }
+
+    pub(super) fn publish_empty_context(&mut self, id: ContextId) {
+        self.contexts.index.publish_empty(id);
     }
     pub(crate) fn close_context(&mut self, id: ContextId) -> Result<(), Error> {
         self.close_context_associations(id)?;
         let record = self.context_record(id)?;
-        if record.view.phase == Phase::Open {
-            record.view.phase = Phase::Shutting;
+        if record.phase == Phase::Open {
+            record.phase = Phase::Shutting;
         }
         Ok(())
     }
     pub(crate) fn settle_context(&mut self, id: ContextId) -> Result<(), Error> {
         let record = self.context_record(id)?;
-        if record.view.phase == Phase::Open {
+        if record.phase == Phase::Open {
             return Err(Error::State);
         }
-        if record.view.custody.is_some()
+        if record.custody.is_some()
             || record.units != 0
             || record.preparing_units != 0
             || record.projections != 0
@@ -249,7 +306,7 @@ impl super::State {
         {
             return Err(Error::Busy);
         }
-        self.contexts.settle(self.contexts.key(id));
+        self.contexts.index.settle(self.contexts.index.key(id));
         Ok(())
     }
     pub(crate) fn settle_rootless_context(&mut self, id: ContextId) -> Result<(), Error> {
@@ -257,7 +314,7 @@ impl super::State {
     }
     /// Inspect one logical position; actual owners independently finish native work.
     pub(crate) fn drain_rootless_context(&mut self, nest: NestId) -> Result<bool, Error> {
-        let index = &mut self.contexts;
+        let index = &mut self.contexts.index;
         if index.live == 0 {
             return Ok(false);
         }
@@ -300,19 +357,94 @@ impl Nest {
     /// Observe the exact logical Context and its opaque custody position.
     pub fn observe_context(&self, id: ContextId) -> Result<ContextObservation, Error> {
         self.state
-            .acquire(|state| Ok(state.context_record(id)?.view))?
+            .acquire(|state| Ok(state.context_record(id)?.observation()))?
     }
 
     pub(crate) fn observe_rootless_context(&self, id: ContextId) -> Result<Phase, Error> {
         self.state.acquire(|state| {
             let record = state.context_record(id)?;
-            if record.view.custody.is_some() {
+            if record.custody.is_some() {
                 return Err(Error::Scope);
             }
-            Ok(record.view.phase)
+            Ok(record.phase)
         })?
     }
     pub fn shut_context(&self, id: ContextId) -> Result<(), Error> {
         self.state.acquire(|state| state.close_context(id))?
     }
 }
+
+/// Copyable locator for one generational Context in its original Nest.
+/// Actual execution requires a live association and an admitted Unit.
+#[derive(Clone, Copy)]
+pub(crate) struct ContextRef {
+    pub(super) nest: NestLocator,
+    position: Key<()>,
+}
+
+impl ContextRef {
+    /// Only a candidate until the original Bind grant, Unit and Nest are
+    /// checked jointly. A caller-supplied identity alone does not admit a Unit.
+    pub(crate) fn candidate(nest: &'static Nest, context: ContextId) -> Self {
+        Self {
+            nest: NestLocator::new(nest, context.nest()),
+            position: context.directory_position(),
+        }
+    }
+
+    pub(crate) fn id(self) -> NestId {
+        self.nest.id()
+    }
+
+    pub(crate) fn context(self) -> ContextId {
+        ContextId::at(self.nest.id(), self.position)
+    }
+
+    pub(crate) fn state(self) -> &'static TurnLock<State> {
+        self.nest.state()
+    }
+
+    pub(crate) fn owner(self) -> &'static Nest {
+        self.nest.slot
+    }
+
+    pub(crate) fn locator(self) -> NestLocator {
+        self.nest
+    }
+    pub(crate) fn check_open(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let state = held.access(self.state()).expect("original Nest protection");
+        if state.record(self.id())?.phase != Phase::Open
+            || state.context_phase(self.context())? != Phase::Open
+        {
+            return Err(Error::Shut);
+        }
+        Ok(())
+    }
+    /// Existing v2 execution may continue within its original open Context.
+    /// General domains gain no new entry after their parent closes.
+    pub(crate) fn check_continuation(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let state = held.access(self.state()).expect("original Nest protection");
+        if state.context_phase(self.context())? != Phase::Open {
+            return Err(Error::Shut);
+        }
+        let parent = state.record(self.id())?;
+        if parent.phase == Phase::Open
+            || (parent.phase == Phase::Shutting && parent.domain.is_none())
+        {
+            Ok(())
+        } else {
+            Err(Error::Shut)
+        }
+    }
+
+    pub(crate) fn check_retained(self, held: &mut TurnAccess<'_>) -> Result<(), Error> {
+        let state = held.access(self.state()).expect("original Nest protection");
+        if state.record(self.id())?.phase == Phase::Draining
+            || state.context_phase(self.context())? == Phase::Draining
+        {
+            return Err(Error::Shut);
+        }
+        Ok(())
+    }
+}
+

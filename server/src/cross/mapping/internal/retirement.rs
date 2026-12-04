@@ -474,7 +474,7 @@ impl Custody<'_, '_> {
             self.check(state)?;
             if state.context_has_units(id)?
                 || state.context_projection(id)?.is_some()
-                || *state.projection_count(id)? != 0
+                || state.projection_count(id)? != 0
                 || state.has_context_exclusions(id)
                 || state.context_associations(id)?.count() != 1
             {

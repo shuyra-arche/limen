@@ -1,6 +1,7 @@
 //! Prepaid discovery of the exact Unit generations admitted to one Context.
 
-use super::{ContextId, Nest};
+use super::{ContextId, ContextRef, Nest};
+use super::super::{Phase, State};
 use crate::{
     basis::{nest::Error, unit::UnitId},
     metal::identity::treaty::{Entry, GenerationTable, Key, Reservation, ReserveError},
@@ -89,10 +90,10 @@ impl Nest {
         }
         let scope = core::ptr::from_ref(storage).addr();
         let state = self.state.get_mut();
-        if state.generation.is_some() || state.members.is_some() {
+        if state.generation.is_some() || state.contexts.members.is_some() {
             return Err(Error::State);
         }
-        state.members = Some(Members {
+        state.contexts.members = Some(Members {
             records: GenerationTable::new(scope, &mut storage.0).map_err(|_| Error::Capacity)?,
         });
         Ok(())
@@ -108,7 +109,7 @@ impl super::super::State {
         context: ContextId,
     ) -> Result<(usize, Option<[Option<UnitId>; N]>), Error> {
         let count = self.context_record(context)?.units;
-        let Some(members) = self.members.as_ref() else {
+        let Some(members) = self.contexts.members.as_ref() else {
             return Ok((count, None));
         };
         if members.records.capacity() > N || count > N {
@@ -152,7 +153,7 @@ impl super::super::State {
         };
         let count = self.context_record(id)?.units;
         if count != 0 {
-            let members = self.members.as_ref().ok_or(Error::Scope)?;
+            let members = self.contexts.members.as_ref().ok_or(Error::Scope)?;
             if members.records.capacity() > AccessRequest::MAX_RESERVATIONS {
                 return Err(Error::Capacity);
             }
@@ -189,7 +190,7 @@ impl Nest {
         self.state.acquire(|state| {
             state.record(context.nest())?;
             state.context_record(context)?;
-            let members = state.members.as_ref().ok_or(Error::Scope)?;
+            let members = state.contexts.members.as_ref().ok_or(Error::Scope)?;
             if slot >= members.records.capacity() {
                 return Err(Error::Scope);
             }
@@ -200,3 +201,136 @@ impl Nest {
         })?
     }
 }
+
+impl State {
+    pub(crate) fn prepare_execution(
+        &mut self,
+        binding: ContextRef,
+        unit: UnitId,
+    ) -> Result<PreparedExecution, Error> {
+        let record = self.record(binding.id())?;
+        if record.phase != Phase::Open {
+            return Err(Error::Shut);
+        }
+        let count = record
+            .recoverable_refs
+            .checked_add(1)
+            .ok_or(Error::Exhausted)?;
+        if self.context_phase(binding.context())? != Phase::Open {
+            return Err(Error::Shut);
+        }
+        let position = self
+            .contexts.members
+            .as_mut()
+            .map(Members::reserve)
+            .transpose()?;
+        self.record(binding.id())
+            .expect("checked Nest")
+            .recoverable_refs = count;
+        self.context_record(binding.context())
+            .expect("original Context")
+            .preparing_units += 1;
+        Ok(PreparedExecution {
+            binding,
+            unit,
+            position,
+        })
+    }
+
+    /// The caller jointly rechecked native admission, projections and the
+    /// original Unit reservation. Make its exact member visible with the Unit.
+    pub(crate) fn publish_execution(&mut self, prepared: PreparedExecution) -> ExecutionRef {
+        let PreparedExecution {
+            binding,
+            unit,
+            position,
+        } = prepared;
+        let context = self
+            .context_record(binding.context())
+            .expect("prepared Context");
+        assert_eq!(context.phase, Phase::Open);
+        context.preparing_units -= 1;
+        context.units += 1;
+        let position = position.map(|reservation| {
+            self.contexts.members
+                .as_mut()
+                .expect("prepared member directory")
+                .publish(reservation, binding.context(), unit)
+        });
+        ExecutionRef { binding, position }
+    }
+
+    pub(crate) fn cancel_execution(&mut self, prepared: PreparedExecution) {
+        let PreparedExecution {
+            binding, position, ..
+        } = prepared;
+        if let Some(position) = position {
+            self.contexts.members
+                .as_mut()
+                .expect("prepared member directory")
+                .cancel(position);
+        }
+        self.context_record(binding.context())
+            .expect("prepared Context")
+            .preparing_units -= 1;
+        self.record(binding.id())
+            .expect("prepared Nest")
+            .recoverable_refs -= 1;
+    }
+
+    pub(crate) fn release(
+        &mut self,
+        id: ContextId,
+        unit: UnitId,
+        position: Option<Key<usize>>,
+    ) -> Result<(), Error> {
+        let count = self
+            .record(id.nest())?
+            .recoverable_refs
+            .checked_sub(1)
+            .ok_or(Error::State)?;
+        if self.context_unit_count(id)? == 0 {
+            return Err(Error::State);
+        }
+        match (&mut self.contexts.members, position) {
+            (Some(members), Some(position)) => members.remove(position, id, unit)?,
+            (None, None) => {}
+            _ => return Err(Error::State),
+        }
+        self.context_record(id).expect("original Context").units -= 1;
+        self.record(id.nest())
+            .expect("checked Nest")
+            .recoverable_refs = count;
+        Ok(())
+    }
+}
+
+/// A non-cloneable execution-lifetime relation. Only Unit publication can
+/// commit it; the original Ended commit explicitly consumes its count.
+pub(crate) struct ExecutionRef {
+    binding: ContextRef,
+    position: Option<Key<usize>>,
+}
+
+/// Owns a private member slot (if supplied) and one Nest/Context retention.
+/// The reservation stays outside the live member index until publication.
+#[must_use]
+pub(crate) struct PreparedExecution {
+    binding: ContextRef,
+    unit: UnitId,
+    position: Option<Reservation<usize>>,
+}
+
+impl ExecutionRef {
+    pub(crate) fn context(&self) -> ContextId {
+        self.binding.context()
+    }
+
+    pub(crate) fn binding(&self) -> ContextRef {
+        self.binding
+    }
+    pub(crate) fn position(&self) -> Option<Key<usize>> {
+        self.position
+    }
+}
+
