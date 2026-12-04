@@ -73,10 +73,10 @@ impl super::Nest {
             let target = use_record.target();
             if let Some(key) = id_nest.use_identity::<SpanId>(target) {
                 let id = SpanId(key);
-                if state.spans.authorization(id)? != Some(use_record) {
+                if state.address.spans.authorization(id)? != Some(use_record) {
                     return Err(Error::Scope);
                 }
-                state.spans.close(id)?;
+                state.address.spans.close(id)?;
             } else if let Some(id) = state.projection_target(id_nest, target) {
                 state.revoke_projection(id, use_record)?;
             } else if !state.revoke_recovery(id_nest, target, use_record)?
@@ -108,12 +108,13 @@ impl ContextRef {
             .access(binding.state())
             .expect("original installed Nest");
         state.check_reservation(range)?;
-        let (position, id) = state.spans.prepare(binding.id(), range)?;
+        let (position, id) = state.address.spans.prepare(binding.id(), range)?;
         let registration = reserve
             .register_use(held, NestId::use_target::<SpanId>(id.0))
             .map_err(Error::Pend)?;
         held.access(binding.state())
             .expect("original installed Nest")
+            .address
             .spans
             .publish(position, id, range, Some(registration));
         Ok(id)

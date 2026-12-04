@@ -233,7 +233,7 @@ impl Nest {
             }
             let state = held.access(&self.state).expect("original Nest");
             if state.record(nest)?.phase != Phase::Open
-                || state.context_record(parent.id)?.view.phase != Phase::Open
+                || state.context_phase(parent.id)? != Phase::Open
             {
                 return Err(Error::Shut);
             }
@@ -262,7 +262,7 @@ impl Nest {
                 .access(&self.state)
                 .expect("original Nest")
                 .context_record(grant.id)?
-                .view)
+                .observation(grant.id))
         })?
     }
 

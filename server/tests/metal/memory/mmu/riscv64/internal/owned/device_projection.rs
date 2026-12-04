@@ -3,7 +3,9 @@ use super::*;
 use limen_server::basis::nest::{ContextClose, ContextPublication};
 use limen_server::cross::mapping::external;
 use limen_server::cross::mapping::internal::Custody;
-use limen_server::metal::memory::access::treaty::command::Direction;
+use limen_server::metal::{
+    memory::access::treaty::command::Direction, sync::treaty::TurnAcquireError,
+};
 #[path = "device_group.rs"]
 mod group;
 use limen_server::{
@@ -141,6 +143,7 @@ pub(super) fn check(
     static mut ACCESSES: AccessStorage<4> = AccessStorage::new();
     static mut SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
     static RECEIPT: MappingRetirement = MappingRetirement::new();
+    static FIRST_REMOVAL: nest::ProjectionRetirement = nest::ProjectionRetirement::new();
     let before = tree.allowance.balance().unwrap();
     let (root, pte) = empty_path(tree, format, 0);
     let (mut native, admin, _) = unsafe {
@@ -326,6 +329,11 @@ pub(super) fn check(
             .unwrap()
     };
     let first = project(&mut native, grant, Rights::READ);
+    let original = nest.observe_projection(first).unwrap();
+    owner
+        .nest()
+        .observe_projection_retirement(first, original.revision, &FIRST_REMOVAL, Fast)
+        .unwrap();
     // Reusing the issuer's receiver cannot change an already accepted grant.
     let unrelated = prepare(bytes, device_access(prior));
     assert_eq!(native.projection_requester(first), Ok(source.id()));
@@ -451,10 +459,39 @@ pub(super) fn check(
     grant.release().unwrap();
     assert_eq!(unsafe { pte.read_volatile() }, entry);
     assert_eq!(group::recover(nest, &mut native, context, source), old_peer);
+    smp::with_projection_retirement_held(&FIRST_REMOVAL, first, || {
+        assert_eq!(
+            native.advance_projection(first, Fast),
+            Err(nest::Error::Acquire(TurnAcquireError::Busy))
+        );
+        assert_eq!(unsafe { pte.read_volatile() }, 0);
+        let pending = nest.observe_projection(first).unwrap();
+        assert_eq!(pending.phase, nest::ProjectionPhase::Removing);
+        assert_eq!(pending.access, original.access);
+        assert_eq!(
+            nest.mapping_projection_counts(mapping.mapping()),
+            Ok((2, 3))
+        );
+    });
+    assert_eq!(FIRST_REMOVAL.observe(first), Ok(None));
     assert_eq!(
         native.advance_projection(first, Fast),
         Ok(ProjectionProgress::Removed)
     );
+    assert_eq!(
+        nest.mapping_projection_counts(mapping.mapping()),
+        Ok((2, 2))
+    );
+    let receipt = FIRST_REMOVAL.observe(first).unwrap().unwrap();
+    assert_eq!(receipt.projection, first);
+    assert_eq!(receipt.observed_revision, original.revision);
+    assert_eq!(receipt.access, original.access);
+    assert_eq!(
+        native.advance_projection(first, Fast),
+        Err(nest::Error::Gone)
+    );
+    assert_eq!(FIRST_REMOVAL.observe(first), Ok(Some(receipt)));
+    FIRST_REMOVAL.acknowledge(receipt).unwrap();
     assert_eq!(unsafe { pte.read_volatile() }, 0);
     unsafe {
         (ADDRESS as *mut u64).write_volatile(0xfedc);
@@ -815,13 +852,112 @@ pub(super) fn check(
     assert_eq!(receipt.finish(Fast).unwrap().allocation, allocation);
     receipt.acknowledge().unwrap();
     assert_eq!(nest.exclusion_at(owner.id(), 0), Ok(Some(duty)));
-    assert_eq!(owner.reserve_span(duty.range), Err(nest::Error::Conflict));
+    // A logical reservation may coexist with the old native exclusion.
+    // Table supply / new effects must still honor that exact exclusion.
+    let reused = owner.reserve_span(duty.range).unwrap();
+    assert_eq!(
+        owner.missing_table(Placement::Reserved(reused), va, Fast),
+        Err(nest::Error::Conflict)
+    );
+    // Reallocate the returned bytes under a fresh Cell identity. The old
+    // exclusion must still block the actual Map, not just the table query.
+    static REOPEN_SOURCE: CellOrigin = CellOrigin::new();
+    static REOPEN_SPEND: InitialSpend = InitialSpend::for_cells();
+    static REOPEN_ALLOCATION: AllocationConstruction = AllocationConstruction::new();
+    static REOPEN_ACCESS: AccessPreparation = AccessPreparation::new();
+    static mut REOPEN_ACCESSES: AccessStorage<1> = AccessStorage::new();
+    static mut REOPEN_SLOT: MaybeUninit<CellSlot> = MaybeUninit::uninit();
+    let reopened = unsafe {
+        (&mut *(&raw mut REOPEN_SLOT))
+            .write(CellSlot::for_ordinary(&mut *(&raw mut REOPEN_ACCESSES)).unwrap())
+    };
+    let (next_cell, next_allocation) = unsafe {
+        mapping::publish_data(
+            tree.allowance,
+            extent(start, start + 2 * PAGE),
+            mapped,
+            reopened,
+            &REOPEN_SPEND,
+            &REOPEN_ALLOCATION,
+            &REOPEN_SOURCE,
+        )
+    };
+    assert_ne!(cell, next_cell);
+    let access = REOPEN_SOURCE
+        .prepare(
+            next_cell,
+            bytes,
+            AccessRequest::for_admitted(
+                owner.context(),
+                owner.qualification().id(),
+                Rights::READ_WRITE,
+            ),
+            &REOPEN_ACCESS,
+            Fast,
+        )
+        .unwrap();
+    assert_eq!(
+        unsafe {
+            owner.map(
+                Placement::Reserved(reused),
+                va,
+                &REOPEN_ACCESS,
+                access,
+                Fast,
+            )
+        },
+        Err(nest::Error::Conflict)
+    );
+    assert_eq!(REOPEN_ACCESS.observe(), Ok(Some(access)));
     nest.settle_requester_exclusion(duty, source).unwrap();
+    assert!(
+        owner
+            .missing_table(Placement::Reserved(reused), va, Fast)
+            .is_ok()
+    );
+    let next = unsafe {
+        owner.map(
+            Placement::Reserved(reused),
+            va,
+            &REOPEN_ACCESS,
+            access,
+            Fast,
+        )
+    }
+    .unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(next, Fast) },
+        Ok(ProjectionProgress::Active)
+    );
     assert_eq!(
         nest.settle_requester_exclusion(duty, source),
         Err(nest::Error::Gone)
     );
-    let reused = owner.reserve_span(duty.range).unwrap();
+    assert_eq!(
+        owner
+            .nest()
+            .mapping_at(owner.id(), va.into())
+            .unwrap()
+            .unwrap()
+            .id,
+        next.mapping()
+    );
+    owner.nest().begin_unmap(next.mapping()).unwrap();
+    assert_eq!(
+        unsafe { owner.advance_projection(next, Fast) },
+        Ok(ProjectionProgress::Removed)
+    );
+    REOPEN_SOURCE.shut(next_cell, Fast).unwrap();
+    REOPEN_SOURCE.release_grant(next_cell).unwrap();
+    let mut material = None;
+    unsafe { REOPEN_SOURCE.retire(next_cell, &mut material, Fast) }.unwrap();
+    let mut receipt = None;
+    unsafe { material.unwrap().begin_return(&mut receipt) }
+        .ok()
+        .unwrap();
+    let receipt = receipt.unwrap();
+    assert_eq!(receipt.finish(Fast).unwrap().allocation, next_allocation);
+    receipt.acknowledge().unwrap();
     owner.nest().begin_release_span(reused).unwrap();
     owner.finish_release_span(reused).unwrap();
     assert_eq!(tree.allowance.balance(), Ok(before));

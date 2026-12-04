@@ -7,11 +7,10 @@ use crate::{
             table::{CellPage, TableError},
         },
         nest::{
-            ContextPermit, ContextRef, CustodyPosition, Error, Placement, Progress, ProjectRequest,
-            ProjectionId, ProjectionPhase, ProjectionProgress, ProtectCompletion, ProtectId,
-            ProtectRequest, Qualification, RecoveryAttempt, RecoveryDecision, RecoveryInput,
-            SpanId,
-            mapping::{MappingSource, Projection},
+            ContextPermit, ContextRef, CustodyPosition, Error, MappingSource, Placement, Progress,
+            ProjectRequest, ProjectionId, ProjectionPhase, ProjectionProgress, ProtectCompletion,
+            ProtectId, ProtectRequest, Qualification, RecoveryAttempt, RecoveryDecision,
+            RecoveryInput, SpanId, projection::Projection,
         },
         pend::{HOLDING_TURNS, HoldingAccess, MAX_DEPTH},
     },
@@ -297,7 +296,7 @@ impl Editor<'_, '_, '_> {
             }
             state.prepare_mapping(binding.context())?;
             let authorization = match placement {
-                Placement::Reserved(span) => state.spans.authorization(span)?,
+                Placement::Reserved(span) => state.span_authorization(span)?,
                 Placement::Standalone => None,
             };
             let custody = state
@@ -401,8 +400,7 @@ impl Editor<'_, '_, '_> {
                     let interval = held
                         .access(binding.state())
                         .expect("original Nest")
-                        .spans
-                        .observe(span)?
+                        .span_observation(span)?
                         .range;
                     source.validate(held, interval, candidate.range, input.region())?;
                 }
@@ -825,8 +823,7 @@ impl Editor<'_, '_, '_> {
                             let interval = held
                                 .access(binding.state())
                                 .expect("original Nest")
-                                .spans
-                                .observe(span)?
+                                .span_observation(span)?
                                 .range;
                             MappingSource::validate(
                                 publish,
@@ -1089,7 +1086,7 @@ impl Editor<'_, '_, '_> {
         mode: TurnMode,
     ) -> Result<ProjectionId, Error> {
         let binding = self.binding;
-        let original = binding.state().acquire(|s| s.request(attempt).copied())??;
+        let original = binding.state().acquire(|s| s.request_snapshot(attempt))??;
         if original.terms.context != binding.context() {
             return Err(Error::Scope);
         }

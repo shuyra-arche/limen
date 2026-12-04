@@ -1,15 +1,16 @@
 //! Independent Mapping–Context projections, access changes and native withdrawal.
 
 mod admission;
+mod index;
 mod protection;
 mod retirement;
-use super::super::lifecycle::ProjectionStage;
-use super::super::{
-    ContextId, ContextRef, CustodyPosition, Error, Nest, NestId, NestLocator, Phase, Qualification,
+
+use super::{
+    AssociationId, ContextId, ContextPermit, ContextRef, CustodyPosition, Error, MappingId, Nest,
+    NestId, NestLocator, Phase, Placement, ProjectionRetirement, ProtectCompletion, ProtectId,
+    ProtectOutcome, Qualification, QualificationId, RequesterSlotId, State,
+    address::mapping::Mapping,
 };
-use super::super::{ContextPermit, ProtectCompletion, ProtectId, ProtectOutcome, State};
-use super::super::{ProjectionPhase, ProjectionProgress};
-use super::{MappingId, Placement};
 use crate::{
     basis::{
         cell::{
@@ -22,9 +23,91 @@ use crate::{
         sync::treaty::{TurnMode, TurnWorkspace},
     },
 };
-pub(crate) use admission::{ContextViews, PROJECTION_TURNS, ProjectionAdmission, UNIT_VIEW_LIMIT};
+pub use admission::ProjectRequest;
+pub(crate) use admission::{
+    ContextViews, PROJECTION_TURNS, ProjectPosition, ProjectionAdmission, UNIT_VIEW_LIMIT,
+};
 use core::ptr;
+pub(super) use index::ProjectionIndex;
+pub use index::ProjectionStorage;
 use limen_treaty::model::NestRange;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectionPhase {
+    Installing,
+    Active,
+    Protecting,
+    Removing,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectionProgress {
+    /// This revision had a synchronized native effect and open continuous
+    /// gates at the joint check. Subsequent use has its own admission contract.
+    Active,
+    Pending,
+    Removed,
+}
+
+/// The pending protection owns its material until commit or final withdrawal.
+/// Changing phase alone must not discard this obligation.
+enum ProjectionStage<Target> {
+    Installing,
+    Active,
+    Protecting(Target),
+    Removing(Option<Target>),
+}
+
+impl<Target> ProjectionStage<Target> {
+    fn phase(&self) -> ProjectionPhase {
+        match self {
+            Self::Installing => ProjectionPhase::Installing,
+            Self::Active => ProjectionPhase::Active,
+            Self::Protecting(_) => ProjectionPhase::Protecting,
+            Self::Removing(_) => ProjectionPhase::Removing,
+        }
+    }
+
+    fn activate(&mut self) {
+        assert!(matches!(self, Self::Installing));
+        *self = Self::Active;
+    }
+
+    fn target(&self) -> Option<&Target> {
+        match self {
+            Self::Protecting(target) | Self::Removing(Some(target)) => Some(target),
+            _ => None,
+        }
+    }
+
+    fn begin_protection(&mut self, target: Target) {
+        assert!(matches!(self, Self::Active));
+        *self = Self::Protecting(target);
+    }
+
+    fn complete_protection(&mut self) -> Target {
+        assert!(
+            matches!(self, Self::Protecting(_)),
+            "preflighted protection"
+        );
+        let Self::Protecting(target) = core::mem::replace(self, Self::Active) else {
+            unreachable!("preflighted protection")
+        };
+        target
+    }
+
+    /// True exactly once, so the original Mapping's K decreases once.
+    fn remove(&mut self) -> bool {
+        if matches!(self, Self::Removing(_)) {
+            return false;
+        }
+        let stage = core::mem::replace(self, Self::Removing(None));
+        if let Self::Protecting(target) = stage {
+            *self = Self::Removing(Some(target));
+        }
+        true
+    }
+}
 
 /// Selection by the original address owner of one projection and one revision.
 /// The receiving provider validates the operation holding
@@ -54,9 +137,9 @@ impl ProtectRequest {
 /// One independently identified Projection between the exact endpoints.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProjectionId {
-    pub(crate) mapping: MappingId,
-    pub(crate) context: ContextId,
-    pub(crate) position: Key<()>,
+    mapping: MappingId,
+    context: ContextId,
+    position: Key<()>,
 }
 
 impl ProjectionId {
@@ -137,15 +220,15 @@ impl RequesterAudience {
         self.0
     }
 
-    pub(crate) fn qualified(context: ContextId, scope: super::super::QualificationId) -> Self {
+    pub(crate) fn qualified(context: ContextId, scope: QualificationId) -> Self {
         Self(cell::Audience::qualified_sources(context, scope))
     }
 
-    pub(crate) fn slot(context: ContextId, slot: super::super::RequesterSlotId) -> Self {
+    pub(crate) fn slot(context: ContextId, slot: RequesterSlotId) -> Self {
         Self(cell::Audience::selected_source(context, slot))
     }
 
-    pub(crate) fn association(original: super::super::AssociationId) -> Self {
+    pub(crate) fn association(original: AssociationId) -> Self {
         Self(cell::Audience::reserved_source(original))
     }
 }
@@ -153,7 +236,7 @@ impl RequesterAudience {
 pub(crate) struct Projection {
     current: RevisionAccess,
     stage: ProjectionStage<Protection>,
-    pub(crate) retirement: Option<&'static super::ProjectionRetirement>,
+    pub(crate) retirement: Option<&'static ProjectionRetirement>,
     pub(crate) authorization: Option<Registration>,
     pub(crate) qualification: &'static Qualification,
     // The owning Context supplies the custody position and the Projection supplies the generation.
@@ -289,7 +372,7 @@ impl Projection {
 }
 
 pub(crate) struct View<'a> {
-    mapping: &'a mut super::Mapping,
+    mapping: &'a mut Mapping,
     pub(crate) placement: Placement,
     pub(crate) range: NestRange,
     pub(crate) projection: &'a mut Projection,
@@ -333,15 +416,16 @@ impl State {
     /// original views are stable. Walk the paid Context list under the same Nest
     /// Turn as Unit publication/dispatch, without searching unrelated Mappings.
 
-    pub(crate) fn check_shared_dispatch(
-        &mut self,
-        context: super::super::ContextId,
-    ) -> Result<(), Error> {
+    pub(crate) fn check_shared_dispatch(&mut self, context: ContextId) -> Result<(), Error> {
         let mut cursor = self.context_projection(context)?;
         while let Some(id) = cursor {
             let view = self.projection_index.original(id)?;
             if view.projection.phase() != ProjectionPhase::Active
-                || !self.mappings.original(id.mapping())?.admits_project()
+                || !self
+                    .address
+                    .mappings
+                    .original(id.mapping())?
+                    .admits_project()
             {
                 return Err(Error::Busy);
             }
@@ -349,6 +433,11 @@ impl State {
         }
         Ok(())
     }
+    pub(crate) fn remove_projection(&mut self, id: ProjectionId) -> Result<(), Error> {
+        self.refresh_view(id)?.remove();
+        Ok(())
+    }
+
     pub(crate) fn close_revision(&mut self, id: ProjectionId, revision: u64) -> Result<(), Error> {
         let mut view = self.refresh_view(id)?;
         if view.projection.current.revision != revision {
@@ -361,7 +450,7 @@ impl State {
     pub(crate) fn projection_requester(
         &mut self,
         id: ProjectionId,
-    ) -> Result<super::super::RequesterSlotId, Error> {
+    ) -> Result<RequesterSlotId, Error> {
         self.refresh_view(id)?
             .projection
             .current
@@ -381,7 +470,7 @@ impl State {
     }
 
     pub(super) fn original_view(&mut self, id: ProjectionId) -> Result<View<'_>, Error> {
-        let mapping = self.mappings.original(id.mapping())?;
+        let mapping = self.address.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
         let projection = &mut self.projection_index.original_mut(id)?.projection;
         Ok(View {
@@ -424,7 +513,7 @@ impl Nest {
     pub fn mapping_projection_counts(&self, id: MappingId) -> Result<(usize, usize), Error> {
         self.state.acquire(|state| {
             state.record(id.nest())?;
-            let mapping = state.mappings.original(id)?;
+            let mapping = state.address.mappings.original(id)?;
             Ok(mapping.views.counts())
         })?
     }
@@ -438,7 +527,7 @@ impl Nest {
     ) -> Result<Option<ProjectionId>, Error> {
         self.state.acquire(|state| {
             state.record(id.nest())?;
-            let mapping = state.mappings.original(id)?;
+            let mapping = state.address.mappings.original(id)?;
             let Some(cursor) = after else {
                 return Ok(mapping.projection_head);
             };
@@ -558,8 +647,8 @@ impl State {
     pub(crate) fn exclusion_range(
         &mut self,
         id: ProjectionId,
-        source: super::super::RequesterSlotId,
-        reservation: Option<super::super::AssociationId>,
+        source: RequesterSlotId,
+        reservation: Option<AssociationId>,
     ) -> Result<NestRange, Error> {
         let original = self.refresh_view(id)?;
         let range = original.range;
@@ -571,7 +660,7 @@ impl State {
         {
             return Err(Error::Scope);
         }
-        let mapping = self.mappings.original(id.mapping())?;
+        let mapping = self.address.mappings.original(id.mapping())?;
         if !mapping.admits_project() {
             return Err(Error::Shut);
         }
@@ -586,3 +675,7 @@ impl State {
         Ok(range)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../../tests/basis/nest/lifecycle.rs"]
+mod tests;

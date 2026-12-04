@@ -353,16 +353,17 @@ impl Custody<'_, '_> {
         if self.payload.work.has_preparation() || self.payload.root.has_pending_edit() {
             return Err(Error::Busy);
         }
-        let has_source = self.locator().state().acquire(|state| {
-            Ok::<_, Error>(state.recovery.iter().flatten().any(|r| r.id == id))
-        })??;
+        let has_source = self
+            .locator()
+            .state()
+            .acquire(|state| Ok::<_, Error>(state.has_recovery_source(id)))??;
         if has_source {
             self.binding().settle_recovery_source(id, TurnMode::Slow)?;
         }
         let locator = self.locator();
         let authorization = locator
             .state()
-            .acquire(|state| state.spans.authorization(id))??;
+            .acquire(|state| state.span_authorization(id))??;
         let mut space = TurnWorkspace::<2>::new();
         let mut plan = space.plan();
         plan.insert(locator.state()).expect("Nest");
@@ -375,7 +376,7 @@ impl Custody<'_, '_> {
             if let Some(original) = authorization {
                 original.unregister(held).map_err(Error::Pend)?;
             }
-            held.access(locator.state()).expect("Nest").spans.settle(id)
+            held.access(locator.state()).expect("Nest").settle_span(id)
         })?
     }
     pub fn begin_delete(&mut self) -> Result<(), Error> {
@@ -396,14 +397,7 @@ impl Custody<'_, '_> {
     pub fn begin_drain(&mut self) -> Result<(), Error> {
         let locator = self.locator();
         locator.state().acquire(|state| {
-            let record = state.record(locator.id())?;
-            if record.phase == Phase::Open {
-                return Err(Error::State);
-            }
-            if record.recoverable_refs != 0 {
-                return Err(Error::Busy);
-            }
-            record.phase = Phase::Draining;
+            state.begin_drain(locator.id())?;
             if !self.payload.retired {
                 state.close_context(self.context())?;
             }
@@ -474,7 +468,7 @@ impl Custody<'_, '_> {
             self.check(state)?;
             if state.context_has_units(id)?
                 || state.context_projection(id)?.is_some()
-                || *state.projection_count(id)? != 0
+                || state.projection_count(id)? != 0
                 || state.has_context_exclusions(id)
                 || state.context_associations(id)?.count() != 1
             {

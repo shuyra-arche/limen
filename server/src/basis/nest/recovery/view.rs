@@ -4,14 +4,14 @@ use super::super::{
     Error, Nest, NestLocator, ProjectionPhase, RecoveryAttempt, RecoveryDecision,
     recovery::RecoveryExtent,
 };
-use super::{MappingId, Placement};
+use super::super::{MappingId, Placement};
 use crate::basis::pend::MAX_DEPTH;
 use crate::metal::sync::treaty::{TurnMode, TurnWorkspace};
 
 impl Nest {
     pub(crate) fn plan_recovery_view(
         &self,
-        id: super::ProjectionId,
+        id: super::super::ProjectionId,
         plan: &mut crate::metal::sync::treaty::TurnPlan<'_, '_>,
     ) -> Result<(), Error> {
         let source = self.state.acquire(|s| s.view_source(id))??;
@@ -78,7 +78,7 @@ impl Nest {
                 return Ok(None);
             }
             let (source, extent) = state.checked_recovery_extent(r.terms)?;
-            let m = state.mappings.original(mapping)?;
+            let m = state.address.mappings.original(mapping)?;
             if !m.admits_project()
                 || m.placement != Placement::Reserved(r.terms.span)
                 || m.range != extent.range
@@ -131,7 +131,7 @@ impl super::super::State {
         ),
         Error,
     > {
-        let original = self.mappings.original(mapping)?;
+        let original = self.address.mappings.original(mapping)?;
         if !original.admits_project()
             || original.placement != Placement::Reserved(span)
             || original.target != target
@@ -140,13 +140,13 @@ impl super::super::State {
         }
         let range = original.range;
         self.allows_new_effect(range)?;
-        let interval = self.spans.observe(span)?.range;
+        let interval = self.address.spans.observe(span)?.range;
         Ok((range, interval))
     }
 
     fn view_source(
         &mut self,
-        id: super::ProjectionId,
+        id: super::super::ProjectionId,
     ) -> Result<crate::basis::flat::BoundSource, Error> {
         let placement = self.original_view(id)?.placement;
         Ok(self
@@ -161,7 +161,7 @@ impl super::super::State {
         crate::basis::flat::HeldAt,
         crate::basis::flat::ContentPublication,
     )> {
-        self.requests.iter().find_map(|e| {
+        self.recovery.requests.iter().find_map(|e| {
             e.origin
                 .filter(|v| v.0 == mapping)
                 .map(|(_, at, publication)| (at, publication))
@@ -171,7 +171,7 @@ impl super::super::State {
 impl NestLocator {
     pub(crate) fn check_recovery_view(
         self,
-        id: super::ProjectionId,
+        id: super::super::ProjectionId,
         held: &mut crate::metal::sync::treaty::TurnAccess<'_>,
     ) -> Result<bool, Error> {
         let source = held
@@ -189,12 +189,12 @@ impl NestLocator {
     ) -> Result<bool, Error> {
         let state = held.access(self.state()).expect("original Nest");
         let (at, publication) = state.content_origin(id).ok_or(Error::State)?;
-        let map = state.mappings.original(id)?;
+        let map = state.address.mappings.original(id)?;
         let Placement::Reserved(span) = map.placement else {
             return Err(Error::State);
         };
         let (range, target) = (map.range, map.target);
-        let interval = state.spans.observe(span)?.range;
+        let interval = state.address.spans.observe(span)?.range;
         use crate::basis::{flat, pend};
         let extent = RecoveryExtent::resolve(interval, range.start(), source)?;
         if range != extent.range {
@@ -220,10 +220,10 @@ impl super::super::State {
         range: limen_treaty::model::NestRange,
     ) -> Result<(), Error> {
         self.allows_new_effect(range)?;
-        if let Some(mapping) = self.mappings.at(terms.address) {
+        if let Some(mapping) = self.address.mappings.at(terms.address) {
             if mapping.placement != super::super::Placement::Reserved(terms.span)
                 || mapping.range != range
-                || !self.mappings.original(mapping.id)?.admits_project()
+                || !self.address.mappings.original(mapping.id)?.admits_project()
                 || self.at_endpoints(mapping.id, terms.context)?.is_some()
             {
                 return Err(Error::Shut);

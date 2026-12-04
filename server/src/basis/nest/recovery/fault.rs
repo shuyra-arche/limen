@@ -26,10 +26,12 @@ impl ContextRef {
         self.state().acquire(|state| {
             let (source, span) = state
                 .recovery
+                .sources
                 .iter()
                 .flatten()
                 .find_map(|source| {
                     state
+                        .address
                         .spans
                         .observe(source.id)
                         .ok()

@@ -1,5 +1,5 @@
 //! Prepaid address exclusion retained independently of the original projection.
-use super::{ContextId, Error, Nest, NestId, Phase, ProjectionId, RequesterSlotId, State};
+use super::super::{ContextId, Error, Nest, NestId, Phase, ProjectionId, RequesterSlotId, State};
 use limen_treaty::model::NestRange;
 
 /// The projection identifies its exact generation and the source its original
@@ -35,10 +35,10 @@ impl Nest {
         if N == 0 {
             return Err(Error::Capacity);
         }
-        if state.generation.is_some() || !state.exclusions.is_empty() {
+        if state.generation.is_some() || !state.address.exclusions.is_empty() {
             return Err(Error::State);
         }
-        state.exclusions = &mut storage.0;
+        state.address.exclusions = &mut storage.0;
         Ok(())
     }
 
@@ -46,6 +46,7 @@ impl Nest {
         self.state.acquire(|state| {
             state.record(nest)?;
             state
+                .address
                 .exclusions
                 .get(position)
                 .copied()
@@ -57,6 +58,7 @@ impl Nest {
 impl State {
     pub(crate) fn allows_new_effect(&self, range: NestRange) -> Result<(), Error> {
         if self
+            .address
             .exclusions
             .iter()
             .flatten()
@@ -68,25 +70,27 @@ impl State {
     }
 
     pub(crate) fn has_exclusions(&self) -> bool {
-        self.exclusions.iter().any(Option::is_some)
+        self.address.exclusions.iter().any(Option::is_some)
     }
 
     pub(crate) fn has_context_exclusions(&self, context: ContextId) -> bool {
-        self.exclusions
+        self.address
+            .exclusions
             .iter()
             .flatten()
             .any(|duty| duty.projection.context() == context)
     }
 
     pub(crate) fn vacant_exclusion(&self) -> Result<usize, Error> {
-        self.exclusions
+        self.address
+            .exclusions
             .iter()
             .position(Option::is_none)
             .ok_or(Error::Capacity)
     }
 
     pub(crate) fn publish_exclusion(&mut self, position: usize, duty: Exclusion) {
-        assert!(self.exclusions[position].replace(duty).is_none());
+        assert!(self.address.exclusions[position].replace(duty).is_none());
     }
 
     /// Admit a disjoint address exclusion. The caller has already checked
@@ -118,7 +122,8 @@ impl State {
     }
 
     pub(crate) fn check_exclusion(&self, duty: Exclusion) -> Result<(), Error> {
-        self.exclusions
+        self.address
+            .exclusions
             .contains(&Some(duty))
             .then_some(())
             .ok_or(Error::Gone)
@@ -129,6 +134,7 @@ impl State {
     pub(crate) fn settle_exclusion(&mut self, duty: Exclusion) -> Result<(), Error> {
         self.record(duty.projection.mapping().nest())?;
         let position = self
+            .address
             .exclusions
             .iter()
             .position(|entry| *entry == Some(duty))
@@ -136,7 +142,7 @@ impl State {
         if self.projection_retained(duty.projection)? {
             return Err(Error::Busy);
         }
-        self.exclusions[position] = None;
+        self.address.exclusions[position] = None;
         Ok(())
     }
 }

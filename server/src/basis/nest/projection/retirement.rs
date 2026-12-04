@@ -1,8 +1,6 @@
 //! Sole logical settlement of an original view and its physical access obligations.
 use super::*;
-use crate::basis::nest::{
-    MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement,
-};
+use crate::basis::nest::{MappingRetired, ProjectionRetired, ProjectionRetirement};
 use limen_treaty::model::PhysicalRange;
 
 impl NestLocator {
@@ -43,7 +41,7 @@ impl NestLocator {
         let mapping_id = id.mapping();
         let (slot, retirement, projection_retirement, protect_result, grants) =
             binding.state().acquire(|state| {
-                let retirement = state.mappings.original(mapping_id)?.retirement;
+                let retirement = state.address.mappings.original(mapping_id)?.retirement;
                 let view = state.refresh_view(id)?.projection;
                 Ok::<_, Error>((
                     view.current.access.slot(),
@@ -71,7 +69,7 @@ impl NestLocator {
         }
         plan.acquire(mode, |held| {
             let state = held.access(binding.state()).expect("original Nest");
-            let mapping = state.mappings.original(mapping_id)?;
+            let mapping = state.address.mappings.original(mapping_id)?;
             if mapping.retirement.map(ptr::from_ref) != retirement.map(ptr::from_ref) {
                 return Err(Error::Busy);
             }
@@ -121,14 +119,8 @@ impl NestLocator {
             finish(view.projection, &mut cell)?;
             state.unlink_projection(id);
             if last {
-                if let Some(record) = state
-                    .requests
-                    .iter_mut()
-                    .find(|e| e.origin.is_some_and(|v| v.0 == mapping_id))
-                {
-                    record.origin = None;
-                }
-                state.mappings.settle(mapping_id);
+                state.settle_mapping_origin(mapping_id);
+                state.address.mappings.settle(mapping_id);
             }
             for grant in grants.into_iter().flatten() {
                 grant
@@ -150,7 +142,7 @@ impl NestLocator {
 }
 
 use crate::basis::{
-    nest::{ContextPermit, Nest, NestManagement},
+    nest::{ContextPermit, Nest},
     pend::{HOLDING_TURNS, HoldingAccess},
 };
 
@@ -197,41 +189,39 @@ impl Nest {
         })?
     }
 
-    /// Close the original view and attach its one-shot retirement receiver.
-    pub fn unmap_observed(
-        &self,
-        management: HoldingAccess<NestManagement>,
-        id: MappingId,
-        receipt: &'static MappingRetirement,
+    /// Observe one original projection independently of its siblings and Mapping.
+    pub fn observe_projection_retirement(
+        &'static self,
+        id: ProjectionId,
+        revision: u64,
+        receiver: &'static ProjectionRetirement,
         mode: TurnMode,
     ) -> Result<(), Error> {
-        let mut ws = TurnWorkspace::<{ 2 + HOLDING_TURNS }>::new();
-        let mut plan = ws.plan();
-        plan.insert(&self.state).expect("Nest");
-        receipt.plan(&mut plan);
-        management.plan(&mut plan).map_err(Error::Pend)?;
+        let binding = NestLocator::new(self, id.mapping().nest());
+        let mut workspace = TurnWorkspace::<2>::new();
+        let mut plan = workspace.plan();
+        plan.insert(binding.state()).expect("original Nest");
+        receiver.plan(&mut plan);
         plan.acquire(mode, |held| {
-            if !management
-                .resolve(held)
-                .map_err(Error::Pend)?
-                .owns(id.nest())
-            {
+            let state = held.access(binding.state()).expect("original Nest");
+            state.record(binding.id())?;
+            let projection = state.refresh_view(id)?.projection;
+            if projection.revision() != revision {
                 return Err(Error::Scope);
             }
-            let state = held.access(&self.state).expect("Nest");
-            state.record(id.nest())?;
-            let record = state.mappings.original(id)?;
-            if record.retirement.is_some_and(|r| !ptr::eq(r, receipt)) {
+            if projection
+                .retirement
+                .is_some_and(|original| !ptr::eq(original, receiver))
+            {
                 return Err(Error::Busy);
             }
-            receipt.attach(held, id, ())?;
-            let state = held.access(&self.state).expect("Nest");
-            state
-                .mappings
-                .original(id)
-                .expect("original Mapping")
-                .retirement = Some(receipt);
-            state.mappings.close(id)?;
+            receiver.attach(held, id, revision)?;
+            held.access(binding.state())
+                .expect("original Nest")
+                .refresh_view(id)
+                .expect("validated original Projection")
+                .projection
+                .retirement = Some(receiver);
             Ok(())
         })?
     }

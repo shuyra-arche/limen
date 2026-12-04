@@ -5,7 +5,7 @@ use crate::{
         nest::{
             ContextPermit, ContextRef, CustodyPosition, Error, MappingObservation, Placement,
             ProjectRequest, ProjectionId, Qualification, State,
-            mapping::{Projection, RequesterAudience},
+            projection::{Projection, RequesterAudience},
         },
         pend::{HoldingAccess, Registration},
     },
@@ -65,7 +65,7 @@ pub(crate) fn publish_map<'turn, Native>(
         return Err(Error::Scope);
     }
     let span = match placement {
-        Placement::Reserved(span) => state.spans.authorization(span)?,
+        Placement::Reserved(span) => state.span_authorization(span)?,
         Placement::Standalone => None,
     };
     if span != original_span {

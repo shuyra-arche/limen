@@ -4,7 +4,7 @@ use core::num::NonZeroUsize;
 
 use crate::{
     basis::{
-        nest::mapping::projection::PROJECTION_TURNS,
+        nest::projection::PROJECTION_TURNS,
         pend::{self, MAX_DEPTH},
         room::{AdmissionId, Occupancy, Room},
         sign::{DEADLINE_MEMBER, Member, Sign, TockId, WaitOutcome},

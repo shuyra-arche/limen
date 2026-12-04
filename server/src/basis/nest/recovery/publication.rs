@@ -14,7 +14,7 @@ impl crate::basis::nest::Nest {
             {
                 return Err(Error::Scope);
             }
-            match state.mappings.close(mapping) {
+            match state.address.mappings.close(mapping) {
                 Err(Error::Gone) => Ok(()),
                 result => result,
             }

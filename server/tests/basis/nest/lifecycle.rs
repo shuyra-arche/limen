@@ -1,4 +1,5 @@
-use super::{MappingViews, ProjectionPhase, ProjectionStage};
+use super::{ProjectionPhase, ProjectionStage};
+use crate::basis::nest::address::mapping::MappingViews;
 use std::boxed::Box;
 
 #[test]

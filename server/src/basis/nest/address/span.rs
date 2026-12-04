@@ -12,7 +12,7 @@ use crate::{
     },
 };
 
-use super::{Error, NestId};
+use super::super::{Error, NestId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SpanId(pub(crate) Key<NestId>);
@@ -245,12 +245,13 @@ impl SpanIndex {
     }
 }
 
-impl super::Nest {
+impl super::super::Nest {
     pub fn observe_span(&self, id: SpanId) -> Result<SpanObservation, Error> {
-        self.state.acquire(|state| state.spans.observe(id))?
+        self.state
+            .acquire(|state| state.address.spans.observe(id))?
     }
 
     pub fn begin_release_span(&self, id: SpanId) -> Result<(), Error> {
-        self.state.acquire(|state| state.spans.close(id))?
+        self.state.acquire(|state| state.address.spans.close(id))?
     }
 }

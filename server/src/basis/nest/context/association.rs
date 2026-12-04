@@ -90,7 +90,7 @@ impl State {
         id: ContextId,
     ) -> Result<impl Iterator<Item = (Slot, &Association)>, Error> {
         let mut cursor = self.context_record(id)?.association_head;
-        let associations = &self.associations;
+        let associations = &self.contexts.associations;
         Ok(core::iter::from_fn(move || {
             let slot = cursor?;
             let original = associations.original(slot);
@@ -106,7 +106,7 @@ impl State {
     }
 
     pub(crate) fn prepare_association(&self) -> Result<Slot, Error> {
-        self.associations.vacant.ok_or(Error::Capacity)
+        self.contexts.associations.vacant.ok_or(Error::Capacity)
     }
 
     pub(crate) fn attach_association(
@@ -115,15 +115,15 @@ impl State {
         id: AssociationId,
         grant: Option<Registration>,
     ) {
-        assert_eq!(self.associations.vacant, Some(slot));
+        assert_eq!(self.contexts.associations.vacant, Some(slot));
         let context = self.context_record(id.context()).expect("original Context");
         let next = context.association_head.replace(slot);
         context.associations += 1;
-        let Entry::Vacant(vacant) = self.associations.records[slot.index()] else {
+        let Entry::Vacant(vacant) = self.contexts.associations.records[slot.index()] else {
             unreachable!("preflighted association slot");
         };
-        self.associations.vacant = vacant;
-        self.associations.records[slot.index()] = Entry::Retained(Association {
+        self.contexts.associations.vacant = vacant;
+        self.contexts.associations.records[slot.index()] = Entry::Retained(Association {
             id,
             stage: Stage::Attached,
             grant,
@@ -131,18 +131,18 @@ impl State {
             next,
         });
         if let Some(next) = next {
-            self.associations.original_mut(next).previous = Some(slot);
+            self.contexts.associations.original_mut(next).previous = Some(slot);
         }
     }
 
     pub(crate) fn close_association(&mut self, slot: Slot) {
-        self.associations.original_mut(slot).stage = Stage::Closing;
+        self.contexts.associations.original_mut(slot).stage = Stage::Closing;
     }
 
     pub(crate) fn close_context_associations(&mut self, context: ContextId) -> Result<(), Error> {
         let mut cursor = self.context_record(context)?.association_head;
         while let Some(slot) = cursor {
-            let original = self.associations.original_mut(slot);
+            let original = self.contexts.associations.original_mut(slot);
             original.stage = Stage::Closing;
             cursor = original.next;
         }
@@ -156,7 +156,7 @@ impl State {
     }
 
     pub(crate) fn detach_association(&mut self, slot: Slot, id: AssociationId) {
-        let original = *self.associations.original(slot);
+        let original = *self.contexts.associations.original(slot);
         assert_eq!(original.id, id);
         let context = self.context_record(id.context()).expect("original Context");
         context.associations -= 1;
@@ -165,13 +165,14 @@ impl State {
             context.association_head = original.next;
         }
         if let Some(previous) = original.previous {
-            self.associations.original_mut(previous).next = original.next;
+            self.contexts.associations.original_mut(previous).next = original.next;
         }
         if let Some(next) = original.next {
-            self.associations.original_mut(next).previous = original.previous;
+            self.contexts.associations.original_mut(next).previous = original.previous;
         }
-        self.associations.records[slot.index()] = Entry::Vacant(self.associations.vacant);
-        self.associations.vacant = Some(slot);
+        self.contexts.associations.records[slot.index()] =
+            Entry::Vacant(self.contexts.associations.vacant);
+        self.contexts.associations.vacant = Some(slot);
     }
 }
 

@@ -44,7 +44,7 @@ impl MappingSource for Publish {
         }
         self.grant.check_admission(held).map_err(Error::Pend)?;
         let state = held.access(self.binding.state()).expect("original Nest");
-        let request = *state.request(self.original.attempt)?;
+        let request = state.request_snapshot(self.original.attempt)?;
         if request.decision != RecoveryDecision::Waiting || request.grant != Some(self.grant) {
             return Err(Error::State);
         }
@@ -53,13 +53,13 @@ impl MappingSource for Publish {
             if state.content_origin(mapping) != Some((self.input.held, self.input.publication)) {
                 return Err(Error::Conflict);
             }
-        } else if state.requests.iter().all(|r| r.origin.is_some()) {
+        } else if !state.has_mapping_origin_capacity() {
             return Err(Error::Capacity);
         }
 
         if !source.ceiling.covers(self.rights)
             || !self.rights.covers(request.terms.access)
-            || state.spans.observe(request.terms.span)?.range != span
+            || state.span_observation(request.terms.span)?.range != span
             || target != extent.range
         {
             return Err(Error::Scope);
@@ -83,29 +83,15 @@ impl Publish {
         projection: ProjectionId,
         revision: u64,
     ) {
-        if self.existing.is_none() {
-            let state = held.access(self.binding.state()).expect("original Nest");
-            state
-                .requests
-                .iter_mut()
-                .find(|e| e.origin.is_none())
-                .expect("prepaid mapping origin")
-                .origin = Some((
-                projection.mapping(),
-                self.input.held,
-                self.input.publication,
-            ));
-        }
-        let r = held
-            .access(self.binding.state())
+        held.access(self.binding.state())
             .expect("original Nest")
-            .request(self.original.attempt)
-            .expect("original attempt");
-        r.decision = RecoveryDecision::Published {
-            input: self.input,
-            projection,
-            revision,
-        };
+            .publish_recovery_result(
+                self.original.attempt,
+                self.input,
+                projection,
+                revision,
+                self.existing.is_none(),
+            );
     }
 }
 

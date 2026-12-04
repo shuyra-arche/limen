@@ -1,5 +1,80 @@
 //! Exact live projection admission and complete bounded Context discovery.
 use super::*;
+use crate::basis::nest::MappingObservation;
+
+/// The trusted address owner selects both endpoints. The receiving Context
+/// must still join the original Context branch and Cell in the publication.
+#[derive(Clone, Copy)]
+pub struct ProjectRequest {
+    pub(crate) mapping: MappingId,
+    pub(crate) context: ContextId,
+    pub(crate) rights: Rights,
+    pub(crate) permit: HoldingAccess<ContextPermit>,
+}
+
+impl ProjectRequest {
+    pub fn context(self) -> ContextId {
+        self.context
+    }
+}
+
+pub(crate) type ProjectPosition = (MappingObservation, ProjectionId, Option<Registration>);
+
+impl State {
+    pub(crate) fn project_position(
+        &mut self,
+        request: ProjectRequest,
+    ) -> Result<ProjectPosition, Error> {
+        let context = request.context;
+        if self.record(context.nest())?.phase != Phase::Open
+            || self.context_phase(context)? != Phase::Open
+        {
+            return Err(Error::Shut);
+        }
+        let mapping = self.address.mappings.original(request.mapping)?;
+        let relation = mapping.relation();
+        if !mapping.admits_project() {
+            return Err(Error::Shut);
+        }
+        if self.at_endpoints(request.mapping, context)?.is_some() {
+            return Err(Error::Conflict);
+        }
+        self.allows_new_effect(relation.range)?;
+        relation
+            .placement
+            .check(self, context.nest(), relation.range)?;
+        let span = match relation.placement {
+            Placement::Reserved(id) => self.address.spans.authorization(id)?,
+            Placement::Standalone => None,
+        };
+        let id = self.projection_index.prepare(request.mapping, context)?;
+        Ok((relation, id, span))
+    }
+}
+
+impl Nest {
+    pub fn prepare_project(
+        &self,
+        mapping: MappingId,
+        context: ContextId,
+        permit: HoldingAccess<ContextPermit>,
+        rights: Rights,
+    ) -> Result<ProjectRequest, Error> {
+        if mapping.nest() != context.nest() {
+            return Err(Error::Scope);
+        }
+        let request = ProjectRequest {
+            mapping,
+            context,
+            rights,
+            permit,
+        };
+        self.state.acquire(|state| {
+            state.project_position(request)?;
+            Ok(request)
+        })?
+    }
+}
 
 pub(crate) const PROJECTION_TURNS: usize = 6 + 2 * MAX_DEPTH;
 
@@ -100,7 +175,9 @@ impl NestLocator {
                     state.projection_grants(id)?
                 };
                 let recovery = match placement {
-                    super::Placement::Reserved(span) if state.spans.is_recoverable(span)? => {
+                    super::Placement::Reserved(span)
+                        if state.address.spans.is_recoverable(span)? =>
+                    {
                         Some(self.slot)
                     }
                     _ => None,
@@ -263,7 +340,7 @@ impl ProjectionAdmission {
         // its Context stays Open. General domains acquire no such permission.
         let nest_open = parent.phase == Phase::Open
             || (parent.domain.is_none() && parent.phase == Phase::Shutting);
-        let mapping = state.mappings.original(id.mapping())?;
+        let mapping = state.address.mappings.original(id.mapping())?;
         let (placement, range) = (mapping.placement, mapping.range);
         let placement_open = match placement.check(state, binding.id(), range) {
             Ok(()) => true,
@@ -342,7 +419,7 @@ impl ContextRef {
     ) -> Result<ContextViews<N>, Error> {
         let (count, mut next) = self.state().acquire(|state| {
             Ok::<_, Error>((
-                *state.projection_count(self.context())?,
+                state.projection_count(self.context())?,
                 state.context_projection(self.context())?,
             ))
         })??;
@@ -385,8 +462,7 @@ impl<const N: usize> ContextViews<N> {
     }
 
     fn check_set(&self, binding: ContextRef, state: &mut State) -> Result<(), Error> {
-        if *state.projection_count(binding.context())? != self.projections.iter().flatten().count()
-        {
+        if state.projection_count(binding.context())? != self.projections.iter().flatten().count() {
             return Err(Error::Busy);
         }
         let mut next = state.context_projection(binding.context())?;
@@ -465,7 +541,7 @@ impl<const N: usize> ContextViews<N> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
         self.check_set(binding, state)?;
-        if *state.context_unit_count(binding.context())? != 0 {
+        if state.context_unit_count(binding.context())? != 0 {
             return Err(Error::Scope);
         }
         let mut candidates = self.projections.iter().flatten();
@@ -497,8 +573,7 @@ impl<const N: usize> ContextViews<N> {
     ) -> Result<(), Error> {
         self.qualification.check_open(held)?;
         let state = held.access(binding.state()).expect("original Nest");
-        if *state.projection_count(binding.context())? != self.projections.iter().flatten().count()
-        {
+        if state.projection_count(binding.context())? != self.projections.iter().flatten().count() {
             return Err(Error::Busy);
         }
         for view in self.projections.iter().flatten() {

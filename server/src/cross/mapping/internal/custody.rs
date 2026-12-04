@@ -137,7 +137,7 @@ impl Nest {
                 } else {
                     state.next_nest(self)?
                 };
-                let context = state.contexts.next_id(nest)?;
+                let context = state.next_context(nest)?;
                 let association = state.prepare_association()?;
                 let original = source.prepare(held, context)?;
                 let (permit, revoker) =
@@ -195,8 +195,7 @@ impl Custody<'_, '_> {
             original.check_open(held)?;
             self.payload.root.installed().ok_or(Error::Scope)?;
             let state = held.access(self.locator().state()).expect("original Nest");
-            state.check_reservation(range)?;
-            state.spans.reserve(self.id(), range)
+            state.reserve_plain_span(self.id(), range)
         })?
     }
 
@@ -259,6 +258,7 @@ impl Custody<'_, '_> {
                 return Err(Error::Shut);
             }
             placement.check(state, self.id(), range)?;
+            state.allows_new_effect(range)?;
             if placement == Placement::Standalone {
                 state.check_reservation(range)?;
             }

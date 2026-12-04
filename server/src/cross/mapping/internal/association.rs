@@ -456,7 +456,7 @@ fn shared_associations(
 #[must_use]
 pub struct PreparedSharedOffer<const P: usize, const U: usize> {
     context: ContextId,
-    views: crate::basis::nest::mapping::ContextViews<P>,
+    views: crate::basis::nest::projection::ContextViews<P>,
     associations: [Option<(
         AssociationId,
         crate::basis::nest::context::association::Stage,

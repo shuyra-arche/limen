@@ -1,5 +1,9 @@
 //! Values shared with physical access grants. The Nest owns their issuance.
-use crate::metal::identity::treaty::{Generation, Key};
+use super::{Nest, State};
+use crate::metal::{
+    identity::treaty::{Generation, Key},
+    sync::treaty::TurnLock,
+};
 use core::num::NonZeroUsize;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -59,5 +63,26 @@ impl AssociationId {
 
     pub fn source(self) -> RequesterSlotId {
         self.source
+    }
+}
+
+/// Locates the Nest itself, independently of its Contexts and native owners.
+#[derive(Clone, Copy)]
+pub(crate) struct NestLocator {
+    pub(crate) slot: &'static Nest,
+    pub(crate) id: NestId,
+}
+
+impl NestLocator {
+    pub(crate) fn new(slot: &'static Nest, id: NestId) -> Self {
+        Self { slot, id }
+    }
+
+    pub(crate) fn id(self) -> NestId {
+        self.id
+    }
+
+    pub(crate) fn state(self) -> &'static TurnLock<State> {
+        &self.slot.state
     }
 }

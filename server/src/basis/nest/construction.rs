@@ -79,7 +79,7 @@ impl Default for NestClose {
 
 impl State {
     pub(crate) fn shut_nest(&mut self, id: NestId) -> Result<(), Error> {
-        let record = self.record(id)?;
+        let record = self.record_mut(id)?;
         if record.phase == Phase::Open {
             record.phase = Phase::Shutting;
         }
@@ -89,8 +89,8 @@ impl State {
     pub(crate) fn next_nest(&self, nest: &Nest) -> Result<NestId, Error> {
         if self.record.is_some()
             || !self.contexts.is_empty()
-            || !self.spans.is_empty()
-            || !self.mappings.is_empty()
+            || !self.address.spans.is_empty()
+            || !self.address.mappings.is_empty()
         {
             return Err(Error::Busy);
         }
@@ -169,8 +169,7 @@ impl Nest {
             let (grant, revoker) = initial.publish(held, ContextPermit::empty_management(id))?;
             held.access(&self.state)
                 .expect("original Nest")
-                .contexts
-                .publish_empty(id);
+                .publish_empty_context(id);
             Ok((id, grant, revoker))
         })?
     }
@@ -201,18 +200,18 @@ impl Nest {
     /// Inspect a bounded set of logical obligations. Native owners advance separately.
     pub fn advance_retirement(&self, id: NestId) -> Result<Progress, Error> {
         self.state.acquire(|state| {
-            let record = state.record(id)?;
-            if record.phase == Phase::Open {
-                return Err(Error::State);
+            match state.begin_drain(id) {
+                Ok(()) => (),
+                Err(Error::Busy) => return Ok(Progress::Pending),
+                Err(error) => return Err(error),
             }
-            if record.recoverable_refs != 0 {
-                return Ok(Progress::Pending);
-            }
-            record.phase = Phase::Draining;
             if state.drain_rootless_context(id)? {
                 return Ok(Progress::Pending);
             }
-            if !state.spans.is_empty() || !state.mappings.is_empty() || state.has_exclusions() {
+            if !state.address.spans.is_empty()
+                || !state.address.mappings.is_empty()
+                || state.has_exclusions()
+            {
                 return Ok(Progress::Pending);
             }
             state.record = None;

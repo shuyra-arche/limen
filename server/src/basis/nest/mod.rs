@@ -1,59 +1,55 @@
 //! Logical address-space ownership and exact Context identity.
 
-use limen_treaty::model::NestRange;
-
-mod error;
-pub use error::{DeliveryError, Error};
-mod lifecycle;
-pub use lifecycle::{ProjectionPhase, ProjectionProgress};
-
+mod address;
 mod authority;
+mod completion;
 mod construction;
-mod exclusion;
-pub use construction::{NestClose, NestManagement};
-pub use exclusion::{Exclusion, ExclusionStorage};
-pub(crate) mod identity;
-pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterSlotId};
-mod qualification;
-pub use qualification::Qualification;
 pub(crate) mod context;
-use context::ContextIndex;
-pub use context::{
-    AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
-    ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
-};
-pub(crate) mod mapping;
-pub(crate) use mapping::{MappingSource, UNIT_VIEW_LIMIT};
+mod error;
+pub(crate) mod identity;
+pub(crate) mod projection;
+mod qualification;
 pub(crate) mod recovery;
-pub use recovery::{FaultNotice, delivery};
-pub use recovery::{
-    RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput, RecoveryObservation,
-    RecoveryRequestId, RecoveryRequests, RecoveryStorage,
-};
 mod retirement;
-mod span;
-pub use authority::{NestReserve, RevocationProgress};
-pub use mapping::{
-    MappingId, MappingObservation, MappingStorage, Placement, ProjectRequest, ProjectionId,
-    ProjectionObservation, ProjectionStorage, ProtectRequest,
-};
-use mapping::{MappingIndex, ProjectionIndex};
-pub use retirement::{
-    MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
-    ProtectId, ProtectOutcome,
-};
-use span::SpanIndex;
-pub use span::{SpanId, SpanObservation, SpanPhase, SpanStorage};
-
-mod state;
-pub use state::Nest;
-pub(crate) use state::{ContextRef, NestLocator, Record, State};
-pub(crate) use state::{ExecutionRef, PreparedExecution};
 
 use crate::basis::pend::UseTarget;
 use crate::metal::{
     identity::treaty::{Generation, Key},
-    sync::treaty::{TurnAccess, TurnLock, TurnMode, TurnWorkspace},
+    sync::treaty::{TurnLock, TurnMode, TurnWorkspace},
+};
+use limen_treaty::model::NestRange;
+
+use address::Address;
+pub(crate) use address::MappingSource;
+pub use address::{
+    Exclusion, ExclusionStorage, MappingId, MappingObservation, MappingStorage, Placement, SpanId,
+    SpanObservation, SpanPhase, SpanStorage,
+};
+pub use authority::{NestReserve, RevocationProgress};
+pub use completion::{
+    MappingRetired, MappingRetirement, ProjectionRetired, ProjectionRetirement, ProtectCompletion,
+    ProtectId, ProtectOutcome,
+};
+pub use construction::{NestClose, NestManagement};
+use context::Contexts;
+pub use context::{
+    AssociationStorage, ContextClose, ContextObservation, ContextOperation, ContextPermit,
+    ContextPublication, ContextRights, ContextStorage, CustodyPosition, MemberStorage,
+};
+pub(crate) use context::{ContextRef, ExecutionRef, PreparedExecution};
+pub use error::{DeliveryError, Error};
+pub(crate) use identity::NestLocator;
+pub use identity::{AssociationId, ContextId, NestId, QualificationId, RequesterSlotId};
+use projection::ProjectionIndex;
+pub use projection::{
+    ProjectRequest, ProjectionId, ProjectionObservation, ProjectionPhase, ProjectionProgress,
+    ProjectionStorage, ProtectRequest,
+};
+pub use qualification::Qualification;
+use recovery::RecoveryState;
+pub use recovery::{
+    FaultNotice, RecoveryAddress, RecoveryAttempt, RecoveryDecision, RecoveryInput,
+    RecoveryObservation, RecoveryRequestId, RecoveryRequests, RecoveryStorage, delivery,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,5 +98,78 @@ impl NestId {
     pub(crate) fn use_identity<K: 'static>(self, target: UseTarget) -> Option<Key<Self>> {
         let (slot, generation) = target.identity::<K>(self.scope, self.generation)?;
         Some(Key::new(self, slot, generation))
+    }
+}
+
+/// Stable storage for the original Nest. Its identity remains discoverable
+/// during Draining until the original whole-tree returns are acknowledged.
+pub struct Nest {
+    pub(crate) state: TurnLock<State>,
+}
+
+pub(crate) struct State {
+    address: Address,
+    recovery: RecoveryState,
+    generation: Option<Generation>,
+    record: Option<Record>,
+    contexts: Contexts,
+    projection_index: ProjectionIndex,
+}
+
+pub(crate) struct Record {
+    pub(crate) id: NestId,
+    pub(crate) domain: Option<NestRange>,
+    pub(crate) phase: Phase,
+    pub(crate) recoverable_refs: usize,
+}
+
+impl State {
+    pub(crate) fn record(&self, id: NestId) -> Result<&Record, Error> {
+        self.record
+            .as_ref()
+            .filter(|record| record.id == id)
+            .ok_or(Error::Gone)
+    }
+
+    fn record_mut(&mut self, id: NestId) -> Result<&mut Record, Error> {
+        self.record
+            .as_mut()
+            .filter(|record| record.id == id)
+            .ok_or(Error::Gone)
+    }
+}
+
+impl Nest {
+    pub fn new<const S: usize, const M: usize, const P: usize, const C: usize, const A: usize>(
+        spans: &'static mut SpanStorage<S>,
+        mappings: &'static mut MappingStorage<M>,
+        projections: &'static mut ProjectionStorage<P>,
+        contexts: &'static mut ContextStorage<C>,
+        associations: &'static mut AssociationStorage<A>,
+    ) -> Result<Self, Error> {
+        let address = Address::new(spans, mappings)?;
+        let projection_index = ProjectionIndex::new(projections)?;
+        let contexts = Contexts::new(contexts, associations)?;
+        Ok(Self {
+            state: TurnLock::new(State {
+                address,
+                recovery: RecoveryState::new(),
+                generation: None,
+                record: None,
+                contexts,
+                projection_index,
+            }),
+        })
+    }
+
+    pub fn observe(&self, id: NestId) -> Result<Observation, Error> {
+        self.state.acquire(|state| {
+            let record = state.record(id)?;
+            Ok(Observation {
+                domain: record.domain,
+                phase: record.phase,
+                recoverable_refs: record.recoverable_refs,
+            })
+        })?
     }
 }

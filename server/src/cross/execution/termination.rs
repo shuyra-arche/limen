@@ -105,7 +105,7 @@ pub fn finish_end(units: &UnitPool, room: &Room, unit: UnitId) -> Result<(), Err
                 assert_eq!(reference.context(), nest.context());
                 held.access(nest.state())
                     .expect("original Nest protection")
-                    .release(reference.context(), unit, reference.position())
+                    .release_execution(reference, unit)
                     .expect("original retained reference");
             }
             if let Some(binding) = binding.cage {

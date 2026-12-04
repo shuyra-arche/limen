@@ -22,7 +22,7 @@ use limen_server::{
             self, CageOwner, CageRef, CageStorage, CloseProgress, LocalHandle, LocalReceive,
             Segment,
         },
-        nest::NestReserve,
+        nest::{NestReserve, ProjectionId, ProjectionRetirement},
         pend::DirectSlot,
         room::{Admissions, Occupancy, Participants},
         unit::{End, Lifecycle, Stacks, UnitRecord},
@@ -474,6 +474,7 @@ enum Work {
     UseRoot(FrozenRoot, core::ops::Range<usize>),
     HoldPool(&'static CagePool),
     HoldPendPool(&'static PendPool),
+    HoldProjectionRetirement(&'static ProjectionRetirement, ProjectionId),
     Close(CageOwner),
     Supply(&'static CageOwner, &'static CagePool),
     Unit(UnitWork),
@@ -659,6 +660,12 @@ fn dispatch(_: &'static ()) -> ! {
             Work::DistinctClose => super::distinct::close(),
             Work::HoldPool(pool) => hold_pool(pool),
             Work::HoldPendPool(pool) => hold_pool(pool),
+            Work::HoldProjectionRetirement(receipt, id) => {
+                receipt.with_pending_retirement_held(id, || {
+                    STARTED.store(true, Release);
+                    await_flag(&PROCEED, "release Projection retirement receipt");
+                });
+            }
             Work::Close(owner) => {
                 owner.begin_close().unwrap();
                 // Discard the original caller and omit a completion notification.
@@ -730,6 +737,21 @@ pub(super) fn with_pend_pool_held(pool: &'static PendPool, witness: impl FnOnce(
     witness();
     PROCEED.store(true, Release);
     await_flag(&DONE, "settle contended Pend Pool");
+}
+
+pub(super) fn with_projection_retirement_held(
+    receipt: &'static ProjectionRetirement,
+    id: ProjectionId,
+    witness: impl FnOnce(),
+) {
+    issue(Work::HoldProjectionRetirement(receipt, id));
+    await_flag(
+        &STARTED,
+        "peer holds original Projection retirement receipt",
+    );
+    witness();
+    PROCEED.store(true, Release);
+    await_flag(&DONE, "peer released Projection retirement receipt");
 }
 
 fn prepare_on_peer(current: &mut Current) -> u64 {
